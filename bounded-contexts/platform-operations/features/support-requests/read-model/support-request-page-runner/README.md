@@ -14,14 +14,14 @@ It also runs `platform-operations.support-request-deadline-sweep`, the leased
 job described under [The deadline sweep](#the-deadline-sweep).
 
 The shared runner owns the sessions, lease, transaction, application ledger
-and quarantine. Each of the 25 `support.support-request.*` facts, read under
+and quarantine. Each of the 26 `support.support-request.*` facts, read under
 the stream prefix `support.`, does in the pass's transaction what the
 incumbent's `buildSupportRequestProjectionHandlers` does:
 
-1. Fifteen case facts run one statement over `support_request_pages`:
+1. Sixteen case facts run one statement over `support_request_pages`:
    opened, evidence, affected line items, responses and offers, escalation,
    resolution, closure, cancellation, the two reminders and the return's
-   delivery, dispute and release. The resolution first passes
+   delivery, dispute, decision and release. The resolution first passes
    `normalizeSupportResolutionForReplay` (`src/resolution.rs`).
 2. Nine remedy facts read the case's page and write its remedy, approval
    workflow, presentation and closure fields together, through the domain's
@@ -125,7 +125,7 @@ incumbent's order:
 
 1. a seller who let the response deadline pass gets the flow's default
    resolution, or support's review where the flow has no default that is safe
-   without a person or the domain refuses it;
+   without a person or the domain refuses it. Its refund is described below;
 2. a seller halfway to the deadline is reminded;
 3. support is reminded in the last quarter of its review window;
 4. any other overdue case goes to support;
@@ -133,16 +133,31 @@ incumbent's order:
 6. a return the carrier has delivered, by its row in
    `support_return_label_sources`, starts its inspection window of 120 hours:
    at the delivery, or now when that was more than 24 hours ago;
-7. a delivered return's refund is released once its inspection window has.
+7. a delivered return's refund is released once its inspection window has, unless
+   the seller disputed the return or support has decided it.
 
 The last two leave a case with a remedy alone, and one whose remedy support is
 still deciding on: its refund goes with the remedy.
 
+A default resolution that refunds gives back what the buyer paid for the order,
+its share of the checkout fee included, when every item is affected or the case
+names none. For some of the items, and for a return because the buyer changed their
+mind, it gives back those items and their share of the sales tax. It is never more
+than what is left to refund, and where nothing is left the case goes to support. The
+amounts come from `support_order_refund_sources` and `support_order_refund_payments`, which the
+TypeScript group `support-order-refund-source-projection` writes:
+
+- while that group's rows can miss an amount, or the order's or its payment's
+  stream is blocked there, the case is left for the next pass and the sweep goes on;
+- an order whose own events are too old to state its amounts is refunded its
+  affected lines, or its total when the case names none.
+
 Each step folds the case's whole stream, decides again
 (`src/deadlines.rs`), and appends at the version it read. A case that has
 moved past its step is left alone. The unit tests pin the flow table to
-`flow-catalog.ts`, the lists to `queries.ts`, and the commands, their
-helpers, the fold and the sweep to their source text.
+`flow-catalog.ts`, the lists to `queries.ts`, the read of an order's amounts to
+`order-refund.ts`, and the commands, their helpers, the fold and the sweep to their
+source text.
 
 It differs from the incumbent in these ways:
 
@@ -173,10 +188,14 @@ It differs from the incumbent in these ways:
 appended events, stream heads, row counts and schedules with the worker's own
 runner over the same stored facts.
 
-The target role needs SELECT on `support_request_pages` and
-`support_return_label_sources`, SELECT and INSERT on `event_store_events`,
-SELECT, INSERT and UPDATE on `event_store_streams` and the events sequence. The
-control role needs the lease tables and `platform_scheduled_runners`.
+The target role needs SELECT on `support_request_pages`,
+`support_return_label_sources`, `support_order_refund_sources`,
+`support_order_refund_payments`, `event_projection_group_generations`,
+`event_subscription_checkpoints`, `event_subscription_applications`,
+`event_projection_recovery_markers` and `event_projection_blocked_streams`,
+SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
+`event_store_streams` and the events sequence. The control role needs the lease
+tables and `platform_scheduled_runners`.
 
 A case that moves between its read and its append ends the pass on both sides,
 and the next pass serves it.

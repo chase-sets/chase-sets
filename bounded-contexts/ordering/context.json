@@ -205,6 +205,7 @@
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.resolved",
+        "support.support-request.return-decided",
         "support.support-request.closed",
         "support.support-request.cancelled"
       ],
@@ -251,6 +252,28 @@
       "eventTypes": ["checkout.sell-list.checkout-confirmed"],
       "order": 51,
       "reactionHandlerSetNames": ["ordering-unfinished-offer-batch"]
+    },
+    {
+      "sourceContextName": "marketplace",
+      "reactionName": "ordering-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "marketplace.listing.created",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.paused"
+      ],
+      "order": 52,
+      "reactionHandlerSetNames": ["ordering-listing-quantity-reaction"]
+    },
+    {
+      "sourceContextName": "ordering",
+      "reactionName": "ordering-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["ordering.order.cancelled"],
+      "order": 53,
+      "reactionHandlerSetNames": ["ordering-listing-quantity-reaction"]
     },
     {
       "sourceContextName": "payments",
@@ -341,6 +364,18 @@
       "resetStrategy": "replay-only"
     },
     {
+      "projectionName": "ordering-listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["marketplace", "ordering"],
+      "ownedTables": [
+        "ordering_listing_quantities",
+        "ordering_listing_quantity_claims",
+        "ordering_listing_quantity_start"
+      ],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
       "projectionName": "ordering-payment-capture",
       "handlerKind": "reaction",
       "sourceContextNames": ["payments"],
@@ -425,6 +460,11 @@
       "portName": "checkoutHoldReader",
       "providedBy": "platform-api",
       "purpose": "Read a checkout's own unexpired holds from Checkout's record, so the stock it holds stays available to it."
+    },
+    {
+      "portName": "checkoutBuyerReader",
+      "providedBy": "platform-api",
+      "purpose": "Read whose checkout an id is from Checkout's record, so only that buyer's orders can be created for it."
     },
     {
       "portName": "inventoryCleanupAuthority",

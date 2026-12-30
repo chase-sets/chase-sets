@@ -2,8 +2,8 @@ use super::{
     address,
     ended::{self, End, Ending, Recorded, ends},
     money::Cents,
-    order::{Draft, Group, Ids, Terms, events, groups},
-    plan::{Listing, Offer, Priced, Usage, price},
+    order::{Draft, Group, Ids, Terms, Units, events, groups, units},
+    plan::{Listing, Offer, Priced, Stock, Usage, price},
     rates::Rates,
     *,
 };
@@ -64,7 +64,7 @@ fn listed() -> Value {
             "stackBehavior": "stackable", "measureVersion": "m1",
         },
         "gradedCard": null, "shipFromAddress": destination(),
-        "shippingAllowancePercentageBps": 500, "availableQuantity": 4,
+        "shippingAllowancePercentageBps": 500, "unheldQuantity": 4,
         "maxUnitsPerOrder": null, "maxUnitsPerDay": null, "maxUnitsPerCustomerAccount": null,
     })
 }
@@ -87,11 +87,11 @@ fn offer(changes: Value) -> Result<Offer, Stop> {
 }
 
 fn listing(changes: Value) -> Result<Listing, Stop> {
-    Listing::read(with(listed(), changes).as_object().unwrap()).map(Option::unwrap)
+    Listing::read(with(listed(), changes).as_object().unwrap())
 }
 
 fn priced(offered: Value, stocked: Value) -> Result<Priced, Stop> {
-    price(&offer(offered)?, &listing(stocked)?, Usage::default())
+    price(&offer(offered)?, &listing(stocked)?, Usage::default(), true)
 }
 
 fn terms() -> Terms {
@@ -196,6 +196,7 @@ fn the_rules_are_the_incumbent_text() {
     let policies = include_str!("../../../../domain/policies.ts");
     let capacity = include_str!("../../../../api/order-capacity.ts");
     let unfinished = include_str!("../../unfinished-offer-batch.ts");
+    let units_claimed = include_str!("../../../../api/listing-quantity-claims.ts");
     let pins = [
         (
             index,
@@ -261,13 +262,13 @@ fn the_rules_are_the_incumbent_text() {
             supply,
             "export async function getOrderingSupplyCandidateByListingId",
             "\nfunction availableFeeLocks",
-            0x1241_8af3_38c5_ee8d,
+            0x6d97_b919_992f_6a1c,
         ),
         (
             supply,
             "export async function explainUnavailableCommittedListing",
             "\n}\n",
-            0xf8a7_3214_8941_bad4,
+            0x22c4_941b_5743_8b68,
         ),
         (
             supply,
@@ -333,13 +334,31 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "function quotePlan",
             "\nasync function buildDemandOptions",
-            0xbbe5_5af1_7140_5d64,
+            0x5628_a9c1_671f_0122,
         ),
         (
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    evidenceWindowSources",
-            0xf018_81b7_38c2_2f75,
+            0x8c41_fc65_8a7e_6fed,
+        ),
+        (
+            units_claimed,
+            "export async function storeListingQuantityClaims",
+            "\n}\n",
+            0xd5c1_de1d_ea71_2973,
+        ),
+        (
+            units_claimed,
+            "function claimsForOrders",
+            "\n}\n",
+            0xf5b1_348f_713c_cb1f,
+        ),
+        (
+            units_claimed,
+            "export async function moveOfferListingQuantitiesToOrders",
+            "\n}\n",
+            0xb28d_e004_f217_6e72,
         ),
         (
             policies,
@@ -425,10 +444,13 @@ fn the_rules_are_the_incumbent_text() {
     assert!(supply.contains(&format!("`{EXPLAIN_SQL}`")));
     let own = include_str!("lib.rs");
     let explained = supply.split_once("function explainUnavailableCommittedListing");
+    let mut reasons = 0;
     for reason in explained.unwrap().1.split("return \"").skip(1) {
         let reason = reason.split_once('"').unwrap().0;
         assert!(own.contains(&format!("\"{reason}\"")), "{reason}");
+        reasons += 1;
     }
+    assert_eq!(reasons, 3);
     assert!(runtime.contains(&format!("${{params.listingId}} {NOT_ENOUGH}.`")));
     assert!(index.contains(&format!("${{listingId}} {NOT_AVAILABLE}.`")));
     // And both read the count of an ended batch the same way.
@@ -440,6 +462,17 @@ fn the_rules_are_the_incumbent_text() {
     assert_eq!(ended_key("acc_s", "bat_1"), "acc_s/bat_1");
     let pages = include_str!("../../../../read-model/queries.ts").replace('\r', "");
     assert!(pages.contains(&format!("`{ORDERED_SQL}`,\n    [offerIds],")));
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn units_are_moved_as_the_incumbent_moves_them() {
+    let incumbent = include_str!("../../../../api/listing-quantity-claims.ts").replace('\r', "");
+    for sql in [postgres::END_UNITS_SQL, postgres::STORE_UNITS_SQL] {
+        assert!(incumbent.contains(&format!("`{sql}`")));
+    }
+    let minutes = format!("LISTING_QUANTITY_CLAIM_MINUTES = {UNITS_CLAIM_MINUTES};");
+    assert!(incumbent.contains(&minutes));
 }
 
 #[test]
@@ -796,7 +829,7 @@ fn the_offer_is_priced_as_it_was_accepted() {
             .unwrap(),
     );
     let share = share.unwrap();
-    let from = |listed: Value| price(&share, &listing(listed).unwrap(), Usage::default());
+    let from = |listed: Value| price(&share, &listing(listed).unwrap(), Usage::default(), true);
     assert_eq!(from(json!({})).unwrap().allowance_bps, 500);
     // Only then is the listing's share checked.
     let over = json!({"shippingAllowancePercentageBps": 12000});
@@ -818,7 +851,6 @@ fn an_offer_the_incumbent_refuses_quarantines() {
         json!({"inventoryItemId": "itm_x"}),
         json!({"catalogItemId": "cat_x"}),
         json!({"productId": "cat_x"}),
-        json!({"quantityRequested": 5}),
         json!({"quantityRequested": 0}),
         json!({"quantityRequested": 1.5}),
         json!({"priceAmount": "0.00"}),
@@ -853,33 +885,93 @@ fn an_offer_the_incumbent_refuses_quarantines() {
 
 #[test]
 fn a_listing_that_cannot_be_ordered_says_why() {
-    // Nothing available is the same as no listing, whatever else the row holds.
-    for none in [json!(0), json!(-1), json!(null)] {
-        let empty = json!({"availableQuantity": none, "sellerAccountId": null});
-        let read = Listing::read(with(listed(), empty).as_object().unwrap());
-        assert_eq!(read, Ok(None), "{none}");
-    }
-    for ((item, terms, usd, unheld, cap), reason) in [
-        ((false, false, false, 0, 0), "is not available in Ordering"),
-        ((true, false, false, 0, 0), "has no fee terms in Ordering"),
-        ((true, true, false, 0, 0), "is not priced in US dollars"),
-        ((true, true, true, 0, 0), "has no stock left"),
-        ((true, true, true, -2, 5), "has no stock left"),
-        ((true, true, true, 1, 0), "has no quantity left to sell"),
-        ((true, true, true, 1, 1), "is not available in Ordering"),
+    for ((item, terms, usd), reason) in [
+        ((false, false, false), "is not available in Ordering"),
+        ((true, false, false), "has no fee terms in Ordering"),
+        ((true, true, false), "is not priced in US dollars"),
+        ((true, true, true), "is not available in Ordering"),
     ] {
-        assert_eq!(explain(item, terms, usd, unheld, cap), reason);
+        assert_eq!(explain(item, terms, usd), reason);
     }
-    // Too little is said only of the listing the offer was accepted on.
-    let short = |offered: Value| {
-        let listing = listing(json!({})).unwrap();
+    // Too little is said only of the listing the offer was accepted on, and
+    // only of what its limits leave the buyer.
+    let short = |offered: Value, limit: Value| {
+        let listing = listing(json!({"unheldQuantity": 0, "maxUnitsPerOrder": limit})).unwrap();
         listing.short(&offer(offered).unwrap(), Usage::default())
     };
-    assert!(!short(json!({"quantityRequested": 4})));
-    assert!(short(json!({"quantityRequested": 5})));
+    assert!(!short(json!({"quantityRequested": 500}), json!(null)));
+    assert!(!short(json!({"quantityRequested": 4}), json!(4)));
+    assert!(short(json!({"quantityRequested": 5}), json!(4)));
     assert!(!short(
-        json!({"quantityRequested": 5, "productId": "cat_x"})
+        json!({"quantityRequested": 5, "productId": "cat_x"}),
+        json!(4)
     ));
+    let unread = with(listed(), json!({"unheldQuantity": null}));
+    assert_eq!(Listing::read(unread.as_object().unwrap()), Err(Stop::Shape));
+}
+
+#[test]
+fn stock_is_counted_down_over_a_batch() {
+    let mut stock = Stock::default();
+    let mut take = |item: &str, quantity: i64, unheld: i64| {
+        let named = json!({"inventoryItemId": item, "quantityRequested": quantity});
+        let row = json!({"inventoryItemId": item, "unheldQuantity": unheld});
+        stock.take(&offer(named).unwrap(), &listing(row).unwrap())
+    };
+    assert!(take("itm_1", 2, 3));
+    // One that does not fit takes nothing, so a smaller one after it still may.
+    assert!(!take("itm_1", 2, 3));
+    assert!(take("itm_1", 1, 3));
+    // What the first offer of an item found counts, whatever a later one finds.
+    assert!(!take("itm_1", 1, 9));
+    assert!(take("itm_2", 1, 1));
+    assert!(!take("itm_3", 1, 0));
+}
+
+/// An offer whose stock looks gone is ordered with whatever its listing has.
+#[test]
+fn an_offer_without_stock_is_ordered_by_itself() {
+    let line = |id: &str, listing_id: &str, in_stock: bool| {
+        let offered = offer(json!({"offerId": id, "listingId": listing_id})).unwrap();
+        let listing = listing(json!({"unheldQuantity": 0})).unwrap();
+        price(&offered, &listing, Usage::default(), in_stock).unwrap()
+    };
+    let [group] = &groups(vec![
+        line("ofr_1", "lst_1", true),
+        line("ofr_2", "lst_1", false),
+        line("ofr_3", "lst_1", true),
+        line("ofr_4", "lst_2", true),
+        line("ofr_5", "lst_2", false),
+    ])[..] else {
+        panic!("one group");
+    };
+    let sizes: Vec<_> = group.drafts.iter().map(|draft| draft.lines.len()).collect();
+    assert_eq!(sizes, [3, 1, 1]);
+    let minted: Vec<_> = group
+        .drafts
+        .iter()
+        .enumerate()
+        .map(|(at, draft)| Ids {
+            order: format!("ord_{at}"),
+            ..ids(draft)
+        })
+        .collect();
+    let taken = |order: &str, listing: &str, count| Units {
+        order: order.into(),
+        seller: "acc_s".into(),
+        listing: listing.into(),
+        count,
+    };
+    // An order's units of one listing are added up.
+    assert_eq!(
+        units(group, &minted).unwrap(),
+        [
+            taken("ord_0", "lst_1", 4),
+            taken("ord_0", "lst_2", 2),
+            taken("ord_1", "lst_1", 2),
+            taken("ord_2", "lst_2", 2),
+        ]
+    );
 }
 
 #[test]
@@ -888,7 +980,7 @@ fn a_limit_leaves_what_the_buyer_has_not_bought() {
     let allowed = |limits: Value, used: Usage| {
         let listing = listing(limits).unwrap();
         assert!(listing.limited());
-        price(&offer(json!({})).unwrap(), &listing, used).is_ok()
+        price(&offer(json!({})).unwrap(), &listing, used, true).is_ok()
     };
     let used = |day, customer| Usage { day, customer };
     assert!(!listing(json!({})).unwrap().limited());

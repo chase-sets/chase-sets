@@ -174,8 +174,10 @@ impl ListingScreen {
                 e.price_amount.as_deref().is_some_and(|typed| plain(typed) == plain(&l.price_amount))
                     && e.price_currency_code.as_deref().map(|code| code.trim().to_uppercase()) == l.price_currency_code
             }
+            // The number a sold out listing keeps is not one it offers.
             "update-quantity-cap" => {
-                e.quantity_cap.as_deref().is_some_and(|typed| same(typed, (!l.follows_stock).then_some(l.quantity_cap)))
+                !l.sold_out()
+                    && e.quantity_cap.as_deref().is_some_and(|typed| same(typed, (!l.follows_stock).then_some(l.quantity_cap)))
             }
             "update-purchase-limits" => e.limits.as_ref().is_some_and(|[order, day, customer]| {
                 same(order, l.max_units_per_order)

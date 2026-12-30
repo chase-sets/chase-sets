@@ -100,7 +100,7 @@ To stop new fundings in staging, do not turn the setting off once a Wallet holds
 - Marketplace blocks high-dollar listing publication for accounts without listing photo evidence and trusted seller status or established reputation. High-dollar drafts can exist, but they cannot become active buyer-visible listings until the publication policy clears.
 - Identity owns the `trusted-seller` Account Badge. Use it only after operational review. Settlement owns Payout Review Holds when Stripe, support, fulfillment, or operations finds seller-risk signals that should extend payout review clearance.
 - Payments sends non-PII marketplace risk metadata to Stripe Checkout Sessions and PaymentIntents: internal payment/order ids, buyer account id, seller account ids/count, max seller order amount, high-dollar flag, platform-held funds strategy, fulfillment-required flag, and whether client IP/user-agent were collected.
-- Checkout uses explicit fee-category selection for launch (`card`, `us_bank_account`, or platform credit) so Marketplace Checkout Fee quotes match the provider request. Card-category sessions dynamically offer card-rail methods (cards, Apple Pay, Google Pay, and Link); bank-category sessions remain `us_bank_account` only. Do not enable methods with different fee or settlement semantics without adding a matching category and quote policy first.
+- Checkout uses explicit fee-category selection for launch (`card`, `us_bank_account`, or platform credit) so Marketplace Checkout Fee quotes match the provider request. Card-category sessions dynamically offer card-rail methods (cards, Apple Pay, and Google Pay). The marketplace's payment forms turn Link off, because Stripe pre-ticks its save option and then asks for a phone number before paying. Bank-category sessions remain `us_bank_account` only. Do not enable methods with different fee or settlement semantics without adding a matching category and quote policy first.
 - In Stripe Dashboard, enable [Radar](https://docs.stripe.com/radar), [Radar rules](https://docs.stripe.com/radar/rules), and [metadata-backed Radar rules](https://docs.stripe.com/metadata) for high-dollar orders, repeated failed attempts, risky payment methods, and suspicious account/order patterns. Keep automatic 3DS enabled for card payments.
 - For Connect risk, use [Radar with Connect](https://docs.stripe.com/connect/radar) and enable [Radar for Platforms](https://docs.stripe.com/radar/radar-for-platforms) when available. Use connected-account rules and reviews to pause payouts, request identity document/selfie verification, set reserves, or reject accounts that show card-cashing, no-intent-to-fulfill, or related-account fraud patterns.
 - Stripe Radar checks external charges and can block or review payments, but it does not prove possession, carrier handoff, delivery, or buyer satisfaction. Settlement release gates remain mandatory even when Stripe reports normal payment risk.
@@ -604,11 +604,11 @@ is `false` for a full sweep. Every finding carries a `code`, `severity`
 
 | Code | Meaning | Remediation |
 | --- | --- | --- |
-| `approved-not-posted` | Approved more than 30 minutes ago but still not posted. | Resume via `POST /wallet-adjustments/:id/approve` (idempotent) or the incomplete-adjustment sweep (`listIncompleteAdjustments`). |
+| `approved-not-posted` | Approved more than 30 minutes ago but still not posted. Only an earlier release could leave this: an approval and its posting are now stored together. | Any person who may approve the adjustment finishes it with `POST /wallet-adjustments/:id/approve`; its requester can't. `listIncompleteAdjustments` lists them. |
 | `posted-without-ledger-entry` | A posted/reversed adjustment's `posted_ledger_entry_id` has no matching wallet ledger row. | Escalate immediately; investigate the posting path before any further action on this adjustment. |
 | `duplicate-ledger-linkage` | More than one adjustment references the same ledger entry. | Escalate immediately; investigate before acting on either adjustment. |
 | `unexpected-balance-delta` | The recorded before/after balance does not match the posted direction and amount. | Escalate immediately; investigate the posting path, never hand-correct the balance. |
-| `stale-pending-approval` | Requested more than 48 hours ago, still awaiting approval or rejection. | Route to a second authorized approver for approval or rejection. |
+| `stale-pending-approval` | Requested more than 48 hours ago, still awaiting approval or rejection. | Ask an authorized approver to approve or reject it. If it already has a first approval, another person has to give the second. |
 | `reversal-mismatch` | A reversed adjustment's linked reversal is missing, mismatched, or claimed by more than one adjustment. | Investigate the linkage before posting any further reversal. |
 | `notification-delivery-gap` | Reserved: not currently emitted. Settlement does not yet resolve a target account's notification email for a Wallet Adjustment (the target is never the acting operator, so there is no caller-supplied email to enqueue against, unlike a Payout request). Track customer-notice delivery as separate follow-up work; do not assume adjustments are notifying customers today. | Not applicable until that follow-up work lands. |
 
@@ -623,10 +623,9 @@ policy. Revise the limits policy through the platform policy console
 (`platform-operations` policy console admin surface) like any other policy
 document -- no deploy required, full audit history.
 
-- `haltNewActions: true` blocks new `request`, `approve` (which includes the
-  posting step via `approveAndPost`), and `reverse` decisions at the API
-  boundary and, redundantly, inside the runtime itself (defense in depth for
-  any future caller that bypasses the HTTP route). It returns
+- `haltNewActions: true` blocks new `request`, `approve` (first and last
+  approvals alike) and `reverse` decisions inside the runtime, whichever way
+  they are called. It returns
   `wallet_adjustments_halted` at `503`.
 - **Fails closed**: if the policy cannot be resolved at all (policy-runtime
   or database failure), the runtime treats that identically to an engaged
@@ -649,16 +648,22 @@ state.
 ### Limits
 
 The same `settlement.wallet-adjustment-limits` policy carries volume
-ceilings, evaluated by `evaluateWalletAdjustmentLimits` at request time (never
-re-checked at approve/post/reverse, so a since-tightened limit never blocks
-an idempotent retry of an already-recorded request):
+ceilings, evaluated by `evaluateWalletAdjustmentLimits` when an adjustment or
+a reversal is requested (never re-checked at approval, so a since-tightened
+limit never blocks an idempotent retry of an already-recorded request):
 
 - `perAdjustmentMaxAmount` -- a hard ceiling on any single Wallet Adjustment.
 - `perAccountWindowMaxAmount` / `perAccountWindowMaxCount` -- rolling
-  `windowHours`-hour ceilings on the target account's posted-adjustment
-  dollar volume and total request count.
+  `windowHours`-hour ceilings on the target account. The amount counts what was
+  posted in the window plus every request that can still be approved, however
+  old; the count is the requests made in the window.
 - `perOperatorWindowMaxAmount` / `perOperatorWindowMaxCount` -- the same two
   ceilings scoped to the requesting operator.
+
+Both are counted from the stored events, not from the adjustment page, and
+requests for one account or by one operator are counted one after the other. An
+open request therefore uses up its amount until it is approved or rejected:
+reject requests nobody will approve, or they keep the limit occupied.
 
 A violation returns `wallet_adjustment_limit_exceeded` at `429` with every
 violated limit in `error.details` (not just the first). These are server
@@ -684,34 +689,43 @@ many small adjustments to stay under a per-adjustment ceiling.
 
 ### Approval recovery
 
-- A `requested` adjustment with no decision: route to a second authorized
-  approver (`wallet-adjustments.approve`, distinct from the requester) to
-  approve or reject it. Self-approval and self-benefiting targets are blocked
-  outright by the domain decider, not just discouraged.
-- A high-value credit/debit, a negative-balance-creating debit, or a reversal
-  after the original entry's funds already moved requires elevated (second,
-  distinct) approval -- `elevationApprovedByUserId` on the approve/reverse
-  request. There is no override for the self-benefiting block.
+An approval is always given by the person who is signed in, with
+`POST /wallet-adjustments/:id/approve` from their own recently authenticated
+session. A request that names an approver in its body is refused with
+`approver_not_accepted`.
+
+- A `requested` adjustment with no decision: ask a second person who holds
+  `wallet-adjustments.approve` to approve or reject it. Requesters can't approve
+  their own adjustment, and nobody can request or approve one on the account they
+  are signed in to. There is no override.
+- A high-value credit/debit, a negative-balance-creating debit, and every
+  reversal need approvals from two people besides the requester. The first one
+  is recorded and moves no money: the adjustment stays `requested`, with
+  `approved_by` naming that person. The second person's approval posts it.
+- With too few people to give the approvals, nothing can be posted. Give another
+  person the platform administrator role; do not share a session.
 
 ### Deterministic retry
 
 Every step is idempotent by deterministic identity: the adjustment id is
 derived from `(operator, canonical request body, optional Idempotency-Key
 header)`, and the ledger-entry id is derived from the adjustment id. Retrying
-`request`, `approve` (`approveAndPost`), or `post` after a timeout or a
-`concurrency_conflict` is always safe -- it converges on the same adjustment
-and never double-posts. Prefer retrying the same command over inventing a
+`request`, `approve` or `reverse` after a timeout or a `concurrency_conflict`
+is always safe -- it converges on the same adjustment and never double-posts.
+The last approval, the ledger entry and the posting (and, for a reversal, the
+mark on the original) are stored together or not at all. Prefer retrying the same command over inventing a
 compensating one.
 
 ### Linked reversal
 
-Reversing a posted adjustment (`POST /wallet-adjustments/:id/reverse`) runs
-its own governed request -> approve -> post lifecycle for a new, linked,
-opposite-direction adjustment; it never edits or deletes the original. A
-reversal of an already-spent-or-paid-out entry is elevated by construction
-and can drive the balance negative -- confirm the elevated approver before
-calling this on a settled adjustment. A retried reversal call reuses the same
-linked reversal id and never posts a second one.
+`POST /wallet-adjustments/:id/reverse` requests a new, linked,
+opposite-direction adjustment and moves no money; it never edits or deletes the
+original. Two other people then approve that request like any elevated
+adjustment. The original stays `posted` until the second approval, which posts
+the reversal and marks the original `reversed`. A reversal can drive the
+balance negative, so both approvers should look at what was already spent or
+paid out. Asking again returns the open request and never posts a second one;
+after a rejected reversal, asking again starts a new one.
 
 ### Customer notice
 
@@ -740,9 +754,10 @@ back:
 1. Engage the kill switch first (`haltNewActions: true`) to stop new
    money-movement decisions.
 2. Leave reads, reconciliation, and reject available.
-3. Roll back the deployable; the event-sourced lifecycle and read model are
-   backward-compatible additive changes, so no data migration is required to
-   roll back application code alone.
+3. Roll back the deployable. No data migration is needed. A release that does
+   not know `settlement.wallet-adjustment.first-approval-recorded.v1` answers an
+   error for an adjustment that has its first approval and waits for its second.
+   Its money has not moved; finish or reject it once the newer release is back.
 4. Run the reconciliation report before disengaging the kill switch to
    confirm no findings were introduced during the incident.
 5. Disengage the kill switch only after the underlying issue is confirmed

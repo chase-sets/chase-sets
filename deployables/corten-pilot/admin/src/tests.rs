@@ -407,6 +407,10 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             ])
         } else if cookie.contains("chase_sets_session=wallet-viewer") {
             actor(&["wallet-adjustments.view"])
+        } else if cookie.contains("chase_sets_session=wallet-holds") {
+            actor(&["wallet-adjustments.view", "payout-review-holds.manage"])
+        } else if cookie.contains("chase_sets_session=wallet-payouts") {
+            actor(&["wallet-adjustments.view", "payouts.platform.view"])
         } else if cookie.contains("chase_sets_session=moderator") {
             actor(&["reported-content.view"])
         } else if cookie.contains("chase_sets_session=reader") {
@@ -551,6 +555,9 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
     }
     if let Some(rest) = uri.path().strip_prefix(WALLET_API) {
         return wallet_api(&method, rest, cookie, &body);
+    }
+    if let Some(rest) = uri.path().strip_prefix(HOLDS_API) {
+        return holds_api(&method, rest, &body);
     }
     if let Some(rest) = uri.path().strip_prefix(SETTLEMENT) {
         return settlement(&method, rest, uri.query().unwrap_or_default(), cookie);
@@ -1126,6 +1133,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             "checklist": [
                 { "key": "photos", "label": "Damage photos", "required": true, "satisfiedAt": "2026-05-06T10:00:00.000Z" },
                 { "key": "tracking", "label": "Carrier tracking", "required": true },
+                { "key": "seller", "label": "Seller's answer", "required": false },
             ],
             "contested": status == "ready-for-support",
             "operatorPolicy": { "deadlineAt": due },
@@ -1176,7 +1184,8 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             Json(detail).into_response()
         }
         (Method::GET, "/ops/req_done" | "/ops/req_unconfirmed") => {
-            let mut detail = row("req_done", "SUP-1001", "resolved", "normal", None);
+            // The ops read keeps the last deadline of a case that is over.
+            let mut detail = row("req_done", "SUP-1001", "resolved", "normal", Some("2099-05-07T18:00:00.000Z"));
             let more = json!({
                 "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
                 "resolution": { "summary": "Refunded five.", "refundAmount": "5.00", "resolvedAt": "2026-05-08T09:00:00.000Z" },
@@ -1224,13 +1233,21 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             Method::GET,
             "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed" | "/ops/req_return_waits_remedy"
             | "/ops/req_return_back_remedy" | "/ops/req_return_back_proposed" | "/ops/req_return_back_refused"
-            | "/ops/req_return_disputed_remedy",
+            | "/ops/req_return_disputed_remedy" | "/ops/req_return_waits_expired" | "/ops/req_return_back_expired"
+            | "/ops/req_return_back_corrected",
         ) => {
             // The last word says whether a remedy decides its refund.
             let (rest, remedy) = match rest.rsplit_once('_') {
                 Some((rest, "remedy")) => (rest, json!({ "remedy": { "remedyId": "rmd_9", "effects": [] } })),
                 Some((rest, "proposed")) => (rest, json!({ "remedy_approval": { "status": "approval-pending" } })),
                 Some((rest, "refused")) => (rest, json!({ "remedy_approval": { "status": "correction-requested" } })),
+                Some((rest, "expired")) => {
+                    (rest, json!({ "remedy_approval": { "status": "expired", "auditTrail": [{ "action": "reservation-reserved" }] } }))
+                }
+                // Support sent it back, and its time ran out after that.
+                Some((rest, "corrected")) => {
+                    (rest, json!({ "remedy_approval": { "status": "expired", "auditTrail": [{ "action": "correction-requested" }] } }))
+                }
                 _ => (rest, json!({})),
             };
             let (id, gate, due, disputed) = match rest {
@@ -9588,6 +9605,11 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     {
         assert!(page_body(&html).contains(text), "{text}: {html}");
     }
+    // Where each step and each offer stands, in words.
+    for words in [">Complete<", ">Incomplete<", ">Optional<", ">Declined<"] {
+        assert!(html.contains(words), "{words}: {html}");
+    }
+    assert!(!html.contains(">declined<"), "{html}");
     assert!(html.contains(r#"name="intent" value="resolve""#), "ready for support recommends Resolve: {html}");
     assert!(!html.contains(r#"value="7.50""#), "an amount is typed for a partial refund, never there already: {html}");
     assert!(html.contains("41.20") && !html.contains("56.83"), "the API's ceiling: {html}");
@@ -9611,6 +9633,9 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     let (status, _, html) = pilot.send(get("/support/requests?requestId=req_done", Some("support-agent"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Refunded five.") && html.contains("Refund still settling"), "{html}");
+    let sheet = &html[html.find("<dialog").expect("the case")..];
+    assert!(sheet.contains(">Not needed<"), "a case that is over waits for nothing: {sheet}");
+    assert!(!sheet.contains("Due in") && !sheet.contains("Incomplete"), "{sheet}");
     assert!(html.contains("<dt>Return label</dt>") && html.contains("refund a label that was bought for this return"), "{html}");
     let (_, _, other) = pilot.send(get("/support/requests?requestId=req_remedy", Some("support-agent"))).await;
     assert!(other.contains("Check in that account whether it was refunded, and request the refund if it"), "{other}");
@@ -9695,8 +9720,18 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
     assert!(waits.contains(record) && waits.contains("so this doesn’t send it"), "{waits}");
     assert!(!waits.contains("releases the refund") && !waits.contains("within minutes"), "{waits}");
     // A proposal that support sent back decides nothing.
-    let refused = sheet("req_return_back_refused").await;
-    assert!(refused.contains("The buyer’s refund goes out after that") && refused.contains(release), "{refused}");
+    for id in ["req_return_back_refused", "req_return_back_corrected"] {
+        let html = sheet(id).await;
+        assert!(html.contains("The buyer’s refund goes out after that") && html.contains(release), "{id}: {html}");
+        assert!(!html.contains("ran out of time"), "{id}: {html}");
+    }
+    // One that ran out holds the refund until support sends it, so no page says that it goes out by itself.
+    let ran_out = sheet("req_return_back_expired").await;
+    assert!(ran_out.contains("ran out of time") && ran_out.contains(release), "{ran_out}");
+    assert!(ran_out.contains("The seller has until May 22, 2099") && !ran_out.contains("refund goes out after"), "{ran_out}");
+    let waits = sheet("req_return_waits_expired").await;
+    assert!(waits.contains(record) && waits.contains("You can send it once the return is recorded"), "{waits}");
+    assert!(!waits.contains("releases the refund") && !waits.contains("within minutes"), "{waits}");
     for id in ["req_1", "req_done", "req_ended_closed"] {
         let html = sheet(id).await;
         assert!(!html.contains(release) && !html.contains(record), "{id}: no return is waited for: {html}");
@@ -16065,13 +16100,13 @@ async fn offer_economics_writes_the_apis_figures_for_the_window_asked() {
 
 const WALLET_API: &str = "/api/settlement/wallet-adjustments";
 
-fn wallet_adjustment(id: &str, status: &str, requested_by: &str, elevation_required: bool) -> Value {
+fn wallet_adjustment(id: &str, status: &str, requested_by: &str, approved_by: Option<&str>) -> Value {
     json!({
         "adjustment_id": id, "status": status, "target_account_id": "acc_1", "display_reference": "WAD-1",
         "direction": "credit", "amount": "25.00", "currency_code": "USD", "reason_code": "fee-correction",
         "explanation": "Refund of a double fee", "evidence_references": ["ord_1"], "reversal_of_adjustment_id": null,
         "reversed_by_adjustment_id": null, "requested_by": requested_by, "requested_at": "2026-10-30T15:00:00.000Z",
-        "self_benefiting": false, "approved_by": null, "approved_at": null, "elevation_required": elevation_required,
+        "self_benefiting": false, "approved_by": approved_by, "approved_at": null, "elevation_required": false,
         "elevation_reasons": [], "elevation_approved_by": null, "rejected_by": null, "rejected_at": null,
         "rejection_reason": null, "posted_at": if status == "posted" { json!("2026-10-30T16:00:00.000Z") } else { Value::Null },
         "available_balance_before": null, "available_balance_after": if status == "posted" { json!("125.00") } else { Value::Null },
@@ -16087,7 +16122,9 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
         let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
         [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)]
     };
-    match (method.clone(), path) {
+    // An account like acc_1 whose holds do not answer.
+    let path = path.replacen("/accounts/acc_holds_down/", "/accounts/acc_1/", 1);
+    match (method.clone(), path.as_str()) {
         (Method::GET, "/accounts/acc_1/summary") => Json(json!({
             "account_id": "acc_1", "currency_code": "USD", "pending_balance_amount": "10.00",
             "available_balance_amount": "-4.50", "total_credited_amount": "300.00", "total_debited_amount": "304.50",
@@ -16098,9 +16135,10 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
         (Method::GET, "/accounts/acc_down/summary") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         (Method::GET, p) if p.ends_with("/summary") => refusal(StatusCode::NOT_FOUND, "not_found", "Account wallet not found."),
         (Method::GET, "/accounts/acc_1/adjustments") => Json(json!({
-            "items": [wallet_adjustment("wad_req", "requested", "usr_2", true), wallet_adjustment("wad_post", "posted", "usr_2", false),
-                wallet_adjustment("wad_mine", "requested", "usr_1", false)],
-            "total": 45, "count": 3
+            "items": [wallet_adjustment("wad_req", "requested", "usr_2", None), wallet_adjustment("wad_post", "posted", "usr_2", Some("usr_3")),
+                wallet_adjustment("wad_mine", "requested", "usr_1", None), wallet_adjustment("wad_second", "requested", "usr_2", Some("usr_3")),
+                wallet_adjustment("wad_first", "requested", "usr_2", Some("usr_1"))],
+            "total": 45, "count": 5
         }))
         .into_response(),
         (Method::GET, "/accounts/acc_1/ledger") => Json(json!({
@@ -16138,20 +16176,20 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
                 "details": [{ "code": "stale_balance_revision", "message": "The wallet balance changed since the preview." }] } })),
         )
             .into_response(),
-        (Method::POST, "") => (StatusCode::CREATED, receipt(), Json(wallet_adjustment("wad_new", "requested", "usr_1", true))).into_response(),
-        (Method::POST, "/wad_req/approve") if sent.get("elevationApprovedByUserId").is_none() => (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": { "code": "conflict", "message": "This Wallet Adjustment requires a second, elevated approval.",
-                "details": [{ "code": "elevated_approval_required", "message": "This Wallet Adjustment requires a second, elevated approval." }] } })),
-        )
-            .into_response(),
-        (Method::POST, "/wad_req/approve") => (receipt(), Json(wallet_adjustment("wad_req", "posted", "usr_2", true))).into_response(),
-        (Method::POST, "/wad_req/reject") => (receipt(), Json(wallet_adjustment("wad_req", "rejected", "usr_2", true))).into_response(),
+        (Method::POST, "") => (StatusCode::CREATED, receipt(), Json(wallet_adjustment("wad_new", "requested", "usr_1", None))).into_response(),
+        (Method::POST, "/wad_req/approve") => {
+            (receipt(), Json(wallet_adjustment("wad_req", "requested", "usr_2", Some("usr_1")))).into_response()
+        }
+        (Method::POST, "/wad_second/approve") => {
+            let mut posted = wallet_adjustment("wad_second", "posted", "usr_2", Some("usr_3"));
+            posted["elevation_approved_by"] = json!("usr_1");
+            (receipt(), Json(posted)).into_response()
+        }
+        (Method::POST, "/wad_req/reject") => (receipt(), Json(wallet_adjustment("wad_req", "rejected", "usr_2", None))).into_response(),
         (Method::POST, "/wad_post/reverse") => {
-            let mut reversal = wallet_adjustment("wad_rev", "posted", "usr_1", true);
+            let mut reversal = wallet_adjustment("wad_rev", "requested", "usr_1", None);
             reversal["reversal_of_adjustment_id"] = json!("wad_post");
-            let mut original = wallet_adjustment("wad_post", "reversed", "usr_2", false);
-            original["reversed_by_adjustment_id"] = json!("wad_rev");
+            let original = wallet_adjustment("wad_post", "posted", "usr_2", Some("usr_3"));
             (StatusCode::CREATED, receipt(), Json(json!({ "original": original, "reversal": reversal }))).into_response()
         }
         (Method::POST, "/wad_down/approve") => StatusCode::BAD_GATEWAY.into_response(),
@@ -16160,6 +16198,101 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
 }
 
 const WALLET_PAGE: &str = "/commerce/wallet-workbench/acc_1";
+const HOLDS_API: &str = "/api/settlement/accounts/acc_1/support-holds";
+
+/// Settlement's holds on an account's sales. Its list is the same after a release, as before the
+/// release projection has read it.
+fn holds_api(method: &Method, rest: &str, body: &str) -> Response {
+    let sent: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let hold = |id: &str, version: i64, flow: &str, status: &str, resolution: Value, releasable: bool| {
+        json!({ "support_request_id": id, "hold_version": version, "order_id": format!("ord_{id}"), "buyer_account_id": "acc_b",
+            "seller_account_id": "acc_1", "flow_type": flow, "status": status, "resolution_type": resolution, "active": true,
+            "opened_at": "2026-10-20T12:00:00.000Z", "updated_at": "2026-10-20T12:00:00.000Z", "releasable": releasable })
+    };
+    match (method.clone(), rest) {
+        (Method::GET, "") => Json(json!({
+            "items": [
+                hold("warning", 4, "stripe-early-fraud-warning", "opened", Value::Null, true),
+                hold("dispute", 9, "stripe-chargeback", "under_review", Value::Null, false),
+                hold("request", 6, "item-not-as-described", "closed", json!("full-refund"), true),
+            ],
+            "total": 104
+        }))
+        .into_response(),
+        (Method::POST, "/warning/release") if sent["holdVersion"] != 4 => {
+            refusal(StatusCode::CONFLICT, "hold_changed", "This hold changed since you saw it. Read it again.")
+        }
+        (Method::POST, "/warning/release") => {
+            Json(json!({ "outcome": "released", "support_request_id": "warning", "hold_version": 4 })).into_response()
+        }
+        _ => refusal(StatusCode::NOT_FOUND, "not_found", "This account has no such hold."),
+    }
+}
+
+#[tokio::test]
+async fn the_wallet_workbench_lists_what_holds_the_sales_and_releases_one_hold_with_a_reason() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(WALLET_PAGE, Some("wallet-holds"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for text in [
+        "Holds on sales",
+        "Fraud warning",
+        "Payment dispute",
+        "under review",
+        "Support request",
+        "full refund",
+        "It has to finish before the hold can be released.",
+        "Showing the 3 longest of 104 holds.",
+        r#"commandfor="wallet-release-warning""#,
+        r#"commandfor="wallet-release-request""#,
+        r#"name="supportRequestId" value="warning""#,
+        r#"name="holdVersion" value="4""#,
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    assert!(!html.contains("wallet-release-dispute"), "a dispute that is still running has no Release: {html}");
+
+    // Reading holds is not releasing them, and the wallet alone shows neither.
+    let (_, _, html) = pilot.send(get(WALLET_PAGE, Some("wallet-payouts"))).await;
+    assert!(html.contains("Fraud warning") && !page_body(&html).contains("show-modal"), "{html}");
+    let before = pilot.calls_to(HOLDS_API).len();
+    let (status, _, html) = pilot.send(get(WALLET_PAGE, Some("wallet-viewer"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("Holds on sales") && pilot.calls_to(HOLDS_API).len() == before, "{html}");
+    let release = "intent=release-support-hold&supportRequestId=warning&holdVersion=4&releaseReason=The+buyer+confirmed+it.";
+    for session in ["wallet-viewer", "wallet-payouts", "wallet-admin"] {
+        let (status, _, _) = pilot.send(post_as(session, WALLET_PAGE, release, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert!(pilot.calls_to(HOLDS_API).iter().all(|c| c.method == Method::GET), "no refused release reached the API");
+
+    // A released hold leaves the page at once, though the list still has it.
+    let (status, _, html) = pilot.send(post_as("wallet-holds", WALLET_PAGE, release, false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let sent = pilot.calls_to(HOLDS_API).into_iter().find(|c| c.method == Method::POST).unwrap();
+    assert_eq!(sent.path, format!("{HOLDS_API}/warning/release"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent.body).unwrap(),
+        json!({ "holdVersion": 4, "reason": "The buyer confirmed it." })
+    );
+    assert!(html.contains("Hold released") && html.contains("Showing the 2 longest of 103 holds."), "{html}");
+    assert!(!html.contains("Fraud warning") && html.contains("Payment dispute"), "{html}");
+
+    // A hold that changed is drawn as it is now, with the reason still typed.
+    let (status, _, html) =
+        pilot.send(post_as("wallet-holds", WALLET_PAGE, &release.replace("holdVersion=4", "holdVersion=3"), false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(html.contains("Hold not released") && html.contains("This hold changed since you saw it."), "{html}");
+    assert!(html.contains(r#"name="holdVersion" value="4""#) && html.contains(">The buyer confirmed it.</textarea>"), "{html}");
+}
+
+#[tokio::test]
+async fn the_wallet_workbench_stands_when_its_holds_cannot_be_read() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/commerce/wallet-workbench/acc_holds_down", Some("wallet-holds"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("The holds could not be loaded right now.") && html.contains("Adjustment history"), "{html}");
+}
 
 #[tokio::test]
 async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_and_the_ledger() {
@@ -16196,16 +16329,23 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
         assert!(html.contains(&format!(r#"<dd class="stats__value">{amount}</dd>"#)), "{amount}: {html}");
     }
     assert!(!html.contains("<span class=\"numeric-value__amount\">\u{2014}</span>"), "{html}");
-    // A requested adjustment that needs an elevated approver asks for one in its Approve dialog;
-    // the operator's own request cannot be approved by them.
-    assert!(
-        html.contains(r#"commandfor="wallet-approve-wad_req""#) && html.contains(r#"name="elevationApprovedByUserId""#),
-        "{html}"
-    );
+    // Each person approves for themselves: no dialog asks for anyone's user ID. The operator can't
+    // approve their own request or give the second approval after the first.
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_req">"#), "{html}");
+    assert!(!html.contains("ApprovedByUserId") && !html.contains("approvedByUserId"), "{html}");
+    assert!(html.contains("One more approval needed") && html.contains("Awaiting second approval"), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_second">"#), "{html}");
+    assert!(html.contains("This is the second approval. It posts $25.00 for Card Vault now."), "{html}");
+    assert!(html.contains("You gave the first approval") && html.contains("Approved by usr_3"), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_first" disabled"#), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-reject-wad_first">"#), "{html}");
     assert!(html.contains("You requested this adjustment"), "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_mine" disabled"#), "{html}");
     assert!(html.contains(r#"id="wallet-approve-wad_mine" role="alertdialog""#), "the confirmation is an alertdialog: {html}");
-    assert!(html.contains(r#"commandfor="wallet-reverse-wad_post""#) && html.contains(r#"name="approvedByUserId""#), "{html}");
+    assert!(
+        html.contains(r#"commandfor="wallet-reverse-wad_post""#) && html.contains("until two other people approve it"),
+        "{html}"
+    );
     // The filters and the pager keep the account's name.
     assert!(html.contains(r#"href="/commerce/wallet-workbench/acc_1?accountName=Card%20Vault&amp;status=posted""#), "{html}");
     assert!(
@@ -16309,23 +16449,20 @@ async fn a_preview_offers_confirm_and_submit_with_its_balance_revision_and_a_req
 #[tokio::test]
 async fn approve_reject_and_reverse_answer_with_their_snapshots_and_refusals_stay_on_their_row() {
     let pilot = Pilot::new().await;
-    let (status, _, html) =
-        pilot.send(post_as("wallet-admin", WALLET_PAGE, "intent=approve-adjustment&adjustmentId=wad_req", false)).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(html.contains("Second approval required") && html.contains("requires a second, elevated approval"), "{html}");
-
-    let approve = "intent=approve-adjustment&adjustmentId=wad_req&elevationApprovedByUserId=usr_9";
+    // The first of two approvals: the row is drawn from the answer, still waiting for the second person.
+    let approve = "intent=approve-adjustment&adjustmentId=wad_req";
     let (status, _, html) = pilot.send(post_as("wallet-admin", WALLET_PAGE, approve, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let sent = pilot.calls_to(WALLET_API).into_iter().rev().find(|c| c.method == Method::POST).unwrap();
-    assert_eq!(
-        (sent.path.as_str(), sent.body.as_str()),
-        ("/api/settlement/wallet-adjustments/wad_req/approve", r#"{"elevationApprovedByUserId":"usr_9"}"#)
-    );
-    assert!(
-        html.contains("Projection catching up") && !html.contains(r#"commandfor="wallet-approve-wad_req""#),
-        "posted now: {html}"
-    );
+    assert_eq!((sent.path.as_str(), sent.body.as_str()), ("/api/settlement/wallet-adjustments/wad_req/approve", "{}"));
+    assert!(html.contains("Projection catching up") && html.contains("Approved by usr_1"), "{html}");
+    assert!(html.contains(r#"commandfor="wallet-approve-wad_req" disabled"#), "the second is another person's: {html}");
+
+    let (status, _, html) =
+        pilot.send(post_as("wallet-admin", WALLET_PAGE, &approve.replace("wad_req", "wad_second"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Approved by usr_3") && html.contains("Approved by usr_1"), "both approvers: {html}");
+    assert!(!html.contains(r#"commandfor="wallet-approve-wad_second""#), "posted now: {html}");
 
     let (status, _, html) = pilot
         .send(post_as("wallet-admin", WALLET_PAGE, "intent=reject-adjustment&adjustmentId=wad_req&rejectionReason=", false))
@@ -16333,17 +16470,14 @@ async fn approve_reject_and_reverse_answer_with_their_snapshots_and_refusals_sta
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Rejected"), "{html}");
 
-    let reverse = "intent=reverse-adjustment&adjustmentId=wad_post&approvedByUserId=usr_8&elevationApprovedByUserId=usr_9&explanation=Wrong%20account";
+    let reverse = "intent=reverse-adjustment&adjustmentId=wad_post&explanation=Wrong%20account";
     let (status, _, html) = pilot.send(post_as("wallet-admin", WALLET_PAGE, reverse, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let sent: Value =
         serde_json::from_str(&pilot.calls_to(WALLET_API).into_iter().rev().find(|c| c.method == Method::POST).unwrap().body)
             .unwrap();
-    assert_eq!(
-        sent,
-        json!({ "approvedByUserId": "usr_8", "elevationApprovedByUserId": "usr_9", "explanation": "Wrong account" })
-    );
-    assert!(html.contains("Reversed by wad_rev") && html.contains("Reverses wad_post"), "{html}");
+    assert_eq!(sent, json!({ "explanation": "Wrong account" }));
+    assert!(html.contains("Reverses wad_post") && !html.contains("Reversed by"), "asked for, not done: {html}");
 
     let (status, _, html) =
         pilot.send(post_as("wallet-admin", WALLET_PAGE, "intent=approve-adjustment&adjustmentId=wad_down", false)).await;

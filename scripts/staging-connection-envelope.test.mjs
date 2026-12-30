@@ -168,7 +168,7 @@ describe("staging aggregate direct backend envelope", () => {
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host passes.
       drains: { advisory: 21, bootstrap: 21 },
-      productionDrains: { bootstrap: 10 },
+      productionDrains: { bootstrap: 12 },
       trigger: 315,
       limit: 394,
       workerMaxConcurrentStarts: 2,
@@ -192,14 +192,14 @@ describe("staging aggregate direct backend envelope", () => {
         steady: 2,
         rolling: 4,
       },
-      // Production's single admitted holder replaces its two starting workers' sessions.
-      nonLockProductionPhases: { steady: 51, rolling: 61, bootstrap: 73 },
-      productionPhases: { steady: 53, rolling: 65, bootstrap: 75 },
-      productionHeadroom: { steady: 41, rolling: 29, bootstrap: 19 },
-      productionRollingTriggerHeadroom: 10,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 71, fitsTrigger: true, fitsLimit: true },
+      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds two beside it.
+      nonLockProductionPhases: { steady: 53, rolling: 63, bootstrap: 75 },
+      productionPhases: { steady: 55, rolling: 67, bootstrap: 77 },
+      productionHeadroom: { steady: 39, rolling: 27, bootstrap: 17 },
+      productionRollingTriggerHeadroom: 8,
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 73, fitsTrigger: true, fitsLimit: true },
     });
-    // The capacity evidence leaves the host out of its totals but counts this pass before
+    // The capacity evidence leaves the host out of its totals but counts these passes before
     // it calls any listener expansion a fit.
     expect(envelope.productionCategoryHost).toBe(NATIVE_HOST_PASS_SESSIONS);
     // Base 573d1a15 had a per-URL bootstrap maximum of four; even with
@@ -384,11 +384,11 @@ describe("staging aggregate direct backend envelope", () => {
       rolling: 12,
       bootstrap: 6,
     });
-    // Each further listener per process adds two to production's rollout: five reach its trigger, six pass it.
+    // Each further listener per process adds two to production's rollout: four reach its trigger, five pass it.
     expect(
-      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 7 }).productionPhases.rolling,
+      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 6 }).productionPhases.rolling,
     ).toBe(75);
-    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 8 })).toThrow(
+    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 7 })).toThrow(
       "Production direct backend envelope exceeds",
     );
     for (const key of ["apiWorkSignalPoolMax", "productionApiWorkSignalPoolMax"]) {
@@ -411,9 +411,9 @@ describe("staging aggregate direct backend envelope", () => {
     ).toEqual({ steady: 2, rolling: 4, representative: 2, advisory: 2, bootstrap: 2 });
     // Production would count a scaler as soon as it rendered one.
     expect(enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 }).productionPhases).toEqual({
-      steady: 55,
-      rolling: 69,
-      bootstrap: 77,
+      steady: 57,
+      rolling: 71,
+      bootstrap: 79,
     });
     for (const key of ["kedaScalerSessions", "productionKedaScalerSessions"]) {
       for (const value of [NaN, undefined, -1]) {
@@ -503,9 +503,15 @@ describe("staging aggregate direct backend envelope", () => {
     const input = loadStagingConnectionEnvelopeInputs();
     // Read from the rendered worker values. The widest groups both workers list are market and market-trades: six
     // sources, the target and control.
-    // Staging lists production's groups and one of its own among them.
+    // Staging lists production's groups, one of its own among them and nine after them.
     const shared = input.nativeProjectionGroups.replace(",collision-case,", ",");
-    expect(shared).toBe(input.productionNativeProjectionGroups);
+    expect(shared).toBe(
+      [
+        input.productionNativeProjectionGroups,
+        "inventory-supply,measure-publish,repricing-signal",
+        "card-variant,listing-stock,observe-retry,order-webhook,account-closure,magic-link-email",
+      ].join(","),
+    );
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(8);
     expect(nativeHostPassSessions("market-trades", true)).toBe(8);
     expect(input.productionNativeProjectionGroups).toBe(
@@ -541,12 +547,14 @@ describe("staging aggregate direct backend envelope", () => {
     const base = enforceStagingConnectionEnvelope({
       ...input,
       nativeJobs: "",
+      productionNativeJobs: "",
       nativeProjectionGroups: "",
       productionNativeProjectionGroups: "",
     });
     const wide = enforceStagingConnectionEnvelope({
       ...input,
       nativeJobs: "",
+      productionNativeJobs: "",
       nativeProjectionGroups: "sell-list",
       productionNativeProjectionGroups: "sell-list",
     });
@@ -577,12 +585,13 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
-    // Staging hands the host two long jobs, and no environment one that waits on another service.
+    // Staging hands the host two long jobs and production one, and no environment one that waits on another service.
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
       /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|payment/u,
     );
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(4);
-    expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(0);
+    // Production's works in Pricing alone.
+    expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
     expect(nativeDispatchPassSessions("retention-sweeps", true)).toBe(0);
     // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.

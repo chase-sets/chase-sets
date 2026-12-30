@@ -13,6 +13,7 @@ import {
   normalizeSupportResolutionForReplay,
   type SupportResponsibilityReasonDefinition,
 } from "../domain/responsibility";
+import { fullSupportRefundAmount, type SupportOrderRefundBasis } from "../domain/order-refund";
 import type { RemedyCasePresentation, RemedyExecution } from "../domain/remedy";
 import { remedyApprovalExpired, type RemedyApprovalWorkflow } from "../domain/remedy-approval";
 import { projectSupportReturnEnding, type SupportOperationsReturnEnding } from "../domain/return-ending";
@@ -149,7 +150,15 @@ function operatorDeadline(
   return deadlines.sort((left, right) => Date.parse(left) - Date.parse(right))[0] ?? null;
 }
 
-function operatorRefundCap(row: Pick<SupportRequestListRow, "affected_line_items">) {
+function operatorRefundCap(
+  row: Pick<SupportRequestListRow, "affected_line_items" | "flow_type">,
+  basis: SupportOrderRefundBasis | null | "unknown",
+) {
+  if (basis === "unknown") return null;
+  if (basis) {
+    const lines = Array.isArray(row.affected_line_items) ? row.affected_line_items : [];
+    return fullSupportRefundAmount(basis, normalizeFlowType(row.flow_type), lines);
+  }
   if (!Array.isArray(row.affected_line_items) || row.affected_line_items.length === 0) return null;
   let totalCents = 0n;
   for (const rawLine of row.affected_line_items) {
@@ -179,7 +188,12 @@ function operatorRefundPrefill(row: OperatorPolicySource, cap: string | null) {
   return cap;
 }
 
-export function projectSupportOperatorPolicy(row: OperatorPolicySource, now: string): SupportOperatorPolicy {
+/** `basis` is what the order's refund is worked out from. While it is "unknown" no amount is suggested. */
+export function projectSupportOperatorPolicy(
+  row: OperatorPolicySource,
+  now: string,
+  basis: SupportOrderRefundBasis | null | "unknown" = null,
+): SupportOperatorPolicy {
   const deadlineAt = operatorDeadline(row);
   const recommendedAction =
     row.status === "ready-for-support"
@@ -187,7 +201,7 @@ export function projectSupportOperatorPolicy(row: OperatorPolicySource, now: str
       : deadlineAt !== null && Date.parse(deadlineAt) <= Date.parse(now)
         ? "escalate"
         : "response";
-  const refundCap = operatorRefundCap(row);
+  const refundCap = operatorRefundCap(row, basis);
   return {
     deadlineAt,
     recommendedAction,
@@ -195,7 +209,7 @@ export function projectSupportOperatorPolicy(row: OperatorPolicySource, now: str
       ({ operatorSelectable }) => operatorSelectable,
     ),
     refundCap,
-    refundPrefill: operatorRefundPrefill(row, refundCap),
+    refundPrefill: basis === "unknown" ? null : operatorRefundPrefill(row, refundCap),
   };
 }
 
@@ -503,6 +517,13 @@ const SUPPORT_OPERATIONS_QUEUE_FLOW_TYPES = new Set([
   "payment-problem",
 ]);
 
+/** What a return for refund waits for, by the step staff ask for, and since when. */
+const SUPPORT_RETURN_STEPS = new Map([
+  ["delivery", { gate: "awaiting-return-delivery", since: "(resolution->>'resolvedAt')::timestamptz" }],
+  ["check", { gate: "awaiting-return-inspection", since: "return_delivered_at" }],
+  ["decision", { gate: "return-condition-disputed", since: "return_condition_disputed_at" }],
+]);
+
 export async function listSupportOperationsQueue(
   db: PgQueryable,
   params: Readonly<{
@@ -516,6 +537,8 @@ export async function listSupportOperationsQueue(
     flowType?: string;
     contested?: boolean;
     overdue?: boolean;
+    /** `delivery`, `check` or `decision`: every return that waits for it, the longest wait first. */
+    returnStep?: string;
   }>,
 ): Promise<{ items: SupportOperationsRequestListRow[]; total: number }> {
   const { limit, offset } = normalizePageParams(params);
@@ -574,6 +597,9 @@ export async function listSupportOperationsQueue(
       )`);
   }
 
+  const returnStep = SUPPORT_RETURN_STEPS.get(params.returnStep ?? "") ?? null;
+  if (returnStep) conditions.push(`return_refund_gate_status = '${returnStep.gate}'`);
+
   const extraFilterSql = conditions.map((condition) => `AND ${condition}`).join("\n       ");
   const limitParam = values.length + 1;
   const offsetParam = values.length + 2;
@@ -595,7 +621,7 @@ export async function listSupportOperationsQueue(
   )`;
   // Keep the clock parameter typed in both views; PostgreSQL can fold the
   // explicit-view TRUE branch without applying triage admission.
-  const admissionPredicate = `(${status || search ? "TRUE" : "FALSE"} OR ${activeStatusPredicate})`;
+  const admissionPredicate = `(${status || search || returnStep ? "TRUE" : "FALSE"} OR ${activeStatusPredicate})`;
   const [countResult, itemsResult] = await Promise.all([
     db.query<{ count: string }>(
       `SELECT COUNT(*) AS count
@@ -608,7 +634,7 @@ export async function listSupportOperationsQueue(
       `${listSelect}
        WHERE ${admissionPredicate}
          ${extraFilterSql}
-       ORDER BY
+       ORDER BY${returnStep ? ` ${returnStep.since} ASC NULLS LAST,` : ""}
          CASE WHEN ${contestedCaseSql} THEN 0 ELSE 1 END,
          LEAST(
            COALESCE(seller_response_due_at, 'infinity'::timestamptz),
@@ -752,9 +778,9 @@ function normalizeSweepLimit(limit: number | undefined) {
 export async function listSupportRequestsPastSellerResponseDeadline(
   db: PgQueryable,
   params: Readonly<{ now: string; limit?: number }>,
-): Promise<readonly SupportRequestSweepCandidateRow[]> {
-  const result = await db.query<SupportRequestSweepCandidateRow>(
-    `SELECT support_request_id, flow_type, opened_at::text AS opened_at,
+): Promise<readonly (SupportRequestSweepCandidateRow & Readonly<{ order_id: string }>)[]> {
+  const result = await db.query<SupportRequestSweepCandidateRow & Readonly<{ order_id: string }>>(
+    `SELECT support_request_id, order_id, flow_type, opened_at::text AS opened_at,
             seller_response_due_at::text AS seller_response_due_at
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'

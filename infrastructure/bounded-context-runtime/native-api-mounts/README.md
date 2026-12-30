@@ -37,7 +37,8 @@ the host turns that into the `Chase-Sets-Commit-*` headers.
 A handler that learns from the database that the TypeScript API has to answer returns
 `Answer::relayed()`, and the host sends the request on as it came, without a body. This is for a read
 that in some state of the data stores something. It holds for `GET` and `HEAD` only, and only before
-the handler has stored anything. What the request itself shows belongs in `Mount::relayed`.
+the handler has stored anything. The host does the same by itself with a read that needs more memory
+than one answer may have. What the request itself shows belongs in `Mount::relayed`.
 
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
 calls with the caller's membership, role and own session. For every other context it is `answer`.
@@ -45,7 +46,8 @@ calls with the caller's membership, role and own session. For every other contex
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
-conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
+conversions, `money` counts in whole cents, `instant` tells
+a time that can be recorded, and `Limiter` is the policy-backed rate limiter.
 
 About the wait:
 
