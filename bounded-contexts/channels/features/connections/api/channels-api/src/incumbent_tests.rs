@@ -31,6 +31,8 @@ const SYNC_ROUTES: &str = include_str!("../../../../outbound-sync/api/route.ts")
 const SYNC: &str = include_str!("../../../../outbound-sync/api/runtime.ts");
 const HOLDS: &str = include_str!("../../../../outbound-sync/api/staged-holds.ts");
 const HOLD: &str = include_str!("../../../../outbound-sync/domain/staged-hold.ts");
+const HELD: &str = include_str!("../../../../outbound-sync/domain/held-raise.ts");
+const RAISE: &str = include_str!("../../../../tcgplayer-orders/read-model/raise-hold.ts");
 const SYNC_CONTRACTS: &str = include_str!("../../../../outbound-sync/domain/contracts.ts");
 const UNCONFIRMED: &str =
     include_str!("../../../../outbound-sync/read-model/unconfirmed-listings.ts");
@@ -412,9 +414,10 @@ fn the_typescript_is_the_one_this_follows() {
             HOLDS,
             "export async function readStagedHolds(",
             "",
-            0x3f57_5466_5703_2f30,
+            0x6b04_cb2c_5f6d_b01a,
         ),
-        (HOLD, "const holds = {", "", 0x55c2_3577_72ea_9d68),
+        (HOLD, "const holds = {", "", 0xe19a_3b10_0ecb_9606),
+        (RAISE, "const overdueMs =", "", 0x3599_cc30_db07_ce04),
         (
             SYNC_CONTRACTS,
             "export const stagedHoldReasons = [",
@@ -455,7 +458,7 @@ fn the_typescript_is_the_one_this_follows() {
             SALES,
             "export async function setSaleAbsorption(",
             "\n}\n",
-            0x6186_b4a7_3b81_9bae,
+            0x820e_d382_460b_b7cb,
         ),
         (
             ORDERS,
@@ -1018,6 +1021,17 @@ fn a_statement_is_the_typescript_ones() {
             "const result = await db.query<{ reason: string;",
         ),
         (
+            holds::RAISES,
+            HOLDS,
+            "const waiting = await db.query<{ connection_id: string;",
+        ),
+        (holds::READING, RAISE, "await db.query<{ enabled: boolean;"),
+        (
+            holds::UNRECORDED,
+            RAISE,
+            "await db.query<{ sku: string | null }>(",
+        ),
+        (
             holds::UNCONFIRMED,
             UNCONFIRMED,
             "const { rows } = await db.query<UnconfirmedHold>(",
@@ -1157,7 +1171,9 @@ fn a_statement_is_the_typescript_ones() {
         // node-postgres gives the server a parameter without its type, this host as text.
         let told = match from.contains("SummaryRow") {
             true => statement.replace("::timestamptz", ""),
-            false => statement.replace("days => $2::int)", "days => $2)"),
+            false => statement
+                .replace("days => $2::int)", "days => $2)")
+                .replace("due_at>$2::timestamptz", "due_at>$2"),
         };
         let pieces = template(source, from);
         let (first, rest) = pieces.split_first().unwrap();
@@ -1176,9 +1192,9 @@ fn a_statement_is_the_typescript_ones() {
 /// Each statement of a change is the TypeScript's own too. That one gives the server no type for a time.
 #[test]
 fn a_change_is_the_typescript_ones() {
-    use sale_changes::{AGAIN, ANSWERED, BUSY, CONSUMER, EXPORTED, LOCK, OFF, ON, OWNED};
+    use sale_changes::{AGAIN, ANSWERED, BUSY, CONSUMER, EXPORTED, LISTED, LOCK, OFF, ON, OWNED};
     use sale_changes::{RECORDED, STATUS};
-    let of_sales = [LOCK, STATUS, OFF, EXPORTED, ON, AGAIN].map(|sql| (sql, SALES));
+    let of_sales = [LOCK, STATUS, OFF, EXPORTED, ON, AGAIN, LISTED].map(|sql| (sql, SALES));
     let of_orders = [OWNED, CONSUMER, BUSY, ANSWERED, RECORDED].map(|sql| (sql, ORDERS));
     let of_drift = {
         use answers::statements::{
@@ -1317,6 +1333,10 @@ fn a_constant_is_the_typescript_ones() {
         "} as const",
     );
     assert!(tries.contains(&format!("\n  tries: {},\n", holds::TRIES)));
+    let held = constant(HELD, "export const heldRaiseReason");
+    assert_eq!(held, holds::RAISE_HELD);
+    assert!(RAISE.contains("\nconst overdueMs = 900_000;\n"));
+    assert_eq!(holds::OVERDUE, 900_000);
     let minute = part(LOOK, "const minute = ", ";");
     assert_eq!(minute, "const minute = 60_000");
     assert!(LOOK.contains("\n  staleMs: 720 * minute,\n"));

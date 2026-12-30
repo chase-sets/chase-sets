@@ -36,6 +36,10 @@ pub const AGAIN: &str = "UPDATE channel_order_history_members AS m SET recorded_
      FROM channel_order_history AS h
      WHERE m.connection_id=$1 AND h.account_id=$2 AND h.order_number=m.order_number AND h.sold_at>=$3::timestamptz";
 
+/// A list read before now cannot show a sale made while they were off, so it is read again from its start.
+pub const LISTED: &str = "UPDATE channel_order_history_scans SET new_orders_read=false,new_orders_due_at=NULL,new_orders_offset=0
+     WHERE connection_id=$1 AND account_id=$2";
+
 pub const OWNED: &str = "SELECT 1 FROM channel_connections WHERE connection_id=$1 AND account_id=$2 AND provider_key='tcgplayer'";
 
 /// What interprets an order holds this row while it says so.
@@ -163,6 +167,7 @@ async fn turn_on(session: &mut Session, account: &str, id: &str, now: &str) -> R
         (since, Type::TEXT),
     ];
     session.execute(AGAIN, &binds).await?;
+    session.execute(LISTED, &binds[..2]).await?;
     Ok(())
 }
 

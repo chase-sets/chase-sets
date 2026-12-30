@@ -24,7 +24,7 @@ export const channels: Subject = {
       `INSERT, UPDATE ON channel_drift_decisions, channel_outbound_lanes, channel_outbound_operations,
         channels_ebay_listing_looks`,
       "SELECT, INSERT ON channel_drift_decision_operations",
-      "UPDATE ON channel_order_attention, channel_order_observations",
+      "UPDATE ON channel_order_attention, channel_order_history_scans, channel_order_observations",
       "SELECT, UPDATE ON channel_order_consumer, channel_order_history_members",
       // The files of orders they upload.
       "INSERT ON channel_order_history",

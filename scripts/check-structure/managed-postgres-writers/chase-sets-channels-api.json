@@ -36,14 +36,14 @@
     "src/history.rs": "3270c197d83566d4acfda4b71779b9490a8f218b5e6d8b7e8664fea618f6e853",
     "src/history/file.rs": "22e5b8d514351b9e7f4c27a81dc3d83e668234878bca8261942e1efed4f16560",
     "src/history/upload.rs": "5f666162e043de3189c893f9d2767e0c819a1cf66d1295eaaadce43799802024",
-    "src/holds.rs": "7edf54cfd086b4519accdb96ccd4ac9766879cf178e5bf210f8cb88242e8871f",
-    "src/incumbent_tests.rs": "07c66aed2cec3a88167668373eb7857fd39aa6b873e6bdec5a82a8fdb0f9cafc",
+    "src/holds.rs": "fb202a9b457cd88312bb320a5c7f5382c99da1ea921f48ea724b2ff606e658f2",
+    "src/incumbent_tests.rs": "fe9d750afc60da5fe036939c84b5a8785a14d716fae5ed94a7deb8f5af4d6c83",
     "src/lib.rs": "5325428fb766d981091f2e475514c23089235fa1be95dad7bf4465e726011ffd",
     "src/operations.rs": "466f73f6ceec5b4afdf3e939847c22a127d8f5b55b268fc2a65ac92a73d3edc7",
     "src/outbound_tests.rs": "0df5af5d0bf67a5b64a4beab1a30e1cd83ac7e4cd36baf1449f2c5009f1231ba",
     "src/publication.rs": "d6e814d3fddbf24766351c7d884f4f33d3c4c204af38cb627cf0773b6e09db78",
     "src/routes.rs": "4fd68080995df9dc60a9e97842ccef1f4689bfe4233e0bc301d68b5cd6d48610",
-    "src/sale_changes.rs": "ae5e25acea9a839b83bcfd8f0a24e7c4f59ea586ae5b1415a012718aceb34b08",
+    "src/sale_changes.rs": "be8363185b21246f24e34e1e1dd169b1705f9ac77b4649519e2d7f73cab58231",
     "src/sales.rs": "afd6b5c8baacb6495f6d95a24c9fc2dc340133ffc949ff02d4f55335acdfdcd5"
   }
 }

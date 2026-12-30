@@ -266,6 +266,41 @@ decoded (`killSwitch === null`), outbound work for every connection is held,
 not released. A malformed policy write is safe; a missing or corrupt policy
 read is not silently permissive.
 
+### Quantities That Wait To Go Up On TCGplayer
+
+An automatic upload never raises a quantity on TCGplayer while Chase Sets can't
+be sure that every sale there was taken out of stock. Lower quantities, delists
+and price changes go on. This is not a fault to clear by hand: a raise goes out
+by itself, usually within minutes of its cause ending and after 30 minutes at
+most while a paired extension checks in.
+
+Count what waits, with a read-only query:
+
+```sql
+SELECT o.connection_id, count(DISTINCT o.channel_listing_id) AS listings,
+       a.absorb_from IS NOT NULL AS automatic_sales_on,
+       COALESCE(s.new_orders_read AND s.new_orders_due_at > now() - interval '15 minutes', false) AS orders_read
+FROM channel_outbound_operations o
+LEFT JOIN channel_order_absorption a ON a.connection_id = o.connection_id
+LEFT JOIN channel_order_history_scans s
+  ON s.connection_id = a.connection_id AND s.account_id = a.account_id
+WHERE o.status = 'pending' AND o.last_rejection_code = 'staged-raise-held'
+GROUP BY o.connection_id, a.absorb_from, s.new_orders_read, s.new_orders_due_at
+ORDER BY listings DESC;
+```
+
+1. `automatic_sales_on` is false: the seller has to turn on automatic sales. The
+   sync page tells them. Don't turn it on for them.
+2. `orders_read` is false: the extension has not finished reading the orders
+   waiting to ship, or has not read them again for a while. It must be open,
+   signed in to TCGplayer and up to date. An older extension that can't list only
+   those orders holds raises until it is updated.
+3. Both are true: a sale is not recorded yet, or the details of an order are
+   still to be read. The seller finds the order under automatic sales. The hold
+   covers the listings of that sale's SKUs only, unless a line names no SKU.
+
+Don't edit these rows. To send a raise at once, the seller can prepare a file and
+upload it themselves: that path is not held.
 ### Degraded Manual Mode
 
 When the connector is absent or is paired but failing, Channel Health

@@ -25,7 +25,7 @@ import * as fresh from "./freshness";
 import type { Subscribed } from "./freshness";
 import { ago, hour, minute } from "./times";
 
-const { selling, ebay, setup, gone, resting, quiet, ofRecovery } = connections;
+const { selling, ebay, setup, gone, resting, quiet, ofRecovery, ofStranger } = connections;
 
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "channels").query(sql, [...values]);
@@ -186,6 +186,143 @@ export async function asked(bench: Bench) {
 }
 
 type Progress = Readonly<{ history: Readonly<{ status: string; nextAction: string | null }> }>;
+
+type Held = Readonly<{ items: readonly Readonly<{ heldListings: number; summary: string }>[] }>;
+const why = [
+  ["off", "Turn on automatic sales"],
+  ["unread", "until it can read your TCGplayer orders"],
+  ["unrecorded", "until a sale made there is recorded"],
+] as const;
+
+/** What keeps quantities from going up on TCGplayer is read as it is asked for, connection by connection. */
+export async function raises(bench: Bench) {
+  const { compare, at } = bench;
+  /** What each connection is told, in their order: why, and of how many listings. */
+  const told = async (name: string, wanted: readonly string[], caller: "owner" | "stranger" = "owner") => {
+    const { native } = await compare.same(`raises: ${name}`, 200, at(holds, caller));
+    const found = native
+      .json<Held>()
+      .items.flatMap(({ heldListings, summary }) =>
+        why.filter(([, words]) => summary.includes(words)).map(([reason]) => `${reason} ${heldListings}`),
+      );
+    compare.note(`raises: ${name}`, found.join() === wanted.join() ? null : `told ${found.join()}`);
+  };
+  const put = (sql: string, ...values: readonly unknown[]) => everywhere(bench, sql, values);
+  const code = "staged-raise-held";
+  const hold = (connection: number, from: string | null, to: string | null) =>
+    put(
+      `UPDATE channel_outbound_operations SET last_rejection_code = $3
+        WHERE connection_id = $1 AND status IN ('pending', 'in-flight') AND last_rejection_code IS NOT DISTINCT FROM $2`,
+      named(connection),
+      from,
+      to,
+    );
+  await told("when none waits", []);
+  // One of them is being sent, which is not one that waits.
+  await hold(selling, null, code);
+  await hold(quiet, "staged-session", code);
+  await hold(resting, "staged-overflow", code);
+  await hold(ofStranger, "staged-overflow", code);
+  await told("a list nobody read, and sales that are off", ["unread 7", "off 1"]);
+  await told("another account's", ["off 1"], "stranger");
+
+  const list = (due: string, isRead = true) =>
+    put(
+      `UPDATE channel_order_history_scans SET new_orders_read = $2, new_orders_due_at = ${due} WHERE connection_id = $1`,
+      named(selling),
+      isRead,
+    );
+  for (const [due, isRead, wanted] of [
+    ["now() + interval '1 hour'", true, "unrecorded 7"],
+    ["now() - interval '10 minutes'", true, "unrecorded 7"],
+    ["now() - interval '20 minutes'", true, "unread 7"],
+    ["NULL", true, "unread 7"],
+    ["now() + interval '1 hour'", false, "unread 7"],
+  ] as const) {
+    await list(due, isRead);
+    await told(`a list ${isRead ? "that was read" : "that was not"}, due ${due}`, [wanted, "off 1"]);
+  }
+  await list("now() + interval '1 day'");
+
+  await put(
+    `INSERT INTO channel_order_history_members (connection_id, order_number, scan_id, new_order)
+      SELECT connection_id, 'parity', scan_id, true FROM channel_order_history_scans WHERE connection_id = $1`,
+    named(selling),
+  );
+  const member = (change: string) =>
+    put(`UPDATE channel_order_history_members SET ${change} WHERE connection_id = $1`, named(selling));
+  await told("an order on the list nobody read", ["unread 7", "off 1"]);
+  await member("missing = true");
+  await told("one that is missing", ["unread 7", "off 1"]);
+  await member("new_order = false");
+  await told("one that is not new", ["unrecorded 7", "off 1"]);
+  await member("new_order = true, checked = true");
+  await told("one that was read", ["unrecorded 7", "off 1"]);
+  await member("checked = false, scan_id = '00000000-0000-4000-8000-000000000099'");
+  await told("one of an earlier list", ["unrecorded 7", "off 1"]);
+  await put("DELETE FROM channel_order_history_members WHERE connection_id = $1", named(selling));
+
+  const gaps = (from: string, to: string) =>
+    put(
+      "UPDATE channel_order_observations SET state = $3 WHERE connection_id = $1 AND state = $2",
+      named(selling),
+      from,
+      to,
+    );
+  await gaps("gap", "expired");
+  await told("a sale the seller is asked about", ["unrecorded 7", "off 1"]);
+  const question = (resolved: string) =>
+    put(
+      `UPDATE channel_order_attention SET resolved_at = ${resolved}
+        WHERE connection_id = $1 AND reason = 'tcgplayer-order-in-snapshot-interval'`,
+      named(selling),
+    );
+  await question("now()");
+  await told("sales that are all recorded", ["off 1"]);
+  const first = async (state: string, record: unknown) =>
+    put(
+      "UPDATE channel_order_observations SET state = $1, record = $2 WHERE provider_event_id = 'event-1'",
+      state,
+      JSON.stringify(record),
+    );
+  const sale = { kind: "order", lines: [{ productId: "1", skuId: null, quantity: 1 }] };
+  for (const [name, state, record, wanted] of [
+    ["a sale that waits", "pending", sale, ["unrecorded 7", "off 1"]],
+    ["a sale that is being recorded", "processing", sale, ["unrecorded 7", "off 1"]],
+    ["a sale without lines", "pending", { kind: "order", lines: [] }, ["unrecorded 7", "off 1"]],
+    ["a sale that says nothing", "pending", {}, ["unrecorded 7", "off 1"]],
+    ["a summary", "pending", { ...sale, kind: "summary" }, ["off 1"]],
+    ["a sale that is no order", "invalid", sale, ["off 1"]],
+  ] as const) {
+    await first(state, record);
+    await told(name, wanted);
+  }
+  await first("pending", { kind: "order", lines: 7 });
+  await failsAlike(bench, "raises: a sale nobody can read", at(holds, "owner"), "private, no-store");
+  await first("completed", sale);
+  await told("sales that are all recorded again", ["off 1"]);
+
+  await put(
+    `UPDATE channel_order_absorption SET absorb_from = NULL, interval_from = NULL, snapshot_id = NULL,
+      snapshot_captured_at = NULL WHERE connection_id = $1`,
+    named(selling),
+  );
+  await told("sales that are off for both", ["off 7", "off 1"]);
+  await put(
+    `UPDATE channel_order_absorption SET absorb_from = $2::timestamptz, interval_from = $2::timestamptz,
+      snapshot_id = 'snapshot-3', snapshot_captured_at = $2::timestamptz WHERE connection_id = $1`,
+    named(selling),
+    ago(72 * hour),
+  );
+  await list("NULL", false);
+  await question("NULL");
+  await gaps("expired", "gap");
+  await hold(selling, code, null);
+  await hold(quiet, code, "staged-session");
+  await hold(resting, code, "staged-overflow");
+  await hold(ofStranger, code, "staged-overflow");
+  await told("when none waits any more", []);
+}
 
 /** Everything a scan of the seller's history may wait for, and what else says that the seller must sign in. */
 export async function scans(bench: Bench) {

@@ -103,6 +103,7 @@ async function tell(
 const changed = [
   ["channel_order_absorption", "connection_id"],
   ["channel_order_history_members", "connection_id, order_number"],
+  ["channel_order_history_scans", "connection_id"],
   ["channel_order_attention", "connection_id, order_reference, reason"],
   ["channel_order_observations", "provider_event_id"],
 ] as const;
@@ -287,6 +288,12 @@ export async function absorbed(bench: Bench) {
     [[named(selling), named(quiet)], accounts.owner],
   );
   const step = async (name: string, enabled: boolean, connection: number) => {
+    // The orders that wait to ship were read up to the second page.
+    await everywhere(
+      bench,
+      "UPDATE channel_order_history_scans SET new_orders_read = true, new_orders_due_at = $1, new_orders_offset = 50",
+      [ago(-hour)],
+    );
     for (const door of doors) {
       const { native } = await compare.same(`${name}, ${door}`, 200, turn(bench, enabled, connection), { door });
       expected(bench, name, native, () => native.json<Readonly<{ enabled: boolean }>>().enabled, enabled);

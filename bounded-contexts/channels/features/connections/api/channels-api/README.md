@@ -85,8 +85,8 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
    history is read first, and one that holds an event nobody can read is 500 and stays as it is.
 2. Turning automatic sales on fixes from when they count: now, or the time of the newest live export where
    that is later and known. It is one transaction under the advisory lock that whatever settles the
-   connection's history takes. Sales already read since then are marked to be read once more. Turning them on
-   again keeps the time.
+   connection's history takes. Sales already read since then are marked to be read once more, and the
+   orders that wait to ship are listed again from the start. Turning them on again keeps the time.
 3. An answer for an order closes what is open of it, under the lock of the connection's row in
    `channel_order_consumer`. An order that is being worked on is 409 `order-busy`. `record` closes only what
    was sold while stock was read, and lets the workers record it.
@@ -132,9 +132,9 @@ The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_UR
 2. `channel_reconciliation_state`, `channel_reconciliation_items`, `channel_reconciliation_findings`,
    `channel_drift_decisions`, `channel_outbound_lanes` and `channel_outbound_operations`.
 3. `channel_order_absorption`, `channel_order_attention`, `channel_order_history`,
-   `channel_order_history_scans`, `channel_order_lines`, `channel_order_observations`,
-   `channel_fulfillment_orders`, `channels_ebay_order_lines`, `channels_ebay_sale_links` and
-   `channels_ebay_listing_looks`.
+   `channel_order_history_members`, `channel_order_history_scans`, `channel_order_lines`,
+   `channel_order_observations`, `channel_fulfillment_orders`, `channels_ebay_order_lines`,
+   `channels_ebay_sale_links` and `channels_ebay_listing_looks`.
 4. `channel_inventory_snapshots` and `channel_inventory_snapshot_rows`.
 5. `channel_connection_attention`, `channel_connection_health`, `channel_live_export_operations`,
    `channel_order_pull_operations`, `channel_sync_runs` and `channels_manual_sync_clamp_status`.
@@ -152,7 +152,7 @@ The changes need these too:
 
 1. `INSERT` and `UPDATE` on `channel_order_absorption`, `channel_drift_decisions`, `channel_outbound_lanes`,
    `channel_outbound_operations` and `channels_ebay_listing_looks`.
-2. `UPDATE` on `channel_order_attention` and `channel_order_observations`, and on
+2. `UPDATE` on `channel_order_attention`, `channel_order_history_scans` and `channel_order_observations`, and on
    `channel_reconciliation_state`, `channel_reconciliation_items` and `channels_channel_listing_links`, whose
    rows an answer only locks.
 3. `SELECT` and `INSERT` on `channel_drift_decision_operations`, and `SELECT` and `UPDATE` on
@@ -206,6 +206,10 @@ In the other contexts it needs `SELECT` on:
     units, and one that would end in half a character ends before it. The TypeScript tells the half.
 12. A pause looks at the connection once more where somebody changed it between the look and the event, and
     answers what it is then. The TypeScript answers 500, and the same pause sent again finds what was stored.
+13. Why a quantity may not go up on TCGplayer is read as `sync/holds` is asked, per connection. The first of
+    these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
+    for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
+    none is true any more, the changes that still wait are not told.
 
 ## Proof
 
