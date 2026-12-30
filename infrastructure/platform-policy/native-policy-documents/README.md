@@ -31,6 +31,10 @@ document as it is stored, and `in_force` gives a context only the value.
 `Document`, `Maker`, `history` and `overlap` are open to a context that stores something besides, as Commercial
 Terms does with its schedules and agreements.
 
+`consent::version` tells which version of a consent text is in force, by the events of its activation authority
+and never by a policy document. A history that no command writes is a failure (500). It needs `SELECT` on
+`event_store_events` only.
+
 `body` reads a request as JavaScript does. One that is no JSON fails (500), and so does one with half of a
 surrogate pair. `instant` reads the forms of a time that `isIsoInstant` takes and PostgreSQL reads the same way.
 

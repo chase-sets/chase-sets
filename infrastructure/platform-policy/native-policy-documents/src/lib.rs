@@ -1,8 +1,10 @@
 //! How staff make and change a policy document, for the contexts of the platform API's native host that keep
 //! such documents. README.md says what a context brings and what it gets. The TypeScript is
-//! `platform-policy`: `commands.ts`, `domain.ts`, `queries.ts` and `runtime.ts`.
+//! `platform-policy`: `commands.ts`, `consent-activation-authority.ts`, `domain.ts`, `queries.ts` and
+//! `runtime.ts`.
 
 pub mod body;
+pub mod consent;
 #[cfg(test)]
 mod incumbent_tests;
 pub mod instant;

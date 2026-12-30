@@ -684,6 +684,7 @@ dependencies = [
  "chase-sets-marketplace-offer-runner",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
