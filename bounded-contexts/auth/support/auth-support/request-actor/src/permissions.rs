@@ -52,14 +52,18 @@ pub fn of_role(role: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, permissions)| permissions)
 }
 
-/// What the member an agent acts for holds, as far as the grant's scopes cover it.
-pub fn of_agent(scopes: &Value, role: &str, user: Option<&User>) -> Vec<&'static str> {
-    let granted: Vec<&str> = scopes
+/// A grant's scopes, also those that are none.
+pub fn granted(scopes: &Value) -> impl Iterator<Item = &str> {
+    scopes
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .collect();
+}
+
+/// What the member an agent acts for holds, as far as the grant's scopes cover it.
+pub fn of_agent(scopes: &Value, role: &str, user: Option<&User>) -> Vec<&'static str> {
+    let granted: Vec<&str> = granted(scopes).collect();
     let covers = |permission: &str| {
         SCOPES
             .iter()

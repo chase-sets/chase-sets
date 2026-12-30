@@ -458,7 +458,7 @@ describe("#5695 counsel review packet: deterministic bytes and lifecycle-stable 
         name: "article frontmatter-only change",
         corpus: expectCorpus(
           withArticleSource("prohibited-and-restricted-items.en.md", (source) =>
-            source.replace('reviewedAt: "2026-08-02"', 'reviewedAt: "2026-08-03"'),
+            source.replace(/reviewedAt: "[^"]+"/u, 'reviewedAt: "2026-08-03"'),
           ),
         ),
         movedPolicies: [],

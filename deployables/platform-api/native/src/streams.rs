@@ -364,6 +364,7 @@ pub fn known(actor: Actor) -> (Caller, Acting) {
         withheld: actor.withheld,
         grant_id: actor.agent_grant_id,
         signed_in_at: actor.signed_in_at,
+        scopes: actor.agent_scopes,
     };
     (caller, acting)
 }

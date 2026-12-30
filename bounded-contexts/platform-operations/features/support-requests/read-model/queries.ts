@@ -1009,6 +1009,22 @@ export type OpenSupportRequestForOrderRow = Readonly<{
   status: string;
 }>;
 
+/** Every case of the order that the pages show as open. An order had more than one if both were opened long ago. */
+export async function listOpenSupportRequestIdsForOrder(
+  db: PgQueryable,
+  params: Readonly<{ orderId: string }>,
+): Promise<readonly string[]> {
+  const result = await db.query<{ support_request_id: string }>(
+    `SELECT support_request_id
+     FROM support_request_pages
+     WHERE order_id = $1
+       AND status NOT IN ('resolved', 'closed', 'cancelled')
+     ORDER BY opened_at ASC, support_request_id ASC`,
+    [params.orderId],
+  );
+  return result.rows.map((row) => row.support_request_id);
+}
+
 export async function findOpenSupportRequestForOrder(
   db: PgQueryable,
   params: Readonly<{ orderId: string }>,

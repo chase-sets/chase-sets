@@ -1,0 +1,13 @@
+[package]
+name = "chase-sets-agent-documents-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-api-mounts = { path = "../../bounded-context-runtime/native-api-mounts" }
+http = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
