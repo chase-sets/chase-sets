@@ -11,6 +11,10 @@ use chase_sets_projection_runner::{
 };
 use std::{future::Future, pin::Pin};
 
+/// The groups that ask Stripe: each is served only with the worker's account, which comes
+/// as it does for a job (`jobs::STRIPE_KEY`).
+pub const PAID: &[&str] = &["dispute-submit"];
+
 pub type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<Option<T>, Error>> + 'a>>;
 
 /// One registered group: the socket name it is served under, its replay
@@ -397,6 +401,9 @@ groups! {
         streams: &[];
     "account-closure" => chase_sets_channel_account_closure_runner,
         reaction: AccountClosure,
+        streams: &[];
+    "dispute-submit" => chase_sets_payments_dispute_submission_runner,
+        reaction: DisputeSubmission,
         streams: &[];
     "economics" => chase_sets_pricing_economics_override_runner,
         streams: chase_sets_pricing_economics_override_runner::STREAM_PREFIXES;

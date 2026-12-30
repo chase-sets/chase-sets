@@ -4,7 +4,7 @@
   "manifest": "58f14e73f609e07d661f2a10ab4a4baf3d45870e8f2e336047bf10e5ed8f74e8",
   "consumers": {
     "examples/payments_reconciliation_runner_parity.rs": "2a02eab6cce8e5b593da8641e460e72279f03cc7064b43a6ef1138ef83d489f3",
-    "src/lib.rs": "06b695932cb0cefa4fd0b1d390934470a05b3f28946b76d7de78ac3bdfce2911",
+    "src/lib.rs": "6b8d1f9e12845b93e4a9cddd76df68e2d9f8311cf8ba652f234d46e0561b946f",
     "src/postgres.rs": "7010ee62e1fff215264ed6797432e30b86a2e8d43fcfaf52193a15ee3fde451c",
     "src/postgres/creations.rs": "9eefef0c834b41c23386d6e104d44f63514fb9cd3c252863e4556ba6638215f8",
     "src/postgres/deadline.rs": "b21bf510b9055547179ef53b9f657c965af44a3e4c7dffd52c9c26c8b9360fa8",

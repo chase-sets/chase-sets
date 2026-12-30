@@ -7,12 +7,23 @@ use tokio::{
 };
 
 mod creation;
+mod disputes;
+mod payouts;
 mod refunds;
 mod standing;
 
 /// Answers each call with the next of `replies`, and returns what `ask` made of them
 /// and what each call sent. Every reply must be asked for.
 async fn asking<T>(replies: &[String], ask: impl AsyncFnOnce(&Stripe) -> T) -> (T, Vec<String>) {
+    asking_slowly(Duration::ZERO, replies, ask).await
+}
+
+/// `asking`, where each reply comes this long after its request.
+async fn asking_slowly<T>(
+    wait: Duration,
+    replies: &[String],
+    ask: impl AsyncFnOnce(&Stripe) -> T,
+) -> (T, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let stripe = Stripe::new("fixture-key", Some(&base)).unwrap();
@@ -24,6 +35,7 @@ async fn asking<T>(replies: &[String], ask: impl AsyncFnOnce(&Stripe) -> T) -> (
             while !whole(&request) {
                 assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
             }
+            std::thread::sleep(wait);
             // The client hangs up on a reply it refuses to read to its end.
             let _ = stream.write_all(reply.as_bytes()).await;
             let _ = stream.shutdown().await;

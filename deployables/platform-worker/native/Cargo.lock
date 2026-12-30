@@ -2749,6 +2749,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-dispute-submission-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-payment-outcome-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-stripe",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-payments-order-input-runner"
 version = "0.1.0"
 dependencies = [
@@ -3106,6 +3117,7 @@ dependencies = [
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-payments-account-risk-runner",
  "chase-sets-payments-dispute-evidence-runner",
+ "chase-sets-payments-dispute-submission-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-payments-payment-email-runner",
  "chase-sets-payments-payment-outcome-runner",
@@ -3155,6 +3167,7 @@ dependencies = [
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-settlement-liability-runner",
  "chase-sets-settlement-payment-source-runner",
+ "chase-sets-settlement-payout-check-runner",
  "chase-sets-settlement-payout-email-runner",
  "chase-sets-settlement-payout-hold-migration-runner",
  "chase-sets-settlement-payout-readiness-runner",
@@ -3696,6 +3709,17 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-payout-runner",
+ "chase-sets-stripe",
+ "serde_json",
 ]
 
 [[package]]

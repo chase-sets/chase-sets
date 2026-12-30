@@ -11,6 +11,9 @@ struct Memory {
     rollbacks: usize,
     stale: bool,
     lose_checkpoint: bool,
+    asks: bool,
+    interrupted: bool,
+    asked: usize,
 }
 
 impl Memory {
@@ -30,7 +33,7 @@ impl Memory {
             fencing_token: 7,
         };
         replay(
-            (config, &[], &[]),
+            (config, &[], &[], self.asks),
             self,
             lease,
             &|| true,
@@ -81,6 +84,10 @@ impl SubscriptionApplicationTransaction<Fact> for Memory {
         Ok(())
     }
     async fn apply(&mut self, row: &Fact) -> Result<SubscriptionHandlerProgress, Error> {
+        self.asked += 1;
+        if self.interrupted {
+            return Err(Error::Database);
+        }
         self.pending.push(row.position);
         Ok(if self.committed.is_empty() {
             SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 4 }
@@ -246,6 +253,20 @@ async fn only_a_caught_up_pass_reports_idle() {
             true
         ))
     );
+}
+
+#[tokio::test]
+async fn a_projection_that_asks_does_it_once_in_an_interrupted_pass() {
+    for (asks, size, asked) in [(true, 1, 1), (true, 2, 1), (false, 1, 2)] {
+        let mut db = Memory {
+            asks,
+            interrupted: true,
+            ..Memory::default()
+        };
+        assert_eq!(db.run(size).await, Err(Error::Database));
+        assert_eq!((db.asked, db.checkpoint), (asked, None));
+        assert!(db.committed.is_empty());
+    }
 }
 
 #[tokio::test]

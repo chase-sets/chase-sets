@@ -92,6 +92,8 @@ const BACKFILL = "marketplace.review-opportunity-backfill";
 const UNLISTED = "marketplace.unlisted-stock-work";
 const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
+const PAYOUTS = "settlement.payout-reconciliation";
+const REQUESTED_PAYOUTS = "job:settlement.payout-reconciliation-jobs.lane-1";
 const DEADLINES = "ordering.payment-deadline-sweep";
 const PAYMENTS = "payments.reconciliation";
 const FUNDINGS = "payments.wallet-funding-reconciliation";
@@ -372,6 +374,7 @@ describe("native scheduled jobs", () => {
       sellerFundsReleaseIntervalMs: null,
       settlementAccountLinkageCloserIntervalMs: null,
       liabilityReconciliationIntervalMs: null,
+      payoutReconciliationIntervalMs: null,
       paymentDeadlineSweepIntervalMs: null,
       paymentReconciliationIntervalMs: null,
       marketRollupsCloserIntervalMs: null,
@@ -472,7 +475,7 @@ describe("native scheduled jobs", () => {
       Object.fromEntries(Object.entries(env).filter(([name]) => name.includes("STRIPE")));
     const secretKey = "sk_test_fixture";
     const apiBaseUrl = "http://localhost:4010";
-    for (const name of [LIABILITY, DEADLINES, PAYMENTS, FUNDINGS] as const) {
+    for (const name of [LIABILITY, PAYOUTS, REQUESTED_PAYOUTS, DEADLINES, PAYMENTS, FUNDINGS] as const) {
       expect(given(environment(name, { secretKey }))).toEqual({ NATIVE_STRIPE_SECRET_KEY: secretKey });
       expect(given(environment(name, { secretKey, apiBaseUrl }))).toEqual({
         NATIVE_STRIPE_SECRET_KEY: secretKey,
@@ -1320,6 +1323,10 @@ describe("native scheduled jobs", () => {
     expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
       // A page of a seller's stock, each item listed and put on sale by itself.
       UNLISTED,
+      // Asks Stripe about each unsettled payout. The other job that asks Stripe asks it once.
+      PAYOUTS,
+      // As many of the payouts somebody asked about as fit in its seconds.
+      REQUESTED_PAYOUTS,
       // Up to 100 overdue orders a pass, each of which waits on Stripe.
       DEADLINES,
       // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
@@ -1647,6 +1654,24 @@ describe("native scheduled jobs", () => {
     );
   });
 
+  it("asks for payout checks as the TypeScript lane claims them", () => {
+    const own = readFileSync(
+      new URL(
+        "../../../bounded-contexts/settlement/features/payouts/api/payout-reconciliation-jobs.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const kinds = ["payout-reconciliation"];
+    expect(own.match(/jobKinds: \["payout-reconciliation"\]/gu)).toHaveLength(2);
+    const jobs = "settlement_payout_reconciliation_jobs";
+    const table = "settlement_payout_reconciliation_work_units";
+    expect(own).toContain(`jobsTable: "${jobs}"`);
+    expect(own).toContain(`workUnitsTable: "${table}"`);
+    const { pendingSql } = NATIVE_JOBS[REQUESTED_PAYOUTS];
+    expect(pendingSql).toBe(durableLaneWork(REQUESTED_PAYOUTS, { jobs, kinds, units: { table, kinds } }));
+  });
+
   it("asks for repricing rounds as the TypeScript lane claims them", () => {
     const own = readFileSync(
       new URL("../../../bounded-contexts/pricing/features/repricing-engine/api/runtime.ts", import.meta.url),
@@ -1864,21 +1889,18 @@ describe("a native job's runner", () => {
 
   it("warns of a pass that found something wrong, and only of a job that looks for it", async () => {
     if (process.platform === "win32") return;
-    for (const [name, reply, warned] of [
-      [LIABILITY, "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n", true],
-      [LIABILITY, "ran 1 1 0 providerAvailableAmount:248.99 driftAmount:-1.01\n", false],
-      [RESTORES, "ran 1 1 1\n", false],
+    const balance = { providerAvailableAmount: "248.99", driftAmount: "-1.01" };
+    for (const [name, reply, amounts, warned] of [
+      [LIABILITY, "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n", balance, true],
+      [LIABILITY, "ran 1 1 0 providerAvailableAmount:248.99 driftAmount:-1.01\n", balance, false],
+      [RESTORES, "ran 1 1 1\n", {}, false],
     ] as const) {
       const { dispatch, info, warn } = await setup(() => reply, { name });
       await dispatch.runner.runOnce();
       const [logged, silent] = warned ? [warn, info] : [info, warn];
       expect(logged, `${name} ${reply}`).toHaveBeenCalledExactlyOnceWith(
         "Native scheduled job completed.",
-        expect.objectContaining({
-          type: name,
-          runtime: "native",
-          ...(name === LIABILITY ? { providerAvailableAmount: "248.99", driftAmount: "-1.01" } : {}),
-        }),
+        expect.objectContaining({ type: name, runtime: "native", ...amounts }),
       );
       expect(silent).not.toHaveBeenCalled();
     }
@@ -1917,6 +1939,31 @@ describe("a native job's runner", () => {
     );
     expect(own).toContain(`"${NATIVE_JOBS[FUNDINGS].warnsOf.message}", {`);
     expect(own).toContain(`type: "${NATIVE_JOBS[FUNDINGS].warnsOf.type}",`);
+  });
+
+  it("warns apart from the pass while payouts wait for a person, whatever the pass did", async () => {
+    if (process.platform === "win32") return;
+    for (const [reply, underReviewAmount] of [
+      ["ran 0 0 0 underReviewAmount:95.00\n", "95.00"],
+      ["ran 1 1 1 underReviewAmount:0.00\n", undefined],
+    ] as const) {
+      const { dispatch, info, warn } = await setup(() => reply, { name: PAYOUTS });
+      await dispatch.runner.runOnce();
+      expect(info, reply).toHaveBeenCalledExactlyOnceWith(
+        "Native scheduled job completed.",
+        expect.objectContaining({ type: PAYOUTS, runtime: "native" }),
+      );
+      expect(warn.mock.calls, reply).toEqual(
+        underReviewAmount
+          ? [
+              [
+                "Payouts need a person to look.",
+                { type: "settlement.payout-review-attention", runtime: "native", underReviewAmount },
+              ],
+            ]
+          : [],
+      );
+    }
   });
 
   it("takes the host for a frequent job only while its own pool finds work waiting", async () => {

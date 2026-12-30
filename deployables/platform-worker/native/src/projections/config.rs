@@ -174,7 +174,7 @@ pub struct Config {
     pub jobs: Vec<Scheduled>,
     pub idle: Option<Idle>,
     pub schedule: Option<Scheduling>,
-    /// The account the jobs that ask Stripe use: present exactly with one of them.
+    /// The account the groups and jobs that ask Stripe use: present exactly with one of them.
     pub stripe: Option<Stripe>,
     /// Whether Settlement holds added funds: present exactly with the job that settles
     /// wallet fundings.
@@ -639,7 +639,8 @@ impl Config {
                 _ => return None,
             }
         }
-        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()));
+        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()))
+            || shared.iter().any(|s| shared::PAID.contains(&s.group.name));
         let stripe = match (get(jobs::STRIPE_KEY), get(jobs::STRIPE_BASE)) {
             (Some(key), base) if paid => Some(Stripe::new(&key, base.as_deref())?),
             (None, None) if !paid => None,

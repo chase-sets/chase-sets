@@ -654,7 +654,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
   // The account this worker moves money and takes payments on; the host is given it only with
-  // a job that asks Stripe. While either is a stand-in, such a job stays here.
+  // a group or a job that asks Stripe. While either is a stand-in, such a one stays here.
   ...(config.moneyMovement.kind === "stripe" && config.paymentProcessor.kind === "stripe"
     ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
     : {}),

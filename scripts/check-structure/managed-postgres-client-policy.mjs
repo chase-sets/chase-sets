@@ -279,9 +279,9 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "22fd50ed3ebb7834a6a837892fa662c490484198ee6882789a666e3663b67ca7",
     "src/postgres/retry.rs": "968ff3ea99bf7e9ec2e585892476a39d1f0f060abc5ecf9771a0de02c3b30834",
     // How long a pass and each of its statements may take.
-    "src/postgres/clock.rs": "972659e5342bb52eae4e36ba3fd565bb9f138cb89b5ae7d0a4dcab07c2173444",
-    "src/pass.rs": "8d9bfa1d015eb98ab6904787c17d5e7005373cc9084e529d1cce9255e6cd1d1a",
-    "src/postgres.rs": "72d53492270a6a97b1d24a1c6828fe2b1e8c1da662c355eceb9fe1f28ca05bd1",
+    "src/postgres/clock.rs": "b08ea854f9ec8dfb3f4bb220821308bb4ec3a8711a356a8f56010956baa0ea10",
+    "src/pass.rs": "bc578941c4615f496decd52533a81e93e89fc1cf599c35906ef50e042ba0ba94",
+    "src/postgres.rs": "b5cd87ff2dca86705373cff3ba151bec581bfaebd1f629bb21c51818b4d512d0",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
@@ -290,13 +290,13 @@ const projectionRunner = {
     "src/postgres/realtime.rs": "9d4f56cc830f38fa2f2822738b3870a42afa1b307395896f88ba49e7d9443e97",
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
-    "src/postgres/member.rs": "7163d67da8cb4153c10681e9519d8398c728249658bb7369e242c8a3c89c124b",
+    "src/postgres/member.rs": "56264c578744af815d3f3656518653b30de03865cf221b1c9ad456a102b45ca9",
     "src/postgres/target.rs": "f20294fd34f873ae76557ba43a438136d5a1eda0c231a66e60c1555a0388ac50",
     // Reads what is stored of a context's groups in one statement, for a worker whose groups rest.
     "src/postgres/idle.rs": "5dcb22f40e107829c888147b1e14c705437d66cc1fb9a5431d0feda78439f8d9",
     "src/postgres/lease.rs": "3ba623a3e5f3dba128db567ddc24d32fbf582449e08373049509a96fdb1ed993",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "65c6f70c48f8d500fae3fadb6149c861ddd41fd57ce272dbd70a1f46106afcd1",
+    "src/postgres/job.rs": "ab0c0a52208f90d115bce269e643dd7d254bcec4b2b5cdce05a33c49ddeb3e37",
     // Runs a job that deletes old rows in batches from several contexts.
     "src/postgres/sweeps.rs": "ac1dd8c5452c019effe3510e8d7fdb0bf91628ced6fadd7e0205bd107adae540",
     // Runs a job in batches until nothing it looks for is left.
@@ -310,7 +310,7 @@ const projectionRunner = {
     // Runs a job that calls something outside the database between its transactions.
     "src/postgres/steps.rs": "04575ac667f4a47b5b9f5b142160704cb9df9f4aec6a862e46df2ec795146896",
     // Works through the jobs people and programs ask for in a context's own job tables.
-    "src/postgres/lane.rs": "06805a933d3f03564971268ddb0b734c5543222cdd130cbd3111739e486555d5",
+    "src/postgres/lane.rs": "5f4aec12e8625e01299c0839aac0e77651145baf8123937e6e99d8815b940c3e",
     // Runs two lanes over the tables the parity test creates.
     "examples/durable_job_lane_runner_parity.rs": "c45f11f2847f2d5fc0a20b1ec16f8307f5f681b31775753c08133f582d47b951",
     // Runs two groups into their time limit on the tables the parity test creates.
@@ -329,7 +329,7 @@ const projectionRunner = {
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
     // The statements a page's transaction keeps prepared.
     "src/postgres/statements.rs": "6825a81b4eae41242e043c9c15aba9a18e1415f37bda5b208936e75e957efe7c",
-    "src/postgres/handler.rs": "75ee53fc1c4619bb14ebcd9be186849aecec3e6b368fa94772d47c7f7a9a90c9",
+    "src/postgres/handler.rs": "972229ca0c0bf9b72814b72b50725ddffc2b8eddc7314b3bce66620b55ca0245",
   },
 };
 const categoryWriter = {
@@ -358,12 +358,12 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "1a701f593a360ee6b5df98653406d3e5724daaf3f95b63e6d147183ff392a3e4",
+  manifest: "40e0ac44ad6a037d4cc46eec4f3d610a4d97f609547c2e645e2cb0d5e9a8d2e4",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "6b51147b660c79f5dbedb3d5552424599a9fb8d96b382c43b3be59b84c342ea6",
     "src/bin/discovery-projections.rs": "eb3faf4969223f8deda386d8a7d55ba1a52a04d8ade691f9da8b9db1dde2136c",
-    "src/projections/config.rs": "1596cd10052948a1e60f4ddf6d36591eab8dafa58c0c681762c326fa91453fbc",
+    "src/projections/config.rs": "cd15abffad272890fc4dd3726920c109d6786a764a71067533f32369977fad0a",
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The socket through which the worker hands the host its groups' schedule.
@@ -375,9 +375,9 @@ const categoryHost = {
     "src/projections/reach.rs": "4462ee410613eeffd1bbc50e56bda957d56a40a3a00cef8acd33777aac44eefb",
     "src/projections/reach_tests.rs": "e56dbedd6e4296b1e3594711f6f51c8d30523c0d1245bd6150a34c648ebc5254",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "90b645873ce4c6b9c9fa0ddeb2fac7e45ded798975fd8f443aee589d2a94281f",
+    "src/projections/shared.rs": "0468cefbb54d03bacc1cdb813330eecdf27efd77662fd8c7b97855ad33eecf3a",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "f51b19cfde74e8524a6530b5bef266d718b9d8eebe1e5565edecf929806b9b4f",
+    "src/projections/jobs.rs": "6af1744b77c668e8f0b4f80d8c6f9d5a7c3b9d02e070e65aaed8a38f2a93b8cf",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a1d39bce192707f215fca24139e1f2a67a4a2a2fe4ae7ef714503a6cdb11c8f7",
     // Runs the retention job against the parity test's databases.
@@ -395,9 +395,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "d05a9fa2ab39765a3480894ea5c37ebd19f7109a77cbe24b442b39f9cc2eb037",
+    "src/projections/tests.rs": "0eabc9f4f2f32cde84edddff05fb76d2a6dec1bc1a61415330835ca87d365dd9",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "cdc7755820acf9ab3a948da6f6903e102dc90c96623c8e206f5a8ad8933776b3",
+    "src/bin/native-group-census.rs": "6dac45199ace434b6981ffc0667dba415bdd0ccb79ca902d8215acaf297694bb",
   },
 };
 const searchWriter = {
