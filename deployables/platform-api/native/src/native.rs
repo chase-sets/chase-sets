@@ -254,18 +254,21 @@ impl Native {
         };
         let mut response = match answered {
             Ok(answer) if answer.is_relayed() => {
-                if has_stored() || !held.left_nothing() {
-                    return failed("handler", &"what stored something is not relayed");
+                let may_go = !has_stored() && held.left_nothing();
+                match (rule.method == Method::GET, sent_body) {
+                    (true, _) if may_go => return handed_over(HandedOver::default()),
+                    (false, Some(body)) if may_go => {
+                        return handed_over(HandedOver {
+                            kept: Some(Arc::new(held.keep(body.len()))),
+                            body: Some(body),
+                            turn: None,
+                        });
+                    }
+                    _ => failed(
+                        "handler",
+                        &"only what stored nothing, and has its body, is relayed",
+                    ),
                 }
-                return match (rule.method == Method::GET, sent_body) {
-                    (true, _) => handed_over(HandedOver::default()),
-                    (false, Some(body)) => handed_over(HandedOver {
-                        kept: Some(Arc::new(held.keep(body.len()))),
-                        body: Some(body),
-                        turn: None,
-                    }),
-                    (false, None) => failed("handler", &"it did not read what is to be relayed"),
-                };
             }
             Ok(answer) => errors::response_of(answer, |text| kept(text, held)),
             Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => {
