@@ -36,12 +36,6 @@ impl Counted {
             limiter: Limiter::new(name, limit),
         }
     }
-
-    /// Counts one more, and is what somebody is answered who had none left.
-    pub async fn one_more(&self, key: &str) -> Option<Answer> {
-        let seconds = self.limiter.limited_as_made(key)?;
-        Some(too_many(self.surface, seconds))
-    }
 }
 
 impl Attempts {

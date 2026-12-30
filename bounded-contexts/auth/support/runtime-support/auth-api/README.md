@@ -20,7 +20,6 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/passkeys/sign-in` | `passkey_sign_in.rs`, `webauthn.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
 | `POST /api/auth/account-selection/complete` | `choosing.rs` |
-| `GET /api/auth/guest-checkout/contact` | `guests.rs` |
 | `POST /api/auth/guest-checkout/exit` | `guests.rs` |
 | `GET /api/auth/session` | `current.rs` |
 | `GET /api/auth/admin/session` | `current.rs` |
@@ -33,7 +32,8 @@ The host relays the rest:
 1. Every other write: signing in in another way, registering, one-time links and codes, adding and removing
    a passkey, invitations, changing a password, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
-3. `GET /api/auth/registration-consent`, which Identity signs.
+3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
+   only our own services may ask for.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a sign-in gains a column, until somebody says whether it is told.
@@ -57,9 +57,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 8. Who is signed in is told to whoever asks, about themselves alone. The admin site's own route knows no
    guest and no agent, and of the sign-ins with a company's login only those by Google that were made for
    that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
-9. A guest is told the email and the name they gave, and nobody else is: with a sign-in or a grant beside the
-   guest's cookie the answer is 401. Leaving ends the checkout whose cookie comes along, for anybody who is known,
-   and does not say whether there was one.
+9. Leaving ends the checkout whose cookie comes along, for anybody who is known, and does not say whether there
+   was one.
 10. Anybody may sign in and choose an account. Whoever is signed in already is the one the events name.
 
 ## Secrets and personal data
@@ -145,6 +144,8 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
    sign-in begins. One over 2,147,483,647 does not fit its column and is 500, as in the TypeScript.
 6. The site is the one the request was sent to, or the page's own where the browser names it and it is the same one.
    Behind a proxy it is the one the proxy names, if `CHASE_SETS_TRUST_FORWARDED_HEADERS` says that it can be trusted.
+   A page whose `Origin` is another than the request's `Host` doesn't get this far: the native host answers it 403
+   and uses nothing up, whatever the proxy names.
 7. Items 2, 6, 7 and 8 of the last section hold here too, and a passkey that is gone once the sign-in has begun
    ends it: 401 `passkey_unknown`.
 
@@ -214,8 +215,7 @@ at one of them is refused by the other.
 
 `CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED` change the
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
-passwords, and `AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION` and `AUTH_GUEST_CHECKOUT_CONTACT_READ_IP` for reading a
-guest's contact, which one checkout may do 60 times an hour and one place 300 times.
+passwords.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares.
 

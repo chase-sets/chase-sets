@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, attempts, changes, choosing, guests, passkey_sign_in, passkeys,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, attempts, changes, choosing, passkey_sign_in, passkeys,
     passwords, providers, routes, sessions, starting,
 };
 use chase_sets_api_mounts::{Access, Waits};
@@ -584,27 +584,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             GUESTS,
-            "  app.get(\"/guest-checkout/contact\",",
-            "  app.post(\"/guest-checkout/claim-context\",",
-            0xf968_c60f_2d3a_f656,
-        ),
-        (
-            GUESTS,
-            "async function requireGuestCheckoutContext(",
-            "\n}\n",
-            0x14de_caf0_2e49_17d5,
-        ),
-        (
-            GUESTS,
-            "function readBoundGuestContact(",
-            "\n}\n",
-            0x00fb_68c0_43a4_8661,
-        ),
-        (
-            GUESTS,
-            "function requireGuestCheckoutActor(",
-            "\n}\n",
-            0xada1_cc2b_2407_d9ae,
+            "  app.post(\"/guest-checkout/exit\",",
+            "\n  });\n",
+            0x8abc_cddf_cd33_a424,
         ),
         (
             GUESTS,
@@ -613,16 +595,10 @@ fn the_typescript_is_the_one_this_follows() {
             0x3c7e_af9c_f360_b52b,
         ),
         (
-            GUESTS,
-            "function enforceGuestCheckoutContactReadIpLimit(",
-            "\nasync function requireGuestCheckoutContext(",
-            0x3793_71cb_dde5_5441,
-        ),
-        (
             STORE,
-            "export async function getGuestCheckoutTokenByHash(",
-            "export async function revokeGuestCheckoutTokensForAccount(",
-            0x6d91_49d1_44cd_4ecb,
+            "export async function revokeGuestCheckoutTokenByHash(",
+            "\n}\n",
+            0x23df_b014_a709_ea81,
         ),
         (
             PASSKEYS,
@@ -759,9 +735,10 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/auth";
 
 /// Between services, or a step of a sign-in that writes, sets a cookie or takes a secret.
-const LEFT: [&str; 5] = [
+const LEFT: [&str; 6] = [
     "/api/auth/admin/pilot/social/google/start",
     "/api/auth/admin/social/google/start",
+    "/api/auth/guest-checkout/contact",
     "/api/auth/registration-consent",
     "/api/auth/social/{provider}/callback",
     "/api/auth/social/{provider}/start",
@@ -1249,10 +1226,6 @@ fn a_caller_reads_the_same_words() {
             choosing::INCOMPLETE,
         ),
         (
-            "support.apiSupport.guestCheckoutRoutes.guest.checkout.token.required",
-            guests::NOT_A_GUEST,
-        ),
-        (
             "features.accountSelection.readModel.role.member",
             choosing::ANY_ROLE,
         ),
@@ -1327,38 +1300,11 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (limit.max, limit.window_ms, limit.disabled),
         (5, 300_000, false)
     );
-    for (surface, limit, max) in [
-        (guests::OF_ONE, guests::READS_OF_ONE, 60),
-        (guests::BY_PLACE, guests::READS_BY_PLACE, 300),
-    ] {
-        let made = part(GUESTS, &format!("  \"{}\",\n", surface.name), ");\n");
-        let rule = format!("\n  {{ max: {max}, windowMs: 60 * 60 * 1000 }},\n");
-        assert!(
-            made.ends_with(&rule) || made.contains(rule.trim()),
-            "{}",
-            surface.name
-        );
-        assert_eq!(
-            (limit.max, limit.window_ms, limit.disabled),
-            (max, 3_600_000, false)
-        );
-    }
     let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
-    for (surface, source) in [
-        (routes::BY_WHOM, &pair[..]),
-        (routes::BY_PLACE, &pair[..]),
-        (guests::OF_ONE, GUESTS),
-        (guests::BY_PLACE, GUESTS),
-    ] {
-        let named = source.matches(&format!("\"{}\"", surface.name)).count();
-        // Once where it is made, and once where it refuses.
-        assert_eq!(
-            named,
-            if source == GUESTS { 2 } else { 1 },
-            "{}",
-            surface.name
-        );
+    for surface in [routes::BY_WHOM, routes::BY_PLACE] {
+        let named = pair.matches(&format!("\"{}\"", surface.name)).count();
+        assert_eq!(named, 1, "{}", surface.name);
         let key = surface.name.to_uppercase().replace(['.', '-'], "_");
         assert_eq!(surface.key, key);
         for of in ["MAX", "WINDOW_MS", "DISABLED"] {

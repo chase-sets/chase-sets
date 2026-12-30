@@ -72,6 +72,17 @@ const kept = ({ compare, databases }: Bench, name: string, holder: Holder) => {
 const change = ({ databases }: Bench, sql: string, values: readonly unknown[]) =>
   Promise.all(sides.map((side) => databases.on(side, "auth").query(sql, [...values])));
 
+/**
+ * From a page the native host itself refuses, before anything is used up. What is behind it refuses it as the
+ * other side does.
+ */
+async function fromElsewhere(bench: Bench, name: string, ask: (side: Side) => Ask) {
+  const { compare } = bench;
+  const own = await compare.alone(name, "native", ask("native"), "front", 403);
+  compare.note(name, own.text.includes(`"code":"forbidden"`) ? null : `is ${own.text.slice(0, 200)}`);
+  await refused(bench, name, 401, unfit, ask, "back");
+}
+
 /** What anybody may ask for, whoever they say they are. */
 export async function toSign(bench: Bench) {
   const { compare } = bench;
@@ -156,15 +167,20 @@ export async function byPasskey(bench: Bench) {
   try {
     await letIn(bench, "behind a proxy", one, shop, { headers: proxied });
     const from = { ...proxied, origin: "https://shop.example.test" };
-    await letIn(bench, "behind a proxy, from its page", one, shop, { headers: from });
+    // The native host knows only the name it was asked by, and refuses the page the proxy names.
+    const page = await anew(bench, "behind a proxy, from its page", one, shop, { headers: from });
+    await compare.alone("behind a proxy, from its page", "native", page("native"), "front", 403);
+    await session(bench, "behind a proxy, from its page", page, owner, "back");
     for (const [name, said, headers] of [
       ["from another page", shop, { ...proxied, origin: "https://api.test" }],
-      ["from a page without TLS", shop, { ...proxied, origin: "http://shop.example.test" }],
       ["for this host", {}, proxied],
     ] as const) {
       const title = `behind a proxy, ${name}`;
       await refused(bench, title, 401, unfit, await anew(bench, title, one, said, { headers }));
     }
+    const plainly = { headers: { ...proxied, origin: "http://shop.example.test" } };
+    const title = "behind a proxy, from a page without TLS";
+    await fromElsewhere(bench, title, await anew(bench, title, one, shop, plainly));
   } finally {
     delete process.env.CHASE_SETS_TRUST_FORWARDED_HEADERS;
   }
@@ -262,13 +278,14 @@ export async function unfitPasskeys(bench: Bench) {
     await refused(bench, name, 401, unfit, ask, doors[turn % 2]);
     await refused(bench, `${name}, put right`, 401, over, signing(bench, holder, asking, { count: 10 }));
   }
+  const tls = await anew(bench, "from the site with TLS", holder, {}, { headers: { origin: "https://api.test" } });
+  await refused(bench, "from the site with TLS", 401, unfit, tls);
   for (const [name, origin] of [
     ["from another site", "https://elsewhere.example.test"],
-    ["from the site with TLS", "https://api.test"],
     ["from another port", "http://api.test:81"],
     ["from no site", "null"],
   ] as const)
-    await refused(bench, name, 401, unfit, await anew(bench, name, holder, {}, { headers: { origin } }));
+    await fromElsewhere(bench, name, await anew(bench, name, holder, {}, { headers: { origin } }));
   const stored = "UPDATE identity_passkey_credentials SET public_key = $2 WHERE user_id = $1";
   const { key } = passkey[holder];
   for (const [name, broken] of [
