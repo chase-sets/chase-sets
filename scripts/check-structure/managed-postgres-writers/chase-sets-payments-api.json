@@ -17,11 +17,11 @@
     "src/fees.rs": "e8b68e7ae005f587ca9410bfb74f589c0644322794492cd7fa2b71641987c06d",
     "src/fold.rs": "1a809c6882189b4160fe861c51bffb12c3a438ca216560653d4d80cdc452748d",
     "src/funding.rs": "6fecea6e784d27886ec6ae42c56bf3466c0ee42e6b9a832f1f5915469b60a784",
-    "src/incumbent_tests.rs": "a3e05d634f637251e28144ac629ae731c752db2762364c116ed0106812836e98",
+    "src/incumbent_tests.rs": "e6eda3d59d0e32d0a1801eff5b6d672fac588351be3167d253b134bb845b6c87",
     "src/lib.rs": "b98cb6080de9d9d1e939a695dcd8ceb3ce26c8202369d1dbf141f83b864abffe",
     "src/methods.rs": "19caad04130998dddd4d29d19e4e739cd43a3f7d8a5c6af7a7093c98a1d74faf",
     "src/orders.rs": "9c0f4aabf34c77fbd1955160a1c88e0bda3a76e6dda307022e59155c0361d47c",
-    "src/payments.rs": "3b1478cf42b2aa5add7e3cf24bed82d9f82b1d62678ea9795f9b24e11f390135",
+    "src/payments.rs": "f507efcf74bd7e7fa80d9972290c7e7f04ad3172518df8785eaede3e02e20eda",
     "src/routes.rs": "1b2f3f08a8cff03548fffdeb355b87b9810d364ea6f58471286b3d6309ab14f7"
   }
 }

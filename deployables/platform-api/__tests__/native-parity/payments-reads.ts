@@ -4,6 +4,7 @@ import type { Answer, Answers, Ask } from "./compare";
 import { preview, recovery, status } from "./payments-checkout";
 import {
   broken,
+  followed,
   funded,
   fundings,
   inputs,
@@ -184,6 +185,21 @@ export async function starts(bench: Bench) {
   ] as const)
     await begins(`reserved: ${name}`, reserved[name], state, callerOf(name));
   await unread(bench, "reserved: broken", at(start(reserved.broken), "owner"));
+
+  for (const [name, state, last] of [
+    ["recorded", "recorded", 82],
+    ["begun", "ambiguous", 84],
+    ["rejected", "not-started", 86],
+    ["recordedThird", "recorded", 89],
+    ["ofStranger", "not-started", 91],
+    ["withPage", "recorded", 93],
+    ["withIntent", "not-started", 94],
+  ] as const) {
+    const { native } = await compare.same(`followed: ${name}`, 200, at(start(followed[name]), "owner"));
+    const right = state === "recorded" ? { state, paymentId: payment(last) } : { state };
+    expected(bench, `followed: ${name}`, native, () => native.json(), right);
+  }
+  await begins("followed, of another", followed.recorded, "not-started", "stranger");
 
   await begins("a page of another", pages.ofStranger, "not-started");
   await begins("a page of the owner", pages.open, "not-started", "stranger");
