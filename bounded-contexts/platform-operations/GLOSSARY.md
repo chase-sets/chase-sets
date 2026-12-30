@@ -64,7 +64,7 @@ The **Platform Remedy Policy** is the versioned Platform Operations policy that 
 
 ## Remedy Approval
 
-A **Remedy Approval** is an immutable human decision on a proposed remedy after any required Protection Coverage reservation succeeds. Policy may require distinct operators, multiple approvals, and elevated authority before Support can authorize execution.
+A **Remedy Approval** is an immutable human decision on a proposed remedy after any required Protection Coverage reservation succeeds. Policy may require distinct operators (different people, not different accounts), multiple approvals, and elevated authority before Support can authorize execution.
 
 - Projection Operation: A durable control-plane request for operator-triggered projection work such as rebuild, retry, or cancellation.
 - Projection Group: A bounded-context declared projection owner for one read-model group and its source subscriptions.

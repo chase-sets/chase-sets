@@ -76,6 +76,7 @@ function proposalCommand(authorization = platformAuthorization()): SupportReques
     type: "ProposeSupportRemedy",
     terms: normalizeRemedyAuthorization(supportRequestId, authorization),
     proposedByAccountId: accountId,
+    proposedByUserId: "usr_1" as never,
     permissionUsed: "support.remedies.propose",
     rationale: "Evidence does not establish seller fault.",
     evidenceReferences: ["evidence-1"],
@@ -91,6 +92,7 @@ function approvalCommand(): SupportRequestCommand {
   return {
     type: "ApproveSupportRemedy",
     approvedByAccountId: accountId,
+    approvedByUserId: "usr_1" as never,
     permissionUsed: "support.remedies.approve",
     reasonCode: "policy-approved",
     rationale: "The proposal is within policy.",
@@ -192,6 +194,7 @@ describe("support remedy execution", () => {
     const approve = (approvedByAccountId: AccountId): SupportRequestCommand => ({
       type: "ApproveSupportRemedy",
       approvedByAccountId,
+      approvedByUserId: approvedByAccountId.replace("acc_", "usr_") as never,
       permissionUsed: "support.remedies.approve",
       reasonCode: "policy-approved",
       rationale: "The proposal is within policy.",

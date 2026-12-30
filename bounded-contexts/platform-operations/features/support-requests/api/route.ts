@@ -833,7 +833,9 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
           reasonCode: String(body.reasonCode ?? ""),
           rationale: String(body.rationale ?? ""),
           evidenceReferences: stringList(body.evidenceReferences),
-          idempotencyKey: `${remedyCommandKey(body.idempotencyKey)}:${access.actor.accountId}`,
+          // The page offers every operator the same key, so the person has to be part of it: with the account
+          // alone, a colleague's approval would read as a repeat of the first one.
+          idempotencyKey: `${remedyCommandKey(body.idempotencyKey)}:${access.actor.accountId}:${contextResult.context.audit.performedByUserId}`,
         },
         contextResult.context,
       );

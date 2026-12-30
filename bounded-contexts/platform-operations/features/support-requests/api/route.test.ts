@@ -292,6 +292,7 @@ describe("customer list authority", () => {
     type: "ProposeSupportRemedy",
     terms,
     proposedByAccountId: "acc_operator",
+    proposedByUserId: "usr_operator",
     permissionUsed: "support.remedies.propose",
     rationale: "Existing evidence",
     evidenceReferences: ["evidence:1"],
@@ -1891,6 +1892,20 @@ describe("support request routes", () => {
       const longest = "k".repeat(limit);
       expect((await send(longest)).status).toBe(200);
       expect(command.mock.calls[0]?.[0].idempotencyKey.startsWith(longest)).toBe(true);
+    });
+
+    it("tells the approvals of two colleagues apart, because the page offers both the same key", async () => {
+      const approveRemedy = vi.fn(async (_input: { idempotencyKey: string }) => ({ supportRequestId: "sup_1" }));
+      const response = await buildApp(createServices({ approveRemedy } as never)).request(
+        "/support-requests/ops/sup_1/remedy-proposals/approve",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idempotencyKey: "rmd_1:approval" }),
+        },
+      );
+      expect(response.status).toBe(200);
+      expect(approveRemedy.mock.calls[0]?.[0].idempotencyKey).toBe("rmd_1:approval:acc_operator:usr_operator");
     });
   });
 

@@ -55,6 +55,7 @@ function proposal(returnDirective: "return-to-platform" | "no-return" = "return-
     type: "ProposeSupportRemedy",
     terms: { ...terms, returnDirective },
     proposedByAccountId: "acc_operator",
+    proposedByUserId: "usr_operator",
     permissionUsed: "support.remedies.propose",
     rationale: "The available evidence does not establish responsibility.",
     evidenceReferences: ["evidence:1"],

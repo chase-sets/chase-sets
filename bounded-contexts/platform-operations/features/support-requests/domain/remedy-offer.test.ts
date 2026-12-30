@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AccountId, CoverageId, RemedyId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
+import type { AccountId, CoverageId, RemedyId, SupportRequestId, UserId } from "@chase-sets/primitives/typed-ids";
 import { COMMAND_KEY_MAX_LENGTH, readCommandKey } from "@chase-sets/primitives/command-key";
 import { normalizeSupportRequestRemedyAuthorizedV1 } from "@chase-sets/event-core/platform-coverage-facts";
 import { PLATFORM_REMEDY_LAUNCH_POLICY_VALUE, type PlatformRemedyPolicyValue } from "./platform-remedy-policy";
@@ -20,6 +20,9 @@ import {
 
 const now = "2026-07-14T02:00:00.000Z";
 const version = "platform-operations.platform-remedies:compiled-v1";
+
+/** The one person who works in an account, unless a test names another. */
+const person = (accountId: string) => accountId.replace("acc_", "usr_") as UserId;
 
 function proposal(amount = "600.00") {
   return createRemedyApprovalWorkflow({
@@ -45,6 +48,7 @@ function proposal(amount = "600.00") {
       occurredAt: "2026-07-14T00:00:00.000Z",
     }),
     proposedByAccountId: "acc_proposer" as AccountId,
+    proposedByUserId: person("acc_proposer"),
     permissionUsed: "support.remedies.propose",
     rationale: "The evidence supports a customer remedy.",
     evidenceReferences: ["evidence-1"],
@@ -76,6 +80,7 @@ function approveAs(workflow: RemedyApprovalWorkflow, accountId: string, attempt 
   return createRemedyApproval(workflow, {
     type: "ApproveSupportRemedy",
     approvedByAccountId: accountId as AccountId,
+    approvedByUserId: person(accountId),
     permissionUsed: "support.remedies.approve-elevated",
     reasonCode: "customer-protection",
     rationale: "The evidence supports the remedy.",
@@ -102,12 +107,13 @@ function offer(
   permissions: readonly string[],
   accountId = "acc_operator",
   policy: PlatformRemedyPolicyValue = PLATFORM_REMEDY_LAUNCH_POLICY_VALUE,
+  userId: string = person(accountId),
 ) {
   return describeSupportRemedyOffer({
     request: request(overrides),
     policy,
     policyVersion: version,
-    actor: { accountId, permissions },
+    actor: { accountId, userId, permissions },
     now,
   });
 }
@@ -189,6 +195,17 @@ describe("support remedy offer", () => {
     expect(offer({ remedy_approval: once }, ["support.remedies.approve-elevated"], "acc_second").approve?.allowed).toBe(
       true,
     );
+  });
+
+  it("offers approval per person, as the approval command does", () => {
+    const once = { remedy_approval: applyRemedyApproval(reserved(), approveAs(reserved(), "acc_operator")) };
+    const allowed = (accountId: string, userId: string) =>
+      offer(once, ["support.remedies.approve-elevated"], accountId, PLATFORM_REMEDY_LAUNCH_POLICY_VALUE, userId).approve
+        ?.allowed;
+    expect(allowed("acc_operator", "usr_colleague")).toBe(true);
+    expect(allowed("acc_proposer", "usr_colleague")).toBe(true);
+    expect(allowed("acc_other", "usr_operator")).toBe(false);
+    expect(allowed("acc_other", "usr_proposer")).toBe(false);
   });
 
   it("does not offer approval once the coverage reservation has lapsed or was rejected", () => {

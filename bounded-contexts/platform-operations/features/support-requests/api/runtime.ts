@@ -71,6 +71,7 @@ import type { OverrideSupportRemedyEffectCommand, RecordSupportRemedyEffectComma
 import type {
   ApproveSupportRemedyCommand,
   ProposeSupportRemedyCommand,
+  RemedyOperator,
   RequestSupportRemedyCorrectionCommand,
   RetrySupportRemedyEffectCommand,
 } from "../domain/remedy-approval";
@@ -535,7 +536,7 @@ export type SupportRequestServices = Readonly<{
   /** The remedy choices and actions the active policy offers this actor on a support request. */
   describeSupportRemedyOffer: (
     supportRequest: SupportRemedyOfferRequest,
-    actor: Readonly<{ accountId: string; permissions: readonly string[] }>,
+    actor: RemedyOperator & Readonly<{ permissions: readonly string[] }>,
   ) => Promise<SupportRemedyOffer>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
@@ -1810,6 +1811,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           type: "ProposeSupportRemedy",
           terms,
           proposedByAccountId: params.accountId as AccountId,
+          proposedByUserId: context.audit.performedByUserId,
           permissionUsed: platformRemedyCapabilities.propose,
           rationale: params.rationale,
           evidenceReferences: params.evidenceReferences,
@@ -1859,6 +1861,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         command: {
           type: "ApproveSupportRemedy",
           approvedByAccountId: params.accountId as AccountId,
+          approvedByUserId: context.audit.performedByUserId,
           permissionUsed,
           reasonCode: params.reasonCode,
           rationale: params.rationale,

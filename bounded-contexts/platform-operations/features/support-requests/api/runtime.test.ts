@@ -921,7 +921,7 @@ describe("support request runtime", () => {
         remedy: null,
         remedy_approval: null,
       },
-      { accountId: "acc_operator", permissions: ["support.remedies.propose"] },
+      { accountId: "acc_operator", userId: "usr_operator", permissions: ["support.remedies.propose"] },
     );
 
     expect(resolvePolicy).toHaveBeenCalledWith(
