@@ -2,9 +2,7 @@
   "dir": "bounded-contexts/catalog/features/source-observations/api/providers/sync-scope-planner-native",
   "holds": "Catalog calculates which provider units take part in the sync of a scope. It reads and writes no database.",
   "manifest": "854495c35030f723fdcca6f1992a90b66ac3680c89b3fcb41a5316c475af4e1c",
-  "through": [
-    "chase-sets-projection-runner"
-  ],
+  "through": ["chase-sets-projection-runner"],
   "consumers": {
     "examples/catalog_sync_scope_planner_parity.rs": "035acf62fa5407a16c09b93c81ac07469b0cac1b122337fd432fb9a92f395853",
     "src/game.rs": "1ce1def2ae51ac92231da1eb612784712c4aeef3fc9b0ef9e38bf9f814327d7d",
