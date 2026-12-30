@@ -97,7 +97,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "  app.get(\"/:id\", async (c) => {",
             "\n  });\n",
-            0x005a_74b9_707a_c870,
+            0xd978_e433_ffcf_7ec3,
         ),
         (
             SESSION_QUERIES,
@@ -574,7 +574,6 @@ fn a_caller_reads_the_same_words() {
             "support.apiSupport.passwordRoutes.change.sessionRequired",
             passwords::OWN_SESSION,
         ),
-        ("features.sessions.api.route.forbidden", FORBIDDEN),
         (
             "features.sessions.api.route.session.not.found",
             sessions::NOT_FOUND,

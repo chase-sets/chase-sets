@@ -331,6 +331,65 @@ describe("session auth routes", () => {
     );
   });
 
+  it("signs out a session whose person no longer belongs to its account", async () => {
+    const services = createServices({ dbRows: [SESSION_TOKEN_ROW], membership: null });
+    const response = await buildApp(services, null).request("/sign-out", {
+      method: "POST",
+      headers: { cookie: SESSION_COOKIE },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ id: "ses_test", version: 2, status: "revoked" });
+    expect(services.sessions.commandHandler).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        streamId: "auth.session-ses_test",
+        context: expect.objectContaining({
+          tenantId: "tnt_identity",
+          audit: { performedByUserId: "usr_test", forAccountId: "acc_test" },
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    ["a revoked session", { authenticatedSession: createAuthenticatedSession("revoked") }],
+    ["no known session", { authenticatedSession: null }],
+    [
+      "an expired token",
+      { dbRows: [{ ...SESSION_TOKEN_ROW, expires_at: new Date(Date.now() - 1_000).toISOString() }] },
+    ],
+  ])("has nothing to sign out of for %s", async (_name, overrides) => {
+    const services = createServices({ dbRows: [SESSION_TOKEN_ROW], membership: null, ...overrides });
+    const response = await buildApp(services, null).request("/sign-out", {
+      method: "POST",
+      headers: { cookie: SESSION_COOKIE },
+    });
+
+    expect(response.status).toBe(401);
+    expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a guest at checkout", { sessionId: "guest:tok_guest" }, { cookie: GUEST_COOKIE }],
+    [
+      "an agent",
+      {
+        sessionId: "ucp:auth_1",
+        agentGrant: { grantId: "auth_1", platformProfileUrl: "https://agent.example", scopes: [], rolePermissions: [] },
+      },
+      { authorization: "Bearer ucp_at_token", cookie: SESSION_COOKIE },
+    ],
+  ])("has nothing to sign out of for %s", async (_name, actor, headers) => {
+    const services = createServices({ dbRows: [GUEST_TOKEN_ROW] });
+    const response = await buildApp(services, createAccountUserTestActor(actor)).request("/sign-out", {
+      method: "POST",
+      headers: headers as Record<string, string>,
+    });
+
+    expect(response.status).toBe(401);
+    expect(services.sessions.commandHandler).not.toHaveBeenCalled();
+  });
+
   it("denies listing sessions without the security.manage permission", async () => {
     const listSessions = vi.fn(async () => ({ items: [], total: 0 }));
     const services = createServices({ listSessions });

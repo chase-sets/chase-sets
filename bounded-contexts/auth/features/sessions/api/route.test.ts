@@ -16,10 +16,14 @@ const actor = {
   permissions: [],
 } as ResolvedActor;
 
-function app(commandHandler: SessionServices["commandHandler"]) {
+function app(commandHandler: SessionServices["commandHandler"], member = true) {
   const services = {
     commandHandler,
     getSession: vi.fn(async () => ({ session_id: "ses_1", user_id: "usr_1" })),
+    isActiveMember: vi.fn(async (userId: string, accountId: string) => {
+      expect([userId, accountId]).toEqual(["usr_1", "acc_a"]);
+      return member;
+    }),
   } as unknown as SessionServices;
   const hono = new Hono<AuthApiEnv>();
   hono.use("*", async (c, next) => {
@@ -88,6 +92,26 @@ describe("session write routes", () => {
     });
     expect(response.status).toBe(status);
     expect(await response.json()).toEqual({ error: { code, message } });
+  });
+
+  it("switches only to an account the person still belongs to", async () => {
+    const commandHandler = vi.fn(async () => ({ version: 2, state: { status: "active" } }));
+    const send = (member: boolean) =>
+      app(commandHandler as unknown as SessionServices["commandHandler"], member).request(
+        "/sessions/ses_1/switch-account",
+        {
+          method: "POST",
+          body: JSON.stringify({ accountId: "acc_a" }),
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+
+    const refused = await send(false);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { code: "session_account_unavailable" } });
+    expect(commandHandler).not.toHaveBeenCalled();
+
+    expect((await send(true)).status).toBe(200);
   });
 
   it("still answers a write's success and leaves other failures to the server", async () => {

@@ -107,7 +107,7 @@ export function buildSupportOrderSourceProjectionHandlers(db: PgQueryable): Proj
 
 export function buildSupportShipmentSourceProjectionHandlers(
   db: PgQueryable,
-  remedyEffects?: Pick<SupportRequestServices, "recordRemedyEffect">,
+  remedyEffects?: Pick<SupportRequestServices, "recordRemedyEffect" | "getAuthorizedRefundTrigger">,
 ): ProjectorHandlerMap {
   return {
     ...defineProjectorHandlers<
@@ -288,10 +288,16 @@ export function buildSupportShipmentSourceProjectionHandlers(
  * at most once, so duplicate or replayed carrier facts converge without a second
  * release. When the milestone is not the authorized trigger it is a no-op here; the
  * logistics fact still lives in Fulfillment's own tracking projection.
+ *
+ * The request's page can be behind the request, for example while it is rebuilt.
+ * A page without the remedy therefore decides nothing: the request itself is
+ * asked. Its remedy was stored before Fulfillment could make the return, so a
+ * request that is not there, or has no such remedy, will not get one later and
+ * the milestone is not held for it.
  */
 async function correlateReturnMilestoneToRefundTrigger(
   db: PgQueryable,
-  remedyEffects: Pick<SupportRequestServices, "recordRemedyEffect"> | undefined,
+  remedyEffects: Pick<SupportRequestServices, "recordRemedyEffect" | "getAuthorizedRefundTrigger"> | undefined,
   params: Readonly<{
     event: {
       type: string;
@@ -319,7 +325,12 @@ async function correlateReturnMilestoneToRefundTrigger(
        AND remedy->>'remedyId' = $2`,
     [params.supportRequestId, params.remedyId],
   );
-  const refundTrigger = authorized.rows[0]?.refund_trigger ?? null;
+  const refundTrigger =
+    authorized.rows[0]?.refund_trigger ??
+    (await remedyEffects.getAuthorizedRefundTrigger({
+      supportRequestId: params.supportRequestId,
+      remedyId: params.remedyId,
+    }));
   if (refundTrigger !== params.milestoneTrigger) {
     return;
   }
