@@ -101,7 +101,8 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 7. `listing-differences` takes up to a page of keys. Each is answered in a transaction of its own, so one that has
    moved on keeps no other from being settled, and the answer counts both.
 8. For eBay an answer is kept with the look it is for, and says `sending` where something was queued. A listing
-   that ended there can only be marked as seen.
+   that ended there can only be marked as seen. What is to be sent is queued before the answer is kept, each in
+   a transaction of its own. The same answer again finds what was queued and queues nothing twice.
 9. A change waits for nothing the caller names, and no answer carries a receipt of what was stored, as in the
    TypeScript API.
 
@@ -143,8 +144,8 @@ The changes need these too:
 2. `UPDATE` on `channel_order_attention` and `channel_order_observations`, and on
    `channel_reconciliation_state`, `channel_reconciliation_items` and `channels_channel_listing_links`, whose
    rows an answer only locks.
-3. `SELECT` and `INSERT` on `channel_drift_decision_operations`, and `SELECT` and `UPDATE` on `channel_order_consumer`, whose row is only locked, and on
-   `channel_order_history_members`.
+3. `SELECT` and `INSERT` on `channel_drift_decision_operations`, and `SELECT` and `UPDATE` on
+   `channel_order_consumer`, whose row is only locked, and on `channel_order_history_members`.
 4. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
    on `event_store_events_global_position_seq`.
 
@@ -182,7 +183,8 @@ In the other contexts it needs `SELECT` on:
 8. A read that names the writes it must see waits for the projections in `routes.rs`. One connection and
    one publication wait for their own alone.
 9. A change whose words hold the character NUL or half a surrogate pair is 400 `invalid_input`. The
-   TypeScript takes them and answers 500 when the database refuses them.
+   TypeScript takes them and answers 500 when the database refuses them, or 503 for an answer to a difference.
+   There half a surrogate pair is `invalid-command`, also in a key, which the TypeScript finds nobody has.
 10. A change asks for the connection alone, where the TypeScript reads a page of its publication first. So
     rows of that page that cannot be read do not stop a change here.
 

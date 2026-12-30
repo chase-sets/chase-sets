@@ -231,15 +231,28 @@ type Choice = "accept" | "repush";
 const pathOf = (connection: number | string, which: string, choice: Choice) =>
   `${drift(connection)}/${which}/${choice}`;
 const seenOf = (n: number) => ({ observedFingerprint: observed(n), expectedMaterialFingerprint: wanted(n) });
-const keep = (bench: Bench, n: number, revision: unknown, operationId: unknown, change: Row = {}, on = resting) =>
+const keep = (
+  bench: Bench,
+  n: number,
+  revision: unknown,
+  operationId: unknown,
+  change: Row = {},
+  on: number = resting,
+) =>
   post(bench, pathOf(on, onChannel(n), "accept"), {
     expectedDecisionRevision: revision,
     operationId,
     ...seenOf(n),
     ...change,
   });
-const restore = (bench: Bench, n: number, revision: unknown, operationId: unknown, change: Row = {}, on = resting) =>
-  post(bench, pathOf(on, onChannel(n), "repush"), { operationId, expectedDecisionRevision: revision, ...change });
+const restore = (
+  bench: Bench,
+  n: number,
+  revision: unknown,
+  operationId: unknown,
+  change: Row = {},
+  on: number = resting,
+) => post(bench, pathOf(on, onChannel(n), "repush"), { operationId, expectedDecisionRevision: revision, ...change });
 const all = (bench: Bench, decision: unknown, keys: unknown, on: number | string = resting, more: Row = {}) =>
   post(bench, differences(on), { decision, keys, ...more });
 
@@ -584,10 +597,17 @@ export async function refusals(bench: Bench) {
       await refused(`${path} of ${body}`, at(path, "owner", { method: "POST", body }));
 
   // The TypeScript API fails at what the database cannot store, and the native host refuses it.
-  const ask = restore(bench, n, 0, "a\0");
-  await compare.alone("a name with a zero", "typescript", ask, "front", 503);
-  const { text } = await compare.alone("a name with a zero", "native", ask, "front", 400);
-  compare.note("a name with a zero", text.includes("invalid_input") ? null : "is refused as something else");
+  for (const [name, ask, status, code] of [
+    ["a name with a zero", restore(bench, n, 0, "a\0"), 503, "invalid_input"],
+    ["a name with half a character", restore(bench, n, 0, "a\ud83d"), 503, "invalid-command"],
+    ["a key with a zero", all(bench, "keep", [`${good}\0`]), 503, "invalid_input"],
+    ["a key of eBay with a zero", all(bench, "keep", [`${good}\0`], setup), 503, "invalid_input"],
+    ["a key with half a character", all(bench, "keep", [`${good}\ud83d`]), 200, "invalid-command"],
+  ] as const) {
+    await compare.alone(name, "typescript", ask, "front", status);
+    const { text } = await compare.alone(name, "native", ask, "front", 400);
+    compare.note(name, text.includes(`"${code}"`) ? null : "is refused as something else");
+  }
   await align(bench);
   compare.note("what was refused", (await stored(bench)) === events ? null : "was stored");
   compare.note("what was refused", (await kept(bench)) === rows ? null : "changed a table");

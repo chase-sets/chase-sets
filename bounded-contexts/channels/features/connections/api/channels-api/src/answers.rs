@@ -8,7 +8,9 @@ pub mod sending;
 #[cfg(test)]
 pub use drift::statements;
 
-use crate::{coded, configuration::Which, differences::PAGE, digest, safe, sent};
+use crate::{
+    coded, configuration::Which, differences::PAGE, digest, holds_null, refused, safe, sent,
+};
 use chase_sets_api_mounts::{Answer, Body, Failed};
 use chase_sets_event_store::{Context, DbError, Pool, StoreError};
 use chase_sets_projection_runner::js;
@@ -84,6 +86,11 @@ fn invalid() -> Answer {
     answered(Err(Stop::Refused(INVALID)))
 }
 
+/// Words the database cannot store.
+fn unstorable() -> Answer {
+    refused(StatusCode::BAD_REQUEST, "invalid_input")
+}
+
 /// What a seller does about a difference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Choice {
@@ -122,6 +129,9 @@ pub async fn one(
     let Some(asked) = command(which, listing, choice, &body) else {
         return Ok(invalid());
     };
+    if holds_null(&body) {
+        return Ok(unstorable());
+    }
     Ok(answered(drift::decide(db, &asked, context).await))
 }
 
@@ -173,6 +183,9 @@ pub async fn many(
     let Some((choice, keys)) = body.as_object().and_then(said) else {
         return Ok(invalid());
     };
+    if holds_null(&body) {
+        return Ok(unstorable());
+    }
     Ok(answered(settle(db, which, choice, &keys, context).await))
 }
 
