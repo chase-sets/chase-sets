@@ -206,7 +206,7 @@ describe("a seller command that names nothing", () => {
     "/account/listings/prices/bulk",
     "/account/listings/batch",
     ...listingCommands
-      .filter(([method]) => method === "POST")
+      .filter(([method, command]) => method === "POST" && command !== "photos/reorder")
       .map(([, command]) => `/account/listings/lst_1/${command}`),
     "/account/listing-availability/disable",
     "/account/listing-availability/enable",
@@ -224,6 +224,21 @@ describe("a seller command that names nothing", () => {
       });
       expect([body, response.status]).toEqual([body, 400]);
     }
+  });
+});
+
+describe("a photo order that is no list", () => {
+  it.each(["null", "{}"])("is read as an empty order when the body is %s", async (body) => {
+    const { app, eventStore } = await listingApp();
+    const reorder = () =>
+      app.request("/account/listings/lst_1/photos/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+    // Right for a Listing without photos; one that has photos refuses an order that leaves them out.
+    expect((await reorder()).status).toBe(200);
+    expect((await eventStore.readAll()).at(-1)?.payload).toEqual({ orderedPhotoIds: [] });
   });
 });
 

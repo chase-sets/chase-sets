@@ -156,7 +156,7 @@ describe("report error responses", () => {
       ['{"reason":"not-a-reason"}', message],
       ["{", message],
       ["{}", message],
-      ["null", "Cannot read properties of null (reading 'attemptId')"],
+      ["null", message],
       ['{"reason":{"toString":null}}', "Cannot convert object to primitive value"],
     ] as const) {
       const response = await fixture.requestReport(target, body);
