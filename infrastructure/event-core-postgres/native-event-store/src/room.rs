@@ -336,7 +336,7 @@ struct Share {
     /// What the request holds by its count, also where there was no room for it.
     used: AtomicUsize,
     taken: Mutex<Taken>,
-    /// What each larger statement cost.
+    /// What each larger statement cost, and each whose rows are about to be dropped.
     read: Mutex<HashMap<u64, usize>>,
     /// Held by whichever part of a write waits for room. Another part may need no more once it has it.
     waiting: sync::Mutex<()>,
@@ -634,7 +634,9 @@ impl<'a> Counted<'a> {
         if self.is_short {
             return Rows::Short;
         }
-        if let Some(share) = self.share.as_ref().filter(|_| self.cost >= PIECE) {
+        // What passes is given back however little it is, because there may be many of it.
+        let is_told = self.cost >= PIECE || self.weight == Weight::PASSING;
+        if let Some(share) = self.share.as_ref().filter(|_| is_told) {
             let mut read = share.read.lock().unwrap_or_else(PoisonError::into_inner);
             read.insert(key(self.sql, self.params), self.cost);
         }
@@ -1053,6 +1055,29 @@ mod tests {
         assert_eq!(
             (held.0.used.load(Ordering::Relaxed), free(&room)),
             (0, (6, 16))
+        );
+    }
+
+    #[tokio::test]
+    async fn many_small_statements_whose_rows_are_dropped_add_up_to_nothing() {
+        let room = room();
+        let many = async {
+            for n in 0..400 {
+                let sql = format!("statement {n}");
+                let mut counted = Counted::new(&sql, &[], Weight::PASSING);
+                counted.owed = PIECE / 8;
+                if !matches!(counted.end().await, Rows::All(_)) {
+                    return false;
+                }
+                drops(&sql, &[]);
+            }
+            SHARE.with(|share| share.read.lock().unwrap().is_empty())
+        };
+        let (stored, held) = room.write(many).await;
+        assert!(stored);
+        assert_eq!(
+            (held.0.used.load(Ordering::Relaxed), free(&room)),
+            (0, (7, 16))
         );
     }
 
