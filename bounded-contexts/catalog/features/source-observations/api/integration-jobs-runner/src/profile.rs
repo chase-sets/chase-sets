@@ -46,6 +46,32 @@ impl Stored {
     }
 }
 
+/// The first version by which something is imported now:
+/// `defaultSourceObservationImportProviderKey`.
+pub fn importing(stored: &[Stored]) -> Option<&Stored> {
+    stored.iter().find(|one| one.imports_now())
+}
+
+/// The version that a job was queued with, whatever is active now:
+/// `findCatalogProfileVersionFromSnapshot`.
+pub fn snapshotted<'a>(stored: &'a [Stored], snapshot: &Value) -> Result<&'a Stored, String> {
+    let said = |member: &str| text(snapshot, member).unwrap_or_default();
+    let (provider, version, unit) = (
+        said("providerKey"),
+        said("profileVersion"),
+        said("ingestionUnitKey"),
+    );
+    let is_it = |one: &&Stored| {
+        let of = &one.version;
+        (of.provider.as_str(), of.key.as_str(), of.version.as_str())
+            == (provider, said("profileKey"), version)
+            && (unit.is_empty() || of.unit == unit)
+    };
+    stored.iter().find(is_it).ok_or_else(|| {
+        format!("Catalog provider profile version {provider}@{version} from the integration job snapshot was not found.")
+    })
+}
+
 /// The version that a job was queued with, or that is active now for a job without one:
 /// `requireCatalogImportProfileVersionForJob`. `stored` is in the order of the profile store.
 pub fn chosen<'a>(
@@ -56,33 +82,18 @@ pub fn chosen<'a>(
     let unsupported =
         |provider: &str| format!("Provider '{provider}' does not support background import.");
     if let Some(snapshot) = snapshot {
-        let said = |member: &str| text(snapshot, member).unwrap_or_default();
-        let (provider, version, unit) = (
-            said("providerKey"),
-            said("profileVersion"),
-            said("ingestionUnitKey"),
-        );
-        let is_it = |one: &&Stored| {
-            let of = &one.version;
-            (of.provider.as_str(), of.key.as_str(), of.version.as_str())
-                == (provider, said("profileKey"), version)
-                && (unit.is_empty() || of.unit == unit)
-        };
-        let found = stored.iter().find(is_it).ok_or_else(|| {
-            format!("Catalog provider profile version {provider}@{version} from the integration job snapshot was not found.")
-        })?;
+        let found = snapshotted(stored, snapshot)?;
         return match found.imports() {
             true => Ok(found),
-            false => Err(unsupported(provider)),
+            false => Err(unsupported(&found.version.provider)),
         };
     }
 
     let provider = match scope.of("provider") {
         Some(provider) => small(provider),
         None => {
-            let first = stored.iter().find(|one| one.imports_now());
             let told = "No active Catalog source observation import provider is configured.";
-            first.ok_or(told)?.version.provider.clone()
+            importing(stored).ok_or(told)?.version.provider.clone()
         }
     };
     let is_said = |member: &str, key: &str| scope.of(member).is_none_or(|said| same(said, key));

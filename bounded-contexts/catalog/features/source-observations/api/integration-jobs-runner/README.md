@@ -3,20 +3,22 @@
 The opt-in `native-postgres` feature runs one leased pass of Catalog's durable job lane
 `catalog.source-observation-integration-jobs`, on the shared runner's `postgres::lane`. An
 operator, or the sync of a scope, asks a provider for a set, and each of its cards becomes a Source
-Observation.
+Observation. Or the promoted observations of a scope are brought up to date with their Items.
 
-It is not finished. It serves imports of sets from Scryfall and TCGdex, and of the rest of the lane
-nothing yet:
+It is not finished. It serves imports of sets from Scryfall and TCGdex and every `reapply`, and of the
+rest of the lane nothing yet:
 
 - the other providers: an import fails its set with "Imports from '...' are not served here.", and one
   that names no set fails its job where the profile lists the provider's sets
-- `reapply` jobs and their units
 - the step before each turn that hands out the units of scope sync batches
-- provider send windows
 
 A native lane replaces the incumbent's for all of these, so no host can have it: the only way to run
 it is `run_served`, which the parity fixture calls. It takes the incumbent's lease,
 `job:job:catalog.source-observation-integration-jobs.lane-1`, so the two never work at once.
+
+Where provider send windows may be armed (`CATALOG_PROVIDER_SEND_WINDOW_ENABLED`), the incumbent keeps
+the lane, because what is asked here is not counted against them. So an import that belongs to a window
+is worked while the window is open. `Settings::read` refuses such a setting.
 
 ## One pass
 
@@ -90,6 +92,24 @@ What a card says of its product ids on marketplaces is read as text. Nobody is a
 
 The cards of six gallery sets, such as `swsh12.5gg`, name no picture. TCGdex keeps theirs under the
 main set the gallery was packed with, so that address is recorded.
+
+## Reapply
+
+A `reapply` job is about the promoted observations of its scope, by provider, language, product line,
+series and set. Whoever asks for the job has a unit written for each of them. A unit is what a
+`reapply` job of the [bulk review runner](../bulk-review-jobs-runner/README.md) has: the same code
+brings its observation up to date, by the version of the profile that the job says, in the same steps
+and with the same pictures, refusals and repeats. The job then counts its units and completes with the
+last one.
+
+A job without open units, because none were written or because one ended and left it no outcome, is
+looked at by itself. What its scope selects now and has no outcome yet becomes units of it, and once
+that is nothing the job completes. One that somebody has claimed is left alone. One that was just
+asked for may still be getting its units, so unless it says that it has none, it is left alone until
+it is five minutes old. A job for one unit of a provider that goes by the active version takes only
+what the version it was queued with maps. The state of a scope is told of imports only.
+
+The lane takes an import before it takes a unit.
 
 ## Size
 
@@ -183,6 +203,13 @@ one records nothing twice and writes what is still missing.
 - Text with half of a surrogate pair or a NUL character is refused.
 - A job of several sets tells its readers of its progress once more between them.
 - A sync run's unit without one of the facts that a scope's state requires leaves the state as it is.
+- A `reapply` job without units is given them and works each as such, where the incumbent works such
+  a job a few observations at a time without units.
+- A `reapply` job whose units have all ended, but which lacks an outcome, goes on the same way until
+  it completes.
+- A unit fails once its claim was lost ten times in a row. Its outcome then names the provider of the
+  version its job was queued with, and no language.
+- A unit is told as it ended, also where no version of a profile imports anything now.
 - No telemetry is sent.
 
 ## Evidence and cutover
@@ -205,6 +232,13 @@ each way a card says what variants it was printed in, what it cannot be read fro
 are lost once, late or not there, every set of a language and of a series, sets that take several
 turns, with a sync run and without, another holder of the lease on creating sets, and a worker that
 dies between two cards.
+
+`../integration-reapply-jobs-native-runner-parity.db.test.ts` does the same for `reapply`, with a
+stand-in for the pictures and their bucket. Its cases include what each kind of scope selects,
+observations in every state, jobs that cannot be done as they say, each setting that stops a
+`reapply`, jobs without units, with some of their outcomes and of a sync run, workers that die, stop
+or lose their lease, a job handed over in each direction, observations that others change, database
+errors that pass and that do not, reserved categories, and an import that waits beside a `reapply`.
 `src/tests/text.rs` pins the TypeScript that all this follows.
 
 The Catalog role needs:
@@ -219,8 +253,11 @@ The Catalog role needs:
 - SELECT and INSERT on `catalog_source_observation_integration_job_events` and
   `event_store_events`, and USAGE on the sequence of the events' position
 - SELECT, INSERT and UPDATE on `catalog_scope_sync_state` and `event_store_streams`
+- SELECT, INSERT and UPDATE on `catalog_source_observation_integration_work_units`
 - SELECT, INSERT, UPDATE and DELETE on `catalog_sync_fanout_leases` and
   `catalog_source_observation_alias_candidates`
+- for `reapply`, also what the bulk review runner lists for its promotions, and its role in
+  Marketplace
 
 The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_leases` and
 `platform_control_lease_fencing_tokens`, and SELECT, INSERT and UPDATE on
@@ -228,7 +265,12 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
+- Have one lane only (`SOURCE_OBSERVATION_INTEGRATION_JOB_LANE_COUNT`). This one stands in for the
+  first alone.
 - Serve everything that the first section lists as missing.
+- Have the worker give the lane to its host only where `nativeCatalogPictures` finds what the lane
+  needs, as it does for the bulk review lane. That is never so where a send window may be armed: the
+  worker then keeps this lane alone, logs why, and the host starts with all its other groups and jobs.
 - Decide whether 125 candidates are enough for one exchange. The number keeps the shared append lock
   short, and it can grow once a transaction appends its streams with fewer round trips.
 - Measure where the lane is to run how long such an exchange keeps other appends of Catalog waiting.
