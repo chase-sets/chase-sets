@@ -3,11 +3,16 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { buildSupportShipmentSourceProjectionHandlers } from "./source-projection";
 
 describe("Support Fulfillment source reactions", () => {
+  // Only a page without the remedy asks the request itself.
+  const getAuthorizedRefundTrigger = async () => {
+    throw new Error("The page has the remedy.");
+  };
+
   it("satisfies the facility-intake remedy effect from the immutable intake fact", async () => {
     const recordRemedyEffect = vi.fn(async () => ({ supportRequestId: "sup_1", remedyId: "rmd_1", version: 4 }));
     const handlers = buildSupportShipmentSourceProjectionHandlers(
       { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) } as never,
-      { recordRemedyEffect },
+      { recordRemedyEffect, getAuthorizedRefundTrigger },
     );
     await handlers["fulfillment.return-shipment.facility-intake-completed.v1"]!(
       buildTransportEvent(
@@ -77,7 +82,10 @@ describe("Support Fulfillment source reactions", () => {
   it("releases the refund by recording the delivered effect when delivered is the authorized trigger", async () => {
     const recordRemedyEffect = vi.fn(async () => ({ supportRequestId: "sup_1", remedyId: "rmd_1", version: 4 }));
     const query = vi.fn(async () => ({ rows: [{ refund_trigger: "delivered" }], rowCount: 1 }));
-    const handlers = buildSupportShipmentSourceProjectionHandlers({ query } as never, { recordRemedyEffect });
+    const handlers = buildSupportShipmentSourceProjectionHandlers({ query } as never, {
+      recordRemedyEffect,
+      getAuthorizedRefundTrigger,
+    });
     await handlers["fulfillment.return-shipment.delivered.v1"]!(
       trackingEvent("fulfillment.return-shipment.delivered.v1", { deliveredAt: "2026-07-14T12:00:00.000Z" }),
     );
@@ -96,7 +104,10 @@ describe("Support Fulfillment source reactions", () => {
   it("records the carrier-accepted effect only when carrier-accepted is the authorized trigger", async () => {
     const recordRemedyEffect = vi.fn(async () => ({ supportRequestId: "sup_1", remedyId: "rmd_1", version: 4 }));
     const query = vi.fn(async () => ({ rows: [{ refund_trigger: "carrier-accepted" }], rowCount: 1 }));
-    const handlers = buildSupportShipmentSourceProjectionHandlers({ query } as never, { recordRemedyEffect });
+    const handlers = buildSupportShipmentSourceProjectionHandlers({ query } as never, {
+      recordRemedyEffect,
+      getAuthorizedRefundTrigger,
+    });
     await handlers["fulfillment.return-shipment.carrier-accepted.v1"]!(
       trackingEvent("fulfillment.return-shipment.carrier-accepted.v1", { occurredAt: "2026-07-14T12:00:00.000Z" }),
     );
@@ -109,7 +120,10 @@ describe("Support Fulfillment source reactions", () => {
   it("does not treat a delivered scan as a trigger when the authorized trigger is facility-intake", async () => {
     const recordRemedyEffect = vi.fn(async () => ({ supportRequestId: "sup_1", remedyId: "rmd_1", version: 4 }));
     const query = vi.fn(async () => ({ rows: [{ refund_trigger: "facility-intake" }], rowCount: 1 }));
-    const handlers = buildSupportShipmentSourceProjectionHandlers({ query } as never, { recordRemedyEffect });
+    const handlers = buildSupportShipmentSourceProjectionHandlers({ query } as never, {
+      recordRemedyEffect,
+      getAuthorizedRefundTrigger,
+    });
     await handlers["fulfillment.return-shipment.delivered.v1"]!(
       trackingEvent("fulfillment.return-shipment.delivered.v1", { deliveredAt: "2026-07-14T12:00:00.000Z" }),
     );
