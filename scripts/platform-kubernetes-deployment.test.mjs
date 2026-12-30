@@ -7790,10 +7790,7 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
           },
         });
         expect(metadata.labels).toMatchObject(matchLabels);
-        // The bootstrap Job ends within minutes, sooner than the autoscaler empties a node.
-        if (component !== "platform-bootstrap") {
-          expect(metadata.annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"]).toBe("false");
-        }
+        expect(metadata.annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"]).toBe("false");
         if (component === "preview-postgres") {
           expect(pod.kind).toBe("Deployment");
           expect(pod.metadata.annotations["helm.sh/hook"]).toBe("pre-install,pre-upgrade");

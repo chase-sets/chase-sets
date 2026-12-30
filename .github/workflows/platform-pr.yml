@@ -1576,7 +1576,8 @@ jobs:
     timeout-minutes: 75
     # The static guards and Terraform plans must pass before anything is deployed. The type, unit,
     # database, browser and image checks run beside this job: it builds its own image and uses
-    # nothing they produce. PR Required holds the merge on all of them.
+    # nothing they produce. PR Required holds the merge on all of them. `!cancelled()`, so a
+    # superseded run stops here instead of holding the newer run's preview lock.
     # Share only the mutation lock with single-preview cleanup. The workflow
     # concurrency above still supersedes obsolete PR runs.
     concurrency:
@@ -1584,7 +1585,7 @@ jobs:
       cancel-in-progress: false
       queue: max
     if: >
-      always() &&
+      !cancelled() &&
       (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
@@ -1961,13 +1962,16 @@ jobs:
             echo "Keeping preview: review requested or current PR and labels not confirmed."
           fi
 
-      # Same lock and namespace reset for both cases. Failed installs can leave a
-      # Pending Postgres hook; a successful unlabelled smoke needs no review URL.
+      # Same lock and namespace reset for every case. Failed installs can leave a
+      # Pending Postgres hook; a successful unlabelled smoke needs no review URL, and
+      # an unlabelled run cancelled after its deploy would only hold node memory.
       - name: Release disposable preview namespace
         id: preview_release
         if: >-
           always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' ||
-          (success() && steps.smoke_retention.outputs.release == 'true'))
+          (success() && steps.smoke_retention.outputs.release == 'true') ||
+          (cancelled() && steps.preview_deploy.outcome == 'success' && needs['change-scope'].outputs.gate_plan_json != '' &&
+          !contains(fromJSON(needs['change-scope'].outputs.gate_plan_json).labels, 'preview')))
         continue-on-error: ${{ steps.smoke_retention.outputs.release == 'true' }}
         timeout-minutes: 6
         env:

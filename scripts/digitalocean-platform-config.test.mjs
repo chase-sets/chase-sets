@@ -5478,7 +5478,7 @@ cat "$GITHUB_OUTPUT"`,
     const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
     expect(workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke").replace(/\s+/g, " ").trim()).toBe(
       `
-      always() &&
+      !cancelled() &&
       (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
