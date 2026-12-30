@@ -369,6 +369,7 @@ pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
     pub body: Value,
+    written: Option<String>,
     is_relayed: bool,
 }
 
@@ -378,8 +379,23 @@ impl Answer {
             status,
             headers: Vec::new(),
             body,
+            written: None,
             is_relayed: false,
         }
+    }
+
+    /// One whose JSON is there as text already, as `JSON.stringify` writes it. It goes out as it is, and
+    /// its `body` is null.
+    pub fn written(text: String) -> Self {
+        Self {
+            written: Some(text),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The text of one that was `written`.
+    pub fn take_written(&mut self) -> Option<String> {
+        self.written.take()
     }
 
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.

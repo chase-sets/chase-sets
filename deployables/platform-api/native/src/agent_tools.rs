@@ -15,6 +15,7 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_request_actor::of_role;
 use chase_sets_event_store::{Pool, room};
 use chase_sets_identity_api::membership;
+use chase_sets_projection_runner::js;
 use corten::http::{HeaderMap, Method, StatusCode};
 use protocol::Protocol;
 use serde_json::{Value, json};
@@ -120,7 +121,7 @@ impl Asker<'_> {
 impl Sight<'_> {
     fn sees(self, one: &Capability) -> bool {
         match self.asker {
-            None => one.is_public && one.is_available,
+            None => one.is_public && one.is_available(),
             Some(asker) if one.is_operators => {
                 self.is_operator
                     && asker.reaches(one)
@@ -158,11 +159,16 @@ impl AgentTools {
             && told.role_key.as_deref() == Some(PLATFORM_ADMIN)
     }
 
-    /// None leaves the request to the TypeScript API.
-    async fn list(&self, what: &str, asker: Option<&Asker<'_>>) -> Result<Option<Value>, Failed> {
+    /// A list between the two texts given. None leaves the request to the TypeScript API.
+    async fn list(
+        &self,
+        what: &str,
+        asker: Option<&Asker<'_>>,
+        [before, after]: [&str; 2],
+    ) -> Result<Answer, Failed> {
         // No tool depends on the widgets.
         if what != TOOLS && !self.catalog.knows_widgets {
-            return Ok(None);
+            return Ok(Answer::relayed());
         }
         let is_operator = match asker {
             Some(asker) => self.is_operator(asker).await,
@@ -170,13 +176,15 @@ impl AgentTools {
         };
         let sight = Sight { asker, is_operator };
         let sees = |one: &Capability| sight.sees(one);
-        let lists = [what != RESOURCES, what != TOOLS];
-        room::makes(self.catalog.weight(lists, sees)).await?;
-        Ok(Some(match what {
-            SERVICES => json!({ "services": self.catalog.services(sees) }),
-            TOOLS => json!({ "tools": self.catalog.tools(sees) }),
-            _ => json!({ "resources": self.catalog.resources(sees) }),
-        }))
+        let mut told = match what {
+            SERVICES => self.catalog.services(sees),
+            TOOLS => self.catalog.tools(sees),
+            _ => self.catalog.resources(sees),
+        };
+        told.insert(0, before);
+        told.push(after);
+        room::makes(told.iter().map(|it| it.len()).sum()).await?;
+        Ok(Answer::written(told.concat()))
     }
 
     async fn talk(
@@ -217,14 +225,15 @@ impl AgentTools {
                 Ok(begun) => begun,
                 Err(message) => return Ok(Answer::ok(failed(-32601, message))),
             },
-            "tools/list" => match self.list(TOOLS, asker).await? {
-                Some(told) => told,
-                None => return Ok(Answer::relayed()),
-            },
-            _ => match self.list(RESOURCES, asker).await? {
-                Some(told) => told,
-                None => return Ok(Answer::relayed()),
-            },
+            _ => {
+                let what = if method == "tools/list" {
+                    TOOLS
+                } else {
+                    RESOURCES
+                };
+                let before = format!(r#"{{"jsonrpc":"2.0","id":{},"result":"#, js::stringify(&id));
+                return self.list(what, asker, [&before, "}"]).await;
+            }
         };
         Ok(Answer::ok(
             json!({ "jsonrpc": "2.0", "id": id, "result": result }),
@@ -264,8 +273,7 @@ impl Answers for AgentTools {
                 scopes: acting.scopes.as_deref(),
             });
             if rule.path != TALK {
-                let told = self.list(rule.path, asker.as_ref()).await?;
-                return Ok(told.map_or_else(Answer::relayed, Answer::ok));
+                return self.list(rule.path, asker.as_ref(), [""; 2]).await;
             }
             // It stores nothing, so whatever is left to the TypeScript API may go there.
             room::changes_only_databases();

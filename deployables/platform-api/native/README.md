@@ -185,8 +185,8 @@ misspelled hand-back cannot pass for one.
    [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
    does not start with a key that is not public.
 9. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database or a setting of
-   its own ("What agents find" below). It finds the built widgets under `deployables/agent-apps/build`, from the
-   directory the process starts in, as the TypeScript API does.
+   its own ("What agents find" below). It finds the built widgets in the `build` directory of
+   `deployables/agent-apps`, from where the process is started, as the TypeScript API does.
 10. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 

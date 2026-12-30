@@ -30,13 +30,13 @@
     "chase-sets-settlement-api"
   ],
   "consumers": {
-    "src/agent_tools.rs": "680b8ec72486a01474a4b92160c272475f4cdae0565cbeae5ffb605737f44276",
-    "src/agent_tools/catalog.rs": "9af123fa56673d6d38fe2f09bcc8f62c082bb82ab7825cac421580bdec40b2a2",
+    "src/agent_tools.rs": "8f563d79f37b02f4f34f7ff0d1a89906c13b91eed7ea9a71e955ac7e8d6a690b",
+    "src/agent_tools/catalog.rs": "29a08f29dfa3a2cbd5a2647a52bf49a0b90a15ece528edb26a1315e40f7a057f",
     "src/agent_tools/incumbent_tests.rs": "c427e098ebe9df39ed5570f093efc3a286a7b6d5ca604a8bd7d21960d45c0044",
     "src/agent_tools/protocol.rs": "8ebc99785cf8e5d1e7c3e87eeda97025b28ecc7dfed35df11eaa61090ff5ab1e",
     "src/caller.rs": "2716426de2e68c4427e327ee649adf990f144b76416e1c0c443751d29ced05ae",
     "src/config.rs": "8b506ba1ea38f8f782a5e52d4067ec7f7d6e84171f4ab8cf84bc8ed0335586b2",
-    "src/errors.rs": "af0c35f7708fc886f8dc0b0a51da7287074da7bc579f14fb855955b418fc396a",
+    "src/errors.rs": "5d0c26a62783190fed099d25a5dce538d49e5601e05a283728102333f5afb96d",
     "src/incumbent_tests.rs": "f12b6d99bdb964826477b8ef293d42d2e4fa1fcec49376059f66473332b11037",
     "src/lib.rs": "c949d8c61512ac2cb321acb98be7e0c96e9ab2e1f3eea5f90349760fa92bd180",
     "src/main.rs": "0b3ac3641f676576b6d1a0c00cb50f4c297780801706e14356a7f6f1a8274daf",
