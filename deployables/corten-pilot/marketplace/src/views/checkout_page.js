@@ -156,6 +156,9 @@ export async function mount(target, parts, scope, card, couldNotLoad, couldNotCo
       amount: card.amount,
       currency: card.currency,
       captureMethod: "automatic",
+      // The fee is quoted for a card and Payments refuses any other kind, such as Klarna, so none is
+      // offered. Apple Pay and Google Pay are cards.
+      allowedPaymentMethodTypes: ["card"],
     });
     const element = elements.create("payment", {
       ...(card.defaults ? { defaultValues: card.defaults } : {}),
