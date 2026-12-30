@@ -326,7 +326,10 @@ ${platformUcpRuntimeSchemaSql}
 `;
 
 export type ProjectionOperationKind =
-  "rebuild-projection-group" | "rebuild-context" | "retry-blocked-stream" | "replay-stream";
+  | "rebuild-projection-group"
+  | "rebuild-context"
+  | "retry-blocked-stream"
+  | "replay-stream";
 
 export type ProjectionOperationState = "queued" | "running" | "succeeded" | "failed" | "cancel_requested" | "cancelled";
 
