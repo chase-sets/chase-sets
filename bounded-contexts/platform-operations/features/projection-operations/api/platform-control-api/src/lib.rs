@@ -15,3 +15,5 @@ pub use routes::CONTEXT;
 
 /// The mount, and the control database behind it. It is no bounded context.
 pub const NAME: &str = "platform-control";
+/// The setting with that database's address, which is no `DATABASE_URL_` of a context.
+pub const DATABASE: &str = "PLATFORM_CONTROL_DATABASE_URL";

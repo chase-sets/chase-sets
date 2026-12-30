@@ -1,4 +1,3 @@
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import type { CallerName } from "./callers";
 import type { Caught } from "./collections-failures";
@@ -10,7 +9,6 @@ import { strike } from "./pricing-writes";
 const operator: CallerName = "platform admin";
 const context = "platform-operations";
 const operations = "/operations";
-const channel = "platform_projection_operation_events";
 const nowhere = "projection-operation_00000000-0000-1000-8000-000000000999";
 
 type Operation = Readonly<{ operationId: string; state: string; requestedByUserId: string | null }>;
@@ -242,8 +240,11 @@ export async function asking(bench: Bench) {
   await stored(bench, "after asking");
 }
 
-export async function cancelling(bench: Bench) {
-  const { compare, at, databases } = bench;
+/** What each side's listeners were told while something ran. Only the spec itself may listen. */
+export type Woken = (bench: Bench, during: () => Promise<void>) => Promise<Record<Side, string[]>>;
+
+export const cancelling = (woken: Woken) => async (bench: Bench) => {
+  const { compare, at } = bench;
   const cancel = (id: string) => post(bench, `${operations}/${id}/cancel`);
   await compare.same("one that waits", 200, cancel(waiting));
   await compare.same("one that waits, again", 409, cancel(waiting));
@@ -255,34 +256,18 @@ export async function cancelling(bench: Bench) {
   await stored(bench, "after cancelling");
 
   // Whoever follows an operation is woken by the same notice, whichever host changed it.
-  const heard = Object.fromEntries(sides.map((side) => [side, [] as string[]])) as Record<Side, string[]>;
-  type Listener = Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
-    on: (event: "notification", then: (message: { payload?: string }) => void) => void;
-  };
-  const listeners = await Promise.all(sides.map((side) => databases.on(side, context).connect() as Promise<Listener>));
-  try {
-    for (const [n, side] of sides.entries()) {
-      listeners[n]!.on("notification", ({ payload }) => heard[side].push(payload ?? ""));
-      await listeners[n]!.query(`LISTEN ${channel}`);
-    }
+  const { typescript, native } = await woken(bench, async () => {
     const asked = await compare.same("one to follow", 202, post(bench, rebuild("followed"), confirmed));
     await compare.same("one to follow, again", 202, post(bench, rebuild("followed"), confirmed));
     await compare.same("one to follow, ended", 200, (side) => cancel(operationOf(asked[side]).operationId));
-    for (const listener of listeners) await listener.query("SELECT 1");
-    const [one, other] = sides.map((side) => heard[side]);
-    compare.note(
-      "how many notices",
-      one!.length === 2 && other!.length === 2 ? null : `${one!.length} ${other!.length}`,
-    );
-    for (const [n, notice] of one!.entries())
-      compare.note(`notice ${n}`, compare.twins.difference(notice, other![n] ?? ""));
-  } finally {
-    for (const listener of listeners) {
-      await listener.query(`UNLISTEN ${channel}`);
-      listener.release();
-    }
-  }
-}
+  });
+  compare.note(
+    "how many notices",
+    typescript.length === 2 && native.length === 2 ? null : `${typescript.length} ${native.length}`,
+  );
+  for (const [n, notice] of typescript.entries())
+    compare.note(`notice ${n}`, compare.twins.difference(notice, native[n] ?? ""));
+};
 
 export async function races(bench: Bench) {
   const { compare } = bench;
