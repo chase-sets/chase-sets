@@ -131,14 +131,14 @@ export async function refused(
   bench.compare.note(name, is === reason ? null : `is told ${native.text}`);
 }
 
+const notRead = "We couldn't read this request, so nothing was changed. Check it and try again.";
+/** Why a body is refused that would be refused for this reason if it named no fields. */
+export function whyNot(body: unknown, reason: string): string {
+  return typeof body === "string" && !["", "{}"].includes(body) ? notRead : reason;
+}
+
 /** Refused by both, there in the words of a library or as a failure and here in words of our own. */
-export async function unread(
-  { compare }: Bench,
-  name: string,
-  ask: Ask,
-  typescript: number,
-  words = "The request body could not be read.",
-) {
+export async function unread({ compare }: Bench, name: string, ask: Ask, typescript: number, words = notRead) {
   await compare.alone(name, "typescript", ask, "front", typescript);
   const { json, text } = await compare.alone(name, "native", ask, "front", 400);
   const { code, message } = json<{ error: Readonly<{ code: string; message: string }> }>().error;

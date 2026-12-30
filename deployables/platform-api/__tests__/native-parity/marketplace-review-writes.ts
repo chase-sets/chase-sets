@@ -24,6 +24,7 @@ import {
   submit,
   thanks,
   unread,
+  whyNot,
   type Ids,
 } from "./marketplace-review-told";
 import { review, reviewed, reviewedOrder, reviews } from "./marketplace-reviews";
@@ -103,7 +104,7 @@ export async function refusals(bench: Bench) {
   const over = await ordered(bench, { effective_deadline_at: "2026-12-01T00:00:00Z" });
   const before = await events(bench);
   for (const body of ["{}", "[]", '"text"', "7", "true", "null", "{", ""])
-    await refused(bench, `the review ${body}`, "Order is required.", submit(bench, body));
+    await refused(bench, `the review ${body}`, whyNot(body, "Order is required."), submit(bench, body));
   for (const [name, reason, more] of [...wrong, ["whose time is over", tooLate, { orderId: over }]] as typeof wrong)
     await refused(bench, `a review ${name}`, reason, submit(bench, praise(order, more)));
 
@@ -131,15 +132,15 @@ export async function refusals(bench: Bench) {
     await refused(
       bench,
       `a reply that is ${JSON.stringify(body)}`,
-      "invalid_attempt",
+      whyNot(body, "invalid_attempt"),
       change(bench, replied, "reply", "owner", body),
     );
 
-  for (const body of ["null", "{", "[]", "7"])
+  for (const body of ["null", "{", "[]", "7", "{}"])
     await refused(
       bench,
       `the update ${body}`,
-      outOfRange,
+      whyNot(body, outOfRange),
       change(bench, both(review(reviews.unseen)), "update", "stranger", body),
     );
   const [noOrder, noAccount, noReview] = (["order", "account", "review"] as const).map(
