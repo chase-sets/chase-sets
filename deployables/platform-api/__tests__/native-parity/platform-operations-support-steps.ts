@@ -10,9 +10,10 @@ import { after } from "./freshness";
 import * as held from "./identity-attempts";
 import { expected } from "./payments-reads";
 import { caseId, caseWords, placed } from "./platform-operations-case-fixtures";
-import { align, crowd, deaths, dies, gaps, leaves, stored, times } from "./platform-operations-feedback";
+import { align, crowd, dies, gaps, leaves, stored } from "./platform-operations-feedback";
 import { operator, paths } from "./platform-operations-reads";
 import { ago, day, hour } from "./times";
+import { deaths, times } from "./writes";
 
 export type Line = Readonly<Record<string, unknown>>;
 export type Data = Readonly<Record<string, JsonValue>>;

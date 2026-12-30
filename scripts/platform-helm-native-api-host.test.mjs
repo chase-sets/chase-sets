@@ -10,6 +10,9 @@ import {
   buildPlatformHelmStagingValues,
   nativeApiContexts,
   nativeApiPreviewHost,
+  nativeApiProductionContexts,
+  nativeApiProductionExcept,
+  nativeApiProductionHost,
   nativeApiRelay,
   nativeApiStagingContexts,
   nativeApiStagingExcept,
@@ -83,6 +86,11 @@ const crates = {
   "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
+/**
+ * Where open streams are counted, and how. Without the database the host leaves every stream to the
+ * TypeScript API, so giving it both is what turns its streams on.
+ */
+const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -199,8 +207,47 @@ describe("the platform API's native host in its pod", () => {
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
+  it("answers its contexts in production with the TypeScript API's own settings and no others", () => {
+    const values = buildPlatformHelmProductionValues();
+    const envOverrides = { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: "production" };
+    const hosts = [{ host: "api.example.test", paths: [{ path: "/", service: "platform-api" }] }];
+    const all = documents(
+      render({
+        ...values,
+        global: { ...values.global, managedPostgresCaSha256: "b".repeat(64), envOverrides },
+        doksIngress: { ...values.doksIngress, hosts },
+      }),
+    );
+    const { containers } = workload(all).spec.template.spec;
+    const [api, native] = containers.map(settings);
+    const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
+    const { componentEnv } = nativeApiProductionHost.nativeHost;
+    expect(native).toStrictEqual({
+      HOST: { value: "0.0.0.0" },
+      PORT: { value: "8080" },
+      PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
+      HOSTS: { value: `${service.metadata.name},api.example.test` },
+      PLATFORM_API_NATIVE_CONTEXTS: { value: "collections,notifications,settlement" },
+      PLATFORM_API_NATIVE_EXCEPT: { value: "collections:writes,notifications:writes,settlement:writes" },
+      ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
+    });
+    expect(native.DATABASE_URL_SETTLEMENT.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_SETTLEMENT");
+    // Both of the pod's containers wait for the events a projection handles, not for its checkpoint.
+    expect(native.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED).toEqual({ value: "true" });
+    const mountPath = "/var/run/secrets/chase-sets/managed-postgres";
+    expect(containers[1].volumeMounts).toEqual([{ name: "managed-postgres-ca", mountPath, readOnly: true }]);
+  });
+
+  it("answers in production only what it answers in staging, and makes no change there", () => {
+    expect(nativeApiStagingContexts).toEqual(expect.objectContaining(nativeApiProductionContexts));
+    expect(nativeApiProductionExcept).toEqual(
+      Object.keys(nativeApiProductionContexts).map((context) => `${context}:writes`),
+    );
+  });
+
   it.each([
     ["staging", nativeApiStagingContexts, nativeApiStagingHost],
+    ["production", nativeApiProductionContexts, nativeApiProductionHost],
     ["preview", nativeApiContexts, nativeApiPreviewHost],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
     for (const [context, reads] of Object.entries(answered)) {
@@ -220,15 +267,20 @@ describe("the platform API's native host in its pod", () => {
     );
   });
 
+  const ofSomeContexts = ["CATALOG_ASSET_PUBLIC_BASE_URL", "DISCOVERY_SEARCH_EMBEDDINGS", "STRIPE_PUBLISHABLE_KEY"];
   it.each([
-    ["staging", nativeApiStagingContexts, buildPlatformHelmStagingValues],
-    ["preview", nativeApiContexts, buildPlatformHelmPreviewValues],
-  ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build) => {
+    ["staging", nativeApiStagingContexts, buildPlatformHelmStagingValues, ofSomeContexts],
+    ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, []],
+    ["preview", nativeApiContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
+  ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build, some) => {
+    const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
+    const usesGallery = (context) =>
+      readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
     const sources = [
       "deployables/platform-api/native/src/config.rs",
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
-      "bounded-contexts/marketplace/features/listings/domain/native-public-gallery/src/lib.rs",
+      ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
       // Wherever its crate names one.
       ...Object.keys(answered).flatMap((context) =>
         globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
@@ -246,12 +298,12 @@ describe("the platform API's native host in its pod", () => {
       expect.arrayContaining([
         "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
         "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
-        "CATALOG_ASSET_PUBLIC_BASE_URL",
-        "DISCOVERY_SEARCH_EMBEDDINGS",
-        "STRIPE_PUBLISHABLE_KEY",
+        ...some,
       ]),
     );
-    expect(native).toEqual(expect.arrayContaining(shared));
+    expect(shared).toEqual(expect.arrayContaining(streams));
+    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !streams.includes(name))));
+    expect(native.filter((name) => streams.includes(name))).toEqual([]);
   });
 
   it("refuses a setting its component does not have", () => {
@@ -271,8 +323,9 @@ describe("the platform API's native host in its pod", () => {
     ]);
   });
 
-  it("only relays in production, with no context, database or host name", () => {
-    const { containers } = workload(documents(render(buildPlatformHelmProductionValues()))).spec.template.spec;
+  it("only relays where it is named no context, with no database or host name", () => {
+    const relaying = withApi(buildPlatformHelmProductionValues(), nativeApiRelay);
+    const { containers } = workload(documents(render(relaying))).spec.template.spec;
     expect(containers[1].env.map(({ name }) => name)).toEqual(["HOST", "PORT", "PLATFORM_API_UPSTREAM"]);
     expect(containers[1].volumeMounts).toBeUndefined();
     expect(nativeApiRelay.nativeHost).not.toHaveProperty("env");

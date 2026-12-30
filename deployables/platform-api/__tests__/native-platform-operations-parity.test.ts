@@ -18,6 +18,7 @@ describeParity(
     "what was reported": async () => (await reads()).reported,
     "accounts that stand out": async () => (await reads()).alerts,
     "what people say of the site": async () => (await reads()).feedback,
+    "the file of what people say": async () => (await changes()).exported,
     "whether to ask someone now": async () => (await reads()).prompts,
     "fees that change soon": async () => (await reads()).terms,
     "sales beside bookings": async () => (await reads()).reconciliation,

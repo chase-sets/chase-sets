@@ -4,7 +4,7 @@
   "manifest": "e2ec43a750f6325ddcf16c99727a737213e0b35696173a1d0287c790f4d7756c",
   "consumers": {
     "src/address.rs": "21ccf8ad5bd5be7711dd6ee4b4e5d7eb1fe7dcbe7fa34ae550675c49386aefa0",
-    "src/attempt.rs": "079f6eb3b989b1e27bd284d5aea618f1942015eb87e75bfd02bf4795d944b84b",
+    "src/attempt.rs": "dd84bd726c3f7ae5a2869b5efb70912b4eb8b8ae7805cc56faeba1aa2d8609cb",
     "src/batch.rs": "843d56ca3433e13a6843c4861fe96fbd024faff67a3a276c8b421b44172fc32b",
     "src/create.rs": "02950bccc6567c1d1376477e14ac286865802028516dd0101d6473d1c40d7fc0",
     "src/engine.rs": "172fe4275e262a815d8df330acd1ef039341592381c0b1925b83b5afc0b4467f",
@@ -15,7 +15,7 @@
     "src/postgres/stock.rs": "6fbecc7773ada80a94692d1dc23ad7467b7ee8ce6db4682e5d4defadcb003ca6",
     "src/price.rs": "31db1a452a868a8aa304d63dcfe367113bb842cd58a5dcac27a804617c949d0d",
     "src/stock.rs": "62fab43b939531325e18fbb8e7d35a6f6c290554e1e1366f5302e3e955dd1fbf",
-    "src/tests.rs": "6641eb2a5fbb436f74ead3dcc85de8c36fd954af73fdabd0ee5cf6284b5e75c6",
+    "src/tests.rs": "d475de7ed52cb3d3565a7fc66c382ab4813f4a6e50f813b01c902b086c621205",
     "src/tests/batch.rs": "68cf08f4d9851ad5b0e155c6c5057b81659dddd704d88afc30c5ae2308f33e87",
     "src/tests/engine.rs": "f54f638c4d001132d780e185ccfb6b8586f4e021d8997fdf84f7488f72a4b2f6",
     "src/tests/stock.rs": "e2fcd739cdf14f037dbb10bd6697c11baf2317d242b5cae1917469d1449d2ccc"

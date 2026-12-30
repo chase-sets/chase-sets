@@ -42,6 +42,14 @@ impl Key {
         Self(key)
     }
 
+    /// What a caller names a command, or `None` for a name no attempt can have:
+    /// `marketplaceAttemptIdSchema`.
+    pub fn given(name: &str) -> Option<Self> {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"_-".contains(&b);
+        let is_one = (22..=128).contains(&name.len()) && name.bytes().all(plain);
+        is_one.then(|| Self(name.to_owned()))
+    }
+
     /// `isRepricingEngineKey`.
     fn prices(&self) -> bool {
         self.0.starts_with("repricing:")
@@ -53,33 +61,63 @@ impl Key {
 }
 
 /// A kind of command.
-struct Mutation {
+pub struct Mutation {
     kind: &'static str,
     /// What it is for.
     target: &'static str,
-    /// The event without which none of its events count.
-    terminal: &'static str,
+    /// The events without one of which none of its events count.
+    terminal: &'static [&'static str],
 }
 
 const UPDATE_PRICE: Mutation = Mutation {
     kind: "listing.update-price",
     target: "listing",
-    terminal: UPDATED,
+    terminal: &[UPDATED],
 };
 const CREATE: Mutation = Mutation {
     kind: "listing.create",
     target: "inventory-item",
-    terminal: CREATED,
+    terminal: &[CREATED],
 };
 const PAUSE: Mutation = Mutation {
     kind: "listing.pause",
     target: "listing",
-    terminal: PAUSED,
+    terminal: &[PAUSED],
 };
 const PUBLISH: Mutation = Mutation {
     kind: "listing.publish",
     target: "listing",
-    terminal: PUBLISHED,
+    terminal: &[PUBLISHED],
+};
+
+/// Whether a seller's listings and offers are to be had.
+pub static AVAILABILITY: Mutation = Mutation {
+    kind: "seller.availability",
+    target: "seller",
+    terminal: &[
+        "marketplace.seller-listing-availability.disabled",
+        "marketplace.seller-listing-availability.enabled",
+        "marketplace.seller-listing-availability.offers-disabled",
+        "marketplace.seller-listing-availability.offers-enabled",
+    ],
+};
+/// When they will not be.
+pub static AWAY: Mutation = Mutation {
+    kind: "seller.away",
+    target: "seller",
+    terminal: &[
+        "marketplace.seller-listing-availability.away-window-scheduled",
+        "marketplace.seller-listing-availability.away-window-cancelled",
+    ],
+};
+/// How many open orders a seller takes.
+pub static ORDER_CAPACITY: Mutation = Mutation {
+    kind: "seller.order-capacity",
+    target: "seller",
+    terminal: &[
+        "marketplace.seller-order-capacity.set",
+        "marketplace.seller-order-capacity.cleared",
+    ],
 };
 
 /// `attemptKeyFingerprint` of `marketplaceAttemptBinding`, for a command of one of
@@ -164,6 +202,28 @@ impl Attempt {
         attempt.filter(|_| !key.prices())
     }
 
+    /// Of a command for the whole account. `request` is what
+    /// `marketplaceListingCanonicalRequest` makes of it. `None` for an account no attempt
+    /// can name.
+    pub fn seller(
+        mutation: &'static Mutation,
+        account: &str,
+        key: &Key,
+        request: &Value,
+    ) -> Option<Self> {
+        Self::of(mutation, account, key, account, request)
+    }
+
+    /// `mutationKind`.
+    pub fn kind(&self) -> &'static str {
+        self.mutation.kind
+    }
+
+    /// Whether what is asked for has this hash.
+    pub fn asks(&self, hash: &str) -> bool {
+        self.request == hash
+    }
+
     /// `None` for a target no attempt can name.
     fn of(
         mutation: &'static Mutation,
@@ -234,7 +294,7 @@ impl Attempt {
             let words = "Marketplace attempt identity was already used for a different command.";
             return Some(Decision::Conflict(words.into()));
         }
-        let terminal = |event: &Stamped| event.kind == self.mutation.terminal;
+        let terminal = |event: &Stamped| self.mutation.terminal.contains(&event.kind.as_str());
         if !stamped.iter().any(terminal) {
             return Some(Decision::Unknown);
         }
@@ -262,14 +322,18 @@ impl Attempt {
 /// `attemptListingId`: the one listing that an attempt to create one can make, where it
 /// names none itself.
 pub fn listing_id(account: &str, key: &Key) -> String {
+    derived_id("lst", &json!([CREATE.kind, account, key.as_str()]))
+}
+
+/// The one id that everybody who knows `parts` makes of them.
+pub fn derived_id(prefix: &str, parts: &Value) -> String {
     const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    let bound = json!([CREATE.kind, account, key.as_str()]);
-    let digest = Sha256::digest(js::stringify(&bound).as_bytes());
+    let digest = Sha256::digest(js::stringify(parts).as_bytes());
     let digits = digest.iter().take(26).enumerate().map(|(at, byte)| {
         let kept = if at == 0 { byte & 7 } else { byte & 31 };
         char::from(DIGITS[usize::from(kept)])
     });
-    digits.fold("lst_".to_owned(), |id, digit| {
+    digits.fold(format!("{prefix}_"), |id, digit| {
         id + digit.encode_utf8(&mut [0; 4])
     })
 }

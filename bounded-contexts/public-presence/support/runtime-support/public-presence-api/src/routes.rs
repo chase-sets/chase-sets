@@ -2,7 +2,7 @@
 
 use crate::{
     NAME,
-    addresses::{self, Addresses},
+    addresses::Addresses,
     admission, campaign, cohort, promo,
     signup::Maker,
     standing,
@@ -25,6 +25,7 @@ const COHORT: &str = "/api/public-presence/waitlist/{signupId}/cohort-quality";
 const PROMO_BAR: &str = "/api/public-presence/promo-bar-messages";
 const WAITLIST: &str = "/api/public-presence/admin/waitlist";
 const METRICS: &str = "/api/public-presence/admin/waitlist/metrics";
+const EXPORT: &str = "/api/public-presence/admin/waitlist/export";
 const CAMPAIGN: &str = "/api/public-presence/admin/waitlist/campaign-analytics";
 const ADMIT: &str = "/api/public-presence/admin/waitlist/waves/{waveNumber}/admit";
 const MESSAGES: &str = "/api/public-presence/admin/promo-bar-messages";
@@ -84,6 +85,7 @@ pub static CONTEXT: Context = Context {
                 WAITLIST,
                 Waits::On(&["public-presence-waitlist-projection"]),
             ),
+            read(EXPORT, Waits::All),
             read(METRICS, Waits::All),
             read(CAMPAIGN, Waits::All),
             read(MESSAGES, Waits::All),
@@ -184,13 +186,14 @@ impl Routes {
             _ if matches!(rule.waits, Waits::None) => self.change(rule, call).await,
             COUNT => self.count.read(db).await,
             STANDING => {
-                if self.asking.is_over(&addresses::of(&call)) {
+                if self.asking.is_over(&call.address()) {
                     return Ok(too_many());
                 }
                 standing::read(db, call.params.get("signupId")).await
             }
             PROMO_BAR => promo::shown(db).await,
             WAITLIST => waitlist::list(db, &call.query).await,
+            EXPORT => waitlist::export(db, &call.query).await,
             METRICS => match waves::in_force(db, &now()).await? {
                 Ok(policy) => waitlist::metrics(db, &policy.waves).await,
                 Err(Refusal::Told(message)) => Ok(cohort::refused(&message)),
@@ -208,7 +211,7 @@ impl Routes {
             (&Method::DELETE, MESSAGE) => return promo::delete(db, id).await,
             (_, ACTIVATE) => return promo::show(db, id, true).await,
             (_, DEACTIVATE) => return promo::show(db, id, false).await,
-            (_, COHORT) if self.telling.is_over(&addresses::of(&call)) => return Ok(too_many()),
+            (_, COHORT) if self.telling.is_over(&call.address()) => return Ok(too_many()),
             // Whom or what a path names comes before what is said of it.
             (_, COHORT) if !standing::is_id(call.params.get("signupId")) => {
                 return Ok(cohort::refused(standing::NO_ID));

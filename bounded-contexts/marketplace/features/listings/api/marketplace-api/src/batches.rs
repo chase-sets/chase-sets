@@ -2,13 +2,16 @@
 //! `recoverListingBatch` of `listing-recovery.ts`, over the batch as `listing-batch.ts` recorded it and
 //! over the listings' own events as `listing-attempt.ts` reads them.
 
-use crate::streams::{self, History};
+use crate::{
+    attempts::Trouble,
+    streams::{self, History},
+};
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
-use chase_sets_marketplace_listing_command_runner::attempt::fingerprint;
+use chase_sets_marketplace_listing_command_runner::attempt::{Attempt, Key, fingerprint};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -116,7 +119,8 @@ impl Family {
 
 /// `listingRecoveryCommands`: what a form asks for, the family it is of, the name its key ends in, and
 /// whether it is for many listings.
-pub const COMMANDS: [(&str, &str, &str, bool); 14] = [
+type Command = (&'static str, &'static str, &'static str, bool);
+pub static COMMANDS: [Command; 14] = [
     (
         "bulk-pause-listings",
         "listing.pause",
@@ -198,8 +202,17 @@ fn is_plain(id: &str) -> bool {
     id.bytes().all(is_known)
 }
 
+/// `listingRecoveryCommandForKey`: what a form sent under this name, and the name without the end that says so.
+fn command(batch: &str) -> Option<(&'static Command, &str)> {
+    let (key, name) = batch.rsplit_once('_')?;
+    let command = COMMANDS
+        .iter()
+        .find(|(_, _, command, _)| *command == name)?;
+    is_attempt(key).then_some((command, key))
+}
+
 /// `recoveryHashSchema`
-fn is_hash(text: &str) -> bool {
+pub fn is_hash(text: &str) -> bool {
     let is_digit = |one: u8| matches!(one, b'0'..=b'9' | b'a'..=b'f');
     text.len() == 64 && text.bytes().all(is_digit)
 }
@@ -229,11 +242,9 @@ impl<'a> Reference<'a> {
 
     /// `reentryFor`: what the form asked for, and the key it was sent with.
     fn reentry(&self) -> Option<Value> {
-        let (key, name) = self.batch.rsplit_once('_')?;
-        let mut commands = COMMANDS.iter();
-        let (intent, family, _, is_bulk) = commands.find(|(_, _, command, _)| *command == name)?;
+        let ((intent, family, _, is_bulk), key) = command(self.batch)?;
         let is_same = *family == self.family.name && *is_bulk == self.is_bulk;
-        (is_attempt(key) && is_same).then(|| json!({ "intent": intent, "idempotencyKey": key }))
+        is_same.then(|| json!({ "intent": intent, "idempotencyKey": key }))
     }
 
     /// Whether a batch of this kind may have these targets.
@@ -324,14 +335,24 @@ pub fn sha256(text: &str) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `readListingBatchVector`: the last of each target, in the order the targets came in. None for a
-/// history no command writes.
-fn vector(history: &History, account: &str, family: &str, key: &str) -> Option<Vec<Entry>> {
+/// What was recorded of a batch.
+#[derive(Debug, Default, PartialEq)]
+struct Vector {
+    /// The last of each target, in the order the targets came in.
+    entries: Vec<Entry>,
+    /// Whether a form said what it would send before it sent it, or may have.
+    is_prepared: bool,
+}
+
+/// `readListingBatchVector`. None for a history no command writes.
+fn vector(history: &History, account: &str, family: &str, key: &str) -> Option<Vector> {
     let mut entries: Vec<Entry> = Vec::new();
+    let mut is_prepared = false;
     let mut places: HashMap<String, usize> = HashMap::new();
     for (fact, origin) in history.facts.iter().zip(&history.origins) {
         let data = fact.payload.as_object()?;
-        let is_known = match origin.metadata.get("listingBatchOrigin") {
+        let origin_of = origin.metadata.get("listingBatchOrigin");
+        let is_known = match origin_of {
             None => true,
             Some(origin) => origin == "prepared" || origin == "direct",
         };
@@ -345,6 +366,12 @@ fn vector(history: &History, account: &str, family: &str, key: &str) -> Option<V
         if !is_known || !is_of_batch || !(1..=MOST_ENTRIES).contains(&recorded.len()) {
             return None;
         }
+        // An unmarked first record in which nothing is decided may be a form's.
+        let is_open = |entry: &Value| entry["outcome"] == "unknown";
+        is_prepared |= match origin_of {
+            None => entries.is_empty() && recorded.iter().all(is_open),
+            Some(origin) => origin == "prepared",
+        };
         for entry in recorded {
             let entry = Entry::of(entry)?;
             let Some(place) = places.get(&entry.target) else {
@@ -361,7 +388,10 @@ fn vector(history: &History, account: &str, family: &str, key: &str) -> Option<V
             *prior = entry;
         }
     }
-    Some(entries)
+    Some(Vector {
+        entries,
+        is_prepared,
+    })
 }
 
 /// What a target's own events say of the attempt.
@@ -468,7 +498,8 @@ pub async fn recovery(db: &Pool, account: &str, batch: &str, query: &Query) -> A
     let Some(reference) = Reference::of(batch, query) else {
         return Answer::error(StatusCode::BAD_REQUEST, "invalid_attempt", REFUSED);
     };
-    let entries = recorded(db, account, &reference).await.unwrap_or_default();
+    let recorded = recorded(db, account, reference.family.name, batch).await;
+    let Vector { entries, .. } = recorded.ok().flatten().unwrap_or_default();
     let is_known = reference.reentry().is_some() && reference.takes(&entries);
     if !is_known {
         return Answer::ok(told(None, &[]));
@@ -496,17 +527,53 @@ pub async fn recovery(db: &Pool, account: &str, batch: &str, query: &Query) -> A
     Answer::ok(told(Some(&reference), &items.collect::<Vec<_>>()))
 }
 
+/// None for a history no command writes.
 async fn recorded(
     db: &Pool,
     account: &str,
-    reference: &Reference<'_>,
-) -> Result<Vec<Entry>, Failed> {
-    let family = reference.family.name;
-    let key = json!(["listing-batch", account, family, reference.batch]);
+    family: &str,
+    batch: &str,
+) -> Result<Option<Vector>, Failed> {
+    let key = json!(["listing-batch", account, family, batch]);
     let key = sha256(&js::stringify(&key));
     let stream = format!("marketplace.listing-batch-v1-{key}");
     let history = streams::whole(db, &stream, Some(MOST_FACTS)).await?;
-    Ok(vector(&history, account, family, &key).unwrap_or_default())
+    Ok(vector(&history, account, family, &key))
+}
+
+/// `assertPreparedListingAttempt`: a name that a form said beforehand what it would send under is of that
+/// alone, whichever command it is sent with.
+pub async fn bound(
+    db: &Pool,
+    account: &str,
+    name: &Key,
+    target: &str,
+    attempt: &Attempt,
+) -> Result<(), Trouble> {
+    let Some(((_, family, ..), _)) = command(name.as_str()) else {
+        return Ok(());
+    };
+    let recorded = recorded(db, account, family, name.as_str()).await;
+    let Ok(Some(vector)) = recorded else {
+        return Err(Trouble::HistoryIncomplete);
+    };
+    match vector.allows(family, target, attempt) {
+        true => Ok(()),
+        false => Err(Trouble::Reused),
+    }
+}
+
+impl Vector {
+    fn allows(&self, family: &str, target: &str, attempt: &Attempt) -> bool {
+        let mut entries = self.entries.iter();
+        let entry = entries.find(|entry| entry.target == target);
+        let is_same = |entry: &Entry| {
+            attempt.kind() == family
+                && attempt.prefix() == format!("mla_{}", entry.attempt)
+                && attempt.asks(&entry.request)
+        };
+        !self.is_prepared || entry.is_some_and(is_same)
+    }
 }
 
 /// Puts what the events of these targets say into `found`. Events that cannot be read count as a
@@ -606,7 +673,7 @@ mod tests {
         })
     }
 
-    fn batch(records: &[(Value, Value)]) -> Option<Vec<Entry>> {
+    fn batch(records: &[(Value, Value)]) -> Option<Vector> {
         let mut facts = facts(
             &records
                 .iter()
@@ -653,6 +720,7 @@ mod tests {
         ];
         let read = batch(&again).unwrap();
         let read = read
+            .entries
             .iter()
             .map(|entry| (entry.target.as_str(), entry.outcome, entry.version));
         assert_eq!(
@@ -662,7 +730,7 @@ mod tests {
                 ("lst_2", Outcome::Unknown, 0)
             ]
         );
-        assert_eq!(batch(&[]), Some(vec![]));
+        assert_eq!(batch(&[]), Some(Vector::default()));
         let other = fact(json!([entry("lst_1", "error", 4)]));
         assert_eq!(
             batch(&[(settled.clone(), json!({})), (other, json!({}))]),
@@ -678,6 +746,77 @@ mod tests {
             batch(&[(settled, json!({ "listingBatchOrigin": "elsewhere" }))]),
             None
         );
+    }
+
+    #[test]
+    fn a_name_a_form_prepared_is_of_what_it_was_prepared_for() {
+        let name = Key::given(&format!("{KEY}_bulk-pause-listings")).unwrap();
+        let attempt = Attempt::pause("acc_1", &name, "lst_1").unwrap();
+        let metadata = &attempt.metadata()["marketplaceAttempt"];
+        let mut own = entry("lst_1", "unknown", 0);
+        own["attemptKeyFingerprint"] = metadata["attemptKeyFingerprint"].clone();
+        own["requestHash"] = metadata["requestHash"].clone();
+        let with = |name: &str, value: Value| {
+            let mut entry = own.clone();
+            entry[name] = value;
+            entry
+        };
+        let (form, direct) = (
+            json!({ "listingBatchOrigin": "prepared" }),
+            json!({ "listingBatchOrigin": "direct" }),
+        );
+        let unmarked = json!({});
+        for (n, (entries, origin, is_allowed)) in [
+            (json!([own]), &form, true),
+            (json!([own]), &unmarked, true),
+            (
+                json!([with("requestHash", json!("d".repeat(64)))]),
+                &form,
+                false,
+            ),
+            (
+                json!([with("requestHash", json!("d".repeat(64)))]),
+                &unmarked,
+                false,
+            ),
+            (
+                json!([with("requestHash", json!("d".repeat(64)))]),
+                &direct,
+                true,
+            ),
+            (
+                json!([with("attemptKeyFingerprint", json!("d".repeat(64)))]),
+                &form,
+                false,
+            ),
+            (json!([with("targetId", json!("lst_2"))]), &form, false),
+            (json!([with("targetId", json!("lst_2"))]), &direct, true),
+            // What was decided at once was not prepared.
+            (json!([entry("lst_2", "error", 0)]), &unmarked, true),
+            (json!([entry("lst_2", "error", 0)]), &form, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let read = batch(&[(fact(entries), origin.clone())]).unwrap();
+            assert_eq!(
+                read.allows("listing.pause", "lst_1", &attempt),
+                is_allowed,
+                "{n}"
+            );
+        }
+        let read = batch(&[(fact(json!([own])), form)]).unwrap();
+        assert!(!read.allows("listing.withdraw", "lst_1", &attempt));
+        // One prepared later is prepared too, and one that comes later unmarked is not.
+        let decided = fact(json!([entry("lst_2", "error", 0)]));
+        for (later, is_allowed) in [
+            (json!({ "listingBatchOrigin": "prepared" }), false),
+            (json!({}), true),
+        ] {
+            let open = fact(json!([entry("lst_3", "unknown", 0)]));
+            let read = batch(&[(decided.clone(), direct.clone()), (open, later)]).unwrap();
+            assert_eq!(read.allows("listing.pause", "lst_1", &attempt), is_allowed);
+        }
     }
 
     #[test]
@@ -708,7 +847,12 @@ mod tests {
         ] {
             assert_eq!(batch(&[(refused, json!({}))]), None);
         }
-        assert!(batch(&[(with("noOp", json!(true)), json!({}))]).unwrap()[0].is_no_op);
+        assert!(
+            batch(&[(with("noOp", json!(true)), json!({}))])
+                .unwrap()
+                .entries[0]
+                .is_no_op
+        );
     }
 
     #[test]

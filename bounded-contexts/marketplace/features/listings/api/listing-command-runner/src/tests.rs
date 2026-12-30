@@ -192,6 +192,70 @@ fn a_receipt_is_what_the_attempts_own_events_say() {
 }
 
 #[test]
+fn a_caller_names_a_command_plainly() {
+    for name in ["0123456789abcdefghij_-", &"Z".repeat(128)] {
+        assert_eq!(Key::given(name).unwrap().as_str(), name);
+    }
+    for name in [
+        "",
+        "0123456789abcdefghijk",
+        "0123456789abcdefghij:k",
+        &"Z".repeat(129),
+    ] {
+        assert_eq!(Key::given(name), None, "{name}");
+    }
+}
+
+/// The hashes are those of the incumbent's formula.
+#[test]
+fn a_command_for_an_account_ends_in_any_of_its_events() {
+    let key = Key::given("0123456789abcdefghijkl").unwrap();
+    let of = |mutation, account| {
+        let request = json!({ "maxOpenOrders": 7 });
+        Attempt::seller(mutation, account, &key, &request)
+    };
+    let attempt = of(&attempt::ORDER_CAPACITY, SELLER).unwrap();
+    let fingerprint = "9884fcceca26cc8f1d4baa5f92ca62b95b13b437034deb8e2c75f7ae0a717452";
+    let request = "2c2157e0ded6f30e7e929a44c663981f9fdff2063747f9f479c48b23fe119418";
+    assert_eq!(attempt.prefix(), format!("mla_{fingerprint}"));
+    assert!(attempt.asks(request) && !attempt.asks(fingerprint));
+    assert!(of(&attempt::ORDER_CAPACITY, "acc 1").is_none());
+    for (mutation, kind, ends) in [
+        (&attempt::ORDER_CAPACITY, "order-capacity.cleared", true),
+        (
+            &attempt::ORDER_CAPACITY,
+            "listing-availability.enabled",
+            false,
+        ),
+        (
+            &attempt::AVAILABILITY,
+            "listing-availability.offers-disabled",
+            true,
+        ),
+        (
+            &attempt::AWAY,
+            "listing-availability.away-window-cancelled",
+            true,
+        ),
+        (&attempt::AWAY, "listing-availability.disabled", false),
+    ] {
+        let attempt = of(mutation, SELLER).unwrap();
+        let mut events = history(&[("", json!({}))]);
+        events[0].id = format!("{}:0", attempt.prefix());
+        let stamped = Stamped {
+            kind: format!("marketplace.seller-{kind}"),
+            account: SELLER.into(),
+            metadata: attempt.metadata(),
+        };
+        let done = matches!(
+            attempt.receipt(&events, &[stamped]),
+            Some(Decision::Succeeded { version: 1, .. })
+        );
+        assert_eq!(done, ends, "{kind}");
+    }
+}
+
+#[test]
 fn a_price_keeps_the_terms_each_unit_was_listed_at() {
     let events = history(&[created(&[])]);
     let payload = price::decide(&events, SELLER, &costs("20.00"), Ok(()));

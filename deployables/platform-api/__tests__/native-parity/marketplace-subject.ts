@@ -4,8 +4,20 @@ import { seedMarketplace } from "./marketplace-fixtures";
 export const marketplace: Subject = {
   context: "marketplace",
   // What it follows: a TypeScript host asks them how far they are.
-  others: ["catalog", "inventory", "ordering", "fulfillment", "settlement", "pricing", "payments"],
+  others: [
+    "catalog",
+    "inventory",
+    "ordering",
+    "fulfillment",
+    "settlement",
+    "pricing",
+    "payments",
+    // And what a seller is charged is read there.
+    "commercial-terms",
+  ],
   grants: {
+    "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
+    identity: ["SELECT ON event_store_events"],
     marketplace: [
       `SELECT ON marketplace_listing_pages, marketplace_account_pages,
         marketplace_seller_listing_availability_pages, marketplace_seller_order_capacity_pages`,
@@ -24,6 +36,12 @@ export const marketplace: Subject = {
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_store_events, event_store_streams, event_subscription_applications, event_subscription_checkpoints`,
+      "INSERT, UPDATE ON marketplace_unlisted_stock_reviews",
+      "UPDATE ON marketplace_unlisted_stock_review_items",
+      "SELECT, INSERT, UPDATE ON marketplace_anonymous_listing_draft_intents",
+      "INSERT ON event_store_events",
+      "INSERT, UPDATE ON event_store_streams",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
   },
   seed: seedMarketplace,

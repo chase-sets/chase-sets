@@ -34,6 +34,27 @@ A handler answers an `Answer`, or `Failed` for what its caller should learn noth
 logs the text and answers 500. It records what it commits in `Call::commits`, after the commit, and
 the host turns that into the `Chase-Sets-Commit-*` headers.
 
+An answer is JSON, or a `File` that its caller saves under a name. `File::whole` is for one that is
+small. `File::in_chunks` is for one that grows with what an account has: it is given what the first
+chunk begins from, and each chunk says what the next one begins from. The next is made once its reader
+has taken the one before, and nothing else is held between the two, so a chunk must take its connection
+and give it back. The first is made before the answer begins, and one that fails is a 500. A later one
+that fails, or takes more than 30 seconds, ends the connection before the end of the file. `csv` writes
+the lines of one as the TypeScript routes do.
+
+An answer may also be a `Feed`: server-sent events that go on. It is read step by step, and each step says
+whether the next one comes at once, comes after a wait, or not at all. Nothing is held between two steps but
+what the next begins from, so a step must take its connection and give it back. The host counts the streams of
+each key, waits, tells a quiet caller that the stream is alive, and ends it. A step that fails ends the stream,
+and its caller connects again. A handler names the key, what to answer when there are too many, and, where the
+handler refuses for itself, what its caller has to go on having (`Feed::while_may`).
+
+`job_events` is the feed of a durable job. A context gives it a `Job`: what came after an event, and where the
+job stands now. `job_events!` writes the statement for a job store's two tables. It goes on after the last event
+its caller names, by `Last-Event-ID` or `cursor`, and ends with the event that ends the job. A caller who missed
+more than 250 events or 256 KiB is told `sync.required` with where the job stands, and connects again. One
+difference to the TypeScript: whether the job is over is read with its events, in one statement.
+
 A handler that learns from the database that the TypeScript API has to answer returns
 `Answer::relayed()`, and the host sends the request on as it came, without a body. This is for a read
 that in some state of the data stores something. It holds for `GET` and `HEAD` only, and only before
@@ -41,13 +62,16 @@ the handler has stored anything. The host does the same by itself with a read th
 than one answer may have. What the request itself shows belongs in `Mount::relayed`.
 
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
-calls with the caller's membership, role and own session. For every other context it is `answer`.
-`Acting::is_platform_admin` says whether the caller is a platform administrator.
+calls with the caller's membership, role and own session, or the grant an agent acts under. For every
+other context it is `answer`.
+`Acting::is_platform_admin` says whether the caller is a platform administrator, and
+`Acting::signed_in_within` whether they signed in recently enough for a route that asks for that.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
-conversions, `money` counts in whole cents, `instant` tells
-a time that can be recorded, and `Limiter` is the policy-backed rate limiter.
+conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, and `Limiter` is the
+policy-backed rate limiter. For a surface that no policy changes, `Limit::configured` reads its rule from the
+context's settings and `Limiter::limited_as_made` counts under it.
 
 About the wait:
 

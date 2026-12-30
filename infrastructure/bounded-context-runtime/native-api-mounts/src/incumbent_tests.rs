@@ -2,6 +2,7 @@
 //! here depends on it, and then take the hash the failure names.
 
 const API_MOUNTS: &str = include_str!("../../api-mounts.ts");
+const JOB_EVENTS: &str = include_str!("../../../platform-runtime/durable-job-events.ts");
 const HANDLED: &str = include_str!("../../handled-event-waits.ts");
 const EVENT_STORE: &str = include_str!("../../../event-core-postgres/event-store.ts");
 const SUBSCRIPTIONS: &str = include_str!("../../subscription-store.ts");
@@ -35,6 +36,39 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            part(
+                JOB_EVENTS,
+                "const DEFAULT_POLL_INTERVAL_MS =",
+                "\nlet defaultStreamLimiter",
+            ),
+            0x3e8a_03b9_9fe8_4e9b,
+        ),
+        (
+            part(
+                JOB_EVENTS,
+                "export async function createDurableJobEventStream<T>(",
+                "\n}\n",
+            ),
+            0xf4c2_9376_e0fe_7691,
+        ),
+        (
+            part(
+                JOB_EVENTS,
+                "export function readDurableJobEventCursor(",
+                "\nfunction durableJobStreamLimitKey(",
+            ),
+            0x3f7a_f2a7_55b8_0aa2,
+        ),
+        // `Call::address`
+        (
+            part(
+                RATE_LIMIT,
+                "export function publicClientRequestKey(",
+                "\n}\n",
+            ),
+            0x717d_c838_f922_b84c,
+        ),
         // `Acting::is_platform_admin`
         (
             part(
@@ -43,6 +77,14 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n}\n",
             ),
             0x8824_1289_cd6f_9ee2,
+        ),
+        (
+            part(
+                AUTH_CONTEXT,
+                "export function resolveRecentAuthenticationStatus(",
+                "\n}\n",
+            ),
+            0x2bd0_be97_19b4_167a,
         ),
         (
             part(
@@ -215,6 +257,23 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n}\n",
             ),
             0x80d9_088c_ce91_1f3a,
+        ),
+        // `Limit::configured`
+        (
+            part(
+                RATE_LIMIT,
+                "export function createConfiguredInMemoryRateLimiter(",
+                "\nexport function recordRateLimitExceeded(",
+            ),
+            0xf1ac_a7a3_6c5a_63e2,
+        ),
+        (
+            part(RATE_LIMIT, "function positiveNumberEnv(", "\n}\n"),
+            0xdd03_6b82_196c_5bbb,
+        ),
+        (
+            part(RATE_LIMIT, "function booleanEnv(", "\n}\n"),
+            0xd85b_2bfc_206e_9841,
         ),
         (
             part(

@@ -37,6 +37,8 @@ These are all the routes the context has. A test reads the TypeScript routes and
 stored text of a policy and holds what each was at launch.
 [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents) stores a
 policy document that is made or changed, for this context and any other.
+[`native-listing-terms`](../../../resolutions/read-model/native-listing-terms) tells what a sale costs, for this
+context and Marketplace.
 
 ## Who may do what
 

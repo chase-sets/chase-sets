@@ -5,7 +5,7 @@ import { sides } from "./databases";
 import { after } from "./freshness";
 import { expected } from "./payments-reads";
 import { caseId, caseWords, placed, type flows } from "./platform-operations-case-fixtures";
-import { align, crowd, deaths, dies, gaps, leaves, stored, times } from "./platform-operations-feedback";
+import { align, crowd, dies, gaps, leaves, stored } from "./platform-operations-feedback";
 import { paths } from "./platform-operations-reads";
 import {
   at,
@@ -33,6 +33,7 @@ import {
   type Of,
 } from "./platform-operations-support-steps";
 import { hour } from "./times";
+import { deaths, times } from "./writes";
 
 const context = "platform-operations";
 const damaged = "product-damaged";

@@ -3,15 +3,19 @@
 
 use crate::{
     ownership::{Ownership, OwnershipRefused},
+    realtime,
     relay::{Upstream, UpstreamRefused},
+    streams::{self, Control},
     wakes::Wakes,
 };
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_event_store::Limits;
+use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use corten::http::Method;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
+    num::NonZeroU32,
     time::Duration,
 };
 
@@ -28,6 +32,16 @@ const HOSTS: &str = "HOSTS";
 /// with it set the route below is not native.
 const SUGGESTION_READER: &str = "DISCOVERY_SUGGESTION_READER_ORIGIN";
 const SUGGESTIONS: &str = "/api/marketplace/items/suggest";
+
+/// The platform's own database, where the open streams of every process are counted. Without it, or
+/// where the TypeScript API counts them elsewhere, streams stay with that API.
+const CONTROL: &str = "PLATFORM_CONTROL_DATABASE_URL";
+const LIMITER: &str = "REALTIME_STREAM_LIMITER";
+const PLACE_MS: &str = "REALTIME_STREAM_LEASE_TTL_MS";
+const RENEWAL_MS: &str = "REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS";
+/// With it the TypeScript API signs what a page names as the last it had. This host reads no signature,
+/// so those streams then stay with that API.
+const CURSOR_SECRET: &str = "REALTIME_CURSOR_SIGNING_SECRET";
 
 /// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
 /// against the certificate authority the chart mounts for that release.
@@ -66,6 +80,8 @@ pub struct Config {
     pub settings: HashMap<&'static str, String>,
     pub patience: Patience,
     pub wakes: Wakes,
+    /// None where streams stay with the TypeScript API.
+    pub streams: Option<Control>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -80,6 +96,8 @@ pub enum ConfigRefused {
     MissingSetting(&'static str),
     NotPositive(&'static str),
     NotBoolean(&'static str),
+    /// A place would end before it is renewed.
+    RenewedTooLate,
 }
 
 impl fmt::Display for ConfigRefused {
@@ -96,6 +114,7 @@ impl fmt::Display for ConfigRefused {
             Self::MissingSetting(name) => write!(f, "{name} is not set"),
             Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
             Self::NotBoolean(name) => write!(f, "{name} must be true or false"),
+            Self::RenewedTooLate => write!(f, "{RENEWAL_MS} must be less than {PLACE_MS}"),
         }
     }
 }
@@ -153,17 +172,59 @@ impl Config {
             ownership.hand_back(&Method::GET, SUGGESTIONS);
         }
 
+        if set(CURSOR_SECRET).is_some() {
+            ownership.hand_back(&Method::GET, realtime::ACCOUNT);
+            ownership.hand_back(&Method::GET, realtime::PUBLIC);
+        }
+
+        // The connector still refuses every server but the preview's own.
+        let is_preview = set("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("preview");
+        let verified = |url: String| match url.strip_suffix(PREVIEW_PLAINTEXT) {
+            Some(target) if is_preview => format!("{target}{PREVIEW_VERIFIED}"),
+            _ => url,
+        };
+        let whole = |name: &'static str, usual: u32| {
+            let given = positive(name)?.map_or(usual, |number| number as u32);
+            NonZeroU32::new(given).ok_or(ConfigRefused::NotPositive(name))
+        };
+        let is_counted_here = !ownership.contexts().is_empty()
+            && set(LIMITER).is_none_or(|limiter| limiter == "postgres");
+        let streams = match set(CONTROL).filter(|_| is_counted_here) {
+            Some(url) => {
+                let control = Control {
+                    url: verified(url),
+                    limits: Places {
+                        global: whole("REALTIME_MAX_ACTIVE_STREAMS", 1_000)?,
+                        per_connection: whole("REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY", 6)?,
+                        ttl_ms: whole(PLACE_MS, 30_000)?,
+                    },
+                    renew_ms: whole(RENEWAL_MS, 10_000)?,
+                };
+                if control.renew_ms >= control.limits.ttl_ms {
+                    return Err(ConfigRefused::RenewedTooLate);
+                }
+                Some(control)
+            }
+            None => {
+                for route in streams::ROUTES {
+                    ownership.hand_back(&Method::GET, route);
+                }
+                None
+            }
+        };
+
         let mut urls = BTreeMap::new();
         if !ownership.contexts().is_empty() {
             if set(HOSTS).is_none() {
                 return Err(ConfigRefused::MissingHosts);
             }
             let shared = set("DATABASE_URL");
-            let is_preview = set("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("preview");
             let read = ownership
                 .contexts()
                 .iter()
-                .flat_map(|context| context.reads.iter().chain([&context.mount.name]));
+                .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
+                // It reads the databases of the others.
+                .filter(|name| **name != realtime::NAME);
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = format!(
                     "DATABASE_URL_{}",
@@ -172,12 +233,7 @@ impl Config {
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
-                // The connector still refuses every server but the preview's own.
-                let url = match url.strip_suffix(PREVIEW_PLAINTEXT) {
-                    Some(target) if is_preview => format!("{target}{PREVIEW_VERIFIED}"),
-                    _ => url,
-                };
-                urls.insert(*context, url);
+                urls.insert(*context, verified(url));
             }
         }
         let mut settings = HashMap::new();
@@ -211,6 +267,7 @@ impl Config {
             settings,
             patience,
             wakes: Wakes::from(var),
+            streams,
         })
     }
 }
@@ -387,6 +444,82 @@ mod tests {
         assert!(!native(SUGGESTIONS, "", &another));
         let except = [another[0], (EXCEPT, "GET /api/marketplace/items/suggest")];
         assert!(!native(SUGGESTIONS, "discovery", &except));
+    }
+
+    #[test]
+    fn streams_are_native_only_where_they_can_be_counted() {
+        const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
+        let told = |more: &[(&str, &str)]| {
+            let all = "catalog,discovery,pricing,realtime,settlement";
+            let set = [
+                (CONTEXTS, all),
+                ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),
+            ];
+            let vars = [&NATIVE[..], &set, more].concat();
+            let var = |name: &str| {
+                let mut set = vars.iter().rev();
+                let found = set.find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        for (more, is_native) in [
+            (&[][..], false),
+            (&[(CONTROL, " ")], false),
+            (&[(CONTROL, URL)], true),
+            (&[(CONTROL, URL), (LIMITER, "postgres")], true),
+            (&[(CONTROL, URL), (LIMITER, "memory")], false),
+            (&[(CONTROL, URL), (CONTEXTS, "")], false),
+        ] {
+            let config = told(more).unwrap();
+            assert_eq!(config.streams.is_some(), is_native, "{more:?}");
+            for route in streams::ROUTES {
+                let path = route.replace(['{', '}'], "");
+                let none = HeaderMap::new();
+                let owned = config.ownership.route(&Method::GET, &path, None, &none);
+                assert_eq!(owned.is_some(), is_native, "{more:?} {path}");
+            }
+        }
+        let signed = told(&[(CONTROL, URL), (CURSOR_SECRET, "hidden")]).unwrap();
+        assert!(!format!("{signed:?}").contains("hidden"));
+        for route in streams::ROUTES {
+            let path = route.replace(['{', '}'], "");
+            let owned = signed
+                .ownership
+                .route(&Method::GET, &path, None, &HeaderMap::new());
+            let is_realtime = [realtime::ACCOUNT, realtime::PUBLIC].contains(&route);
+            assert_eq!(owned.is_some(), !is_realtime, "{path}");
+        }
+        let usual = told(&[(CONTROL, URL)]).unwrap();
+        assert!(!format!("{usual:?}").contains("hidden"));
+        let usual = usual.streams.unwrap();
+        let of = |control: &Control| {
+            let Places {
+                global,
+                per_connection,
+                ttl_ms,
+            } = control.limits;
+            [global, per_connection, ttl_ms, control.renew_ms].map(NonZeroU32::get)
+        };
+        assert_eq!(usual.url, URL);
+        assert_eq!(of(&usual), [1_000, 6, 30_000, 10_000]);
+        let set = [
+            (CONTROL, URL),
+            ("DEPLOYMENT_ENVIRONMENT", "preview"),
+            ("REALTIME_MAX_ACTIVE_STREAMS", "40"),
+            ("REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY", "4"),
+            (PLACE_MS, "9000"),
+            (RENEWAL_MS, "3000"),
+        ];
+        let given = told(&set).unwrap().streams.unwrap();
+        assert!(given.url.ends_with(PREVIEW_VERIFIED));
+        assert_eq!(of(&given), [40, 4, 9_000, 3_000]);
+        let late = [(CONTROL, URL), (PLACE_MS, "9000")];
+        assert_eq!(told(&late).unwrap_err(), ConfigRefused::RenewedTooLate);
+        for wrong in ["0", "-1", "many", "0.5"] {
+            let refused = told(&[(CONTROL, URL), (PLACE_MS, wrong)]).unwrap_err();
+            assert_eq!(refused, ConfigRefused::NotPositive(PLACE_MS), "{wrong}");
+        }
     }
 
     #[test]

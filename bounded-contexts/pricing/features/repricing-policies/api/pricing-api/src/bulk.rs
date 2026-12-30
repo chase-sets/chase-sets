@@ -1,6 +1,6 @@
 //! Whether bulk prices are on, and where one upload stands: the reads of
 //! `bulk-reprice-ingestion/api/route.ts` and `getJob` of its `runtime.ts`. `upload.rs` and `cancel.rs`
-//! have its changes.
+//! have its changes, and `results.rs` its files.
 
 use crate::{Row, counted, jobs::Queue, policy, refused, snapshot, text};
 use chase_sets_api_mounts::{
@@ -11,6 +11,8 @@ use chase_sets_event_store::{Pool, now};
 use http::StatusCode;
 use serde_json::{Value, json};
 
+/// What a seller needs for anything about bulk prices.
+pub const MANAGE: &str = "listings.manage";
 pub const SIGNED_OUT: &str = "Authentication required.";
 pub const FORBIDDEN: &str = "Forbidden.";
 pub const NOT_FOUND: &str = "Bulk reprice job not found.";
@@ -46,7 +48,7 @@ pub async fn policy(db: &Pool) -> Result<Result<policy::Bulk, Answer>, Failed> {
 pub fn seller(caller: Option<&Caller>) -> Result<&Caller, Answer> {
     let caller = caller.ok_or_else(signed_out)?;
     let forbidden = || Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN);
-    let may = caller.may("listings.manage");
+    let may = caller.may(MANAGE);
     may.then_some(caller).ok_or_else(forbidden)
 }
 
@@ -98,7 +100,7 @@ pub async fn counts(db: &Pool, job: Row) -> Result<Value, Failed> {
     told(job, outcomes.as_deref())
 }
 
-fn is_ended(status: &str) -> bool {
+pub fn is_ended(status: &str) -> bool {
     ["completed", "failed"].contains(&status)
 }
 

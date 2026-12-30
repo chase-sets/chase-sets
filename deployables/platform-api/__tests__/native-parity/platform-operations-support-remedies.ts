@@ -6,7 +6,7 @@ import type { Ask, AskOf } from "./compare";
 import { sides, type Side } from "./databases";
 import { expected } from "./payments-reads";
 import { caseId, caseWords, placed } from "./platform-operations-case-fixtures";
-import { align, crowd, deaths, dies, gaps, leaves, stored, times } from "./platform-operations-feedback";
+import { align, crowd, dies, gaps, leaves, stored } from "./platform-operations-feedback";
 import { colleagues, document, keys } from "./platform-operations-fixtures";
 import { forgotten } from "./platform-operations-policies";
 import { operator, paths } from "./platform-operations-reads";
@@ -32,6 +32,7 @@ import {
   type Line,
 } from "./platform-operations-support-steps";
 import { day } from "./times";
+import { deaths, times } from "./writes";
 
 const context = "platform-operations";
 type Then = () => Event;

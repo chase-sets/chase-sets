@@ -21,7 +21,7 @@ import {
   tell,
 } from "./ordering-writes-fixtures";
 import { expected } from "./payments-reads";
-import { strike } from "./pricing-writes";
+import { strike } from "./collections-failures";
 
 type Line = Readonly<Record<string, unknown>>;
 type Made = Readonly<{ id: string; version: number; status: string }>;
@@ -326,7 +326,7 @@ export async function failures(bench: Bench) {
     ["before it is committed", orders.dead, held.inserted(kind), false],
     ["as it is committed", orders.deadToo, held.committing(kind), true],
   ] as const) {
-    await strike(bench, name, cancel(bench, n), write, isStored, context);
+    await strike(bench, context, name, cancel(bench, n), write, isStored);
     must(bench, `the claim of one that died ${name}`, await claims(bench, n), isStored ? "released" : "claimed");
     if (isStored) await compare.alone(`the other side ${name}`, "typescript", cancel(bench, n), "front", 200);
     await align(bench);

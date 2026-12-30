@@ -1,12 +1,10 @@
 //! What a remedy may be and who may allow it: `support-requests/domain/platform-remedy-policy.ts`, with the
 //! document that is in force of it.
 
-use crate::{
-    policies,
-    saying::{Stop, UNREADABLE},
-};
+use crate::saying::{Stop, UNREADABLE};
 use chase_sets_api_mounts::{coerce, rows};
 use chase_sets_event_store::Pool;
+use chase_sets_policy_documents::reads;
 use chase_sets_projection_runner::js;
 use chase_sets_support_request_page_runner::deadlines::{cents, signed_cents};
 use serde_json::{Map, Value, json};
@@ -278,7 +276,7 @@ pub fn decode(value: &Value, version: String) -> Result<Policy, Stop> {
 
 /// `resolvePlatformRemedyPolicy`: what holds at a time.
 pub async fn in_force(db: &Pool, at: &str) -> Result<Policy, Stop> {
-    let Some(document) = policies::document(db, KEY, at).await? else {
+    let Some(document) = reads::document_at(db, KEY, at).await? else {
         return decode(&launch(), format!("{KEY}:compiled-v1"));
     };
     let text = |name: &str| document.get(name).and_then(Value::as_str);

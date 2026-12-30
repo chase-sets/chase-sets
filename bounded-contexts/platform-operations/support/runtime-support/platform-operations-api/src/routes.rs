@@ -13,10 +13,10 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Subscription, Waits, coerce,
+    Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
-use chase_sets_policy_documents as documents;
+use chase_sets_policy_documents::{self as documents, reads};
 use http::Method;
 use serde_json::json;
 use std::sync::Arc;
@@ -178,6 +178,7 @@ const fn of_remedy(path: &'static str, permission: &'static str) -> Rule {
 const APPROVERS: Access = Access::AnyOf(&[remedy_policy::APPROVE, remedy_policy::APPROVE_ELEVATED]);
 
 const FEEDBACK_VIEW: Access = Access::Permission("platform-feedback.view");
+const FEEDBACK_EXPORTS: Access = Access::Permission("platform-feedback.export");
 const FEEDBACK_MANAGE: Access = Access::Permission("platform-feedback.manage");
 
 pub static CONTEXT: Context = Context {
@@ -195,6 +196,7 @@ pub static CONTEXT: Context = Context {
             of_feedback(FEEDBACK, FEEDBACK_VIEW),
             of_feedback(FEEDBACK_METRICS, FEEDBACK_VIEW),
             of_feedback(FEEDBACK_PROMPT, Access::SignedIn),
+            of_feedback(FEEDBACK_EXPORT, FEEDBACK_EXPORTS),
             of_feedback(FEEDBACK_ONE, FEEDBACK_VIEW),
             change(FEEDBACK, Access::SignedIn),
             change(DISMISS, Access::SignedIn),
@@ -255,11 +257,8 @@ pub static CONTEXT: Context = Context {
             of_remedy(EFFECTS, remedy_policy::OVERRIDE_RETURN),
             of_remedy(WAIVE, remedy_policy::WAIVE),
         ],
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: FEEDBACK_EXPORT,
-            asked: None,
-        }],
+        relayed: &[],
+
         projections: PROJECTIONS,
     },
     reads: &[],
@@ -467,6 +466,7 @@ impl Routes {
         }
         let (db, query) = (&self.db, &call.query);
         let named = |name| call.params.get(name);
+        let of_policy = |policy: Policy| reads::document(db, policy, named("id"), policy.missing());
         match rule.path {
             REPORTED => reported::list(db, query).await,
             REPORTED_METRICS => reported::metrics(db).await,
@@ -477,13 +477,14 @@ impl Routes {
             FEEDBACK => feedback::list(db, query).await,
             FEEDBACK_METRICS => feedback::metrics(db).await,
             FEEDBACK_PROMPT => feedback::prompt(db, &call.signed_in()?.account_id, query).await,
+            FEEDBACK_EXPORT => feedback::export(db, query).await,
             FEEDBACK_ONE => feedback::detail(db, named("id")).await,
             TERMS => attention::read(db).await,
             RECONCILIATION => comparisons::runs(db, query).await,
-            LIMITS => policies::current(db, Policy::Limits).await,
-            LIMIT => policies::detail(db, Policy::Limits, named("id")).await,
-            DEADLINES => policies::current(db, Policy::Deadlines).await,
-            DEADLINE => policies::detail(db, Policy::Deadlines, named("id")).await,
+            LIMITS => reads::current(db, Policy::Limits).await,
+            LIMIT => of_policy(Policy::Limits).await,
+            DEADLINES => reads::current(db, Policy::Deadlines).await,
+            DEADLINE => of_policy(Policy::Deadlines).await,
             QUEUE => queue::list(db, query).await,
             FLOWS => parties::kinds(db).await,
             PURCHASES => {
@@ -650,6 +651,7 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_policy_documents::reads::Policy as _;
     use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
     use std::{collections::HashMap, time::Duration};
 
