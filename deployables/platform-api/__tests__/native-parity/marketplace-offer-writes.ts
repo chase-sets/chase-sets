@@ -41,7 +41,7 @@ let made = 5_000;
 const fresh = () => offer((made += 1));
 
 /** Cards nobody has listed, by what is special about each. */
-const own = { plain: 70, chosen: 71, draft: 72, untold: 73 } as const;
+export const own = { plain: 70, chosen: 71, draft: 72, untold: 73 } as const;
 const only = (dimensionId: string, ...optionIds: readonly string[]) => ({ appliesWhen: [{ dimensionId, optionIds }] });
 const chosen = {
   canonicalDimensionOrder: ["form", "condition", "Grade", "note"].map((dimensionId) => ({ dimensionId })),
@@ -77,7 +77,7 @@ const chosen = {
 const option = (dimensionId: unknown, optionId: unknown): Row => ({ dimensionId, optionId });
 const ready = new WeakSet<Bench>();
 /** Cards to offer for, and workers that read what becomes of an offer. */
-async function begin(bench: Bench) {
+export async function begin(bench: Bench) {
   if (ready.has(bench)) return;
   ready.add(bench);
   for (const [n, change] of [
@@ -152,7 +152,7 @@ const wants = (more: Row = {}): Row => ({
 });
 const submit = (bench: Bench, more: Row = {}, caller: CallerName = buyer) =>
   post(bench, submitted, wants(more), caller);
-const reprice = ({ at }: Bench, one: string, more: string | Row = {}, caller: CallerName = buyer): Ask =>
+export const reprice = ({ at }: Bench, one: string, more: string | Row = {}, caller: CallerName = buyer): Ask =>
   at(priceOf(one), caller, {
     method: "PATCH",
     body:
@@ -160,14 +160,14 @@ const reprice = ({ at }: Bench, one: string, more: string | Row = {}, caller: Ca
         ? more
         : { attemptId: attempt(), priceAmount: "12.5", priceCurrencyCode: "USD", ...more },
   });
-const turn = (bench: Bench, one: string, name: string, caller: CallerName = buyer) =>
+export const turn = (bench: Bench, one: string, name: string, caller: CallerName = buyer) =>
   post(bench, step(one, name), undefined, caller);
 const refuse = (bench: Bench, one: string, body: unknown = { attemptId: attempt() }, caller: CallerName = "owner") =>
   post(bench, decline(one), body, caller);
 
 const then = "2026-12-20T10:00:00.000Z";
 /** An offer of its own with these events after its first. Its page is what the projection makes of them. */
-async function offered(bench: Bench, told: readonly (readonly [string, Row?])[] = []) {
+export async function offered(bench: Bench, told: readonly (readonly [string, Row?])[] = [], origin: Row = {}) {
   const one = fresh();
   const whose = { offerId: one, buyerAccountId: accounts[buyer] };
   const first = {
@@ -189,6 +189,7 @@ async function offered(bench: Bench, told: readonly (readonly [string, Row?])[] 
     priceAmount: "10.00",
     priceCurrencyCode: "USD",
     quantityRequested: 1,
+    ...origin,
   };
   await tell(bench, `marketplace.offer-${one}`, [
     ["marketplace.offer.submitted", first],
@@ -198,7 +199,7 @@ async function offered(bench: Bench, told: readonly (readonly [string, Row?])[] 
 }
 const paused = ["paused", { at: then }] as const;
 /** Offers of today count toward what a buyer may make in a day. These are of another day then. */
-async function caughtUp(bench: Bench) {
+export async function caughtUp(bench: Bench) {
   await bench.sync();
   await everywhere(
     bench,
@@ -207,7 +208,7 @@ async function caughtUp(bench: Bench) {
 }
 
 /** Owners from whom Auth withholds the changing of offers until their email is verified. */
-const unverified: ReadonlySet<CallerName> = new Set([
+export const unverified: ReadonlySet<CallerName> = new Set([
   "recovery",
   "member by Google",
   "member with a linked login",

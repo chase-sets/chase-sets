@@ -6,7 +6,7 @@ import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
-import { readable, send, type Answer, type Ask } from "./compare";
+import { readable, send, type Answer, type Ask, type AskOf } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import { publicHost } from "./hosts";
@@ -435,17 +435,24 @@ export const deaths = (kind: string) => {
 export async function dies(
   bench: Bench,
   [name, write, isStored]: ReturnType<typeof deaths>[number],
-  ask: Ask,
+  ask: AskOf,
   refused: number,
   { of = context, status = 200 }: Made = {},
 ) {
   const { compare, databases } = bench;
+  const by = (side: Side) => (typeof ask === "function" ? ask(side) : ask);
   const native = databases.on("native", of);
   const undo = [await trap(native, !isStored, write)];
   if (!isStored) undo.push(await trap(databases.on("typescript", of), true, write));
-  await compare.alone(`the other side at ${name}`, "typescript", ask, "front", isStored ? status : refused);
+  await compare.alone(
+    `the other side at ${name}`,
+    "typescript",
+    by("typescript"),
+    "front",
+    isStored ? status : refused,
+  );
   await holding(native, async (caught) => {
-    const answer = send(bench.native().port, ask).then(
+    const answer = send(bench.native().port, by("native")).then(
       ({ status }) => `answered ${status}`,
       () => null,
     );

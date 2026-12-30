@@ -212,6 +212,7 @@ async fn commanded(
         Some(_) => (policy, Vec::new(), Vec::new()),
         None if asked.expected != version => return Err(stale()),
         None => {
+            let at = now();
             let audit = json!({
                 "schemaVersion": 1,
                 "policyId": id,
@@ -219,9 +220,10 @@ async fn commanded(
                 "actorUserId": actor,
                 "operationId": asked.operation,
                 "requestHash": hash,
-                "recordedAt": now(),
+                "recordedAt": at,
             });
-            let (change, guards) = decided(db, market, &policy, id, buyer, &asked.step).await?;
+            let (change, guards) =
+                decided(db, market, &policy, id, buyer, &asked.step, &at).await?;
             match change {
                 Some((kind, more)) => {
                     let data = with(audit, more);
@@ -282,13 +284,14 @@ async fn decided(
     id: &str,
     buyer: &str,
     step: &Step,
+    at: &str,
 ) -> Result<(Change, Vec<Guard>), Stop> {
     let terms = match step {
         Step::Preview(terms) => terms,
         Step::Authorize(_) => Some(&policy.preview["terms"])
             .filter(|terms| !terms.is_null())
             .ok_or_else(stale)?,
-        _ => return Ok((settled(policy, step)?, Vec::new())),
+        _ => return Ok((settled(policy, step, at)?, Vec::new())),
     };
     if !is_consistent(policy, terms) {
         return Err(unfit());
@@ -322,13 +325,13 @@ async fn decided(
             shown["previewId"] = sha256(&js::stringify(&shown)).into();
             Some((PREVIEWED, shown))
         }
-        _ => settled(policy, step)?,
+        _ => settled(policy, step, at)?,
     };
     Ok((change, guards))
 }
 
 /// `decideBuyerOfferPolicy`, for a policy of the caller's. A preview is given to one that is not stopped.
-fn settled(policy: &Policy, step: &Step) -> Result<Change, Stop> {
+fn settled(policy: &Policy, step: &Step, at: &str) -> Result<Change, Stop> {
     let change = |kind| Ok(Some((kind, json!({}))));
     match (step, policy.status) {
         (Step::Create, _) if policy.id.is_none() => change(CREATED),
@@ -344,7 +347,7 @@ fn settled(policy: &Policy, step: &Step) -> Result<Change, Stop> {
             }
             let mut allowed = shown.clone();
             allowed["revision"] = (policy.revision + 1).into();
-            allowed["consentedAt"] = now().into();
+            allowed["consentedAt"] = at.into();
             Ok(Some((AUTHORIZED, allowed)))
         }
         _ => Err(unfit()),
@@ -604,7 +607,7 @@ mod tests {
     #[test]
     fn a_policy_goes_where_its_step_leads_or_nowhere() {
         let after = |status, step: Step| {
-            let settled = settled(&policy(status), &step);
+            let settled = settled(&policy(status), &step, "now");
             settled.map(|change| change.map(|(kind, _)| kind))
         };
         for (status, pause, stop) in [
@@ -619,21 +622,23 @@ mod tests {
         }
         let none = Policy::read(&[]).unwrap();
         assert_eq!(
-            settled(&none, &Step::Create),
+            settled(&none, &Step::Create, "now"),
             Ok(Some((CREATED, json!({}))))
         );
     }
 
     #[test]
     fn a_buyer_allows_only_what_was_shown_last() {
-        let allow =
-            |policy: &Policy, preview: &str| settled(policy, &Step::Authorize(preview.into()));
+        let allow = |policy: &Policy, preview: &str| {
+            settled(policy, &Step::Authorize(preview.into()), "now")
+        };
         let mut shown = policy("active");
         assert_eq!(allow(&shown, PREVIEW), Err(stale()));
         shown.preview = json!({ "previewId": PREVIEW, "policyVersion": 4, "terms": asked_for() });
         let (kind, data) = allow(&shown, PREVIEW).unwrap().unwrap();
         assert_eq!((kind, &data["revision"]), (AUTHORIZED, &json!(3)));
         assert_eq!(data["terms"], asked_for());
+        assert_eq!(data["consentedAt"], "now");
         assert_eq!(allow(&shown, &"a".repeat(64)), Err(stale()));
         shown.version = 5;
         assert_eq!(allow(&shown, PREVIEW), Err(stale()));

@@ -20,6 +20,7 @@ export const marketplace: Subject = {
     control: ["SELECT ON platform_control_leases, platform_worker_heartbeats, platform_worker_quiesces"],
     "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
     identity: ["SELECT ON event_store_events"],
+    pricing: ["SELECT ON pricing_market_price_estimates"],
     marketplace: [
       `SELECT ON marketplace_listing_pages, marketplace_account_pages,
         marketplace_seller_listing_availability_pages, marketplace_seller_order_capacity_pages`,

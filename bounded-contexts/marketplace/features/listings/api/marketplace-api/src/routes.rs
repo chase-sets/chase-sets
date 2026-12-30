@@ -815,7 +815,9 @@ mod tests {
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let settings = settings.iter();
         Hosted::new(
-            HashMap::from([NAME, TERMS, IDENTITY, CONTROL].map(|name| (name, pool.clone()))),
+            HashMap::from(
+                [NAME, TERMS, IDENTITY, PRICING, CONTROL].map(|name| (name, pool.clone())),
+            ),
             settings
                 .map(|(name, value)| (*name, (*value).to_owned()))
                 .collect(),
