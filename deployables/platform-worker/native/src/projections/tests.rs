@@ -1,6 +1,6 @@
 use super::*;
 use chase_sets_platform_worker::{
-    dispatchers, durable_jobs, import_batches, retention, work_signals,
+    dispatchers, durable_jobs, import_batches, realtime_outbox, retention, work_signals,
 };
 use chase_sets_projection_runner::postgres::sweeps::{CONTROL, Failed};
 use std::cell::Cell;
@@ -3550,6 +3550,26 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "work-signals.cleanup.run"
             ),
             (
+                realtime_outbox::Catalog::SCHEDULE.name,
+                "catalog.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Discovery::SCHEDULE.name,
+                "discovery.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Marketplace::SCHEDULE.name,
+                "marketplace.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::PlatformOperations::SCHEDULE.name,
+                "platform-operations.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Pricing::SCHEDULE.name,
+                "pricing.realtime-outbox-cleanup.run"
+            ),
+            (
                 revocations::RevocationRecovery::SCHEDULE.name,
                 "auth.agent-grant-revocation-recovery.run"
             ),
@@ -4487,6 +4507,19 @@ fn the_work_signal_cleanup_works_on_the_control_plane_alone() {
     assert_eq!(job.contexts().collect::<Vec<_>>(), ["catalog"]);
     assert!(work_signals::TASKS.iter().all(|t| t.context == CONTROL));
     named_apart(&work_signals::TASKS.map(|task| task.item()));
+}
+
+/// One job for each context with an outbox, so each can be turned on alone.
+#[test]
+fn a_realtime_outbox_is_cleaned_by_its_own_job() {
+    for context in realtime_outbox::CONTEXTS {
+        let name = format!("{context}.realtime-outbox-cleanup");
+        let job = jobs::JOBS.iter().find(|job| job.name() == name).unwrap();
+        assert_eq!(job.contexts().collect::<Vec<_>>(), [*context]);
+    }
+    let named = |job: &&jobs::HostedJob| job.name().ends_with(".realtime-outbox-cleanup");
+    let registered = jobs::JOBS.iter().filter(named).count();
+    assert_eq!(registered, realtime_outbox::CONTEXTS.len());
 }
 
 fn named_apart(items: &[String]) {
