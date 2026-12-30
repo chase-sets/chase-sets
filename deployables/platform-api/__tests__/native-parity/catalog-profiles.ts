@@ -647,7 +647,7 @@ export async function editedOdd(bench: Bench) {
 }
 
 /** The active version of a provider that has a contract. */
-async function cards({ databases }: Bench, provider: string) {
+export async function cards({ databases }: Bench, provider: string) {
   const { rows } = await databases
     .on("typescript", "catalog")
     .query<{ provider: string; profile: string; version: string; unit: string; profile_json: Json; contract: Json }>(

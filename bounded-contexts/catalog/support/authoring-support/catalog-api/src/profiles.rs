@@ -83,13 +83,33 @@ pub async fn all(db: &Pool) -> Result<Value, Failed> {
 }
 
 /// The version a request is about, as its address names it.
-struct Named<'a> {
-    provider: &'a str,
-    version: &'a str,
-    selector: Selector,
+pub struct Named<'a> {
+    pub provider: &'a str,
+    pub version: &'a str,
+    pub selector: Selector,
 }
 
-impl Named<'_> {
+impl<'a> Named<'a> {
+    pub fn of_path(params: &'a Params, query: &Query) -> Result<Self, Refused> {
+        let named = Self {
+            provider: params.get("providerKey"),
+            version: params.get("profileVersion"),
+            selector: Selector::of(query),
+        };
+        sent::without_nul(&json!([named.provider, named.version]))?;
+        Ok(named)
+    }
+
+    /// The version as it is stored, which nothing keeps from changing.
+    pub async fn stored(&self, db: &Pool) -> Result<Version, Stop> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM catalog_provider_integration_profile_versions WHERE provider_key = $1 AND profile_version = $2 {ORDER}"
+        );
+        let provider = lowered(self.provider);
+        let binds = [Bind::Text(&provider), Bind::Text(js::trim(self.version))];
+        self.of(&rows::all(db, &sql, &binds).await?)
+    }
+
     fn title(&self) -> String {
         let Self {
             provider, version, ..
@@ -136,12 +156,7 @@ pub async fn command(
     (params, query, if_match): (&Params, &Query, Option<&str>),
     body: Body,
 ) -> Result<Option<Answer>, Stop> {
-    let named = Named {
-        provider: params.get("providerKey"),
-        version: params.get("profileVersion"),
-        selector: Selector::of(query),
-    };
-    sent::without_nul(&json!([named.provider, named.version]))?;
+    let named = Named::of_path(params, query)?;
     let word = match path {
         CLONE => {
             let sent = sent::any(body).await?;
@@ -244,7 +259,7 @@ async fn unhindered(db: &Pool, caller: &Caller, named: &Named<'_>) -> Result<(),
 }
 
 /// `integrationJobToLifecycleBlockingJob`
-fn import(row: &Row) -> Result<Value, Failed> {
+pub fn import(row: &Row) -> Result<Value, Failed> {
     let payload = &row["payload"];
     let scope = given(inner(payload, "scope")?, "provider")?;
     let scope = scope.map(|provider| provider.as_str().ok_or_else(unread));

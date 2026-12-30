@@ -180,7 +180,7 @@ async fn values(db: &Pool, sql: &str, binds: &[Bind<'_>]) -> Result<Vec<Value>, 
 }
 
 /// `COUNT(*)`, which the driver gives as a text.
-fn counted(rows: &[Value]) -> Option<i64> {
+pub fn counted(rows: &[Value]) -> Option<i64> {
     rows.first()?["count"].as_str()?.parse().ok()
 }
 

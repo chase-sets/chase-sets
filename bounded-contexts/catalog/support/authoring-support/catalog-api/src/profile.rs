@@ -419,20 +419,30 @@ pub fn revision(state: &Value) -> String {
 /// reads none.
 pub fn stored_mapping(version: &Version) -> Option<String> {
     let contract = version.contract.as_ref()?;
+    is_truthy(contract.get("sourceObservation")).then(|| mapping(contract))
+}
+
+/// The same as an impact tells it: None for a contract without a member for either side.
+pub fn stored_reading(version: &Version) -> Option<String> {
+    let contract = version.contract.as_ref()?;
+    let has = |name: &str| contract.get(name).is_some();
+    (has("sourceObservation") && has("normalizedObservation")).then(|| mapping(contract))
+}
+
+/// `catalogProviderSourceMappingFingerprint`
+fn mapping(contract: &Value) -> String {
     let of_contract = |name: &'static str| (name, contract.get(name).cloned());
-    is_truthy(contract.get("sourceObservation")).then(|| {
-        let (mapping, _) = members([
-            of_contract("providerKey"),
-            of_contract("profileKey"),
-            of_contract("profileVersion"),
-            of_contract("sourceObservation"),
-            of_contract("normalizedObservation"),
-            ("naturalKeyNormalization", Some(natural_keys())),
-            of_contract("externalReferences"),
-            of_contract("duplicatePrevention"),
-        ]);
-        sha256(&js::stringify(&mapping))
-    })
+    let (mapping, _) = members([
+        of_contract("providerKey"),
+        of_contract("profileKey"),
+        of_contract("profileVersion"),
+        of_contract("sourceObservation"),
+        of_contract("normalizedObservation"),
+        ("naturalKeyNormalization", Some(natural_keys())),
+        of_contract("externalReferences"),
+        of_contract("duplicatePrevention"),
+    ]);
+    sha256(&js::stringify(&mapping))
 }
 
 /// `catalogNaturalKeyNormalizationContract`

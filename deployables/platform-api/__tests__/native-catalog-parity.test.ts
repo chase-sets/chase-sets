@@ -17,6 +17,7 @@ const observations = () => import("./native-parity/catalog-observations");
 const reviewing = () => import("./native-parity/catalog-reviewing");
 const profiles = () => import("./native-parity/catalog-profiles");
 const measures = () => import("./native-parity/catalog-measures");
+const impact = () => import("./native-parity/catalog-impact");
 const imports = () => import("./native-parity/catalog-imports");
 const attention = () => import("./native-parity/catalog-attention");
 const batches = () => import("./native-parity/catalog-batches");
@@ -93,6 +94,8 @@ describeParity(
     "a way of reading that an operator writes": async () => (await profiles()).edited,
     "a way of reading that several write": async () => (await profiles()).editedAtOnce,
     "a way of reading that is odd where an operator writes": async () => (await profiles()).editedOdd,
+    "what reading records another way would touch": async () => (await impact()).foreseen,
+    "how far the parts of a set are": async () => (await impact()).reached,
     "a way of reading for a unit nobody can read": async () => (await profiles()).unread,
     "ways of reading changed at once": async () => (await profiles()).atTheSameTime,
     "what each provider has of a set": async () => (await coverage()).covered,

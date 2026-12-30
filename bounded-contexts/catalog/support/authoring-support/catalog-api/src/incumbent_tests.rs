@@ -4,8 +4,8 @@
 
 use crate::{
     CONTEXT, acceptance, aliases, attention, batches, blueprints, categories, components, coverage,
-    dimensions, fields, import_changes, imports, items, jobs, mappings, observations, publishing,
-    references, scopes, templates, uses,
+    dimensions, fields, impact, import_changes, imports, items, jobs, mappings, observations,
+    publishing, references, scopes, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -253,6 +253,15 @@ const BATCH_RUNTIME: &str = include_str!("../../../../features/scope-sync-batche
 const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
 const BATCH_WORDS: &str =
     include_str!("../../../../features/scope-sync-batches/ui/localization/locales/en.ts");
+const SCOPE_PLANS: &str = include_str!(
+    "../../../../features/source-observations/api/providers/catalog-sync-scope-planner.ts"
+);
+const IMPACTS: &str = include_str!(
+    "../../../../features/source-observations/api/governance/catalog-integration-impact-analysis.ts"
+);
+const PREVIEWS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-integration-engine-runtime.ts"
+);
 const SCOPE_STATES: &str = include_str!("../../../../features/scope-sync-state/domain/state.ts");
 const SCOPE_STATE_ROWS: &str =
     include_str!("../../../../features/scope-sync-state/read-model/queries.ts");
@@ -2300,6 +2309,108 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xc4eb_9ea1_0857_e0da,
         ),
+        (
+            IMPORT_ROUTES,
+            "  app.post(\"/catalog-sync-scope/state\"",
+            "  app.post(\"/catalog-sync-scope/runs\"",
+            0x8d58_808d_04ae_5465,
+        ),
+        (
+            JOB_STREAMS,
+            "export function parseCatalogSyncScope(",
+            "\n}\n",
+            0xbe43_ba9d_c3c2_8002,
+        ),
+        (
+            JOB_STREAMS,
+            "function parseCatalogSyncScopeReferenceKind(value",
+            "\n}\n",
+            0x0683_2cc3_fe23_8b47,
+        ),
+        (
+            SCOPE_PLANS,
+            "export function normalizeCatalogSyncScope(",
+            "\n}\n",
+            0x6134_b75a_c925_e1cc,
+        ),
+        (
+            JOB_SHAPES,
+            "export function catalogScopeSyncStateDescriptor(",
+            "\n}\n",
+            0xd1cf_3584_35b1_433e,
+        ),
+        (
+            SYNC_RUNS,
+            "  async function getCatalogScopeSyncState(",
+            "  async function getCatalogSyncRun(",
+            0xddfb_606c_da89_5b41,
+        ),
+        (
+            SCOPE_STATE_ROWS,
+            "export async function listCatalogScopeSyncState(",
+            "\n}\n",
+            0xbda2_d75e_e5d5_8c5a,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.get(\"/provider-profiles/:providerKey/:profileVersion/lifecycle-impact\"",
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/activate\"",
+            0xdbe5_b759_96ac_fa5b,
+        ),
+        (
+            PROFILE_ROUTES,
+            "function parseLifecycleImpactOperation(value",
+            "\n}\n",
+            0xce19_3f28_f724_f93d,
+        ),
+        (
+            PROMOTION_ROUTES,
+            "  app.post(\"/reapply/preview\"",
+            "\n  return app;\n",
+            0x808d_a8cc_d6f9_59cc,
+        ),
+        (
+            PREVIEWS,
+            "  async function previewReplayReapplyImpact(",
+            "  const services: ",
+            0x0f91_88d0_36e6_35ba,
+        ),
+        (
+            IMPACTS,
+            "export function toCatalogAdminProfileVersionPointer(",
+            "",
+            0x77ff_2a64_f476_69ea,
+        ),
+        (
+            JOB_SHAPES,
+            "export function isImpactBlockingJob(",
+            "export function parseJsonField<T>(",
+            0x8e32_e705_3c2a_af7c,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "export async function previewSourceObservationReapplyScope(",
+            "export async function listSourceObservationIdsForReapply(",
+            0xa4f1_e505_1326_73c2,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "async function countSourceObservations(",
+            "\n}\n",
+            0xc58d_a0e9_a077_0152,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "async function listImpactedCatalogItemIds(",
+            "function buildCatalogMergeCandidateObservationScopeCondition(",
+            0x3ecd_fd98_aa07_65c8,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "function reapplyStatusesForScope(scope: SourceObservationFilterScope): ",
+            "\n}\n",
+            0xbbe5_893d_8fb8_efd0,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -2427,12 +2538,11 @@ const OBSERVATION_PARTS: [(&str, &str); 9] = [
 
 /// The reads of source observations that are left: what asks a provider or a setting of the API, and
 /// the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 10] = [
+const OBSERVATION_READS_LEFT: [&str; 9] = [
     "/integration-scopes",
     "/integration-options",
     "/integration-control-plane/readiness",
     "/provider-profiles/{providerKey}/{profileVersion}/authoring",
-    "/provider-profiles/{providerKey}/{profileVersion}/lifecycle-impact",
     "/workbench-surfaces/daily/import-preview",
     "/workbench-surfaces/daily/source-options",
     "/workbench-surfaces/{surface}",
@@ -2441,14 +2551,13 @@ const OBSERVATION_READS_LEFT: [&str; 10] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 17] = [
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 14] = [
     ("POST", "/{id}/promote"),
     ("POST", "/bulk-promote"),
     ("POST", "/bulk-promote/jobs"),
     ("POST", "/bulk-promote/preview"),
     ("POST", "/catalog-sync-scope/preview"),
     ("POST", "/catalog-sync-scope/runs"),
-    ("POST", "/catalog-sync-scope/state"),
     ("POST", "/control-plane-events"),
     ("POST", "/integration-jobs"),
     ("POST", "/integration-jobs/preview"),
@@ -2463,8 +2572,6 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 17] = [
         "/provider-profiles/{providerKey}/{profileVersion}/dry-run",
     ),
     ("POST", "/reapply"),
-    ("POST", "/reapply/impact"),
-    ("POST", "/reapply/preview"),
 ];
 
 /// What the TypeScript API still answers of these features.
@@ -2862,6 +2969,32 @@ fn a_caller_reads_the_same_words() {
         ),
     ] {
         let key = format!("catalog.features.sourceObservations.api.route.{key}");
+        said(&words, &format!("\"{key}\": \"{told}\""));
+    }
+    for (key, told) in [
+        (
+            "route.impact.lifecycle.operation.invalid",
+            impact::OPERATION,
+        ),
+        ("route.impact.profile.version.required", impact::NO_VERSION),
+        (
+            "catalogIntegrationImpactAnalysis.reapply.ineligible",
+            impact::INELIGIBLE,
+        ),
+        (
+            "catalogIntegrationImpactAnalysis.reapply.jobs",
+            impact::OVERLAPS,
+        ),
+        (
+            "catalogIntegrationImpactAnalysis.lifecycle.jobs",
+            impact::HOLDS,
+        ),
+        (
+            "catalogIntegrationImpactAnalysis.lifecycle.retirement.references",
+            impact::REFERENCED,
+        ),
+    ] {
+        let key = format!("catalog.features.sourceObservations.api.{key}");
         said(&words, &format!("\"{key}\": \"{told}\""));
     }
     // What the tests of the routes and of a split read in an answer.

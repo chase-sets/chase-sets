@@ -101,7 +101,7 @@ pub fn waiting(run: &Value, job: &Value, at: &str) -> Option<Value> {
 }
 
 /// `computeCatalogSyncScopeKey`
-fn key(asked: &Value) -> String {
+pub fn key(asked: &Value) -> String {
     let said = |of: &Value| {
         let text = js::trim(of.as_str().unwrap_or_default()).to_owned();
         Some(text).filter(|text| !text.is_empty())

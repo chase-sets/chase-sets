@@ -5,10 +5,11 @@ use crate::{
     NAME, Stop, acceptance, aliases, attention, authored, batches, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, coverage, dimensions, discoveries, fields, import_changes, imports,
-    items, jobs, mappings, measures, observation, observations, profiles, publishing, queue,
+    components, contents, coverage, dimensions, discoveries, fields, impact, import_changes,
+    imports, items, jobs, mappings, measures, observation, observations, profiles, publishing,
+    queue,
     references::{self, ReferenceRecord, ReferenceType},
-    review_jobs, reviewing, reviews, schedule, scopes, sent,
+    review_jobs, reviewing, reviews, schedule, scope_states, scopes, sent,
     table::Table,
     templates::{self, Template},
 };
@@ -303,6 +304,10 @@ pub static CONTEXT: Context = Context {
             post(profiles::RETIRE),
             post(profiles::DEPRECATE),
             patch(profiles::PART),
+            read(impact::LIFECYCLE),
+            post(impact::REAPPLY),
+            post(impact::PREVIEW),
+            post(scope_states::STATE),
             read(observations::ALL),
             read(observations::CANDIDATES),
             read(observations::FAILED_JOBS),
@@ -443,6 +448,16 @@ impl Routes {
             }
             ("GET", measures::ALL) => Answer::ok(measures::list(db).await?),
             ("GET", profiles::ALL) => Answer::ok(profiles::all(db).await?),
+            ("GET", impact::LIFECYCLE) => {
+                let caller = call.signed_in()?;
+                impact::lifecycle(db, caller, &call.params, &call.query).await?
+            }
+            ("POST", impact::REAPPLY) => {
+                let caller = call.signed_in()?.clone();
+                impact::reapply(db, &caller, call.body).await?
+            }
+            ("POST", impact::PREVIEW) => impact::preview(db, call.body).await?,
+            ("POST", scope_states::STATE) => scope_states::list(db, call.body).await?,
             ("GET", schedule::ALL) => Answer::ok(schedule::list(db).await?),
             ("POST", path @ (schedule::PAUSE | schedule::RESUME)) => {
                 let (provider, caller) =
@@ -695,7 +710,7 @@ mod tests {
                 permissions: vec!["catalog.view", "catalog.manage"],
             }),
             params: rule.params(path),
-            query: Query::parse(Some("scopeRecordId=csr_1")),
+            query: Query::parse(Some("scopeRecordId=csr_1&operation=retire")),
             headers: HeaderMap::from_iter([(http::header::IF_MATCH, "a".parse().unwrap())]),
             body: Body::new(async { Ok(body.into()) }),
             trace: None,
@@ -756,6 +771,8 @@ mod tests {
         let body = match rule.path {
             acceptance::ACCEPT => r#"{ "bind": { "scopeRecordId": "csr_1" } }"#,
             attention::COMMANDS => r#"{ "intent": "restore", "itemKey": "a" }"#,
+            impact::REAPPLY => r#"{ "providerKey": "a", "profileVersion": "v1" }"#,
+            scope_states::STATE => SCOPE,
             measures::ALL => MEASURED,
             measures::PREVIEW => r#"{ "action": "archive", "profileId": "pmp_1" }"#,
             path if path.starts_with(measures::ALL) => "",
@@ -784,6 +801,11 @@ mod tests {
         "coordinates": { "setId": "a" }, "reason": "a", "kind": "merge-candidate-defer",
         "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {},
         "fields": {}, "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
+    }"#;
+
+    /// A set, as a page asks how far it is.
+    const SCOPE: &str = r#"{
+        "scope": { "productDomain": "a", "reference": { "kind": "set", "scopeRecordId": "csr_1" } }
     }"#;
 
     /// A whole Product Measure Profile.
