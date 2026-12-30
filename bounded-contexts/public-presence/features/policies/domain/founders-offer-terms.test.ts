@@ -266,7 +266,7 @@ type Citation = readonly [ref: string, ...patterns: RegExp[]];
 const quoteChain: Citation[] = [
   [
     `${listingRuntime}:1635-1658`,
-    /async function quoteListingTerms\(accountId: string, priceAmount: string\)\s*\{\s*return quoteMarketplaceTerms\(deps.commercialTermsResolver,/,
+    /async function quoteListingTerms\(accountId: string, priceAmount: string\)\s*\{\s*(?:\/\/.*\s*)?normalizePriceAmount\(priceAmount\);\s*return quoteMarketplaceTerms\(deps.commercialTermsResolver,/,
     /providedFingerprint !== currentQuote.fee_quote_fingerprint/,
   ],
   [
@@ -714,7 +714,7 @@ describe("founders clause-level source authority", () => {
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/marketplace/features/listings/api/route.ts:1674-1706",
+        "bounded-contexts/marketplace/features/listings/api/route.ts:1702-1743",
         /"\/listings\/prices\/bulk"/,
         /const batch = parseBulkListingPriceUpdates\(body, c\.req\.header\("Idempotency-Key"\)\)/,
         /services.applyBulkListingPriceUpdates/,
