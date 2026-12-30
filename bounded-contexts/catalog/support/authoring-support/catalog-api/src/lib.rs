@@ -8,10 +8,12 @@ mod aliases;
 mod authored;
 mod blueprints;
 mod bulk;
+mod candidate;
 mod categories;
 mod command;
 mod components;
 mod contents;
+pub mod counts;
 pub mod dates;
 mod dimensions;
 mod discoveries;
@@ -24,13 +26,17 @@ mod jobs;
 mod keys;
 mod lines;
 mod mappings;
+mod observation;
 mod observations;
 mod order;
 mod publishing;
 mod queue;
 mod references;
 mod repointing;
+mod review_jobs;
+mod reviewing;
 mod reviews;
+mod revised;
 mod routes;
 mod schedule;
 mod scopes;
@@ -47,8 +53,11 @@ pub use routes::CONTEXT;
 pub mod decisions {
     pub use crate::{
         Refused,
+        candidate::joined,
         command::{Event, Record},
+        counts,
         item::{About, Command, Fallback, Item, Key},
+        observation::{Unread, status},
         order::{compare, sorted_unique},
         references::{record_created, type_created},
         text::{locale, localized},

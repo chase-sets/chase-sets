@@ -1,8 +1,8 @@
 //! Source Observations: what their streams say of them, and the two decisions that
 //! only settle a review (`planObservationReview`).
 use crate::{Decision, Event, Outcome, Unread, required};
-use chase_sets_projection_runner::js;
-use serde_json::{Value, json};
+use chase_sets_catalog_api::decisions;
+use serde_json::json;
 
 pub const STREAM: &str = "catalog.source-observation-";
 /// The kind of a job whose observations are each promoted by itself.
@@ -127,147 +127,8 @@ pub struct Row {
     pub item: Option<String>,
 }
 
-/// The markers of the profile a record was read with, as the incumbent asks for
-/// them of every event that replaces the record.
-const SOURCE: [(&str, &str); 3] = [
-    ("sourceProfileKey", "Source observation source profile key"),
-    (
-        "sourceProfileVersion",
-        "Source observation source profile version",
-    ),
-    (
-        "sourceMappingFingerprint",
-        "Source observation source mapping fingerprint",
-    ),
-];
-const PROMOTION: [(&str, &str); 3] = [
-    ("promotionProfileKey", "Promotion profile key"),
-    ("promotionProfileVersion", "Promotion profile version"),
-    ("promotionPlanFingerprint", "Promotion plan fingerprint"),
-];
-
-/// `evolveSourceObservationWithoutSourcePayload`, as far as a review needs it: the
-/// status an observation has, or None for a stream that never recorded one. The parts
-/// of a large record are counted, not looked into.
+/// The status an observation has, or None for a stream that never recorded one.
 pub fn status(history: &[Event]) -> Result<Option<String>, Unread> {
-    let mut status: Option<String> = None;
-    let mut record = None;
-    let [mut source, mut facts] = [None, None];
-    for Event { kind, payload } in history {
-        let kind = kind.strip_prefix("catalog.source-observation.");
-        let next = match kind.ok_or(Unread(None))? {
-            "recorded" => "observed",
-            "changed" => "changed",
-            "refreshed" => text(payload, "status")?,
-            "promoted" | "reference-promoted" => "promoted",
-            "rejected" => "rejected",
-            "deferred" => text(payload, "reviewStatus")?,
-            "promotion-plan-recorded" | "reference-promotion-plan-recorded" => continue,
-            "source-payload-chunk-recorded" => {
-                source = source.ok_or(UNASKED_SOURCE).and_then(Parts::next)?;
-                continue;
-            }
-            "normalized-evidence-chunk-recorded" => {
-                facts = Parts::fact(facts, record, payload)?;
-                continue;
-            }
-            _ => return Err(Unread(None)),
-        };
-        match kind {
-            Some("recorded" | "changed" | "refreshed") => {
-                marked(payload, SOURCE)?;
-                record = Some(payload);
-                source = Parts::announced(payload, "sourcePayload", "sourcePayload")?;
-                facts = Parts::announced(payload, "normalized", "normalizedEvidence")?;
-            }
-            Some("promoted" | "reference-promoted") => marked(payload, PROMOTION)?,
-            _ => {}
-        }
-        status = Some(next.to_owned());
-    }
-    Ok(status.filter(|_| record.is_some()))
-}
-
-const UNASKED_SOURCE: &str = "Source Observation payload chunk requires an active assembly.";
-
-/// The parts of a large record that its stream has had so far.
-struct Parts {
-    of: u64,
-    seen: u64,
-}
-
-impl Parts {
-    /// What a record announces of a member it was stored without.
-    fn announced(record: &Value, member: &str, named: &str) -> Result<Option<Self>, Unread> {
-        let of = |suffix: &str| record.get(format!("{named}{suffix}"));
-        if record.get(member).is_some() || of("Encoding").is_none() {
-            return Ok(None);
-        }
-        let count = of("ChunkCount").filter(|count| !count.is_null());
-        let parts = |count: &Value| {
-            let of = count.as_u64().ok_or(Unread(None))?;
-            Ok(Self { of, seen: 0 })
-        };
-        count.map(parts).transpose()
-    }
-
-    /// One more came. None once it was the last.
-    fn next(self) -> Result<Option<Self>, &'static str> {
-        let seen = self.seen + 1;
-        Ok(Some(Self { seen, ..self }).filter(|parts| parts.seen < parts.of))
-    }
-
-    /// One more part of what the import made of the record, which says where it
-    /// belongs.
-    fn fact(
-        parts: Option<Self>,
-        record: Option<&Value>,
-        part: &Value,
-    ) -> Result<Option<Self>, Unread> {
-        let refused = |words: &str| {
-            Unread(Some(format!(
-                "Source Observation normalized evidence chunk{words}"
-            )))
-        };
-        let same = |member| record.is_some_and(|record| record.get(member) == part.get(member));
-        let is = |member, value| part.get(member).and_then(Value::as_u64) == Some(value);
-        if !same("observationId") {
-            return Err(refused(" targets the active observation."));
-        }
-        if !same("sourceRecordHash") {
-            return Err(refused(" targets the active source revision."));
-        }
-        let parts = parts.ok_or_else(|| refused(" requires an active assembly."))?;
-        if !is("chunkCount", parts.of) {
-            return Err(refused(" count must match its header."));
-        }
-        if !is("chunkIndex", parts.seen) {
-            return Err(refused("s must replay in order."));
-        }
-        Ok(parts.next()?)
-    }
-}
-
-fn text<'a>(payload: &'a Value, member: &str) -> Result<&'a str, Unread> {
-    let text = payload.get(member).and_then(Value::as_str);
-    text.ok_or(Unread(None))
-}
-
-/// `requireLaunchProfileMarker` of each.
-fn marked(payload: &Value, markers: [(&str, &str); 3]) -> Result<(), Unread> {
-    for (member, label) in markers {
-        let marker = match payload.get(member) {
-            None | Some(Value::Null) => "",
-            Some(Value::String(marker)) => js::trim(marker),
-            Some(_) => return Err(Unread(None)),
-        };
-        if marker.is_empty() {
-            return Err(Unread(Some(format!("{label} is required."))));
-        }
-        if marker.to_lowercase() == "legacy" {
-            let words = format!("{label} cannot use the retired legacy marker.");
-            return Err(Unread(Some(words)));
-        }
-    }
-    Ok(())
+    let events = history.iter();
+    decisions::status(events.map(|event| (event.kind.as_str(), &event.payload)))
 }

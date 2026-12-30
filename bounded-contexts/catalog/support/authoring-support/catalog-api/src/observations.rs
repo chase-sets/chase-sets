@@ -2,7 +2,7 @@
 //! were joined to, and what an operator's own decisions about many of them have come to.
 //! `source-observations/api/route-modules` and `source-observations/read-model/queries.ts`.
 
-use crate::Stop;
+use crate::{Stop, table::Row};
 use catalog_observation_bulk_review_status::{
     InvalidJob, Owner, ReadStage,
     list::{InvalidList, ListFilter, ListRead, plan as plan_jobs, plan_failed},
@@ -162,7 +162,7 @@ fn number(query: &Query, name: &str) -> Option<f64> {
     query.decoded(name).map(coerce::number_of)
 }
 
-async fn select(db: &Pool, asked: &Select<'_>) -> Result<Vec<Value>, Failed> {
+pub async fn select(db: &Pool, asked: &Select<'_>) -> Result<Vec<Value>, Failed> {
     let binds: Vec<Bind<'_>> = asked
         .parameters
         .iter()
@@ -315,14 +315,20 @@ async fn failed_jobs(db: &Pool, query: &Query, caller: &Caller) -> Result<Answer
     }
 }
 
-/// A job of the caller's own, of either family.
-async fn job(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Value>, Failed> {
-    let rows = read_jobs(db, &Read::status(id)).await?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    for stage in [ReadStage::Observation, ReadStage::MergeCandidate] {
-        let told = status_from_row(stage, owner(caller), row).map_err(unread::<InvalidJob>)?;
+const FAMILIES: [ReadStage; 2] = [ReadStage::Observation, ReadStage::MergeCandidate];
+
+/// A stored job as its caller sees it, when it is theirs.
+pub fn own(row: &Row, caller: &Caller) -> Result<Option<Value>, Failed> {
+    of_family(&Value::Object(row.clone()), caller, &FAMILIES)
+}
+
+fn of_family(
+    row: &Value,
+    caller: &Caller,
+    families: &[ReadStage],
+) -> Result<Option<Value>, Failed> {
+    for stage in families {
+        let told = status_from_row(*stage, owner(caller), row).map_err(unread::<InvalidJob>)?;
         if told.is_some() {
             return Ok(told);
         }
@@ -330,6 +336,21 @@ async fn job(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Value>, Fail
     Ok(None)
 }
 
+/// A job of the caller's own, of one of these families.
+pub async fn family(
+    db: &Pool,
+    id: &str,
+    caller: &Caller,
+    families: &[ReadStage],
+) -> Result<Option<Value>, Failed> {
+    let rows = read_jobs(db, &Read::status(id)).await?;
+    let row = rows.first();
+    row.map_or(Ok(None), |row| of_family(row, caller, families))
+}
+
+async fn job(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Value>, Failed> {
+    family(db, id, caller, &FAMILIES).await
+}
 /// A whole number as JavaScript writes one.
 fn whole(value: &mut Value) {
     if let Some(number) = value.as_f64().and_then(rows::whole) {

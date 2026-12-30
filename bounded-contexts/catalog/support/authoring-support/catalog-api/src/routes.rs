@@ -5,16 +5,16 @@ use crate::{
     NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, discoveries, fields, items, jobs, mappings, observations,
-    publishing, queue,
+    components, contents, dimensions, discoveries, fields, items, jobs, mappings, observation,
+    observations, publishing, queue,
     references::{self, ReferenceRecord, ReferenceType},
-    reviews, schedule, scopes, sent,
+    review_jobs, reviewing, reviews, schedule, scopes, sent,
     table::Table,
     templates::{self, Template},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Context, Failed, Mount, Projection, Refusals,
-    Relayed, Rule, Subscription, Waits,
+    Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Mount, Params,
+    Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{self as store, Pool};
 use http::{Method, StatusCode};
@@ -259,6 +259,18 @@ pub static CONTEXT: Context = Context {
             read(jobs::ACTIVE),
             read(jobs::ONE),
             read(jobs::EVENTS),
+            // The first of those that fit a path answers it, and an observation can have any id.
+            post(review_jobs::DEFER),
+            post(review_jobs::REJECT),
+            post(review_jobs::REJECT_JOBS),
+            post(review_jobs::CANDIDATES),
+            post(review_jobs::CANCEL),
+            post(reviewing::PROMOTE),
+            post(reviewing::SPLIT),
+            post(reviewing::UPDATE),
+            post(reviewing::IGNORE),
+            post(reviewing::DEFER),
+            post(observation::REJECT),
             read(observations::ALL),
             read(observations::CANDIDATES),
             read(observations::FAILED_JOBS),
@@ -461,7 +473,7 @@ impl Routes {
     }
 
     async fn command(&self, rule: (&str, &str), call: Call) -> Result<Answer, Stop> {
-        let caller = call.signed_in()?;
+        let caller = call.signed_in()?.clone();
         let commands = Commands {
             db: &self.catalog,
             context: store::Context {
@@ -475,6 +487,9 @@ impl Routes {
         let (params, body) = (&call.params, call.body);
         if rule == ("POST", items::PUBLISH) {
             return publishing::publish(&commands, params, body).await;
+        }
+        if rule.1.starts_with(observations::ALL) {
+            return reviewed(&commands, &caller, rule.1, params, body).await;
         }
         let is_about = |all| rule.1.starts_with(all);
         let answer = if is_about(dimensions::ALL) {
@@ -506,6 +521,30 @@ impl Routes {
     }
 }
 
+/// What is decided about what providers say.
+async fn reviewed(
+    commands: &Commands<'_>,
+    caller: &Caller,
+    path: &str,
+    params: &Params,
+    body: Body,
+) -> Result<Answer, Stop> {
+    if path == observation::REJECT {
+        return observation::rejected(commands, params.get("id"), body).await;
+    }
+    let answer = if path.starts_with(reviewing::ALL) {
+        reviewing::command(commands, path, params.get("candidateId"), body).await?
+    } else {
+        let asked = review_jobs::Asked {
+            db: commands.db,
+            caller,
+            trace: commands.context.trace.as_ref(),
+        };
+        review_jobs::command(&asked, path, params, body).await?
+    };
+    answer.ok_or_else(|| unhandled().into())
+}
+
 fn unhandled() -> Failed {
     Failed("a rule has no handler".into())
 }
@@ -531,7 +570,7 @@ async fn said(body: Body) -> Result<Value, Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Caller, Commits, Hosted, Limits, Query};
+    use chase_sets_api_mounts::{Commits, Hosted, Limits, Query};
     use http::HeaderMap;
     use serde_json::json;
     use std::{collections::HashMap, time::Duration};

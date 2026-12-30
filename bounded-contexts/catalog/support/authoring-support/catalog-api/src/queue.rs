@@ -1,19 +1,153 @@
 //! Leaves a change of many records to the workers: `enqueue` of `bulk-authoring-jobs.ts`, with what
 //! it writes through `platform-runtime/durable-job-store.ts` and `durable-job-work-units.ts`.
 
-use crate::{Stop, jobs, keys::Open};
+use crate::{Stop, jobs, keys::Open, table::Row};
 use chase_sets_api_mounts::{Answer, Caller, Failed, rows::unread};
-use chase_sets_event_store::{Param, Pool, Trace, Type, column, create_id, now};
+use chase_sets_event_store::{
+    self as store, Param, Pool, Session, Trace, Type, column, create_id, now,
+};
 use chase_sets_platform_runtime::durable_job_event_notice;
 use chase_sets_projection_runner::{js, postgres::row::node_row};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
-const JOB: &str = "INSERT INTO catalog_authoring_bulk_jobs (job_id, job_kind, status, payload, progress, event_context, created_at, updated_at) VALUES ($1, $2, 'queued', $3::jsonb, $4::jsonb, $5::jsonb, now(), now()) RETURNING job_id, status, payload, progress, result, event_context, error_message, created_at, started_at, completed_at, updated_at";
-const EVENT: &str = "INSERT INTO catalog_authoring_bulk_job_events (job_id, sequence, event_name, snapshot, created_at) SELECT $1, coalesce(max(sequence), 0) + 1, 'status', $2::jsonb, now() FROM catalog_authoring_bulk_job_events WHERE job_id = $1 RETURNING sequence";
-const NOTIFY: &str = "SELECT pg_notify('durable_job_events', $1)";
-const UNITS: &str = "INSERT INTO catalog_authoring_bulk_work_units (job_id, unit_id, unit_kind, state, payload, created_at, updated_at) SELECT $1, id, $2, 'queued', jsonb_build_object('itemId', id), now(), now() FROM unnest($3::text[]) AS id ON CONFLICT (job_id, unit_id) DO NOTHING";
+/// The tables of one family of jobs, who listens to it, and how its callers see a job of theirs.
+pub struct Lane {
+    job: &'static str,
+    event: &'static str,
+    notify: &'static str,
+    units: &'static str,
+    told: fn(&Row, &Caller) -> Result<Option<Value>, Failed>,
+}
 
+macro_rules! lane {
+    ($jobs:literal, $events:literal, $units:literal, $channel:literal, $told:expr) => {
+        $crate::queue::Lane::new(
+            concat!("INSERT INTO ", $jobs, " (job_id, job_kind, status, payload, progress, event_context, created_at, updated_at) VALUES ($1, $2, 'queued', $3::jsonb, $4::jsonb, $5::jsonb, now(), now()) RETURNING job_id, job_kind, status, payload, progress, result, event_context, error_message, created_at, started_at, completed_at, updated_at"),
+            concat!("INSERT INTO ", $events, " (job_id, sequence, event_name, snapshot, created_at) SELECT $1, coalesce(max(sequence), 0) + 1, 'status', $2::jsonb, now() FROM ", $events, " WHERE job_id = $1 RETURNING sequence"),
+            concat!("SELECT pg_notify('", $channel, "', $1)"),
+            concat!("INSERT INTO ", $units, " (job_id, unit_id, unit_kind, state, payload, created_at, updated_at) SELECT $1, id, $2, 'queued', $4::jsonb || jsonb_build_object($5::text, id), now(), now() FROM unnest($3::text[]) AS id ON CONFLICT (job_id, unit_id) DO NOTHING"),
+            $told,
+        )
+    };
+}
+pub(crate) use lane;
+
+const AUTHORING: Lane = lane!(
+    "catalog_authoring_bulk_jobs",
+    "catalog_authoring_bulk_job_events",
+    "catalog_authoring_bulk_work_units",
+    "durable_job_events",
+    jobs::told
+);
+
+/// A job as it is stored.
+pub struct Queued<'a> {
+    pub kind: &'a str,
+    pub payload: Value,
+    /// How many records it is about.
+    pub total: usize,
+    pub units: Option<Units<'a>>,
+}
+
+/// The work of a job, a unit for each record.
+pub struct Units<'a> {
+    pub ids: &'a [String],
+    /// What a unit's payload calls the id.
+    pub member: &'static str,
+    /// What else it says.
+    pub rest: Value,
+}
+
+impl Lane {
+    pub const fn new(
+        job: &'static str,
+        event: &'static str,
+        notify: &'static str,
+        units: &'static str,
+        told: fn(&Row, &Caller) -> Result<Option<Value>, Failed>,
+    ) -> Self {
+        Self {
+            job,
+            event,
+            notify,
+            units,
+            told,
+        }
+    }
+
+    /// Queues a job and answers with it. The job, its first event and its units are stored together.
+    pub async fn add(
+        &self,
+        db: &Pool,
+        caller: &Caller,
+        trace: Option<&Trace>,
+        queued: &Queued<'_>,
+    ) -> Result<Value, Stop> {
+        let id = create_id("job");
+        let progress = json!({
+            "phase": "queued",
+            "completed": 0,
+            "total": queued.total,
+            "currentName": null,
+            "status": "queued",
+        });
+        let kept = [
+            js::stringify(&queued.payload),
+            js::stringify(&progress),
+            js::stringify(&context(caller, trace)),
+        ];
+        // Dropped before its end, a transaction leaves nothing behind.
+        let Open(mut db) = Open::begin(db).await?;
+        let job: [Param<'_>; 5] = [
+            (&id, Type::TEXT),
+            (&queued.kind, Type::TEXT),
+            (&kept[0], Type::TEXT),
+            (&kept[1], Type::TEXT),
+            (&kept[2], Type::TEXT),
+        ];
+        let stored = db.query(self.job, &job).await?;
+        let told = self.announced(&mut db, &id, &stored, caller).await?;
+        let told = told.ok_or_else(unread)?;
+        if let Some(units) = queued.units.as_ref().filter(|units| !units.ids.is_empty()) {
+            let rest = js::stringify(&units.rest);
+            let units: [Param<'_>; 5] = [
+                (&id, Type::TEXT),
+                (&queued.kind, Type::TEXT),
+                (&units.ids, Type::TEXT_ARRAY),
+                (&rest, Type::TEXT),
+                (&units.member, Type::TEXT),
+            ];
+            db.execute(self.units, &units).await?;
+        }
+        db.commit().await?;
+        Ok(told)
+    }
+
+    /// Tells whoever follows a job what a statement has just made of it, on the transaction that
+    /// changed it. None where the statement changed nothing.
+    pub async fn announced(
+        &self,
+        db: &mut Session,
+        id: &str,
+        changed: &[store::Row],
+        caller: &Caller,
+    ) -> Result<Option<Value>, Stop> {
+        let Some(row) = changed.first() else {
+            return Ok(None);
+        };
+        let row = node_row(row).map_err(|_| unread())?;
+        let told = (self.told)(&row, caller)?.ok_or_else(unread)?;
+        let snapshot = js::stringify(&told);
+        let event: [Param<'_>; 2] = [(&id, Type::TEXT), (&snapshot, Type::TEXT)];
+        let stored = db.query(self.event, &event).await?;
+        let sequence = column(stored.first().ok_or_else(unread)?, 0)?;
+        let notice = durable_job_event_notice("durable-job-store", id, sequence, &now());
+        let notice = notice.ok_or_else(|| Failed("a job could not be announced".into()))?;
+        db.query(self.notify, &[(&notice, Type::TEXT)]).await?;
+        Ok(Some(told))
+    }
+}
 /// What a caller confirmed.
 #[derive(Debug, PartialEq)]
 pub struct Work {
@@ -49,16 +183,6 @@ impl Work {
         }
         payload
     }
-
-    fn progress(&self) -> Value {
-        json!({
-            "phase": "queued",
-            "completed": 0,
-            "total": self.ids.len(),
-            "currentName": null,
-            "status": "queued",
-        })
-    }
 }
 
 /// The `EventStoreContext` a job keeps, for the events its worker appends.
@@ -84,47 +208,26 @@ fn context(caller: &Caller, trace: Option<&Trace>) -> Value {
     })
 }
 
-/// Queues it and answers with the job. The job, its first event and its units are stored together.
+/// Leaves what a caller confirmed to the workers.
 pub async fn add(
     db: &Pool,
     caller: &Caller,
     trace: Option<&Trace>,
     work: &Work,
 ) -> Result<Answer, Stop> {
-    let id = create_id("job");
-    let kept = [work.payload(), work.progress(), context(caller, trace)];
-    let kept = kept.map(|value| js::stringify(&value));
-    // Dropped before its end, a transaction leaves nothing behind.
-    let Open(mut db) = Open::begin(db).await?;
-    let job: [Param<'_>; 5] = [
-        (&id, Type::TEXT),
-        (&work.kind, Type::TEXT),
-        (&kept[0], Type::TEXT),
-        (&kept[1], Type::TEXT),
-        (&kept[2], Type::TEXT),
-    ];
-    let stored = db.query(JOB, &job).await?;
-    let row = stored.first().and_then(|row| node_row(row).ok());
-    let told = jobs::told(&row.ok_or_else(unread)?, caller)?.ok_or_else(unread)?;
-    let snapshot = js::stringify(&told);
-    let event: [Param<'_>; 2] = [(&id, Type::TEXT), (&snapshot, Type::TEXT)];
-    let stored = db.query(EVENT, &event).await?;
-    let sequence = column(stored.first().ok_or_else(unread)?, 0)?;
-    let notice = durable_job_event_notice("durable-job-store", &id, sequence, &now());
-    let notice = notice.ok_or_else(|| Failed("a job could not be announced".into()))?;
-    db.query(NOTIFY, &[(&notice, Type::TEXT)]).await?;
-    if work.done == Done::Each {
-        let units: [Param<'_>; 3] = [
-            (&id, Type::TEXT),
-            (&work.kind, Type::TEXT),
-            (&work.ids, Type::TEXT_ARRAY),
-        ];
-        db.execute(UNITS, &units).await?;
-    }
-    db.commit().await?;
+    let queued = Queued {
+        kind: &work.kind,
+        payload: work.payload(),
+        total: work.ids.len(),
+        units: (work.done == Done::Each).then(|| Units {
+            ids: &work.ids,
+            member: "itemId",
+            rest: json!({}),
+        }),
+    };
+    let told = AUTHORING.add(db, caller, trace, &queued).await?;
     Ok(Answer::new(StatusCode::ACCEPTED, told))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,10 +252,6 @@ mod tests {
         assert_eq!(
             payload(Done::Each),
             r#"{"kind":"k","action":"a","itemIds":["1","2"]}"#
-        );
-        assert_eq!(
-            work(Done::Each).progress().to_string(),
-            r#"{"phase":"queued","completed":0,"total":2,"currentName":null,"status":"queued"}"#
         );
     }
 
