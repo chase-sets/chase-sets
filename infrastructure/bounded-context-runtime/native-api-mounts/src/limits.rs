@@ -68,8 +68,7 @@ impl Buckets {
     }
 
     /// The window of a key, which begins now where it has none or its last one has ended.
-    fn window(&mut self, key: &str, window_ms: i64, now: i64) -> &mut Bucket {
-        let key = Sha256::digest(key).into();
+    fn window(&mut self, key: Kept, window_ms: i64, now: i64) -> &mut Bucket {
         let fresh = Bucket {
             count: 0,
             resets_at: now + window_ms,
@@ -132,6 +131,8 @@ impl Limiter {
                 retry_after_seconds: 0,
             };
         }
+        // Before the lock, so that a long key keeps nobody else waiting.
+        let key = Sha256::digest(key).into();
         let mut held = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
         let bucket = held.window(key, limit.window_ms, now);
         bucket.count = bucket.count.saturating_add(1);

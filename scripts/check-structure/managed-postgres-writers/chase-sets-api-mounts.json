@@ -12,7 +12,7 @@
     "src/incumbent_tests.rs": "77e93cac2ee535dec3ddba2efc16e416dd5cc3a969381891ad24284d4e85a03d",
     "src/instant.rs": "c621ad1bc9046e4dec6036e71dc2f1b7d5c869dd0a5543d5847ccd5311404dbf",
     "src/lib.rs": "17d1089622f7f0f98bbf4d1eada626630ffcb86730d0628cd43392cfa1eefffc",
-    "src/limits.rs": "ad468a7d251345ac79c854dbdd9c567bea663721b7885457bc690f3a898a081f",
+    "src/limits.rs": "d7bfe714b08fa677117431e08050121b5c570f9491792583e99f847bbadfbc51",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "07d3ced3c35a851d4bc7b0c1ebc068db73c11e4f231bdb1160c83712e0536247",
     "src/product_selection.rs": "4e132b1205273d22968f295e5fd41c6ca85e844f58fe5bff749d2afaf16af07e",
