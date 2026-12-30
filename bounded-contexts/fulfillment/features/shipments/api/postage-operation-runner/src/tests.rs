@@ -1130,11 +1130,12 @@ mod sql {
             "const purchaseSweepLimit = 50;",
             "const quoteFreshMs = 15 * 60_000;",
             "const unknownPurchaseReportMs = 24 * 60 * 60_000;",
-            "update(`channel-postage-package/v1\\n${batch}\\n${recordId}`)",
             &format!("(confirmed.expired ? \"{EXPIRED}\" : null)"),
         ] {
             assert!(postage.contains(text), "{text}");
         }
+        let named = include_str!("../../../../channel-fulfillment/domain/postage.ts");
+        assert!(named.contains("update(`channel-postage-package/v1\\n${batch}\\n${recordId}`)"));
         // What this job decides, in the incumbent's order. A change is read before its hash
         // is moved.
         let between = |from: &str, to: &str| {
@@ -1142,6 +1143,11 @@ mod sql {
             fnv(&rest[..rest.find(to).unwrap()])
         };
         let pinned = [
+            between("function normalizedBatch(", "/** A combined order's fence"),
+            between(
+                "function joinedConfirmation(",
+                "/** How many unfinished batches",
+            ),
             between(
                 "  async function finalize(",
                 "  async function finishBought(",
@@ -1179,7 +1185,35 @@ mod sql {
                 "    /**\n     * A confirmed batch's slips",
             ),
         ];
-        assert_eq!(pinned.map(|own| format!("{own:#018x}")), [""; 9]);
+        assert_eq!(
+            pinned,
+            [
+                0xa178_1991_e9a1_11ae,
+                0xfaab_8819_1ee9_a534,
+                0xcedb_8d04_2a1e_6016,
+                0xc54f_3b84_b94f_8c74,
+                0x26b2_b235_c692_e027,
+                0xd655_01bf_8d35_08d6,
+                0x7727_4c3f_9fad_0e15,
+                0xecb1_a856_d2c7_eff0,
+                0x7242_9e4e_8e47_fd5a,
+                0x26ad_6bc1_582a_e151,
+                0x1d25_63d7_dd2d_8d67,
+            ],
+            "{pinned:#x?}"
+        );
+        let returned = read(include_str!(
+            "../../../../channel-fulfillment/api/return-label.ts"
+        ));
+        let (_, rest) = returned
+            .split_once("export function returnLabelPackage(")
+            .unwrap();
+        let (own, _) = rest.split_once("/**\n * Return labels for").unwrap();
+        assert_eq!(fnv(own), 0x87a4_0f81_7886_52db);
+        let funding = include_str!(
+            "../../../../../../settlement/features/wallets/api/channel-label-funding.ts"
+        );
+        assert_eq!(fnv(&read(funding)), 0xce2c_1777_6c54_71a9);
         let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
         let schedule = LabelPurchases::SCHEDULE;
         assert!(schedule.valid());
