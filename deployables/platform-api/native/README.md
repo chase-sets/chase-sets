@@ -82,8 +82,8 @@ only a write that has to wait may take some of those. A small answer therefore d
    which read the list while they hold a lock on their own row.
 4. The TypeScript API holds such an answer whole, so this process leaves it 4 at a time. The next waits up
    to 5 seconds for its turn, and is then answered 503 `unavailable` with `Retry-After: 5`. A turn lasts
-   until the caller has taken the answer, or until it is made if the caller has left, and at most 30
-   seconds. A request that a handler leaves for another reason than its size (`Answer::relayed`) needs no
+   until the caller has taken the answer, or until it is made if the caller has left: at most 60 seconds
+   until the answer begins and 30 after that. A request that a handler leaves for another reason than its size (`Answer::relayed`) needs no
    turn.
 5. The same 503 answers a request that found every connection of a pool in use and had none within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The

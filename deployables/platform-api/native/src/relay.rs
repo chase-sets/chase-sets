@@ -33,11 +33,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Node closes a connection that has been idle for five seconds. Letting go of it first keeps a
 /// request from being written to one that is about to close.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
-/// How long a request keeps its turn from others, whether the TypeScript API is slow to answer it or its
-/// caller to take the answer.
-const TURN_LIMIT: Duration = Duration::from_secs(30);
 /// For the head of an answer in turn. Its caller may be gone, so something else has to end it.
 const IN_TURN_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a caller who is slow to take the answer keeps its turn from others after that.
+const TURN_LIMIT: Duration = Duration::from_secs(30);
 
 /// What Kubernetes asks of this process itself, and where Corten answers it. Corten's own paths are
 /// the TypeScript API's too, and callers mean that one, so they are relayed.
@@ -195,15 +194,15 @@ async fn in_turn(
             self.body.size_hint()
         }
     }
-    let (until_ended, ended) = oneshot::channel();
-    tokio::spawn(async move {
-        let _ = tokio::time::timeout(TURN_LIMIT, ended).await;
-        drop(turn);
-    });
     let answering = tokio::spawn(async move {
         let answer = tokio::time::timeout(IN_TURN_TIMEOUT, relay.forward(request)).await;
         // The room of a body, which has been sent now.
         drop(kept);
+        let (until_ended, ended) = oneshot::channel();
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(TURN_LIMIT, ended).await;
+            drop(turn);
+        });
         let answer = answer.unwrap_or_else(|_| unavailable());
         answer.map(|body| Body::new(InTurn { body, until_ended }))
     });
