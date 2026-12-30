@@ -363,7 +363,7 @@ export async function balances(bench: Bench) {
   await told("all of the added money held", []);
   await written([...begun, ["nobody-knows", {}]]);
   const odd = asked(preview, [], { requestedBalanceCreditAmount: "3", amount: "10" });
-  await unread(bench, "a wallet nobody can read", at(odd, "owner"));
+  await unread(bench, "a wallet nobody can read", at(odd, "owner"), 500);
   // The native host asks for a balance only when some of it could be spent.
   const idle = at(asked(preview, [], { amount: "10" }), "owner");
   await compare.alone("a wallet nobody can read, not asked for", "native", idle, "front", 200);

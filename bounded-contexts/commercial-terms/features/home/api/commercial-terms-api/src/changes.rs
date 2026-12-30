@@ -1,9 +1,9 @@
 //! The policies the context names after an account, and the documents it has from before there were policy
 //! documents: `policy-runtime.ts` and `legacy-policy-events.ts`.
 
+use chase_sets_commercial_terms_listing_terms::agreement_policy;
 use chase_sets_event_store::Stored;
 use chase_sets_policy_documents::{Document, Stop, text, unknown};
-use chase_sets_projection_runner::js;
 
 /// The document a stream of a schedule or an agreement holds: `evolveCommercialTermsPolicyDocument`. They
 /// also have the events they had before they were policy documents.
@@ -27,21 +27,6 @@ pub fn stored(history: &[Stored]) -> Result<Document, Stop> {
         };
         Ok(Some(Document::held(text(event, id)?, policy)))
     })
-}
-
-/// `normalizeCommercialAccountId`
-pub fn account_id(text: &str) -> Result<&str, Stop> {
-    let account = js::trim(text);
-    if !account.starts_with("acc_") {
-        return Err(Stop::refused("Account ID must start with acc_."));
-    }
-    Ok(account)
-}
-
-/// `commercialTermsAgreementPolicyKey`
-pub fn agreement_policy(account: &str) -> Result<String, Stop> {
-    let account = account_id(account)?.to_lowercase().replace('_', "-");
-    Ok(format!("commercial-terms.agreement.{account}"))
 }
 
 /// What `definePolicy` asks of a key.

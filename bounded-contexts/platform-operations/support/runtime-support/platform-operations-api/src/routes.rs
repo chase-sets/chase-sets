@@ -14,7 +14,7 @@ use chase_sets_api_mounts::{
     Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
-use chase_sets_policy_documents as documents;
+use chase_sets_policy_documents::{self as documents, reads};
 use http::Method;
 use serde_json::json;
 use std::sync::Arc;
@@ -398,6 +398,7 @@ impl Routes {
         }
         let (db, query) = (&self.db, &call.query);
         let named = |name| call.params.get(name);
+        let of_policy = |policy: Policy| reads::document(db, policy, named("id"), policy.missing());
         match rule.path {
             REPORTED => reported::list(db, query).await,
             REPORTED_METRICS => reported::metrics(db).await,
@@ -412,10 +413,10 @@ impl Routes {
             FEEDBACK_ONE => feedback::detail(db, named("id")).await,
             TERMS => attention::read(db).await,
             RECONCILIATION => comparisons::runs(db, query).await,
-            LIMITS => policies::current(db, Policy::Limits).await,
-            LIMIT => policies::detail(db, Policy::Limits, named("id")).await,
-            DEADLINES => policies::current(db, Policy::Deadlines).await,
-            DEADLINE => policies::detail(db, Policy::Deadlines, named("id")).await,
+            LIMITS => reads::current(db, Policy::Limits).await,
+            LIMIT => of_policy(Policy::Limits).await,
+            DEADLINES => reads::current(db, Policy::Deadlines).await,
+            DEADLINE => of_policy(Policy::Deadlines).await,
             QUEUE => queue::list(db, query).await,
             FLOWS => parties::kinds(db).await,
             PURCHASES => {
@@ -498,6 +499,7 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_policy_documents::reads::Policy as _;
     use http::{HeaderMap, StatusCode};
     use std::{collections::HashMap, time::Duration};
 

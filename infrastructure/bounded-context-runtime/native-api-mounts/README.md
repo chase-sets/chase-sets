@@ -62,13 +62,16 @@ the handler has stored anything. The host does the same by itself with a read th
 than one answer may have. What the request itself shows belongs in `Mount::relayed`.
 
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
-calls with the caller's membership, role and own session. For every other context it is `answer`.
-`Acting::is_platform_admin` says whether the caller is a platform administrator.
+calls with the caller's membership, role and own session, or the grant an agent acts under. For every
+other context it is `answer`.
+`Acting::is_platform_admin` says whether the caller is a platform administrator, and
+`Acting::signed_in_within` whether they signed in recently enough for a route that asks for that.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
-conversions, `money` counts in whole cents, `instant` tells
-a time that can be recorded, and `Limiter` is the policy-backed rate limiter.
+conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, and `Limiter` is the
+policy-backed rate limiter. For a surface that no policy changes, `Limit::configured` reads its rule from the
+context's settings and `Limiter::limited_as_made` counts under it.
 
 About the wait:
 

@@ -238,12 +238,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ADDRESSES,
-            "export function publicClientRequestKey(",
-            FUNCTION,
-            0x717d_c838_f922_b84c,
-        ),
-        (
-            ADDRESSES,
             "function normalizedBucketKey(",
             FUNCTION,
             0x81f0_850d_9f2a_06d5,

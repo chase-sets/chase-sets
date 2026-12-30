@@ -36,8 +36,8 @@ account.
 [`native-rate-limit-window`](../../../features/rate-limit-policy/read-model/native-rate-limit-window) and
 [`native-deadline-window`](../../../features/support-requests/read-model/native-deadline-window) read the
 stored text of the two policies and hold what each was at launch.
-[`native-policy-documents`](../../../../../infrastructure/platform-policy/native-policy-documents) stores a
-document that is made or changed. The responsibility a decision names is
+[`native-policy-documents`](../../../../../infrastructure/platform-policy/native-policy-documents) reads the
+documents, and stores one that is made or changed. The responsibility a decision names is
 checked by the same code that
 [projects support requests](../../../features/support-requests/read-model/support-request-page-runner).
 Which action fits what was reported, and what an id looks like, comes from

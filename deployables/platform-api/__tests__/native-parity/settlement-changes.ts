@@ -1,6 +1,3 @@
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
-import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import type { Ask } from "./compare";
@@ -9,6 +6,7 @@ import * as fresh from "./freshness";
 import type { Subscribed } from "./freshness";
 import { decided, held, jobs, noted, payouts as paid } from "./settlement-fixtures";
 import { hold, job, payout } from "./settlement-reads";
+import { tellWallet, walletOf, type WalletEvent } from "./settlement-wallets";
 import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -287,9 +285,9 @@ export async function quickAmounts(bench: Bench) {
 
 /** What a wallet with money added by card can spend, which its own stream says. */
 export async function addedFunds(bench: Bench) {
-  const { compare, at, databases } = bench;
+  const { compare, at } = bench;
   const account = accounts.recovery;
-  const stream = `settlement.wallet-${account}`;
+  const { stream, event, opened, funded, posted, held, refund, lost: lostOf } = walletOf(account);
   const when = ago(day);
   const forget = () => everywhere(bench, "DELETE FROM event_store_streams WHERE stream_id = $1", [stream]);
   const shown = (change: Row) =>
@@ -298,78 +296,17 @@ export async function addedFunds(bench: Bench) {
       "UPDATE settlement_wallet_pages SET available_balance_amount = $2, prepaid_balance_amount = $3 WHERE account_id = $1",
       [account, change.available ?? "50.00", change.prepaid ?? "30.00"],
     );
-  type Event = readonly [kind: string, payload: JsonObject];
-  const event = (kind: string, payload: JsonObject): Event => [
-    `settlement.wallet.${kind}`,
-    { accountId: account, ...payload },
-  ];
-  const funded = (fundingId: string, requestedAmount: string) =>
-    event("prepaid-funded.v1", {
-      fundingId,
-      requestedAmount,
-      feeAmount: "0.89",
-      grossAmount: "10.89",
-      currencyCode: "usd",
-      capturedAt: when,
-    });
-  const posted = (ledgerEntryId: string, direction: "credit" | "debit", amount: string, more: JsonObject = {}) =>
-    event("ledger-entry-posted", {
-      ledgerEntryId,
-      kind: direction === "credit" ? "sale" : "purchase",
-      direction,
-      amount,
-      currencyCode: "usd",
-      fundsStatus: "available",
-      orderId: null,
-      paymentId: null,
-      payoutId: null,
-      description: null,
-      postedAt: when,
-      ...more,
-    });
   const parts = (first: string, second: string) => [
     { fundingId: "wfp_1", amount: first },
     { fundingId: "wfp_2", amount: second },
   ];
-  const held = (holdId: string, amount: string, more: JsonObject = {}) =>
-    event("spend-hold-placed", { holdId, paymentId: "pmt_1", amount, placedAt: when, expiresAt: null, ...more });
-  const reserved = event("prepaid-refund-reserved.v1", {
-    reservationId: "prr_wfp_1_wfr_1",
-    fundingId: "wfp_1",
-    refundId: "wfr_1",
-    amount: "6.00",
-    reservedAt: when,
-  });
-  const lost = event("prepaid-dispute-lost-recorded.v1", {
-    disputeId: "dp_1",
-    fundingId: "wfp_1",
-    disputeAmount: "10.89",
-    disputeFeeAmount: "15.00",
-    currencyCode: "usd",
-    recordedAt: when,
-  });
+  const reserved = refund("reserved", "wfp_1", "6.00", { reservedAt: when });
+  const lost = lostOf("wfp_1", "10.89");
   /** 50.00 earned, and 10.00 and 20.00 added. */
-  const begun = [
-    event("opened", { currencyCode: "usd", openedAt: when }),
-    funded("wfp_1", "10.00"),
-    funded("wfp_2", "20.00"),
-    posted("led_earned", "credit", "50.00"),
-  ];
-  const written = async (events: readonly Event[]) => {
+  const begun = [opened, funded("wfp_1", "10.00"), funded("wfp_2", "20.00"), posted("led_earned", "credit", "50.00")];
+  const written = async (events: readonly WalletEvent[]) => {
     await forget();
-    for (const side of sides) {
-      const store = createPostgresEventStore({ pool: databases.on(side, "settlement") });
-      for (let from = 0; from < events.length; from += 200)
-        await store.appendToStream({
-          streamId: stream,
-          expectedVersion: from === 0 ? "no_stream" : from,
-          context: {
-            tenantId: "tnt_identity",
-            audit: { performedByUserId: id("usr", 9), forAccountId: account },
-          } as unknown as EventStoreContext,
-          events: events.slice(from, from + 200).map(([eventType, payload]) => ({ eventType, payload })),
-        });
-    }
+    await tellWallet(bench, account, events);
   };
   const told = async (name: string, spendable: string) => {
     const { native } = await compare.same(`/wallet: ${name}`, 200, at("/wallet", "recovery"));
@@ -409,7 +346,7 @@ export async function addedFunds(bench: Bench) {
     ["money owed", [posted("led_out", "debit", "60.00")], "20.00"],
     ["more owed than was added", [posted("led_out", "debit", "90.00")], "0.00"],
     ["a long history", Array.from({ length: 1_100 }, (_, n) => posted(`led_small_${n}`, "credit", "0.01")), "91.00"],
-  ] as const satisfies readonly (readonly [string, readonly Event[], string])[]) {
+  ] as const satisfies readonly (readonly [string, readonly WalletEvent[], string])[]) {
     await written([...begun, ...since]);
     await told(name, spendable);
   }
@@ -431,15 +368,17 @@ const ofEither: readonly Subscribed[] = [
   ["settlement-support-hold-projection", 1],
   ["settlement-account-risk-source-projection", 1],
 ];
-/** What follows Settlement's own events besides the two above, and what follows those of Payments. */
-const rest: readonly Subscribed[] = [
+const others: readonly Subscribed[] = [
   ["settlement-wallet-projection", 1],
   ["settlement-protection-coverage-projection", 1],
   ["settlement-payout-transactional-email-projection", 1],
-  ["platform-policy-document-projection", 1],
   ["settlement-support-hold-release-projection", 2],
   ...ofEither,
 ];
+/** What follows Settlement's own events besides its policies. */
+export const besidePolicies: readonly Subscribed[] = [ofPayouts, ofSetup, ...others];
+/** What follows them besides the two above, and what follows the events of Payments. */
+const rest: readonly Subscribed[] = [["platform-policy-document-projection", 1], ...others];
 const ofPayments: readonly Subscribed[] = [
   ["settlement-payment-input-projection", 3],
   ["settlement-wallet-funding-source-projection", 1],
@@ -482,6 +421,8 @@ export async function readAfterWrite(bench: Bench) {
     ["owner", "/payouts"],
     ["owner", "/payout-setup/progress"],
     ["owner", `${aPayout}/timeline`],
+    ["owner", "/wallet/prepaid-funding-candidates"],
+    ["platform admin", `/wallet/prepaid/accounts/${accounts.owner}`],
     ["platform admin", "/payouts/reconciliation/runs"],
     ["platform admin", job(jobs.completed)],
     ["platform admin", hold(held.placed)],
@@ -508,8 +449,6 @@ export async function relayed(bench: Bench) {
     ["the platform's balance for a seller", 403, at("/payouts/platform-balance-forecast", "owner")],
     ["the health of money", 200, at("/money-health", "platform admin")],
     ["the health of the provider", 200, at("/provider-health", "platform admin")],
-    ["the payout bounds", 200, at("/payout-bounds-policy", "platform admin")],
-    ["the clearance policy", 200, at("/clearance-policy", "platform admin")],
     ["a proof credit nobody asked for", 200, at(`/wallet/staging-proof-credits/${accounts.owner}`, "platform admin")],
     ["a payout looked at first", 200, at("/payouts/preview", "owner", { body: { amount: "10.00" } })],
     ["a path with a slash at its end", 404, at("/wallet/", "owner")],
@@ -525,7 +464,7 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides hold the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["settlement_wallet_pages", "account_id"],
@@ -537,7 +476,13 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["settlement_provider_operations", "operation_key"],
     ["settlement_reconciliation_runs", "reconciliation_run_id"],
     ["settlement_payout_reconciliation_jobs", "job_id"],
-    ["event_store_events", "event_id"],
+    ["settlement_payout_reconciliation_job_events", "job_id, sequence"],
+    ["settlement_payout_reconciliation_work_units", "job_id, unit_id"],
+    ["settlement_wallet_funding_kept_facts", "event_id"],
+    ["settlement_wallet_funding_kept_fact_actions", "action_sequence"],
+    ["platform_policy_documents", "policy_key, effective_from, updated_at, value::text, document_id"],
+    ["platform_policy_document_history", "history_id"],
+    ["event_store_events", "global_position"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "settlement");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

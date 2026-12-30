@@ -390,6 +390,7 @@ name = "chase-sets-commercial-terms-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-listing-terms",
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-policy-documents",
@@ -397,6 +398,19 @@ dependencies = [
  "http",
  "icu_collator",
  "icu_locale_core",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-commercial-terms-listing-terms"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "chase-sets-identity-account-state",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
  "serde_json",
 ]
 
@@ -693,6 +707,7 @@ name = "chase-sets-marketplace-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-listing-terms",
  "chase-sets-event-store",
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-command-runner",
@@ -702,11 +717,20 @@ dependencies = [
  "chase-sets-marketplace-offer-policy-runner",
  "chase-sets-marketplace-offer-runner",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-marketplace-review-moderation-runner",
+ "chase-sets-marketplace-review-support-runner",
+ "chase-sets-marketplace-review-sweeps-runner",
+ "chase-sets-marketplace-seller-availability-sweeps-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "http",
  "serde_json",
  "sha2 0.11.3",
+ "tracing",
+ "unicode-normalization",
+ "unicode-properties",
+ "url",
 ]
 
 [[package]]
@@ -824,6 +848,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-review-moderation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-marketplace-review-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-marketplace-review-support-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-marketplace-review-sweeps-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-review-moderation-runner",
+ "chase-sets-marketplace-review-source-runner",
+ "chase-sets-marketplace-review-support-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-marketplace-seller-availability-sweeps-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-marketplace-seller-metrics-runner"
 version = "0.1.0"
 dependencies = [
@@ -916,9 +984,20 @@ dependencies = [
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-wallet-funding-runner",
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "http",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
+]
+
+[[package]]
+name = "chase-sets-payments-wallet-funding-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
  "serde_json",
 ]
 
@@ -1145,10 +1224,25 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-platform-runtime",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
+ "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-settlement-payout-policy-windows",
+ "chase-sets-settlement-payout-runner",
  "http",
+ "opentelemetry",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
+]
+
+[[package]]
+name = "chase-sets-settlement-clearance-window"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
  "serde_json",
 ]
 
@@ -1166,6 +1260,14 @@ name = "chase-sets-settlement-payout-policy-windows"
 version = "0.1.0"
 dependencies = [
  "chase-sets-native-fresh-policy-window",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
  "serde_json",
 ]
 

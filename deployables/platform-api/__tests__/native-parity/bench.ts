@@ -27,6 +27,8 @@ export type Subject = Readonly<{
   native?: string;
   /** The other contexts whose databases take part, besides those every context needs. */
   others: readonly PlatformApiContextName[];
+  /** The projections that are run to their end, where some of the context's need a database that takes no part. */
+  projections?: readonly string[];
   /** What the native host's login may do for this context. Its README lists the same. */
   grants: Grants;
   seed: (urls: ContextUrls) => Promise<Fixture>;
@@ -102,8 +104,12 @@ export type Bench = Readonly<{
   close: () => Promise<void>;
 }>;
 
-export async function openBench(config: ParityConfig, subject: Subject): Promise<Bench> {
-  const { context, prefix = context, native: owned = context, others, grants, seed, hasStreams = false } = subject;
+export async function openBench(
+  config: ParityConfig,
+  subject: Subject,
+  shared: Readonly<Record<string, string>> = {},
+): Promise<Bench> {
+  const { context, prefix = context, native: owned = context, others, projections, grants, seed, hasStreams = false } = subject;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -111,7 +117,7 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
   try {
     let fixture: Fixture | undefined;
     const { handledEvents } = config;
-    const setting = (only: boolean) => ({ READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
+    const setting = (only: boolean) => ({ ...shared, READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
     const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
     const needed = neededFor(grants);
     const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
@@ -174,7 +180,7 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
       },
       firstRun: () => runGroups(databases, alone, context),
       sync: async () => {
-        await Promise.all([alone.sync(context), behind.sync(context)]);
+        await Promise.all([alone.sync(context, projections), behind.sync(context, projections)]);
       },
       at: (path, caller, more = {}) => ({
         ...more,

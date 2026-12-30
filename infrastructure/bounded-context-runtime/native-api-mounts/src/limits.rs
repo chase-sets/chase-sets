@@ -29,6 +29,30 @@ pub struct Limit {
     pub disabled: bool,
 }
 
+impl Limit {
+    /// `resolveRateLimitRule`: the rule as the host's settings change it for a surface that no policy
+    /// changes. `key` is `rateLimitEnvKey` of the surface.
+    pub fn configured<'a>(self, key: &str, setting: impl Fn(&str) -> Option<&'a str>) -> Self {
+        let number = |name| {
+            let given = coerce::number_of(setting(&format!("CHASE_SETS_RATE_LIMIT_{key}_{name}"))?);
+            (given.is_finite() && given > 0.0).then_some(given)
+        };
+        let flag = |name: &str| {
+            let given = setting(name)?.trim().to_lowercase();
+            let is_on = matches!(given.as_str(), "1" | "true" | "yes" | "on");
+            (!given.is_empty()).then_some(is_on)
+        };
+        let off = format!("CHASE_SETS_RATE_LIMIT_{key}_DISABLED");
+        Self {
+            // A count is past a fraction when it is past what is whole of it.
+            max: number("MAX").map_or(self.max, |max| max as u32),
+            window_ms: number("WINDOW_MS").map_or(self.window_ms, |window| window as i64),
+            disabled: flag("CHASE_SETS_RATE_LIMITS_DISABLED") == Some(true)
+                || flag(&off).unwrap_or(self.disabled),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Decision {
     limited: bool,
@@ -69,6 +93,16 @@ impl Limiter {
     /// seconds until its window ends.
     pub async fn limited(&self, limits: &Limits, key: &str) -> Option<i64> {
         let limit = limits.current(self.surface, self.compiled).await;
+        self.waiting(limit, key)
+    }
+
+    /// The same for a surface that no policy changes, under the rule it was made with:
+    /// `createInMemoryRateLimiter`.
+    pub fn limited_as_made(&self, key: &str) -> Option<i64> {
+        self.waiting(self.compiled, key)
+    }
+
+    fn waiting(&self, limit: Limit, key: &str) -> Option<i64> {
         let decision = self.count(limit, key, now_ms());
         decision.limited.then_some(decision.retry_after_seconds)
     }
@@ -331,6 +365,57 @@ mod tests {
         ] {
             assert_eq!(of(refused.clone()), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn a_setting_changes_the_rule_of_one_surface_or_lifts_them_all() {
+        let of = |settings: &[(&str, &'static str)]| {
+            COMPILED.configured("A_B", |name| {
+                let mut settings = settings.iter();
+                settings
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| *value)
+            })
+        };
+        assert_eq!(of(&[]), COMPILED);
+        assert_eq!(
+            of(&[
+                ("CHASE_SETS_RATE_LIMIT_A_B_MAX", "7.5"),
+                ("CHASE_SETS_RATE_LIMIT_A_B_WINDOW_MS", "1e3"),
+                ("CHASE_SETS_RATE_LIMIT_A_MAX", "9"),
+            ]),
+            Limit {
+                max: 7,
+                window_ms: 1_000,
+                disabled: false
+            }
+        );
+        for refused in ["0", "-1", "many", "Infinity", ""] {
+            assert_eq!(of(&[("CHASE_SETS_RATE_LIMIT_A_B_MAX", refused)]), COMPILED);
+        }
+        for (name, value, disabled) in [
+            ("CHASE_SETS_RATE_LIMITS_DISABLED", "TRUE", true),
+            ("CHASE_SETS_RATE_LIMITS_DISABLED", "0", false),
+            ("CHASE_SETS_RATE_LIMIT_A_B_DISABLED", " on ", true),
+            ("CHASE_SETS_RATE_LIMIT_A_B_DISABLED", "off", false),
+            ("CHASE_SETS_RATE_LIMIT_A_DISABLED", "1", false),
+        ] {
+            assert_eq!(of(&[(name, value)]).disabled, disabled, "{name}={value}");
+        }
+    }
+
+    #[test]
+    fn a_surface_that_no_policy_changes_keeps_the_rule_it_was_made_with() {
+        let limiter = Limiter::new("reviews.authoring", COMPILED);
+        for _ in 0..2 {
+            assert_eq!(limiter.limited_as_made("a"), None);
+        }
+        assert!(
+            limiter
+                .limited_as_made("a")
+                .is_some_and(|seconds| (1..=10).contains(&seconds))
+        );
+        assert_eq!(limiter.limited_as_made("b"), None);
     }
 
     /// Nothing listens there, so every read fails.

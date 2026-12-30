@@ -6,6 +6,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
+use chase_sets_policy_documents::body::Words;
 use serde_json::Value;
 
 /// The first active document whose window covers a time, each window in whole milliseconds.
@@ -29,6 +30,13 @@ const HISTORY: &str = "SELECT history_id::text AS history_id, event_id, document
 
 const WRITTEN: &str =
     "SELECT COUNT(*) AS count FROM platform_policy_document_history WHERE document_id = $1";
+
+/// What is said of a time a document cannot hold in: `decidePolicyDocument`.
+pub const WINDOW: Words = Words {
+    from: "Policy effective-from must be an ISO timestamp.",
+    until: "Policy effective-until must be an ISO timestamp.",
+    order: "Policy effective-until must be after effective-from.",
+};
 
 pub struct InForce {
     pub id: String,

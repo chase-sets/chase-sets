@@ -361,6 +361,8 @@ pub fn known(actor: Actor) -> (Caller, Acting) {
         membership_id: actor.membership_id,
         role_key: actor.role_key,
         session_id: (actor.provenance == Provenance::Session).then_some(actor.session_id),
+        grant_id: actor.agent_grant_id,
+        signed_in_at: actor.signed_in_at,
     };
     (caller, acting)
 }

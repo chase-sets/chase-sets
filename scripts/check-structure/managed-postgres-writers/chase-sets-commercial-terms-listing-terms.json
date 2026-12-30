@@ -1,0 +1,15 @@
+{
+  "dir": "bounded-contexts/commercial-terms/features/resolutions/read-model/native-listing-terms",
+  "holds": "What the native routes that quote a listing share holds a connection to Commercial Terms while it reads a seller's account, agreements and schedules, and one to Identity while it reads the events of an account that is not there yet. It writes nothing.",
+  "manifest": "714ab270491569eec8c7c33016823397134437c8fb4565ba42d5cf5326845952",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-policy-documents",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/incumbent_tests.rs": "3cb6efff87ede45658266a005dceafd587a2ef156a853299cae34e7ac8af6353",
+    "src/lib.rs": "f38dc8ee9f21c4443175f54cb7e5be20d76351d509f9c0cacd20c25ec9dcc149"
+  }
+}

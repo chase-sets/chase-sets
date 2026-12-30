@@ -3,11 +3,11 @@
 //! `getListingEvidenceCoverage` of `runtime.ts`.
 
 use crate::{
-    counted, documents,
+    Row, counted, documents,
     listing::{self, Owned, unread},
     photos,
     streams::History,
-    text, texts,
+    supply, text, texts,
 };
 use chase_sets_api_mounts::{
     Answer, Failed,
@@ -58,19 +58,63 @@ struct Seller {
     badges: Vec<String>,
 }
 
-/// What `policy` asks of a listing. None where the TypeScript cannot tell either.
+/// What is, or would be, for sale.
+struct Offered<'a> {
+    account: &'a str,
+    catalog_item: &'a str,
+    product: &'a str,
+    options: Option<Vec<(&'a str, &'a str)>>,
+    graded: bool,
+    price: &'a str,
+}
+
+impl<'a> Offered<'a> {
+    fn of(listing: &'a Listing) -> Result<Self, Failed> {
+        Ok(Self {
+            account: &listing.account,
+            catalog_item: listing.catalog_item.as_deref().unwrap_or_default(),
+            product: listing.product.as_deref().unwrap_or_default(),
+            options: listing.options().map_err(unread)?,
+            graded: listing.graded(),
+            price: listing.amount().map_err(unread)?.unwrap_or("0"),
+        })
+    }
+
+    /// An item of the seller's stock, at a price.
+    fn from_stock(item: &'a Row, account: &'a str, price: &'a str) -> Result<Self, Failed> {
+        let options = item.get("selected_options").and_then(Value::as_array);
+        let options = options.ok_or_else(rows::unread)?.iter().map(|option| {
+            // What is no text is no option a rule names.
+            let of = |name: &str| option[name].as_str().unwrap_or_default();
+            let is_read = !option.is_null();
+            is_read
+                .then(|| (of("dimensionId"), of("optionId")))
+                .ok_or_else(rows::unread)
+        });
+        Ok(Self {
+            account,
+            catalog_item: text(item, "catalog_catalog_item_id")?,
+            product: text(item, "product_id")?,
+            options: Some(options.collect::<Result<_, _>>()?),
+            graded: item.get("graded_card").is_some_and(|card| !card.is_null()),
+            price,
+        })
+    }
+}
+
+/// What `policy` asks of what is for sale. None where the TypeScript cannot tell either.
 async fn asked(
     db: &Pool,
     policy: &Policy,
     document: &Document,
-    listing: &Listing,
+    offered: &Offered<'_>,
     now: &str,
 ) -> Result<Option<(Snapshot, Seller)>, Failed> {
-    let catalog_item = listing.catalog_item.as_deref().unwrap_or_default();
+    let catalog_item = offered.catalog_item;
     let catalog = rows::all(db, CATALOG, &[Bind::Text(catalog_item)]).await?;
     let catalog = catalog.first();
     let categories = texts(catalog.and_then(|row| row.get("category_ids")));
-    let seller = rows::all(db, SELLER, &[Bind::Text(&listing.account)]).await?;
+    let seller = rows::all(db, SELLER, &[Bind::Text(offered.account)]).await?;
     let seller = match seller.first() {
         Some(row) => Seller {
             reviews: counted(Some(row), "review_count")?,
@@ -78,15 +122,14 @@ async fn asked(
         },
         None => Seller::default(),
     };
-    let options = listing.options().map_err(unread)?;
     let facts = Facts {
         catalog_item,
-        product: listing.product.as_deref().unwrap_or_default(),
+        product: offered.product,
         blueprint: catalog.and_then(|row| row.get("blueprint_id")?.as_str()),
         categories: &categories,
-        options: options.as_deref(),
-        graded: listing.graded(),
-        price: listing.amount().map_err(unread)?.unwrap_or("0"),
+        options: offered.options.as_deref(),
+        graded: offered.graded,
+        price: offered.price,
         reviews: seller.reviews,
         badges: &seller.badges,
     };
@@ -109,6 +152,26 @@ pub async fn readiness(db: &Pool, owned: &Owned) -> Result<Value, Failed> {
     if needed.iter().any(|given| given.is_none_or(str::is_empty)) {
         return Err(unavailable());
     }
+    whether(db, &Offered::of(listing)?, history).await
+}
+
+/// `previewListingEvidenceReadiness`: the same of an item of the seller's stock that would be listed at a price,
+/// before there is a photo. None where the seller has no such item.
+pub async fn preview(
+    db: &Pool,
+    account: &str,
+    item: &str,
+    price: &str,
+) -> Result<Option<Value>, Failed> {
+    let Some(item) = supply::single(db, account, item).await? else {
+        return Ok(None);
+    };
+    let offered = Offered::from_stock(&item, account, price)?;
+    let told = whether(db, &offered, &History::default()).await?;
+    Ok(Some(told))
+}
+
+async fn whether(db: &Pool, offered: &Offered<'_>, history: &History) -> Result<Value, Failed> {
     let now = now();
     let (policy, id) = in_force(db, &now).await?;
     let version = match &id {
@@ -116,7 +179,7 @@ pub async fn readiness(db: &Pool, owned: &Owned) -> Result<Value, Failed> {
         None => None,
     };
     let document = Document { id, version };
-    let asked = asked(db, &policy, &document, listing, &now).await?;
+    let asked = asked(db, &policy, &document, offered, &now).await?;
     let (snapshot, seller) = asked.ok_or_else(unavailable)?;
     told(&snapshot, &seller, history, &now)
 }
@@ -239,7 +302,7 @@ pub async fn coverage(
         id: id_in_force,
         version: None,
     };
-    let asked = asked(db, &policy, &document, listing, &now).await?;
+    let asked = asked(db, &policy, &document, &Offered::of(listing)?, &now).await?;
     let (snapshot, _) = asked.ok_or_else(unavailable)?;
     let binds = [Bind::Text(id), Bind::Text(account)];
     let updated = rows::all(db, UPDATED, &binds).await?;

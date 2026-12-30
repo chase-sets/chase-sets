@@ -60,6 +60,15 @@ fn the_typescript_is_the_one_this_follows() {
             ),
             0x3f7a_f2a7_55b8_0aa2,
         ),
+        // `Call::address`
+        (
+            part(
+                RATE_LIMIT,
+                "export function publicClientRequestKey(",
+                "\n}\n",
+            ),
+            0x717d_c838_f922_b84c,
+        ),
         // `Acting::is_platform_admin`
         (
             part(
@@ -68,6 +77,14 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n}\n",
             ),
             0x8824_1289_cd6f_9ee2,
+        ),
+        (
+            part(
+                AUTH_CONTEXT,
+                "export function resolveRecentAuthenticationStatus(",
+                "\n}\n",
+            ),
+            0x2bd0_be97_19b4_167a,
         ),
         (
             part(
@@ -240,6 +257,23 @@ fn the_typescript_is_the_one_this_follows() {
                 "\n}\n",
             ),
             0x80d9_088c_ce91_1f3a,
+        ),
+        // `Limit::configured`
+        (
+            part(
+                RATE_LIMIT,
+                "export function createConfiguredInMemoryRateLimiter(",
+                "\nexport function recordRateLimitExceeded(",
+            ),
+            0xf1ac_a7a3_6c5a_63e2,
+        ),
+        (
+            part(RATE_LIMIT, "function positiveNumberEnv(", "\n}\n"),
+            0xdd03_6b82_196c_5bbb,
+        ),
+        (
+            part(RATE_LIMIT, "function booleanEnv(", "\n}\n"),
+            0xd85b_2bfc_206e_9841,
         ),
         (
             part(

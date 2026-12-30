@@ -19,9 +19,12 @@ primary email: the User's own contact method for that address says so, and neith
 in nor a linked login does. A User without a primary email has nothing to verify, and one that Auth's
 copy does not have counts as unverified.
 
+A Session signed in when its start was stored. Who has no Session, or one with more than one start, has
+no such time, and a route that wants a recent sign-in refuses them.
+
 A failure to read any of this is an error, never "no actor". So is a Session of more than 10,000
 events. A cookie that cannot be decoded is ignored.
 
-Not here until a native route needs it: when the Session signed in, the account's capability grants,
-the permissions withheld with their reason, and the names a screen shows. Connector and staff
-receipt-lookup credentials are resolved elsewhere.
+Not here until a native route needs it: the account's capability grants, the permissions withheld with
+their reason, and the names a screen shows. Connector and staff receipt-lookup credentials are resolved
+elsewhere.

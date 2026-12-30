@@ -66,9 +66,13 @@ export function composeTypeScriptApi(urls: ContextUrls) {
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
   // worker applies stays as it is.
-  const sync = async (context: PlatformApiContextName) => {
+  const sync = async (context: PlatformApiContextName, only?: readonly string[]) => {
     for (const group of runtime.projectionGroups)
-      if (group.targetContextName === context && !group.subscriptionRunners.some(({ nativeHost }) => nativeHost))
+      if (
+        group.targetContextName === context &&
+        (only?.includes(group.projectionName) ?? true) &&
+        !group.subscriptionRunners.some(({ nativeHost }) => nativeHost)
+      )
         await syncProjectionGroup(group, { settleIdleCheckpoints: true });
   };
   // Who watched a job has left a listener on a connection of the pools.
