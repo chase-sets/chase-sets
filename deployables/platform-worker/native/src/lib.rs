@@ -1,3 +1,6 @@
+// Some compilers count the layout of a pass's nested futures past the default limit of 128.
+#![recursion_limit = "256"]
+
 use std::future::Future;
 
 mod founder_generation;

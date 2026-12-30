@@ -11,6 +11,9 @@
 //! reference table it copied with its row count, and each kind of stream it
 //! copied with its event count and how many events the source has gained since
 //! (`later`, null if it could not be counted). No URL, payload, stream or event identifier is ever written.
+// As in the library.
+#![recursion_limit = "256"]
+
 use chase_sets_projection_runner::postgres::{
     Endpoint, Endpoints, Error, GroupRecovered, GroupRecovery, Recovered, Recovery, Request,
     contexts, copy_reference_rows, copy_stream_history, count_stream_history, read_only_sources,
