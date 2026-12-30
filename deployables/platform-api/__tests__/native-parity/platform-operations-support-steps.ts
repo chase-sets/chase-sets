@@ -614,12 +614,27 @@ export async function overdue(bench: Bench) {
   }
   await ask("the first of the queue", { limit: 0 }, 0);
 
-  const one = await begun(bench, isLate);
-  await during(bench, beside(bench, one, 1), () =>
-    compare.same("what is late behind somebody else", 409, late(bench, { limit: 250 })),
-  );
+  // The one that somebody else has comes first, and the next one still goes to support.
+  const one = await begun(bench, { sellerResponseDueAt: at(2 * hour) });
+  await begun(bench, isLate);
+  await during(bench, beside(bench, one, 1), () => ask("what is late behind somebody else", { limit: 250 }, 1));
   await bench.sync();
   await ask("what is late after somebody else", { limit: 250 }, 1);
+  await bench.sync();
+
+  // This one ended, and its page does not say so yet.
+  const gone = await begun(bench, { sellerResponseDueAt: at(2 * hour) });
+  const end = cancelled();
+  await begun(bench, isLate);
+  await tell(bench, gone, [end], 1);
+  await ask("what is late behind one that ended", { limit: 250 }, 1);
+  await bench.sync();
+
+  // A return in dispute is resolved and waits for support. It takes no place among the late ones.
+  const disputed = await begun(bench, isLate, back, delivered);
+  await compare.same("a return in dispute", 200, party(bench, disputed, "return-condition-dispute"));
+  await begun(bench, isLate);
+  await ask("the first that is late beside a return in dispute", { limit: 1 }, 1);
   await bench.sync();
 }
 
