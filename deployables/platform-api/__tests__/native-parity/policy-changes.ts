@@ -194,6 +194,7 @@ export function policyChanges(
         const name = `${which}: made while its page is behind, ${door}`;
         await refused(bench, name, post(bench, kind, good(kind, 2_051)), moved, door);
       }
+      await align(bench);
       await bench.sync();
       // Two that only touch do not meet, and one that is not in force meets nothing.
       await compare.same(`${which}: the year after`, 201, post(bench, kind, good(kind, 2_051)));
@@ -302,6 +303,8 @@ export function policyChanges(
       await compare.alone(`${kind.name}: an event nobody writes`, "native", strange, "front", 500);
     }
     await bench.sync();
+    // Their pages stay behind that event, and nothing is put in force beside such a one.
+    await settled(bench);
   }
 
   /** Somebody else has the document a change is of, for a moment or for longer. */
@@ -405,6 +408,7 @@ export function policyChanges(
       await dies(bench, death, next, 400, 201);
       if (death[2]) await refused(bench, `made again after a death at ${death[0]}`, next, moved);
       else await compare.same(`made after a death at ${death[0]}`, 201, next);
+      await align(bench);
       await bench.sync();
       const { native } = await compare.same(`made once more after ${death[0]}`, 400, next);
       compare.note(`made once more after ${death[0]}`, native.text.includes("already covers") ? null : native.text);

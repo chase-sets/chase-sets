@@ -274,6 +274,7 @@ export async function across(bench: Bench) {
         post(bench, path, { ...body, ...during(2_051) }),
         moved,
       );
+    await align(bench);
     await bench.sync();
     // Two that only touch do not meet.
     await make(bench, `${path}: the year after`, path, { ...body, ...during(2_051) });
