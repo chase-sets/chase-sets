@@ -56,6 +56,7 @@ function createServices(overrides: Partial<PlatformFeedbackServices> = {}) {
       items: [{ feedbackId: "pfb_test", version: 3 }],
     })),
     listPlatformFeedback: vi.fn(async () => ({ items: [], total: 0 })),
+    listPlatformFeedbackForExport: vi.fn(async () => []),
     getPlatformFeedback: vi.fn(async () => null),
     getPlatformFeedbackMetrics: vi.fn(async () => ({
       total_count: 0,
@@ -211,9 +212,7 @@ describe("experience platform feedback API", () => {
   });
 
   it("gates the comment export behind a separate export capability (#5145)", async () => {
-    const services = createServices({
-      listPlatformFeedback: vi.fn(async () => ({ items: [], total: 0 })),
-    });
+    const services = createServices();
 
     // A view-only staff assignment cannot download the free-text comment corpus.
     const viewOnly = appFor(services, actorWithPermissions(["platform-feedback.view"]));

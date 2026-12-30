@@ -45,6 +45,27 @@ export type PlatformFeedbackMetricsRow = Readonly<{
   by_workflow: readonly { workflow: string; count: number; averageRating: string | null }[];
 }>;
 
+/** Every feedback the filters name, newest first. One statement, so what arrives meanwhile moves no row. */
+export async function listPlatformFeedbackForExport(
+  db: PgQueryable,
+  params: Parameters<typeof feedbackFilters>[0],
+): Promise<
+  readonly Pick<
+    PlatformFeedbackRow,
+    "feedback_id" | "rating" | "topic" | "workflow" | "status" | "follow_up_consent" | "submitted_at"
+  >[]
+> {
+  const filters = feedbackFilters(params);
+  const result = await db.query<PlatformFeedbackRow>(
+    `SELECT feedback_id, rating, topic, workflow, status, follow_up_consent, submitted_at::text AS submitted_at
+     FROM experience_platform_feedback_pages
+     ${filters.where}
+     ORDER BY experience_platform_feedback_pages.submitted_at DESC, feedback_id DESC`,
+    filters.values,
+  );
+  return result.rows;
+}
+
 function normalizePageParams(params: Readonly<{ limit?: number; offset?: number }>) {
   return {
     limit: Math.max(1, Math.min(params.limit ?? 50, 250)),

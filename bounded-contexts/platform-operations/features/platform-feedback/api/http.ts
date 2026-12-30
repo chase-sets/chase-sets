@@ -350,16 +350,14 @@ export function registerPlatformFeedbackOperatorRoutes(
       return access.response;
     }
 
-    const result = await services.listPlatformFeedback({
-      limit: 500,
-      offset: 0,
+    const items = await services.listPlatformFeedbackForExport({
       status: c.req.query("status"),
       topic: c.req.query("topic"),
       workflow: c.req.query("workflow"),
     });
     const rows = [
       ["feedback_id", "rating", "topic", "workflow", "status", "follow_up_consent", "submitted_at"],
-      ...result.items.map((item) => [
+      ...items.map((item) => [
         item.feedback_id,
         item.rating,
         item.topic,
