@@ -420,13 +420,14 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     such a price. An item no item is named like is 400 `listing_request_id_invalid`, and one the account does
     not have 400 `inventory_item_not_found`.
 23. The first thing wrong with an offer, a price or a decline is told in the words of the TypeScript route, as
-    400 `validation_failed`. A body that is no JSON or is `null` is told in words of our own, and so is a product
-    no product is named like. A text with a NUL is refused. A card whose dimensions cannot be read is 500.
+    400 `validation_failed`. No body names no fields, and one that is no JSON or no object is refused, as in the
+    changes of point 12. So is an offer, a card or a product by an id nothing can be stored under, before anything
+    is read. A text with a NUL is refused. A card whose dimensions cannot be read is 500.
 24. A buyer makes at most 25 offers in 24 hours by the database's clock, counted on the offers' page, so one that
     is not there yet is not counted. The next is 400 `offer_daily_submission_cap_reached`.
 25. An offer, or the policy it follows, whose events cannot be read is 409 `history_incomplete`. Among many it is
     500 for all of them, and those before it are changed. A database that fails is 500.
-26. A price another change came before is 400 `validation_failed`, one within a policy 409
+26. An offer, a price or a decline another change came before is 409 `conflict`, a price within a policy 409
     `managed_offer_conflict`, and a pause, a resumption or a withdrawal 409 `offer_conflict`.
 27. A step of a policy is refused with a code alone: 400 `invalid_authority` for a request that is none, 404
     `not_found` for a policy that is not the caller's, 409 `invalid_authority` for terms the policy or its offers do

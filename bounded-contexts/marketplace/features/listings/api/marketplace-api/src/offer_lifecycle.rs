@@ -8,7 +8,7 @@
 use crate::{
     changes::{Maker, Stop, event, sent},
     offer::{self, Standing},
-    offer_changes::{current, refused},
+    offer_changes::{current, known, refused},
     offers::{OWN_MISSING, named},
 };
 use chase_sets_api_mounts::{
@@ -184,6 +184,9 @@ pub async fn change(
         Ok(id) => id,
         Err(refused) => return Ok(refused),
     };
+    if let Err(stop) = known(id) {
+        return refused(stop);
+    }
     if let Some(closed) = admission.closed().await? {
         return Ok(closed);
     }
@@ -218,6 +221,9 @@ pub async fn many(
         Ok(asked) => asked,
         Err(refused) => return Ok(refused),
     };
+    if let Err(stop) = ids.iter().try_for_each(|id| known(id)) {
+        return refused(stop);
+    }
     if let Some(closed) = admission.closed().await? {
         return Ok(closed);
     }
@@ -281,9 +287,6 @@ async fn changed(
     step: Step,
     id: &str,
 ) -> Result<Result<Made, Rejected>, Stop> {
-    if id.contains('\0') {
-        return Ok(Err(Rejected::Missing));
-    }
     let buyer = maker.account();
     let read = current(db, id).await?;
     let version = read.as_ref().map_or(0, |standing| standing.offer.version);

@@ -7,10 +7,8 @@
 
 use crate::{
     Row,
-    attempts::{
-        Attempt, Done, NO_TARGET, OFFER_DECLINE, OFFER_PRICE, OFFER_SUBMIT, Trouble, is_id,
-    },
-    changes::{BEHIND, Maker, Stop, UNREADABLE, event, number, odd, sent, text},
+    attempts::{Attempt, Done, OFFER_DECLINE, OFFER_PRICE, OFFER_SUBMIT, Trouble, is_id},
+    changes::{BEHIND, Maker, Stop, UNREADABLE, event, fields, number, odd, text},
     collation::compared,
     counted, is_object,
     offer::{self, MOST_EVENTS, Standing, standing},
@@ -65,15 +63,9 @@ const OWN: &str = "SELECT 1 AS found FROM marketplace_listing_pages \
 const RECENT: &str = "SELECT COUNT(*) AS count FROM marketplace_offer_pages \
     WHERE buyer_account_id = $1 AND created_at >= now() - interval '24 hours'";
 
-/// A body whose fields can be asked for. One that is no object has none, and `null` cannot be asked.
-fn readable(body: Option<Value>) -> Result<Value, Stop> {
-    let body = body.filter(|body| !body.is_null());
-    body.ok_or(Stop::Refused(UNREADABLE))
-}
-
 /// `POST /account/offers/submitted`
 pub async fn submit(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Failed> {
-    let body = match sent(body).await {
+    let body = match fields(body).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -84,7 +76,7 @@ pub async fn submit(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Fail
 
 /// `PATCH /account/offers/submitted/{id}/price`
 pub async fn price(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<Answer, Failed> {
-    let body = match sent(body).await {
+    let body = match fields(body).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -95,7 +87,7 @@ pub async fn price(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<Ans
 
 /// `POST /account/offers/matches/{id}/decline`
 pub async fn decline(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<Answer, Failed> {
-    let body = match sent(body).await {
+    let body = match fields(body).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -119,7 +111,7 @@ fn told(made: Result<Done, Stop>, tell: impl Fn(&Done) -> Answer) -> Result<Answ
 pub fn refused(stop: Stop) -> Result<Answer, Failed> {
     let (code, words) = match stop {
         Stop::Refused(words) => ("validation_failed", words),
-        Stop::Overtaken => ("validation_failed", BEHIND),
+        Stop::Overtaken => ("conflict", BEHIND),
         Stop::Attempt(trouble) => trouble.told(),
         Stop::Told(answer) => return Ok(*answer),
         Stop::Failed(failed) => return Err(failed),
@@ -128,7 +120,7 @@ pub fn refused(stop: Stop) -> Result<Answer, Failed> {
         }
     };
     let status = match code {
-        "attempt_conflict" | "history_incomplete" => StatusCode::CONFLICT,
+        "attempt_conflict" | "history_incomplete" | "conflict" => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
     };
     Ok(Answer::error(status, code, words))
@@ -172,6 +164,12 @@ fn offer_id(id: &str) -> Result<&str, Stop> {
     named(id, "offerId").map_err(|refused| Stop::Told(Box::new(refused)))
 }
 
+/// `assertOfferRequestIds` of an offer. Nothing is stored under a name with other characters.
+pub fn known(id: &str) -> Result<(), Stop> {
+    let words = "That offer ID isn't valid. Check it and try again.";
+    is_id(id).then_some(()).ok_or(Stop::Refused(words))
+}
+
 /// An offer as its buyer asked for it.
 struct Asked {
     name: String,
@@ -211,6 +209,26 @@ impl Asked {
             id,
             request,
         })
+    }
+
+    /// `assertOfferRequestIds`
+    fn known(&self) -> Result<(), Stop> {
+        self.id.as_deref().map_or(Ok(()), known)?;
+        for (name, words) in [
+            (
+                "catalogItemId",
+                "That item ID isn't valid. Check it and try again.",
+            ),
+            (
+                "productId",
+                "That product ID isn't valid. Check it and try again.",
+            ),
+        ] {
+            if !is_id(self.said(name)) {
+                return Err(Stop::Refused(words));
+            }
+        }
+        Ok(())
     }
 
     fn said(&self, name: &str) -> &str {
@@ -339,8 +357,9 @@ fn invalid(words: &str) -> Stop {
 }
 
 /// `submitOffer`
-async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done, Stop> {
-    let asked = Asked::read(&readable(body)?)?;
+async fn submitted(db: &Pool, maker: &Maker, body: Value) -> Result<Done, Stop> {
+    let asked = Asked::read(&body)?;
+    asked.known()?;
     let buyer = maker.account();
     let (about, name) = (asked.said("productId"), &asked.name);
     let hash = asked.hash.as_deref();
@@ -373,10 +392,7 @@ async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done
         return first.ok_or(Stop::Refused("Offer has already been submitted."));
     }
     let offer = submission(&asked, &id, buyer, product, &currency)?;
-    // Neither the database nor whoever reads the offer takes these.
-    if !is_id(&id) {
-        return Err(Stop::Refused(NO_TARGET));
-    }
+    // The database does not take these.
     if has_nul(&offer) {
         return Err(Stop::Refused(UNREADABLE));
     }
@@ -461,9 +477,6 @@ fn too_many() -> Stop {
 async fn chosen(db: &Pool, asked: &Asked) -> Result<Product, Stop> {
     let item = asked.said("catalogItemId");
     let missing = Stop::Refused("Catalog item not found.");
-    if item.contains('\0') {
-        return Err(missing);
-    }
     let found = rows::all(db, ITEM, &[Bind::Text(item)]).await?;
     let found = found.first().ok_or(missing)?;
     if crate::text(found, "status")? != "active" {
@@ -539,13 +552,13 @@ fn has_nul(value: &Value) -> bool {
 }
 
 /// `updateOfferPrice`
-async fn priced(db: &Pool, maker: &Maker, id: &str, body: Option<Value>) -> Result<Done, Stop> {
-    let body = readable(body)?;
+async fn priced(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done, Stop> {
     let name = text(&body, "attemptId")?;
     let hash = hash(&body)?;
     let id = offer_id(id)?;
     let amount = text(&body, "priceAmount")?;
     let code = text(&body, "priceCurrencyCode")?;
+    known(id)?;
     let request = json!({ "offerId": id, "priceAmount": amount, "priceCurrencyCode": code });
     let buyer = maker.account();
     let attempt = Attempt::matching(&OFFER_PRICE, buyer, id, &name, hash.as_deref(), &request)?;
@@ -712,11 +725,11 @@ pub fn suits(selected: &Value, offer: &managed::Offer, price: &str) -> Result<()
 }
 
 /// `declineOfferMatch`
-async fn declined(db: &Pool, maker: &Maker, id: &str, body: Option<Value>) -> Result<Done, Stop> {
-    let body = readable(body)?;
+async fn declined(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done, Stop> {
     let name = text(&body, "attemptId")?;
     let hash = hash(&body)?;
     let id = offer_id(id)?;
+    known(id)?;
     let seller = maker.account();
     let request = json!({ "offerId": id });
     let attempt = Attempt::matching(&OFFER_DECLINE, seller, id, &name, hash.as_deref(), &request)?;
@@ -893,10 +906,43 @@ mod tests {
             named["offerId"] = id;
             assert_eq!(Asked::read(&named).unwrap().id, None);
         }
-        // A body of another kind says nothing, and a value without a text cannot be read.
-        assert_eq!(Asked::read(&json!([1])).unwrap().said("productId"), "");
+        // A value without a text cannot be read.
         let odd = Asked::read(&json!({ "itemTitle": { "toString": 1 } }));
         assert_eq!(odd.err(), Some(Stop::Refused(UNREADABLE)));
+    }
+
+    #[test]
+    fn an_offer_names_only_what_something_can_be_stored_under() {
+        let told = |field: &str, id: &str| {
+            let mut body = wants();
+            body["productId"] = "cat_1::size:s".into();
+            body[field] = id.into();
+            match Asked::read(&body).unwrap().known() {
+                Err(Stop::Refused(words)) => Some(words),
+                Ok(()) => None,
+                told => panic!("{told:?}"),
+            }
+        };
+        assert_eq!(told("itemTitle", "Ray"), None);
+        for (field, right, wrong, words) in [
+            ("offerId", "off_1", "off_ 1", "That offer ID isn't valid."),
+            (
+                "catalogItemId",
+                "cat_2",
+                " cat_1",
+                "That item ID isn't valid.",
+            ),
+            (
+                "productId",
+                "cat_1::a=b|c%2,-.",
+                "",
+                "That product ID isn't valid.",
+            ),
+        ] {
+            assert_eq!(told(field, right), None, "{field}");
+            let told = told(field, wrong).unwrap();
+            assert_eq!(told, format!("{words} Check it and try again."));
+        }
     }
 
     #[test]
@@ -1169,7 +1215,7 @@ mod tests {
         assert_eq!(status(incomplete()), 409);
         assert_eq!(status(away()), 409);
         assert_eq!(status(too_many()), 400);
-        assert_eq!(status(Stop::Overtaken), 400);
+        assert_eq!(status(Stop::Overtaken), 409);
         assert!(refused(odd()).is_err());
     }
 }
