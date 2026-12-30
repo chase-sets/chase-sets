@@ -262,6 +262,58 @@ fn a_card_is_recorded_without_its_prices() {
 }
 
 #[test]
+fn a_set_says_what_it_lacks() {
+    let missing = |about: Value, unnumbered: &[&str]| {
+        let mut set = json!({ "id": "sv1", "name": "Scarlet" });
+        for (member, value) in about.as_object().unwrap() {
+            set[member] = value.clone();
+        }
+        Set::read(&set.to_string()).unwrap().missing(unnumbered)
+    };
+    let two = json!([{ "id": "sv1-1" }, { "id": "sv1-2" }]);
+    for whole in [
+        Value::Null,
+        json!({}),
+        json!({ "total": 2, "official": 9 }),
+        json!({ "total": 1 }),
+        json!({ "total": null, "official": 2 }),
+    ] {
+        let whole = json!({ "cards": two, "cardCount": whole });
+        assert_eq!(missing(whole, &[]), Vec::<String>::new());
+    }
+    let fewer = json!({ "cards": two, "cardCount": { "total": null, "official": 3 } });
+    let told = [
+        "TCGdex lists 2 of the 3 cards of Scarlet.",
+        "TCGdex gives no collector number for 6 of the cards of Scarlet, so they were left out: a, b, c, d, e and more.",
+    ];
+    assert_eq!(missing(fewer, &["a", "b", "c", "d", "e", "f"]), told);
+    let five = missing(json!({ "cards": two }), &["a", "b", "c", "d", "e"]);
+    assert!(five[0].ends_with("left out: a, b, c, d, e."));
+
+    for empty in [
+        json!({}),
+        json!({ "cards": null }),
+        json!({ "cards": [], "cardCount": { "total": 0, "official": 5 } }),
+    ] {
+        let told = missing(empty, &[]);
+        assert_eq!(told, ["TCGdex lists no cards for Scarlet."]);
+    }
+    let stated = missing(json!({ "cardCount": { "total": 5 } }), &[]);
+    assert_eq!(stated, ["TCGdex lists 0 of the 5 cards of Scarlet."]);
+}
+
+#[test]
+fn a_card_has_a_number_unless_it_is_blank() {
+    for number in [json!(0), json!("0"), json!(" 1a ")] {
+        assert!(has_number(&json!({ "localId": number })));
+    }
+    for number in [json!(""), json!(" "), Value::Null] {
+        assert!(!has_number(&json!({ "localId": number })));
+    }
+    assert!(!has_number(&json!({})));
+}
+
+#[test]
 fn a_gallery_card_has_its_picture_under_the_main_set() {
     let pictured = |set: &str, language: &str, image: Value| {
         let about = json!({ "id": set, "name": "Set", "cards": [] }).to_string();
@@ -477,8 +529,9 @@ fn an_import_that_names_no_set_means_those_tcgdex_lists() {
         (sets.url, targets)
     };
     let listed = json!([
-        { "id": " A1 ", "name": "One ", "logo": 5 }, { "id": 2, "name": true },
+        { "id": " A1 ", "name": "One ", "logo": 5 }, { "id": "2", "name": true },
         { "id": "a3" }, { "id": "a4", "name": " " }, { "name": "Five" }, 6,
+        { "id": 7, "name": "Seven" }, { "id": " ", "name": "Eight" }, { "id": null, "name": "Nine" },
     ]);
     let of = |id: &str, series: &str| json!({ "expansionId": id, "languageCode": "Zh-TW", "seriesId": series, "setId": id });
     assert_eq!(

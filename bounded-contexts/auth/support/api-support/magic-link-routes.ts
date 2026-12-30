@@ -88,7 +88,11 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
   app.post("/magic-link/request", async (c) => {
     const body = await c.req.json();
     const email = services.identity.normalizeEmail(String(body.email ?? ""));
-    const rateLimitResponse = magicLinkRequestRateLimits.check(c.req.raw, `email:${email || "unknown"}`);
+    const rateLimitResponse = await magicLinkRequestRateLimits.check(
+      services.db,
+      c.req.raw,
+      `email:${email || "unknown"}`,
+    );
     if (rateLimitResponse) {
       return rateLimitResponse;
     }
@@ -140,7 +144,7 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
   app.post("/magic-link/consume", async (c) => {
     const body = await c.req.json();
     const tokenHash = services.auth.hashSecret(String(body.token ?? ""));
-    const rateLimitResponse = magicLinkConsumeRateLimits.check(c.req.raw, tokenHash);
+    const rateLimitResponse = await magicLinkConsumeRateLimits.check(services.db, c.req.raw, tokenHash);
     if (rateLimitResponse) {
       return rateLimitResponse;
     }

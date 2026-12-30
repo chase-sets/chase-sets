@@ -24,6 +24,7 @@ import {
   normalizeOrderIds,
   normalizeProcessorName,
   normalizeRequiredText,
+  PaymentsDomainError,
   subtractMoney,
   type CurrencyCode,
   type PaymentProcessorName,
@@ -82,6 +83,13 @@ export type PaymentLiabilityShiftOutcome = Readonly<{
   recordedAt: string;
 }>;
 export type PaymentDisputeLifecycleState = "created" | "updated" | "won" | "lost";
+/** One dispute of a payment as it was last reported, and the amount the bank would take or took back for it. */
+export type PaymentDispute = Readonly<{
+  providerDisputeId: string;
+  lifecycleState: PaymentDisputeLifecycleState;
+  amount: string;
+  reportedAt: string;
+}>;
 export type PaymentDisputeEvidenceStatus = "submitted" | "unavailable";
 
 export type PaymentDisputeEvidenceRecord = Readonly<{
@@ -145,6 +153,7 @@ export type PaymentState = Readonly<{
   refundRequests: readonly PaymentRefundRequest[];
   issuedRefunds: readonly IssuedPaymentRefund[];
   disputedAt: string | null;
+  disputes: readonly PaymentDispute[];
   disputeProviderEventIds: readonly string[];
   disputeEvidenceRecords: readonly PaymentDisputeEvidenceRecord[];
   earlyFraudWarningIds: readonly string[];
@@ -212,6 +221,7 @@ export const initialPaymentState: PaymentState = {
   refundRequests: [],
   issuedRefunds: [],
   disputedAt: null,
+  disputes: [],
   disputeProviderEventIds: [],
   disputeEvidenceRecords: [],
   earlyFraudWarningIds: [],
@@ -790,6 +800,66 @@ function normalizeSellerPayoutComponents(components: readonly SellerPayoutCompon
   }));
 }
 
+function disputeLifecycleStateFromProviderStatus(status: string | null): PaymentDisputeLifecycleState {
+  if (status === "won" || status === "warning_closed") return "won";
+  return status === "lost" ? "lost" : "created";
+}
+
+const disputeIsDecided = (dispute: PaymentDispute) =>
+  dispute.lifecycleState === "won" || dispute.lifecycleState === "lost";
+
+/**
+ * Keeps the newest report of each dispute. Reports can arrive out of order, so one from before the outcome never
+ * reopens a decided dispute; only a later one does.
+ */
+function withReportedDispute(
+  disputes: readonly PaymentDispute[],
+  data: PaymentDisputedEvent["data"],
+): readonly PaymentDispute[] {
+  const reported: PaymentDispute = {
+    providerDisputeId: data.providerDisputeId ?? `${data.paymentId}-dispute`,
+    lifecycleState: data.disputeLifecycleState ?? disputeLifecycleStateFromProviderStatus(data.disputeMessage),
+    amount: data.amount,
+    reportedAt: data.disputedAt,
+  };
+  const known = disputes.find((dispute) => dispute.providerDisputeId === reported.providerDisputeId);
+  if (known) {
+    const newer = Date.parse(reported.reportedAt) - Date.parse(known.reportedAt);
+    if (newer < 0 || (newer === 0 && disputeIsDecided(known) && !disputeIsDecided(reported))) return disputes;
+  }
+  return [...disputes.filter((dispute) => dispute !== known), reported];
+}
+
+/** The code of a refund that has to wait because a dispute of its payment is not decided yet. */
+export const PAYMENT_DISPUTE_OPEN = "payment_dispute_open";
+/** The code of a refund that is never made because the bank returned the money in a dispute. */
+export const PAYMENT_DISPUTE_LOST = "payment_dispute_lost";
+
+/** A dispute that is won or withdrawn leaves the payment as refundable as it was before. */
+function assertNoDisputeHoldsRefunds(state: PaymentState) {
+  if (!state.disputes.every(disputeIsDecided)) {
+    throw new PaymentsDomainError(
+      "This payment is disputed, so it can only be refunded once the bank has decided the dispute.",
+      PAYMENT_DISPUTE_OPEN,
+    );
+  }
+  if (state.disputes.some((dispute) => dispute.lifecycleState === "lost")) {
+    throw new PaymentsDomainError(
+      "The bank returned this payment to the buyer when the dispute was lost, so it is not refunded again.",
+      PAYMENT_DISPUTE_LOST,
+    );
+  }
+}
+
+/** What is left of a payment after its refunds and lost disputes: money the bank did not return to the buyer. */
+export function amountNotReturnedByLostDisputes(state: PaymentState): string {
+  const returned = state.disputes
+    .filter((dispute) => dispute.lifecycleState === "lost")
+    .reduce((sum, dispute) => sum + moneyToCents(dispute.amount), moneyToCents(state.refundedAmount));
+  const left = moneyToCents(state.amount ?? "0.00") - returned;
+  return centsToMoneyAmount(left < 0n ? 0n : left);
+}
+
 function normalizePaymentDisputeEvidenceSummary(summary: PaymentDisputeEvidenceSummary): PaymentDisputeEvidenceSummary {
   const orderIds = normalizeOrderIds(summary.orderIds);
   return {
@@ -1234,9 +1304,10 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
     case "RequestPaymentRefund": {
       assert(state.paymentId !== null, "Payment must be created first.");
       assert(
-        state.status === "captured" || state.status === "partially-refunded",
+        state.status === "captured" || state.status === "partially-refunded" || state.status === "disputed",
         "Only captured payments can be refunded.",
       );
+      assertNoDisputeHoldsRefunds(state);
       const orderIds = normalizeOrderIds(command.orderIds);
       assertRefundOrdersBelongToPayment(state, orderIds);
       const amount = normalizeMoneyAmount(command.amount, {
@@ -1391,13 +1462,8 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
       const providerEventId = normalizeOptionalText(command.providerEventId);
       const disputeStatus = normalizeOptionalText(command.disputeStatus);
       const disputeMessage = normalizeOptionalText(command.disputeMessage);
-      const disputeLifecycleState: PaymentDisputeLifecycleState =
-        command.disputeLifecycleState ??
-        (disputeMessage === "won" || disputeMessage === "warning_closed"
-          ? "won"
-          : disputeMessage === "lost"
-            ? "lost"
-            : "created");
+      const disputeLifecycleState =
+        command.disputeLifecycleState ?? disputeLifecycleStateFromProviderStatus(disputeMessage);
       const disputeEvidenceDueAt = normalizeOptionalText(command.disputeEvidenceDueAt);
       if (providerEventId && state.disputeProviderEventIds.includes(providerEventId)) {
         return [];
@@ -1675,6 +1741,7 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
         refundRequests: [],
         issuedRefunds: [],
         disputedAt: null,
+        disputes: [],
         disputeProviderEventIds: [],
         disputeEvidenceRecords: [],
         earlyFraudWarningIds: [],
@@ -1795,6 +1862,7 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
         failureCode: event.data.disputeStatus,
         failureMessage: event.data.disputeMessage,
         disputedAt: event.data.disputedAt,
+        disputes: withReportedDispute(state.disputes, event.data),
         disputeProviderEventIds:
           event.data.providerEventId && !state.disputeProviderEventIds.includes(event.data.providerEventId)
             ? [...state.disputeProviderEventIds, event.data.providerEventId]

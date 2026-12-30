@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3019-3064",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3032-3077",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -132,7 +132,7 @@ const chargeSourceRoles = [
   },
   {
     role: "attachment is not capture",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1684-1698",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1751-1765",
     markers: ['state.status === "provider-pending"', 'status: "pending-confirmation"', "providerAttachedAt"],
   },
   {
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3752-3805",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3807-3865",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:372-405",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:372-418",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1861-1906",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1874-1919",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -199,7 +199,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1141-1178",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1211-1248",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;
@@ -1386,7 +1386,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:502-520"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:515-533"],
       },
     ]);
 

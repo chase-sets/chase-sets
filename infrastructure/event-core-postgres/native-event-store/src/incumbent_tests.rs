@@ -81,7 +81,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(EVENT_STORE, "function assertEventPayloadSizes(", "\n}\n"),
-            0xaa62_b89a_2a1a_5ba1,
+            0xc4ba_4c1a_3629_5516,
         ),
         (
             part(EVENT_STORE, "function normalizeEventStoreError(", "\n}\n"),

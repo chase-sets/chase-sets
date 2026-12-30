@@ -5,9 +5,11 @@ import {
   composedNativeJobs,
   durableLaneWork,
   NATIVE_JOBS,
+  nativeJobDelivers,
   nativeJobIncumbent,
   nativeJobStandsAlone,
   placeNativeJobs,
+  type NativeJobName,
 } from "../src/native-jobs";
 import { createPlatformWorkerJobComposition } from "../src/worker-job-composition";
 import { censusInput, censusRetention } from "./runner-census-test-support";
@@ -65,6 +67,16 @@ describe("the place a native job takes", () => {
         expect(run).not.toContain(incumbent);
       }
     }
+  });
+
+  it("is beside no other native job for one that delivers, so that no long job is ahead of it", () => {
+    const composed = compose("public");
+    const listed = (Object.keys(NATIVE_JOBS) as NativeJobName[]).map(native);
+    const { groups, native: apart } = placeNativeJobs(composed, listed);
+    const delivers = ({ name }: WorkerRunner) => nativeJobDelivers(name as NativeJobName);
+    expect(groups.dispatch).toHaveLength(11);
+    expect(groups.dispatch.every((runner) => listed.includes(runner) && delivers(runner))).toBe(true);
+    expect(apart.filter(delivers)).toEqual([]);
   });
 
   it("is that of the lane a job with a name of its own stands in for", () => {

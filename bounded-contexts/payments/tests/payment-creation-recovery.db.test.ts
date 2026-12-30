@@ -10,6 +10,7 @@ import {
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { GOVERNED_RETURN_ORIGIN, requireProviderWrite } from "@chase-sets/evidence-window-provider-write";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { ProviderWebhookTelemetryEvent } from "@chase-sets/http/provider-errors";
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
 import {
   createEvidenceWindowCorrelation,
@@ -239,6 +240,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     journal?: ReturnType<typeof createPostgresEvidenceWindowProviderWrite>;
   } = {}) {
     const posts: CreateRequest[] = [];
+    const signals: ProviderWebhookTelemetryEvent[] = [];
     const apiBaseUrl = loopback ?? "https://stripe.synthetic.test";
     const fetch = vi.fn(async (url: string, init: RequestInit) => {
       if (!url.startsWith(`${apiBaseUrl}/`)) throw new Error("Non-synthetic provider target");
@@ -274,6 +276,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       balanceCreditResolver,
       evidenceWindowCorrelation: correlation,
       evidenceWindowProviderWrite: journal,
+      webhookTelemetry: { record: (signal) => void signals.push(signal) },
       checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(
         quotedCheckoutProcessingFeePolicyValue,
       ),
@@ -297,6 +300,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     }
     return {
       posts,
+      signals,
       fetch,
       services,
       input,
@@ -891,6 +895,219 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     await expect(services.processWebhook(linked, context)).resolves.toMatchObject({ ignored: true });
     expect(await history(id)).toEqual([created, attached, published, captured, "payments.payment-refunded"]);
     expect((await paymentEvents(id)).at(-1)?.payload).toMatchObject({ refundedAmount: "2.00" });
+  });
+
+  describe("what Stripe reports against the payment intent of a Checkout Session payment", () => {
+    const disputed = "payments.payment-disputed";
+    const linkedIntent = "pi_syntheticCreation";
+    const sessionWith = (paymentIntent: string | null) =>
+      Response.json({ id: "cs_synthetic_creation", object: "checkout.session", payment_intent: paymentIntent });
+
+    function signed(id: string, type: string, object: Record<string, unknown>) {
+      const at = Math.floor(Date.now() / 1000);
+      const rawBody = JSON.stringify({ id, created: at, type, data: { object } });
+      const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
+      return { rawBody, signatureHeader: `t=${at},v1=${digest}` };
+    }
+    // As Stripe sends it: a dispute names the intent and the charge, and carries none of our metadata.
+    const dispute = (id: string, change: "created" | "updated" | "closed", status: string, more = {}) =>
+      signed(id, `charge.dispute.${change}`, {
+        id: "dp_synthetic_session",
+        object: "dispute",
+        charge: "ch_synthetic_session",
+        payment_intent: linkedIntent,
+        amount: 15_00,
+        currency: "usd",
+        reason: "product_not_received",
+        status,
+        evidence_details: { due_by: 1_785_801_600 },
+        metadata: {},
+        ...more,
+      });
+    const warning = signed("evt_synthetic_warning", "radar.early_fraud_warning.created", {
+      id: "issfr_synthetic_session",
+      object: "radar.early_fraud_warning",
+      actionable: false,
+      charge: "ch_synthetic_refunded",
+      payment_intent: linkedIntent,
+      fraud_type: "made_with_stolen_card",
+    });
+    const review = (change: "opened" | "closed") =>
+      signed(`evt_synthetic_review_${change}`, `review.${change}`, {
+        id: "prv_synthetic_session",
+        object: "review",
+        charge: "ch_synthetic_refunded",
+        payment_intent: linkedIntent,
+        reason: change === "opened" ? "rule" : "approved",
+        ...(change === "closed" ? { closed_reason: "approved" } : {}),
+      });
+
+    async function paidSession(overrides: Parameters<typeof fixture>[0] = {}) {
+      let paymentId = "";
+      const mounted = fixture({
+        reply: (request) =>
+          request.form.has("metadata[order_ids]") && !request.form.has("payment_intent")
+            ? session(request, true)
+            : Response.json({ id: "dp_synthetic_session", status: "under_review" }),
+        readSession: () => sessionWith(linkedIntent),
+        readIntent: () => Response.json(intent(paymentId, "succeeded")),
+        ...overrides,
+      });
+      ({ payment_id: paymentId } = await mounted.services.createAccountPayment(await mounted.input(), context));
+      expect(await history(paymentId)).toEqual([created, attached, published, captured]);
+      await projectPayment(paymentId);
+      return { ...mounted, id: paymentId };
+    }
+
+    it("records a dispute, sends its evidence, debits the seller and gives the money back when it is won", async () => {
+      const { id, services, fetch } = await paidSession();
+      const opened = dispute("evt_synthetic_opened", "created", "needs_response");
+      await expect(services.processWebhook(opened, context)).resolves.toEqual({ received: true, ignored: false });
+      await expect(services.processWebhook(opened, context)).resolves.toMatchObject({
+        failure_class: "inbox-conflict",
+      });
+      expect(await history(id)).toEqual([created, attached, published, captured, disputed]);
+      const recorded = (await paymentEvents(id)).at(-1)!.payload;
+      expect(recorded).toMatchObject({
+        providerDisputeId: "dp_synthetic_session",
+        providerChargeReference: "ch_synthetic_session",
+        processorPaymentReference: "cs_synthetic_creation",
+        disputeLifecycleState: "created",
+        amount: "15.00",
+        sellerPayouts: [expect.objectContaining({ sellerAccountId: "acc_synthetic_seller", orderId })],
+      });
+
+      await pools.payments.query(
+        `INSERT INTO payments_fulfillment_dispute_evidence_sources
+           (shipment_id, order_id, buyer_account_id, seller_account_id, status, carrier_name, tracking_identifier,
+            label_attached_at, updated_at)
+         VALUES ('shp_synthetic_session', $1, $2, 'acc_synthetic_seller', 'label-attached', 'USPS', '9400000001',
+                 now(), now())`,
+        [orderId, accountId],
+      );
+      await expect(services.submitDisputeEvidence(recorded as never, context)).resolves.toMatchObject({
+        status: "submitted",
+        providerDisputeId: "dp_synthetic_session",
+      });
+      const sent = fetch.mock.calls.filter(([url]) => url.endsWith("/v1/disputes/dp_synthetic_session"));
+      expect(sent).toHaveLength(1);
+      expect(new URLSearchParams(String(sent[0]![1].body)).get("evidence[shipping_tracking_number]")).toBe(
+        "9400000001",
+      );
+
+      // Our evidence leaves our payment id on the dispute, so Stripe's next reports carry it.
+      const metadata = { payment_id: id };
+      await expect(
+        services.processWebhook(dispute("evt_synthetic_updated", "updated", "under_review", { metadata }), context),
+      ).resolves.toMatchObject({ ignored: false });
+      const sellerEntries = async () => {
+        await deliverCaptureToWallet(id);
+        const events = await createPostgresEventStore({ pool: pools.settlement }).readStream({
+          streamId: "settlement.wallet-acc_synthetic_seller",
+        });
+        return events
+          .map(({ payload }) => payload)
+          .filter(({ ledgerEntryId }) => String(ledgerEntryId).startsWith("led_chargeback_"))
+          .map(({ direction, amount }) => ({ direction, amount }));
+      };
+      const debited = await sellerEntries();
+      expect(debited).toEqual([{ direction: "debit", amount: expect.any(String) }]);
+
+      await expect(
+        services.processWebhook(dispute("evt_synthetic_won", "closed", "won", { metadata }), context),
+      ).resolves.toMatchObject({ ignored: false });
+      expect((await paymentEvents(id)).at(-1)?.payload).toMatchObject({ disputeLifecycleState: "won" });
+      expect(await sellerEntries()).toEqual([...debited, { direction: "credit", amount: debited[0]!.amount }]);
+    });
+
+    it("records a lost dispute", async () => {
+      const { id, services } = await paidSession();
+      await services.processWebhook(dispute("evt_synthetic_opened", "created", "needs_response"), context);
+      await services.processWebhook(dispute("evt_synthetic_lost", "closed", "lost"), context);
+      expect((await paymentEvents(id)).at(-1)?.payload).toMatchObject({ disputeLifecycleState: "lost" });
+    });
+
+    it("records a fraud warning and a fraud review", async () => {
+      const { id, services } = await paidSession();
+      for (const report of [review("opened"), review("closed"), warning]) {
+        await expect(services.processWebhook(report, context)).resolves.toMatchObject({ ignored: false });
+      }
+      expect((await history(id)).slice(4, 7)).toEqual([
+        "payments.payment-fraud-review-opened",
+        "payments.payment-fraud-review-closed",
+        "payments.payment-fraud-warning-received",
+      ]);
+    });
+
+    it("leaves out a report about an intent that is not the session's, and says so once", async () => {
+      const { id, services, signals } = await paidSession({ readSession: () => sessionWith("pi_synthetic_other") });
+      signals.length = 0;
+      const opened = dispute("evt_synthetic_opened", "created", "needs_response");
+      for (const report of [opened, opened]) {
+        await expect(services.processWebhook(report, context)).resolves.toMatchObject({ ignored: true });
+      }
+      expect(await history(id)).toEqual([created, attached, published, captured]);
+      expect(signals.filter(({ causeCode }) => causeCode === "payment_webhook_reference_mismatch")).toEqual([
+        {
+          endpoint: "payments",
+          failureClass: "handler-failure",
+          outcome: "ignored",
+          statusCode: 200,
+          retryable: false,
+          providerEventId: "evt_synthetic_opened",
+          eventKind: "payment-disputed",
+          invariantCode: undefined,
+          causeCode: "payment_webhook_reference_mismatch",
+        },
+      ]);
+    });
+
+    it.each(["session", "session without an intent", "intent"] as const)(
+      "asks for the report again when the %s cannot be read, and then records it",
+      async (failing) => {
+        let broken = true;
+        let paymentId = "";
+        const outage = () => Response.json({ error: { type: "api_error" } }, { status: 500 });
+        const { id, services } = await paidSession({
+          readSession: () => {
+            if (!broken || failing === "intent") return sessionWith(linkedIntent);
+            return failing === "session" ? outage() : sessionWith(null);
+          },
+          readIntent: () => (broken && failing === "intent" ? outage() : Response.json(intent(paymentId, "succeeded"))),
+        });
+        paymentId = id;
+        const opened = dispute("evt_synthetic_opened", "created", "needs_response");
+        await expect(services.processWebhook(opened, context)).rejects.toMatchObject({
+          failureClass: "handler-failure",
+          retryable: true,
+        });
+        expect(await history(id)).toEqual([created, attached, published, captured]);
+        broken = false;
+        await expect(services.processWebhook(opened, context)).resolves.toMatchObject({ ignored: false });
+        expect((await history(id)).at(-1)).toBe(disputed);
+      },
+    );
+
+    it("asks for the report again while the payment's creation is not settled", async () => {
+      const { input, services, scan, posts } = fixture({
+        reply: (request) => {
+          if (posts.length === 1) throw new Error("synthetic accepted, reply lost");
+          return session(request, true);
+        },
+        readSession: () => sessionWith(linkedIntent),
+      });
+      await expect(services.createAccountPayment(await input(), context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      const id = await original();
+      const opened = dispute("evt_synthetic_opened", "created", "needs_response", { metadata: { payment_id: id } });
+      await expect(services.processWebhook(opened, context)).rejects.toMatchObject({ retryable: true });
+      expect(await history(id)).toEqual([created]);
+      await expireClaim();
+      await scan();
+      await expect(services.processWebhook(opened, context)).resolves.toMatchObject({ ignored: false });
+      expect(await history(id)).toEqual([created, attached, published, captured, disputed]);
+    });
   });
 
   it.each(["session", "intent", "balance"] as const)(
