@@ -1506,6 +1506,43 @@ describe("API builds the existing Sell List review allocation", () => {
     });
   });
 
+  it("sells the 100 best offers of a line matched to more, best price first, then oldest", async () => {
+    // Two units each, and each offer pays more than the one before it. Only 19 and 20 pay the same, and 20 is older.
+    const ids = Array.from({ length: 120 }, (_, index) => `off_${String(index).padStart(3, "0")}`);
+    const large = vi.fn(async (offerId: string) => {
+      const index = ids.indexOf(offerId);
+      return {
+        offer_id: offerId,
+        listing_id: "lst_" + offerId,
+        product_id: product.product_id,
+        quantity_requested: 2,
+        price_amount: `${index === 19 ? 29 : 9 + index}.50`,
+        created_at: index === 20 ? "2026-12-01T00:00:00.000Z" : "2026-12-02T00:00:00.000Z",
+      } as CheckoutSellOfferMatch;
+    });
+    const plan = await buildSellListReviewPlan(large, [{ ...product, quantity: 241 }], {
+      lines: [
+        {
+          lineId: product.line_id,
+          productOffers: ids.map((id) => target(id)),
+          fallbackListing: { ...fallback, quantityCap: "" },
+        },
+      ],
+    });
+    const line = plan.lines[0]!;
+    // 99 offers pay more than the tied two, so one of those is left out: the newer one.
+    expect(line.productOfferTargets.map(({ offerId }) => offerId)).toEqual([
+      ...ids.slice(21).reverse(),
+      "off_020",
+    ]);
+    // Only the unit no offer covers is listed: the 40 units of the 20 offers left out stay for the next sale.
+    expect(line.fallbackListing?.quantityCap).toBe(1);
+    expect(line.skippedReasons).toEqual([]);
+    expect(readinessDecisionsFromReviewPlan(plan).lineActions).toEqual([
+      { lineId: "sll_product", action: "smart-match" },
+    ]);
+  });
+
   it.each([
     ["wrong", "quote", "Blastoise: matching offer wrong no longer matches this product."],
     ["unavailable", "quote", "Blastoise: Offer match not found."],
