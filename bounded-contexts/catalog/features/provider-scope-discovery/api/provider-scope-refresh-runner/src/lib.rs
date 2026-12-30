@@ -16,11 +16,14 @@ pub mod postgres;
 mod profile;
 mod proposal;
 mod rollout;
-mod scope;
+pub mod scope;
 mod sources;
 #[cfg(test)]
 mod tests;
-mod text;
+pub mod text;
+
+pub use observation::ProviderScope;
+pub use profile::domain as unit_domain;
 
 /// Stored facts are not what the incumbent writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -111,6 +111,9 @@ describe("the terminal release state step", () => {
     cpSync(resolve(script), join(origin, script));
     const workflowCommit = save("workflow");
     git(root, "clone", "--quiet", origin, workspace);
+    // Tags may share the branch's name; only the branch is main.
+    git(origin, "tag", "main", older);
+    git(workspace, "tag", "origin/main", older);
     git(workspace, "checkout", "--quiet", "--detach", older);
     expect(existsSync(join(workspace, script))).toBe(false);
 

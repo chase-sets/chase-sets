@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAllowedDeployableBoundedContextImport } from "./run.mjs";
 import { e2eSuiteIdsForChangedFile, e2eSuites } from "../e2e-suites.mjs";
-import { releaseQualificationScopeRegistry } from "../release-qualification-scope.mjs";
 
 describe("operator extension enrollment and composition fence", () => {
   it("admits only the Catalog client facade in the new deployable", () => {
@@ -13,7 +12,7 @@ describe("operator extension enrollment and composition fence", () => {
       isAllowedDeployableBoundedContextImport("deployables/other/src/background.ts", "@chase-sets/catalog/client"),
     ).toBe(false);
   });
-  it("registers the complete extension and owned behavior as Chromium/release scope", () => {
+  it("registers the complete extension and owned behavior as Chromium scope", () => {
     for (const path of [
       "deployables/tcgplayer-operator-extension/src/background.ts",
       "bounded-contexts/catalog/features/operator-session/domain/extension/background.ts",
@@ -28,6 +27,5 @@ describe("operator extension enrollment and composition fence", () => {
       "run",
       "test:chromium",
     ]);
-    expect(releaseQualificationScopeRegistry.deployables["tcgplayer-operator-extension"]).toBe("runtime");
   });
 });

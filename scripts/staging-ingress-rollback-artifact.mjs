@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { readCompletePages } from "./production-release-marker.mjs";
 import { unzipJsonEntries } from "./release-health-delivery-health.mjs";
-import { isStagingLineageInstant } from "./release-health-github-metadata.mjs";
+import { isCalendarInstant } from "./release-health-github-metadata.mjs";
 import {
   stagingIngressEvidenceFiles as artifactFiles,
   stagingIngressEvidenceMaxBytes,
@@ -94,8 +94,8 @@ function uploadStep(job, { runId, runAttempt, commit }, failure) {
     );
   }
   requireProof(
-    isStagingLineageInstant(upload.started_at) &&
-      isStagingLineageInstant(upload.completed_at) &&
+    isCalendarInstant(upload.started_at) &&
+      isCalendarInstant(upload.completed_at) &&
       Date.parse(upload.started_at) <= Date.parse(upload.completed_at),
     "staging-ingress-upload-window-invalid",
   );
@@ -118,8 +118,8 @@ function artifactIdentity(artifact, binding, repoId, upload, now) {
       artifact.workflow_run.head_branch === "main" &&
       artifact.workflow_run.repository_id === repoId &&
       artifact.workflow_run.head_repository_id === repoId &&
-      isStagingLineageInstant(artifact.created_at) &&
-      isStagingLineageInstant(artifact.expires_at) &&
+      isCalendarInstant(artifact.created_at) &&
+      isCalendarInstant(artifact.expires_at) &&
       Date.parse(upload.started_at) <= Date.parse(artifact.created_at) &&
       Date.parse(artifact.created_at) <= Date.parse(upload.completed_at) &&
       Date.parse(artifact.created_at) <= now &&

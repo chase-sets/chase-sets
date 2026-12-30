@@ -38,13 +38,8 @@ function exactTargetInput(trigger, name) {
 
 function isExactTargetReceiver({ workflow }) {
   const called = workflow.on?.workflow_call;
-  const dispatched = workflow.on?.workflow_dispatch;
-  return [called, dispatched].every(
-    (trigger) =>
-      exactTargetInput(trigger, "target_sha")?.required === true &&
-      exactTargetInput(trigger, "target_sha")?.type === "string" &&
-      exactTargetInput(trigger, "expected_base_sha")?.required === true &&
-      exactTargetInput(trigger, "expected_base_sha")?.type === "string",
+  return ["target_sha", "expected_base_sha"].every(
+    (name) => exactTargetInput(called, name)?.required === true && exactTargetInput(called, name)?.type === "string",
   );
 }
 
@@ -248,8 +243,8 @@ function runProvenance({ target = targetSha, base = baseSha, shell = "" } = {}) 
       TARGET_SHA: target,
       EXPECTED_BASE_SHA: base,
       REPOSITORY_URL: pathToFileURL(fixtureOrigin).href,
-      TRIGGER_EVENT: "workflow_dispatch",
-      TRIGGER_REF: "refs/heads/main",
+      TRIGGER_EVENT: "pull_request",
+      TRIGGER_REF: "refs/pull/1/merge",
       TRIGGER_SHA: "1".repeat(40),
       GITHUB_STEP_SUMMARY: "summary.md",
     },
@@ -416,7 +411,7 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(receiverSteps.indexOf(savedHosts[0]) + 1).toBe(
       receiverSteps.findIndex((step) => step.name === "Build runtime image"),
     );
-    expect(receiverSteps).toHaveLength(movedStepDigests.length + 7);
+    expect(receiverSteps).toHaveLength(movedStepDigests.length + 6);
   });
 
   const guardIndexIn = (steps) => steps.findIndex(isDockerHubGuardLike);
@@ -449,7 +444,7 @@ describe("exact-target extraction and trigger/caller structure", () => {
       withGuard({ uses: `${trustedGuardPath}@9763BA0932D3904493E02BA6CB1DF9D5133626D9` }),
       guardShapeViolation,
     ],
-    ["a conditional guard", withGuard({ if: "inputs.drill == 'none'" }), guardShapeViolation],
+    ["a conditional guard", withGuard({ if: "github.event_name == 'pull_request'" }), guardShapeViolation],
     ["a tolerated guard", withGuard({ "continue-on-error": true }), guardShapeViolation],
     [
       "a missing guard",
@@ -533,19 +528,9 @@ describe("exact-target extraction and trigger/caller structure", () => {
       target_sha: "${{ github.sha }}",
       expected_base_sha: "${{ github.event.pull_request.base.sha }}",
     });
-    expect(receiver.workflow.on.workflow_call.inputs.drill).toEqual({
-      description: "Terminal-path drill. Callers use none.",
-      required: false,
-      default: "none",
-      type: "string",
-    });
-    expect(receiver.workflow.on.workflow_dispatch.inputs.drill).toEqual({
-      description: "Terminal-path drill for post-merge cancellation evidence.",
-      required: false,
-      default: "none",
-      type: "choice",
-      options: ["none", "await-cancellation"],
-    });
+    // Only its caller starts it.
+    expect(Object.keys(receiver.workflow.on)).toEqual(["workflow_call"]);
+    expect(Object.keys(receiver.workflow.on.workflow_call.inputs)).toEqual(["target_sha", "expected_base_sha"]);
 
     const matrix = [
       {
@@ -566,20 +551,9 @@ describe("exact-target extraction and trigger/caller structure", () => {
         tree: "inputs.target_sha",
         terminalRecord: "reusable job/run conclusion + exact-target summary",
       },
-      {
-        entry: "workflow_dispatch",
-        runs: "yes, with both required immutable inputs",
-        tree: "inputs.target_sha",
-        terminalRecord: "reusable job/run conclusion + exact-target summary",
-      },
     ];
     console.info(`exact-target trigger matrix: ${JSON.stringify(matrix)}`);
-    expect(matrix.map(({ entry }) => entry)).toEqual([
-      "pull_request",
-      "merge_group",
-      "workflow_call",
-      "workflow_dispatch",
-    ]);
+    expect(matrix.map(({ entry }) => entry)).toEqual(["pull_request", "merge_group", "workflow_call"]);
   });
 });
 
@@ -623,11 +597,10 @@ describe("exact-target terminal behavior and isolation", () => {
     expect(receiverJob["timeout-minutes"]).toBe(30);
   });
 
-  it("negative control: the cancellation drill arms only after boot and before always-run diagnostics and teardown", () => {
+  it("runs the always-run diagnostics and teardown after the boot, in that order", () => {
     const boot = findStepByShape(
       (step) => typeof step.run === "string" && step.run.includes("up --detach --wait --wait-timeout"),
     );
-    const cancellation = findStepByShape((step) => step.if === "inputs.drill == 'await-cancellation'");
     const serviceStatus = findStepByShape(
       (step) => step.if === "always()" && typeof step.run === "string" && step.run.endsWith(" ps"),
     );
@@ -635,11 +608,9 @@ describe("exact-target terminal behavior and isolation", () => {
       (step) =>
         step.if === "always()" && typeof step.run === "string" && step.run.includes("down --volumes --remove-orphans"),
     );
-    const order = [boot, cancellation, serviceStatus, teardown].map((step) => receiverSteps.indexOf(step));
+    const order = [boot, serviceStatus, teardown].map((step) => receiverSteps.indexOf(step));
 
     expect([...order].sort((left, right) => left - right)).toEqual(order);
-    expect(cancellation.run).toContain("force-cancel this run now");
-    expect(cancellation.run).toContain("sleep 5");
   });
 
   it("negative control: a known-bad image build remains an enforcing red caller and rollup result", () => {
