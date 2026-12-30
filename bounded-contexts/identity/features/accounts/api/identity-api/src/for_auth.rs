@@ -5,8 +5,10 @@
 //! person may do what it records, and has stored its own part. Each can be called again: what is so already is not
 //! recorded twice.
 
+pub use crate::logins::Owner as LoginOwner;
 use crate::{
     commands::{Commands, Ended, refused},
+    logins,
     owners::{User, event},
     user_commands::{UNMADE, sign_in_by},
 };
@@ -15,6 +17,7 @@ use chase_sets_event_store::{Context, Pool, Trace};
 use serde_json::json;
 
 const PASSWORD: &str = "identity.user.password-credential-attached";
+const PASSKEY: &str = "identity.user.passkey-registered";
 
 pub struct ForAuth<'a> {
     commands: Commands<'a>,
@@ -44,22 +47,51 @@ impl<'a> ForAuth<'a> {
         Self { commands }
     }
 
-    /// `enablePasswordCredentialForAuth`: that they sign in with a password, and Auth's id of it. These are two
-    /// changes, so the first may be all there is of it until it is called again.
+    /// `enablePasswordCredentialForAuth`: that they sign in with a password, and Auth's id of it.
     pub async fn attach_password(&self, user: &str, credential: &str) -> Result<(), Failed> {
-        let done = async {
-            sign_in_by(&self.commands, user, Some("password"), true).await?;
-            let attached = self.commands.carry_out(user, |it: &User| {
-                if !it.is_made {
-                    return Err(refused(UNMADE));
-                }
-                let is_so = it.password.as_deref() == Some(credential);
-                let attached = || event(PASSWORD, json!({ "credentialId": credential }));
-                Ok((!is_so).then(attached))
-            });
-            attached.await.map(drop)
-        };
-        done.await.map_err(undone)
+        let is_so = |it: &User| it.password.as_deref() == Some(credential);
+        let added = self.add("password", user, (PASSWORD, credential), is_so);
+        added.await.map_err(undone)
+    }
+
+    /// `registerPasskeyCredentialForAuth`: the same of a passkey, of which they may have more than one.
+    pub async fn attach_passkey(&self, user: &str, credential: &str) -> Result<(), Failed> {
+        let is_so = |it: &User| it.passkeys.contains(credential);
+        let added = self.add("passkey", user, (PASSKEY, credential), is_so);
+        added.await.map_err(undone)
+    }
+
+    /// `disablePasskeySignInForAuth`: that no passkey signs them in any more.
+    pub async fn end_passkeys(&self, user: &str) -> Result<(), Failed> {
+        let ended = sign_in_by(&self.commands, user, Some("passkey"), false).await;
+        ended.map(drop).map_err(undone)
+    }
+
+    /// `resolveSocialLoginSubject`: whom a login with another company lets in. What that takes to find out is
+    /// stored, and is no change of whoever asks.
+    pub async fn login_owner(&self, provider: &str, subject: &str) -> Result<LoginOwner, Failed> {
+        let Commands { db, context, .. } = &self.commands;
+        let owner = logins::owner(db, context, provider, subject).await;
+        owner.map_err(undone)
+    }
+
+    /// These are two changes, so the first may be all there is of it until it is called again.
+    async fn add(
+        &self,
+        way: &str,
+        user: &str,
+        (kind, credential): (&'static str, &str),
+        is_so: impl Fn(&User) -> bool,
+    ) -> Result<(), Ended> {
+        sign_in_by(&self.commands, user, Some(way), true).await?;
+        let added = self.commands.carry_out(user, |it: &User| {
+            if !it.is_made {
+                return Err(refused(UNMADE));
+            }
+            let added = || event(kind, json!({ "credentialId": credential }));
+            Ok((!is_so(it)).then(added))
+        });
+        added.await.map(drop)
     }
 }
 

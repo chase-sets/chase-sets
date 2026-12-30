@@ -20,6 +20,9 @@ export const auth: Subject = {
         ON identity_passkey_credentials`,
       `UPDATE (sign_count, credential_device_type, credential_backed_up, updated_at)
         ON identity_passkey_credentials`,
+      // What removing one takes away.
+      "DELETE ON identity_passkey_credentials",
+      "SELECT (credential_id, user_id), DELETE ON identity_passkey_lookup",
       "SELECT, INSERT, UPDATE (consumed_at) ON identity_auth_challenges",
       // What signing in with a password compares, and what it hashes anew.
       "SELECT (credential_id, user_id, secret_hash, set_aside_at, updated_at) ON identity_password_credentials",

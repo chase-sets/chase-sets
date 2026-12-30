@@ -6,7 +6,7 @@ use crate::{
     FORBIDDEN, NAME, SIGNED_OUT, admission,
     attempts::{Attempts, Surface},
     changes::{self, Changes, Command, Ended, Refused},
-    choosing, current, guests, passkey_sign_in, passkeys,
+    choosing, current, guests, passkey_removal, passkey_sign_in, passkeys,
     password_change::{self, Asker, PasswordChange},
     passwords::{self, SignIn},
     providers::{self, Providers},
@@ -41,6 +41,7 @@ pub const CHOICES: &str = "/api/auth/account-selection/resolve";
 pub const CHOOSE: &str = "/api/auth/account-selection/complete";
 const EXIT: &str = "/api/auth/guest-checkout/exit";
 const PASSKEYS: &str = "/api/auth/passkeys";
+const REMOVE: &str = "/api/auth/passkeys/{id}/remove";
 const PASSWORD: &str = "/api/auth/password";
 const CONFIRM: &str = "/api/auth/password/confirm";
 pub const CHALLENGE: &str = "/api/auth/passkeys/challenge";
@@ -49,9 +50,9 @@ pub const LINK: &str = "/api/auth/magic-link/request";
 pub const CODE: &str = "/api/auth/phone-code/request";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
 
-/// Where Auth looks for the grants of agents.
 /// More than any page sends to sign somebody in. What a passkey signed is a few kilobytes.
 const MOST_PROOF: usize = 64 * 1024;
+/// Where Auth looks for the grants of agents.
 const IDENTITY: &str = "identity";
 /// What says who somebody is.
 const WHO: Waits = Waits::On(&[
@@ -276,6 +277,7 @@ pub static CONTEXT: Context = Context {
             read(PASSWORD, Waits::All),
             write(PASSWORD),
             write(CONFIRM),
+            write(REMOVE),
             open(CURRENT, WHO),
             open(CURRENT_STAFF, WHO),
             open(PROVIDERS, Waits::All),
@@ -360,8 +362,8 @@ impl Routes {
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
         let (db, user) = (&self.db, &caller.user_id);
         let is_own = acting.session_id.is_some();
-        if rule.method == Method::POST && [PASSWORD, CONFIRM].contains(&rule.path) {
-            return self.change_password(rule.path, call, &acting).await;
+        if rule.method == Method::POST && [PASSWORD, CONFIRM, REMOVE].contains(&rule.path) {
+            return self.change_way(rule.path, call, &acting).await;
         }
         match rule.path {
             PASSKEYS if !is_own => return Ok(not_theirs(passkeys::OWN_SESSION)),
@@ -452,8 +454,9 @@ impl Routes {
         }
     }
 
-    /// Only a page of ours may ask for it. No cache keeps an answer, but for the one to somebody without a try left.
-    async fn change_password(
+    /// Of a change to how somebody signs in. Only a page of ours may ask for it. No cache keeps an answer, but for the
+    /// one to somebody without a try left.
+    async fn change_way(
         &self,
         path: &str,
         mut call: Call,
@@ -475,6 +478,14 @@ impl Routes {
             is_recent: acting.signed_in_within(password_change::RECENT_MINUTES, now),
             from: &from,
         };
+        if path == REMOVE {
+            let context = changes::context(call.signed_in()?, call.trace.clone());
+            let (changes, site) = (self.changes(&call, context), self.page(&call)?);
+            let (identity, providers) = (&self.identity, &self.providers);
+            let of = (call.params.get("id"), site.as_str());
+            let removed = passkey_removal::remove(&changes, identity, providers, asker, of).await;
+            return answered(removed).map(unkept);
+        }
         if let Some(refused) = self.password_change.refused(asker).await {
             return Ok(refused);
         }
@@ -489,8 +500,7 @@ impl Routes {
         let done = if path == CONFIRM {
             tries.confirm(passwords, &changes, asker, &body).await
         } else {
-            let site = self.sites.pages(&call);
-            let site = site.ok_or_else(|| Failed("a request for no site".into()))?;
+            let site = self.page(&call)?;
             let asked = (&body, site.as_str());
             let identity = &self.identity;
             tries
@@ -502,6 +512,12 @@ impl Routes {
             StatusCode::TOO_MANY_REQUESTS => answer,
             _ => unkept(answer),
         })
+    }
+
+    /// Where a link in an email leads.
+    fn page(&self, call: &Call) -> Result<String, Failed> {
+        let page = self.sites.pages(call);
+        page.ok_or_else(|| Failed("a request for no site".into()))
     }
 
     /// The body is read after whose sign-in it is.
@@ -645,7 +661,8 @@ mod tests {
             // Which providers there are is no secret and in no table, and an owner is no guest.
             let is_told = [PROVIDERS, EXIT].contains(&rule.path);
             // Nothing says that these come from a page of ours.
-            let is_change = rule.method == Method::POST && [PASSWORD, CONFIRM].contains(&rule.path);
+            let ways = [PASSWORD, CONFIRM, REMOVE];
+            let is_change = rule.method == Method::POST && ways.contains(&rule.path);
             assert_eq!(told.is_ok(), is_told || is_change, "{}", rule.path);
         }
     }

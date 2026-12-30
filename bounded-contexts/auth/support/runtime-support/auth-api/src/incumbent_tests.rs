@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, passkey_sign_in,
-    passkeys, password_change, passwords, providers, requests, routes, sessions, starting,
-    strength,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, passkey_removal,
+    passkey_sign_in, passkeys, password_change, passwords, providers, requests, routes, sessions,
+    starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -277,6 +277,36 @@ fn the_typescript_is_the_one_this_follows() {
             "async function listLinkedLogins(",
             "\n}\n",
             0x2f69_63f7_a255_abad,
+        ),
+        (
+            PASSKEYS,
+            "  app.post(\"/passkeys/:id/remove\", async (c) => {",
+            "\n  });\n",
+            0xcb27_3dd1_52e5_fe48,
+        ),
+        (
+            PASSKEY_LIST,
+            "export async function removePasskey(",
+            "\n}\n",
+            0x965d_c37a_803d_8217,
+        ),
+        (
+            PASSKEY_LIST,
+            "async function settleMethod(",
+            "\n}\n",
+            0xda49_a87e_df93_492f,
+        ),
+        (
+            PASSKEY_LIST,
+            "async function ownsLinkedLogin(",
+            "\n}\n",
+            0x5d03_36ec_52bb_46d5,
+        ),
+        (
+            STORE,
+            "export async function removePasskeyCredential(",
+            "\n}\n",
+            0x8c2a_0cc8_8fcc_4cf7,
         ),
         (
             FIRST_PROOF,
@@ -1077,7 +1107,7 @@ const LEFT: [&str; 6] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 17] = [
+const LEFT_WRITES: [&str; 16] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -1091,7 +1121,6 @@ const LEFT_WRITES: [&str; 17] = [
     "/api/auth/invitations/inspect",
     "/api/auth/magic-link/consume",
     "/api/auth/passkeys/register",
-    "/api/auth/passkeys/{id}/remove",
     "/api/auth/phone-code/consume",
     "/api/auth/register",
     "/api/auth/staging-persona-sign-in",
@@ -1258,8 +1287,8 @@ fn what_another_guard_keeps_is_left_to_it() {
             "/api/auth/password/confirm",
         ]
     );
-    // Two of them are here, and ask the same: see the tests of the routes.
-    pages.retain(|path| !path.starts_with("/api/auth/password"));
+    // Three of them are here, and ask the same: see the tests of the routes.
+    pages.retain(|path| path.ends_with("/register"));
     let left = |path: &str| LEFT.contains(&path) || LEFT_WRITES.contains(&path);
     let kept = named
         .iter()
@@ -1331,6 +1360,7 @@ fn only_these_tables_are_read() {
         "identity_guest_checkout_tokens",
         "identity_magic_link_tokens",
         "identity_passkey_credentials",
+        "identity_passkey_lookup",
         "identity_password_credentials",
         "identity_phone_code_tokens",
         "identity_session_tokens",
@@ -1584,6 +1614,18 @@ fn a_caller_reads_the_same_words() {
         (
             "support.apiSupport.passkeyRoutes.remove.sessionRequired",
             passkeys::OWN_SESSION,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.remove.recentRequired",
+            passkey_removal::RECENT_REQUIRED,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.remove.onlyWay",
+            passkey_removal::ONLY_WAY,
+        ),
+        (
+            "support.apiSupport.passkeyRoutes.remove.crossSite",
+            password_change::CROSS_SITE,
         ),
         (
             "support.apiSupport.passwordRoutes.change.sessionRequired",

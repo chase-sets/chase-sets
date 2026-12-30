@@ -17,6 +17,7 @@ mod incumbent_tests;
 mod notice;
 mod others;
 mod outbox;
+mod passkey_removal;
 mod passkey_sign_in;
 mod passkeys;
 mod password_change;

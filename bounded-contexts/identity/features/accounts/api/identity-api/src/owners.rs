@@ -333,6 +333,8 @@ pub struct User {
     pub ways: BTreeSet<String>,
     /// Auth's id of their password.
     pub password: Option<String>,
+    /// Auth's ids of their passkeys, also of those that are gone.
+    pub passkeys: BTreeSet<String>,
     display_name: String,
     given_name: String,
     family_name: String,
@@ -388,6 +390,9 @@ impl User {
                 self.ways.remove(&text(payload, "authMethod"));
             }
             "password-credential-attached" => self.password = Some(text(payload, "credentialId")),
+            "passkey-registered" => {
+                self.passkeys.insert(text(payload, "credentialId"));
+            }
             "suspended" => self.is_suspended = true,
             "reactivated" => self.is_suspended = false,
             _ => {}

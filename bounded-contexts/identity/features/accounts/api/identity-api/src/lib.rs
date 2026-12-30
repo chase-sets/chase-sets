@@ -24,6 +24,7 @@ mod hub;
 mod incumbent_tests;
 mod invitations;
 mod list;
+mod logins;
 mod members;
 mod memberships;
 mod names;

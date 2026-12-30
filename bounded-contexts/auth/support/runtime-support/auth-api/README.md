@@ -3,7 +3,7 @@
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
-code to sign in with, chooses the account, and sets or changes their password. And how a sign-in ends or goes over to another account. The routes are for the
+code to sign in with, chooses the account, sets or changes their password, and removes a passkey. And how a sign-in ends or goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
 write the same tables, so requests may be split between them.
@@ -29,12 +29,13 @@ write the same tables, so requests may be split between them.
 | `GET /api/auth/password` | `passwords.rs` |
 | `POST /api/auth/password` | `password_change.rs`, `others.rs` |
 | `POST /api/auth/password/confirm` | `password_change.rs` |
+| `POST /api/auth/passkeys/{id}/remove` | `passkey_removal.rs`, `others.rs` |
 | `GET /api/auth/social/providers` | `providers.rs` |
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, registering, using a one-time link or code, adding and removing
-   a passkey, invitations, and the rest of a checkout as a guest.
+1. Every other write: signing in in another way, registering, using a one-time link or code, adding a passkey,
+   invitations, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
    only our own services may ask for.
@@ -67,12 +68,12 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    was one.
 10. Anybody may sign in, ask for a link or a code, and choose an account. Whoever is signed in already is the one the events name.
 
-11. Whoever is signed in with a session of their own may set, change and confirm their own password, whatever their
-    role. A guest and an agent are 403 `session_required`.
+11. Whoever is signed in with a session of their own may set, change and confirm their own password and remove their
+    own passkeys, whatever their role. A guest and an agent are 403 `session_required`.
 
 ## Secrets and personal data
 
-1. The crate names sixteen tables of Auth and names each column. A test fails when its code names another
+1. The crate names seventeen tables of Auth and names each column. A test fails when its code names another
    one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
@@ -84,7 +85,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    its SHA-256 alone.
    Of the linked logins the crate reads the whole column, in which the company's own id for the person
    and an e-mail address can stand. It looks at the company's name and id and when the login was linked, and
-   answers the name alone.
+   answers the name alone. Before a passkey is removed the company's id for the person goes to Identity's code, which
+   keeps its hash.
 3. Names and e-mail addresses are in the answers and nowhere else. No failure holds a value, and the
    host logs the route of a request without its query, so not what staff searched for. The parity spec
    looks in the logs and in what the host exports for the tokens, names and addresses of its fixture, and
@@ -206,6 +208,21 @@ sends them:
    `for_auth.rs`, on Identity's database, with the events the TypeScript stores by its internal route. No transaction
    of Auth is open meanwhile, so a change holds one connection at a time.
 
+## Removing a passkey
+
+1. Items 1 and 9 of the last section hold here too. Whoever signed in more than ten minutes ago is 403
+   `recent_sign_in_required`.
+2. The passkey that is their only way in stays: 409 `last_sign_in_method`. The other ways are those of `otherWays`
+   below, but that a company's login only counts where Identity says that it is theirs. Auth's copy may be behind.
+3. It is removed in one transaction with an email to each of the person's confirmed addresses. Removals by one person
+   take turns, so that of two at once the second no longer counts the first one's passkey. One that waits over 5
+   seconds is 409 `conflict` and removes nothing.
+4. Then every other sign-in of theirs ends, with the choices of an account that are still open. Once no passkey is
+   left, Identity's record says that they sign in with none, and where one was added meanwhile, that they do. Each step
+   can be done again, so where one of them fails the same request finishes the rest.
+5. One that is not theirs, or is gone, is answered as one that was removed. Nobody is told by email, and item 4 is done
+   all the same.
+
 ## Asking for a link or a code
 
 1. A link is kept for its address and told by one event, and the worker sends it. A code is kept for its number and
@@ -220,7 +237,7 @@ sends them:
    `REGISTRATION_DISPOSABLE_EMAIL_MODE` is `enforce`. `log-only` lets it by, and nothing is logged.
 5. Three in an hour are the last for an address or a number, and ten for the place they are asked from. Those that
    are refused count too, unless there was no number at all. The answer after that is 429 `rate_limited`.
-6. The link leads to the site the request was for, as in item 6 of the last section, and to a page of that site or
+6. The link leads to the site the request was for, as in item 6 of "Signing in with a passkey", and to a page of that site or
    to the usual one.
 7. A number is kept with its country, which is the United States for ten digits.
 8. Unlike a sign-in, a link names no commit in its answer, as in the TypeScript: nothing that is read shows it.
@@ -266,7 +283,9 @@ For the changes it needs:
 7. In Identity's database, what a change of a user takes: `SELECT` and `INSERT` on `event_store_events`, `SELECT`,
    `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the sequence of the events' positions. The host
    reads `DATABASE_URL_IDENTITY`, which every context needs.
-8. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+8. To remove a passkey, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
+   the `credential_id` and `user_id` of the latter.
+9. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
    `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
@@ -278,7 +297,7 @@ that it needs nothing in their databases.
 names. A company's logins are taken where its id is set. The ids are public. The secret beside each stays
 with the TypeScript API, which needs both and does not start in production with one of them. Elsewhere
 an id without its secret counts here and not there. Without its id here, a company is missing from the
-answer and from `otherWays`, and a passkey may be called the only way in although a login of that company is linked. So before
+answer and from `otherWays`, and a passkey is called the only way in, and stays, although a login of that company is linked. So before
 the context is named, both go to `nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs`.
 Also see that the environment has both the id and the secret of a company, or neither.
 
@@ -291,7 +310,7 @@ Here such a time counts as none.
 at one of them is refused by the other, a link leads elsewhere, and a password cannot be changed at the one that takes
 our pages for others.
 
-`CHASE_SETS_MARKETPLACE_ORIGIN` is where the email about a changed password leads, as there. Without it, it leads to the
+`CHASE_SETS_MARKETPLACE_ORIGIN` is where the email about a changed password or a removed passkey leads, as there. Without it, it leads to the
 site the request was for.
 
 `REGISTRATION_ADMISSION_MODE`, `REGISTRATION_DISPOSABLE_EMAIL_MODE`, `REGISTRATION_DISPOSABLE_EMAIL_DOMAINS` and

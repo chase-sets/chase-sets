@@ -25,10 +25,14 @@ impl Providers {
         Answer::ok(json!({ "providers": named.collect::<Vec<_>>() }))
     }
 
-    /// The providers that are on of the linked logins that sign a person in, in the order of the
-    /// links. What cannot be gone through as a list of logins is a failure, not a person without one.
+    /// The linked logins that sign a person in, of the providers that are on, in the order of the
+    /// links: each with what the provider calls it. What cannot be gone through as a list of logins is a failure, not a person without one.
     /// `proven` is when they first proved an address or a number, if that ended what came before.
-    pub fn linked(&self, links: &Value, proven: Option<&str>) -> Result<Vec<&'static str>, Failed> {
+    pub fn linked(
+        &self,
+        links: &Value,
+        proven: Option<&str>,
+    ) -> Result<Vec<(&'static str, Value)>, Failed> {
         let links = match links {
             // The letters of a text are no logins either.
             Value::Null | Value::String(_) => return Ok(vec![]),
@@ -37,14 +41,12 @@ impl Providers {
         if !self.0.is_empty() && links.contains(&Value::Null) {
             return Err(rows::unread());
         }
-        let on = |link: &Value| self.0.iter().find(|name| link["providerName"] == **name);
+        let on = |link: &Value| {
+            let name = self.0.iter().find(|name| link["providerName"] == **name)?;
+            Some((*name, link["providerSubject"].clone()))
+        };
         let counts = |link: &&Value| proven.is_none_or(|proven| is_after(links, link, proven));
-        Ok(links
-            .iter()
-            .filter(counts)
-            .filter_map(on)
-            .copied()
-            .collect())
+        Ok(links.iter().filter(counts).filter_map(on).collect())
     }
 }
 
@@ -77,6 +79,11 @@ mod tests {
 
     #[test]
     fn a_login_counts_while_its_provider_is_on() {
+        let named = |on: &Providers, links: &Value| {
+            let linked = on.linked(links, None).ok()?;
+            assert!(linked.iter().all(|(_, subject)| subject == "1"));
+            Some(linked.into_iter().map(|(name, _)| name).collect::<Vec<_>>())
+        };
         let google = Providers(vec!["google"]);
         let link = |name: &str| json!({ "providerName": name, "providerSubject": "1" });
         for (links, found) in [
@@ -95,19 +102,14 @@ mod tests {
             (json!("google"), Some(vec![])),
             (json!(false), None),
         ] {
-            assert_eq!(google.linked(&links, None).ok(), found, "{links}");
+            assert_eq!(named(&google, &links), found, "{links}");
         }
         let none = Providers(vec![]);
-        assert_eq!(
-            none.linked(&json!([null, link("google")]), None),
-            Ok(vec![])
-        );
+        assert_eq!(named(&none, &json!([null, link("google")])), Some(vec![]));
         let both = Providers(vec!["google", "facebook"]);
         let links = json!([link("facebook"), link("google"), link("facebook")]);
-        assert_eq!(
-            both.linked(&links, None),
-            Ok(vec!["facebook", "google", "facebook"])
-        );
+        let found = Some(vec!["facebook", "google", "facebook"]);
+        assert_eq!(named(&both, &links), found);
     }
 
     #[test]

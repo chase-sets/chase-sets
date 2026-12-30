@@ -319,8 +319,15 @@ Auth keeps of it.
 1. The events, their order and their context are those of the internal route: they are the system's, not the
    person's.
 2. The first password of a person is two events, each in a transaction of its own: that they may sign in with one, and
-   Auth's id of it. What is so already is not stored again, so the same call finishes one that stopped in between.
+   Auth's id of it. So is the first passkey, and any other one is its id alone. What is so already is not stored
+   again, so the same call finishes one that stopped in between.
 3. A change that cannot be made is a failure (500), as Auth's TypeScript has no answer of its own for one either.
+4. Whom a login with another company lets in is told by a stream for each login, `logins.rs`: one person, nobody
+   yet, or nobody any more, because two were linked to it. Before that is read, the streams are brought up to date with
+   the links stored since the last time, in one transaction. Whoever does the same waits up to 2 seconds. To know
+   which links there are it waits for those who are storing events, and lets everybody go on before it stores
+   anything. These events are in no answer of Auth, as in the TypeScript.
+5. A login is named by a hash in all of it. What the company calls it is in no failure and in none of these events.
 
 ## Personal data
 

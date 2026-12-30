@@ -36,7 +36,7 @@ const notOurOwn: Readonly<Record<string, Headers>> = {
 const ofOurOwnPages: readonly (Guarded & Readonly<{ mayNameNone?: true; isNative?: true }>)[] = [
   { path: "/password", isNative: true },
   { path: "/password/confirm", isNative: true },
-  { path: `/passkeys/${id("pky", 1)}/remove` },
+  { path: `/passkeys/${id("pky", 1)}/remove`, isNative: true },
   // Told of another site it refuses, and takes a request that names none.
   { path: "/passkeys/register", body: { addToSignedInUser: true }, mayNameNone: true },
 ];

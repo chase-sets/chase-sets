@@ -1,11 +1,14 @@
 //! The passkeys of the person signed in: `features/sign-in/api/passkey-removal.ts`.
 
-use crate::providers::Providers;
+use crate::{
+    changes::{Ended, late},
+    providers::Providers,
+};
 use chase_sets_api_mounts::{
     Failed,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, Session, Type, column};
 use serde_json::{Map, Value, json};
 
 pub const OWN_SESSION: &str = "Only the person signed in can see or remove their passkeys.";
@@ -47,7 +50,8 @@ pub async fn listed(db: &Pool, providers: &Providers, user: &str) -> Result<Valu
         let first = first.get("id").and_then(Value::as_str);
         let first = first.ok_or_else(rows::unread)?;
         ways = by_email(db, user, first).await?;
-        ways.extend(linked(db, providers, user).await?);
+        let logins = logins(db, providers, user).await?;
+        ways.extend(logins.into_iter().map(|(provider, _)| provider));
     }
     Ok(told(items, ways))
 }
@@ -70,8 +74,31 @@ async fn by_email(db: &Pool, user: &str, passkey: &str) -> Result<Vec<&'static s
     Ok(BY_EMAIL.into_iter().filter(has).collect())
 }
 
-/// The providers that are on here of the logins linked to them that still sign them in.
-async fn linked(db: &Pool, providers: &Providers, user: &str) -> Result<Vec<&'static str>, Failed> {
+/// Whether they can sign in by email without a passkey, as whoever has the transaction sees it.
+pub async fn has_another_way(
+    session: &mut Session,
+    user: &str,
+    passkey: &str,
+) -> Result<bool, Ended> {
+    let of = [(&user as _, Type::TEXT), (&passkey as _, Type::TEXT)];
+    let rows = session.query(OTHER_WAYS, &of).await.map_err(late)?;
+    let Some(row) = rows.first() else {
+        return Ok(false);
+    };
+    for at in 0..BY_EMAIL.len() {
+        if column::<Option<bool>>(row, at)? == Some(true) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The logins linked to them that still sign them in, of the providers that are on here.
+pub async fn logins(
+    db: &Pool,
+    providers: &Providers,
+    user: &str,
+) -> Result<Vec<(&'static str, Value)>, Failed> {
     match rows::all(db, LINKS, &[Bind::Text(user)]).await?.pop() {
         Some(row) => providers.linked(&row["links"], row["proven"].as_str()),
         None => Ok(vec![]),

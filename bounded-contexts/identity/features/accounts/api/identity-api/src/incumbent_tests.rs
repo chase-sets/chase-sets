@@ -77,6 +77,7 @@ const ADDRESS_ROUTES: &str = include_str!("../../../../shipping-addresses/api/ro
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
+const OWNERSHIP: &str = include_str!("../../../../users/api/social-login-ownership.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
@@ -88,6 +89,8 @@ const COMMANDS: &str =
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const LISTS: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
+const EVENT_STORE: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
 const IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const WORDS: &str =
@@ -146,6 +149,120 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.post(\"/internal/auth/users/:id/password-credential\", async (c) => {",
             "\n  });\n",
             0x46a9_bc8d_92f8_6fb8,
+        ),
+        (
+            API,
+            "async function registerPasskeyCredentialForAuth(",
+            "\n}\n",
+            0xed41_8072_21a7_d28e,
+        ),
+        (
+            API,
+            "async function disablePasskeySignInForAuth(",
+            "\n}\n",
+            0xa3bb_6997_1a3f_4fc8,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/passkey-credential\", async (c) => {",
+            "\n  });\n",
+            0x9430_9d14_b1a4_558e,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/passkey-credential/disable\", async (c) => {",
+            "\n  });\n",
+            0x26f7_20eb_7ccb_70bc,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/social-login-subjects/resolve\", async (c) => {",
+            "\n  });\n",
+            0xe11d_40b3_ff38_c348,
+        ),
+        (
+            OWNERSHIP,
+            "const SOCIAL_LOGIN_LINKED = ",
+            "\nconst SIGNAL_USER_ID_LIMIT",
+            0x4843_4fb2_11fe_818a,
+        ),
+        (
+            OWNERSHIP,
+            "export function socialLoginLinkKey(",
+            "\n}\n",
+            0xe580_8e68_2f96_9b09,
+        ),
+        (
+            OWNERSHIP,
+            "function boundedString(",
+            "\n}\n",
+            0x7be1_f3ed_6209_9eb5,
+        ),
+        (
+            OWNERSHIP,
+            "export function parseSocialLoginResolveBody(",
+            "\n}\n",
+            0xdd27_1536_beee_9a1f,
+        ),
+        (
+            OWNERSHIP,
+            "function stringList(",
+            "\n}\n",
+            0x8926_1772_728e_31e3,
+        ),
+        (
+            OWNERSHIP,
+            "function readClaim(",
+            "\n}\n",
+            0x8a99_5957_1a16_a82f,
+        ),
+        (
+            OWNERSHIP,
+            "function readLinkFact(",
+            "\n}\n",
+            0x1d0d_b073_d3c8_0c1f,
+        ),
+        (
+            OWNERSHIP,
+            "async function readCatchUpHorizon(",
+            "\n}\n",
+            0x8723_5c7a_edca_9ef2,
+        ),
+        (
+            OWNERSHIP,
+            "export async function catchUpSocialLoginOwnership(",
+            "\n}\n",
+            0xcb57_4a36_c34d_3291,
+        ),
+        (
+            OWNERSHIP,
+            "async function hasLinkHistoryPastHorizon(",
+            "\n}\n",
+            0xedf3_a0ca_796c_95d6,
+        ),
+        (
+            OWNERSHIP,
+            "const CATCH_UP_SCOPE = ",
+            "\n",
+            0x886a_9e4a_61d7_78b6,
+        ),
+        (
+            OWNERSHIP,
+            "export async function resolveSocialLoginSubject(",
+            "\n}\n",
+            0x61e1_3038_f130_ab40,
+        ),
+        (
+            EVENT_STORE,
+            "export function gapSafeHeadSql(",
+            "\n}\n",
+            0x4a0f_1039_1bf0_7f65,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"AttachPasswordCredential\":\n",
+            "    case \"LinkSocialLogin\": {\n",
+            0x3770_5c01_50f2_512b,
         ),
         (
             API,

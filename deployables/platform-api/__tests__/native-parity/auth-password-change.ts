@@ -44,14 +44,22 @@ type How = Readonly<{
   proven?: string;
   /** Whether Identity knows that they sign in with this password, or does not know them. */
   known?: "with it" | "not at all";
+  /** Whether nobody confirmed the first address. */
+  isUnconfirmed?: true;
+  /** How many passkeys they have. */
+  passkeys?: number;
+  /** Their logins with a company, as Auth has them, and as Identity was told of them. */
+  links?: readonly unknown[];
+  logins?: readonly object[];
 }>;
-type Somebody = Readonly<{
+export type Somebody = Readonly<{
   user: string;
   email: string;
   password: string;
   headers: Readonly<Record<string, string>>;
   others: readonly Readonly<Record<string, string>>[];
   choice: string;
+  passkeys: readonly string[];
 }>;
 
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
@@ -63,7 +71,7 @@ const secrets: string[] = [];
 const known: string[] = [];
 
 /** Somebody new, the same on both sides, who has just signed in. */
-async function somebody({ databases }: Bench, how: How = {}): Promise<Somebody> {
+export async function somebody({ databases }: Bench, how: How = {}): Promise<Somebody> {
   const n = 1_000 + known.length;
   const user = id("usr", n);
   const email = `changes-${n}@example.test`;
@@ -73,8 +81,14 @@ async function somebody({ databases }: Bench, how: How = {}): Promise<Somebody> 
   ];
   const tokens = Array.from({ length: 1 + (how.others ?? 0) }, () => `session_${secretOf()}`);
   const choice = `acct_${randomBytes(18).toString("hex")}`;
+  const passkeys = Array.from({ length: how.passkeys ?? 0 }, (_, m) => ({
+    credential_id: id("pky", 10 * n + m),
+    user_id: user,
+    external_credential_id: secretOf(),
+    label: "",
+  }));
   known.push(user);
-  secrets.push(email, password, choice, ...tokens);
+  secrets.push(email, password, choice, ...tokens, ...passkeys.map((one) => one.external_credential_id));
   const verified = { type: "email", value: email, verifiedAt: "2026-12-01T00:00:00.000Z" };
   const profile = { displayName: `Changes ${n}`, givenName: "Changes", familyName: String(n) };
   const context = {
@@ -90,9 +104,9 @@ async function somebody({ databases }: Bench, how: How = {}): Promise<Somebody> 
       primary_email: how.hasNoAddress ? null : email,
       status: "active",
       contact_methods: how.hasNoAddress ? [] : [verified],
-      social_login_links: [],
+      social_login_links: how.links ?? [],
     });
-    const reached = how.hasNoAddress ? [] : [true, ...(how.reached ?? [])];
+    const reached = how.hasNoAddress ? [] : [!how.isUnconfirmed, ...(how.reached ?? [])];
     for (const [m, is_verified] of reached.entries())
       await insert(db, "auth_identity_user_emails", {
         email: m === 0 ? email : `also-${m}-${email}`,
@@ -117,6 +131,11 @@ async function somebody({ databases }: Bench, how: How = {}): Promise<Somebody> 
         updated_at: ago(day),
         ...how.row,
       });
+    for (const [m, passkey] of passkeys.entries()) {
+      const added = { created_at: ago((m + 1) * day), updated_at: ago((m + 1) * day) };
+      await insert(db, "identity_passkey_credentials", { ...passkey, ...added, public_key: "none" });
+      await insert(db, "identity_passkey_lookup", passkey);
+    }
     if (how.chooses)
       await insert(db, "identity_account_selection_tokens", {
         token_id: id("cmd", n),
@@ -164,6 +183,7 @@ async function somebody({ databases }: Bench, how: How = {}): Promise<Somebody> 
       ["auth-method-enabled", { authMethod: "password" }],
       ["password-credential-attached", { credentialId: id("crd", n) }],
     ] as const;
+    const has = passkeys.map(({ credential_id }) => ["passkey-registered", { credentialId: credential_id }] as const);
     await tell(databases.on(side, "identity"), "user", user, [
       [
         "created",
@@ -175,15 +195,18 @@ async function somebody({ databases }: Bench, how: How = {}): Promise<Somebody> 
         },
       ],
       ...(how.known === "with it" ? signsIn : []),
+      ...(has.length > 0 ? [["auth-method-enabled", { authMethod: "passkey" }] as const, ...has] : []),
+      ...(how.logins ?? []).map((login) => ["social-login-linked", login] as const),
     ]);
   }
   const [headers, ...others] = tokens.map((token) => ({ cookie: `${AUTH_SESSION_COOKIE_NAME}=${token}` }));
-  return { user, email, password, headers: headers!, others, choice };
+  const ids = passkeys.map((one) => one.credential_id);
+  return { user, email, password, headers: headers!, others, choice, passkeys: ids };
 }
 
-type By = Pick<Somebody, "headers"> | CallerName;
+export type By = Pick<Somebody, "headers"> | CallerName;
 /** From a page of ours, and a place nobody has asked from yet. */
-const asks = ({ at }: Bench, to: string, by: By, body: unknown, more = {}): Ask =>
+export const asks = ({ at }: Bench, to: string, by: By, body: unknown, more = {}): Ask =>
   typeof by === "string"
     ? at(to, by, { method: "POST", body, headers: { ...elsewhere(), ...ours, ...more } })
     : at(to, "nobody", { method: "POST", body, headers: { ...elsewhere(), ...ours, ...by.headers, ...more } });
@@ -194,8 +217,8 @@ const change = (bench: Bench, by: By, newPassword: unknown, currentPassword?: un
 const confirm = (bench: Bench, by: By, password: unknown, more = {}) => asks(bench, confirming, by, { password }, more);
 
 /** What was changed for somebody: emails, sign-ins that ended, and events of Identity. */
-type Did = readonly [emails: number, ended: number, recorded: number];
-async function did({ compare, databases }: Bench, name: string, { user }: Somebody, wanted: Did) {
+export type Did = readonly [emails: number, ended: number, recorded: number];
+export async function did({ compare, databases }: Bench, name: string, { user }: Somebody, wanted: Did) {
   const count = async (context: PlatformApiContextName, sql: string) => {
     const { rows } = await databases.on("native", context).query<{ count: string }>(sql, [user]);
     return Number(rows[0]!.count);

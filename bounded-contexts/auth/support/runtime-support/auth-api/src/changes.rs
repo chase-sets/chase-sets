@@ -34,7 +34,9 @@ const UNMADE: Failure = Failure::Epoch(std::borrow::Cow::Borrowed(
 
 /// `lockSignInCredentials`: whoever changes how a person signs in has both to the end of the transaction.
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))";
-const LOCKS: [&str; 2] = ["auth_password_change:", "auth_passkey_removal:"];
+/// What somebody who removes a passkey has alone.
+pub const REMOVAL: &str = "auth_passkey_removal:";
+const LOCKS: [&str; 2] = ["auth_password_change:", REMOVAL];
 /// `isEndedByFirstProof`
 const PROVEN_SINCE: &str = "SELECT 1 FROM auth_first_contact_proofs WHERE user_id = $1 \
     AND ended_earlier AND ($2::text::timestamptz IS NULL OR proven_at >= $2::text::timestamptz)";
@@ -252,8 +254,7 @@ impl Evidence<'_> {
     /// `requireStandingEvidence`, in the transaction that writes what rests on it.
     pub async fn stands(self, session: &mut Session) -> Result<(), Ended> {
         for lock in LOCKS {
-            let of = [(&lock as _, Type::TEXT), (&self.user as _, Type::TEXT)];
-            session.query(LOCK, &of).await.map_err(late)?;
+            hold(session, lock, self.user).await?;
         }
         let of = [
             (&self.user as _, Type::TEXT),
@@ -301,6 +302,13 @@ pub fn late(error: DbError) -> Ended {
         }
         error => error.into(),
     }
+}
+
+/// Waits until nobody else has this lock of a person, and has it to the end of the transaction.
+pub async fn hold(session: &mut Session, lock: &str, user: &str) -> Result<(), Ended> {
+    let of = [(&lock as _, Type::TEXT), (&user as _, Type::TEXT)];
+    session.query(LOCK, &of).await.map_err(late)?;
+    Ok(())
 }
 
 /// Changes the sign-in of one request.
