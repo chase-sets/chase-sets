@@ -816,6 +816,35 @@ response body, structured logs, and
 - `inbox-conflict`: the provider event was already recorded or won an insert
   race. The endpoint acknowledges it with 200 and no effect is replayed.
 
+A dispute whose webhook never arrives is still recorded. Once an hour the
+`payments.reconciliation` job lists Stripe's own dispute reports of the last 30
+days, which is as long as Stripe keeps them, for all payments at once. It
+leaves out reports of the last 15 minutes and those already recorded, and
+handles the rest as the webhook would, under the same provider event id. If the
+webhook still arrives, it is an `inbox-conflict`. One lookup handles at most 20
+reports and reads at most 500; the next ones handle the rest. Early fraud
+warnings and fraud reviews are not looked up.
+
+Each lookup writes a `payments_reconciliation_runs` row of kind
+`processor-dispute-reports`. `checked_count` says how many reports had been
+missed, and `summary` lists the provider event ids that were `recorded` and
+the `attention` items. A recorded id means that a webhook did not arrive or came
+late: if it happens more than once, check the deliveries and the enabled events
+of the payment webhook destination in Stripe. The worker logs the same result
+with `type=payments.missed-dispute-reports`, as a warning when there is
+something to look at:
+
+- `dispute-reports-not-listed`: Stripe did not answer, or its answer could not
+  be read. No row is written and the next pass asks again. If it stays, check
+  that the Stripe key may read events.
+- `dispute-report-list-incomplete`: there were more than 500 reports. The oldest
+  were not read. Compare the disputes in Stripe with the recorded ones.
+- `dispute-of-another-payment`: the report names a payment intent that is not our
+  payment's. Compare it with the payment in Stripe by its provider event id.
+- `dispute-report-not-recorded:<cause>`: handling failed. It is tried again every
+  hour for as long as Stripe lists the report. If it stays, look the dispute up
+  in Stripe by its provider event id and escalate to the Payments owner.
+
 Open Grafana's **Platform API Overview** panel, then filter the **Stripe Webhook
 Alerts** rules by `endpoint`. A signature-failure alert usually means a
 destination secret mismatch or an incomplete rotation. A handler-failure spike

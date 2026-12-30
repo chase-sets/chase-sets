@@ -481,6 +481,19 @@ export async function findPaymentIdByProcessorReference(
   return result.rows[0]?.payment_id ?? null;
 }
 
+/** Which of the processor's events the webhook has recorded already. */
+export async function listRecordedProviderEvents(
+  db: PgQueryable,
+  providerEventIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (providerEventIds.length === 0) return new Set();
+  const result = await db.query<{ provider_event_id: string }>(
+    "SELECT provider_event_id FROM payments_provider_webhook_events WHERE provider_event_id = ANY($1::text[])",
+    [providerEventIds],
+  );
+  return new Set(result.rows.map((row) => row.provider_event_id));
+}
+
 export async function getPaymentBySource(
   db: PgQueryable,
   sourceContext: string,
@@ -2214,6 +2227,14 @@ export async function listPaymentsNeedingReconciliation(
   );
 
   return result.rows.map(mapPaymentRow);
+}
+
+export async function hasReconciliationRunSince(db: PgQueryable, kind: string, since: Date): Promise<boolean> {
+  const result = await db.query(
+    "SELECT 1 FROM payments_reconciliation_runs WHERE kind = $1 AND completed_at > $2 LIMIT 1",
+    [kind, since.toISOString()],
+  );
+  return result.rows.length > 0;
 }
 
 export async function recordPaymentReconciliationRun(

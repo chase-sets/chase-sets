@@ -621,6 +621,15 @@ export interface PaymentProcessorGateway {
   retrievePaymentDisputes?(
     input: Readonly<{ processorPaymentReference: string }>,
   ): Promise<readonly ProcessorPaymentDispute[] | null>;
+  /**
+   * The dispute reports the processor made in a time range, for every payment, delivered or not. Oldest first, each as
+   * `parseWebhook` would return it. `complete` is false when there were more than are read at once; the oldest are then
+   * missing. Null when its answer does not say.
+   */
+  listDisputeReports?(input: Readonly<{ from: Date; until: Date }>): Promise<Readonly<{
+    reports: readonly PaymentProcessorWebhookEvent[];
+    complete: boolean;
+  }> | null>;
   submitDisputeEvidence?(
     input: SubmitProcessorDisputeEvidenceInput,
   ): Promise<SubmittedProcessorDisputeEvidence | ProcessorDisputeClosedWithoutEvidence>;
