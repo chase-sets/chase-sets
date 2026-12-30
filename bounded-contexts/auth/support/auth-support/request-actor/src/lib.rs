@@ -8,6 +8,7 @@ mod permissions;
 mod session;
 
 pub use credentials::Credentials;
+pub use permissions::of_role;
 
 use chase_sets_event_store::{Pool, Session, StoreError, Type, column, read_stream};
 use permissions::User;
@@ -54,6 +55,8 @@ pub struct Actor {
     pub permissions: Vec<&'static str>,
     /// The grant an agent acts under.
     pub agent_grant_id: Option<String>,
+    /// What that grant allows, as its row says it.
+    pub agent_scopes: Option<Vec<String>>,
 }
 
 impl Actor {
@@ -168,6 +171,11 @@ impl Actors {
             provenance: Provenance::LinkedPlatform,
             tenant_id: TENANT.to_owned(),
             permissions: permissions::of_agent(&grant.scopes, &membership.role, user.as_ref()),
+            agent_scopes: Some(
+                permissions::granted(&grant.scopes)
+                    .map(str::to_owned)
+                    .collect(),
+            ),
             user_id: grant.user_id,
             account_id: grant.account_id,
             membership_id: membership.id,
@@ -233,6 +241,7 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
         permissions: permissions::of_member(&membership.role, user.as_ref()),
         role_key: membership.role,
         agent_grant_id: None,
+        agent_scopes: None,
     }))
 }
 
@@ -293,6 +302,7 @@ async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Actor>, 
         role_key: "guest-buyer".to_owned(),
         permissions: vec!["guest-checkout.manage"],
         agent_grant_id: None,
+        agent_scopes: None,
     }))
 }
 

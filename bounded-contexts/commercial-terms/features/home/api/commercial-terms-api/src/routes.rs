@@ -273,6 +273,7 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: "platform-admin".into(),
             session_id: Some("ses_1".into()),
+            scopes: None,
         };
         let answers = (CONTEXT.answers)(&hosted);
         answers.answer_acting(rule, call, Some(acting)).await

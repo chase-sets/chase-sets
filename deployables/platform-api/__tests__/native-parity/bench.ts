@@ -16,6 +16,10 @@ type Grants = Readonly<Partial<Record<PlatformApiContextName, readonly string[]>
 /** The context whose routes are compared, and what they need. */
 export type Subject = Readonly<{
   context: PlatformApiContextName;
+  /** The native host's name for the routes that use the control tables, which are then in that context's database. */
+  control?: string;
+  /** The native host's name for routes that are no context's, where it has one of its own. */
+  mount?: string;
   /** What its paths begin with, where that is not its name. */
   prefix?: string;
   /** The other contexts whose databases take part, besides those every context needs. */
@@ -90,7 +94,8 @@ export type Bench = Readonly<{
 }>;
 
 export async function openBench(config: ParityConfig, subject: Subject): Promise<Bench> {
-  const { context, prefix = context, others, grants, seed } = subject;
+  const { context, control, mount = context, prefix = context, others, grants, seed } = subject;
+  const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -109,13 +114,13 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
     opened.push(databases.close);
     const { callers, secrets } = fixture!;
     const incumbent = (side: Side, only: boolean) =>
-      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"));
+      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), controlled);
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
     const behind = await incumbent("native", handledEvents);
     opened.push(behind.close);
     if (handledEvents) await runGroups(databases, alone, context);
-    const hosts = await nativeHosts(config, databases, behind.port, context);
+    const hosts = await nativeHosts(config, databases, behind.port, control ?? mount, controlled);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {

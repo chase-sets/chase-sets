@@ -91,6 +91,8 @@ pub enum Asked {
     Header(&'static str),
     /// This header is not there.
     NoHeader(&'static str),
+    /// The body is larger than so many bytes, or does not say how large it is.
+    Larger(usize),
 }
 
 impl Asked {
@@ -99,8 +101,15 @@ impl Asked {
             Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
             Self::Header(name) => headers.contains_key(name),
             Self::NoHeader(name) => !headers.contains_key(name),
+            Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
         }
     }
+}
+
+/// How long a request's body says it is.
+pub fn body_length(headers: &HeaderMap) -> Option<usize> {
+    let length = headers.get(http::header::CONTENT_LENGTH)?;
+    length.to_str().ok()?.parse().ok()
 }
 
 /// The routes one bounded context moves together, and the projections behind its reads.
@@ -254,6 +263,8 @@ pub struct Acting {
     pub role_key: String,
     /// The caller's session, where they have one.
     pub session_id: Option<String>,
+    /// What an agent was granted, as the grant says it. None for a person.
+    pub scopes: Option<Vec<String>>,
 }
 
 impl Acting {
@@ -368,7 +379,8 @@ impl Call {
     }
 }
 
-fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
+/// A header's text, each byte one character as in Node, with repeats joined.
+pub fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut values = headers.get_all(name).iter().peekable();
     values.peek()?;
     let latin1 = |value: &HeaderValue| -> String {
@@ -387,6 +399,7 @@ pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
     pub body: Value,
+    written: Option<Box<str>>,
     is_relayed: bool,
 }
 
@@ -396,12 +409,28 @@ impl Answer {
             status,
             headers: Vec::new(),
             body,
+            written: None,
             is_relayed: false,
         }
     }
 
+    /// One whose JSON is there as text already, as `JSON.stringify` writes it. It goes out as it is, and
+    /// its `body` is null.
+    pub fn written(text: String) -> Self {
+        Self {
+            written: Some(text.into()),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The text of one that was `written`.
+    pub fn take_written(&mut self) -> Option<String> {
+        self.written.take().map(String::from)
+    }
+
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
-    /// Only a `GET` that has stored nothing may: the host sends its caller 500 for any other.
+    /// Only one that has stored nothing may, and one that is no `GET` has to have read its body and said
+    /// that it changes only databases: the host sends its caller 500 for any other.
     pub fn relayed() -> Self {
         Self {
             is_relayed: true,
@@ -552,6 +581,7 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: role.into(),
             session_id: session.map(str::to_owned),
+            scopes: None,
         };
         assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
         assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());
@@ -599,6 +629,28 @@ mod tests {
         for (name, is_there) in [("Idempotency-Key", true), (READ_AFTER_WRITE, false)] {
             assert_eq!(is(Asked::Header(name), None), is_there, "{name}");
             assert_eq!(is(Asked::NoHeader(name), None), !is_there, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_large_body_is_told_by_the_length_it_says_it_has() {
+        for (length, is_larger) in [
+            (Some("0"), false),
+            (Some("10"), false),
+            (Some("11"), true),
+            (Some("99999999999999999999999"), true),
+            (Some("x"), true),
+            (None, true),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(length) = length {
+                headers.insert("content-length", HeaderValue::from_static(length));
+            }
+            assert_eq!(
+                Asked::Larger(10).by(None, &headers),
+                is_larger,
+                "{length:?}"
+            );
         }
     }
 
