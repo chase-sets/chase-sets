@@ -344,6 +344,7 @@ export const contextManifest = {
         "display-templates",
         "fields",
         "product-contents",
+        "product-measures",
         "reference-data",
         "source-observations",
       ],
