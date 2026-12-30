@@ -43,6 +43,7 @@ describe("production-recovery-mode", () => {
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS note text;",
         "CREATE TRIGGER orders_touch BEFORE UPDATE ON orders",
         "ON CONFLICT (id) DO UPDATE SET note = excluded.note",
+        "ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_state_check;",
       ],
       "bounded-contexts/inventory/ui/messages.ts": ['rename: "Rename to a shorter name"'],
     });
@@ -66,7 +67,12 @@ describe("production-recovery-mode", () => {
     ["infrastructure/platform-runtime/control-plane.ts", "TRUNCATE jobs, job_steps;"],
     ["bounded-contexts/auth/support/runtime-support/sessions.ts", "ALTER TABLE sessions RENAME TO old_sessions;"],
     ["bounded-contexts/auth/support/runtime-support/unlogged.ts", "ALTER TABLE pages SET UNLOGGED;"],
+    ["bounded-contexts/auth/support/runtime-support/sessions.ts", "ALTER TABLE sessions RENAME note TO remark;"],
+    ["bounded-contexts/auth/support/runtime-support/sessions.ts", "ALTER TABLE sessions DROP note;"],
+    ["bounded-contexts/auth/support/runtime-support/sessions.ts", "ALTER TABLE sessions ALTER note TYPE int;"],
+    ["bounded-contexts/public-presence/features/promo-bar/api/seed.ts", "  dataStep: clearUnbackedClaims,"],
     ["bounded-contexts/pricing/features/engine/read-model/migrations.ts", "UPDATE prices"],
+    ["bounded-contexts/pricing/features/engine/read-model/migrations.ts", "update prices set cents = 0"],
     ["bounded-contexts/pricing/features/engine/read-model/migrations/backfill.ts", "DELETE FROM prices"],
     ["bounded-contexts/pricing/features/engine/read-model/price-schema.ts", 'UPDATE "prices" SET cents = 0;'],
   ])("requires a precreated fork when %s adds %s", (filePath, line) => {
@@ -80,6 +86,7 @@ describe("production-recovery-mode", () => {
   it.each([
     ["infrastructure/event-core-postgres/event-store.ts", "event-store-contract"],
     ["infrastructure/event-core-postgres/schema.sql", "event-store-contract"],
+    ["infrastructure/event-core-postgres/owner-stream-reservation.ts", "event-store-contract"],
     ["infrastructure/event-core-postgres/native-event-store/src/store.rs", "event-store-contract"],
     ["infrastructure/event-core-postgres/native-owner-writes/src/journal.rs", "event-store-contract"],
     ["bounded-contexts/ordering/domain/order-upcaster.ts", "event-store-contract"],
@@ -107,13 +114,19 @@ describe("production-recovery-mode", () => {
   });
 
   it("requires a precreated fork when the release's own text cannot be read", () => {
-    const changedFilesJson = '["deployables/admin-web/app/routes/index.tsx"]';
     const unread = {
       mode: "precreated-fork",
       restorePointRequired: true,
       matchedRules: [{ ruleId: "release-diff-unread" }],
     };
-    for (const baseCommit of [undefined, "", "main", "c".repeat(40)]) {
+    const files = '["deployables/admin-web/app/routes/index.tsx"]';
+    for (const [baseCommit, changedFilesJson] of [
+      [undefined, files],
+      ["", files],
+      ["", "[]"],
+      ["main", files],
+      ["c".repeat(40), files],
+    ]) {
       const options = { releaseCommit: RELEASE_COMMIT, baseCommit, changedFilesJson, forceRestorePoint: false };
       const { record, passesRecoveryModeGate } = classifyProductionRecoveryMode({
         ...options,
@@ -152,13 +165,22 @@ describe("production-recovery-mode", () => {
     const base = git("rev-parse", "HEAD");
     const release = commit({
       "bounded-contexts/a/schema.ts": "DROP TABLE before;\nDROP TABLE after;\n",
-      "infrastructure/kärt/new.sql": "TRUNCATE jobs;\n",
+      "infrastructure/kärt/new.sql": "TRUNCATE jobs;\n++ b/other.ts\n",
+      "infrastructure/raw.ts": "a\0b\nDROP TABLE raw;\n",
       "docs/notes.md": "DROP TABLE docs;\n",
     });
     expect(readAddedLines(base, release, { cwd: root })).toEqual([
       { filePath: "bounded-contexts/a/schema.ts", line: "DROP TABLE after;" },
       { filePath: "infrastructure/kärt/new.sql", line: "TRUNCATE jobs;" },
+      { filePath: "infrastructure/kärt/new.sql", line: "++ b/other.ts" },
+      { filePath: "infrastructure/raw.ts", line: "a\0b" },
+      { filePath: "infrastructure/raw.ts", line: "DROP TABLE raw;" },
     ]);
+
+    // Windows cannot create such a name, so the diff is given as git prints it.
+    const quoted =
+      'diff --git "a/x\\ty.ts" "b/x\\ty.ts"\n--- /dev/null\n+++ "b/x\\ty.ts"\n@@ -0,0 +1 @@\n+DROP TABLE a;\n';
+    expect(() => readAddedLines(base, release, { exec: () => quoted })).toThrow("quoted name");
   });
 
   it("is given the base commit of the changed files by the release workflow", () => {
@@ -172,6 +194,7 @@ describe("production-recovery-mode", () => {
     const result = classifyProductionRecoveryMode({
       releaseCommit: RELEASE_COMMIT,
       changedFilesJson: "[]",
+      baseCommit: BASE_COMMIT,
       forceRestorePoint: true,
       recoveryReason: "launch desk requested hot restore point",
       checkedAt: "2026-07-01T12:00:00.000Z",
@@ -233,6 +256,8 @@ describe("production-recovery-mode", () => {
     const options = parseProductionRecoveryModeArgs([
       "--release-commit",
       RELEASE_COMMIT,
+      "--base-commit",
+      BASE_COMMIT,
       "--changed-files-file",
       filePath,
       "--checked-at",
@@ -253,6 +278,8 @@ describe("production-recovery-mode", () => {
     const options = parseProductionRecoveryModeArgs([
       "--release-commit",
       RELEASE_COMMIT,
+      "--base-commit",
+      BASE_COMMIT,
       "--changed-files-file",
       filePath,
       "--checked-at",

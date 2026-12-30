@@ -17,7 +17,7 @@ const PRECREATED_FORK_RULES = [
   {
     id: "event-store-contract",
     pattern:
-      /(?:event-store|eventstore|upcaster|event-upcaster|stored-events?)|^infrastructure\/event-core-postgres\/(?:schema\.|native-owner-writes\/src\/)/i,
+      /(?:event-store|eventstore|upcaster|event-upcaster|stored-events?)|^infrastructure\/event-core-postgres\/(?:schema\.|owner-stream-reservation\.|native-owner-writes\/src\/)/i,
     reason: "Event-store format, stored-event handling, or upcaster code changed.",
   },
   {
@@ -32,13 +32,26 @@ const PRECREATED_FORK_RULES = [
   },
 ];
 
-// Adding a table, column or index leaves stored rows as they are. These statements do not.
-const DESTRUCTIVE_STATEMENT =
-  /\bDROP\s+(?:TABLE|COLUMN|SCHEMA|TYPE|SEQUENCE)\b|\bTRUNCATE\s+[\w"$]|\bALTER\s+COLUMN\b|\bSET\s+(?:UN)?LOGGED\b/i;
-const RENAME_STATEMENT = /\bRENAME\s+(?:TO|COLUMN|CONSTRAINT)\b/;
+// Adding a table, column or index leaves stored rows as they are. These statements do not. They count in any file.
+const DESTRUCTIVE_STATEMENTS = [
+  /\bDROP\s+(?:TABLE|COLUMN|SCHEMA|TYPE|SEQUENCE)\b/i,
+  /\bALTER\s+TABLE\b.*\bDROP\s+(?!(?:CONSTRAINT|DEFAULT|NOT|EXPRESSION|IDENTITY)\b)[\w"$]/i,
+  /\bTRUNCATE\s+[\w"$]/i,
+  /\bALTER\s+COLUMN\b/i,
+  /\bALTER\s+[\w"]+\s+(?:SET\s+DATA\s+)?TYPE\b/i,
+  /\bSET\s+(?:UN)?LOGGED\b/i,
+  /\bRENAME\s+(?:TO|COLUMN|CONSTRAINT|[\w"]+\s+TO)\b/,
+  /\balter\s+table\b.*\brename\b/i,
+];
+// The hook with which a registered migration rewrites rows. Its statements may stand in any file.
+const MIGRATION_DATA_STEP = /\bdataStep\b/;
 // Ordinary code updates and deletes rows all the time. A schema or migration file does it once, to rows already stored.
 const SCHEMA_FILE = /(?:schema|migrations?)[^/]*\.[a-z]+$|\/migrations?\//i;
-const ROW_REWRITE = /\bDELETE\s+FROM\b|\bUPDATE\s+(?:ONLY\s+)?(?!(?:SET|ON|OF|OR|SKIP|NOWAIT)\b)[\w."$]/;
+const ROW_REWRITES = [
+  /\bDELETE\s+FROM\b/i,
+  /\bUPDATE\s+(?:ONLY\s+)?(?!(?:SET|ON|OF|OR|SKIP|NOWAIT)\b)[\w."$]/,
+  /\bupdate\s+(?:only\s+)?[\w."$]+\s+set\b/i,
+];
 const STORED_DATA_REASON = "A statement that drops, rewrites or renames stored data was added.";
 const STATEMENT_FILES = ["bounded-contexts", "contracts", "deployables", "infrastructure"].flatMap((root) =>
   ["js", "mjs", "rs", "sql", "ts"].map((extension) => `:(glob)${root}/**/*.${extension}`),
@@ -48,11 +61,11 @@ export function storedDataMatches(addedLines) {
   const matches = new Map();
   for (const { filePath, line } of addedLines) {
     if (matches.has(filePath) || isTestOnlyOrDocumentationFile(filePath)) continue;
-    const found =
-      DESTRUCTIVE_STATEMENT.test(line) ||
-      RENAME_STATEMENT.test(line) ||
-      (SCHEMA_FILE.test(filePath) && ROW_REWRITE.test(line));
-    if (found) matches.set(filePath, { filePath, ruleId: "stored-data-statement", reason: STORED_DATA_REASON });
+    const statements = SCHEMA_FILE.test(filePath)
+      ? [...DESTRUCTIVE_STATEMENTS, MIGRATION_DATA_STEP, ...ROW_REWRITES]
+      : [...DESTRUCTIVE_STATEMENTS, MIGRATION_DATA_STEP];
+    if (statements.some((statement) => statement.test(line)))
+      matches.set(filePath, { filePath, ruleId: "stored-data-statement", reason: STORED_DATA_REASON });
   }
   return [...matches.values()];
 }
@@ -60,7 +73,7 @@ export function storedDataMatches(addedLines) {
 export function readAddedLines(baseCommit, releaseCommit, { exec = execFileSync, cwd } = {}) {
   const diff = exec(
     "git",
-    ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-color", "--no-renames", "--unified=0"].concat(
+    ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-color", "--no-renames", "--text", "--unified=0"].concat(
       ["--src-prefix=a/", "--dst-prefix=b/", `${baseCommit}...${releaseCommit}`, "--"],
       STATEMENT_FILES,
     ),
@@ -68,9 +81,15 @@ export function readAddedLines(baseCommit, releaseCommit, { exec = execFileSync,
   );
   const lines = [];
   let filePath = "";
+  let inHeader = false;
   for (const text of diff.split("\n")) {
-    if (text.startsWith("+++ b/")) filePath = text.slice("+++ b/".length);
-    else if (text.startsWith("+") && !text.startsWith("+++ ")) lines.push({ filePath, line: text.slice(1) });
+    // A file header can only follow the "---" header, so an added line that looks like one stays an added line.
+    if (inHeader && text.startsWith("+++ ")) {
+      inHeader = false;
+      if (text !== "+++ /dev/null" && !text.startsWith("+++ b/")) throw new Error("a changed file has a quoted name");
+      filePath = text.slice("+++ b/".length);
+    } else if (text.startsWith("diff --git ")) inHeader = true;
+    else if (!inHeader && text.startsWith("+")) lines.push({ filePath, line: text.slice(1) });
   }
   return lines;
 }
@@ -141,7 +160,9 @@ export function classifyProductionRecoveryMode(options, dependencies = {}) {
     })),
   );
 
-  if (runtimeFiles.length > 0) matches.push(...releaseStoredDataMatches(options, dependencies));
+  // An empty list proves nothing when there was no base to compare with.
+  if (runtimeFiles.length > 0 || !isCommitSha(options.baseCommit))
+    matches.push(...releaseStoredDataMatches(options, dependencies));
 
   let mode = "pitr";
   let reason =
