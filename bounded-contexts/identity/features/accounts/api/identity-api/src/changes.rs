@@ -28,8 +28,8 @@ const LIMITS: &str = "SET LOCAL lock_timeout = '2s'; SET LOCAL statement_timeout
 /// What two changes that depend on the same account hold in turn: `lockEligibilityScopes`.
 const SCOPE: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 7168))";
 /// What is written after it can be taken back while what is held stays held.
-const KEEP: &str = "SAVEPOINT identity_owner_work";
-const TAKE_BACK: &str = "ROLLBACK TO SAVEPOINT identity_owner_work";
+pub const KEEP: &str = "SAVEPOINT identity_owner_work";
+pub const TAKE_BACK: &str = "ROLLBACK TO SAVEPOINT identity_owner_work";
 
 /// What came of an attempt.
 #[derive(Clone, Debug, PartialEq)]
@@ -214,19 +214,13 @@ impl<'a> Changes<'a> {
         acting: Option<&'a Acting>,
         trace: Option<Trace>,
     ) -> Self {
-        let context = Context {
-            tenant_id: caller.tenant_id.clone(),
-            performed_by_user_id: caller.user_id.clone(),
-            for_account_id: caller.account_id.clone(),
-            trace,
-        };
         Self {
             db,
             marketplace,
             caller,
             role: acting.map_or("", |acting| &acting.role_key),
             is_admin: acting.is_some_and(Acting::is_platform_admin),
-            context,
+            context: context(caller, trace),
         }
     }
 
@@ -361,7 +355,9 @@ impl<'a> Changes<'a> {
         let try_once = || self.try_once(attempt, request, &owner, seen.len(), scope.as_ref());
         let mut tried = try_once().await;
         if matches!(tried, Err(Stop::Closing)) {
-            if !closing::drive(self.db, self.marketplace, attempt.id).await? {
+            let key = closing::key(attempt.action.kind(), attempt.id);
+            let closure = closing::drive(self.db, self.marketplace, &key).await?;
+            if !closure.pending.is_empty() {
                 return Err(Stop::Unknown);
             }
             tried = try_once().await;
@@ -389,14 +385,15 @@ impl<'a> Changes<'a> {
         if !matches!(made, Err(Stop::Closing)) {
             return finish(&mut session, made).await;
         }
-        let begun = self.begin_closing(&mut session, attempt.id).await;
+        let begun = self.begin_closing(&mut session, attempt).await;
         finish(&mut session, begun).await?;
         Err(Stop::Closing)
     }
 
-    async fn begin_closing(&self, session: &mut Session, id: &str) -> Result<(), Stop> {
+    async fn begin_closing(&self, session: &mut Session, attempt: Attempt<'_>) -> Result<(), Stop> {
         session.batch(TAKE_BACK).await?;
-        Ok(closing::begin(self.db, session, id).await?)
+        let key = closing::key(attempt.action.kind(), attempt.id);
+        Ok(closing::begin(self.db, session, &key).await?)
     }
 
     async fn decide(
@@ -501,10 +498,12 @@ impl<'a> Changes<'a> {
                 events: &[],
             });
         }
-        let is_member = attempt.action.kind() == Kind::Membership;
-        if is_member && !changed.is_empty() && !closing::close(self.db, session, attempt.id).await?
-        {
-            return Err(Stop::Closing);
+        let mut kinds = changed.iter().map(|change| change.event.kind);
+        if kinds.any(|kind| closing::ENDING.contains(&kind)) {
+            let key = closing::key(attempt.action.kind(), attempt.id);
+            if !closing::close(self.db, session, &key).await? {
+                return Err(Stop::Closing);
+            }
         }
         let stored = append_identified(session, &appends).await?;
         let last = stored.get(1).and_then(|events| events.last());
@@ -531,14 +530,15 @@ impl<'a> Changes<'a> {
             let scope = json!([NAME, tenant, "consent", sort, subject, policy]);
             return Ok(Some(scope));
         }
-        let of = |account: &str| json!([NAME, tenant, "account", account]);
         if action.kind() == Kind::Membership {
             let mut events = seen.iter();
             let granted = events.find(|event| event.kind == members::GRANTED);
             let account = granted.and_then(|event| members::account_of(&event.payload));
-            return Ok(Some(of(account.ok_or(Stop::Unknown)?)));
+            let account = account.ok_or(Stop::Unknown)?;
+            return Ok(Some(account_scope(tenant, account)));
         }
-        Ok(action.holds_account().then(|| of(account)))
+        let scope = || account_scope(tenant, account);
+        Ok(action.holds_account().then(scope))
     }
 
     /// The caller's account, when there is such an account: `assertNewEligibility`.
@@ -699,14 +699,29 @@ async fn is_current(session: &mut Session, id: &str, history: &[Recorded]) -> Re
     }
 }
 
-pub async fn begin(session: &mut Session) -> Result<(), Stop> {
+/// Whose events those of a request are.
+pub fn context(caller: &Caller, trace: Option<Trace>) -> Context {
+    Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace,
+    }
+}
+
+/// What is held while something changes that depends on an account.
+pub fn account_scope(tenant: &str, account: &str) -> Value {
+    json!([NAME, tenant, "account", account])
+}
+
+pub async fn begin(session: &mut Session) -> Result<(), DbError> {
     session.begin().await?;
     session.batch(LIMITS).await?;
     Ok(())
 }
 
 /// Until the transaction ends nobody else who holds the same goes on: `lockEligibilityScopes`.
-pub async fn hold(session: &mut Session, scope: &Value) -> Result<(), Stop> {
+pub async fn hold(session: &mut Session, scope: &Value) -> Result<(), DbError> {
     let scope = js::stringify(scope);
     session.query(SCOPE, &[(&scope, Type::TEXT)]).await?;
     Ok(())

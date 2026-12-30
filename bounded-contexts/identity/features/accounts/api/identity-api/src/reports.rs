@@ -74,7 +74,7 @@ impl Report {
 }
 
 /// `parseAccountId`
-fn is_account(id: &str) -> bool {
+pub fn is_account(id: &str) -> bool {
     let is_part = |byte: u8| byte.is_ascii_alphanumeric() || b"_-".contains(&byte);
     id.strip_prefix("acc_")
         .is_some_and(|rest| (1..=128).contains(&rest.len()) && rest.bytes().all(is_part))

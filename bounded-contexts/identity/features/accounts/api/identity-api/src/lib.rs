@@ -4,6 +4,7 @@
 //!
 //! Most of it is personal data. Nothing here may put a value it has read into a failure or a log.
 
+mod account_commands;
 mod accounts;
 mod addresses;
 mod api_keys;
@@ -12,6 +13,7 @@ mod books;
 mod changes;
 mod closing;
 mod cohort;
+mod commands;
 mod consents;
 mod display;
 mod fences;
@@ -29,6 +31,7 @@ mod preferences;
 mod reports;
 mod routes;
 mod shapes;
+mod user_commands;
 mod users;
 
 pub use routes::CONTEXT;

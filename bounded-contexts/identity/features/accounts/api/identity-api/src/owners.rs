@@ -9,10 +9,11 @@ use crate::{
     names,
     shapes::{self, ROLES},
 };
-use chase_sets_event_store::{NewEvent, Recorded};
+use chase_sets_event_store::{NewEvent, Recorded, Stored};
 use chase_sets_identity_account_state::fold;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 pub const RENAMED: &str = "identity.user.profile-updated";
 pub const INVITED: &str = "identity.invitation.created";
@@ -127,6 +128,16 @@ pub enum Owner {
 impl Owner {
     /// `validateOwnerHistory`
     pub fn told(kind: Kind, id: &str, tenant: &str, history: &[Recorded]) -> Result<Self, Invalid> {
+        let history = of(tenant, history)?.iter();
+        Self::of(kind, id, history.map(|recorded| &recorded.event))
+    }
+
+    /// The same of events whose tenant nobody asks after.
+    pub fn of<'a>(
+        kind: Kind,
+        id: &str,
+        history: impl Iterator<Item = &'a Stored> + Clone,
+    ) -> Result<Self, Invalid> {
         let mut owner = match kind {
             Kind::User => Self::User(User::default()),
             Kind::Invitation => Self::Invitation(Invitation::default()),
@@ -135,13 +146,12 @@ impl Owner {
             Kind::Consent => Self::Consent(Box::default()),
             Kind::Membership => Self::Membership(Member::default()),
         };
-        for Recorded { event, .. } in of(tenant, history)? {
+        for event in history.clone() {
             owner.take(id, &event.kind, &event.payload)?;
         }
         if kind == Kind::Account {
             // What was done to enforce a policy has rules of its own.
-            let events = history.iter().map(|recorded| &recorded.event);
-            let events = events.map(|event| (event.kind.as_str(), &event.payload));
+            let events = history.map(|event| (event.kind.as_str(), &event.payload));
             fold(events).map_err(|_| Invalid)?;
         }
         Ok(owner)
@@ -245,7 +255,9 @@ pub fn account(
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Account {
     /// None until it is made.
-    status: Option<&'static str>,
+    pub status: Option<&'static str>,
+    /// Each once and in order.
+    pub badges: BTreeSet<String>,
     name: String,
     display_name: String,
 }
@@ -262,6 +274,13 @@ impl Account {
             ("closed", _) => Some("closed"),
             (_, as_it_was) => as_it_was,
         };
+        if let Some(badge) = payload["badgeKey"].as_str() {
+            if kind == "badge-assigned" {
+                self.badges.insert(badge.to_owned());
+            } else {
+                self.badges.remove(badge);
+            }
+        }
         if ["created", "profile-updated"].contains(&kind) {
             let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
             self.name = text("name");
@@ -299,11 +318,24 @@ impl Account {
 /// A person, as far as a change needs them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct User {
-    is_made: bool,
-    is_suspended: bool,
+    pub is_made: bool,
+    pub is_suspended: bool,
+    /// Where they are reached.
+    pub contacts: Vec<Contact>,
+    /// How they may sign in.
+    pub ways: BTreeSet<String>,
     display_name: String,
     given_name: String,
     family_name: String,
+}
+
+/// A way to reach a person.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Contact {
+    pub id: String,
+    /// `email` or `phone`.
+    pub sort: String,
+    pub value: String,
 }
 
 impl User {
@@ -311,13 +343,40 @@ impl User {
     fn take(&mut self, id: &str, kind: &str, payload: &Value) -> Result<(), Invalid> {
         let kind = kind.strip_prefix("identity.user.").ok_or(Invalid)?;
         comes(self.is_made, kind, &payload["userId"], id)?;
+        let text = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
         match kind {
             "created" | "profile-updated" => {
-                let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
                 self.is_made = true;
-                self.display_name = text("displayName");
-                self.given_name = text("givenName");
-                self.family_name = text("familyName");
+                self.display_name = text(payload, "displayName");
+                self.given_name = text(payload, "givenName");
+                self.family_name = text(payload, "familyName");
+                // Events from before there was one say an email alone.
+                let first = match payload.get("primaryContactMethod") {
+                    Some(first) => Contact {
+                        id: text(first, "contactMethodId"),
+                        sort: text(first, "type"),
+                        value: text(first, "value"),
+                    },
+                    None => Contact {
+                        id: format!("{id}-primary-email"),
+                        sort: "email".into(),
+                        value: text(payload, "primaryEmail"),
+                    },
+                };
+                if kind == "created" && !first.value.is_empty() {
+                    self.contacts.push(first);
+                }
+            }
+            "contact-method-added" => self.contacts.push(Contact {
+                id: text(payload, "contactMethodId"),
+                sort: text(payload, "contactMethodType"),
+                value: text(payload, "value"),
+            }),
+            "auth-method-enabled" => {
+                self.ways.insert(text(payload, "authMethod"));
+            }
+            "auth-method-disabled" => {
+                self.ways.remove(&text(payload, "authMethod"));
             }
             "suspended" => self.is_suspended = true,
             "reactivated" => self.is_suspended = false,
@@ -352,8 +411,8 @@ impl User {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Invitation {
     /// None until it is made.
-    account: Option<String>,
-    status: &'static str,
+    pub account: Option<String>,
+    pub status: &'static str,
     /// When it ends, in milliseconds.
     until: Option<i64>,
 }

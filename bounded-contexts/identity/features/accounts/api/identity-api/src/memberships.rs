@@ -1,15 +1,25 @@
 //! Who belongs to an account: `memberships/api/route.ts`, `memberships/api/reader.ts` and
 //! `memberships/read-model/queries.ts`.
 
-use crate::{Row, list::List};
+use crate::{
+    Row,
+    commands::{Commands, Ended, refused},
+    list::List,
+    members::{GRANTED, Member},
+    owners::{event, is_grantable, rank},
+};
 use chase_sets_api_mounts::{
-    Answer, Caller, Failed, Query,
+    Acting, Answer, Caller, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
+use chase_sets_projection_runner::js;
+use http::StatusCode;
 use serde_json::{Value, json};
 
 pub const NOT_FOUND: &str = "Membership not found.";
+pub const NO_SUCH_ROLE: &str =
+    "Role key is invalid. Valid role keys: owner, manager, fulfillment, viewer.";
 
 pub const MEMBERSHIPS: List = List {
     columns: "memberships.membership_id, memberships.user_id, users.display_name AS user_display_name, \
@@ -148,6 +158,46 @@ pub async fn one(
     }
     let seen = Reader::of(caller, is_admin).one(row);
     Ok(seen.map_or_else(crate::forbidden, |row| Answer::ok(Value::Object(row))))
+}
+
+/// `POST /memberships`: somebody belongs to an account, in a role that is not above that of who asks. Whether
+/// there is such a person or account is not looked at.
+pub async fn grant(
+    commands: &Commands<'_>,
+    account: &str,
+    acting: &Acting,
+    body: &Value,
+) -> Result<Answer, Ended> {
+    let id = |name: &str, prefix| {
+        let given = body[name].as_str().unwrap_or_default();
+        crate::id(given, prefix, name)
+    };
+    let membership = id("membershipId", "mbr")?;
+    let (user, of) = (id("userId", "usr")?, id("accountId", "acc")?);
+    if !acting.is_platform_admin() && account != of {
+        return Err(crate::forbidden().into());
+    }
+    let role = js::trim(body["roleKey"].as_str().unwrap_or_default());
+    if !is_grantable(role) {
+        return Err(refused(NO_SUCH_ROLE));
+    }
+    if rank(&acting.role_key).is_none_or(|own| rank(role) > Some(own)) {
+        return Err(crate::forbidden().into());
+    }
+    let done = commands.carry_out(membership, |member: &Member| {
+        if member.account().is_some() {
+            return Err(refused("Membership has already been created."));
+        }
+        let granted = json!({
+            "membershipId": membership,
+            "userId": user,
+            "accountId": of,
+            "roleKey": role,
+        });
+        Ok(Some(event(GRANTED, granted)))
+    });
+    let told = done.await?.told(membership);
+    Ok(Answer::new(StatusCode::CREATED, told))
 }
 
 #[cfg(test)]

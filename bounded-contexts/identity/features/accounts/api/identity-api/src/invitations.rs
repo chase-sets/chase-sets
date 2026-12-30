@@ -1,15 +1,23 @@
 //! Who is asked to join an account: `invitations/api/route.ts`, `getInvitationForRead` and
 //! `invitations/read-model/queries.ts`. What proves an invitation is never read out of its stream.
 
-use crate::{Row, history, id, list::List};
+use crate::{
+    Row,
+    commands::{Commands, Ended, refused},
+    history, id,
+    list::List,
+    owners::{Invitation, event},
+};
 use chase_sets_api_mounts::{
     Answer, Caller, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
-use serde_json::Value;
+use http::StatusCode;
+use serde_json::{Value, json};
 
 pub const NOT_FOUND: &str = "Invitation not found.";
+const DECLINED: &str = "identity.invitation.declined";
 
 pub const INVITATIONS: List = List {
     columns: "invitations.invitation_id, invitations.account_id, accounts.display_name AS account_display_name, \
@@ -56,12 +64,40 @@ pub async fn one(
         Ok(invitation) => invitation,
         Err(refused) => return Ok(refused),
     };
-    let sql = INVITATIONS.one("invitations.invitation_id");
-    let row = rows::all(db, &sql, &[Bind::Text(invitation)]).await?.pop();
-    let stream = history::invitation(db, invitation).await?;
-    let row = merged(stream, row);
+    let row = read(db, invitation).await?;
     let own = ("account_id", caller.account_id.as_str());
     Ok(crate::owned(row, own, is_admin, NOT_FOUND))
+}
+
+/// `getInvitationForRead`
+async fn read(db: &Pool, invitation: &str) -> Result<Option<Row>, Failed> {
+    let sql = INVITATIONS.one("invitations.invitation_id");
+    let row = rows::all(db, &sql, &[Bind::Text(invitation)]).await?.pop();
+    Ok(merged(history::invitation(db, invitation).await?, row))
+}
+
+/// `POST /invitations/:id/decline`, by who may manage it. Whoever is invited declines by what they were sent.
+pub async fn decline(
+    commands: &Commands<'_>,
+    account: &str,
+    is_admin: bool,
+    id: &str,
+) -> Result<Answer, Ended> {
+    let row = read(commands.db, id).await?;
+    let found = crate::owned(row, ("account_id", account), is_admin, NOT_FOUND);
+    if found.status != StatusCode::OK {
+        return Err(found.into());
+    }
+    let done = commands.carry_out(id, |invitation: &Invitation| {
+        if invitation.account.is_none() {
+            return Err(refused("Invitation must be created first."));
+        }
+        if invitation.status != "pending" {
+            return Err(refused("Only pending invitations can change."));
+        }
+        Ok(Some(event(DECLINED, json!({}))))
+    });
+    Ok(Answer::ok(done.await?.told(id)))
 }
 
 /// `invitationRowFromState`: the stream is ahead of the row, which has the names and when it changed.

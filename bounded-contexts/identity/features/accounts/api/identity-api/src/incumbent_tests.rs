@@ -3,8 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, accounts, addresses, api_keys, attempts::Action, cohort,
-    consents, fences, hub, invitations, memberships, owners, preferences, reports, users,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
+    attempts::Action, cohort, consents, fences, hub, invitations, memberships, owners, preferences,
+    reports, user_commands, users,
 };
 use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
 use http::Method;
@@ -14,6 +15,7 @@ const API: &str = include_str!("../../../../../api.ts");
 const ACCOUNT_ROUTES: &str = include_str!("../../route.ts");
 const ACCOUNT_RUNTIME: &str = include_str!("../../runtime.ts");
 const ACCOUNT_DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const ENFORCEMENT: &str = include_str!("../../account-enforcement.ts");
 const ACCOUNT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const ACCOUNT_SCHEMA: &str = include_str!("../../../read-model/schema.ts");
 const REPORT_ROUTES: &str = include_str!("../../../../account-profile-reports/api/route.ts");
@@ -75,11 +77,14 @@ const ADDRESS_ROUTES: &str = include_str!("../../../../shipping-addresses/api/ro
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
+const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
 const USER_QUERIES: &str = include_str!("../../../../users/read-model/queries.ts");
 const USER_SCHEMA: &str = include_str!("../../../../users/read-model/schema.ts");
 const SHOWN: &str = include_str!("../../../../../support/shell-support/current-actor-display.ts");
+const COMMANDS: &str =
+    include_str!("../../../../../../../contracts/event-core/aggregate-command-handler.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const LISTS: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
@@ -1055,6 +1060,150 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x9fcd_b621_2c88_3db2,
         ),
+        (
+            COMMANDS,
+            "export function createAggregateCommandHandler<",
+            "",
+            0xfbed_15c0_cfc4_5a32,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "  async function append(",
+            "\n  return {",
+            0xb4b7_b492_b4b5_7981,
+        ),
+        (
+            ACCOUNT_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x521f_9682_e434_7608,
+        ),
+        (
+            ACCOUNT_ROUTES,
+            "  app.post(\"/:id/suspend\", async (c) => {",
+            "\n  app.post(\"/:id/close\"",
+            0x91f2_9cac_804e_6d71,
+        ),
+        (
+            ACCOUNT_ROUTES,
+            "  app.post(\"/:id/badges\", async (c) => {",
+            "\n  app.get(",
+            0x59d9_44fc_42a6_63fa,
+        ),
+        (
+            ENFORCEMENT,
+            "export async function readAccountEnforcementRequest<",
+            "",
+            0x17c3_b5e1_9fb8_0e33,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "    case \"CreateAccount\": {\n",
+            "    case \"UpdateAccountProfile\": {\n",
+            0xe3c2_1d15_e81d_071a,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "    case \"SuspendAccount\": {\n",
+            "    case \"CloseAccount\": {\n",
+            0x0768_2b5f_404e_aeef,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "    case \"AssignAccountBadge\":\n",
+            "\n};\n",
+            0x38aa_4c59_48e9_4c77,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "function parseNewAccountEnforcementData<",
+            "function evolveAccountEnforcement(",
+            0xb92a_010c_af91_09ae,
+        ),
+        (
+            TYPED_IDS,
+            "export function parseSupportRequestId(",
+            "\n}\n",
+            0xb8f4_3e48_aa69_7ba7,
+        ),
+        (
+            USER_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xe5c6_9a71_6875_4394,
+        ),
+        (
+            USER_ROUTES,
+            "  app.post(\"/:id/contact-methods\", async (c) => {",
+            "\n  app.get(",
+            0x0d14_ed71_1c14_6920,
+        ),
+        (
+            HOLDER,
+            "export async function isHeldByAnotherUser(",
+            "\n}\n",
+            0x0aa3_b33d_0401_d1c8,
+        ),
+        (
+            USER_QUERIES,
+            "export async function getUserByEmail(",
+            "\n}\n",
+            0xcbfc_cb4f_969b_9bb2,
+        ),
+        (
+            USER_QUERIES,
+            "export async function getUserByPhone(",
+            "\n}\n",
+            0xd707_d4a5_f33b_b155,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"CreateUser\":\n",
+            "    case \"UpdateUserProfile\":\n",
+            0xb9cd_7026_e513_529c,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"AddContactMethod\":\n",
+            "    case \"AttachPasswordCredential\":\n",
+            0x6912_c8fc_6029_f88f,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"SuspendUser\":\n",
+            "\n};\n",
+            0xfd77_5c14_cfd1_75ec,
+        ),
+        (
+            USER_DOMAIN,
+            "function normalizeContactValue(",
+            "function requiredDisplayName(",
+            0xb6da_0806_7d53_b38c,
+        ),
+        (
+            COMMON,
+            "export function normalizePhoneNumber(",
+            "\n}\n",
+            0xafb3_6c45_e8a6_b71d,
+        ),
+        (
+            MEMBERSHIP_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x7dbb_8f35_1170_3605,
+        ),
+        (
+            INVITATION_ROUTES,
+            "  app.post(\"/:id/decline\", async (c) => {",
+            "\n  });\n",
+            0x7f3f_d411_32aa_55c7,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "    case \"DeclineInvitation\":\n",
+            "    case \"ExpireInvitation\":\n",
+            0x456f_06e8_3b2a_068b,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1069,11 +1218,42 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, about credentials, or proved from streams and what this release was built with.
-const LEFT: [&str; 3] = [
-    "/api/identity/consents/terms-of-service",
-    "/api/identity/internal/auth/registration-consent",
-    "/api/identity/internal/auth/users/{id}/contact-proof",
+/// Between services, about credentials, what a provider is asked for, what waits for another context's money,
+/// or proved from streams and what this release was built with.
+const LEFT: [&str; 33] = [
+    "GET /api/identity/consents/terms-of-service",
+    "GET /api/identity/internal/auth/registration-consent",
+    "GET /api/identity/internal/auth/users/{id}/contact-proof",
+    "POST /api/identity/account-capabilities/grant",
+    "POST /api/identity/account-capabilities/revoke",
+    "POST /api/identity/accounts/{accountId}/shipping-addresses",
+    "POST /api/identity/accounts/{id}/close",
+    "POST /api/identity/admin/consents/{policyKey}/activate",
+    "POST /api/identity/admin/consents/{policyKey}/deactivate",
+    "POST /api/identity/api-keys",
+    "POST /api/identity/api-keys/resolve",
+    "POST /api/identity/api-keys/{id}/revoke",
+    "POST /api/identity/api-keys/{id}/rotate",
+    "POST /api/identity/consents/terms-of-service/accept",
+    "POST /api/identity/internal/auth/guest-accounts",
+    "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
+    "POST /api/identity/internal/auth/invitations/{id}/accept",
+    "POST /api/identity/internal/auth/invitations/{id}/acceptance-authority",
+    "POST /api/identity/internal/auth/invitations/{id}/acceptance-token",
+    "POST /api/identity/internal/auth/invitations/{id}/verify-acceptance-token",
+    "POST /api/identity/internal/auth/personal-identities",
+    "POST /api/identity/internal/auth/social-login-subjects/resolve",
+    "POST /api/identity/internal/auth/users",
+    "POST /api/identity/internal/auth/users/{id}/agent-grants/end",
+    "POST /api/identity/internal/auth/users/{id}/email-verification",
+    "POST /api/identity/internal/auth/users/{id}/passkey-credential",
+    "POST /api/identity/internal/auth/users/{id}/passkey-credential/disable",
+    "POST /api/identity/internal/auth/users/{id}/password-credential",
+    "POST /api/identity/internal/auth/users/{id}/phone-verification",
+    "POST /api/identity/internal/auth/users/{id}/sms-code",
+    "POST /api/identity/internal/auth/users/{id}/social-login-link",
+    "PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}",
+    "PUT /api/identity/preferences",
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
@@ -1093,34 +1273,40 @@ const PARTS: [(&str, &str); 13] = [
     ("userPreferencesRoutes", PREFERENCE_ROUTES),
 ];
 
-/// The paths some code registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
+/// The routes some code registers, with their parameters as a rule writes them.
+fn registered(under: &str, code: &str) -> Vec<String> {
     // Another way to register a route would go unseen.
-    for unseen in ["app.on(", "app.all(", ".basePath(", "app\n    .get("] {
+    for unseen in ["app.on(", "app.all(", ".basePath(", "app\n    ."] {
         assert!(!code.contains(unseen), "{under} {unseen}");
     }
-    let registered = code.split("app.get(").skip(1);
+    let methods = ["get", "post", "put", "patch", "delete"];
+    let registered = methods.iter().flat_map(|method| {
+        let start = format!("app.{method}(");
+        let routes = code.split(&start).skip(1);
+        let routes: Vec<_> = routes.map(|rest| (method.to_uppercase(), rest)).collect();
+        routes
+    });
     registered
-        .map(|rest| {
+        .map(|(method, rest)| {
             let path = format!("{under}{}", rest.split('"').nth(1).unwrap());
             let segments = path.trim_end_matches('/').split('/');
             let segments = segments.map(|segment| match segment.strip_prefix(':') {
                 Some(name) => format!("{{{name}}}"),
                 None => segment.to_owned(),
             });
-            segments.collect::<Vec<_>>().join("/")
+            format!("{method} {}", segments.collect::<Vec<_>>().join("/"))
         })
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
+fn every_route_is_here_or_left_on_purpose() {
     let api = part(API, "export function buildIdentityApi(", "\n}\n");
     let public = part(API, "export function buildIdentityPublicApi(", "\n}\n");
     assert!(!public.contains("app.route("));
-    let mut offered = reads(BASE, &api);
-    offered.extend(reads(PUBLIC, &public));
+    let mut offered = registered(BASE, &api);
+    offered.extend(registered(PUBLIC, &public));
     let mounts: String = api.split_whitespace().collect();
     let mut mounted = Vec::new();
     for route in mounts.split("app.route(\"").skip(1) {
@@ -1131,25 +1317,31 @@ fn every_read_is_here_or_left_on_purpose() {
             .find(|(name, _)| *name == function)
             .unwrap_or_else(|| panic!("{function} is not known here"));
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(&format!("{BASE}{under}"), &code));
+        // Two of one body.
+        let both =
+            "for (const action of [\"grant\", \"revoke\"] as const) {\n    app.post(`/${action}`";
+        let code = code.replace(both, "app.post(\"/grant\" app.post(\"/revoke\"");
+        offered.extend(registered(&format!("{BASE}{under}"), &code));
         mounted.push(function);
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
     let mount = CONTEXT.mount;
     for left in LEFT {
+        let (method, path) = left.split_once(' ').unwrap();
         let mut rules = mount.rules.iter();
-        assert!(!rules.any(|rule| takes(rule.path, left)), "{left}");
+        let is_taken = rules.any(|rule| rule.method == method && takes(rule.path, path));
+        assert!(!is_taken, "{left}");
     }
     let here = mount.rules.iter();
-    let here = here.filter(|rule| rule.method == Method::GET);
-    let mut here: Vec<&str> = here.map(|rule| rule.path).chain(LEFT).collect();
+    let here = here.map(|rule| format!("{} {}", rule.method, rule.path));
+    let mut here: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
 
-/// A change is made here with a key only, but for a report, whose key is in what it says. What came of one is
-/// looked up where it was made.
+/// A change the TypeScript takes with a key and without is made here with one only. What came of one is looked
+/// up where it was made.
 #[test]
 fn every_change_is_made_and_looked_up_in_one_place() {
     let mount = CONTEXT.mount;
@@ -1175,10 +1367,7 @@ fn every_change_is_made_and_looked_up_in_one_place() {
         ),
         (&Method::POST, "/api/identity/consents/{id}/withdraw"),
     ];
-    let (report, changes) = changes.split_last().unwrap();
-    let reports = "/api/identity/accounts/{accountId}/profile-reports";
-    assert_eq!(*report, (&Method::POST, reports));
-    assert_eq!(changes, wanted);
+    assert!(changes.starts_with(&wanted));
     let (mut unkeyed, mut looked_up) = (Vec::new(), Vec::new());
     for relayed in mount.relayed {
         match relayed.asked {
@@ -1193,7 +1382,7 @@ fn every_change_is_made_and_looked_up_in_one_place() {
             _ => panic!("{relayed:?}"),
         }
     }
-    assert_eq!(unkeyed, changes);
+    assert_eq!(unkeyed, wanted);
     looked_up.extend(Action::ALL.map(Action::name));
     let fields = part(
         ATTEMPT_CONTRACT,
@@ -1433,6 +1622,18 @@ fn a_caller_reads_the_same_words() {
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),
         ("users.api.route.forbidden", FORBIDDEN),
         ("users.api.route.user.not.found", users::NOT_FOUND),
+        (
+            "users.api.route.auth.method.invalid",
+            user_commands::NO_SUCH_WAY,
+        ),
+        (
+            "users.api.route.contact.method.in.use",
+            user_commands::IN_USE,
+        ),
+        (
+            "accounts.api.route.account.badge.not.supported",
+            account_commands::UNSUPPORTED,
+        ),
         ("users.errors.displayName.required", owners::NO_NAME.1),
         ("accounts.errors.name.required", owners::NO_LEGAL_NAME.1),
         (
@@ -1443,6 +1644,17 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"identity.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    let role = "memberships.api.route.role.key.invalid";
+    let line = format!(
+        "\"identity.features.{role}\": \"Role key is invalid. Valid role keys: {{validRoleKeys}}.\","
+    );
+    assert_eq!(words.matches(&line).count(), 1);
+    let named = memberships::NO_SUCH_ROLE.split_once("keys: ").unwrap().1;
+    let named = named.trim_end_matches('.').split(", ");
+    let named: Vec<String> = named.map(|role| format!("\"{role}\"")).collect();
+    let roles = part(COMMON, "export const ROLE_KEYS =", ";\n");
+    let known = format!("[\"{PLATFORM_ADMIN}\", {}]", named.join(", "));
+    assert!(roles.contains(&known), "{roles}");
 }
 
 /// Who is an administrator, which badges there are, how many founders, and what pages look like to
@@ -1517,6 +1729,38 @@ fn a_report_gives_a_reason_there_is() {
     let longest = reports::LONGEST;
     let line = format!("identityAccountProfileReportDetailsMaxLength = {longest};");
     assert_eq!(PAYLOADS.matches(&line).count(), 1);
+}
+
+/// Why an account is suspended or given back, which sorts of account there are and how a person signs in.
+#[test]
+fn a_command_knows_what_the_typescript_does() {
+    for (name, known) in [
+        (
+            "accountEnforcementReasonCodes",
+            &account_commands::REASONS[..],
+        ),
+        (
+            "accountEnforcementReversalReasonCodes",
+            &account_commands::REVERSAL_REASONS,
+        ),
+    ] {
+        let codes = part(PAYLOADS, &format!("export const {name} = ["), "] as const");
+        let codes = codes.lines().skip(1).map(|line| line.trim().to_owned());
+        let known = known.iter().map(|code| format!("\"{code}\","));
+        assert!(codes.eq(known), "{name}");
+    }
+    let kinds = COMMON.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, known) in [
+        ("AccountType", &account_commands::SORTS[..]),
+        ("AuthMethodKey", &user_commands::WAYS),
+    ] {
+        let kind = part(&kinds, &format!("export type {name} = "), ";");
+        let (_, codes) = kind.split_once("= ").unwrap();
+        let known: Vec<String> = known.iter().map(|code| format!("\"{code}\"")).collect();
+        assert_eq!(codes.trim_start_matches("| "), known.join(" | "));
+    }
+    let not_one = account_commands::NOT_AN_ID;
+    assert_eq!(TYPED_IDS.matches(not_one).count(), 1, "{not_one}");
 }
 
 /// What a change asks of a projection is told by the one that handles these events, in its first revision.
