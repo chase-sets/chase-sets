@@ -72,6 +72,7 @@ function completeRuntimeDb(db: RuntimeFixtureDb, lastDeliveredAt: string | null 
       return { rows: [{ last_delivered_at: lastDeliveredAt, delivery_unknown: false }] };
     // The order's events do not state its amounts, so refunds keep to the recorded items or the order total.
     if (args[0].includes("AS refund_unknown")) return { rows: [{ line_ids: null, refund_unknown: false }] };
+    if (args[0].includes("support_sweep_positions")) return { rows: [] };
     const result = await db.query(...args);
     return {
       ...result,

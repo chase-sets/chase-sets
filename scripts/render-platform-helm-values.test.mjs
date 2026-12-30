@@ -36,6 +36,7 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
 import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
@@ -323,6 +324,29 @@ describe("render platform Helm values", () => {
     }))
       expect(JSON.stringify(values), name).not.toContain(setting);
   });
+  it("lists who may give access to support photos on staging only, for that release", () => {
+    const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
+    const raw = buildPlatformHelmStagingValues({ repoRoot }).components["platform-api"].envOverrides[setting];
+    const scope = {
+      environment: "staging",
+      deploymentInstance: '["support-deployment-instance/v1","chase-sets-platform","chase-sets-platform"]',
+      implementationSha: "a".repeat(40),
+    };
+    expect(parseCapabilityAdministrationAuthority(raw, scope)).toMatchObject({
+      kind: "configured",
+      revision: 1,
+      adminUserIds: ["usr_platform_admin"],
+    });
+    const denied = { kind: "deny-all", diagnostic: "authority_invalid" };
+    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: "production" })).toEqual(denied);
+    const values = buildPlatformHelmValues({ repoRoot }).components["platform-api"];
+    expect(componentEnvValue(values, setting)).toBe("");
+    for (const other of [buildPlatformHelmPreviewValues(), buildPlatformHelmProductionValues({ repoRoot })]) {
+      expect(other.global?.envOverrides?.[setting]).toBeUndefined();
+      expect(other.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
+    }
+  });
+
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
     const values = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
@@ -844,6 +868,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_APPLICATION_CLIENT_ID", secret: true, secretKey: "EBAY_SANDBOX_APP_ID" },
       { name: "EBAY_APPLICATION_CLIENT_SECRET", secret: true, secretKey: "EBAY_SANDBOX_CERT_ID" },
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+      { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
@@ -953,6 +978,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
       { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
       { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
@@ -996,7 +1022,31 @@ describe("render platform Helm values", () => {
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
     ]);
-    expect(doksStagingNativeJobs).toEqual([...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"]);
+    expect(doksStagingNativeJobs).toEqual([
+      ...doksProductionNativeJobs,
+      "job:pricing.repricing-dry-run-jobs.lane-1",
+      "marketplace.managed-offer-work",
+      "marketplace.managed-offer-recovery",
+      "payments.refund-decisions",
+      "platform-operations.support-request-deadline-sweep",
+      "platform-operations.gmv-reconciliation",
+      "platform-operations.seller-compliance-cohort-sweep",
+      "customer-feedback.attention-digest",
+      "channels.connector-liveness-sweep",
+      "channels.ebay-account-deletion-receipt-expiry",
+      "channels-order-fulfillment-observations",
+      "inventory.channel-sku-rematch",
+      "auth.agent-grant-revocation-recovery",
+      "pricing.market-estimates-closer",
+      "pricing.demand-curve-closer",
+      "pricing.repricing-drift-sweep",
+      "pricing.repricing-activity-digest",
+      "pricing.forecast-grading",
+      "pricing.evaluated-decision-recovery",
+      "durable-jobs.retention",
+      "work-signals.cleanup",
+    ]);
+    expect(new Set(doksStagingNativeJobs).size).toBe(31);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1086,6 +1136,7 @@ describe("render platform Helm values", () => {
           ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
         })),
         { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+        { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
         { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
         {
           name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",

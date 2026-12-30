@@ -24,6 +24,7 @@ import {
   type SupportRequestPartyDetailRow,
   type SupportRequestPartyRow,
 } from "./party-request";
+import type { SupportSweepPosition, SupportSweepRow } from "./sweep-position";
 
 export type CustomerSupportRequestListRow = SupportRequestPartyRow & Readonly<{ nextDeadline: string | null }>;
 
@@ -744,31 +745,33 @@ export async function getSupportOperationsRequest(
   };
 }
 
-export type SupportRequestSweepCandidateRow = Readonly<{
-  support_request_id: string;
-  flow_type: string;
-  opened_at: string;
-  /**
-   * The stamped seller-response deadline, present only on rows returned by
-   * queries that select it (`listSupportRequestsPastSellerResponseDeadline`,
-   * `listSupportRequestsNeedingResponseReminder`). The sweep derives
-   * halfway/window-elapsed timing from this stamped value rather than
-   * re-reading the flow's compiled or policy-resolved hours, so a support
-   * deadline policy revision never desyncs reminder timing from the deadline
-   * that was actually stamped on this request at open time.
-   */
-  seller_response_due_at?: string | null;
-}>;
+export type SupportRequestSweepRow = SupportSweepRow & Readonly<{ support_request_id: string }>;
 
-export type SupportRequestReviewReminderCandidateRow = Readonly<{
-  support_request_id: string;
-  flow_type: string;
-  opened_at: string;
-  support_review_due_at: string;
-}>;
+export type SupportRequestSweepCandidateRow = SupportRequestSweepRow &
+  Readonly<{
+    flow_type: string;
+    opened_at: string;
+    /**
+     * The stamped seller-response deadline, present only on rows returned by
+     * queries that select it (`listSupportRequestsPastSellerResponseDeadline`,
+     * `listSupportRequestsNeedingResponseReminder`). The sweep derives
+     * halfway/window-elapsed timing from this stamped value rather than
+     * re-reading the flow's compiled or policy-resolved hours, so a support
+     * deadline policy revision never desyncs reminder timing from the deadline
+     * that was actually stamped on this request at open time.
+     */
+    seller_response_due_at?: string | null;
+  }>;
 
-function normalizeSweepLimit(limit: number | undefined) {
+/** One page of a sweep: what is due at `now`, behind the place where the last page ended. */
+export type SupportSweepPage = Readonly<{ now: string; limit?: number; after?: SupportSweepPosition | null }>;
+
+export function normalizeSweepLimit(limit: number | undefined) {
   return Math.max(1, Math.min(limit ?? 100, 500));
+}
+
+function sweepPageValues({ now, limit, after }: SupportSweepPage) {
+  return [now, normalizeSweepLimit(limit), after?.at ?? null, after?.id ?? null];
 }
 
 /**
@@ -777,25 +780,27 @@ function normalizeSweepLimit(limit: number | undefined) {
  */
 export async function listSupportRequestsPastSellerResponseDeadline(
   db: PgQueryable,
-  params: Readonly<{ now: string; limit?: number }>,
+  params: SupportSweepPage,
 ): Promise<readonly (SupportRequestSweepCandidateRow & Readonly<{ order_id: string }>)[]> {
   const result = await db.query<SupportRequestSweepCandidateRow & Readonly<{ order_id: string }>>(
     `SELECT support_request_id, order_id, flow_type, opened_at::text AS opened_at,
-            seller_response_due_at::text AS seller_response_due_at
+            seller_response_due_at::text AS seller_response_due_at,
+            seller_response_due_at::text AS sweep_at, support_request_id AS sweep_id
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'
        AND seller_response_due_at IS NOT NULL
        AND seller_response_due_at <= $1::timestamptz
+       AND ($3::timestamptz IS NULL OR (seller_response_due_at, support_request_id) > ($3::timestamptz, $4::text))
      ORDER BY seller_response_due_at ASC, support_request_id ASC
      LIMIT $2`,
-    [params.now, normalizeSweepLimit(params.limit)],
+    sweepPageValues(params),
   );
   return result.rows;
 }
 
 /**
  * Cases still `waiting-on-seller`, not yet at their deadline, that have not
- * been reminded yet. The caller derives the halfway threshold from the
+ * been reminded yet, once half their time has passed. The halfway point comes from the
  * stamped `opened_at` and `seller_response_due_at` (never a live or
  * catalog-compiled hour count), so the reminder timing always matches the
  * deadline that was actually resolved and stamped on this request at open
@@ -803,44 +808,50 @@ export async function listSupportRequestsPastSellerResponseDeadline(
  */
 export async function listSupportRequestsNeedingResponseReminder(
   db: PgQueryable,
-  params: Readonly<{ now: string; limit?: number }>,
+  params: SupportSweepPage,
 ): Promise<readonly SupportRequestSweepCandidateRow[]> {
   const result = await db.query<SupportRequestSweepCandidateRow>(
     `SELECT support_request_id, flow_type, opened_at::text AS opened_at,
-            seller_response_due_at::text AS seller_response_due_at
+            seller_response_due_at::text AS seller_response_due_at,
+            seller_response_due_at::text AS sweep_at, support_request_id AS sweep_id
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'
        AND seller_response_reminder_sent_at IS NULL
        AND seller_response_due_at IS NOT NULL
        AND seller_response_due_at > $1::timestamptz
+       AND opened_at + (seller_response_due_at - opened_at) * 0.5 <= $1::timestamptz
+       AND ($3::timestamptz IS NULL OR (seller_response_due_at, support_request_id) > ($3::timestamptz, $4::text))
      ORDER BY seller_response_due_at ASC, support_request_id ASC
      LIMIT $2`,
-    [params.now, normalizeSweepLimit(params.limit)],
+    sweepPageValues(params),
   );
   return result.rows;
 }
 
 /**
  * Cases `ready-for-support`, not yet at their support-review deadline, that
- * have not been reminded yet. The caller derives the approaching threshold
- * from the stamped `opened_at` and `support_review_due_at` for the same
+ * have not been reminded yet, once three quarters of their time have passed.
+ * That point comes from the stamped `opened_at` and `support_review_due_at` for the same
  * stamped-deadline reason as the response-reminder query above.
  */
 export async function listSupportRequestsNeedingReviewReminder(
   db: PgQueryable,
-  params: Readonly<{ now: string; limit?: number }>,
-): Promise<readonly SupportRequestReviewReminderCandidateRow[]> {
-  const result = await db.query<SupportRequestReviewReminderCandidateRow>(
+  params: SupportSweepPage,
+): Promise<readonly SupportRequestSweepRow[]> {
+  const result = await db.query<SupportRequestSweepRow>(
     `SELECT support_request_id, flow_type, opened_at::text AS opened_at,
-            support_review_due_at::text AS support_review_due_at
+            support_review_due_at::text AS support_review_due_at,
+            support_review_due_at::text AS sweep_at, support_request_id AS sweep_id
      FROM support_request_pages
      WHERE status = 'ready-for-support'
        AND support_review_reminder_sent_at IS NULL
        AND support_review_due_at IS NOT NULL
        AND support_review_due_at > $1::timestamptz
+       AND opened_at + (support_review_due_at - opened_at) * 0.75 <= $1::timestamptz
+       AND ($3::timestamptz IS NULL OR (support_review_due_at, support_request_id) > ($3::timestamptz, $4::text))
      ORDER BY support_review_due_at ASC, support_request_id ASC
      LIMIT $2`,
-    [params.now, normalizeSweepLimit(params.limit)],
+    sweepPageValues(params),
   );
   return result.rows;
 }
@@ -853,16 +864,24 @@ export async function listSupportRequestsNeedingReviewReminder(
  */
 export async function listSupportRequestsOverdueForEscalation(
   db: PgQueryable,
-  params: Readonly<{ now: string; limit?: number }>,
-): Promise<readonly Pick<SupportRequestSweepCandidateRow, "support_request_id">[]> {
-  const result = await db.query<Pick<SupportRequestSweepCandidateRow, "support_request_id">>(
-    `SELECT support_request_id
+  params: SupportSweepPage,
+): Promise<readonly SupportRequestSweepRow[]> {
+  const result = await db.query<SupportRequestSweepRow>(
+    `SELECT support_request_id,
+            LEAST(
+              COALESCE(seller_response_due_at, 'infinity'::timestamptz),
+              COALESCE(support_review_due_at, 'infinity'::timestamptz)
+            )::text AS sweep_at, support_request_id AS sweep_id
      FROM support_request_pages
      WHERE status NOT IN ('waiting-on-seller', 'ready-for-support', 'resolved', 'closed', 'cancelled')
        AND (
          seller_response_due_at <= $1::timestamptz
          OR support_review_due_at <= $1::timestamptz
        )
+       AND ($3::timestamptz IS NULL OR (LEAST(
+         COALESCE(seller_response_due_at, 'infinity'::timestamptz),
+         COALESCE(support_review_due_at, 'infinity'::timestamptz)
+       ), support_request_id) > ($3::timestamptz, $4::text))
      ORDER BY
        LEAST(
          COALESCE(seller_response_due_at, 'infinity'::timestamptz),
@@ -870,7 +889,7 @@ export async function listSupportRequestsOverdueForEscalation(
        ) ASC,
        support_request_id ASC
      LIMIT $2`,
-    [params.now, normalizeSweepLimit(params.limit)],
+    sweepPageValues(params),
   );
   return result.rows;
 }
@@ -878,18 +897,20 @@ export async function listSupportRequestsOverdueForEscalation(
 /** Resolved cases whose 7-day auto-close clock has elapsed. */
 export async function listSupportRequestsReadyForAutoClose(
   db: PgQueryable,
-  params: Readonly<{ now: string; limit?: number }>,
-): Promise<readonly Pick<SupportRequestSweepCandidateRow, "support_request_id">[]> {
-  const result = await db.query<Pick<SupportRequestSweepCandidateRow, "support_request_id">>(
-    `SELECT support_request_id
+  params: SupportSweepPage,
+): Promise<readonly SupportRequestSweepRow[]> {
+  const result = await db.query<SupportRequestSweepRow>(
+    `SELECT support_request_id,
+            auto_close_due_at::text AS sweep_at, support_request_id AS sweep_id
      FROM support_request_pages
      WHERE status = 'resolved'
        AND (closure_eligible = true OR remedy IS NULL)
        AND auto_close_due_at IS NOT NULL
        AND auto_close_due_at <= $1::timestamptz
+       AND ($3::timestamptz IS NULL OR (auto_close_due_at, support_request_id) > ($3::timestamptz, $4::text))
      ORDER BY auto_close_due_at ASC, support_request_id ASC
      LIMIT $2`,
-    [params.now, normalizeSweepLimit(params.limit)],
+    sweepPageValues(params),
   );
   return result.rows;
 }
@@ -905,19 +926,21 @@ const refundWaitsForNoRemedySql = `remedy IS NULL
  */
 export async function listSupportRequestsWithDeliveredReturn(
   db: PgQueryable,
-  params: Readonly<{ now: string; limit?: number }>,
-): Promise<readonly Readonly<{ support_request_id: string; delivered_at: Date }>[]> {
-  const result = await db.query<{ support_request_id: string; delivered_at: Date }>(
-    `SELECT page.support_request_id, source.updated_at AS delivered_at
+  params: SupportSweepPage,
+): Promise<readonly (SupportRequestSweepRow & Readonly<{ delivered_at: Date }>)[]> {
+  const result = await db.query<SupportRequestSweepRow & Readonly<{ delivered_at: Date }>>(
+    `SELECT page.support_request_id, source.updated_at AS delivered_at,
+            source.updated_at::text AS sweep_at, page.support_request_id AS sweep_id
      FROM support_request_pages page
      JOIN support_return_label_sources source ON source.support_request_id = page.support_request_id
      WHERE page.return_refund_gate_status = 'awaiting-return-delivery'
        AND ${refundWaitsForNoRemedySql}
        AND source.status = 'delivered'
        AND source.updated_at <= $1::timestamptz
+       AND ($3::timestamptz IS NULL OR (source.updated_at, page.support_request_id) > ($3::timestamptz, $4::text))
      ORDER BY source.updated_at ASC, page.support_request_id ASC
      LIMIT $2`,
-    [params.now, normalizeSweepLimit(params.limit)],
+    sweepPageValues(params),
   );
   return result.rows;
 }
@@ -929,18 +952,20 @@ export async function listSupportRequestsWithDeliveredReturn(
  */
 export async function listSupportRequestsReadyForReturnRefundRelease(
   db: PgQueryable,
-  params: Readonly<{ now: string; limit?: number }>,
-): Promise<readonly Pick<SupportRequestSweepCandidateRow, "support_request_id">[]> {
-  const result = await db.query<Pick<SupportRequestSweepCandidateRow, "support_request_id">>(
-    `SELECT support_request_id
+  params: SupportSweepPage,
+): Promise<readonly SupportRequestSweepRow[]> {
+  const result = await db.query<SupportRequestSweepRow>(
+    `SELECT support_request_id,
+            return_refund_release_due_at::text AS sweep_at, support_request_id AS sweep_id
      FROM support_request_pages
      WHERE return_refund_gate_status = 'awaiting-return-inspection'
        AND return_refund_release_due_at IS NOT NULL
        AND return_refund_release_due_at <= $1::timestamptz
        AND ${refundWaitsForNoRemedySql}
+       AND ($3::timestamptz IS NULL OR (return_refund_release_due_at, support_request_id) > ($3::timestamptz, $4::text))
      ORDER BY return_refund_release_due_at ASC, support_request_id ASC
      LIMIT $2`,
-    [params.now, normalizeSweepLimit(params.limit)],
+    sweepPageValues(params),
   );
   return result.rows;
 }
