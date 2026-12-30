@@ -68,36 +68,67 @@ export async function catalogTold(bench: Bench) {
 }
 
 /** Why Marketplace may not have heard all of a card yet, each with what says so and what ends it. */
-export const untold = (catalogItem: string) =>
+type Untold = readonly [name: string, begins: string, ends: string, params: readonly unknown[]];
+
+const told = (name: string, table: string, column: string, [open, ended]: [string, string], by: string, key: string) =>
   [
-    [
-      "a card nobody published",
-      ["marketplace_catalog_items", "status", "'draft'", "'active'", "catalog_item_id"],
-      catalogItem,
-    ],
-    [
-      "cards that are read anew",
-      ["event_projection_group_generations", "state", "'failed'", "'active'", "projection_name"],
-      copy,
-    ],
-    [
-      "cards that were lost",
-      ["event_projection_recovery_markers", "last_global_position", "899999", "900000", "projection_key"],
-      `${copy}:catalog:v4`,
-    ],
+    name,
+    `UPDATE ${table} SET ${column} = ${open} WHERE ${by} = $1`,
+    `UPDATE ${table} SET ${column} = ${ended} WHERE ${by} = $1`,
+    [key],
   ] as const;
 
+const stopped = (state: string, catalogItem: string): Untold => [
+  `a card whose events are ${state}`,
+  `INSERT INTO event_projection_blocked_streams (projection_key, stream_id, first_blocked_global_position,
+      first_blocked_stream_version, last_seen_global_position, state, updated_at)
+    VALUES ($1, $2, 900000, 2, 900000, '${state}', now())`,
+  "DELETE FROM event_projection_blocked_streams WHERE projection_key = $1 AND stream_id = $2",
+  [`${copy}:catalog:v4`, `catalog.item-${catalogItem}`],
+];
+
+export const untold = (catalogItem: string): readonly Untold[] => [
+  told(
+    "a card nobody published",
+    "marketplace_catalog_items",
+    "status",
+    ["'draft'", "'active'"],
+    "catalog_item_id",
+    catalogItem,
+  ),
+  told(
+    "cards that are read anew",
+    "event_projection_group_generations",
+    "state",
+    ["'failed'", "'active'"],
+    "projection_name",
+    copy,
+  ),
+  told(
+    "cards that were lost",
+    "event_projection_recovery_markers",
+    "last_global_position",
+    ["899999", "900000"],
+    "projection_key",
+    `${copy}:catalog:v4`,
+  ),
+  stopped("blocked", catalogItem),
+  stopped("retrying", catalogItem),
+];
+
+/** A card Marketplace has nothing of. */
+export const unheard = (catalogItem: string): Untold => [
+  "a card nobody told of",
+  "UPDATE marketplace_catalog_items SET catalog_item_id = $2 WHERE catalog_item_id = $1",
+  "UPDATE marketplace_catalog_items SET catalog_item_id = $1 WHERE catalog_item_id = $2",
+  [catalogItem, `${catalogItem}_away`],
+];
+
 /** While that is so. */
-export async function whileUntold(
-  bench: Bench,
-  [, of, key]: ReturnType<typeof untold>[number],
-  meanwhile: () => Promise<void>,
-) {
-  const [table, column, open, ended, by] = of;
-  const set = (value: string) => everywhere(bench, `UPDATE ${table} SET ${column} = ${value} WHERE ${by} = $1`, [key]);
-  await set(open);
+export async function whileUntold(bench: Bench, [, begins, ends, params]: Untold, meanwhile: () => Promise<void>) {
+  await everywhere(bench, begins, [...params]);
   await meanwhile();
-  await set(ended);
+  await everywhere(bench, ends, [...params]);
 }
 
 /** Pages of offers nobody can count, and offers no command stores. */

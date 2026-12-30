@@ -22,7 +22,7 @@ import {
   sha,
   slab,
 } from "./marketplace-listing-changes";
-import { catalogTold, everywhere, inForce, untold, whileUntold } from "./marketplace-offer-changes";
+import { catalogTold, everywhere, inForce, unheard, untold, whileUntold } from "./marketplace-offer-changes";
 import { held, schedule } from "./marketplace-previews";
 import { all, availability } from "./marketplace-reads";
 import { broken } from "./marketplace-review-states";
@@ -440,6 +440,14 @@ export async function stockUntold(bench: Bench) {
     await bench.sync();
     await catalogTold(bench);
   }
+  const absent = await stocked(bench, 5);
+  await whileUntold(bench, unheard(whole), () =>
+    storing(bench, "a card nobody told of", 0, async () => {
+      for (const door of doors[0]!)
+        await refused(bench, `a card nobody told of, ${door}`, loading, go(absent), { ...conflict, door });
+    }),
+  );
+  await align(bench);
   // What no rule for a Blueprint or a Category could change does not wait.
   const over = { ...(dear.selector as Row), priceBand: { minimumAmount: "30.00", maximumAmount: null } };
   for (const [name, asks, code] of [
