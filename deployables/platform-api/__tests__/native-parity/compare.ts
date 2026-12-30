@@ -144,8 +144,9 @@ export class Twins {
       } else if (left.kind === "hash") {
         if (this.#there.get(left.text) !== right.text) hashed ??= told;
       } else if (left.text.length !== right.text.length) return told;
-      if ((this.#there.get(left.text) ?? right.text) !== right.text) return `${told}, and already had a twin`;
-      if ((this.#back.get(right.text) ?? left.text) !== left.text) return `${told}, which already had a twin`;
+      const [there, back] = [this.#there.get(left.text), this.#back.get(right.text)];
+      if ((there ?? right.text) !== right.text) return `${told}, and already had the twin ${there}`;
+      if ((back ?? left.text) !== left.text) return `${told}, which already had the twin ${back}`;
       this.#there.set(left.text, right.text);
       this.#back.set(right.text, left.text);
     }

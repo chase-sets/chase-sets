@@ -1,3 +1,4 @@
+import { limits } from "./native-parity/marketplace-offer-limits";
 import { describeParity } from "./native-parity/spec";
 
 const writes = () => import("./native-parity/marketplace-offer-policy-writes");
@@ -20,4 +21,5 @@ describeParity(
     "everything stored": async () => (await writes()).policiesStored,
     "many at once": async () => (await writes()).policyRaces,
   },
+  limits,
 );
