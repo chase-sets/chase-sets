@@ -938,6 +938,7 @@ dependencies = [
  "opentelemetry",
  "rustix",
  "serde_json",
+ "socket2",
  "tokio",
  "tower",
  "tracing",

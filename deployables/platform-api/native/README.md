@@ -87,7 +87,8 @@ only a write that has to wait may take some of those. A small answer therefore d
    turn.
 5. The same 503 answers a request that found every connection of a pool in use and had none within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The
-   TypeScript API answers 500 there. `platform-api.native.no-connection` is logged.
+   TypeScript API answers 500 there. `platform-api.native.no-connection` is logged. Before a handler begins,
+   while the host looks up who asks or waits for a projection, the answer is 500 here too.
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
    objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
    or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
@@ -106,6 +107,8 @@ only a write that has to wait may take some of those. A small answer therefore d
    `send_timeout`; until then a native answer keeps its room. At most 128 relayed answers of more than 32 KB
    (`CARRIED`) are under way at once. A read that would be one more is 503 `unavailable` with `Retry-After: 5`, and
    `platform-api.native.relay-full` is logged. Streams of events don't count, and a write's answer always passes.
+   An answer without a length counts whatever its size. A caller who takes a little within every 60 seconds
+   keeps its place, because nothing limits the whole time of an answer.
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 
