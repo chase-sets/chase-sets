@@ -7,7 +7,7 @@ use crate::{
     wakes,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount, Query,
+    Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Mount, Query,
     Refusals, Relayed, Rule, Setting, Waits, coerce,
 };
 use chase_sets_event_store::{Pool, Session};
@@ -135,7 +135,7 @@ impl Routes {
                     stream: Some(call.params.get("streamId")),
                     ..Work::default()
                 };
-                self.ask(&call, &work, "Retry queued.").await
+                self.ask(call.signed_in()?, &work, "Retry queued.").await
             }
             ("GET", WAKES) => {
                 let mut db = self.session().await?;
@@ -176,7 +176,7 @@ impl Routes {
             projection: Some(call.params.get("projectionName")),
             ..Work::default()
         };
-        self.ask(&call, &work, "Projection group rebuild queued.")
+        self.ask(call.signed_in()?, &work, "Projection group rebuild queued.")
             .await
     }
 
@@ -195,11 +195,11 @@ impl Routes {
             context: call.params.get("contextName"),
             ..Work::default()
         };
-        self.ask(&call, &work, "Context rebuild queued.").await
+        self.ask(call.signed_in()?, &work, "Context rebuild queued.")
+            .await
     }
 
-    async fn ask(&self, call: &Call, work: &Work<'_>, message: &str) -> Result<Answer, Failed> {
-        let caller = call.signed_in()?;
+    async fn ask(&self, caller: &Caller, work: &Work<'_>, message: &str) -> Result<Answer, Failed> {
         let operation = operations::ask(
             &mut self.session().await?,
             work,
@@ -274,7 +274,7 @@ impl Answers for Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Caller, Commits, Limits};
+    use chase_sets_api_mounts::{Commits, Limits};
     use http::{HeaderMap, HeaderValue, header::CONTENT_TYPE};
     use std::{collections::HashMap, time::Duration};
 
