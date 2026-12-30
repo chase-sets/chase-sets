@@ -132,8 +132,10 @@ To make changes it needs besides:
     every change on both paths, and a read that names a change waits for it. So with the setting on, a cart
     can show a native change later. Before `checkout:writes` leaves the exceptions of an environment that has
     it on, measure there how long an addition takes until the cart shows it.
-11. A request with a body that finds no room for its rows, or no connection, and has stored nothing is left to
-    the TypeScript API or told to come again, as the host's README says. It may then be counted by both.
+11. A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API,
+    as the host's README says. It may then be counted by both. One that finds no connection is told to come
+    again only where its handler fails with that: taking over a guest's cart is 500 `cart_merge_failed` then, and
+    a cart that could not be looked up may be told as closed.
 
 ## Proof
 
