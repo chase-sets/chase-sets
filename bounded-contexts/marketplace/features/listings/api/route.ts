@@ -18,6 +18,7 @@ import { authoredTextListingErrors, listingAttemptErrors, listingErrorResponse }
 import { parsePage } from "./page-query";
 import { ListingPhotosBusyError } from "./listing-photo-line";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
+import { marketplaceReceiptResponse } from "../../mutation-recovery/api/receipt";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
 import { t } from "@chase-sets/localization";
 import {
@@ -878,7 +879,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["availability-reason-invalid", "command-rejected", ...listingAttemptErrors]);
     }
@@ -909,7 +910,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
     }
@@ -962,7 +963,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["order-capacity-invalid", "command-rejected", ...listingAttemptErrors]);
     }
@@ -993,7 +994,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
     }
@@ -1033,7 +1034,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, [
         "availability-reason-invalid",
@@ -1070,7 +1071,7 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json(result);
+      return marketplaceReceiptResponse(c.json(result), result);
     } catch (error) {
       return listingErrorResponse(error, ["command-rejected", ...listingAttemptErrors]);
     }
@@ -1370,15 +1371,18 @@ export function createAccountListingRoutes(
             context,
           );
 
-      return c.json(
-        {
-          id: result.listingId,
-          version: result.version,
-          status: "draft",
-          feeQuoteFingerprint: result.feeQuoteFingerprint,
-          state: result.state,
-        },
-        201,
+      return marketplaceReceiptResponse(
+        c.json(
+          {
+            id: result.listingId,
+            version: result.version,
+            status: "draft",
+            feeQuoteFingerprint: result.feeQuoteFingerprint,
+            state: result.state,
+          },
+          201,
+        ),
+        result,
       );
     } catch (error) {
       return listingErrorResponse(error, [
@@ -1659,7 +1663,10 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "price-updated" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "price-updated" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, [
         "unknown-field",
@@ -1864,7 +1871,10 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "quantity-cap-updated" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "quantity-cap-updated" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, [
         "listing-not-found",
@@ -1909,7 +1919,10 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "purchase-limits-updated" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "purchase-limits-updated" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, ["listing-not-found", "command-rejected", ...listingAttemptErrors]);
     }
@@ -1952,7 +1965,10 @@ export function createAccountListingRoutes(
         },
         context,
       );
-      return c.json({ id: result.listingId, version: result.version, status: "certification-number-set" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "certification-number-set" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, [
         "unknown-field",
@@ -1996,7 +2012,10 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "published" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "published" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, [
         "listing-not-found",
@@ -2041,7 +2060,10 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "paused" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "paused" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, ["listing-not-found", "command-rejected", ...listingAttemptErrors]);
     }
@@ -2076,7 +2098,10 @@ export function createAccountListingRoutes(
         context,
       );
 
-      return c.json({ id: result.listingId, version: result.version, status: "withdrawn" });
+      return marketplaceReceiptResponse(
+        c.json({ id: result.listingId, version: result.version, status: "withdrawn" }),
+        result,
+      );
     } catch (error) {
       return listingErrorResponse(error, ["listing-not-found", "command-rejected", ...listingAttemptErrors]);
     }
