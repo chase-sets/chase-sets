@@ -256,7 +256,7 @@ export async function registering(bench: Bench) {
   const throwaway = "throwaway.example";
   await bench.admit({ mode: "open", disposableEmailMode: "enforce", disposableEmailDomains: [throwaway] });
   const passing = await registers(bench, `anybody@${throwaway}`, { body: chosen });
-  await refused(bench, "at an address for a while", 400, code("disposable_email_domain"), passing);
+  await refused(bench, "at an address for a while", 403, code("disposable_email_domain"), passing);
 
   await bench.admit({ mode: "open" });
   for (const [name, more, door] of [
@@ -286,7 +286,7 @@ export async function registering(bench: Bench) {
     await made(bench, name, email, 3);
     await founders(bench, name, email, 0);
     await mirrored(bench, name, email, hasOne ? whole : "1 1 1 0");
-    await told(bench, name, email, hasOne ? [enabled, attached] : []);
+    await told(bench, name, email, ["created", ...(hasOne ? [enabled, attached] : [])]);
     for (const at of doors)
       await refused(bench, `${name}, again, ${at}`, 409, taken, await registers(bench, email, more), at);
     if (hasOne) {
@@ -384,7 +384,7 @@ export async function refusedRegistering(bench: Bench) {
     await begun(bench, `${name}, once more`, await registers(bench, email, { body: { password: own } }), door);
     await made(bench, `${name}, once more`, email, 3);
     await mirrored(bench, `${name}, once more`, email, whole);
-    await told(bench, `${name}, once more`, email, [enabled, attached]);
+    await told(bench, `${name}, once more`, email, ["created", enabled, attached]);
     await unread(bench, email);
     const aside = `UPDATE identity_password_credentials SET set_aside_at = '2026-12-01'
       WHERE user_id = (SELECT user_id FROM auth_identity_users WHERE primary_email = $1)`;
