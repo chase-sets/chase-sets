@@ -28,7 +28,11 @@ async function same(
   name: string,
   status: number,
   ask: Ask,
-  { version, is, stored = version === undefined ? 0 : 1 }: Readonly<{ version?: number; is?: string; stored?: number }> = {},
+  {
+    version,
+    is,
+    stored = version === undefined ? 0 : 1,
+  }: Readonly<{ version?: number; is?: string; stored?: number }> = {},
   door: "front" | "back" = "front",
 ) {
   const { compare } = bench;
@@ -121,7 +125,12 @@ export async function housed(bench: Bench) {
 
 export async function peopled(bench: Bench) {
   const [made, other] = [id("usr", 400), id("usr", 401)];
-  const good = { userId: made, displayName: ` ${ilse} `, givenName: null, primaryEmail: ` ${email.toUpperCase()}\u00a0` };
+  const good = {
+    userId: made,
+    displayName: ` ${ilse} `,
+    givenName: null,
+    primaryEmail: ` ${email.toUpperCase()}\u00a0`,
+  };
   for (const [name, status, body] of [
     ["no JSON", 500, "{"],
     ["a list", 400, []],
@@ -140,7 +149,11 @@ export async function peopled(bench: Bench) {
   await same(bench, "a person at the address of another", 409, does(bench, users, taken));
 
   const contacts = `${users}/${made}/contact-methods`;
-  const reached = { contactMethodId: id("ctm", 400), contactMethodType: "phone", value: ` (${phone.slice(0, 3)}) ${phone.slice(3)}` };
+  const reached = {
+    contactMethodId: id("ctm", 400),
+    contactMethodType: "phone",
+    value: ` (${phone.slice(0, 3)}) ${phone.slice(3)}`,
+  };
   for (const [name, status, body] of [
     ["no JSON", 500, "{"],
     ["a list", 400, []],
@@ -152,7 +165,12 @@ export async function peopled(bench: Bench) {
   await same(bench, "reached by phone", 200, does(bench, contacts, reached), active(2));
   await same(bench, "reached by the same phone", 400, does(bench, contacts, { ...reached, value: `+1${phone}` }));
   const nobody = `${users}/${user.nobody}`;
-  await same(bench, "nobody, reached by phone", 400, does(bench, `${nobody}/contact-methods`, { ...reached, value: "1" }));
+  await same(
+    bench,
+    "nobody, reached by phone",
+    400,
+    does(bench, `${nobody}/contact-methods`, { ...reached, value: "1" }),
+  );
   await bench.sync();
   const theirs = `${users}/${other}/contact-methods`;
   await same(bench, "reached by the phone of another", 409, does(bench, theirs, reached));
@@ -212,18 +230,32 @@ export async function admitted(bench: Bench) {
 
   const waits = [id("ivt", 300), id("ivt", 301)];
   for (const invitationId of waits) {
-    const invited = { invitationId, accountId: accounts.owner, email, roleKey: "viewer", expiresAt: "2027-06-30T00:00:00.000Z" };
+    const invited = {
+      invitationId,
+      accountId: accounts.owner,
+      email,
+      roleKey: "viewer",
+      expiresAt: "2027-06-30T00:00:00.000Z",
+    };
     for (const side of sides)
       await tell(bench.databases.on(side, "identity"), "invitation", invitationId, [["created", invited]]);
   }
-  const decline = (of: string, caller: CallerName = "owner") => does(bench, `${invitations}/${of}/decline`, "{", caller);
+  const decline = (of: string, caller: CallerName = "owner") =>
+    does(bench, `${invitations}/${of}/decline`, "{", caller);
   const [first, last] = waits as [string, string];
   await same(bench, "nobody's invitation, declined", 404, decline(invitation.nobody));
   await same(bench, "a stranger's invitation, declined", 403, decline(invitation["a stranger's"]));
   await same(bench, "an invitation, declined by a stranger", 403, decline(first, "stranger"));
   await same(bench, "an invitation, declined", 200, decline(first), { version: 2, is: "declined" });
   await same(bench, "an invitation, declined again", 400, decline(first), {}, "back");
-  await same(bench, "an invitation, declined by staff", 200, decline(last, staff), { version: 2, is: "declined" }, "back");
+  await same(
+    bench,
+    "an invitation, declined by staff",
+    200,
+    decline(last, staff),
+    { version: 2, is: "declined" },
+    "back",
+  );
   await bench.sync();
   const seen = [`${members}/${made}`, `${invitations}/${first}`];
   for (const path of seen) await bench.compare.same(`${path} after all`, 200, bench.at(path, "owner"));
@@ -317,7 +349,14 @@ export async function rested(bench: Bench) {
   });
 
   /** Another writer is first, whose event the request did not see. */
-  const overtaken = async (name: string, stream: string, version: number, type: string, payload: JsonObject, ask: Ask) => {
+  const overtaken = async (
+    name: string,
+    stream: string,
+    version: number,
+    type: string,
+    payload: JsonObject,
+    ask: Ask,
+  ) => {
     const first = (client: PgPoolClient, side: (typeof sides)[number]) =>
       createPostgresEventStore({ pool: databases.on(side, "identity") }).appendToStreamsInTransaction(client, [
         { streamId: stream, expectedVersion: version, context, events: [{ eventType: type, payload }] },
@@ -333,7 +372,14 @@ export async function rested(bench: Bench) {
   const moved = { displayName: ilse, givenName: "", familyName: "" };
   const contact = { contactMethodId: id("ctm", 410), contactMethodType: "email", value: `z${email}` };
   const reach = does(bench, `${users}/${person}/contact-methods`, contact);
-  await overtaken("a person who changed meanwhile", `identity.user-${person}`, 3, "identity.user.profile-updated", moved, reach);
+  await overtaken(
+    "a person who changed meanwhile",
+    `identity.user-${person}`,
+    3,
+    "identity.user.profile-updated",
+    moved,
+    reach,
+  );
   await same(bench, "a person who changed before", 200, reach, active(5));
   const renamed = { name: shop, displayName: shop };
   await overtaken(
@@ -361,7 +407,12 @@ export async function thronged(bench: Bench) {
     ["many make one account", 201, does(bench, all, body), "identity.account.created"],
     ["many suspend one account", 200, does(bench, `${one(made)}/suspend`), "identity.account.suspended"],
   ] as const) {
-    const answers = await atOnce(bench, name, [status, 400, 409], Array.from({ length: crowd }, () => ask));
+    const answers = await atOnce(
+      bench,
+      name,
+      [status, 400, 409],
+      Array.from({ length: crowd }, () => ask),
+    );
     const first = answers.filter((answer) => answer.status === status).length;
     const stored = await count(type);
     bench.compare.note(name, first === 1 && stored === 1 ? null : `${first} were first and ${stored} are stored`);
