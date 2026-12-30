@@ -7,12 +7,24 @@ import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-po
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
 
+/** What a decision waits for when that is the outcome of a dispute, and not a read model that is behind. */
+export const REFUND_EFFECT_AWAITS_DISPUTE = "dispute-outcome";
+type RefundEffectAwaits = typeof REFUND_EFFECT_AWAITS_DISPUTE;
+
 /**
  * A refund effect decision that cannot be made yet, because a read model it decides from has not
- * applied what is already recorded. The message names the read model and what it is missing.
+ * applied what is already recorded, or because its payment's dispute is not decided. The message
+ * names what is missing.
  */
 export class RefundEffectSourceWait extends Error {
   override readonly name = "RefundEffectSourceWait";
+  public constructor(
+    message: string,
+    options?: ErrorOptions,
+    public readonly awaits?: RefundEffectAwaits,
+  ) {
+    super(message, options);
+  }
 }
 
 /** The event a refund effect decides on, as it is delivered and as it is kept while it waits. */
@@ -40,6 +52,8 @@ export type WaitingRefundEffectEvent = Readonly<{
   reason: string;
   /** When it first waited. */
   since: string;
+  /** Set while the first decision waits for a dispute's outcome, which is not a fault to look into. */
+  awaits?: RefundEffectAwaits | undefined;
 }>;
 
 const effectTables = {
@@ -206,7 +220,12 @@ async function storeWaitingEvents(
   );
 }
 
-function waitingEventOf(event: RefundEffectDecisionEvent, reason: string): WaitingRefundEffectEvent {
+type DecisionWait = Readonly<{ reason: string; cause: unknown; awaits?: RefundEffectAwaits | undefined }>;
+
+function waitingEventOf(
+  event: RefundEffectDecisionEvent,
+  { reason, awaits }: Pick<DecisionWait, "reason" | "awaits">,
+): WaitingRefundEffectEvent {
   return {
     id: String(event.id),
     type: event.type,
@@ -218,6 +237,7 @@ function waitingEventOf(event: RefundEffectDecisionEvent, reason: string): Waiti
     recordedAt: event.timing?.recordedAt ?? null,
     reason,
     since: new Date().toISOString(),
+    awaits,
   };
 }
 
@@ -246,14 +266,16 @@ async function attemptDecision(
   db: PgQueryable,
   decide: () => Promise<void>,
   options: Readonly<{ keepRefusedWaiting: boolean }>,
-): Promise<Readonly<{ reason: string; cause: unknown }> | null> {
+): Promise<DecisionWait | null> {
   await db.query(`SAVEPOINT ${DECISION_SAVEPOINT}`);
   try {
     await decide();
   } catch (error) {
     await db.query(`ROLLBACK TO SAVEPOINT ${DECISION_SAVEPOINT}`);
     await db.query(`RELEASE SAVEPOINT ${DECISION_SAVEPOINT}`);
-    if (error instanceof RefundEffectSourceWait) return { reason: error.message, cause: error.cause };
+    if (error instanceof RefundEffectSourceWait) {
+      return { reason: error.message, cause: error.cause, awaits: error.awaits };
+    }
     if (options.keepRefusedWaiting && error instanceof PaymentsDomainError) {
       return { reason: `The refund could not be reserved: ${error.message}`, cause: error };
     }
@@ -276,7 +298,7 @@ async function decideWaitingEvents(
       keepRefusedWaiting: true,
     });
     if (waits !== null) {
-      remaining = [{ ...entry, reason: waits.reason }, ...queue.slice(index + 1)];
+      remaining = [{ ...entry, reason: waits.reason, awaits: waits.awaits }, ...queue.slice(index + 1)];
       break;
     }
   }
@@ -291,7 +313,8 @@ async function decideWaitingEvents(
  * model that is only a moment behind. When it still waits, the event is kept on the effect and
  * null is returned, so the delivery ends normally and the events after it go through; the
  * payments.refund-decisions job decides it once the read model has caught up, and Payment
- * reconciliation lists it for an operator while it has not. After one delivery has waited in vain,
+ * reconciliation lists it for an operator while it has not. A decision that waits for a dispute's
+ * outcome is kept at once and is not listed, because a bank can take months to decide. After one delivery has waited in vain,
  * those that follow shortly keep their event at once, so a read model that stays behind holds each
  * of them for no longer than it held the first.
  * While an effect has events waiting, later events of the same effect are kept behind them and
@@ -312,7 +335,7 @@ export async function deliverRefundEffectEvent(
   if (effect.waiting.length > 0) {
     const queue = effect.waiting.some((entry) => entry.id === eventId)
       ? effect.waiting
-      : [...effect.waiting, waitingEventOf(event, QUEUED_BEHIND)];
+      : [...effect.waiting, waitingEventOf(event, { reason: QUEUED_BEHIND })];
     await decideWaitingEvents(db, decider, target, queue);
     return null;
   }
@@ -327,7 +350,8 @@ export async function deliverRefundEffectEvent(
     return askAgain;
   }
   const waitedInVain = waitedInVainAt.get(decider.owner);
-  if (waitedInVain === undefined || Date.now() - waitedInVain >= DELIVERY_RETRY_REST_MS) {
+  const isBehind = waits.awaits === undefined;
+  if (isBehind && (waitedInVain === undefined || Date.now() - waitedInVain >= DELIVERY_RETRY_REST_MS)) {
     // Each try reads what has been committed since the one before it.
     for (const delayMs of decider.retryDelaysMs ?? DELIVERY_RETRY_DELAYS_MS) {
       await pause(delayMs);
@@ -336,7 +360,7 @@ export async function deliverRefundEffectEvent(
     }
     waitedInVainAt.set(decider.owner, Date.now());
   }
-  await storeWaitingEvents(db, target, effect.exists, [waitingEventOf(event, waits.reason)]);
+  await storeWaitingEvents(db, target, effect.exists, [waitingEventOf(event, waits)]);
   return null;
 }
 
@@ -388,7 +412,7 @@ export async function takeUpWaitingRefundEffects(
         await pool
           .query(
             `UPDATE ${table}
-             SET waiting_events = jsonb_set(waiting_events, '{0,reason}', to_jsonb($2::text)),
+             SET waiting_events = jsonb_set(waiting_events #- '{0,awaits}', '{0,reason}', to_jsonb($2::text)),
                  updated_at = $3
              WHERE ${key} = $1
                AND waiting_events IS NOT NULL`,
@@ -413,8 +437,8 @@ export type WaitingRefundEffectAttention = Readonly<{
 }>;
 
 /**
- * Refund effects that have waited longer than `olderThanMs`, longest first, with why each still
- * waits. The list is capped; `unlisted` says how many more are waiting when it was cut short.
+ * Refund effects that have waited longer than `olderThanMs` for anything but a dispute's outcome,
+ * longest first, with why each still waits. The list is capped; `unlisted` says how many more are waiting when it was cut short.
  */
 export async function listOverdueWaitingRefundEffects(
   db: PgQueryable,
@@ -442,6 +466,7 @@ export async function listOverdueWaitingRefundEffects(
               count(*) OVER () AS total
        FROM ${table}
        WHERE waiting_events IS NOT NULL
+         AND waiting_events->0->>'awaits' IS DISTINCT FROM '${REFUND_EFFECT_AWAITS_DISPUTE}'
          AND waiting_events->0->>'since' <= $1
        ORDER BY waiting_events->0->>'since' ASC, order_id ASC
        LIMIT $2`,

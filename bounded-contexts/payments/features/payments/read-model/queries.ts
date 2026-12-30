@@ -370,10 +370,11 @@ export async function listPaymentIdsForOrderDeadline(
   return result.rows.map((row) => row.payment_id);
 }
 
+/** A disputed payment is a captured one: whether its dispute lets it be refunded is the Payment's own decision. */
 export async function getCapturedPaymentByOrderId(db: PgQueryable, orderId: string): Promise<PaymentDetailRow | null> {
   const result = await db.query<PaymentPageRow>(
     `${paymentSelect}
-     WHERE status IN ('captured', 'partially-refunded')
+     WHERE status IN ('captured', 'partially-refunded', 'disputed')
        AND payment_id IN (
          SELECT payment_id
          FROM payments_payment_orders

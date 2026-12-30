@@ -69,7 +69,9 @@ import { processorRefundReason } from "../domain/processor-reason";
 import {
   decidePayment,
   evolvePayment,
+  amountNotReturnedByLostDisputes,
   initialPaymentState,
+  PAYMENT_DISPUTE_LOST,
   remainingRefundableAmountForOrders,
   type PaymentEvent,
   type PaymentCommand,
@@ -219,7 +221,9 @@ export async function prepareRefund(
   }
   // A capped refund of a fully refunded payment has nothing left to refund, which is decided below.
   const nothingLeft = payment.status === "refunded" && params.capToRemainingRefundable === true;
-  if (payment.status !== "captured" && payment.status !== "partially-refunded" && !nothingLeft) {
+  const captured =
+    payment.status === "captured" || payment.status === "partially-refunded" || payment.status === "disputed";
+  if (!captured && !nothingLeft) {
     throw new PaymentsDomainError("Only captured payments can be refunded.");
   }
   if (payment.processor_payment_reference === null) {
@@ -320,6 +324,38 @@ export async function prepareRefund(
     });
     split = recorded.state.refundRequests.find((request) => request.refundId === refundId);
   } catch (error) {
+    if (error instanceof PaymentsDomainError && error.code === PAYMENT_DISPUTE_LOST) {
+      const { state } = await paymentRepository.load(`payments.payment-${params.paymentId}`);
+      const notReturned = amountNotReturnedByLostDisputes(state);
+      const remedyId = params.causation?.remedyId ?? null;
+      const isPart = compareMoney(notReturned, "0.00") > 0;
+      if (isPart || remedyId !== null) {
+        // The bank returned only a part, for example not what the buyer paid from wallet balance, or a
+        // remedy already promised its own amount. Neither is dropped without an operator seeing it.
+        await recordPaymentReconciliationRun(db, {
+          reconciliationRunId: `rec_lost_dispute_${refundId.replace(/^rfd_/, "")}`,
+          kind: "refund-after-lost-dispute",
+          checked: 1,
+          attention: 1,
+          status: "attention-required",
+          summary: {
+            refund_id: refundId,
+            payment_id: params.paymentId,
+            order_ids: orderIds,
+            remedy_id: remedyId,
+            requested_amount: amount,
+            not_returned_amount: notReturned,
+            currency_code: currencyCode,
+            reason: isPart
+              ? "The bank returned only a part of this payment, so an operator decides what the buyer is still owed."
+              : "The bank already returned this payment, so the remedy's refund was not made.",
+          },
+          startedAt: requestedAt,
+          completedAt: requestedAt,
+        });
+      }
+      return { outcome: "not-refundable", refundId, reason: error.message } as const;
+    }
     // A concurrent refund can consume the order's remaining refundable
     // between the cap read and the reservation append. In capped mode this
     // is not a fault — the order is simply already exhausted — so surface it
