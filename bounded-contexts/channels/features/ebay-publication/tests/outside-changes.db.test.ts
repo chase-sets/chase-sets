@@ -426,7 +426,12 @@ describe("a listing that ended on eBay", () => {
 
   it("is not one Chase Sets ended itself, until the item is for sale here again", async () => {
     const s = await shop({ delisted: true });
+    // With stock left the listing stays up, and only a sold out one is ended.
+    expect(await s.endFromHere()).toMatchObject({ kind: "rejected", code: "validation" });
+    expect(s.ebay.offer).toMatchObject({ status: "PUBLISHED", quantity: 2 });
+    await s.db.query("UPDATE channels_inventory_item_facts SET total_quantity=0");
     expect(await s.endFromHere()).toMatchObject({ kind: "succeeded" });
+    await s.db.query("UPDATE channels_inventory_item_facts SET total_quantity=2");
     expect(s.ebay.offer).toMatchObject({ status: "UNPUBLISHED", listingStatus: "ENDED" });
     await s.lookTwice();
     expect(await s.lastEvent()).toBe("channels.channel-listing.desired-state-changed");
