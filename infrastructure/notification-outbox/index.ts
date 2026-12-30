@@ -348,6 +348,8 @@ function createStore(options: PostgresNotificationOutboxOptions): NotificationOu
 
     async markNotificationDeliverySent(input: MarkNotificationDeliverySentInput) {
       const updatedAt = input.now ?? now().toISOString();
+      // A delivery that went out is recorded whoever holds the claim by now: a worker that took it
+      // over and has not started sending then finds nothing to renew, and does not send it again.
 
       await db.query(
         `UPDATE ${tableName}
@@ -384,8 +386,11 @@ function createStore(options: PostgresNotificationOutboxOptions): NotificationOu
              next_attempt_at = COALESCE($3::timestamptz, next_attempt_at),
              last_error = $4,
              updated_at = $1
-         WHERE delivery_id = $5`,
-        [updatedAt, status, retryAt, input.error, input.deliveryId],
+         WHERE delivery_id = $5
+           AND claim_owner_id = $6
+           AND attempt_count = $7
+           AND status = 'sending'`,
+        [updatedAt, status, retryAt, input.error, input.deliveryId, input.claimOwnerId, input.attemptCount],
       );
     },
   };
@@ -529,6 +534,8 @@ export function createNotificationOutboxDispatcher(
           const canRetry = outcome === "failed";
           await options.outbox.markNotificationDeliveryFailed({
             deliveryId: delivery.deliveryId,
+            claimOwnerId: options.claimOwnerId,
+            attemptCount: delivery.attemptCount,
             error: failure instanceof Error ? failure.message : String(failure),
             retryAt: canRetry ? new Date(now().getTime() + retryDelayMs(delivery.attemptCount)).toISOString() : null,
             now: reportedAt,

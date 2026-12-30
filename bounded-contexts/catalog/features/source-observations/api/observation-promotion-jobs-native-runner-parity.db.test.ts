@@ -1253,6 +1253,63 @@ it.skipIf(!config)(
             await pictured("v-before-again", await submit([named, other, bound], false, picturing));
             await pictured("v-before-reapplied", await reapply([reapplied], NOW, picturing));
           },
+
+          async "w: pictures that an operator chose"() {
+            const addressed = (id: string, imageUrls: readonly string[]) =>
+              onItem(itemOf(id), { type: "SetCatalogItemImageUrls", imageUrls });
+            const last = async (id: string) => {
+              const [row] = await all(
+                inc,
+                "SELECT payload FROM event_store_events WHERE stream_id=$1 AND event_type LIKE '%.image-urls-set' ORDER BY stream_version DESC LIMIT 1",
+                [item(itemOf(id))],
+              );
+              return (row!.payload as { imageUrls: readonly string[] }).imageUrls;
+            };
+            /** Items with a picture, whose address an operator changed since, twice for the one that is set back. */
+            const chosen = async (way: string, tens: string) => {
+              const ids: string[] = [];
+              for (const [at, name] of ["given", "removed", "restored", "earlier"].entries()) {
+                const id = `obs_${way}_${name}`;
+                const first = tcgdex(`en/${way}-${name}`, { ...webp, body: await drawn(61 + at, "webp") });
+                await promoted(await pokemon(id, tens + at, first), picturing);
+                const own = await last(id);
+                await addressed(id, name === "removed" ? [] : ["https://pictures.fixture.invalid/operator.webp"]);
+                if (name === "restored") await addressed(id, own);
+                // An address that a record named is the provider's, also when the next one names another.
+                if (name === "earlier") {
+                  const { normalized } = await recordOf(id);
+                  await addressed(id, (normalized as unknown as { imageUrls: readonly string[] }).imageUrls);
+                }
+                ids.push(id);
+              }
+              return ids;
+            };
+            const refreshed = await chosen("refreshed", "52");
+            for (const [at, id] of refreshed.entries())
+              await revised(
+                id,
+                "52" + at,
+                "Another",
+                tcgdex("en/next-" + at, { ...webp, body: await drawn(71 + at, "webp") }),
+              );
+            await pictured("w-refreshed", await submit(refreshed, false, picturing));
+            await pictured("w-refreshed-again", await reapply(refreshed, NOW, picturing));
+            const reapplied = await chosen("reapplied", "53");
+            for (const name of ["given", "removed", "restored", "earlier"])
+              tcgdex("en/reapplied-" + name, { ...webp, body: await drawn(77, "webp") });
+            await pictured("w-reapplied", await reapply(reapplied, NOW, picturing));
+            // A refresh that was taking the picture away is finished as it was planned.
+            const halfway = await pokemon(
+              "obs_halfway",
+              "540",
+              tcgdex("en/halfway", { ...webp, body: await drawn(79, "webp") }),
+            );
+            await promoted(halfway, picturing);
+            await revised(halfway, "540", "Another", { imageBaseUrl: null, sourceImageUrls: [] });
+            await broken(halfway, { commands: "SetCatalogItemImageUrls" });
+            expect(await last(halfway)).toEqual([]);
+            await pictured("w-halfway", await submit([halfway], false, picturing));
+          },
         };
         for (const [name, run] of Object.entries(cases)) {
           await run();
@@ -1532,4 +1589,16 @@ const RECEIPTS: readonly string[] = [
   "v-before-reapplied=ran 1 1 1 0 | processed 1",
   "v-before-reapplied-says=obs_before_reapplied: reapplied",
   "v-before-reapplied-kept=0 asked, 0 kept",
+  "w-refreshed=ran 4 4 4 0 | processed 4",
+  "w-refreshed-says=obs_refreshed_earlier: promoted; obs_refreshed_given: promoted; obs_refreshed_removed: promoted; obs_refreshed_restored: promoted",
+  "w-refreshed-kept=2 asked, 14 kept",
+  "w-refreshed-again=ran 4 4 4 0 | processed 4",
+  "w-refreshed-again-says=obs_refreshed_earlier: reapplied; obs_refreshed_given: reapplied; obs_refreshed_removed: reapplied; obs_refreshed_restored: reapplied",
+  "w-refreshed-again-kept=2 asked, 0 kept",
+  "w-reapplied=ran 4 4 4 0 | processed 4",
+  "w-reapplied-says=obs_reapplied_earlier: reapplied; obs_reapplied_given: reapplied; obs_reapplied_removed: reapplied; obs_reapplied_restored: reapplied",
+  "w-reapplied-kept=2 asked, 14 kept",
+  "w-halfway=ran 1 1 1 0 | processed 1",
+  "w-halfway-says=obs_halfway: promoted",
+  "w-halfway-kept=0 asked, 0 kept",
 ];
