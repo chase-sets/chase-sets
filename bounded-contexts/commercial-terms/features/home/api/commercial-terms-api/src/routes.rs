@@ -1,16 +1,14 @@
 //! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the route files it
 //! mounts.
 
-use crate::{
-    NAME, agreements, body, changes::Maker, fee_changes, fees, home, preview, schedules, terms,
-    terms::Kind,
-};
+use crate::{NAME, agreements, fee_changes, fees, home, preview, schedules, terms, terms::Kind};
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
     Refusals, Rule, Subscription, Waits,
 };
 use chase_sets_commercial_terms_public_fee_windows::Policy;
 use chase_sets_event_store::Pool;
+use chase_sets_policy_documents::{Maker, body};
 use http::Method;
 use std::sync::Arc;
 

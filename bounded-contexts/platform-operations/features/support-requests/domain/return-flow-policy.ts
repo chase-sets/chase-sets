@@ -9,6 +9,12 @@ export const returnFlowPolicy = {
    * auto-releases on silence.
    */
   returnRefundInspectionWindowHours: 120,
+  /**
+   * The window runs from the carrier's delivery time. A delivery that becomes
+   * known later than this after it happened starts the window when it is
+   * recorded, because the seller is only told then.
+   */
+  returnDeliveryLateAfterHours: 24,
 } as const;
 
 export function isHighValueReturnAmount(orderTotalAmount: string | null) {

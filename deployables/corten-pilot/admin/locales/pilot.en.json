@@ -20,6 +20,32 @@
     "support": "Support",
     "platform": "Platform"
   },
+  "support_decision": {
+    "partial_amount": "Partial refund amount",
+    "amount_only_partial": "Only a partial refund takes an amount. Choose Partial refund, or clear the amount. Nothing was decided."
+  },
+  "support_return": {
+    "title": "Returned item",
+    "waiting": "The seller has until {date} to check the item. The buyer’s refund goes out after that, unless the seller reports a problem.",
+    "overdue": "The seller had until {date} to check the item. The buyer’s refund goes out within minutes.",
+    "disputed": "The seller reported a problem with the item on {date}. The refund waits until you act.",
+    "disputed_reason": "What the seller wrote isn’t shown here yet. Ask them about it before you decide.",
+    "disputed_remedy": "The seller reported a problem with the item on {date}.",
+    "remedy": "The item is back. This refund goes with its remedy, so the seller’s time to check the item doesn’t send it. Follow it under Remedy lifecycle.",
+    "release_about": "This sends the buyer’s refund now and ends the seller’s time to report a problem. You can’t undo it.",
+    "release_title": "Send the refund now",
+    "release": "Release the refund",
+    "released": "The refund is released. It goes to the buyer next.",
+    "arrived_title": "Record that the item came back",
+    "arrived_about": "The carrier’s report normally does this within minutes. Use this only when the item is back and the carrier didn’t report it.",
+    "arrived_on": "Day it came back",
+    "arrived_hint": "Leave it empty for today. The seller’s five days to check the item start on this day, so a day more than five days ago releases the refund soon after you save.",
+    "arrived_remedy_about": "This starts the seller’s time to check the item. The refund goes with its remedy, so this doesn’t send it. Follow it under Remedy lifecycle.",
+    "arrived_remedy_hint": "Leave it empty for today. The seller’s five days to check the item start on this day.",
+    "arrived_submit": "Record the return",
+    "arrived": "The return is recorded. The seller’s time to check the item has started.",
+    "arrived_invalid": "Enter a date, today or earlier. Nothing was recorded."
+  },
   "pages": {
     "label": "Pagination",
     "previous": "Previous",
@@ -159,8 +185,9 @@
     "shipping": "Shipping",
     "shipping_about": "A seller can confirm a sale from their Sell List only when shipping is on for the label choice they saved.",
     "shipping_waiting": "This seller has saved their shipping setup and can't confirm a sale until shipping is on for it.",
+    "shipping_waiting_start": "This seller has saved their shipping setup. If their account is active, shipping turns on by itself the next time they open it or review a sale. You can also turn it on now.",
     "shipping_no_setup": "This seller hasn't saved a shipping setup yet.",
-    "shipping_no_setup_start": "You can turn shipping on before they do.",
+    "shipping_no_setup_start": "Shipping turns on by itself when they do, if their account is active. You can also turn it on now.",
     "shipping_unread": "We couldn't read this account's shipping. Reload to try again.",
     "shipping_choice": "Seller's label choice",
     "shipping_choice_none": "Not saved yet",

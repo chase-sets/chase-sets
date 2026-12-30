@@ -1,21 +1,25 @@
 {
   "dir": "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
   "holds": "The native Commercial Terms routes hold the append of a fee schedule, an agreement, a checkout fee and an authenticity fee that is made or changed, and of the time a schedule or an agreement holds, and read those, the two policies and the accounts they name.",
-  "manifest": "ec0bb2d4ed20d557ef9820b2efdcb3ce05311807d4b03735f350d2023396df0d",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "manifest": "23f5a2d081ea1d16db38d80c744e54414a4433535f33b3a016ddda52a0b6b911",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-policy-documents",
+    "chase-sets-projection-runner"
+  ],
   "consumers": {
     "src/agreements.rs": "fe5f7df9fcbafb6c2db7b9fef0d4d473f6da4f8018ead46aa45bcdc4101577e7",
-    "src/body.rs": "2d0cc501c3b440b481d2bb58128bb9ddf2574a3e6542595e2a3682fe2ce0e382",
-    "src/changes.rs": "d1ca00af17f46c06496760920d498d035c09ed57d050657a5b36da447800b09b",
-    "src/fee_changes.rs": "961670239b38be9443f979bb184204327de22dc4abb008d23fc7879634909ed5",
+    "src/body.rs": "c4ff2676f3bb9560b15aaa4c4178ed8b156971f400b03e80156a4dfdbfe32cb4",
+    "src/changes.rs": "e62b7d88867cf814dae949d3e019e2cabee055fbc7e2360c818f4d331850c0cb",
+    "src/fee_changes.rs": "091f6c843fd84f036e4851223bafc4a0458ccf8c6f353de163bcf2628eb4f900",
     "src/fees.rs": "b8e428db09ce301c5a5ac991463d21137d1e4c8d5450d94fdea11607251a39d9",
     "src/home.rs": "14d3cc66cb441b2979e45f4908aa4856e2684a2f3c7b7e11a8b7190bc3872b05",
-    "src/incumbent_tests.rs": "2ed978526b14d1b8b9f9929f8ff42393f61ac659fdacdbe50f30441a1b9d415f",
-    "src/instant.rs": "fa4c3e0b38740c4944d256c10ec7e1e50cbd70c526cf686ab8e13ef3b72b4a36",
-    "src/lib.rs": "2bd0209418fc5bdcdb4c1316fdf8e46d3327800a02dbe209a672d3fa762e2fbe",
-    "src/preview.rs": "a25c77984024cb7e6a8e913d82e3912073e7eb983f5ed89c7b106797e42537cb",
-    "src/routes.rs": "581626746cc8f7c6032fdf1b0be93ea14bc67b9220a83660a858093d6083ba4b",
+    "src/incumbent_tests.rs": "5f65c658e75a3f69b7e767ac642c0c291e725b429907f9997c6831214c947e8b",
+    "src/lib.rs": "52ec966ef11df8fb13098dfee26cbbf1911382274c38cd03e34f313da838a85d",
+    "src/preview.rs": "c656fe600f21537df6c834fc327c9806e831f00fca19518e1f25bd6d5c5ca1e9",
+    "src/routes.rs": "9c0f3f6ff886688ca98cb6e5128958122c84cecdefe7180c498c0f309520aeb9",
     "src/schedules.rs": "b12f2f72d125d2ef0182510669c744fbcc890f73789970341fc2e0b364b13fa5",
-    "src/terms.rs": "8ee4c68a65954ea2603cccdae57d6d8bf67037bfa17e11ce0fad44dcb5655914"
+    "src/terms.rs": "4bb569510796bfdf6261710f70d35ab5847d197a591102833a6d09d23300a05a"
   }
 }

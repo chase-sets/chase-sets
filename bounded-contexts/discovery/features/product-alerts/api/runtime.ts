@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
@@ -8,11 +9,13 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { DiscoveryRuntimeDeps } from "../../../support/runtime-support";
+import { assertDiscovery, DiscoveryDomainError } from "../../../support/runtime-support/domain-error";
 import {
   decideProductAlert,
   evolveProductAlert,
   initialProductAlertState,
   productAlertStreamId,
+  type CreateProductAlertCommand,
   type ProductAlertCommand,
   type ProductAlertEvent,
   type ProductAlertMarketSide,
@@ -33,6 +36,7 @@ import {
 
 const ANONYMOUS_PRODUCT_ALERT_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const MAX_ACTIVE_ANONYMOUS_PRODUCT_ALERT_INTENTS = 20;
+const INTENT_UNAVAILABLE = "Watch alert is no longer available. Start a new alert from the item page.";
 
 type AnonymousProductAlertIntentRow = Omit<
   AnonymousProductAlertIntent,
@@ -44,15 +48,10 @@ type AnonymousProductAlertIntentRow = Omit<
     threshold_amount: string | number | null;
   }>;
 
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition) {
-    throw new Error(message);
-  }
-}
-
 function normalizeRequiredText(value: string, message: string) {
   const normalized = value.trim();
-  assert(normalized.length > 0, message);
+  // PostgreSQL has no text with a NUL in it.
+  assertDiscovery(normalized.length > 0 && !normalized.includes("\0"), message);
   return normalized;
 }
 
@@ -63,18 +62,18 @@ function normalizeOptionalText(value: string | null | undefined) {
 
 function normalizeAnonymousOwnerId(value: string) {
   const normalized = normalizeRequiredText(value, "Anonymous Product Alert owner is required.");
-  assert(normalized.startsWith("anon_"), "Anonymous Product Alert owner is invalid.");
+  assertDiscovery(normalized.startsWith("anon_"), "Anonymous Product Alert owner is invalid.");
   return normalized;
 }
 
 function normalizeSourcePath(value: string) {
   const normalized = normalizeRequiredText(value, "Product Alert source path is required.");
-  assert(normalized.startsWith("/") && !normalized.startsWith("//"), "Product Alert source path is invalid.");
+  assertDiscovery(normalized.startsWith("/") && !normalized.startsWith("//"), "Product Alert source path is invalid.");
   return normalized;
 }
 
 function normalizeMarketSide(value: ProductAlertMarketSide) {
-  assert(value === "listing" || value === "offer", "Product Alert market side is invalid.");
+  assertDiscovery(value === "listing" || value === "offer", "Product Alert market side is invalid.");
   return value;
 }
 
@@ -84,15 +83,15 @@ function normalizeOptionalMoney(value: string | null | undefined) {
     return null;
   }
 
-  assert(/^\d+(\.\d{1,2})?$/.test(normalized), "Price threshold must be a valid decimal.");
+  assertDiscovery(/^\d+(\.\d{1,2})?$/.test(normalized), "Price threshold must be a valid decimal.");
   const cents = tryMoneyToCents(normalized);
-  assert(cents !== null, "Price threshold must be a valid decimal.");
+  assertDiscovery(cents !== null, "Price threshold must be a valid decimal.");
   return centsToMoneyAmount(cents);
 }
 
 function normalizeOptionalCurrencyCode(value: string | null | undefined) {
   const normalized = normalizeOptionalText(value)?.toUpperCase() ?? null;
-  assert(normalized === null || /^[A-Z]{3}$/.test(normalized), "Price threshold currency is invalid.");
+  assertDiscovery(normalized === null || /^[A-Z]{3}$/.test(normalized), "Price threshold currency is invalid.");
   return normalized;
 }
 
@@ -203,15 +202,15 @@ export function createProductAlertRuntime(deps: DiscoveryRuntimeDeps): ProductAl
   });
 
   async function ensureOwnedAlert(accountId: string, alertId: string) {
-    const alert = await getProductAlert(deps.db, { accountId, alertId });
+    const alert = alertId.includes("\0") ? null : await getProductAlert(deps.db, { accountId, alertId });
     if (!alert || alert.status === "deleted") {
-      throw new Error("Product Alert was not found.");
+      throw new DiscoveryDomainError("Product Alert was not found.");
     }
     return alert;
   }
 
-  async function expireAnonymousProductAlertIntents(anonymousOwnerId: string) {
-    await deps.db.query(
+  async function expireAnonymousProductAlertIntents(anonymousOwnerId: string, db: PgQueryable = deps.db) {
+    await db.query(
       `UPDATE discovery_anonymous_product_alert_intents
        SET status = 'expired', updated_at = now()
        WHERE anonymous_owner_id = $1
@@ -225,6 +224,7 @@ export function createProductAlertRuntime(deps: DiscoveryRuntimeDeps): ProductAl
     input: Readonly<{ anonymousOwnerId: string; intentId: string }>,
   ): Promise<AnonymousProductAlertIntent | null> {
     const anonymousOwnerId = normalizeAnonymousOwnerId(input.anonymousOwnerId);
+    if (input.intentId.includes("\0")) return null;
     await expireAnonymousProductAlertIntents(anonymousOwnerId);
 
     const result = await deps.db.query<AnonymousProductAlertIntentRow>(
@@ -254,13 +254,13 @@ export function createProductAlertRuntime(deps: DiscoveryRuntimeDeps): ProductAl
     const productId = normalizeRequiredText(input.productId, "Product Alert requires a Product.");
     const requested = normalizeSelectedOptions(input.selectedOptions);
     const catalogItem = await getDiscoveryItemProductCatalog(deps.db, catalogItemId);
-    assert(catalogItem?.status === "active", "Product Alert requires an active Catalog Item.");
+    assertDiscovery(catalogItem?.status === "active", "Product Alert requires an active Catalog Item.");
     const product = createDiscoveryProductDescriptor({
       catalogItemId,
       productSchema: catalogItem.productSchema,
       selection: requested,
     });
-    assert(
+    assertDiscovery(
       product.productId === productId && product.selection.length === requested.length,
       "Product Alert product is not one of the Catalog Item's products for the selected options.",
     );
@@ -288,69 +288,107 @@ export function createProductAlertRuntime(deps: DiscoveryRuntimeDeps): ProductAl
       return createAccountProductAlertWithId({ ...input, alertId: createId("pal") }, context);
     }
 
-    assert(PRODUCT_ALERT_ATTEMPT_ID_PATTERN.test(attemptId), "Product Alert attempt id is invalid.");
+    assertDiscovery(PRODUCT_ALERT_ATTEMPT_ID_PATTERN.test(attemptId), "Product Alert attempt id is invalid.");
     const alertId = attemptProductAlertId({ ...input, attemptId });
     try {
       return await createAccountProductAlertWithId({ ...input, alertId }, context);
     } catch (error) {
       // The attempt was applied before (or concurrently): answer that alert and its events as
       // this write's receipt, so the page after it reads the alert the first send created.
-      const loaded = await repository.load(productAlertStreamId(alertId));
-      if (loaded.state.alertId !== alertId || loaded.state.accountId !== input.accountId || !loaded.state.status) {
-        throw error;
-      }
-      recordCommittedEvents(loaded.storedEvents);
-      return { alertId, version: loaded.version, status: loaded.state.status };
+      const stored = await findStoredProductAlert(input.accountId, alertId);
+      if (!stored) throw error;
+      return stored;
     }
+  }
+
+  /** The account's alert as its own events have it, with those events as this write's receipt. */
+  async function findStoredProductAlert(accountId: string, alertId: string) {
+    const loaded = await repository.load(productAlertStreamId(alertId));
+    if (loaded.state.alertId !== alertId || loaded.state.accountId !== accountId || !loaded.state.status) {
+      return null;
+    }
+    recordCommittedEvents(loaded.storedEvents);
+    return { alertId, version: loaded.version, status: loaded.state.status };
   }
 
   async function createAccountProductAlertWithId(
     input: CreateProductAlertRequest & Readonly<{ accountId: string; alertId: string }>,
     context: EventStoreContext,
   ) {
+    return appendProductAlert(await createProductAlertCommand(input), context);
+  }
+
+  async function createProductAlertCommand(
+    input: CreateProductAlertRequest & Readonly<{ accountId: string; alertId: string }>,
+  ): Promise<CreateProductAlertCommand> {
     const product = await resolveCatalogProduct({
       catalogItemId: input.catalogItemId,
       productId: input.productId,
       selectedOptions: input.selectedOptions ?? [],
     });
-    const result = await commandHandler({
-      streamId: productAlertStreamId(input.alertId),
-      expectedVersion: "no_stream",
-      context,
-      command: {
-        type: "CreateProductAlert",
-        alertId: input.alertId,
-        accountId: input.accountId,
-        marketSide: input.marketSide,
-        catalogItemId: product.catalogItemId,
-        productId: product.productId,
-        selectedOptions: product.selectedOptions,
-        productSummary: product.productSummary,
-        thresholdAmount: input.thresholdAmount ?? null,
-        thresholdCurrencyCode: input.thresholdCurrencyCode ?? null,
-      },
-    });
-
-    return { alertId: input.alertId, version: result.version, status: "active" as const };
+    return {
+      type: "CreateProductAlert",
+      alertId: input.alertId,
+      accountId: input.accountId,
+      marketSide: input.marketSide,
+      catalogItemId: product.catalogItemId,
+      productId: product.productId,
+      selectedOptions: product.selectedOptions,
+      productSummary: product.productSummary,
+      thresholdAmount: input.thresholdAmount ?? null,
+      thresholdCurrencyCode: input.thresholdCurrencyCode ?? null,
+    };
   }
 
-  async function releaseClaimedAnonymousProductAlertIntent(
-    input: Readonly<{ anonymousOwnerId: string; intentId: string; accountId: string; alertId: string }>,
-  ) {
-    await deps.db.query(
-      `UPDATE discovery_anonymous_product_alert_intents
-       SET status = 'active',
-           claimed_account_id = NULL,
-           claimed_alert_id = NULL,
-           claimed_at = NULL,
-           updated_at = now()
-       WHERE intent_id = $1
-         AND anonymous_owner_id = $2
-         AND status = 'claimed'
-         AND claimed_account_id = $3
-         AND claimed_alert_id = $4`,
-      [input.intentId, input.anonymousOwnerId, input.accountId, input.alertId],
-    );
+  async function appendProductAlert(command: CreateProductAlertCommand, context: EventStoreContext) {
+    const result = await commandHandler({
+      streamId: productAlertStreamId(command.alertId),
+      expectedVersion: "no_stream",
+      context,
+      command,
+    });
+
+    return { alertId: command.alertId, version: result.version, status: "active" as const };
+  }
+
+  const claimCommand = (intent: AnonymousProductAlertIntent, accountId: string, alertId: string) =>
+    createProductAlertCommand({
+      alertId,
+      accountId,
+      marketSide: intent.market_side,
+      catalogItemId: intent.catalog_item_id,
+      productId: intent.product_id,
+      selectedOptions: intent.selected_options,
+      thresholdAmount: intent.threshold_amount,
+      thresholdCurrencyCode: intent.threshold_currency_code,
+    });
+
+  /**
+   * Creates the alert a claimed intent names. An append that fails may still be stored, now or by
+   * another request for the same claim, so the intent keeps the id: the next try creates the alert
+   * under it, or finds it there.
+   */
+  async function createClaimedProductAlert(command: CreateProductAlertCommand, context: EventStoreContext) {
+    try {
+      await appendProductAlert(command, context);
+    } catch (error) {
+      if (!(await findStoredProductAlert(command.accountId, command.alertId))) throw error;
+    }
+  }
+
+  /**
+   * Runs `work` alone among one guest's saves, so the limit and the duplicate check hold when
+   * several arrive at once. The lock ends with the transaction, and waiting for it is bounded.
+   */
+  function saveForGuest<T>(anonymousOwnerId: string, work: (db: PgQueryable) => Promise<T>) {
+    if (!deps.pool) throw new Error("Saving a guest's Product Alert needs the database pool.");
+    return withPgTransaction(deps.pool, async (db) => {
+      await db.query("SET LOCAL lock_timeout = '2s'");
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        `discovery.guest-product-alerts:${anonymousOwnerId}`,
+      ]);
+      return work(db);
+    });
   }
 
   return {
@@ -394,7 +432,7 @@ export function createProductAlertRuntime(deps: DiscoveryRuntimeDeps): ProductAl
       const marketSide = normalizeMarketSide(input.marketSide);
       const thresholdAmount = normalizeOptionalMoney(input.thresholdAmount);
       const thresholdCurrencyCode = normalizeOptionalCurrencyCode(input.thresholdCurrencyCode);
-      assert(
+      assertDiscovery(
         (thresholdAmount === null) === (thresholdCurrencyCode === null),
         "Price threshold must include both amount and currency.",
       );
@@ -404,159 +442,143 @@ export function createProductAlertRuntime(deps: DiscoveryRuntimeDeps): ProductAl
         selectedOptions: input.selectedOptions ?? [],
       });
 
-      await expireAnonymousProductAlertIntents(anonymousOwnerId);
+      return saveForGuest(anonymousOwnerId, async (db) => {
+        await expireAnonymousProductAlertIntents(anonymousOwnerId, db);
 
-      const existingResult = await deps.db.query<AnonymousProductAlertIntentRow>(
-        `SELECT *
-         FROM discovery_anonymous_product_alert_intents
-         WHERE anonymous_owner_id = $1
-           AND status = 'active'
-           AND expires_at > now()
-           AND market_side = $2
-           AND catalog_catalog_item_id = $3
-           AND product_id = $4
-           AND selected_options = $5::jsonb
-           AND threshold_amount IS NOT DISTINCT FROM $6::numeric
-           AND threshold_currency_code IS NOT DISTINCT FROM $7
-         ORDER BY updated_at DESC
-         LIMIT 1`,
-        [
-          anonymousOwnerId,
-          marketSide,
-          catalogItemId,
-          productId,
-          JSON.stringify(selectedOptions),
-          thresholdAmount,
-          thresholdCurrencyCode,
-        ],
-      );
+        const existingResult = await db.query<AnonymousProductAlertIntentRow>(
+          `SELECT *
+           FROM discovery_anonymous_product_alert_intents
+           WHERE anonymous_owner_id = $1
+             AND status = 'active'
+             AND expires_at > now()
+             AND market_side = $2
+             AND catalog_catalog_item_id = $3
+             AND product_id = $4
+             AND selected_options = $5::jsonb
+             AND threshold_amount IS NOT DISTINCT FROM $6::numeric
+             AND threshold_currency_code IS NOT DISTINCT FROM $7
+           ORDER BY updated_at DESC
+           LIMIT 1
+           FOR UPDATE`,
+          [
+            anonymousOwnerId,
+            marketSide,
+            catalogItemId,
+            productId,
+            JSON.stringify(selectedOptions),
+            thresholdAmount,
+            thresholdCurrencyCode,
+          ],
+        );
 
-      const expiresAt = new Date(Date.now() + ANONYMOUS_PRODUCT_ALERT_TTL_MS).toISOString();
+        const expiresAt = new Date(Date.now() + ANONYMOUS_PRODUCT_ALERT_TTL_MS).toISOString();
 
-      if (existingResult.rows[0]) {
-        const result = await deps.db.query<AnonymousProductAlertIntentRow>(
-          `UPDATE discovery_anonymous_product_alert_intents
-           SET source_path = $2,
-               product_summary = $3,
-               expires_at = $4,
-               updated_at = now()
-           WHERE intent_id = $1
+        if (existingResult.rows[0]) {
+          const result = await db.query<AnonymousProductAlertIntentRow>(
+            `UPDATE discovery_anonymous_product_alert_intents
+             SET source_path = $2,
+                 product_summary = $3,
+                 expires_at = $4,
+                 updated_at = now()
+             WHERE intent_id = $1
+             RETURNING *`,
+            [existingResult.rows[0].intent_id, sourcePath, productSummary, expiresAt],
+          );
+
+          return normalizeAnonymousProductAlertIntentRow(result.rows[0]);
+        }
+
+        const countResult = await db.query<{ count: string }>(
+          `SELECT count(*)::text AS count
+           FROM discovery_anonymous_product_alert_intents
+           WHERE anonymous_owner_id = $1
+             AND status = 'active'
+             AND expires_at > now()`,
+          [anonymousOwnerId],
+        );
+        assertDiscovery(
+          Number(countResult.rows[0]?.count ?? 0) < MAX_ACTIVE_ANONYMOUS_PRODUCT_ALERT_INTENTS,
+          "Too many saved Watch alerts. Finish registration or wait before saving another alert.",
+        );
+
+        const result = await db.query<AnonymousProductAlertIntentRow>(
+          `INSERT INTO discovery_anonymous_product_alert_intents (
+             intent_id,
+             anonymous_owner_id,
+             source_path,
+             market_side,
+             catalog_catalog_item_id,
+             product_id,
+             selected_options,
+             product_summary,
+             threshold_amount,
+             threshold_currency_code,
+             expires_at
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::numeric, $10, $11)
            RETURNING *`,
-          [existingResult.rows[0].intent_id, sourcePath, productSummary, expiresAt],
+          [
+            createId("pai"),
+            anonymousOwnerId,
+            sourcePath,
+            marketSide,
+            catalogItemId,
+            productId,
+            JSON.stringify(selectedOptions),
+            productSummary,
+            thresholdAmount,
+            thresholdCurrencyCode,
+            expiresAt,
+          ],
         );
 
         return normalizeAnonymousProductAlertIntentRow(result.rows[0]);
-      }
-
-      const countResult = await deps.db.query<{ count: string }>(
-        `SELECT count(*)::text AS count
-         FROM discovery_anonymous_product_alert_intents
-         WHERE anonymous_owner_id = $1
-           AND status = 'active'
-           AND expires_at > now()`,
-        [anonymousOwnerId],
-      );
-      assert(
-        Number(countResult.rows[0]?.count ?? 0) < MAX_ACTIVE_ANONYMOUS_PRODUCT_ALERT_INTENTS,
-        "Too many saved Watch alerts. Finish registration or wait before saving another alert.",
-      );
-
-      const result = await deps.db.query<AnonymousProductAlertIntentRow>(
-        `INSERT INTO discovery_anonymous_product_alert_intents (
-           intent_id,
-           anonymous_owner_id,
-           source_path,
-           market_side,
-           catalog_catalog_item_id,
-           product_id,
-           selected_options,
-           product_summary,
-           threshold_amount,
-           threshold_currency_code,
-           expires_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::numeric, $10, $11)
-         RETURNING *`,
-        [
-          createId("pai"),
-          anonymousOwnerId,
-          sourcePath,
-          marketSide,
-          catalogItemId,
-          productId,
-          JSON.stringify(selectedOptions),
-          productSummary,
-          thresholdAmount,
-          thresholdCurrencyCode,
-          expiresAt,
-        ],
-      );
-
-      return normalizeAnonymousProductAlertIntentRow(result.rows[0]);
+      });
     },
     getAnonymousProductAlertIntent,
     async claimAnonymousProductAlertIntent(input, context) {
       const anonymousOwnerId = normalizeAnonymousOwnerId(input.anonymousOwnerId);
       const accountId = normalizeRequiredText(input.accountId, "Product Alert account is required.");
-      await expireAnonymousProductAlertIntents(anonymousOwnerId);
 
-      const existing = await getAnonymousProductAlertIntent({
-        anonymousOwnerId,
-        intentId: input.intentId,
-      });
-      assert(existing, "Watch alert was not found. Start a new alert from the item page.");
+      const owned = { anonymousOwnerId, intentId: input.intentId };
+      let intent = await getAnonymousProductAlertIntent(owned);
+      assertDiscovery(intent, "Watch alert was not found. Start a new alert from the item page.");
 
-      if (existing.status === "claimed" && existing.claimed_account_id === accountId) {
-        return existing;
-      }
+      if (intent.status === "active") {
+        const alertId = createId("pal");
+        const command = await claimCommand(intent, accountId, alertId);
+        // An alert that would be refused is refused here, while the guest still has the intent.
+        decideProductAlert(initialProductAlertState, command);
 
-      assert(existing.status === "active", "Watch alert is no longer available. Start a new alert from the item page.");
-
-      const alertId = createId("pal");
-
-      const result = await deps.db.query<AnonymousProductAlertIntentRow>(
-        `UPDATE discovery_anonymous_product_alert_intents
-         SET status = 'claimed',
-             claimed_account_id = $3,
-             claimed_alert_id = $4,
-             claimed_at = now(),
-             updated_at = now()
-         WHERE intent_id = $1
-           AND anonymous_owner_id = $2
-           AND status = 'active'
-           AND expires_at > now()
-         RETURNING *`,
-        [input.intentId, anonymousOwnerId, accountId, alertId],
-      );
-
-      assert(result.rows[0], "Watch alert is no longer available. Start a new alert from the item page.");
-
-      const claimed = normalizeAnonymousProductAlertIntentRow(result.rows[0]);
-      try {
-        await createAccountProductAlertWithId(
-          {
-            alertId,
-            accountId,
-            marketSide: claimed.market_side,
-            catalogItemId: claimed.catalog_item_id,
-            productId: claimed.product_id,
-            selectedOptions: claimed.selected_options,
-            productSummary: claimed.product_summary,
-            thresholdAmount: claimed.threshold_amount,
-            thresholdCurrencyCode: claimed.threshold_currency_code,
-          },
-          context,
+        const result = await deps.db.query<AnonymousProductAlertIntentRow>(
+          `UPDATE discovery_anonymous_product_alert_intents
+           SET status = 'claimed',
+               claimed_account_id = $3,
+               claimed_alert_id = $4,
+               claimed_at = now(),
+               updated_at = now()
+           WHERE intent_id = $1
+             AND anonymous_owner_id = $2
+             AND status = 'active'
+             AND expires_at > now()
+           RETURNING *`,
+          [input.intentId, anonymousOwnerId, accountId, alertId],
         );
-      } catch (error) {
-        await releaseClaimedAnonymousProductAlertIntent({
-          anonymousOwnerId,
-          intentId: input.intentId,
-          accountId,
-          alertId,
-        });
-        throw error;
+        if (result.rows[0]) {
+          await createClaimedProductAlert(command, context);
+          return normalizeAnonymousProductAlertIntentRow(result.rows[0]);
+        }
+        // It expired, or another request claimed it first.
+        intent = await getAnonymousProductAlertIntent(owned);
       }
 
-      return claimed;
+      const alertId =
+        intent?.status === "claimed" && intent.claimed_account_id === accountId && intent.claimed_alert_id;
+      assertDiscovery(intent && alertId, INTENT_UNAVAILABLE);
+
+      if (!(await findStoredProductAlert(accountId, alertId))) {
+        await createClaimedProductAlert(await claimCommand(intent, accountId, alertId), context);
+      }
+      return intent;
     },
     projectors: [
       createProjectionHandlerSet({

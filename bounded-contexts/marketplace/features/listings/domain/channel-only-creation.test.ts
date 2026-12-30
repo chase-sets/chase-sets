@@ -55,6 +55,7 @@ const classification = {
   UpdateListingQuantityCap: "native",
   SellListingQuantity: "order",
   ReturnListingQuantity: "order",
+  EndChannelInboundDark: "lifecycle",
   UpdateListingPurchaseLimits: "native",
   SetListingCertificationNumber: "grading",
   AddListingPhotos: "evidence",

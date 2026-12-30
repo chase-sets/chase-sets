@@ -214,6 +214,48 @@ async fn a_redirect_is_followed_only_to_where_a_provider_may_be_asked() {
 }
 
 #[tokio::test]
+async fn one_provider_s_client_asks_nobody_else() {
+    const HOST: &str = "https://api.scryfall.com/";
+    let to = |place: &str| says("302 Found", &format!("Location: {place}\r\n"), "");
+    for (does, expected) in [
+        (vec![to("/api.scryfall.com/moved"), ok("[]")], Ok(200)),
+        (
+            vec![to("/cards.example.test/moved")],
+            Err(Unread::Refused(302)),
+        ),
+        (
+            vec![to("/api.scryfall.com.example.test/moved")],
+            Err(Unread::Refused(302)),
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let providers = Providers::below(HOST, Some(&base)).unwrap();
+        let count = does.len();
+        let (read, requests) = tokio::join!(
+            providers.read(SETS, 9, Instant::now() + LIMIT, |_| false),
+            stand_in(listener, does)
+        );
+        assert_eq!(read.map(|(status, _)| status), expected);
+        assert_eq!(requests.len(), count);
+    }
+
+    for stand_in in [None, Some("http://127.0.0.1:9")] {
+        let providers = Providers::below(HOST, stand_in).unwrap();
+        assert!(providers.address(SETS).is_some());
+        for other in [
+            "https://api.scryfall.com.example.test/sets",
+            "https://api.scryfall.com:8443/sets",
+            "https://cards.example.test/https://api.scryfall.com/",
+            "http://api.scryfall.com/sets",
+        ] {
+            assert_eq!(providers.address(other), None, "{other}");
+        }
+    }
+    assert!(Providers::below("http://api.scryfall.com/", None).is_none());
+}
+
+#[tokio::test]
 async fn pages_come_back_in_order_without_those_that_cannot_be_read() {
     let (listener, providers) = listening().await;
     let names: Vec<String> = (0..2 * PAGES + 3).map(|at| at.to_string()).collect();
@@ -295,6 +337,45 @@ async fn no_more_is_read_than_is_kept() {
         Source::Ygojson.endless(),
         "YGOJSON returned more than is read of a list."
     );
+}
+
+#[tokio::test]
+async fn a_reader_says_how_much_it_takes_and_what_it_asks_for_again() {
+    let short = Says("HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n[".into());
+    let created = says("201 Created", "", "{}");
+    let missing = says("404 Not Found", "", "no");
+    let reset = Unread::Unreached(Some("ECONNRESET"));
+    for (does, longest, again, expected) in [
+        (vec![created], 2, false, Ok((201, b"{}".to_vec()))),
+        (vec![ok("{}")], 1, false, Err(Unread::Endless)),
+        (vec![missing], 9, true, Err(Unread::Refused(404))),
+        (
+            vec![short],
+            9,
+            true,
+            Err(Unread::Cut(200, Some("UND_ERR_SOCKET"))),
+        ),
+        (vec![Resets], 9, false, Err(reset)),
+        (vec![Resets, ok("{}")], 9, true, Ok((200, b"{}".to_vec()))),
+        (vec![Resets, Resets], 9, true, Err(reset)),
+    ] {
+        let (listener, providers) = listening().await;
+        let count = does.len();
+        let until = Instant::now() + LIMIT;
+        let (read, requests) = tokio::join!(
+            providers.read(SETS, longest, until, |_| again),
+            stand_in(listener, does)
+        );
+        assert_eq!((read, requests.len()), (expected, count));
+    }
+
+    let (listener, providers) = listening().await;
+    let until = Instant::now() + Duration::from_millis(200);
+    let read = providers.read(SETS, 9, until, |_| true);
+    assert_eq!(read.await, Err(Unread::Late));
+    drop(listener);
+    let read = providers.read("http://api.scryfall.com/sets", 9, until, |_| true);
+    assert_eq!(read.await, Err(Unread::Unasked));
 }
 
 #[test]

@@ -87,7 +87,9 @@ has a transaction of its own:
 
 1. It reads the weekly sales, the latest capture with its asks, the provider's
    sales and the platform's trades, and calculates the curve as
-   `calculateDemandCurve` does.
+   `calculateDemandCurve` does. Sales or listings that contradict themselves
+   (`contradictsItself`) set no price: such sales are left out, and in place of
+   such listings it takes the newest good ones that are still fresh.
 2. Without a curve, it ends the served one, if the same condition, variant and
    language built it.
 3. A curve of the fingerprint already served only stays fresh for longer.

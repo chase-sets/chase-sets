@@ -164,6 +164,7 @@ export const decideInventoryHold: AggregateDecider<InventoryHoldState, Inventory
       validateHoldPurpose(command.purpose);
       validateHoldSourceRef(command.purpose, command.sourceRef);
       validateHoldExpiry(command.purpose, command.expiresAt ?? null);
+      assert(normalizeLabel(command.reason).length > 0, "Give a reason for the hold.");
       return [
         {
           type: "inventory.hold.placed",

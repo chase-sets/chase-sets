@@ -72,7 +72,7 @@ describe("buildCreatePolicyDocumentCommand", () => {
 });
 
 describe("buildRevisePolicyDocumentCommand", () => {
-  it("builds a revise command without a policy key or document id (the aggregate already has both)", () => {
+  it("builds a revise command with the policy it is for and without a document id (the aggregate has it)", () => {
     const command = buildRevisePolicyDocumentCommand(holdDaysPolicy, {
       value: { holdDays: 7 },
       status: "active",
@@ -83,6 +83,7 @@ describe("buildRevisePolicyDocumentCommand", () => {
 
     expect(command).toEqual({
       type: "RevisePolicyDocument",
+      policyKey: holdDaysPolicy.policyKey,
       status: "active",
       value: { holdDays: 7 },
       effectiveFrom: "2026-06-01T00:00:00.000Z",

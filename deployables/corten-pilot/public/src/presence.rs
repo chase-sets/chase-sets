@@ -103,9 +103,25 @@ pub struct SignupSource<'a> {
     pub utm_term: Option<&'a str>,
 }
 
-#[derive(Deserialize)]
-struct Joined {
-    id: String,
+/// What a signup is answered with (`POST /api/public-presence/waitlist`).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Joined {
+    pub id: String,
+    /// What saves this signup's answers later. An address that joins again gets none.
+    pub answers_key: Option<String>,
+    #[serde(default)]
+    pub status: Standing,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Standing {
+    /// The address was on the list before, and what it said stays as it was.
+    AlreadyJoined,
+    #[default]
+    #[serde(other)]
+    Joined,
 }
 
 /// `GET /api/public-presence/waitlist/{id}/referral-summary` as the welcome page reads it
@@ -145,6 +161,8 @@ impl Referrals {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cohort<'a> {
+    /// The key the signup was answered with.
+    pub answers_key: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub games: Option<&'a [String]>,
     /// `Some(None)` clears it.
@@ -167,8 +185,8 @@ pub trait Presence {
     async fn promos(&self) -> Result<Vec<Promo>, ApiError>;
     /// The rounded, threshold-gated headcount, or none while it is hidden.
     async fn waitlist_count(&self) -> Result<Option<f64>, ApiError>;
-    /// The signup's id. `client` is the visitor's address, which the API's signup limiter keys on.
-    async fn join(&self, signup: &Signup<'_>, client: Option<&str>) -> Result<String, ApiError>;
+    /// The signup. `client` is the visitor's address, which the API's signup limiter keys on.
+    async fn join(&self, signup: &Signup<'_>, client: Option<&str>) -> Result<Joined, ApiError>;
     /// A signup's referrals and place in line. Its limiter keys on the visitor's address too.
     async fn referrals(&self, signup: &str, client: Option<&str>) -> Result<Referrals, ApiError>;
     async fn save_cohort(&self, signup: &str, cohort: &Cohort<'_>, client: Option<&str>) -> Result<(), ApiError>;
@@ -201,10 +219,10 @@ impl Presence for Caller<'_> {
         Ok(body.display_count.as_ref().and_then(Value::as_f64))
     }
 
-    async fn join(&self, signup: &Signup<'_>, client: Option<&str>) -> Result<String, ApiError> {
+    async fn join(&self, signup: &Signup<'_>, client: Option<&str>) -> Result<Joined, ApiError> {
         let req = for_client(self.request(Method::POST, "/api/public-presence/waitlist", CONTEXT).json(signup), client);
-        let (joined, _): (Joined, _) = self.write(req).await?;
-        Ok(joined.id)
+        let (joined, _) = self.write(req).await?;
+        Ok(joined)
     }
 
     async fn referrals(&self, signup: &str, client: Option<&str>) -> Result<Referrals, ApiError> {
@@ -225,7 +243,19 @@ impl Presence for Caller<'_> {
 mod tests {
     use serde_json::json;
 
-    use super::{Cohort, Promo, Referrals, Tone};
+    use super::{Cohort, Joined, Promo, Referrals, Standing, Tone};
+
+    #[test]
+    fn only_already_joined_is_not_a_new_signup() {
+        for (answer, standing) in [
+            (json!({ "id": "wls_1", "status": "already-joined" }), Standing::AlreadyJoined),
+            (json!({ "id": "wls_1", "status": "joined", "answersKey": "k" }), Standing::Joined),
+            (json!({ "id": "wls_1", "status": "another" }), Standing::Joined),
+            (json!({ "id": "wls_1" }), Standing::Joined),
+        ] {
+            assert_eq!(serde_json::from_value::<Joined>(answer).unwrap().status, standing);
+        }
+    }
 
     #[test]
     fn a_promo_reads_as_the_shell_reads_it() {
@@ -253,9 +283,9 @@ mod tests {
     #[test]
     fn a_cohort_save_sends_only_its_fields() {
         let games = vec!["pokemon".to_owned()];
-        let body = serde_json::to_value(Cohort { games: Some(&games), ..Cohort::default() }).unwrap();
-        assert_eq!(body, json!({ "games": ["pokemon"] }));
-        let body = serde_json::to_value(Cohort { inventory_size: Some(None), ..Cohort::default() }).unwrap();
-        assert_eq!(body, json!({ "inventorySize": null }), "a cleared size is sent as null");
+        let body = serde_json::to_value(Cohort { answers_key: "k", games: Some(&games), ..Cohort::default() }).unwrap();
+        assert_eq!(body, json!({ "answersKey": "k", "games": ["pokemon"] }));
+        let body = serde_json::to_value(Cohort { answers_key: "k", inventory_size: Some(None), ..Cohort::default() }).unwrap();
+        assert_eq!(body, json!({ "answersKey": "k", "inventorySize": null }), "a cleared size is sent as null");
     }
 }

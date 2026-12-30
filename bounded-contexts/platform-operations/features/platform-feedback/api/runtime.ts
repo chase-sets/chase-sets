@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
@@ -6,7 +7,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createId } from "@chase-sets/primitives/typed-ids";
+import { createId, type TypedUlid } from "@chase-sets/primitives/typed-ids";
 import {
   ExperienceDomainError,
   normalizeRelatedEntities,
@@ -132,6 +133,30 @@ function stablePromptId(accountId: string, workflow: string, key: string | null)
   return ["pfp", accountId, workflow, key ?? "workflow"].join("-").replace(/[^A-Za-z0-9_-]/g, "-");
 }
 
+/**
+ * The id of the one feedback an account gives about a thing in a workflow. The same submission sent again reaches the
+ * same stream, which takes it once, also while the page does not have the first yet.
+ */
+function feedbackIdAbout(accountId: string, workflow: string, key: string): TypedUlid<"pfb"> {
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const digest = createHash("sha256")
+    .update(JSON.stringify([accountId, workflow, key]))
+    .digest("hex");
+  let bits = BigInt(`0x${digest.slice(0, 32)}`);
+  let ulid = "";
+  for (let index = 0; index < 26; index++) {
+    ulid = alphabet[Number(bits & 31n)] + ulid;
+    bits >>= 5n;
+  }
+  return `pfb_${ulid}`;
+}
+
+function isConcurrencyConflict(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
+}
+
+const ALREADY_SUBMITTED = "Platform feedback has already been submitted for this workflow.";
+
 async function requireFeedback(db: PgQueryable, feedbackId: string) {
   const feedback = await getPlatformFeedback(db, feedbackId);
   if (!feedback) {
@@ -166,7 +191,7 @@ export function createPlatformFeedbackRuntime(deps: PlatformFeedbackRuntimeDeps)
     });
 
     if (hasDuplicate) {
-      throw new ExperienceDomainError("Platform feedback has already been submitted for this workflow.");
+      throw new ExperienceDomainError(ALREADY_SUBMITTED);
     }
   }
 
@@ -199,18 +224,34 @@ export function createPlatformFeedbackRuntime(deps: PlatformFeedbackRuntimeDeps)
     const items: { feedbackId: string; version: number }[] = [];
     let skipped = 0;
 
+    // Every feedback is found before the first is changed, so a refusal leaves all of them as they were.
+    const feedbacks = [];
     for (const feedbackId of uniqueIds) {
-      const feedback = await requireFeedback(deps.db, feedbackId);
+      const feedback = await getPlatformFeedback(deps.db, feedbackId);
+      if (!feedback) {
+        throw new ExperienceDomainError("Platform feedback not found. Nothing was changed.");
+      }
+      feedbacks.push(feedback);
+    }
+
+    for (const feedback of feedbacks) {
+      const feedbackId = feedback.feedback_id;
       if ((action === "reviewed" && feedback.status === "reviewed") || feedback.status === "archived") {
         skipped += 1;
         continue;
       }
 
-      items.push(
-        action === "reviewed"
-          ? await api.markReviewed(feedbackId, userId, context)
-          : await api.archive(feedbackId, userId, context),
-      );
+      try {
+        items.push(
+          action === "reviewed"
+            ? await api.markReviewed(feedbackId, userId, context)
+            : await api.archive(feedbackId, userId, context),
+        );
+      } catch (error) {
+        // Archived after the page was read: there is nothing left to do for this one.
+        if (!(error instanceof ExperienceDomainError)) throw error;
+        skipped += 1;
+      }
     }
 
     return {
@@ -235,14 +276,17 @@ export function createPlatformFeedbackRuntime(deps: PlatformFeedbackRuntimeDeps)
         now,
       });
 
-      const feedbackId = createId("pfb");
+      const accountId = normalizeRequiredText(params.accountId, "Account is required.");
+      const feedbackId = key ? feedbackIdAbout(accountId, workflow, key) : createId("pfb");
+      const streamId = `platform-operations.platform-feedback-${feedbackId}`;
       const result = await commandHandler({
-        streamId: `platform-operations.platform-feedback-${feedbackId}`,
+        streamId,
+        expectedVersion: "no_stream",
         command: {
           type: "SubmitPlatformFeedback",
           feedbackId,
           userId: normalizeRequiredText(params.userId, "User is required."),
-          accountId: normalizeRequiredText(params.accountId, "Account is required."),
+          accountId,
           rating: params.rating,
           topic: params.topic,
           comment: params.comment,
@@ -253,6 +297,8 @@ export function createPlatformFeedbackRuntime(deps: PlatformFeedbackRuntimeDeps)
           submittedAt: now.toISOString(),
         },
         context,
+      }).catch((error: unknown) => {
+        throw isConcurrencyConflict(error) ? new ExperienceDomainError(ALREADY_SUBMITTED) : error;
       });
 
       return { feedbackId, version: result.version };

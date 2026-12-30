@@ -2,18 +2,17 @@
 //! the reads of `platform-policy`.
 
 use chase_sets_api_mounts::{
-    Answer, Failed, coerce,
+    Failed, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::time::{self, Parsed};
-use http::StatusCode;
 use serde_json::Value;
 
 const POLICY: &str = "public-presence.beta-waves";
 
 const IN_FORCE: &str = "\
-SELECT value FROM platform_policy_documents \
+SELECT document_id, value FROM platform_policy_documents \
 WHERE policy_key = $1 AND status = 'active' AND effective_from <= $2::timestamptz \
   AND (effective_until IS NULL OR $2::timestamptz < effective_until) \
 ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1";
@@ -22,27 +21,55 @@ ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1";
 pub struct Wave {
     pub number: i64,
     pub invites: i64,
+    /// When it begins, in milliseconds. None is a time that only V8 can read.
+    pub opens: Option<i64>,
+    /// `rolloutExposurePercent`
+    pub exposure: i64,
+}
+
+/// What must hold before a wave after the first is let in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gates {
+    /// The share of checkouts that failed must be below it.
+    pub failures: f64,
+    pub needs_near_real_time: bool,
+    pub needs_support: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Policy {
+    /// The document that says so, if one is in force.
+    pub document: Option<String>,
+    pub waves: Vec<Wave>,
+    pub gates: Gates,
 }
 
 /// What holds while no document does.
-pub const LAUNCH: [Wave; 3] = [
-    Wave {
-        number: 1,
-        invites: 100,
-    },
-    Wave {
-        number: 2,
-        invites: 250,
-    },
-    Wave {
-        number: 3,
-        invites: 500,
-    },
-];
+fn at_launch() -> Policy {
+    let wave = |number, opens, invites, exposure| Wave {
+        number,
+        invites,
+        opens: Some(opens),
+        exposure,
+    };
+    Policy {
+        document: None,
+        waves: vec![
+            wave(1, 1_785_456_000_000, 100, 10),
+            wave(2, 1_786_060_800_000, 250, 25),
+            wave(3, 1_786_665_600_000, 500, 50),
+        ],
+        gates: Gates {
+            failures: 2.0,
+            needs_near_real_time: true,
+            needs_support: true,
+        },
+    }
+}
 
 /// Why a value holds no such waves.
 #[derive(Debug, PartialEq)]
-enum Refusal {
+pub enum Refusal {
     Told(String),
     /// JavaScript takes the value for no number and no text either.
     Thrown,
@@ -85,7 +112,7 @@ fn is_after(later: Option<i64>, earlier: Option<i64>) -> bool {
 }
 
 /// `decodeBetaWavePolicyValue`, in its order, because the first thing that is wrong is what is told.
-fn decode(value: &Value) -> Result<Vec<Wave>, Refusal> {
+fn decode(value: &Value) -> Result<Policy, Refusal> {
     let value = value
         .as_object()
         .ok_or_else(|| told("Beta wave policy must be an object."))?;
@@ -93,7 +120,7 @@ fn decode(value: &Value) -> Result<Vec<Wave>, Refusal> {
     let stored = stored
         .filter(|waves| waves.len() == 3)
         .ok_or_else(|| told("Beta wave policy must define exactly waves 1, 2, and 3."))?;
-    let (mut waves, mut opened) = (Vec::new(), Vec::new());
+    let mut waves: Vec<Wave> = Vec::new();
     for (place, wave) in (1..).zip(stored) {
         let wave = wave
             .as_object()
@@ -103,22 +130,30 @@ fn decode(value: &Value) -> Result<Vec<Wave>, Refusal> {
             return Err(told("Beta waves must be ordered 1, 2, 3 without gaps."));
         }
         let exposure = wave.get("rolloutExposurePercent");
-        if ![10, 25, 50].contains(&integer(exposure, "Rollout exposure percent", 1, 99)?) {
+        let exposure = integer(exposure, "Rollout exposure percent", 1, 99)?;
+        if ![10, 25, 50].contains(&exposure) {
             return Err(told(
                 "Wave rollout exposure must use an analyzed Argo weight (10, 25, or 50).",
             ));
         }
-        opened.push(at(wave.get("opensAt"), &format!("Wave {number} opensAt"))?);
+        let opens = at(wave.get("opensAt"), &format!("Wave {number} opensAt"))?;
         let name = format!("Wave {number} inviteCount");
         let invites = integer(wave.get("inviteCount"), &name, 1, 100_000)?;
-        waves.push(Wave { number, invites });
+        waves.push(Wave {
+            number,
+            invites,
+            opens,
+            exposure,
+        });
     }
-    if !opened.windows(2).all(|two| is_after(two[1], two[0])) {
+    let mut pairs = waves.windows(2);
+    if !pairs.all(|two| is_after(two[1].opens, two[0].opens)) {
         return Err(told("Beta wave dates must increase."));
     }
     let gates = value.get("operationsGates").and_then(Value::as_object);
     let gates = gates.ok_or_else(|| told("Beta wave policy operationsGates must be an object."))?;
-    if !is_after(at(value.get("publicLaunchAt"), "Public launch")?, opened[2]) {
+    let launch = at(value.get("publicLaunchAt"), "Public launch")?;
+    if !is_after(launch, waves[2].opens) {
         return Err(told("Public launch must be after wave 3."));
     }
     let failures = number(gates.get("maxCheckoutFailureRatePercent"))?;
@@ -127,40 +162,41 @@ fn decode(value: &Value) -> Result<Vec<Wave>, Refusal> {
             "Maximum checkout failure rate percent must be greater than 0 and at most 100.",
         ));
     }
-    for (gate, name) in [
-        (
+    let is_needed = |gate: &str, name: &str| {
+        let is_needed = gates.get(gate).and_then(Value::as_bool);
+        is_needed.ok_or_else(|| told(format!("{name} must be true or false.")))
+    };
+    let gates = Gates {
+        failures,
+        needs_near_real_time: is_needed(
             "requireNearRealTimeProjections",
             "Require near-real-time projections",
-        ),
-        (
+        )?,
+        needs_support: is_needed(
             "requireSupportWithinSoloOperatorCapacity",
             "Require support within solo-operator capacity",
-        ),
-    ] {
-        if !gates.get(gate).is_some_and(Value::is_boolean) {
-            return Err(told(format!("{name} must be true or false.")));
-        }
-    }
-    Ok(waves)
+        )?,
+    };
+    Ok(Policy {
+        document: None,
+        waves,
+        gates,
+    })
 }
 
-/// The waves that hold now, or what is answered when the document in force has none.
-pub async fn in_force(db: &Pool) -> Result<Result<Vec<Wave>, Answer>, Failed> {
-    let now = now();
-    let binds = [Bind::Text(POLICY), Bind::Text(&now)];
+/// The policy that holds at a moment, or why the document in force is none.
+pub async fn in_force(db: &Pool, now: &str) -> Result<Result<Policy, Refusal>, Failed> {
+    let binds = [Bind::Text(POLICY), Bind::Text(now)];
     let documents = rows::all(db, IN_FORCE, &binds).await?;
     let Some(document) = documents.first() else {
-        return Ok(Ok(LAUNCH.to_vec()));
+        return Ok(Ok(at_launch()));
     };
-    match decode(document.get("value").ok_or_else(rows::unread)?) {
-        Ok(waves) => Ok(Ok(waves)),
-        Err(Refusal::Told(message)) => Ok(Err(Answer::error(
-            StatusCode::BAD_REQUEST,
-            "validation_failed",
-            &message,
-        ))),
-        Err(Refusal::Thrown) => Err(rows::unread()),
-    }
+    let policy = decode(document.get("value").ok_or_else(rows::unread)?);
+    let id = document.get("document_id").and_then(Value::as_str);
+    Ok(policy.map(|policy| Policy {
+        document: id.map(str::to_owned),
+        ..policy
+    }))
 }
 
 #[cfg(test)]
@@ -195,17 +231,25 @@ pub mod tests {
 
     #[test]
     fn a_policy_is_read_as_its_waves() {
-        assert_eq!(decode(&launch()), Ok(LAUNCH.to_vec()));
+        assert_eq!(decode(&launch()), Ok(at_launch()));
         let mut stored = launch();
         stored["waves"][0]["waveNumber"] = json!("1");
         stored["waves"][1]["inviteCount"] = json!("0x10");
         stored["waves"][2]["inviteCount"] = json!([7]);
-        let invites = decode(&stored).unwrap();
-        let invites: Vec<i64> = invites.iter().map(|wave| wave.invites).collect();
+        stored["operationsGates"]["maxCheckoutFailureRatePercent"] = json!("0.5");
+        stored["operationsGates"]["requireNearRealTimeProjections"] = json!(false);
+        let policy = decode(&stored).unwrap();
+        let gates = Gates {
+            failures: 0.5,
+            needs_near_real_time: false,
+            needs_support: true,
+        };
+        assert_eq!(policy.gates, gates);
+        let invites: Vec<i64> = policy.waves.iter().map(|wave| wave.invites).collect();
         assert_eq!(invites, [100, 16, 7]);
         // A time in a form of its own is taken for one, and compared with nothing.
         stored["waves"][1]["opensAt"] = json!("1 May 1999");
-        assert!(decode(&stored).is_ok());
+        assert_eq!(decode(&stored).unwrap().waves[1].opens, None);
     }
 
     #[test]

@@ -141,7 +141,7 @@ pub enum Cluster {
 
 impl Cluster {
     /// The active accounts a cluster key names.
-    pub fn accounts(self, key: String) -> Statement {
+    pub fn sharing(self, key: String) -> Statement {
         let sql = match self {
             Self::Instrument => sql::INSTRUMENT_ACCOUNTS,
             Self::Address => sql::ADDRESS_ACCOUNTS,

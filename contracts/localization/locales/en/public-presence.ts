@@ -480,6 +480,9 @@ export const publicPresenceEnglishTranslations = {
     "Review the single Chase Sets standard seller fee schedule, per-item cap, and listing-time fee confirmation.",
   "publicPresence.routes.sellerFees.meta.title": "Marketplace Seller Fees | Chase Sets",
   "publicPresence.routes.welcome.meta.title": "You're on the list | Chase Sets",
+  "publicPresence.waitlist.already.description":
+    "This address was already on the early access list, so your place and your answers stay as they were. Joining again doesn't turn on product updates. Access is by invitation.",
+  "publicPresence.waitlist.already.title": "You are already on the list",
   "publicPresence.waitlist.badge": "Early access",
   "publicPresence.waitlist.compactDescription": "Joining the list is free. Access is by invitation.",
   "publicPresence.waitlist.counter.label": "Join {count}+ collectors and sellers already on the list",

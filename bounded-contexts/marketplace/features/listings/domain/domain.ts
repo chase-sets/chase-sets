@@ -453,6 +453,8 @@ export type ReturnListingQuantityCommand = Readonly<{
   orderId: string;
   feeLocks: readonly MarketplaceListingFeeLock[];
 }>;
+/** A sold-out Listing's channel can be seen again, so its next units may go on sale. It stays sold out until then. */
+export type EndChannelInboundDarkCommand = Readonly<{ type: "EndChannelInboundDark" }>;
 export type UpdateListingPurchaseLimitsCommand = Readonly<{
   type: "UpdateListingPurchaseLimits";
   purchaseLimits: Partial<MarketplaceListingPurchaseLimits> | null;
@@ -553,6 +555,7 @@ export type MarketplaceListingCommand =
   | UpdateListingQuantityCapCommand
   | SellListingQuantityCommand
   | ReturnListingQuantityCommand
+  | EndChannelInboundDarkCommand
   | UpdateListingPurchaseLimitsCommand
   | SetListingCertificationNumberCommand
   | AddListingPhotosCommand
@@ -575,6 +578,7 @@ export const marketplaceListingCommandTypes = Object.keys({
   UpdateListingQuantityCap: true,
   SellListingQuantity: true,
   ReturnListingQuantity: true,
+  EndChannelInboundDark: true,
   UpdateListingPurchaseLimits: true,
   SetListingCertificationNumber: true,
   AddListingPhotos: true,
@@ -598,6 +602,13 @@ export function isListingQuantitySold(state: Pick<MarketplaceListingState, "paus
 export function assertListingQuantityLeft(state: Pick<MarketplaceListingState, "pauseReason">): void {
   if (isListingQuantitySold(state))
     throw new MarketplaceListingDomainError("quantity-sold", "Every unit offered here has sold. Set a new quantity.");
+}
+
+/** Off sale because a channel's Orders can't be seen, or sold out and kept off sale for that once it has units again. */
+export function isListingInboundDark(
+  state: Pick<MarketplaceListingState, "pauseReason" | "pauseReasonBeforeSold">,
+): boolean {
+  return (isListingQuantitySold(state) ? state.pauseReasonBeforeSold : state.pauseReason) === "channel-inbound-dark";
 }
 
 /** Orders use up a typed quantity. Stock alone limits a Listing that follows it, and no Order sells a channel-only one. */
@@ -1123,6 +1134,10 @@ export function decideMarketplaceListing(
         ...(soldOut ? [pausedAfterSold(state)] : []),
       ];
     }
+    case "EndChannelInboundDark":
+      return isListingQuantitySold(state) && isListingInboundDark(state)
+        ? [{ type: "marketplace.listing.paused", data: { reason: "quantity-sold" } }]
+        : [];
     case "UpdateListingPurchaseLimits": {
       assert(state.listingId !== null, "Listing must be created first.");
       assert(state.status !== "withdrawn", "Withdrawn listings cannot be updated.");

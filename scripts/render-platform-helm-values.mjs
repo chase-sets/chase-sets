@@ -242,8 +242,9 @@ export const doksWorkerPickerHostEnv = [
 // Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
 // None reads more than four sources.
 //
-// Last come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
-// binding. Their censuses came back clean in both environments by 2026-12-29.
+// Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
+// binding, and last the groups that queue notifications or work, or append events. Their censuses came back clean in
+// both environments by 2026-12-29.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -404,36 +405,7 @@ export const doksProductionNativeProjectionGroups = [
   "channel-listing",
   "channel-state",
   "support-return",
-];
-export const doksProductionWorkerNativeGroupsEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
-  // The databases the listed groups read or write that no earlier host entry binds.
-  ...[
-    "BOOTSTRAP_DATABASE_URL_INVENTORY",
-    "BOOTSTRAP_DATABASE_URL_IDENTITY",
-    "BOOTSTRAP_DATABASE_URL_AUTH",
-    "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
-    "BOOTSTRAP_DATABASE_URL_CHECKOUT",
-    "BOOTSTRAP_DATABASE_URL_MARKETPLACE",
-    "BOOTSTRAP_DATABASE_URL_PAYMENTS",
-    "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
-    "BOOTSTRAP_DATABASE_URL_ORDERING",
-    "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
-    "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
-    "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
-    "BOOTSTRAP_DATABASE_URL_PRICING",
-    "BOOTSTRAP_DATABASE_URL_CHANNELS",
-    "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
-  ].map((name) => ({ name, secret: true, secretKey: name })),
-];
-
-// Staging hands the host the same groups, then groups that queue notifications or append events. It listed 147
-// groups at once, with ten scheduled jobs, for part of 2026-12-24, while a large Catalog import ran, but its worker then
-// ran out of CPU and a release waited too long for search. The cutover runbook says what must hold before each step.
-export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups,
-  // Groups that queue notifications to people. Staging sends real email.
-  "fraud-alert",
+  // Groups that queue notifications to people. Staging and production send real email.
   "order-email",
   "payout-email",
   "payment-email",
@@ -473,7 +445,6 @@ export const doksStagingNativeProjectionGroups = [
   "fraud-hold",
   "group-admission",
   "shipment-source",
-  "collision-case",
   "returned-stock",
   "recovered-intake",
   // Orders of other channels, and what those channels are told about them.
@@ -485,6 +456,37 @@ export const doksStagingNativeProjectionGroups = [
   "buyer-instrument",
   "instrument-check",
   "offer-work",
+];
+export const doksProductionWorkerNativeGroupsEnv = [
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
+  // The databases the listed groups read or write that no earlier host entry binds.
+  ...[
+    "BOOTSTRAP_DATABASE_URL_INVENTORY",
+    "BOOTSTRAP_DATABASE_URL_IDENTITY",
+    "BOOTSTRAP_DATABASE_URL_AUTH",
+    "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+    "BOOTSTRAP_DATABASE_URL_CHECKOUT",
+    "BOOTSTRAP_DATABASE_URL_MARKETPLACE",
+    "BOOTSTRAP_DATABASE_URL_PAYMENTS",
+    "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+    "BOOTSTRAP_DATABASE_URL_ORDERING",
+    "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+    "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+    "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+    "BOOTSTRAP_DATABASE_URL_PRICING",
+    "BOOTSTRAP_DATABASE_URL_CHANNELS",
+    "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+  ].map((name) => ({ name, secret: true, secretKey: name })),
+];
+
+// Staging hands the host the same groups and one more. It listed 147 groups at once, with ten scheduled jobs, for part
+// of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
+// search. The cutover runbook says what must hold before each step.
+export const doksStagingNativeProjectionGroups = [
+  // Only staging lists `collision-case`, after the other group of support cases.
+  ...doksProductionNativeProjectionGroups.flatMap((group) =>
+    group === "shipment-source" ? [group, "collision-case"] : group,
+  ),
 ];
 // Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
 // databases and need no binding beyond those of the groups above.
@@ -499,6 +501,7 @@ export const doksStagingNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
+  "job:pricing.repricing-dry-run-jobs.lane-1",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -568,7 +571,7 @@ export const nativeApiContexts = {
   collections: ["catalog"],
   discovery: [],
   notifications: [],
-  ordering: ["marketplace"],
+  ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement"],
   settlement: [],
 };
@@ -585,20 +588,33 @@ export const nativeApiStagingContexts = {
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
-// not have, and a native write that nobody decided on.
+// not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
+// there before its entry here goes.
 export const nativeApiStagingExcept = [
   "channels:writes",
+  "checkout:writes",
+  "discovery:writes",
   "fulfillment:writes",
+  "ordering:writes",
+  "payments:writes",
   "platform-operations:writes",
   "pricing:writes",
   "public-presence:writes",
+  "settlement:writes",
 ];
 
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
   checkout: ["STRIPE_PUBLISHABLE_KEY"],
-  discovery: ["DISCOVERY_SEARCH_EMBEDDINGS"],
+  // A search asks Voyage what its words mean, with the same key and limits.
+  discovery: [
+    "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
+    "DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS",
+    "DISCOVERY_SEARCH_EMBEDDINGS",
+    "DISCOVERY_SEARCH_RESCUE",
+    "VOYAGE_API_KEY",
+  ],
   ordering: listingPhotoSettings,
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };

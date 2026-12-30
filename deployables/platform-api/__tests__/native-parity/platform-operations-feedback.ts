@@ -35,7 +35,7 @@ const putOff = (bench: Bench, body: unknown) => post(bench, dismissal, body, "ow
 /** Of a thing of its own, so that nobody has spoken of it yet. */
 const about = (thing: string) => ({ workflow: "offer-accept", relatedEntities: [{ type: "offer", id: thing }] });
 const good = { rating: 4, topic: "other", sourceRoutePath: "/", ...about("off_new") };
-/** The platform says this of a value without a text, and this host does not. */
+/** A value without a text, which the TypeScript API fails at. */
 const odd = { toString: 1 };
 
 const audit = {
@@ -92,9 +92,9 @@ async function begun(bench: Bench, ...events: readonly Event[]) {
   return feedback;
 }
 
-/** Both refuse, the native host in words of its own. */
-async function each({ compare }: Bench, name: string, ask: Ask, typescript = 400) {
-  await compare.alone(name, "typescript", ask, "front", typescript);
+/** The TypeScript API fails at it, and the native host refuses it. */
+async function each({ compare }: Bench, name: string, ask: Ask) {
+  await compare.alone(name, "typescript", ask, "front", 500);
   const { text } = await compare.alone(name, "native", ask, "front", 400);
   const { error } = JSON.parse(text) as Readonly<{ error?: Readonly<{ code?: string }> }>;
   compare.note(name, error?.code === "validation_failed" ? null : `is refused as ${error?.code}`);
@@ -138,9 +138,8 @@ export async function refusals(bench: Bench) {
       ["somebody they speak for", { onBehalfOf: false }],
     ] as const)
       await compare.same(`${kind} with ${name}`, 403, ask(bench, { ...good, ...change }));
-    for (const body of [[], '"x"', 7, true, {}])
+    for (const body of [[], '"x"', "null", 7, true, {}])
       await compare.same(`${kind} that is ${JSON.stringify(body)}`, 400, ask(bench, body));
-    await each(bench, `${kind} that is null`, ask(bench, "null"));
     for (const [name, change] of [
       ["a workflow without a text", { workflow: odd }],
       ["a path without a text", { sourceRoutePath: odd }],
@@ -150,7 +149,7 @@ export async function refusals(bench: Bench) {
     ] as const)
       await each(bench, `${kind} with ${name}`, ask(bench, { ...good, ...change }));
     for (const body of ["", "{", '{"rating":}'])
-      await each(bench, `${kind} that is no JSON: ${body}`, ask(bench, body), 500);
+      await each(bench, `${kind} that is no JSON: ${body}`, ask(bench, body));
   }
   await each(bench, "feedback with a rating without a number", say(bench, { ...good, rating: odd }));
   await each(bench, "feedback with a zero in it", say(bench, { ...good, comment: "a\0" }));
@@ -167,7 +166,7 @@ export async function refusals(bench: Bench) {
     ] as const)
       await compare.same(`${step} of ${name}`, 400, post(bench, one(which, step), { body: "One." }));
     // The native host leaves a path with a zero to the TypeScript API.
-    await compare.same(`${step} of a zero`, 400, post(bench, one("pfb%00", step), {}), { relayed: true });
+    await compare.same(`${step} of a zero`, 500, post(bench, one("pfb%00", step), {}), { relayed: true });
   }
   await compare.same("a review of what was put away", 400, post(bench, one(over, "review"), {}));
   for (const [name, body] of [
@@ -257,6 +256,12 @@ export async function across(bench: Bench) {
     const step = (name: string, more?: unknown) => (side: Side) => post(bench, one(feedback(side), name), more);
     // The page does not have it yet, so there is nothing to do with it.
     await compare.same(`a review of feedback ${n} before its page`, 400, step("review"), { door: there });
+    // Of one thing an account speaks once, and both hosts know by its id that it has.
+    const things = body.relatedEntities !== "none";
+    const same = feedback("typescript") === feedback("native");
+    compare.note(`the id of feedback ${n}`, same === things ? null : `is ${same ? "" : "not "}the same on both sides`);
+    for (const door of things ? ([there, here] as const) : [])
+      await compare.same(`feedback ${n} again before its page, ${door}`, 400, ask, { door });
     await bench.sync();
     for (const door of [there, here]) await compare.same(`feedback ${n} again, ${door}`, 400, ask, { door });
     const read = (side: Side) => at(`${paths.feedback}/${feedback(side)}`, operator);
@@ -337,20 +342,22 @@ export async function bulk(bench: Bench) {
       await bench.sync();
       await compare.same(`${name} again`, 200, post(bench, all(step), { feedbackIds: twice }), { door });
 
-      // What was done before one that cannot be done stays.
+      // Where one of them is not there, nothing is done with the others.
       const [ready, left] = [await begun(bench), await begun(bench)];
       const before = await stored(bench);
       const some = post(bench, all(step), { feedbackIds: [ready, id("pfb", 999), left] });
       await compare.same(`${name}, one of them unknown`, 400, some, { door });
-      compare.note(
-        `${name}, one of them unknown`,
-        (await stored(bench)) === before + 1 ? null : "stored something else",
-      );
+      compare.note(`${name}, one of them unknown`, (await stored(bench)) === before ? null : "stored something");
     }
   // Its page does not say yet that it was put away.
   const ready = await begun(bench);
   await tell(bench, ready, [archived], 1);
-  await compare.same("a review of many behind a page", 400, post(bench, all("review"), { feedbackIds: [ready] }));
+  const late = await compare.same(
+    "a review of many behind a page",
+    200,
+    post(bench, all("review"), { feedbackIds: [ready] }),
+  );
+  expected(bench, "a review of many behind a page", late.native, () => late.native.json<Line>().skipped, 1);
   await compare.same("many put away behind a page", 200, post(bench, all("archive"), { feedbackIds: [ready] }));
   await bench.sync();
 }
@@ -387,7 +394,7 @@ export async function heldUp(bench: Bench) {
       },
     ]);
   for (const [name, hold, status] of [
-    ["behind somebody else's note", beside, 400],
+    ["behind somebody else's note", beside, 409],
     ["that waits for a moment", row, 200],
   ] as const) {
     await held.blocking(
@@ -460,13 +467,13 @@ export async function leaves(bench: Bench, write: Caught, ask: Ask, events: numb
   const before = await stored(bench);
   const undo = await trap(native, false, write);
   await holding(native, async (caught) => {
-    const { path, headers, body } = ask;
+    const { method = "POST", path, headers, body } = ask;
     const text = body === undefined ? "" : JSON.stringify(body);
     const left = httpRequest({
       host: "127.0.0.1",
       port: bench.native().port,
       agent: false,
-      method: "POST",
+      method,
       path,
       headers: {
         ...headers,
@@ -499,7 +506,7 @@ export async function failures(bench: Bench) {
   for (const death of kinds) {
     const [name, , isStored] = death;
     const ask = post(bench, one(await begun(bench), "archive"));
-    await dies(bench, death, ask, 400);
+    await dies(bench, death, ask, 500);
     if (!isStored) await compare.same(`put away after a death at ${name}`, 200, ask);
     await again(`and once more after a death at ${name}`, ask);
   }
@@ -538,23 +545,33 @@ export async function races(bench: Bench) {
       await crowd(
         bench,
         `${step} of one many times`,
-        [200, 400],
+        [200, 409],
         times(() => ask),
         () => 1,
       );
     }
     const noted = times((n) => post(bench, one(feedback!, "notes"), { body: `${n}` }));
-    await crowd(bench, "many notes on one", [200, 400], noted, (done) => done);
+    await crowd(bench, "many notes on one", [200, 409], noted, (done) => done);
     const together = post(bench, all("archive"), { feedbackIds: others });
     await crowd(
       bench,
       "the same many put away many times",
-      [200, 400],
+      [200, 409],
       times(() => together),
       () => others.length,
     );
     const said = times((n) => say(bench, { ...good, ...about(`off_${round}_${n}`) }));
     await crowd(bench, "many who say something", [201], said, () => crowded);
+    const once = say(bench, { ...good, ...about(`off_once_${round}`) });
+    const told = await crowd(
+      bench,
+      "one thing said many times",
+      [201, 400],
+      times(() => once),
+      () => 1,
+    );
+    const taken = told.filter(({ status }) => status === 201).length;
+    bench.compare.note("one thing said many times", taken === 1 ? null : `is taken ${taken} times`);
     await bench.sync();
   }
   await gaps(bench);

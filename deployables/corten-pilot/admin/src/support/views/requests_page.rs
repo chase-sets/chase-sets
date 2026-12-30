@@ -29,8 +29,8 @@ use corten::{
 use crate::{
     support::requests::{
         ActionForm, ActionOffer, Activity, ActivityKind, CaseAction, Detail, EffectOffer, Offer, PRIORITIES, QueueScreen,
-        REMEDY_KINDS, RESPONSE_TYPES, RETURN_DIRECTIVES, Remedy, RemedyDraft, RemedyEffect, RemedyOffer, RemedyPreview,
-        RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
+        REMEDY_KINDS, RESPONSE_TYPES, RETURN_DIRECTIVES, Reason, Remedy, RemedyDraft, RemedyEffect, RemedyOffer, RemedyPreview,
+        RemedyWorkflow, ReturnEnding, ReturnGate, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
     views::{Pager, small, toned, toned_by_name},
@@ -39,6 +39,14 @@ use crate::{
 /// The sheet's title, which names it.
 #[derive(Id)]
 pub struct RequestSheetTitleId;
+
+/// What releasing a return's refund does, which its button is described by.
+#[derive(Id, Clone, Copy)]
+struct ReleaseAboutId;
+
+/// What the day a returned item came back starts, which its field is described by.
+#[derive(Id, Clone, Copy)]
+struct ArrivedHintId;
 
 /// A status's words (the queue's tab labels), else the status as it is.
 pub fn status(t: Sup, value: &str) -> String {
@@ -94,7 +102,7 @@ fn resolution(t: Sup, value: &str) -> &'static str {
 }
 
 /// What was just done, as the sheet says it.
-fn done(t: Sup, action: &str) -> Option<&'static str> {
+fn done(t: Sup, p: Pilot, action: &str) -> Option<&'static str> {
     Some(match action {
         "note" => t.ops_action_result_note(),
         "response" => t.ops_action_result_response(),
@@ -102,6 +110,8 @@ fn done(t: Sup, action: &str) -> Option<&'static str> {
         "resolve" => t.ops_action_result_resolve(),
         "close" => t.ops_action_result_close(),
         "cancel" => t.ops_action_result_cancel(),
+        "return-recorded" => p.support_return_arrived(),
+        "return-refund-released" => p.support_return_released(),
         "remedy-proposed" => t.ops_remedy_action_proposed(),
         "remedy-approved" => t.ops_remedy_action_approved(),
         "remedy-retry-requested" => t.ops_remedy_action_retry_requested(),
@@ -457,7 +467,7 @@ fn RequestSheet<'a>(
                 </div>
                 <a ref={back} class={Close} href={&close} aria-label={t.ops_drawer_close()}>"×"</a>
             </header>
-            if let Some(words) = screen.action.as_deref().and_then(|a| done(t, a)) {
+            if let Some(words) = screen.action.as_deref().and_then(|a| done(t, p, a)) {
                 <p class={(Callout::SUCCESS, CalloutApart {})} role="status">{words}</p>
             }
             if screen.catching_up {
@@ -523,6 +533,7 @@ fn RequestSheet<'a>(
                     </div>
                 }
             </dl>
+            <ReturnedItem t={t} p={p} detail={detail} href={&action} now={now} />
             if detail.adjudicating() {
                 <Adjudication t={t} detail={detail} />
             }
@@ -530,7 +541,7 @@ fn RequestSheet<'a>(
                 <section class={Part}>
                     <h3 class={SubTitle {}}>{t.ops_recommended_action()}</h3>
                     <div class={Card}>
-                        <CaseForm t={t} action={recommended} detail={detail} href={&action} />
+                        <CaseForm t={t} p={p} action={recommended} detail={detail} href={&action} typed={screen.typed.as_ref()} />
                     </div>
                 </section>
             }
@@ -593,9 +604,43 @@ fn RequestSheet<'a>(
                     <p class={Muted}>{t.ops_full_case_description()}</p>
                     <CaseContext t={t} detail={detail} />
                 </Fold>
+                if detail.return_gate() == Some(ReturnGate::Delivery) {
+                    let typed = screen.typed.as_ref().filter(|form| form.intent == "record-return");
+                    let (about, hint) = if detail.remedy_decides() {
+                        (p.support_return_arrived_remedy_about(), p.support_return_arrived_remedy_hint())
+                    } else {
+                        (p.support_return_arrived_about(), p.support_return_arrived_hint())
+                    };
+                    <Fold title={p.support_return_arrived_title()} note={None} open={typed.is_some()}>
+                        <p class={Muted}>{about}</p>
+                        <div class={Card}>
+                            <form class={Form} method="post" action={&action}>
+                                <input type="hidden" name={ActionForm::FIELDS.intent} value="record-return">
+                                <label class={Field}>
+                                    <span>{p.support_return_arrived_on()}</span>
+                                    <input
+                                        type="date"
+                                        name={ActionForm::FIELDS.arrived_on}
+                                        value={typed.map_or("", |form| form.arrived_on.as_str())}
+                                        aria-describedby={ArrivedHintId}
+                                    >
+                                </label>
+                                <p id={ArrivedHintId} class={Small}>{hint}</p>
+                                <button type="submit" class={outline()}>{p.support_return_arrived_submit()}</button>
+                            </form>
+                        </div>
+                    </Fold>
+                }
                 <Fold title={t.ops_other_actions()} note={None} open={screen.refusal.is_some()}>
                     <p class={Muted}>{t.ops_other_actions_description()}</p>
-                    <OtherActions t={t} detail={detail} recommended={recommended} href={&action} />
+                    <OtherActions
+                        t={t}
+                        p={p}
+                        detail={detail}
+                        recommended={recommended}
+                        href={&action}
+                        typed={screen.typed.as_ref()}
+                    />
                 </Fold>
             </div>
         </dialog>
@@ -1299,13 +1344,75 @@ fn CaseContext<'a>(t: Sup, detail: &'a Detail) -> impl Render {
     }
 }
 
-/// A case action's form: Respond, Escalate or Resolve.
+/// A returned item the refund waits on: how long its seller has, or that they reported a problem with it, and
+/// Release the refund. The form names no amount, as the decision has it. A refund that goes with a remedy is
+/// followed there, on the remedy's own terms.
 #[component(css = RequestsPage)]
-fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -> impl Render {
+fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: SystemTime) -> impl Render {
+    let gate = detail.return_gate().filter(|gate| *gate != ReturnGate::Delivery);
+    let due = detail.return_refund_release_due_at.as_deref();
+    let late = due.and_then(parse_timestamp).is_some_and(|at| at <= now);
+    let remedy = detail.remedy_decides();
+    html! {
+        if let Some(gate) = gate {
+            <section class={Part}>
+                <h3 class={SubTitle {}}>{p.support_return_title()}</h3>
+                <div class={Card}>
+                    match gate {
+                        ReturnGate::Disputed if remedy => {
+                            <p>{p.support_return_disputed_remedy(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
+                            <p>{p.support_return_disputed_reason()}</p>
+                            <p>{p.support_return_remedy()}</p>
+                        }
+                        _ if remedy => { <p>{p.support_return_remedy()}</p> }
+                        ReturnGate::Disputed => {
+                            <p>{p.support_return_disputed(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
+                            <p>{p.support_return_disputed_reason()}</p>
+                        }
+                        _ if late => { <p>{p.support_return_overdue(&when(t, due))}</p> }
+                        _ => { <p>{p.support_return_waiting(&when(t, due))}</p> }
+                    }
+                </div>
+                // It sends money and is not undone, so it takes a press to open it and one to do it.
+                if !remedy {
+                    <Fold title={p.support_return_release_title()} note={None} open={false}>
+                        <form class={(Card, Form)} method="post" action={href}>
+                            <input type="hidden" name={ActionForm::FIELDS.intent} value="release-return-refund">
+                            <p id={ReleaseAboutId}>{p.support_return_release_about()}</p>
+                            <button type="submit" class={outline()} aria-describedby={ReleaseAboutId}>
+                                {p.support_return_release()}
+                            </button>
+                        </form>
+                    </Fold>
+                }
+            </section>
+        }
+    }
+}
+
+/// A case action's form: Respond, Escalate or Resolve, with what was `typed` in it when it was refused.
+#[component(css = RequestsPage)]
+fn CaseForm<'a>(
+    t: Sup,
+    p: Pilot,
+    action: CaseAction,
+    detail: &'a Detail,
+    href: &'a str,
+    typed: Option<&'a ActionForm>,
+) -> impl Render {
     let f = ActionForm::FIELDS;
+    let intent = match action {
+        CaseAction::Response => "response",
+        CaseAction::Escalate => "escalate",
+        CaseAction::Resolve => "resolve",
+    };
+    let typed = typed.filter(|form| form.intent == intent).cloned().unwrap_or_default();
+    // The amount belongs to a partial refund, so a case that cannot end in one has no field for it.
+    let partial = detail.resolutions().contains(&"partial-refund");
+    let insufficient = typed.evidence_basis_type == "insufficient-evidence";
+    let finding = |reason: &Reason| format!("{}|{}", reason.responsibility, reason.code);
     let reasons = detail.reasons();
     let cap = detail.refund_cap();
-    let prefill = detail.refund_prefill().unwrap_or_default();
     html! {
         <form class={Form} method="post" action={href}>
             match action {
@@ -1315,13 +1422,13 @@ fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -
                         <span>{t.ops_response_type()}</span>
                         <select name={f.response_type} required>
                             for value in RESPONSE_TYPES {
-                                <option value={value}>{response_type(t, value)}</option>
+                                <option value={value} selected={value == typed.response_type}>{response_type(t, value)}</option>
                             }
                         </select>
                     </label>
                     <label class={Field}>
                         <span>{t.ops_response_summary()}</span>
-                        <textarea name={f.summary} rows="3" required></textarea>
+                        <textarea name={f.summary} rows="3" required>{&typed.summary}</textarea>
                     </label>
                     <button type="submit" class={primary()}>{t.ops_response_submit()}</button>
                 }
@@ -1329,7 +1436,7 @@ fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -
                     <input type="hidden" name={f.intent} value="escalate">
                     <label class={Field}>
                         <span>{t.ops_escalate_reason()}</span>
-                        <textarea name={f.reason} rows="3" required></textarea>
+                        <textarea name={f.reason} rows="3" required>{&typed.reason}</textarea>
                     </label>
                     <button type="submit" class={outline()}>{t.ops_escalate_submit()}</button>
                 }
@@ -1339,27 +1446,29 @@ fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -
                         <span>{t.ops_resolve_type()}</span>
                         <select name={f.resolution_type} required>
                             for value in detail.resolutions() {
-                                <option value={value}>{resolution(t, value)}</option>
+                                <option value={value} selected={value == typed.resolution_type}>{resolution(t, value)}</option>
                             }
                         </select>
                     </label>
                     <label class={Field}>
                         <span>{t.ops_resolve_summary()}</span>
-                        <textarea name={f.summary} rows="3" required></textarea>
+                        <textarea name={f.summary} rows="3" required>{&typed.summary}</textarea>
                     </label>
                     <p class={Small}>{t.ops_adjudication_decision_summary_verbatim()}</p>
-                    <label class={Field}>
-                        <span>{t.ops_resolve_refund_amount()}</span>
-                        <input type="text" name={f.refund_amount} inputmode="decimal" value={prefill}>
-                    </label>
-                    if let Some(cap) = cap {
-                        <p class={Small}>{t.ops_adjudication_decision_refund_cap(cap)}</p>
+                    if partial {
+                        <label class={Field}>
+                            <span>{p.support_decision_partial_amount()}</span>
+                            <input type="text" name={f.refund_amount} inputmode="decimal" value={&typed.refund_amount}>
+                        </label>
+                        if let Some(cap) = cap {
+                            <p class={Small}>{t.ops_adjudication_decision_refund_cap(cap)}</p>
+                        }
                     }
                     <label class={Field}>
                         <span>{t.ops_resolve_responsibility_reason()}</span>
                         <select name={f.responsibility_finding} required>
                             for reason in reasons {
-                                <option value={&format!("{}|{}", reason.responsibility, reason.code)}>
+                                <option value={&finding(reason)} selected={finding(reason) == typed.responsibility_finding}>
                                     {t.ops_resolve_responsibility_reason_option(crate::text::sup::OpsResolveResponsibilityReasonOption { reason: &reason.operator_label, responsibility: &reason.responsibility })}
                                 </option>
                             }
@@ -1368,8 +1477,12 @@ fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -
                     <label class={Field}>
                         <span>{t.ops_resolve_evidence_basis()}</span>
                         <select name={f.evidence_basis_type} required>
-                            <option value="operator-finding" selected>{t.ops_resolve_evidence_basis_operator_finding()}</option>
-                            <option value="insufficient-evidence">{t.ops_resolve_evidence_basis_insufficient_evidence()}</option>
+                            <option value="operator-finding" selected={!insufficient}>
+                                {t.ops_resolve_evidence_basis_operator_finding()}
+                            </option>
+                            <option value="insufficient-evidence" selected={insufficient}>
+                                {t.ops_resolve_evidence_basis_insufficient_evidence()}
+                            </option>
                         </select>
                     </label>
                     <button type="submit" class={primary()}>{t.ops_resolve_submit()}</button>
@@ -1382,7 +1495,14 @@ fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -
 /// Other actions (`OtherActions`): the two case actions not recommended, a note, Close once resolved,
 /// and Cancel, while the request is open.
 #[component(css = RequestsPage)]
-fn OtherActions<'a>(t: Sup, detail: &'a Detail, recommended: CaseAction, href: &'a str) -> impl Render {
+fn OtherActions<'a>(
+    t: Sup,
+    p: Pilot,
+    detail: &'a Detail,
+    recommended: CaseAction,
+    href: &'a str,
+    typed: Option<&'a ActionForm>,
+) -> impl Render {
     let f = ActionForm::FIELDS;
     let open = !detail.terminal();
     html! {
@@ -1390,7 +1510,7 @@ fn OtherActions<'a>(t: Sup, detail: &'a Detail, recommended: CaseAction, href: &
             for action in [CaseAction::Response, CaseAction::Escalate, CaseAction::Resolve] {
                 if action != recommended {
                     <div class={Card}>
-                        <CaseForm t={t} action={action} detail={detail} href={href} />
+                        <CaseForm t={t} p={p} action={action} detail={detail} href={href} typed={typed} />
                     </div>
                 }
             }

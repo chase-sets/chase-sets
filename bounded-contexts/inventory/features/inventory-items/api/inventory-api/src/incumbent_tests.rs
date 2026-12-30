@@ -410,9 +410,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             LEDGER_READS,
+            "export const memberRevision =",
+            ") r`;\n",
+            0x5a5f_e873_9c65_5646,
+        ),
+        (
+            LEDGER_READS,
             "export async function holdings(",
             "",
-            0x745a_3551_e6a9_238c,
+            0x8bee_cb2c_f959_45d8,
         ),
         (LEDGER, "type Card =", "", 0x8181_ee7b_ac1e_01e5),
         (
@@ -517,6 +523,24 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             COMMON,
+            "const RETURN_RESTOCKED",
+            "/** The request object",
+            0xb119_ccdb_54e9_3e54,
+        ),
+        (
+            COMMON,
+            "export const MAX_STOCK_QUANTITY",
+            "/** A change that asks",
+            0x2bf0_05bf_6754_3eac,
+        ),
+        (
+            COMMON,
+            "export function ensureRecordableStock(",
+            "\n}\n",
+            0x4ca3_05e2_6c47_c729,
+        ),
+        (
+            COMMON,
             "export function closedRequest(",
             "\n}\n",
             0xf77a_9e5e_62de_6e6c,
@@ -531,7 +555,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPTS,
             "  async function execute<T>(",
             "\n  }\n",
-            0xba7b_03b0_3d32_fd77,
+            0xca10_18b9_8d2f_9cf2,
         ),
         (
             ATTEMPTS,
@@ -653,7 +677,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "    case \"AdjustInventoryItemQuantity\":",
             "    case \"RecordExternalChannelSaleAdjustment\":",
-            0x0ee0_a422_46f8_1392,
+            0x094c_8d58_4f1d_fbdd,
         ),
         (
             ITEMS,
@@ -665,13 +689,13 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "function normalizeAcquisitionOccurrence(",
             "function normalizeGradedCardDetails(",
-            0x2989_cebf_8388_00df,
+            0xb5e2_d9be_158e_1fb7,
         ),
         (
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0xd276_1c85_17b9_285c,
+            0x4e7f_5b90_3ec9_ad23,
         ),
         (
             COLLISIONS,
@@ -709,7 +733,7 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xd9ff_4bb4_2fc3_88d8,
         ),
-        (HISTORY, "const pageSize = 250;", "", 0xdc3e_297c_42a4_b87a),
+        (HISTORY, "const pageSize = 250;", "", 0x7a69_c959_6e34_ce87),
         (
             SNAPSHOT,
             "export async function loadAuthoritativeInventoryStockSnapshot(",
@@ -854,7 +878,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPTS,
             "  async function transaction<T>(",
             "\n  }\n",
-            0x7de5_4d91_a50e_9bef,
+            0xcf1b_f8ea_8c77_a66c,
         ),
         (
             MONEY,
@@ -1247,7 +1271,11 @@ fn a_caller_reads_the_same_words() {
         (LOCATION_DOMAIN, location_changes::IS_ARCHIVED),
         (FENCE, mutations::PENDING),
         (INTENTS, adjustments::NOT_WHOLE),
-        (INTENTS, adjustments::NOT_VALID),
+        (INTENTS, reductions::NOT_VALID),
+        (COMMON, reductions::NOT_VALID),
+        (COMMON, reductions::NO_REASON),
+        (COMMON, reductions::RESTOCKED),
+        (COMMON, reductions::NOT_FOR_A_RETURN),
         (INTENTS, acquired::NO_INSTANT),
         (ROUTES, acquired::NO_TEXT),
         (DATES, acquired::TOO_EARLY),

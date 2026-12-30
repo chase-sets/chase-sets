@@ -79,7 +79,7 @@ function withChangedFileEnvironmentCleared(action) {
   }
 }
 
-async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false } = {}) {
+async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false, waitlistAnswer = null } = {}) {
   const requests = [];
   const sockets = new Set();
   const server = createServer((request, response) => {
@@ -93,6 +93,11 @@ async function startCompositionServer({ deliberatelyBroken = true, adminSignIn =
     if (pathname === "/api/health/ready") {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end('{"ready":true}');
+      return;
+    }
+    if (waitlistAnswer && pathname === "/api/public-presence/waitlist") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(waitlistAnswer));
       return;
     }
     if (adminSignIn && pathname === "/api/auth/password-sign-in") {
@@ -1055,6 +1060,20 @@ describe("platform smoke landing web opt-out", () => {
     expect(fixture.requests).toEqual(["/api/health/ready", "/api/public-presence/waitlist"]);
     expect(result.stderr).toContain("waitlist signup did not return");
     expect(result.code).toBe(1);
+  });
+
+  it.each([
+    { status: "joined", code: 1 },
+    { status: "already-joined", code: 0 },
+  ])("ends with $code when a waitlist answer without a receipt says $status", async ({ status, code }) => {
+    const fixture = await startCompositionServer({ waitlistAnswer: { id: "wls_smoke", version: 1, status } });
+    const result = await runPlatformSmoke(fixture.baseUrl, {
+      env: { ...landingOnlyEnv, SMOKE_LANDING_WEB: "absent", SMOKE_WRITE_WAITLIST: "true" },
+    });
+
+    expect(fixture.requests).toEqual(["/api/health/ready", "/api/public-presence/waitlist"]);
+    expect(result.stderr.includes("waitlist signup did not return")).toBe(code === 1);
+    expect(result.code, result.stderr).toBe(code);
   });
 
   it("refuses any other SMOKE_LANDING_WEB value before requesting anything", async () => {

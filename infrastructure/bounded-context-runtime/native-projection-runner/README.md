@@ -63,6 +63,24 @@ ended 5 seconds after its time, nobody knows whether its transaction committed: 
 
 Jobs and lanes keep their own limits, and one that overruns still ends as `Error::Drain`.
 
+## Statements a page repeats
+
+`Handler::prepare` prepares a text once in each transaction and keeps the statement for the
+rest of the page, as the runner does with its own ledger statements. So a handler prepares
+what it needs for each fact and holds nothing itself.
+
+- Nothing kept outlives its transaction. It is closed before the commit or the rollback, and
+  a pass that ends in any other way gives up its connection.
+- Only texts of the program itself are kept, 64 of them at most. SQL put together while the
+  program runs goes through `query_typed` or `execute_typed`, which keep nothing.
+- Each use is planned for its own values (`plan_cache_mode`), so a statement does not get
+  another plan because a page uses it often.
+- If a migration changes what a kept statement returns, PostgreSQL refuses the statement.
+  The page rolls back and its events run again, each with statements of its own. No event is
+  quarantined for it.
+
+A job prepares its statements each time.
+
 ## Writes that a repricing request may have reserved
 
 An append that changes a listing, an item's stock or the categories an item is in returns
