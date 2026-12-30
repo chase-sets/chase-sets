@@ -857,11 +857,12 @@ fn what_moves_money_is_decided_where_the_incumbent_decides_it() {
 mod native {
     use super::{read, unix};
     use crate::postgres::{
-        ASKING, Error, Fault, JobPass, PayoutReconciliation, Reason, RequestedPayouts, SENDING,
-        STARTING, Settled, Tally, payout::*, requested, sql,
+        ASKING, CATCHING_UP, Error, Fault, JobPass, KEPT_ACCOUNTS, PayoutReconciliation, Reason,
+        RequestedPayouts, SENDING, STARTING, Settled, Tally, payout::*, requested, sql,
     };
     use crate::*;
     use chase_sets_projection_runner::postgres::lane::{DurableJobStatus, Jobs, Lane, Record};
+    use chase_sets_settlement_wallet_funding_source_runner::postgres::CaughtUp;
     use serde_json::{Value, json};
 
     /// The statements are the incumbent's own but for the casts that carry a time or
@@ -1158,6 +1159,53 @@ mod native {
         assert!(primitives.contains("PROVIDER_ATTEMPT_TTL_MS = 2 * 60 * 1000;"));
         assert!(primitives.contains("PROVIDER_REQUESTS_AFTER_RENEWAL_MS = 30 * 1000;"));
         assert!(schedule.pass_timeout.as_secs() + 30 < 120);
+    }
+
+    #[test]
+    fn the_kept_facts_of_added_funds_come_first_as_the_incumbent_applies_them() {
+        let worker = unix(include_str!(
+            "../../../../../support/runtime-support/worker-jobs.ts"
+        ));
+        let accounts = format!("const KEPT_FUNDING_ACCOUNTS_PER_PASS = {KEPT_ACCOUNTS};\n");
+        assert_eq!(worker.matches(&accounts).count(), 1);
+        for text in [
+            "    const result = await applyKeptWalletFundingFacts(\n      settlement.wallets,\n",
+            "        limit: KEPT_FUNDING_ACCOUNTS_PER_PASS,\n        ...walletFundingRefundHoldOption(",
+            "          await applyKeptFundingFactsOnSchedule(settlement, logger);\n          const result = await settlement.payouts.reconcilePayoutsNeedingAttention(",
+        ] {
+            assert_eq!(worker.matches(text).count(), 1, "{text}");
+        }
+        // Accounts that are settled quickly leave the payouts time to begin. One that waits
+        // long for a lock can take it all.
+        assert!(CATCHING_UP < STARTING);
+
+        // An account counts as run or is named, like a payout, and not in the run's record.
+        let mut tally = Tally::of(6);
+        for (account, came) in [
+            (Some("acc_1"), CaughtUp::Applied(true)),
+            (Some("acc_2"), CaughtUp::Applied(false)),
+            (Some("acc_3"), CaughtUp::Held),
+            (Some("acc_4"), CaughtUp::Waits),
+            (Some("acc_5"), CaughtUp::Unavailable),
+            (None, CaughtUp::Unavailable),
+        ] {
+            tally.caught_up(account, &came).unwrap();
+        }
+        assert_eq!(tally.counts.checked(), (0, 0));
+        let done = tally.done("0.00".into());
+        let (due, ran, acted) = (6, 2, 1);
+        assert_eq!(done.pass, JobPass::Ran { due, ran, acted });
+        let named = done.failed.iter().map(|failed| {
+            let code = failed.code.as_deref().unwrap();
+            (&*failed.item, code)
+        });
+        let expected = [
+            ("acc_3", "kept-funding-held"),
+            ("acc_4", "kept-funding-waits"),
+            ("acc_5", "kept-funding-unavailable"),
+            ("kept-fundings", "kept-funding-unavailable"),
+        ];
+        assert_eq!(named.collect::<Vec<_>>(), expected);
     }
 
     /// The worker takes a reply that counts a payout twice for no reply at all

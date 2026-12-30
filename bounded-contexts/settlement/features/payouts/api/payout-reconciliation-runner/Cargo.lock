@@ -141,6 +141,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-wallet-funding-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
@@ -168,9 +176,13 @@ dependencies = [
 name = "chase-sets-settlement-fulfillment-source-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -180,6 +192,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-settlement-payout-runner",
+ "chase-sets-settlement-wallet-funding-source-runner",
  "chase-sets-stripe",
  "serde_json",
  "tokio",
@@ -192,6 +205,18 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-wallet-funding-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

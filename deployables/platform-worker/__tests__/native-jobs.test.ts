@@ -496,7 +496,7 @@ describe("native scheduled jobs", () => {
     );
   });
 
-  it("tells the host whether this worker holds added funds only with the job that works by it", () => {
+  it("tells the host whether this worker holds added funds only with the jobs that work by it", () => {
     const environment = (name: NativeJobName, prepaidBalance?: boolean) => {
       const listed = [{ name, intervalMs: 300_000 }];
       const env = categoryHostEnvironment(
@@ -522,15 +522,19 @@ describe("native scheduled jobs", () => {
       );
       return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("PREPAID")));
     };
-    expect(environment(FUNDINGS, true)).toEqual({ NATIVE_PREPAID_BALANCE: "on" });
-    expect(environment(FUNDINGS, false)).toEqual({ NATIVE_PREPAID_BALANCE: "off" });
-    expect(() => environment(FUNDINGS)).toThrow("refused");
+    for (const name of [PAYOUTS, FUNDINGS] as const) {
+      expect(environment(name, true)).toEqual({ NATIVE_PREPAID_BALANCE: "on" });
+      expect(environment(name, false)).toEqual({ NATIVE_PREPAID_BALANCE: "off" });
+      expect(() => environment(name)).toThrow("refused");
+    }
     expect(environment(DEADLINES, true)).toEqual({});
-    // The name the host reads it by, and the one job it is read for.
+    // The name the host reads it by, and the jobs it is read for.
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     expect(registry).toContain('pub const PREPAID_BALANCE: &str = "NATIVE_PREPAID_BALANCE";');
-    expect(registry).toContain(`pub const FUNDING: &str = "${FUNDINGS}";`);
+    const funded = /pub const FUNDED: &\[&str\] = &\[([^\]]*)\];/u.exec(registry)?.[1];
+    expect([...funded!.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual([PAYOUTS, FUNDINGS]);
     expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("readsPrepaidSetting" in job ? [name] : []))).toEqual([
+      PAYOUTS,
       FUNDINGS,
     ]);
   });
@@ -2256,21 +2260,24 @@ describe("a job on the native host at boot", () => {
     }
   });
 
-  it("takes over the job that settles wallet fundings only once it knows whether added funds are held", async () => {
-    if (process.platform === "win32") return;
-    const both = [...jobs, { name: FUNDINGS, intervalMs: 300_000 }] as const;
-    const stripe = { secretKey: "sk_test_fixture" };
-    for (const prepaidBalance of [true, false]) {
-      const { started, env, errors } = await start({ jobs: both, stripe, prepaidBalance });
-      expect(errors).toEqual([]);
-      expect(Object.keys(started.jobRunners)).toEqual([RESTORES, FUNDINGS]);
-      expect(env.NATIVE_PREPAID_BALANCE).toBe(prepaidBalance ? "on" : "off");
-    }
-    const { started, env, errors } = await start({ jobs: both, stripe });
-    expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
-    expect(Object.keys(env).filter((name) => /STRIPE|PREPAID|PAYMENTS|SETTLEMENT/u.test(name))).toEqual([]);
-    expect(errors).toEqual(refusal("host", "prepaid-balance", FUNDINGS));
-  });
+  it.each([PAYOUTS, FUNDINGS] as const)(
+    "takes over %s only once it knows whether added funds are held",
+    async (name) => {
+      if (process.platform === "win32") return;
+      const both = [...jobs, { name, intervalMs: 300_000 }] as const;
+      const stripe = { secretKey: "sk_test_fixture" };
+      for (const prepaidBalance of [true, false]) {
+        const { started, env, errors } = await start({ jobs: both, stripe, prepaidBalance });
+        expect(errors).toEqual([]);
+        expect(Object.keys(started.jobRunners)).toEqual([RESTORES, name]);
+        expect(env.NATIVE_PREPAID_BALANCE).toBe(prepaidBalance ? "on" : "off");
+      }
+      const { started, env, errors } = await start({ jobs: both, stripe });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /STRIPE|PREPAID|PAYMENTS|SETTLEMENT/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "prepaid-balance", name));
+    },
+  );
 
   it("takes over a job that asks EasyPost only beside an account the host accepts, apart from the other passes", async () => {
     if (process.platform === "win32") return;

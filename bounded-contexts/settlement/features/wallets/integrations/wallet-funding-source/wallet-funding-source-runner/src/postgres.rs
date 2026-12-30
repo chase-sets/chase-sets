@@ -1,7 +1,8 @@
 use crate::{
     ACCOUNTS_PER_ARRIVAL, APPLIED_AFTER, APPLYING_SECONDS, CAPTURED, CONTRADICTED, Command,
     FIRST_RETRY_SECONDS, LONGEST_RETRY_SECONDS, MOVING, REFUNDED, REPLAY, Reported, SET_ASIDE,
-    Standing, Stop, UNCHECKED, UNREADABLE, UNRESERVED, funding_stream, sql, standing,
+    Standing, Stop, UNASKED, UNCHECKED, UNREADABLE, UNRESERVED, UNSETTLED, funding_stream, sql,
+    standing,
 };
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -21,7 +22,13 @@ use chase_sets_settlement_fulfillment_source_runner::{
     postgres::{Loaded, first, load, run},
 };
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
+
+mod scheduled;
+pub use scheduled::{CaughtUp, catch_up_kept};
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
     postgres::run_once(FundingSource, endpoints, owner).await
@@ -110,6 +117,43 @@ impl From<Error> for Halted {
     }
 }
 
+/// Where the history of a funding in Payments is read.
+#[derive(Clone, Copy)]
+enum Payments<'a> {
+    /// On the pass's source session.
+    Source,
+    /// It was read before the transaction.
+    Read(&'a Answers),
+}
+
+/// What Payments had on record when it was asked before the transaction.
+#[derive(Default)]
+struct Answers {
+    /// The refund failures it was asked about. A later one may follow a report that these
+    /// histories do not have yet, so nothing is decided about it from them.
+    asked: BTreeSet<String>,
+    /// By stream. One that its context refuses is `None`, and one that was not read is
+    /// missing.
+    histories: BTreeMap<String, Option<Vec<Fact>>>,
+}
+
+impl Answers {
+    fn history(&self, event: &str, stream: &str) -> Result<&[Fact], Fault> {
+        if !self.asked.contains(event) {
+            return Err(Fault::Ends(Error::State));
+        }
+        let read = self.histories.get(stream).ok_or(Fault::Thrown(UNASKED))?;
+        read.as_deref().ok_or(Fault::Thrown(UNREADABLE))
+    }
+}
+
+/// How many facts were applied, and how many were held for an operator.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Tally {
+    applied: usize,
+    held: usize,
+}
+
 /// A fact, and the tenant, audit and trace its commands are given.
 struct Received {
     fact: Reported,
@@ -141,7 +185,8 @@ impl Projection for FundingSource {
         if waits(handler, account).await? {
             keep(handler, &arriving, None).await?;
         } else {
-            match settle(handler, account, Some(&arriving)).await {
+            let (arrived, mut tally) = (Some(&arriving), Tally::default());
+            match settle(handler, Payments::Source, account, arrived, &mut tally).await {
                 Ok(()) => {}
                 Err(Halted::Arriving) => return Err(Error::Handler),
                 Err(Halted::Ends(error)) => return Err(error),
@@ -161,7 +206,8 @@ async fn catch_up(handler: &mut Handler<'_>) -> Result<(), Error> {
     let due = rows(handler, sql::DUE, [ACCOUNTS_PER_ARRIVAL, &now()?]).await?;
     for row in &due {
         let account = text(row, "account_id")?;
-        match settle(handler, account, None).await {
+        let mut tally = Tally::default();
+        match settle(handler, Payments::Source, account, None, &mut tally).await {
             Ok(()) => {}
             Err(Halted::Waiting(why)) => failed(handler, account, why).await?,
             // Nothing arrives here.
@@ -176,8 +222,10 @@ async fn catch_up(handler: &mut Handler<'_>) -> Result<(), Error> {
 /// the arriving one.
 async fn settle(
     handler: &mut Handler<'_>,
+    payments: Payments<'_>,
     account: &str,
     arriving: Option<&Received>,
+    tally: &mut Tally,
 ) -> Result<(), Halted> {
     let waiting: Vec<_> = rows(handler, sql::WAITING, [account])
         .await?
@@ -189,7 +237,10 @@ async fn settle(
         let of = |name| text(&row, name).map(str::to_owned);
         held.insert(of("funding_id")?, of("held_reason")?);
     }
-    let kept = apply_waiting(handler, account, &waiting, arriving, &mut held).await;
+    let kept = apply_waiting(
+        handler, payments, account, &waiting, arriving, &mut held, tally,
+    )
+    .await;
     kept.map_err(|fault| match fault {
         Fault::Thrown(why) => Halted::Waiting(why),
         Fault::Ends(error) => Halted::Ends(error),
@@ -201,7 +252,7 @@ async fn settle(
         return Ok(keep(handler, arriving, Some(why)).await?);
     }
     // One that has to wait is kept, like one behind a fact that failed.
-    let contradicted = contradicted(handler, &arriving.fact).await;
+    let contradicted = contradicted(handler, payments, &arriving.fact).await;
     let contradicted = contradicted.map_err(|fault| match fault {
         Fault::Thrown(why) => Halted::Waiting(why),
         Fault::Ends(error) => Halted::Ends(error),
@@ -219,10 +270,12 @@ async fn settle(
 /// held funding are held with it, for the reason in `held`.
 async fn apply_waiting(
     handler: &mut Handler<'_>,
+    payments: Payments<'_>,
     account: &str,
     waiting: &[Received],
     arriving: Option<&Received>,
     held: &mut BTreeMap<String, String>,
+    tally: &mut Tally,
 ) -> Result<(), Fault> {
     // A paid refund of a funding nobody credited is of money that has left, so the
     // funding is not credited. One the wallet already holds was credited before.
@@ -249,10 +302,12 @@ async fn apply_waiting(
         let (event, funding) = (own.fact.event.as_str(), &own.fact.funding);
         if let Some(why) = held.get(funding) {
             write(handler, sql::HOLD, [event, why]).await?;
+            tally.held += 1;
             continue;
         }
-        if contradicted(handler, &own.fact).await? {
+        if contradicted(handler, payments, &own.fact).await? {
             write(handler, sql::HOLD, [event, CONTRADICTED]).await?;
+            tally.held += 1;
             continue;
         }
         match begin(handler, event).await? {
@@ -271,22 +326,32 @@ async fn apply_waiting(
         apply(handler, own).await?;
         let applied = [event, &now()?, APPLIED_AFTER, SET_ASIDE];
         write(handler, sql::REMOVE, applied).await?;
+        tally.applied += 1;
     }
     Ok(())
 }
 
 /// `refundFailureGate`: whether a failed refund has to be held, because Payments also
 /// has it on record that it was paid. It waits while that is unchecked.
-async fn contradicted(handler: &Handler<'_>, fact: &Reported) -> Result<bool, Fault> {
+async fn contradicted(
+    handler: &Handler<'_>,
+    payments: Payments<'_>,
+    fact: &Reported,
+) -> Result<bool, Fault> {
     let Some(refund) = fact.failed_refund()? else {
         return Ok(false);
     };
     let stream = funding_stream(&fact.funding);
-    let history = handler
-        .source_history(&stream)
-        .await
-        .map_err(thrown(UNREADABLE))?;
-    let found = standing(&history, refund).map_err(stopped);
+    let read;
+    let history = match payments {
+        Payments::Source => {
+            let history = handler.source_history(&stream).await;
+            read = history.map_err(thrown(UNREADABLE))?;
+            read.as_slice()
+        }
+        Payments::Read(answers) => answers.history(&fact.event, &stream)?,
+    };
+    let found = standing(history, refund).map_err(stopped);
     match found.map_err(thrown(UNREADABLE))? {
         None => Ok(false),
         Some(Standing::Contradicted) => Ok(true),
@@ -498,6 +563,21 @@ mod tests {
         for error in [Error::Source, Error::Database, Error::State, Error::Lease] {
             assert!(matches!(faulty(error), Fault::Ends(_)));
         }
+    }
+
+    #[test]
+    fn a_refund_failure_is_judged_only_by_what_was_asked_for_it() {
+        let asked = ["asked", "unread", "refused"].map(str::to_owned).into();
+        let histories = [("read".into(), Some(Vec::new())), ("refused".into(), None)].into();
+        let answers = Answers { asked, histories };
+        assert!(answers.history("asked", "read").is_ok_and(<[_]>::is_empty));
+        // The same funding, whose second failure was kept after Payments was asked.
+        let later = answers.history("later", "read");
+        assert!(matches!(later, Err(Fault::Ends(Error::State))));
+        let unread = answers.history("unread", "elsewhere");
+        assert!(matches!(unread, Err(Fault::Thrown(UNASKED))));
+        let refused = answers.history("refused", "refused");
+        assert!(matches!(refused, Err(Fault::Thrown(UNREADABLE))));
     }
 
     #[test]

@@ -13,6 +13,7 @@ use chase_sets_projection_runner::{
         steps::{self, Steps, run_steps_fenced},
     },
 };
+use chase_sets_settlement_wallet_funding_source_runner::postgres::{CaughtUp, catch_up_kept};
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
 
@@ -23,11 +24,18 @@ pub(crate) mod sql;
 pub use requested::{RequestedPayouts, run_requested_payouts};
 
 const SETTLEMENT: &str = "settlement";
+/// Where a funding's history says whether its failed refund may be given back.
+pub const FURTHER: &[&str] = &["payments"];
 
 /// The incumbent's `limit`.
 const BATCH: i64 = 100;
 /// The part of it kept for payouts whose money is neither with the seller nor on its way.
 const RESERVED: i64 = BATCH / 2;
+/// `KEPT_FUNDING_ACCOUNTS_PER_PASS`.
+pub(crate) const KEPT_ACCOUNTS: &str = "100";
+/// The kept facts of no account are begun later in a pass than this, which leaves the
+/// payouts the rest of `STARTING`.
+pub(crate) const CATCHING_UP: Duration = Duration::from_secs(5);
 /// No payout is begun later in a pass than this, and none goes to a bank later than
 /// `SENDING`, so what Stripe did last is recorded even when every call takes its longest.
 /// Nothing is asked about a payout later than `ASKING`.
@@ -49,14 +57,17 @@ impl PayoutReconciliation {
 }
 
 /// One leased pass of `settlement.payout-reconciliation`. The host names the Stripe
-/// account (`chase_sets_stripe::keep`) before the first.
+/// account (`chase_sets_stripe::keep`) before the first, and says whether Settlement
+/// holds added funds (the funding runner's `prepaid_balance`). While it does, the pass
+/// first applies the facts of them that were kept (`applyKeptFundingFactsOnSchedule`).
 ///
-/// Of the pass it returns, `due` counts the payouts it listed. `failed` names each that a
-/// person is asked about for the first time and then each that Stripe or the database
-/// refused, whatever else was done for it. `ran` counts the others it checked, and `acted`
-/// those of them it moved on or gave money back for. The worker reads no reply that counts
-/// a payout twice. `amounts` says what a person was asked about, in this pass or before
-/// (`sql::UNDER_REVIEW`).
+/// Of the pass it returns, `due` counts the accounts with such facts and the payouts it
+/// listed. `failed` names each payout that a person is asked about for the first time,
+/// then each that Stripe or the database refused, whatever else was done for it, and last
+/// each account whose facts are held or wait. `ran` counts the others it checked, and
+/// `acted` those of them it moved on, gave money back for or applied a fact for. The
+/// worker reads no reply that counts one twice. `amounts` says what a person was asked
+/// about, in this pass or before (`sql::UNDER_REVIEW`).
 pub async fn run_payout_reconciliation(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -65,11 +76,12 @@ pub async fn run_payout_reconciliation(
 ) -> Result<Done, Error> {
     let stripe = chase_sets_stripe::kept().ok_or(Error::Session)?;
     let reconciliation = async |steps: &mut Steps<'_>| {
+        let kept = catch_up_kept(steps, KEPT_ACCOUNTS, CATCHING_UP).await?;
         let started = now()?;
         let (run, due) = steps.on(SETTLEMENT, begin).await?;
         // A pass of its own, or a restarted worker would take its last claims for this one's.
         let owner = format!("{owner}:{run}");
-        let mut tally = Tally::of(due.len());
+        let mut tally = Tally::of(kept.len() + due.len());
         for id in &due {
             if steps.elapsed() >= STARTING {
                 break;
@@ -89,6 +101,9 @@ pub async fn run_payout_reconciliation(
                 Err(error) => Err(error.into()),
             };
             tally.count(id, settled)?;
+        }
+        for (account, came) in &kept {
+            tally.caught_up(account.as_deref(), came)?;
         }
         steps
             .on(SETTLEMENT, async |handler: &mut Handler<'_>| {
@@ -352,6 +367,22 @@ impl Tally {
         };
         self.reply
             .count(payout, settled.map_err(steps::Fault::Failed))
+    }
+
+    /// Counts what came of the kept facts of an account, which the run's record leaves out.
+    pub(crate) fn caught_up(
+        &mut self,
+        account: Option<&str>,
+        came: &CaughtUp,
+    ) -> Result<(), Error> {
+        let failed = |code: &str| Err(steps::Fault::Failed(code.into()));
+        let came = match came {
+            CaughtUp::Applied(any) => Ok(*any),
+            CaughtUp::Held => failed("kept-funding-held"),
+            CaughtUp::Waits => failed("kept-funding-waits"),
+            CaughtUp::Unavailable => failed("kept-funding-unavailable"),
+        };
+        self.reply.count(account.unwrap_or("kept-fundings"), came)
     }
 
     /// The worker logs only the first names, so those that a person is asked about lead.

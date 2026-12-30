@@ -78,6 +78,14 @@ pub const UNCHECKED: &str =
 /// The wallet's history, or the funding's, is one its aggregate refuses. The
 /// incumbent records its aggregate's own words.
 pub const UNREADABLE: &str = "The wallet or the funding has a history that cannot be read.";
+/// Payments could not be asked, so nobody knows whether a report stands against the
+/// failure. The incumbent says so when it has no way to ask, and else records what the
+/// read failed with.
+pub const UNASKED: &str =
+    "A failed refund is not returned to the balance while Payments cannot be asked.";
+/// The scheduled pass could not settle the account at all. The incumbent records what its
+/// try failed with.
+pub const UNSETTLED: &str = "The kept facts of this account could not be settled, because a stored record or the database refused it.";
 /// The fact was held and returned again between two statements, twice.
 pub const MOVING: &str = "A kept wallet funding fact changed while it was being read.";
 

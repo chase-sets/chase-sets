@@ -241,11 +241,14 @@ export const NATIVE_JOBS = Object.freeze({
     asksStripe: true,
     alarms: true,
   }),
-  // Settlement: asks Stripe how each unsettled payout stands, completes or fails it, and sends what was never sent.
+  // Settlement: applies the facts of added funds that were kept, which Payments' own record can hold back, then asks
+  // Stripe how each unsettled payout stands, completes or fails it, and sends what was never sent.
   "settlement.payout-reconciliation": Object.freeze({
     targetContextName: "settlement",
+    furtherContextNames: Object.freeze(["payments"] as const),
     intervalKey: "payoutReconciliationIntervalMs",
     asksStripe: true,
+    readsPrepaidSetting: true,
     long: true,
     warnsOf: Object.freeze({
       type: "settlement.payout-review-attention",

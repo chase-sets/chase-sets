@@ -26,8 +26,18 @@ a payout or could not be asked for an earlier one, when it refuses to say how a 
 stands, and when the seller has no account at Stripe to ask about. When Stripe was only
 out of reach as it was asked how a payout stands, nobody is, however old the payout is.
 
-This crate selects nothing. A host runs the job by naming it, and names the Stripe
-account with `chase_sets_stripe::keep` before the first pass.
+While Settlement holds added funds (`SETTLEMENT_PREPAID_BALANCE_ENABLED`), a pass first
+applies the facts about them that were kept, for up to 100 accounts, as
+`../../../wallets/integrations/wallet-funding-source/wallet-funding-source-runner` does
+for an arriving one. It begins no account after five seconds, which leaves the payouts
+their time. An account that fails stops neither another nor the payouts, but one
+that waits long for a lock can take the time in which the pass begins its payouts. The next
+pass then goes on with them.
+
+This crate selects nothing. A host runs the job by naming it. Before the first pass it
+names the Stripe account with `chase_sets_stripe::keep` and Payments with
+`contexts::keep`, and says whether added funds are held with the funding runner's
+`prepaid_balance`. Until that is said, every pass fails.
 
 ## How it decides
 
@@ -85,6 +95,12 @@ The run's record has the incumbent's code for each error, such as
 A pass names each payout that a person is newly asked about, then each that Stripe or the
 records refused, by its id and a short code. It counts the others as run. The worker logs
 an error for each of the first eight names.
+
+The accounts with kept facts count among what was due, but not in the run's record. After
+the payouts, a pass names an account by its id with `kept-funding-held` when a fact of it is now held for an
+operator, even if another one waits, `kept-funding-waits` when one could not be applied and is
+tried again later, and `kept-funding-unavailable` when the database did not even let that be
+recorded. The name `kept-fundings` says that the accounts could not be listed.
 
 A person is asked once, so a name that is lost with a pass that ended early does not come
 again. Every pass therefore also says what the payouts are worth that a person is still
@@ -166,9 +182,12 @@ and runs they record, the row count of every table, what Stripe is left with and
 schedule. The native job alone is then run beside another worker, killed as Stripe acts,
 without its lease, late in a pass, with a wallet that takes no credit, and against answers
 that do not fit. Both lanes do the same jobs too, and are compared the same way, with every
-column of the jobs, their units and what their readers are told.
+column of the jobs, their units and what their readers are told. So are passes with kept
+facts of added funds, with the setting off and on. The funding runner's own parity spec
+compares what becomes of each such fact.
 
-The host binds Settlement and the control plane. The target role needs:
+The host binds Settlement, the control plane and Payments, of which it needs SELECT on the
+event store and its position sequence. The target role needs:
 
 - SELECT on `settlement_payout_pages`, `settlement_ledger_entry_pages` and
   `settlement_payout_readiness_pages`
@@ -180,11 +199,8 @@ The host binds Settlement and the control plane. The target role needs:
 - for the lane, SELECT and UPDATE on `settlement_payout_reconciliation_jobs`, SELECT,
   INSERT and UPDATE on `settlement_payout_reconciliation_work_units`, and SELECT and
   INSERT on `settlement_payout_reconciliation_job_events`
-
-This job does not apply the facts about added funds that Settlement kept while
-`SETTLEMENT_PREPAID_BALANCE_ENABLED` was off. With the setting on, the TypeScript job
-does that at the start of each pass, for up to 100 accounts. So leave the job with
-TypeScript while the setting is on.
+- SELECT, UPDATE and DELETE on `settlement_wallet_funding_kept_facts`, INSERT on
+  `settlement_wallet_funding_kept_fact_actions` and USAGE on that table's sequence
 
 Before the cutover, confirm that the worker's pods reach Stripe directly, since the host
 uses no proxy, and that its key may list transfers and a connected account's payouts,

@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -36,6 +36,10 @@ import {
   createSettlementJobRunners,
   createSettlementPayoutReconciliationRunners,
 } from "../../../support/runtime-support/worker-jobs";
+import {
+  createKeptWalletFundingFactStore,
+  type WalletFundingFact,
+} from "../../wallets/integrations/wallet-funding-source/wallet-funding-source-projection";
 import type { PayoutCommand, PayoutFailureCause } from "../domain/domain";
 import {
   recordSettlementProviderIdempotencyKey,
@@ -151,6 +155,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,UPDATE ON settlement_payout_reconciliation_jobs TO payout_reconciliation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON settlement_payout_reconciliation_work_units TO payout_reconciliation_target_writer;
         GRANT SELECT,INSERT ON settlement_payout_reconciliation_job_events TO payout_reconciliation_target_writer;
+        GRANT SELECT,UPDATE,DELETE ON settlement_wallet_funding_kept_facts TO payout_reconciliation_target_writer;
+        GRANT INSERT ON settlement_wallet_funding_kept_fact_actions TO payout_reconciliation_target_writer;
+        GRANT USAGE ON SEQUENCE settlement_wallet_funding_kept_fact_actions_action_sequence_seq TO payout_reconciliation_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO payout_reconciliation_target_writer`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO payout_reconciliation_lease_writer;
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO payout_reconciliation_lease_writer`);
@@ -592,6 +599,7 @@ async function withProbe(
             interval,
             owner,
             job: requested ? "requested" : "scheduled",
+            prepaid: process.env.SETTLEMENT_PREPAID_BALANCE_ENABLED === "true",
             key: stripeKey,
             base: stripe.base,
           }),
@@ -1006,6 +1014,8 @@ const kinds: Readonly<Record<string, string>> = {
   "settlement.payout.monthly-baseline-recorded": "month",
   "settlement.payout.monthly-request-released": "released",
   "settlement.wallet.negative-balance-recovered": "recovered",
+  "settlement.wallet.opened": "opened",
+  "settlement.wallet.prepaid-funded.v1": "funded",
   "settlement.wallet.prepaid-clawed-back.v1": "clawed-back",
   "settlement.wallet.from-a-later-release": "unknown",
 };
@@ -1219,6 +1229,8 @@ it.skipIf(!config)(
     if (!config) throw new Error("missing payout reconciliation fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
     const stripes = [await startStripe(), await startStripe()] as const;
+    const prepaid = (on: boolean) => vi.stubEnv("SETTLEMENT_PREPAID_BALANCE_ENABLED", String(on));
+    prepaid(false);
     try {
       const databases = await setup(pools.admin, config.marker, config.major);
       const native = runtime(databases.native, databases.control, stripes[0]);
@@ -2179,6 +2191,77 @@ it.skipIf(!config)(
         await clear();
         console.info("r: what was asked for");
 
+        // What was kept of added funds is applied before the payouts, once this worker holds such funds. The payout's
+        // own record says nothing about it.
+        const keepFact = async (name: string, type: string, data: object) => {
+          const own = { fundingId: "wfp_" + name, accountId: sellerOf(name), currencyCode: "usd" };
+          const amounts = { requestedAmount: "10.00", feeAmount: "0.89", grossAmount: "10.89" };
+          const fact = {
+            eventId: `evt_${type}_${name}`,
+            eventType: "payments.wallet-funding-" + type,
+            accountId: own.accountId,
+            fundingId: own.fundingId,
+            data: { ...own, ...amounts, processorPaymentReference: null, occurredAt: later(), ...data },
+            context,
+          } as unknown as WalletFundingFact;
+          for (const { db } of sides) await createKeptWalletFundingFactStore(db).keep(fact);
+        };
+        const stillKept = async ({ db }: Runtime) =>
+          (
+            await all(
+              db,
+              `SELECT event_id,attempt_count,last_failure_reason,held_reason FROM settlement_wallet_funding_kept_facts
+                ORDER BY kept_sequence`,
+            )
+          ).map((row) => Object.values(row).join(" ").trim());
+        await keepFact("added", "captured", {});
+        await keepFact("unasked", "captured", {});
+        await keepFact("unasked", "refund-failed", {
+          refundId: "wfr_unasked",
+          refundAmount: "4.00",
+          reservationId: "prr_wfp_unasked_wfr_unasked",
+          processorRefundReference: "re_unasked",
+          factId: "fact_unasked",
+          failureReason: "expired_or_canceled_card",
+          failureBalanceTransactionReference: null,
+        });
+        const unasked =
+          "evt_refund-failed_unasked 1 A failed refund is not returned to the balance while Payments cannot be asked.";
+        const untouched = ["evt_captured_added 0", "evt_captured_unasked 0", "evt_refund-failed_unasked 0"];
+        const applied = ["added funded*", "unasked opened*", "unasked funded*", "added completed"];
+        for (const [tag, on, said, facts, left] of [
+          ["s-off", false, [idle, "0 0 0 0"], [], untouched],
+          [
+            "s-on",
+            true,
+            ["ran 3 2 2 acc_unasked:kept-funding-waits underReviewAmount:0.00", "1 1 0 0"],
+            applied,
+            [unasked],
+          ],
+          // Its payout aside, nothing is left but what is not due yet.
+          ["s-again", true, [idle, "0 0 0 0"], [], [unasked]],
+        ] as const) {
+          prepaid(on);
+          if (tag === "s-on") await have({ added: "requested held sent paid" });
+          const its = await passes(native, {}, () => probe());
+          const theirs = await passes(inc, {}, () => incumbent(inc));
+          console.info(`${tag}: ${its.receipt} | ${theirs.receipt}`);
+          expect.soft([its.receipt, theirs.receipt], tag).toEqual(said);
+          expect.soft(its.facts, tag).toEqual(theirs.facts);
+          expect
+            .soft(
+              its.facts.map(({ name, kind }) => name + " " + kind),
+              tag,
+            )
+            .toEqual(facts);
+          expect.soft(its.requests, tag).toEqual(theirs.requests);
+          expect.soft([await stillKept(native), await stillKept(inc)], tag).toEqual([left, left]);
+          expect.soft(await kept(native, began), tag).toEqual(await kept(inc, began));
+          await clear();
+        }
+        prepaid(false);
+        console.info("s: what was kept of added funds");
+
         // From here on only the native job's database has payouts.
         sides = [native];
         const { stripe } = native;
@@ -2779,6 +2862,7 @@ it.skipIf(!config)(
         console.info("l: what a person was asked about");
       });
     } finally {
+      vi.unstubAllEnvs();
       for (const stripe of stripes) await stripe.close();
       await closeMultiContextTestPools(pools);
     }

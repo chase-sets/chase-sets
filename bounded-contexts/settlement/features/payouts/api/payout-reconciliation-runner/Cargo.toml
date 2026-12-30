@@ -7,6 +7,7 @@ publish = false
 [features]
 native-postgres = [
   "chase-sets-projection-runner/native-postgres",
+  "chase-sets-settlement-wallet-funding-source-runner/native-postgres",
   "dep:chase-sets-stripe",
 ]
 
@@ -14,6 +15,8 @@ native-postgres = [
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-settlement-fulfillment-source-runner = { path = "../../../wallets/integrations/fulfillment-source/fulfillment-source-runner" }
 chase-sets-settlement-payout-runner = { path = "../../read-model/payout-runner" }
+# The facts of added funds that were kept, which the scheduled job applies first.
+chase-sets-settlement-wallet-funding-source-runner = { path = "../../../wallets/integrations/wallet-funding-source/wallet-funding-source-runner" }
 chase-sets-stripe = { path = "../../../../../../infrastructure/stripe-connect/native", optional = true }
 # JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
 serde_json = { version = "1", features = ["float_roundtrip"] }

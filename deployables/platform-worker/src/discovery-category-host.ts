@@ -782,7 +782,7 @@ export function categoryHostEnvironment(
     Object.assign(env, nativeEbayEnvironment(ebay));
   }
   // Whether this worker holds added funds as Prepaid Balance, with the job that settles wallet
-  // fundings and the group that turns them into it.
+  // fundings, the group that turns them into it and the job that applies those it kept.
   if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || groups.some(sharedGroupReadsPrepaidSetting)) {
     if (prepaidBalance === undefined) refused();
     env.NATIVE_PREPAID_BALANCE = prepaidBalance ? "on" : "off";
@@ -2535,7 +2535,7 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobUsesEbay(job.name))) refuseJob(name, "host", "ebay");
     jobs = jobs.filter((job) => !nativeJobUsesEbay(job.name));
   }
-  // And the one that works by whether this worker holds added funds, only once that is known.
+  // And those that work by whether this worker holds added funds, only once that is known.
   if (input.prepaidBalance === undefined) {
     for (const { name } of jobs.filter((job) => nativeJobReadsPrepaidSetting(job.name)))
       refuseJob(name, "host", "prepaid-balance");

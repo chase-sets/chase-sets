@@ -3,10 +3,11 @@
   "holds": "The Settlement wallet funding source runner holds the kept wallet funding facts' writes and appends to wallet streams, reads a funding's own history in Payments, and reads the shared Fact.",
   "manifest": "6519df4e186c1afe1676062814aebb67e03acc2c3573707d48df583790d60a4c",
   "consumers": {
-    "examples/settlement_wallet_funding_source_runner_parity.rs": "3ecb1d49a4c5a0f7fe13e7db89cbbab09005e27b284120f318d5bc684cf50c9e",
-    "src/lib.rs": "ace07bc83c8ab74510a9bed63fb51454ffd0a2623804801d89cd356a884d069c",
-    "src/postgres.rs": "22863b8d46862bfad9f6e9d54427740d73dfe93b6c4a6c1ef05303dc02e482e1",
+    "examples/settlement_wallet_funding_source_runner_parity.rs": "a30908d1477f4a2e6f2d7b78e9375131105410bf35c896b74e5ba4f84142925e",
+    "src/lib.rs": "da53274abc3fdedb7c50674e523a9018163334905bd7c475ed4929904e2fde6d",
+    "src/postgres.rs": "fdcba45c699e09287d595b4fb46eb5324df21ebbfddfcfa7bb55eaeb4d60f4e1",
+    "src/postgres/scheduled.rs": "1563e138c92bbcf323012c0a2839b45bbd07c9f6fc9fa6c35f0d504b1438795d",
     "src/sql.rs": "e6528d25e814a6f6d9fdf6e518a18613140606bf8d778e38af3b5a718736a9e9",
-    "src/tests.rs": "4b627ed3f57639fef2feb45a7f4d7226c56fd9ed8139479f2d6a5af35ea7222d"
+    "src/tests.rs": "8f80001a227aef14377d00f3095703ba57b69d0304fb46ee05dbcc9ae0972e32"
   }
 }

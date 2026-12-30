@@ -3720,6 +3720,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-settlement-payout-runner",
+ "chase-sets-settlement-wallet-funding-source-runner",
  "chase-sets-stripe",
  "serde_json",
 ]

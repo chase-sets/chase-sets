@@ -35,8 +35,15 @@ every fact stalls the group.
 While it is off a fact is only kept, in `settlement_wallet_funding_kept_facts`, with
 the tenant, audit and trace its command will be given. Once it is on, an arriving fact
 first applies the facts kept for its account, in the order they came, and then those of
-up to 25 other accounts. The worker's own catch-up at its start and the payout
-reconciliation job's stay with their processes.
+up to 25 other accounts. The worker's own catch-up at its start stays with its process.
+
+`postgres::catch_up_kept` does the same with nothing arriving, for a scheduled job of
+Settlement's: `settlement.payout-reconciliation` calls it before its payouts, for up to
+100 accounts. Each account has a transaction of its own, so one that fails stops no other.
+When its wallet moves meanwhile, it is taken up to three times. When it cannot be settled at
+all, that is recorded with a fixed sentence and the account waits like any other that failed.
+A slow one is not taken again once the time for the kept facts has run out, but one statement
+can still wait for a lock as long as the schedule lets it.
 
 A kept fact that cannot be applied stays, with every later fact of its account behind
 it, and the account is tried again after a minute, then two, up to an hour. Some facts
@@ -50,7 +57,11 @@ are held for an operator instead and never applied by themselves:
   with it.
 
 For the second the incumbent asks Payments through a port. This runner reads the
-funding's own stream with the source session and folds it as Payments does.
+funding's own stream with the source session and folds it as Payments does. The scheduled
+job has no source session: it reads those streams in a step on Payments first, only for
+accounts with a waiting refund failure. When Payments cannot be read, the failure waits, and
+the pass does not ask again. A refund failure that is kept only after that read is not judged
+by it: the account is taken again.
 
 ## Grants
 
@@ -62,6 +73,9 @@ funding's own stream with the source session and folds it as Payments does.
   `event_store_streams`; USAGE on `event_store_events_global_position_seq`; and the
   group's lease, checkpoint, ledger, cascade progress, quarantine, generation, revision
   and marker tables.
+
+The scheduled job needs the Settlement grants but for those of the group's own tables, and
+the same SELECT on Payments' event store.
 
 ## Differences from the incumbent
 
@@ -81,8 +95,8 @@ read before it is applied.
 
 - When a kept fact waits because a wallet or a funding has a history its aggregate
   refuses, the reason kept with it is a fixed sentence and not the aggregate's own words.
-- A database error ends the pass, which runs again. The incumbent can record it as the
-  reason a kept fact failed.
+- A database error ends the group's pass, which runs again. The incumbent can record it as
+  the reason a kept fact failed, as the scheduled job does here, with a fixed sentence.
 - When another command moves a wallet's stream between the read and the append, this
   runner rolls the page back and decides the fact again in the same pass, up to the
   shared runner's limit.
@@ -121,6 +135,9 @@ waits, operator actions, ledger, quarantine and the row count of every table thr
 - a failed refund that waits for, and one that is held by, a report that it was paid
 - a kept fact that is refused, waits longer each time, is set aside and is returned
 - more waiting accounts than one arrival catches up
+- the same facts applied by a scheduled pass with nothing arriving: with added funds off
+  and on, while Payments cannot be asked, with a refund that fails while the pass runs, with
+  a stored fact it cannot read, and with more accounts than one pass takes
 - handback in both directions with increasing fencing tokens, and the commit wakes
 - a replay, an operator's rebuild and a failure after the appends
 - the stalls above, the throws and their retries

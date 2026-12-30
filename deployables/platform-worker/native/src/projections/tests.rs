@@ -3839,7 +3839,7 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
     };
     for only in 0..jobs::PAID.len() {
         let mut others = jobs::PAID.to_vec();
-        let funding = others.remove(only) == jobs::FUNDING;
+        let funding = jobs::FUNDED.contains(&others.remove(only));
         let prepaid = (jobs::PREPAID_BALANCE, funding.then_some("off"));
         assert!(without(&others, &[prepaid]).unwrap().stripe.is_some());
     }
@@ -3851,7 +3851,7 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
 }
 
 #[test]
-fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_setting() {
+fn only_the_jobs_and_the_group_that_work_with_added_funds_come_with_the_prepaid_setting() {
     let said = |text| {
         let config = job_config(&[(jobs::PREPAID_BALANCE, text)])?;
         config.prepaid_balance
@@ -3866,8 +3866,15 @@ fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_
             "{bad:?}"
         );
     }
-    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::FUNDING, s));
-    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+    let settings = |job: &str| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
+    // It comes with either job, and not without both.
+    let off: Vec<String> = jobs::FUNDED.iter().flat_map(|job| settings(job)).collect();
+    for only in off.chunks(3) {
+        let others: Vec<_> = off.iter().filter(|name| !only.contains(name)).collect();
+        let others: Vec<_> = others.iter().map(|name| (name.as_str(), None)).collect();
+        assert_eq!(job_config(&others).unwrap().prepaid_balance, Some(false));
+    }
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
     let (socket, wakes) = (
         shared::socket_variable(jobs::FUNDING_GROUP),

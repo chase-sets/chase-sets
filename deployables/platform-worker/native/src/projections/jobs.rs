@@ -129,7 +129,7 @@ jobs! {
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds, FURTHER;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
     "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
-    "settlement.payout-reconciliation" => payouts::run_payout_reconciliation, PayoutReconciliation;
+    "settlement.payout-reconciliation" => payouts::run_payout_reconciliation, PayoutReconciliation, FURTHER;
     "job:settlement.payout-reconciliation-jobs.lane-1" => payouts::run_requested_payouts, RequestedPayouts;
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
     "payments.refund-decisions" => refund_effects::run_refund_decisions, RefundDecisions;
@@ -220,14 +220,17 @@ pub const PAID: &[&str] = &[
 pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
 pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 
-/// The job that settles wallet fundings, and the group that turns them into added
-/// funds. The worker says with either whether Settlement holds added funds
-/// (`PREPAID_BALANCE`: `on` or `off`), before its first pass.
-pub const FUNDING: &str = "payments.wallet-funding-reconciliation";
+/// The job that settles wallet fundings, the group that turns them into added funds and
+/// the job that applies those the group kept. The worker says with any of them whether
+/// Settlement holds added funds (`PREPAID_BALANCE`: `on` or `off`), before its first pass.
+pub const FUNDED: &[&str] = &[
+    "settlement.payout-reconciliation",
+    "payments.wallet-funding-reconciliation",
+];
 pub const PREPAID_BALANCE: &str = "NATIVE_PREPAID_BALANCE";
 pub const FUNDING_GROUP: &str = "funding-source";
 
-/// Says it to both, once. Whether this was the first time.
+/// Says it to both runners, once. Whether this was the first time.
 pub fn prepaid_balance(on: bool) -> bool {
     wallet_fundings::prepaid_balance(on)
         && chase_sets_settlement_wallet_funding_source_runner::postgres::prepaid_balance(on)

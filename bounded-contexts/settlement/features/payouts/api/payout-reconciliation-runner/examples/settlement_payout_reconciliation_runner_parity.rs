@@ -1,5 +1,6 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
 use chase_sets_settlement_payout_check_runner::postgres::*;
+use chase_sets_settlement_wallet_funding_source_runner::postgres::prepaid_balance;
 use chase_sets_stripe::{Stripe, keep};
 use serde_json::Value;
 use std::io::{self, Read, Write};
@@ -57,6 +58,10 @@ async fn probe(data: Value) -> Option<String> {
     if !base.starts_with("http://127.0.0.1:")
         || !keep(Stripe::new(data.get("key")?.as_str()?, Some(base))?)
     {
+        return None;
+    }
+    // Nor can Payments be asked here, which the host names as a further context.
+    if !prepaid_balance(data.get("prepaid")?.as_bool()?) {
         return None;
     }
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
