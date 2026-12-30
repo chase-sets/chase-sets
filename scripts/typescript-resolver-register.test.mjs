@@ -12,7 +12,7 @@ const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(".");
 const wrapperPath = path.join(repositoryRoot, "infrastructure/platform-runtime/typescript-resolver-register.mjs");
 const resolverPath = path.join(repositoryRoot, "infrastructure/platform-runtime/typescript-resolver.mjs");
-// Every script that names the resolver, so that one with a misspelt registration is found too.
+// Every script that names the resolver, not only those that register it with the right path.
 const registeringScripts = trackedScripts().filter((file) =>
   readFileSync(path.join(repositoryRoot, file), "utf8").includes("typescript-resolver"),
 );
