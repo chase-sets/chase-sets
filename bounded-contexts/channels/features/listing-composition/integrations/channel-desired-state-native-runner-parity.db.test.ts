@@ -1316,9 +1316,12 @@ it.skipIf(!config)(
             for (let waited = 0; ; waited++) {
               const [waiting] = await all(
                 pools.admin,
-                "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+                "SELECT query FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
               );
-              if (waiting) break;
+              if (waiting) {
+                console.info("waits: " + String(waiting.query).slice(0, 90));
+                break;
+              }
               if (waited > 400) throw new Error("the pass never waited for " + streamId);
               await new Promise((resolve) => setTimeout(resolve, 10));
             }
@@ -1346,6 +1349,7 @@ it.skipIf(!config)(
         };
         const overtakes = async (tag: string, reason: string, change: readonly [string, string, JsonObject]) => {
           const receipt = await overtaken(native, change, () => probe());
+          console.info(tag + " raw: " + receipt);
           note(tag, tally(receipt)?.join(" ") ?? receipt);
           await expect(overtaken(inc, change, () => ts())).rejects.toThrow(reason);
           expect(await quarantine(native)).toEqual(await quarantine(inc));
