@@ -2919,6 +2919,7 @@ describe("public product Listings route", () => {
     evidence_requirements: { policyHash: "hash_private" },
     evidence: [{ storageKey: "evidence/private-key.webp" }],
     pause_reason: "inventory-capacity",
+    pause_reason_before_sold: "seller",
     inventory_capacity_recovery_block: { reason: "blocked_private" },
     quantity_cap: 9,
   };
