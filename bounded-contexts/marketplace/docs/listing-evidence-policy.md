@@ -35,10 +35,11 @@ complete. They count as incomplete while the projection group's first replay, a 
 has not finished, while the item's own Catalog stream is stopped at an event, and while the row is missing or a draft.
 Ordinary lag is not detected: when the group is only a few events behind, the row is judged as it is, and a Category
 assigned a moment ago counts once its event is applied. A rule by Blueprint or Category that could apply to incomplete
-facts can't be judged. An item that has no Category is judged as soon as the replay, rebuild or recovery has finished. Publishing the Listing, accepting an Offer with
-it and saving its certification number answer `listing_item_details_loading` and store nothing. A Listing that ran out
-of stock stays paused. Rules without a Blueprint or Category, such as the launch rules, are judged as always. Reading a
-Listing's readiness and saving a draft leave the open rule out; publishing judges it.
+facts can't be judged. An item that has no Category is judged as soon as the replay, rebuild or recovery has finished.
+Publishing the Listing, accepting an Offer with it and saving its certification number answer
+`listing_item_details_loading` and store nothing. A Listing that ran out of stock stays paused. Rules without a
+Blueprint or Category, such as the launch rules, are judged as always. Reading a Listing's readiness and saving a
+draft leave the open rule out; publishing judges it.
 
 ## Slice boundary
 
