@@ -1512,7 +1512,8 @@ async fn every_page_of_a_list_is_asked_for_as_the_incumbent_asks() {
         assert!(request.starts_with(&line), "{request}");
         assert!(request.contains("\r\nauthorization: Bearer synthetic-token\r\n"));
         assert!(request.contains("\r\naccept: application/json\r\n"));
-        assert!(!request.contains("language"));
+        assert!(request.contains("\r\naccept-language: en-US\r\n"));
+        assert!(!request.contains("content-language"));
     }
 }
 

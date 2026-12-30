@@ -132,7 +132,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0xbb85_fd5e_51e3_8903
+            0x987a_71d9_5b7d_1783
         ),
         whole!(
             "../../../support/runtime-support/",

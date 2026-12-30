@@ -66,3 +66,4 @@ export {
   createAgentWebhookDispatchRunners,
   createAgentWebhookOrderResolvers,
 } from "./support/runtime-support/worker-jobs";
+export { createAuthSessionClosureRecoveryRunners } from "./support/runtime-support/session-closure-jobs";

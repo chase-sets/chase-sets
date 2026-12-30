@@ -1,4 +1,5 @@
 import { createAgentWebhookDispatchRunners } from "./support/runtime-support/worker-jobs";
+import { createAuthSessionClosureRecoveryRunners } from "./support/runtime-support/session-closure-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
 
 import { buildEventSubscriptionsFromManifest, defineBoundedContextModule } from "@chase-sets/bounded-context-module";
@@ -12,6 +13,7 @@ import {
 import { buildAuthApi } from "./api";
 import { createAuthSessionMcpHandlers } from "./features/sessions/api/mcp";
 import { invitationAttemptSchemaMigrations } from "./features/invitation-acceptance/read-model/schema";
+import { attemptCountSchemaMigrations } from "./features/sign-in/read-model/schema";
 import {
   buildAuthIdentityAccountCapabilityProjectionHandlers,
   buildAuthIdentityAccountProjectionHandlers,
@@ -54,6 +56,7 @@ const contextModule = defineBoundedContextModule<AuthServices, PgTransactionalPo
     ...authSessionEpochSchemaMigrations,
     ...authAdminSocialSchemaMigrations,
     ...authFirstProofSchemaMigrations,
+    ...attemptCountSchemaMigrations,
   ],
   createServices: (pool, ports) => createAuthServices(pool, ports),
   buildApis: (services) => [{ mountPath: "/api/auth", contextMountOrdinal: 1, router: buildAuthApi(services) }],
@@ -90,4 +93,7 @@ function buildAgentWebhookHandlers(services: AuthServices) {
   });
 }
 
-export const module = { ...contextModule, workerJobFactories: { createAgentWebhookDispatchRunners } };
+export const module = {
+  ...contextModule,
+  workerJobFactories: { createAgentWebhookDispatchRunners, createAuthSessionClosureRecoveryRunners },
+};

@@ -27,6 +27,9 @@ const { mockCreateIdentityAuthRequestClient, mockStartInteractiveAuth } = vi.hoi
   mockStartInteractiveAuth: vi.fn(),
 }));
 
+vi.mock("../../features/sign-in/read-model/attempt-counts", async () => ({
+  ...(await import("../auth-support/test-support")).attemptCountsFake,
+}));
 vi.mock("../auth-support/store", async (original) => ({
   ...(await original<typeof import("../auth-support/store")>()),
   ...(await import("../auth-support/test-support")).signInEvidenceFake,
