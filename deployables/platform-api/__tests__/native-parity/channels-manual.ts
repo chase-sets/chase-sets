@@ -23,10 +23,9 @@ const own = {
   ended: 65,
   second: 66,
   crowded: 67,
-  running: 68,
 } as const;
 
-const live = [
+export const live = [
   "TCGplayer Id",
   "Product Line",
   "Set Name",
@@ -44,12 +43,12 @@ const live = [
   "TCG Marketplace Price",
   "Photo URL",
 ] as const;
-const bare = ["TCGplayer Id", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"] as const;
-const staged = [...bare, "Condition", words, ""] as const;
+export const bare = ["TCGplayer Id", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"] as const;
+export const staged = [...bare, "Condition", words, ""] as const;
 type Told = Readonly<Record<string, string>>;
 
 const quoted = (text: string) => (/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
-const file = (names: readonly string[], rows: readonly Told[], end = "\n") => {
+export const file = (names: readonly string[], rows: readonly Told[], end = "\n") => {
   const lines = rows.map((told, n) => {
     const row: Told = {
       "TCGplayer Id": `${1_001 + n}`,
@@ -73,8 +72,8 @@ type Sent = Readonly<{
   captured?: string;
   kind?: string;
 }>;
-const path = (connection: number | string, rest: string) => `${one(connection)}/manual-sync/${rest}`;
-const upload = (
+export const path = (connection: number | string, rest: string) => `${one(connection)}/manual-sync/${rest}`;
+export const upload = (
   { at }: Bench,
   connection: number | string,
   body: string | Buffer,
@@ -89,7 +88,7 @@ const upload = (
       ...(captured === undefined ? {} : { "x-channel-export-captured-at": captured }),
     },
   });
-const onStage = { surface: "?surface=staged" } as const;
+export const onStage = { surface: "?surface=staged" } as const;
 
 /** A form of parts, each with its name, what else its heading says, and its bytes. */
 const form = (...parts: readonly (readonly [name: string, more: string, bytes: string])[]) =>
@@ -127,7 +126,7 @@ async function taken(bench: Bench, name: string, ask: Ask, right: number | strin
 
 const stream = (connection: number) => `channels.connection-${named(connection)}`;
 type Event = readonly [kind: string, payload: JsonObject];
-const append = (bench: Bench, side: Side, streamId: string, events: readonly Event[]) =>
+export const append = (bench: Bench, side: Side, streamId: string, events: readonly Event[]) =>
   createPostgresEventStore({ pool: bench.databases.on(side, context) }).appendToStream({
     streamId,
     expectedVersion: "no_stream",
@@ -135,38 +134,40 @@ const append = (bench: Bench, side: Side, streamId: string, events: readonly Eve
     events: events.map(([eventType, payload]) => ({ eventType, payload })),
   });
 
+/** Tells both sides of an active connection to TCGplayer. */
+async function connect(bench: Bench, n: number, isEnded = false) {
+  const createdAt = "2026-06-01T12:00:00.000Z";
+  const connectionId = named(n);
+  const base = { providerKey: "tcgplayer", environment: "production", createdAt } as const;
+  const events: readonly Event[] = [
+    ["channels.connection.connected", { ...base, connectionId, accountId: accounts.owner }],
+    ["channels.connection.activated", { connectionId, credentialReference: null, bindings: [] }],
+    ...(isEnded ? [["channels.connection.disconnected", { connectionId }] as const] : []),
+  ];
+  const page = {
+    connection_id: connectionId,
+    account_id: accounts.owner,
+    provider_key: base.providerKey,
+    environment: base.environment,
+    status: "active",
+    created_at: createdAt,
+    created_at_instant: createdAt,
+    credential_reference: null,
+    bindings: [],
+    projection_updated_at: ago(day),
+    last_stream_version: events.length,
+  };
+  for (const side of sides) {
+    await append(bench, side, stream(n), events);
+    await insert(bench.databases.on(side, context), "channel_connections", page);
+  }
+}
 const made = new WeakSet<Bench>();
 /** Tells both sides of the connections above. */
-async function seeded(bench: Bench) {
+export async function seeded(bench: Bench) {
   if (made.has(bench)) return;
   made.add(bench);
-  const createdAt = "2026-06-01T12:00:00.000Z";
-  for (const n of Object.values(own)) {
-    const connectionId = named(n);
-    const base = { providerKey: "tcgplayer", environment: "production", createdAt } as const;
-    const events: readonly Event[] = [
-      ["channels.connection.connected", { ...base, connectionId, accountId: accounts.owner }],
-      ["channels.connection.activated", { connectionId, credentialReference: null, bindings: [] }],
-      ...(n === own.ended ? [["channels.connection.disconnected", { connectionId }] as const] : []),
-    ];
-    const page = {
-      connection_id: connectionId,
-      account_id: accounts.owner,
-      provider_key: base.providerKey,
-      environment: base.environment,
-      status: "active",
-      created_at: createdAt,
-      created_at_instant: createdAt,
-      credential_reference: null,
-      bindings: [],
-      projection_updated_at: ago(day),
-      last_stream_version: events.length,
-    };
-    for (const side of sides) {
-      await append(bench, side, stream(n), events);
-      await insert(bench.databases.on(side, context), "channel_connections", page);
-    }
-  }
+  for (const n of Object.values(own)) await connect(bench, n, n === own.ended);
   await align(bench);
 }
 
@@ -257,7 +258,7 @@ export async function files(bench: Bench) {
   for (const door of doors) await taken(bench, "at either host", upload(bench, own.live, whole), 3, door);
   await taken(bench, "as a form", upload(bench, own.live, form(["export", listed, whole]), formed), 3);
   await taken(bench, "a name as long as it may be", upload(bench, own.live, whole, { as: "n".repeat(256) }), 3);
-  for (const captured of ["2026-07-01T10:00:00Z", "2026-07-01T10:00:00.1239+02:00", "2026-07-01T24:00:00Z"])
+  for (const captured of ["2026-07-01T10:00:00Z", "2026-07-01T10:00:00.1239+02:00"])
     await taken(bench, `a file of ${captured}`, upload(bench, own.live, whole, { captured }), 3);
   await alike(bench, "after the live files");
 
@@ -277,6 +278,8 @@ export async function files(bench: Bench) {
 
   // What this host does not read is the TypeScript API's to answer.
   const relayed = { relayed: true } as const;
+  const midnight = upload(bench, own.live, whole, { captured: "2026-07-01T24:00:00Z" });
+  await compare.same("a file of the end of a day", 200, midnight, relayed);
   const wide = file([...bare, ...Array.from({ length: 1_000 }, (_, n) => `Column ${n}`)], some(2));
   await compare.same("a file with a thousand columns more", 200, upload(bench, own.wide, wide, onStage), relayed);
   const most = 8 << 20;
@@ -333,8 +336,8 @@ export async function refusals(bench: Bench) {
   await alike(bench, "after what was refused");
 }
 
-const lease = "2026-12-01T10:00:00.123Z";
-const composed = {
+export const lease = "2026-12-01T10:00:00.123Z";
+export const composed = {
   memberKind: "composed",
   externalKey: "product:1001",
   conditionText: "Near Mint",
@@ -349,7 +352,7 @@ const composed = {
   mappingDimension: null,
   mappingSourceKey: null,
 } as const;
-const met = {
+export const met = {
   ...composed,
   memberKind: "already-satisfied",
   basisTotalQuantity: 4,
@@ -357,7 +360,7 @@ const met = {
   csvRow: null,
   providerAction: "not-attempted-already-satisfied",
 } as const;
-const refused = {
+export const refused = {
   ...Object.fromEntries(Object.keys(composed).map((name) => [name, null])),
   memberKind: "refused",
   refusalReason: "staged-basis-row-absent",
@@ -378,12 +381,16 @@ const column = (name: string) =>
   name === "csvRow" ? "csv_row_json" : name.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
 
 let begun = 0;
-/** A run the seller has downloaded, on both sides, and its id. */
-async function run(bench: Bench, change: Row = {}, versions = 2, connection: number = own.running) {
+const kinds: readonly Row[] = [composed, met, refused];
+export type Begun = Awaited<ReturnType<typeof run>>;
+/** A run the seller has downloaded, on both sides, of a connection that has no other. */
+export async function run(bench: Bench, change: Row = {}, versions = 2, special: readonly Row[] = kinds) {
   begun += 1;
   const runId = id("csr", begun);
+  const connection = 1_000 + begun;
+  await connect(bench, connection);
   const reservationId = `res-${begun}`;
-  const members = [composed, met, refused].map((told, ordinal) => ({
+  const members = special.map((told, ordinal) => ({
     operationId: `operation-${begun}-${ordinal}`,
     attemptId: `attempt-${ordinal}`,
     claimGeneration: 1,
@@ -434,16 +441,16 @@ async function run(bench: Bench, change: Row = {}, versions = 2, connection: num
       });
   }
   await align(bench);
-  return runId;
+  return { runId, reservationId, connection, members };
 }
-const runs = (runId: string) => `channels.tcgplayer-sync-run-${runId}`;
+export const runs = (runId: string) => `channels.tcgplayer-sync-run-${runId}`;
 
 const said = { expectedRevision: 1, uploadAttemptedAt: "2026-12-01T10:00:00Z", fileName: "import.csv" } as const;
-const attempt = (
+export const attempt = (
   { at }: Bench,
-  runId: string,
+  { runId, connection }: Readonly<{ runId: string; connection: number | string }>,
   body: unknown = said,
-  { caller = "owner", connection = own.running }: Readonly<{ caller?: CallerName; connection?: number | string }> = {},
+  caller: CallerName = "owner",
 ) => at(path(connection, `runs/${runId}/upload-attempt`), caller, { method: "POST", body });
 
 type Run = Readonly<{ state: string; revision: number; membershipCompleteness: Readonly<{ kind: string }> }>;
@@ -506,23 +513,23 @@ export async function attempts(bench: Bench) {
     await failsAlike(bench, `an upload with ${name}`, attempt(bench, claimed, { ...said, ...change }));
 
   const connector = { claimant_kind: "connector", manual_claim_lease_policy_snapshot: null } as const;
-  for (const [name, runId, expectedRevision] of [
+  for (const [name, of, expectedRevision] of [
     ["a run nobody downloaded", await run(bench, { state: "composed" }, 1), 0],
     ["a run of the extension", await run(bench, connector), 1],
-    ["a run of another connection", await run(bench, {}, 2, own.second), 1],
+    ["a run of another connection", { ...(await run(bench)), connection: own.second }, 1],
     ["a run that lost a row", await run(bench, { member_count: 4 }), 1],
     ["a run whose rows changed", await run(bench, { member_digest: print("others") }), 1],
-    ["no run", id("csr", 999), 1],
+    ["no run", { runId: id("csr", 999), connection: own.second }, 1],
   ] as const)
     for (const door of doors)
-      await compare.same(name, 400, attempt(bench, runId, { ...said, expectedRevision }), { door });
+      await compare.same(name, 400, attempt(bench, of, { ...said, expectedRevision }), { door });
   const behind = await run(bench);
   for (const side of sides)
     await createPostgresEventStore({ pool: bench.databases.on(side, context) }).appendToStream({
-      streamId: runs(behind),
+      streamId: runs(behind.runId),
       expectedVersion: 2,
       context: byOwner,
-      events: [{ eventType: "channels.tcgplayer-sync-run.transitioned", payload: { runId: behind } }],
+      events: [{ eventType: "channels.tcgplayer-sync-run.transitioned", payload: { runId: behind.runId } }],
     });
   await align(bench);
   await compare.same("a run whose page is behind", 409, attempt(bench, behind));
@@ -532,10 +539,10 @@ export async function attempts(bench: Bench) {
     ["somebody else's connection", 404, connections.ofStranger],
     ["no connection", 404, "nobody"],
   ] as const)
-    await compare.same(`an upload for ${name}`, status, attempt(bench, claimed, said, { connection }));
-  await compare.same("no JSON for no connection", 400, attempt(bench, claimed, "{", { connection: "nobody" }));
-  // Those above, which were stored to be asked for.
-  const more = (await stored(bench)) - before - 14;
+    await compare.same(`an upload for ${name}`, status, attempt(bench, { ...claimed, connection }));
+  await compare.same("no JSON for no connection", 400, attempt(bench, { ...claimed, connection: "nobody" }, "{"));
+  // Those above, which were stored to be asked for, each with the two of its connection.
+  const more = (await stored(bench)) - before - 28;
   compare.note("uploads that were refused", more === 0 ? null : `are ${more} events`);
   await alike(bench, "after what was refused");
 }
@@ -545,13 +552,14 @@ export async function writers(bench: Bench) {
   const { compare, fixture } = bench;
   const whole = file(live, some(1));
   const connection = "nobody";
+  const none = { runId: "none", connection };
   for (const [name, { may }] of Object.entries(fixture.callers)) {
     const caller = name as CallerName;
     for (const [what, ask, status] of [
       ["a file", upload(bench, connection, whole, { caller }), 404],
       ["a file of no list", upload(bench, connection, whole, { caller, surface: "" }), 400],
-      ["an upload", attempt(bench, "none", said, { caller, connection }), 404],
-      ["an upload of nothing", attempt(bench, "none", {}, { caller, connection }), 400],
+      ["an upload", attempt(bench, none, said, caller), 404],
+      ["an upload of nothing", attempt(bench, none, {}, caller), 400],
     ] as const) {
       const isIn = (may as readonly string[] | null)?.includes("channels.manage");
       await compare.same(`${what} by ${name}`, may === null ? 401 : isIn ? status : 403, ask);
@@ -590,7 +598,7 @@ export async function failures(bench: Bench) {
   const plain = file(bare, some(1));
   await behind("a file behind what it has to look like", pin, upload(bench, own.bare, plain, onStage));
   const waits = await run(bench);
-  await behind("an upload behind the run", row(runs(waits)), attempt(bench, waits));
+  await behind("an upload behind the run", row(runs(waits.runId)), attempt(bench, waits));
   await align(bench);
 
   const rows = "channel_inventory_snapshot_rows";
@@ -605,9 +613,9 @@ export async function failures(bench: Bench) {
   const upstream = deaths("channels.tcgplayer-sync-run.transitioned");
   for (const death of upstream) {
     const [name, , isStored] = death;
-    const runId = await run(bench);
-    await dies(bench, death, attempt(bench, runId), 500);
-    await compare.same(`an upload after a death at ${name}`, isStored ? 400 : 200, attempt(bench, runId));
+    const of = await run(bench);
+    await dies(bench, death, attempt(bench, of), 500);
+    await compare.same(`an upload after a death at ${name}`, isStored ? 400 : 200, attempt(bench, of));
     await align(bench);
   }
   await leaves(bench, upstream[0][1], attempt(bench, await run(bench)), 1);
@@ -654,8 +662,8 @@ export async function races(bench: Bench) {
   );
   compare.note("the staged files", ways === 1 ? null : `look ${ways} ways`);
   for (let round = 0; round < 3; round += 1) {
-    const runId = await run(bench);
-    const uploads = times(() => attempt(bench, runId));
+    const of = await run(bench);
+    const uploads = times(() => attempt(bench, of));
     const answers = await crowd(bench, "many uploads of a run", [200, 400, 409], uploads, (done) => done);
     const done = answers.filter(({ status }) => status === 200).length;
     compare.note("many uploads of a run", done === 1 ? null : `${done} are taken`);

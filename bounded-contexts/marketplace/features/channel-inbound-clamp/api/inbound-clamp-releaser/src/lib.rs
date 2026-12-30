@@ -1,7 +1,7 @@
 //! Puts back on sale the listings that an ended channel sync run still holds
 //! paused: `recover` of Marketplace's channel inbound clamp. Channels' live
-//! export job calls `postgres::recover`. The library has no lease, checkpoint or
-//! schedule of its own.
+//! export job calls `postgres::recover`, and its API the parts of it, one
+//! transaction each. The library has no lease, checkpoint or schedule of its own.
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
     listing::{Listing, PAUSED, PUBLISHED},
@@ -92,7 +92,7 @@ fn is_dark(listing: &Listing) -> bool {
 
 impl Run<'_> {
     /// `validateInput`, with the listings the run was over.
-    fn takes(&self, listings: &[String]) -> bool {
+    pub fn takes(&self, listings: &[String]) -> bool {
         let bounded = |id: &str| (1..=ID_MAX).contains(&js::length(id));
         let mut seen = HashSet::with_capacity(listings.len());
         (1..=LISTINGS_MAX).contains(&listings.len())

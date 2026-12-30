@@ -1,6 +1,6 @@
 # Channels API
 
-Thirteen reads and sixteen changes of a seller's sales channels under `/api/channels`, for the
+Thirteen reads and nineteen changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -30,6 +30,9 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
 | `POST /connections/{connectionId}/manual-sync/ingest` | `manual/ingest.rs`, `manual/sheet.rs` and `manual/snapshot.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt` | `manual/attempt.rs` and `manual/run.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/release` | `manual/end.rs` and `manual/listings.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled` | `manual/end.rs` and `manual/listings.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/verify` | `manual/end.rs` and `manual/verify.rs` |
 | `POST /order-history` | `history/upload.rs` and `history/file.rs` |
 | `POST /connections/{connectionId}/automatic-sales` | `sale_changes.rs` |
 | `POST /connections/{connectionId}/orders-to-check` | `sale_changes.rs` |
@@ -143,7 +146,19 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 16. What a seller says of their own upload is an event of `channels.tcgplayer-sync-run-{runId}`. It is taken once,
     of a run that was downloaded by hand, at the revision the caller names and until its lease ends. The run is
     then awaiting verification. The event and what the projection makes of it are one transaction.
-17. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+17. A run ends once, at the revision the caller names. One that was downloaded and not uploaded is released, or
+    its file was refused by TCGplayer, and one that was uploaded is verified. One transaction stores the event of
+    the run, settles each change it was made of in `channel_outbound_operations`, tells the listing's link what
+    came of it, and keeps the receipt in `channel_outbound_reservation_settlements`. It is the code by which the
+    workers end a run whose claim ran out, `outbound-operations-runner`.
+18. A run is `applied` where the staged file the seller sent after the import has every card the run changed, with
+    the quantity and the price it was to have, and TCGplayer's own summary names the same file and as many
+    products. Otherwise it is `application-unknown`. A file that is not staged, not of this connection or not
+    whole is 409 `staged-basis-unavailable`.
+19. What a run held paused goes back on sale once it has ended, by `inbound-clamp-releaser`, each listing in a
+    transaction on Marketplace. What Marketplace cannot do then stays on record in
+    `channels_manual_sync_clamp_status`, and the seller can ask for it again. It never changes the answer.
+20. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
@@ -196,7 +211,10 @@ The changes need these too:
 7. `INSERT` on `channel_inventory_snapshots` and `channel_inventory_snapshot_rows`, `SELECT`, `INSERT` and
    `UPDATE` on `channel_export_schema_pins`, whose row a file only locks, `SELECT` on `channel_sync_run_rows` and
    `UPDATE` on `channel_sync_runs`.
-8. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
+8. `DELETE` on `channel_outbound_operations`, `SELECT` on `channel_tracking_writeback_operations`, `SELECT` and
+   `INSERT` on `channels_channel_publication_operations` and `channel_outbound_reservation_settlements`, and
+   `UPDATE` on the latter and on `channels_manual_sync_clamp_status`.
+9. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
    on `event_store_events_global_position_seq`.
 
 In the other contexts it needs `SELECT` on:
@@ -207,6 +225,10 @@ In the other contexts it needs `SELECT` on:
 3. Ordering: `ordering_order_pages` and `ordering_order_line_pages`.
 4. Settlement: `settlement_ledger_entry_pages`, `settlement_marketplace_label_postage` and
    `settlement_order_fulfillment_sources`.
+
+In Marketplace it also needs what
+[the inbound clamp releaser](../../../../../marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser/README.md#grants)
+names.
 
 ## What it refuses and what it keeps
 
@@ -250,7 +272,13 @@ In the other contexts it needs `SELECT` on:
     for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
     none is true any more, the changes that still wait are not told.
 14. A file of a sync by hand is left to the TypeScript API where it is larger than 8 MiB or does not say how large
-    it is, has more than 1,000 columns, or has long headings over very many rows. So is a time that neither has the form `2026-07-01T10:00:00Z` nor is plainly none.
+    it is, has more than 1,000 columns, or has long headings over very many rows. So is a time that neither has the
+    form `2026-07-01T10:00:00Z` nor is plainly none.
+15. A run that somebody else ends between the look and the transaction is 409 `stale-fence`. The TypeScript answers
+    that or 500, depending on how far the other was.
+16. The listings of an ended run are put back one after another, and none is begun after 12 seconds, so that the
+    caller has their answer in time. The rest stays on record as paused. What puts one listing back is one
+    transaction, where the TypeScript commits each part by itself.
 
 ## Proof
 

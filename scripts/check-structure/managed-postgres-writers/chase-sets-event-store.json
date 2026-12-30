@@ -7,7 +7,7 @@
     "examples/event_store_parity.rs": "1cdc1497475e723a957fce05e23f144186222271ff1d15a5798d28ca84cbc708",
     "src/id.rs": "c36f060419bab83e9a77067de44b3b4478c57bfa349fde3470cdd70212a49da4",
     "src/incumbent_tests.rs": "f6c374ec2bd871da4277e61ecb1a630585c71763f1b0a571c67030abbc79e2e7",
-    "src/lib.rs": "de0df20e29ddd5837ef3ed673aebe721de2bf3be5b7f1fc989e10fb946b30ffd",
+    "src/lib.rs": "fc9e40a440667a1bd9b074dfd65a5de531652ee64e4b713fa940342ce951ade8",
     "src/pool.rs": "0a45ac1c58f58c435adabb1cf2ff937c3e280770a93d126b485592d5a267c995",
     "src/room.rs": "9eb916b98a5c53ab3cd07c3d546316d0ba5c035be4ba3e9cd03b29649964af36",
     "src/store.rs": "9549f7b15b4eea0fe17457962c86f53683aa2b3101e7eeffc9305efcae79514d",

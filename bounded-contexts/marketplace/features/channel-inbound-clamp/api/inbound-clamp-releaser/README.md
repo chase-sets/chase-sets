@@ -4,8 +4,9 @@ Puts back on sale the listings that an ended manual channel sync still holds pau
 as `recover` of `createMarketplaceChannelInboundClampRuntime` does. While a sync runs,
 Chase Sets cannot see what the channel sells, so the clamp pauses the listings the sync
 is over. This is the half that ends it. It is a library: Channels' native live export
-job calls `postgres::recover` in a pass of its own, on the shared runner's `Steps`. It
-has no lease, checkpoint, schedule or entry point. Pausing listings stays with the
+job calls `postgres::recover` in a pass of its own, on the shared runner's `Steps`.
+Channels' native API does the same with `clamps`, `put_back` and `held_by`, each in a
+transaction it opens itself. It has no lease, checkpoint, schedule or entry point. Pausing listings stays with the
 incumbent, whose seller commands do it.
 
 A run names its account, connection and id with the listings it was over. Each listing

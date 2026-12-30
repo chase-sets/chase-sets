@@ -1210,6 +1210,126 @@ fn the_typescript_is_the_one_this_follows() {
             0x8c60_f7f1_7df2_492e,
         ),
         (
+            MANUAL_ROUTES,
+            "app.post(\"/:connectionId/manual-sync/runs/:runId/release\"",
+            "app.post(\"/:connectionId/manual-sync/runs/:runId/upload-attempt\"",
+            0xaca9_3850_375d_e923,
+        ),
+        (
+            MANUAL_ROUTES,
+            "app.post(\"/:connectionId/manual-sync/runs/:runId/verify\"",
+            "\n  );\n",
+            0xae15_b153_29c7_af00,
+        ),
+        (
+            MANUAL_ROUTES,
+            "async function runFence(",
+            "\n}\n",
+            0xad19_7275_e1cf_e30b,
+        ),
+        (
+            MANUAL_ROUTES,
+            "function requiredRevision(",
+            "\n}\n",
+            0x5530_ee6b_6236_43aa,
+        ),
+        (
+            MANUAL_ROUTES,
+            "function parseImportSummary(",
+            "\n}\n",
+            0xdff7_932e_1402_a464,
+        ),
+        (
+            MANUAL_ROUTES,
+            "async function hasEmptyBody(",
+            "\n}\n",
+            0x5439_15e7_08dd_7882,
+        ),
+        (
+            MANUAL,
+            "release: async (input, context) => {",
+            "\n    },\n",
+            0x63ef_f2f5_9c4a_3bbb,
+        ),
+        (
+            MANUAL,
+            "recordValidationCancellation: async (input, context) => {",
+            "\n    },\n",
+            0xed89_d76b_8f82_38b0,
+        ),
+        (
+            MANUAL,
+            "verify: async (input, context) => {",
+            "\n    },\n",
+            0x540f_15c9_610a_31c5,
+        ),
+        (
+            MANUAL,
+            "async function putListingsBack(",
+            "\n}\n",
+            0x3507_22ab_7ad9_2b7d,
+        ),
+        (
+            MANUAL,
+            "async function offerListingsBack(",
+            "\n}\n",
+            0x1f3e_a9e0_f0c7_c1da,
+        ),
+        (
+            RUNS,
+            "releaseRun: (input, context) => {",
+            "\n    },\n",
+            0x7f88_3f5e_18fe_55ac,
+        ),
+        (
+            RUNS,
+            "recordValidationCancellation: (input, context) => {",
+            "\n    },\n",
+            0x422e_0cac_7fba_5540,
+        ),
+        (
+            RUNS,
+            "verifyRun: async (input, context) => {",
+            "\n    },\n",
+            0xcc91_999f_5b3b_8877,
+        ),
+        (
+            RUNS,
+            "async function reportTerminalRun(",
+            "\n}\n",
+            0x15d0_efab_0f7c_daa9,
+        ),
+        (
+            RUNS,
+            "async function readSnapshotById(",
+            "\n}\n",
+            0x552c_b453_f622_c0f7,
+        ),
+        (
+            RUN_QUERIES,
+            "async function readSnapshotRows(",
+            "\n}\n",
+            0xea93_2abe_7f23_9d43,
+        ),
+        (
+            RUN_LIFECYCLE,
+            "export function applicationMatchesSnapshot(",
+            "\n}\n",
+            0xe22b_2738_bfe9_8d4c,
+        ),
+        (
+            RUN_LIFECYCLE,
+            "export function applicationMatchesImportSummary(",
+            "\n}\n",
+            0xd0a1_c0b7_5f62_9f0f,
+        ),
+        (
+            RUN_VALIDATION,
+            "export function assertTcgplayerImportSummary(",
+            "\n}\n",
+            0x967c_2f01_8139_fcea,
+        ),
+        (
             MANUAL_FILE,
             "export function inspectTcgplayerExportBytes(",
             "",
@@ -1636,6 +1756,7 @@ fn a_change_is_the_typescript_ones() {
         (attention::HELD, HEALTH_STORE),
         (attention::STANDS, ATTENTION_RUNTIME),
     ];
+    let of_ends = [(manual::PAUSED, MANUAL), (manual::STATUS, MANUAL)];
     let of_runs = {
         use manual::{ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT};
         [ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT].map(|sql| (sql, RUNS))
@@ -1645,6 +1766,7 @@ fn a_change_is_the_typescript_ones() {
     let of_sales = of_sales.into_iter().chain(of_orders);
     let of_sales = of_sales.chain(of_files).chain(of_sellers);
     let of_sales = of_sales.chain(of_runs).chain([(manual::RUN, RUN_QUERIES)]);
+    let of_sales = of_sales.chain(of_ends);
     for (statement, source) in of_sales.chain(of_drift) {
         let told = statement.replace("::timestamptz", "").replace("::uuid", "");
         let source = source.replace('\r', "");

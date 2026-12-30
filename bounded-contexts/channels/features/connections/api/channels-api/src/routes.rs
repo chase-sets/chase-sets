@@ -37,6 +37,10 @@ const TO_CHECK: &str = "/api/channels/connections/{connectionId}/orders-to-check
 const INGEST: &str = "/api/channels/connections/{connectionId}/manual-sync/ingest";
 const ATTEMPT: &str =
     "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt";
+const RELEASE: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release";
+const CANCEL: &str =
+    "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled";
+const VERIFY: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify";
 const HISTORY: &str = "/api/channels/order-history";
 const PUBLICATIONS: &str = "/api/channels/publication";
 const PUBLICATION: &str = "/api/channels/publication/{connectionId}";
@@ -139,6 +143,9 @@ pub static CONTEXT: Context = Context {
             change(Method::PUT, STAMP),
             change(Method::POST, INGEST),
             change(Method::POST, ATTEMPT),
+            change(Method::POST, RELEASE),
+            change(Method::POST, CANCEL),
+            change(Method::POST, VERIFY),
         ],
         // `/connections/{id}` would take it for a connection.
         relayed: &[
@@ -253,6 +260,21 @@ impl Routes {
             STAMP => earnings::stamp::save(db, &caller, body, context).await,
             INGEST => manual::ingest(db, which, &call.query, &call.headers, body).await,
             ATTEMPT => manual::attempted(db, which, call.params.get("runId"), body, context).await,
+            RELEASE | CANCEL | VERIFY => {
+                let theirs = manual::Theirs {
+                    db,
+                    marketplace: &self.marketplace,
+                    which,
+                    run: call.params.get("runId"),
+                    context,
+                    commits: &call.commits,
+                };
+                match rule.path {
+                    RELEASE => theirs.release(&call.query, body).await,
+                    CANCEL => theirs.cancel(&call.query, body).await,
+                    _ => theirs.verify(body).await,
+                }
+            }
             _ => Err(unhandled()),
         }
     }
@@ -358,6 +380,19 @@ mod tests {
                 "expectedRevision": 1,
                 "uploadAttemptedAt": "2026-07-01T10:00:00Z",
                 "fileName": "import.csv",
+            }),
+            RELEASE | CANCEL => {
+                return asked(rule, id, "expectedRevision=1", permissions, String::new()).await;
+            }
+            VERIFY => json!({
+                "expectedRevision": 1,
+                "verificationSnapshotId": "cis_1",
+                "importSummary": {
+                    "fileName": "import.csv",
+                    "dateImportedText": "July 1",
+                    "numberOfProducts": 1,
+                    "recordedAt": "2026-07-01T10:00:00Z",
+                },
             }),
             path => panic!("nothing is said of {path}"),
         };
@@ -521,7 +556,7 @@ mod tests {
                 assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
             }
         }
-        assert_eq!(changes, 14);
+        assert_eq!(changes, 17);
     }
 
     #[tokio::test]

@@ -115,8 +115,21 @@ impl Run {
         text(&self.row, column)
     }
 
+    pub fn count(&self, column: &str) -> Result<i64, Failed> {
+        count(&self.row, column)
+    }
+
+    pub fn is_null(&self, column: &str) -> Result<bool, Failed> {
+        Ok(told(&self.row, column)?.is_null())
+    }
+
     pub fn revision(&self) -> Result<i64, Failed> {
-        count(&self.row, "revision")
+        self.count("revision")
+    }
+
+    /// Its rows, as an answer tells them.
+    pub fn members(&self) -> &[Value] {
+        &self.members
     }
 
     /// `membershipCompleteness`

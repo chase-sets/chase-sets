@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/channels/features/outbound-sync/api/outbound-operations-runner",
   "holds": "Binds the lane that sends sellers' listing changes to eBay to the shared runner. It claims Channels' outbound operations under the provider's budget and settles each with what eBay said, clears up claims that lapsed or whose connection ended, asks for the TCGplayer Live exports that are due, and reads Inventory for the hold of a seller who is switching over.",
-  "manifest": "b8d8a88dbc2e7413ac509d6459148f69ea99c82ef3e315a405b9d4efb06b0ed7",
+  "manifest": "d9566c89788e7ec5e1ee1c543b99276e5408c47f7428da50c5c3219cd46afbc9",
   "consumers": {
     "examples/channels_outbound_operations_runner_parity.rs": "2ad9b5ee25309f773152373ad222b587a287a65c189692530d6d19cb8927393c",
     "examples/channels_outbound_pass_parity.rs": "c1b236a0404c536585550c09f3bf79ecc64ece4cdcd0a0cf749b5f37c894f426",
@@ -14,12 +14,12 @@
     "src/claim.rs": "fcad5d4e336aad435d957decfd27ac19eeeb2b2790d687236f2b680324862ce0",
     "src/claim_tests.rs": "ab8ccf28557328988c6cc115be0a072c58283af12f85d0bd686e86c533d79ee3",
     "src/holds.rs": "7aa02e8d361a5fb065bf1bde748041c8b56fc60fdeb5a5cc99e215e182c2631d",
-    "src/lib.rs": "319a88aa2d665324359db2d154c8158e8215f0e6ad9da2097bf523e98db5f18e",
+    "src/lib.rs": "45e1cac1f43b9944fce9f3473ff1e6b67010b02d29f9d93123793296941063cf",
     "src/live_export.rs": "c8eb023ebbdbff4f61daf5706ffd63b19376732db93b296ed2243090b88e2de7",
     "src/live_export_tests.rs": "c0d756bd9db4b8fc483bc900031614fb4e915b3f555c67fc7ee3a4fc0b4ae237",
     "src/offer.rs": "880e31fd3a851c6ae8a3110315d9198842dd6e87c1dc8d48efd33ddd628b92a8",
     "src/pass_tests.rs": "11842e23600368c5115771ebb7258b1b78a3c30b55566de3e50870cf6703e135",
-    "src/postgres.rs": "d182d3491b770728e436d45a88237020508fb78272fff1ea4f8c070248faf412",
+    "src/postgres.rs": "99b247c7b7f9d12b2c3979781e9fadfd7a1eb3bcedad042500f1d8c2d214923c",
     "src/postgres/bound.rs": "89b473c8c6619ecc34227adf84b289b44670abf4600b3b08c144d5ad0806b793",
     "src/postgres/claims.rs": "25f896e4fa7fcf815240e1f907ec6ded74823f55e8a6f3bba048105dcabc9b70",
     "src/postgres/exports.rs": "7c65a1aed376801f2f9d2b1c42314fd72b139a530bcff151f2a0eecf2c7abbe7",

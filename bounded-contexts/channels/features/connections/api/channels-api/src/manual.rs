@@ -3,20 +3,28 @@
 
 mod attempt;
 mod bind;
+mod end;
 mod ingest;
+mod listings;
 mod run;
 mod sheet;
 mod snapshot;
+mod verify;
 
 pub use attempt::attempted;
 use bind::Said;
+pub use end::Theirs;
 pub use ingest::{LARGEST, ingest};
+#[cfg(test)]
+pub use listings::{PAUSED, STATUS};
 #[cfg(test)]
 pub use run::RUN;
 #[cfg(test)]
 pub use sheet::{LIVE, STAGED};
 #[cfg(test)]
 pub use snapshot::{ENDED, HELD, LOCK, NEXT, PIN, PINNED, ROWS, SNAPSHOT};
+#[cfg(test)]
+pub use verify::{MISSED, SHOWN};
 
 use crate::{configuration::Which, connections, refused, safe};
 use chase_sets_api_mounts::{Answer, Failed};

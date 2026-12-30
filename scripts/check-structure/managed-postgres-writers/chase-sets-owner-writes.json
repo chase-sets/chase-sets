@@ -13,6 +13,6 @@
     "src/lib.rs": "7a43b5f867461a7792d6bbfd89ae52dcae2b54a477ada3a0ccaeca09f188386a",
     "src/streams.rs": "3ce7c09658c417e148e9807af2666a08fbfa29959f7ac3087923b04b884bf5ec",
     "src/transaction.rs": "1bb3df60dbfa7a1125925092ec0949159dfd408944505fae6cfd802b4e47ddb7",
-    "src/writes.rs": "99647df46f9a5efd15388d27ba24253dd17f662b9eea4fea29e81c197de8d09c"
+    "src/writes.rs": "c1ba0220e5bbfe84e66116a08711d317fb0236c03921b4e1a9ca397f862aa804"
   }
 }

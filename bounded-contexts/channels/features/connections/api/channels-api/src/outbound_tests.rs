@@ -35,8 +35,11 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-channels-connection-runner",
             "chase-sets-channels-desired-state-runner",
             "chase-sets-channels-drift-runner",
+            // Without what asks eBay, which its `runs` leaves out.
+            "chase-sets-channels-outbound-operations-runner",
             "chase-sets-channels-sync-run-runner",
             "chase-sets-event-store",
+            "chase-sets-marketplace-inbound-clamp-releaser",
             // They write what is given them, by the connections the host opened.
             "chase-sets-owner-writes",
             "chase-sets-policy-documents",
@@ -91,6 +94,15 @@ fn no_route_opens_a_connection_or_starts_a_program() {
         let source = source.replace("postgres::row::node_row", "");
         let source = source.replace("connection_health_runner::postgres::{", "");
         let source = source.replace("use tokio_postgres::types::{", "");
+        // What the worker's runners do in a transaction this API lends them.
+        let mut source = source;
+        for runner in [
+            "chase_sets_channels_outbound_operations_runner",
+            "chase_sets_marketplace_inbound_clamp_releaser",
+            "chase_sets_projection_runner",
+        ] {
+            source = source.replace(&format!("use {runner}::postgres::{{"), "");
+        }
         for word in [
             "::net",
             "net::",
