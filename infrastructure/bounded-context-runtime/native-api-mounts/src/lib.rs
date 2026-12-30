@@ -431,12 +431,21 @@ pub fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
 pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
-    /// Null beside a file or a stream.
+    /// Null when something else is sent in its place.
     pub body: Value,
-    file: Option<file::Attached>,
-    feed: Option<feed::Attached>,
-    written: Option<Box<str>>,
-    is_relayed: bool,
+    instead: Instead,
+}
+
+/// What an answer sends in place of its `body`.
+#[derive(Clone, Debug, PartialEq)]
+enum Instead {
+    Nothing,
+    File(file::Attached),
+    Feed(feed::Attached),
+    // One pointer, since an `Answer` is what many functions fail with and has to stay small.
+    Written(Box<Box<str>>),
+    /// What the TypeScript API answers.
+    Relayed,
 }
 
 impl Answer {
@@ -445,10 +454,7 @@ impl Answer {
             status,
             headers: Vec::new(),
             body,
-            file: None,
-            feed: None,
-            written: None,
-            is_relayed: false,
+            instead: Instead::Nothing,
         }
     }
 
@@ -456,14 +462,20 @@ impl Answer {
     /// its `body` is null.
     pub fn written(text: String) -> Self {
         Self {
-            written: Some(text.into()),
+            instead: Instead::Written(Box::new(text.into())),
             ..Self::ok(Value::Null)
         }
     }
 
     /// The text of one that was `written`.
     pub fn take_written(&mut self) -> Option<String> {
-        self.written.take().map(String::from)
+        match std::mem::replace(&mut self.instead, Instead::Nothing) {
+            Instead::Written(text) => Some((*text).into()),
+            other => {
+                self.instead = other;
+                None
+            }
+        }
     }
 
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
@@ -471,37 +483,43 @@ impl Answer {
     /// that it changes only databases: the host sends its caller 500 for any other.
     pub fn relayed() -> Self {
         Self {
-            is_relayed: true,
+            instead: Instead::Relayed,
             ..Self::new(StatusCode::BAD_GATEWAY, Value::Null)
         }
     }
 
     pub fn is_relayed(&self) -> bool {
-        self.is_relayed
+        self.instead == Instead::Relayed
     }
 
     pub fn file(file: File) -> Self {
         Self {
-            file: Some(file::Attached::new(file)),
+            instead: Instead::File(file::Attached::new(file)),
             ..Self::ok(Value::Null)
         }
     }
 
     /// The file, for whoever sends it. There is none for the next who asks.
     pub fn take_file(&self) -> Option<File> {
-        self.file.as_ref()?.take()
+        match &self.instead {
+            Instead::File(file) => file.take(),
+            _ => None,
+        }
     }
 
     pub fn feed(feed: Feed) -> Self {
         Self {
-            feed: Some(feed::Attached::new(feed)),
+            instead: Instead::Feed(feed::Attached::new(feed)),
             ..Self::ok(Value::Null)
         }
     }
 
     /// The stream, for whoever sends it. There is none for the next who asks.
     pub fn take_feed(&self) -> Option<Feed> {
-        self.feed.as_ref()?.take()
+        match &self.instead {
+            Instead::Feed(feed) => feed.take(),
+            _ => None,
+        }
     }
 
     pub fn ok(body: Value) -> Self {
