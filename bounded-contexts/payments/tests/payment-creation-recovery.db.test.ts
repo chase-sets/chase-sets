@@ -1674,6 +1674,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       const request = { ...(await input()), ...newCard };
       const start = services.createAccountPayment(request, context);
       const outcome = expect(start).rejects.toMatchObject({ code: "payment_start_ambiguous" });
+      let replacement: string | null = null;
       await (scenario === "worker-before-grant" ? lookup.promise : grantCommit.reached);
       let clock: ReturnType<typeof vi.spyOn> | undefined;
       try {
@@ -1688,9 +1689,15 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
           await expireClaim();
           await scan();
         }
-        await expect(
-          services.createAccountPayment({ ...request, confirmationTokenId: "ctoken_synthetic_replacement" }, context),
-        ).rejects.toMatchObject({ code: "payment_start_ambiguous" });
+        const again = services.createAccountPayment(
+          { ...request, confirmationTokenId: "ctoken_synthetic_replacement" },
+          context,
+        );
+        if (scenario === "worker-before-grant") {
+          // The first request can no longer send, so its payment is over and the buyer pays with another one.
+          finishLookup.resolve();
+          replacement = (await again).payment_id;
+        } else await expect(again).rejects.toMatchObject({ code: "payment_start_ambiguous" });
       } finally {
         finishLookup.resolve();
         grantCommit.resume();
@@ -1701,9 +1708,10 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         clock?.mockRestore();
       }
       const id = await original();
-      expect(posts).toHaveLength(0);
-      expect(await history(id)).toEqual([created]);
-      expect(await hold(id)).toMatchObject({ status: "active", expires_at: null });
+      expect(posts.map((post) => post.form.get("metadata[payment_id]"))).toEqual(replacement ? [replacement] : []);
+      expect(replacement).not.toBe(id);
+      expect(await history(id)).toEqual(replacement ? [created, rejected] : [created]);
+      expect(await hold(id)).toMatchObject({ status: replacement ? "released" : "active", expires_at: null });
       const { rows } = await pools.payments.query(
         "SELECT inline_dispatched_at FROM payments_provider_operations WHERE payment_id = $1",
         [id],
@@ -1864,6 +1872,89 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-captured" });
     },
   );
+
+  describe("when the card token cannot be read", () => {
+    const unreadable = (fault: "dropped connection" | "server error") => {
+      if (fault === "dropped connection") throw new TypeError("synthetic dropped connection");
+      return Response.json({}, { status: 503 });
+    };
+
+    it.each([
+      ["dropped connection", "shown"],
+      ["dropped connection", "not shown yet"],
+      ["server error", "shown"],
+      ["server error", "not shown yet"],
+    ] as const)("lets the buyer pay again in the same checkout: %s, page %s", async (fault, page) => {
+      let readable = false;
+      const { input, services, posts } = fixture({
+        token: () => (readable ? Response.json({ payment_method_preview: { type: "card" } }) : unreadable(fault)),
+        reply: (request) => Response.json(intent(request.form.get("metadata[payment_id]")!)),
+      });
+      const request = { ...(await input()), ...newCard };
+      const start = () => services.getCheckoutPaymentStart(source.sourceReferenceId, accountId);
+      const refused: string[] = [];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(services.createAccountPayment(request, context)).rejects.toMatchObject({
+          code: "payment_creation_rejected",
+        });
+        const { rows } = await pools.payments.query<{ payment_id: string }>(
+          "SELECT payment_id FROM payments_payment_creation_reservations WHERE payment_id <> ALL($1::text[])",
+          [refused],
+        );
+        const id = rows[0]!.payment_id;
+        refused.push(id);
+        expect(await history(id)).toEqual([created, rejected]);
+        expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-failed" });
+        if (page === "shown") await projectPayment(id);
+        await expect(start()).resolves.toEqual({ state: "not-started" });
+      }
+      expect(posts).toHaveLength(0);
+
+      readable = true;
+      const paid = await services.createAccountPayment(
+        { ...request, confirmationTokenId: "ctoken_synthetic_replacement" },
+        context,
+      );
+      expect(refused).not.toContain(paid.payment_id);
+      expect(posts.map((post) => post.form.get("metadata[payment_id]"))).toEqual([paid.payment_id]);
+      for (const id of [...refused, paid.payment_id]) await projectPayment(id);
+      await expect(start()).resolves.toEqual({ state: "recorded", paymentId: paid.payment_id });
+      // The payment page keeps one payment for each source, so all three need a name of their own.
+      const { rows } = await pools.payments.query("SELECT payment_id FROM payments_payment_pages");
+      expect(rows).toHaveLength(3);
+      // Pressing Pay again finds the payment instead of making another one.
+      await expect(services.createAccountPayment(request, context)).resolves.toMatchObject({
+        payment_id: paid.payment_id,
+      });
+      expect(posts).toHaveLength(1);
+    });
+
+    it("ends the payment for the order's deadline when the request that made it stopped", async () => {
+      const lookup = barrier();
+      const { input, services, posts, scan } = fixture({
+        token: () => {
+          lookup.resolve();
+          return new Promise<Response>(() => undefined);
+        },
+      });
+      void services.createAccountPayment({ ...(await input()), ...newCard }, context).catch(() => undefined);
+      await lookup.promise;
+      const id = await original();
+      await projectPayment(id);
+      const atDeadline = () =>
+        services.reconcileOrderPaymentBeforeDeadline({ orderId, buyerAccountId: accountId, paymentId: null }, context);
+      await scan();
+      expect(await history(id)).toEqual([created]);
+      await expect(atDeadline()).resolves.not.toBe("not-captured");
+
+      await expireClaim();
+      expect((await scan()).attention).toBe(0);
+      expect(await history(id)).toEqual([created, rejected]);
+      expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-failed" });
+      await expect(atDeadline()).resolves.toBe("not-captured");
+      expect(posts).toHaveLength(0);
+    });
+  });
 
   it.each(["committed", "rollback", "lost-ack"] as const)(
     "payment-create-inline-proven-no-send: %s owner failure",

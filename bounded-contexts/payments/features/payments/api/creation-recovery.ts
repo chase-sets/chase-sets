@@ -345,6 +345,11 @@ export function createPaymentCreationRecovery(
     });
   }
 
+  /**
+   * `local-preflight`: nothing was sent. A new card is sent only after its claim is marked dispatched, under this same
+   * lock and by the owner of the claim. An unmarked claim held here was therefore never sent, and rejecting the Payment
+   * keeps a late request from marking it.
+   */
   async function reject(
     work: CreationWork,
     proof: "provider-rejection" | "local-preflight",
@@ -356,7 +361,7 @@ export function createPaymentCreationRecovery(
       const { branch } = state.creation!;
       if (
         proof === "local-preflight"
-          ? branch !== "buyer-inline" || !work.request || claim.inline_dispatched_at !== null
+          ? branch !== "buyer-inline" || claim.inline_dispatched_at !== null
           : (branch !== "saved" && branch !== "checkout-session") ||
             (state.processorPaymentReference && state.processorPaymentReference !== providerReference)
       )
@@ -451,7 +456,8 @@ export function createPaymentCreationRecovery(
       const rejected =
         error instanceof PaymentCreateRejected
           ? await reject(work, "provider-rejection", context, error.rejection.paymentIntentId)
-          : error instanceof DeferredPaymentNotSent && (await reject(work, "local-preflight", context));
+          : (creation.branch === "buyer-inline" || error instanceof DeferredPaymentNotSent) &&
+            (await reject(work, "local-preflight", context));
       if (rejected) {
         await settleWallet(work, context);
         return { kind: "rejected" };
@@ -494,6 +500,8 @@ export function createPaymentCreationRecovery(
       await attach(work, localCapture(creation), context);
       return settleWallet(work, context);
     }
+    if (creation.branch === "buyer-inline" && (await reject(work, "local-preflight", context)))
+      return settleWallet(work, context);
     let evidence: CreationEvidence | null = null;
     try {
       const journal = deps.evidenceWindowProviderWrite;

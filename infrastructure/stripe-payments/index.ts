@@ -1972,10 +1972,17 @@ export function createStripePaymentProcessorGateway(
         if (!input.creationDispatch) throw new ProviderWriteRefused("invalid-identity");
         // Dynamic methods are required. Keep Checkout's existing card/Link eligibility even if the
         // Stripe account enables unrelated methods for another integration.
-        const token = await stripeRequest<{
-          payment_method_preview?: { type?: string };
-          setup_future_usage?: string | null;
-        }>(`/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`, { method: "GET" });
+        const tokenPath = `/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`;
+        const readToken = () =>
+          stripeRequest<{
+            payment_method_preview?: { type?: string };
+            setup_future_usage?: string | null;
+          }>(tokenPath, { method: "GET" });
+        // Nothing has been sent yet and this only reads, so one lost answer or server error is asked again.
+        const token = await readToken().catch((error: unknown) => {
+          if (error instanceof ProviderAdapterError && (error.providerStatus ?? 500) < 500) throw error;
+          return readToken();
+        });
         const method = token?.payment_method_preview?.type;
         if (!method) throw new ProviderWriteRefused("write-unresolved");
         if ((method !== "card" && method !== "link") || (token.setup_future_usage && !input.savePaymentMethod)) {
