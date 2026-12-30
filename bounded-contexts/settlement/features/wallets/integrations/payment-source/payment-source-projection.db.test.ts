@@ -533,16 +533,21 @@ describe("seller capture credit real event store", () => {
           receivedAt: soldAt,
         }),
       /** What the provider says of a dispute, which Payments reads as created, updated, won or lost. */
-      dispute: (sale: Sale, status = "needs_response", providerDisputeId = `dp_${sale.paymentId}`) =>
+      dispute: (
+        sale: Sale,
+        status = "needs_response",
+        providerDisputeId = `dp_${sale.paymentId}`,
+        { amount = paid(sale), at = refundedAt }: Readonly<{ amount?: string; at?: string }> = {},
+      ) =>
         deliver(sale.paymentId, "payments.payment-disputed", {
           ...about(sale),
           providerDisputeId,
-          amount: paid(sale),
+          amount,
           processorStatus: "disputed",
           disputeStatus: "charge.dispute.updated",
           disputeMessage: status,
           disputeLifecycleState: status === "warning_closed" ? "won" : /^(won|lost)$/.test(status) ? status : "updated",
-          disputedAt: refundedAt,
+          disputedAt: at,
         }),
       askSupport: (supportRequestId: string, sale: Sale) => {
         requestOrders.set(supportRequestId, sale.orders[0]!.orderId);
@@ -1018,6 +1023,19 @@ describe("seller capture credit real event store", () => {
     }
   });
 
+  it.each([
+    ["22.00", "55.00", "debit 20.00", "credit 20.00"],
+    ["55.00", "22.00", "debit 50.00", "credit 50.00"],
+  ])("a won dispute gives back what was taken when it was first reported at %s and then at %s", async (...reported) => {
+    const [first, last, ...entries] = reported;
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.dispute(saleA, "needs_response", undefined, { amount: first });
+    await funds.dispute(saleA, "won", undefined, { amount: last });
+    expect(await funds.disputeEntries(saleA)).toEqual(entries);
+    expect(await funds.balances()).toEqual({ pending: "50.00", available: "0.00" });
+  });
+
   describe("an inquiry, for which the processor withdraws nothing", () => {
     const sold = { pending: "50.00", available: "0.00" };
     const taken = { pending: "50.00", available: "-50.00" };
@@ -1049,6 +1067,18 @@ describe("seller capture credit real event store", () => {
       await funds.dispute(saleA, outcome);
       expect(await funds.balances()).toEqual(left);
     });
+
+    it.each(["needs_response", "lost"])(
+      "keeps the debit of a real dispute (%s) when its close is read late",
+      async (real) => {
+        const funds = sellerFunds();
+        await funds.sell(saleA);
+        await funds.dispute(saleA, "warning_needs_response", undefined, { at: soldAt });
+        await funds.dispute(saleA, real);
+        await funds.dispute(saleA, "warning_closed", undefined, { at: "2026-12-01T00:30:00.000Z" });
+        expect(await funds.balances()).toEqual(taken);
+      },
+    );
 
     it.each([
       [["warning_closed", "warning_closed"], sold, ["debit 50.00", "credit 50.00"]],
