@@ -40,9 +40,6 @@ pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
 pub const PLATFORM_OPERATIONS: &str = "platform-operations";
 
-/// The database that is no context's own: the workers' leases, and the work operators start.
-const CONTROL_DATABASE: &str = "PLATFORM_CONTROL_DATABASE_URL";
-
 /// The databases of the contexts the enabled handlers read, and how their connections are kept.
 /// The names, defaults and fallback are the TypeScript API's.
 pub struct Databases {
@@ -175,7 +172,7 @@ impl Config {
                 .filter(|name| **name != AGENT_DOCUMENTS);
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = if *context == chase_sets_platform_control_api::NAME {
-                    CONTROL_DATABASE.to_owned()
+                    chase_sets_platform_control_api::DATABASE.to_owned()
                 } else {
                     format!(
                         "DATABASE_URL_{}",
@@ -353,7 +350,10 @@ mod tests {
                 .map(|told| told.databases.urls["platform-control"].clone())
         };
         let own = "postgresql://api@control:5432/control";
-        assert_eq!(started(&[(CONTROL_DATABASE, own)]).unwrap(), own);
+        assert_eq!(
+            started(&[(chase_sets_platform_control_api::DATABASE, own)]).unwrap(),
+            own
+        );
         assert_eq!(started(&[]).unwrap(), NATIVE[3].1);
         // Every context's own address says nothing of it.
         let names = chase_sets_platform_control_api::CONTEXT.reads.iter();
@@ -370,7 +370,7 @@ mod tests {
         let without: Vec<_> = others.chain([("DATABASE_URL", "")]).collect();
         assert_eq!(
             started(&without).unwrap_err(),
-            ConfigRefused::MissingDatabase(CONTROL_DATABASE.into())
+            ConfigRefused::MissingDatabase(chase_sets_platform_control_api::DATABASE.into())
         );
     }
 
