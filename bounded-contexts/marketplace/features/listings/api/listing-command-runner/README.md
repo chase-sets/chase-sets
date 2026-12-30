@@ -77,7 +77,8 @@ runtime and domain, whose text the unit tests pin.
   the job's own answer included, up to three times in all. After that the job is tried
   again later. The incumbent leaves such a price as a conflict.
 - A listing that an open request has reserved is settled first. One that stays
-  reserved is tried again later with its job.
+  reserved is tried again later with its job, and in a batch so are the prices of its
+  transaction. The incumbent gives the others their price at once, and leaves that one unknown.
 - Each price is a transaction of its own, but in a batch. One the database refuses for
   good is unknown, and the others get their price. A refusal that passes, as over a
   lock, is tried again instead.
