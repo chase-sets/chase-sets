@@ -35,8 +35,9 @@ countable reviews. Some facts move money:
   once for each refund, and gives each lot of added funds back what the capture took.
   The sellers' part is still worked out from the whole refund.
 - A dispute debits its sellers, and a dispute that is won credits them back. An inquiry,
-  which is a bank's question before a dispute, moves nothing. When it closes, each seller
-  gets back what the events of their wallet say was taken for it, and nothing when none was.
+  which is a bank's question before a dispute, moves nothing. When it closes in
+  the sellers' favour, each gets back what the events of their wallet say was taken for it,
+  and nothing when none was.
 
 `src/liability.rs` decides a refund's allocation. The wallet comes from the label
 postage runner and the reserve's settlement from the coverage command runner, so

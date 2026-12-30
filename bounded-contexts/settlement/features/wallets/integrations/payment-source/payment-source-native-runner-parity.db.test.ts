@@ -1417,7 +1417,7 @@ it.skipIf(!config)(
               paymentId: "pay_" + order.split("_")[0],
             }),
           );
-        for (const account of ["xd", "xf", "xh"]) {
+        for (const account of ["xd", "xf", "xh", "xi", "xj"]) {
           await opened(account);
           await stored(wallet(account), "settlement.wallet.ledger-entry-posted", entry(account, {}));
         }
@@ -1425,6 +1425,9 @@ it.skipIf(!config)(
         await wasDebited("xd", "x4_3", "2.50");
         await wasDebited("xf", "x5", "3.00");
         await wasDebited("xh", "x6", "1.00");
+        await wasDebited("xi", "x8_1", "4.00");
+        await wasDebited("xj", "x8_2", "4.00");
+        await stored(wallet("xj"), "settlement.wallet.nobody-knows", {});
         const asked = await size();
         // One that is opened, looked at and closed.
         await created("x1", [payout("x1_1", "xa", 1000), payout("x1_2", "xb", 2000)]);
@@ -1455,6 +1458,9 @@ it.skipIf(!config)(
         // A dispute whose first report is that it was won.
         await created("x7", [payout("x7", "xg", 1500)]);
         await disputed("x7", 1000, won);
+        // One whose second seller has a wallet nobody can read, so neither gets anything.
+        await created("x8", [payout("x8_1", "xi", 1500), payout("x8_2", "xj", 1500)]);
+        await inquiry("x8", "closed", ended);
         note("x", await probe());
         await ts();
         for (const db of [native, inc]) await reposition(db);
@@ -1477,6 +1483,8 @@ it.skipIf(!config)(
           "xg ledger-entry-posted credit 1.00",
           "xg negative-balance-recovered 0.00",
         ]);
+        const unreadable = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
+        expect(unreadable.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8")]);
         console.info("x: inquiries take nothing and give back what was taken");
 
         // A lost recovery marker with blocked streams: both replay and
@@ -1533,7 +1541,7 @@ it.skipIf(!config)(
         "d-retry-none=already resolved",
         "d-late=resolved",
         "d-late-incumbent=resolved",
-        "x=applied 152 23",
+        "x=applied 154 25",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
