@@ -92,11 +92,11 @@ deploys.
   10 seconds have passed. It waits for no projection: a patch that one holds, or whose
   topic one is writing to, stays for the next pass. Its log counts transactions
   (`ran`, and `acted` for those that deleted anything), not patches.
-- The platform API does not clean Pricing's outbox on its timer, so there only the
-  native job does. Before listing it, count the patches whose `expires_at` has passed;
+- Before listing a job, count that context's patches whose `expires_at` has passed;
   the first passes work through all of them.
 - `REALTIME_BACKGROUND_MAINTENANCE_ENABLED=false` stops the platform API's cleanup for
-  every context at once, so set it only after each of the five jobs has run.
+  every context at once. Set it only while `/internal/workers/status` shows all five jobs
+  as `native`, and take it back before one of them is handed back.
 - `realtime_projection_outbox_partitions` lists days that nothing reads. The native
   jobs leave it alone, and it goes with the TypeScript platform API.
 - Keep topic manifests and patch factories in the bounded context that owns the

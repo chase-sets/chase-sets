@@ -77,7 +77,7 @@ function notificationDispatcher<
 
 /** Deletes what one context's realtime outbox no longer keeps, in the place of the platform API's own timer. */
 function realtimeOutboxCleanup<const Target extends string>(targetContextName: Target) {
-  return Object.freeze({ targetContextName, intervalMs: 60_000, standalone: true });
+  return Object.freeze({ targetContextName, intervalMs: 60_000, long: true, standalone: true });
 }
 
 /**

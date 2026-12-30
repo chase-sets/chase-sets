@@ -1367,6 +1367,12 @@ describe("native scheduled jobs", () => {
       AUTHORING,
       // Likewise, and it asks providers for pictures.
       REVIEWS,
+      // Up to ten seconds of what the outbox no longer keeps.
+      "catalog.realtime-outbox-cleanup",
+      "discovery.realtime-outbox-cleanup",
+      "marketplace.realtime-outbox-cleanup",
+      "platform-operations.realtime-outbox-cleanup",
+      "pricing.realtime-outbox-cleanup",
       WEBHOOKS,
     ]);
     expect(apart.filter(nativeJobSends)).toHaveLength(10);
@@ -2168,6 +2174,19 @@ describe("a job on the native host at boot", () => {
       expect(started.jobRunners).toEqual({});
       expect(errors).toEqual(refusal("dispatcher", reason));
     }
+  });
+
+  it("says of a refused job without a TypeScript runner that nothing in the worker does its work", async () => {
+    if (process.platform === "win32") return;
+    const job = "discovery.realtime-outbox-cleanup";
+    const { started, errors } = await start({ jobs: [{ name: job, intervalMs: 60_000 }], commitWakes: false });
+    expect(started.jobRunners).toEqual({});
+    expect(errors).toEqual([
+      [
+        "Native job refused at boot; this worker does not run the job.",
+        { type: "native-job-host.boot_refused", job, stage: "host", reason: "wakes" },
+      ],
+    ]);
   });
 
   it("takes over a job that asks Stripe only beside an account the host accepts, and leaves the others alone", async () => {
