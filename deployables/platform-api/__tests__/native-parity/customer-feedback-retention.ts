@@ -110,8 +110,8 @@ export async function retained(bench: Bench) {
 /** As many as one step may take, each with the longest answer there is. */
 export async function crowded(bench: Bench) {
   const comment = "é".repeat(2_000);
-  const all = Array.from({ length: 510 });
-  while (all.length) await Promise.all(all.splice(0, 20).map(() => answered(bench, 400 * day, { comment })));
+  // One by one, so that both sides store them in one order.
+  for (let n = 0; n < 510; n += 1) await answered(bench, 400 * day, { comment });
   await bench.sync();
   const step = post(bench, runs, { mode: "execute", batchLimit: 500 });
   const { native } = await bench.compare.same("a full step", 202, step);

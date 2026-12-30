@@ -253,7 +253,8 @@ export async function auditing(bench: Bench) {
     ["?invitationId=&action=", null],
     ["?action=sensitive-export&limit=500", null],
     ["?action=nobody", 0],
-    ["?invitationId=%F0%9F%90%89", 0],
+    // Somebody asked for it before, and was told that there is none.
+    ["?invitationId=%F0%9F%90%89", 1],
     ["?%6cimit=2&limit=x", 2],
   ] as const) {
     const name = `what was done to answers by ${query}`;
@@ -334,14 +335,20 @@ export async function refusals(bench: Bench) {
       [release(none, "h"), why],
     ] as const)
       await refused(bench, `${path} of nobody`, 404, post(bench, path, body), "not_found");
-  // The TypeScript API fails at what the database cannot store, and the native host refuses it.
-  const half = post(bench, redactions(one), { ...good, idempotencyKey: "a\ud83d" });
-  await compare.alone("a key with half a character", "typescript", half, "front", 500);
-  const { text } = await compare.alone("a key with half a character", "native", half, "front", 400);
-  compare.note(
-    "a key with half a character",
-    text.includes('"invalid_request"') ? null : "is refused as something else",
-  );
+  // The native host refuses half a character before it looks at the member it is in.
+  for (const [code, member] of [
+    ["invalid_idempotency_key", { idempotencyKey: "a\ud83d" }],
+    ["redaction_reason_and_idempotency_required", { reason: "a\ud83d" }],
+  ] as const) {
+    const half = post(bench, redactions(one), { ...good, ...member });
+    for (const [side, right] of [
+      ["typescript", code],
+      ["native", "invalid_request"],
+    ] as const) {
+      const { text } = await compare.alone(`${code} for half a character`, side, half, "front", 400);
+      compare.note(`${code} for half a character`, text.includes(`"${right}"`) ? null : `${side} says ${text}`);
+    }
+  }
   await compare.same("a hold on a zero", 500, post(bench, holds("%00"), why), { relayed: true });
   await refused(bench, "the end of no hold", 409, post(bench, release(one, "h"), why), "privacy_hold_mismatch");
   compare.note("what was refused", (await stored(bench)) === before ? null : "was stored");

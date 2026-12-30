@@ -170,8 +170,8 @@ Of what is under `/privacy`:
 
 1. Without a caller the answer is 401, and without the permission 403, with the TypeScript's text as
    `application/json`. The TypeScript sends it as `text/plain`.
-2. A body with half of a surrogate pair in a text is 400 `invalid_request`, where the TypeScript answers 500 once
-   the text would be stored.
+2. A body with half of a surrogate pair anywhere is 400 `invalid_request`. The TypeScript reads the members first and
+   answers with the code of the one it is in, and does not mind it in one it does not ask for.
 3. The right to a step of the retention is extended before each redaction, where the TypeScript extends it by a
    clock. A step with a single redaction of more than a minute ends with 500 here.
 
