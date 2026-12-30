@@ -2,7 +2,7 @@
 //! written: the rest of `persistCatalogMergeCandidatesFromObservations`.
 use super::{
     Proposed, Row,
-    matching::{fingerprint, id_for},
+    matching::{Unplaced, fingerprint, id_for},
     stored::{Candidate, members, observation},
 };
 use chase_sets_catalog_api::decisions::compare;
@@ -728,6 +728,38 @@ pub struct Linked {
     pub linked: usize,
     pub already: usize,
     pub refused: usize,
+}
+
+/// `withoutMergeCandidateReason`, of so many products that were imported.
+pub fn without(of: usize, unplaced: &HashMap<String, Unplaced>) -> Option<String> {
+    let causes = [
+        (
+            Unplaced::Unmapped,
+            "matches no accepted scope mapping",
+            "match no accepted scope mapping",
+        ),
+        (
+            Unplaced::Ambiguous,
+            "matches more than one Catalog scope",
+            "match more than one Catalog scope",
+        ),
+        (Unplaced::Nameless, "has no language", "have no language"),
+    ];
+    let causes = causes.iter().filter_map(|(why, one, several)| {
+        match unplaced.values().filter(|found| *found == why).count() {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            count => Some(format!("{count} {several}")),
+        }
+    });
+    let causes: Vec<String> = causes.collect();
+    (!causes.is_empty()).then(|| {
+        format!(
+            "{} of {of} imported products got no merge candidate: {}.",
+            unplaced.len(),
+            causes.join("; ")
+        )
+    })
 }
 
 /// `reviewedEvidenceChangedReason`
