@@ -262,7 +262,9 @@ impl Change<'_> {
         }
         let at = now();
         let (requirements, readiness) = evidence::judged(self.db, &listing, history, &at).await?;
-        if listing.status == Status::Withdrawn {
+        // It may have changed while that was looked up.
+        let facts = streams::whole(self.db, self.stream, None).await?.facts;
+        if self.owned(&facts)?.status == Status::Withdrawn {
             return Err(Refused::Rejected.into());
         }
         let mut session = self.db.session().await.map_err(Failed::from)?;

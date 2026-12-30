@@ -44,7 +44,7 @@
     "src/lib.rs": "b1f458d96e884ba6121f36870030414d4d0888ecc53e4b5266da36949ccc8eb2",
     "src/listing.rs": "3c638dae9f496ea1f8690bc92bd421e6d5e14c86fe880a3c0aa1e1645ad48ee5",
     "src/listing_changes.rs": "a974cb5017de0fb021b05ffa7e5b2f384482364d95c69bfdfa74524be185beee",
-    "src/listing_stock.rs": "61e99cb9ba8c48a95336f96153006a58f25f846f7b1dfa44701cd63990de2fab",
+    "src/listing_stock.rs": "1b41c573b183a5bae2eae4e84f2511795de3861ad786b5567a3dcb1d3a08bb16",
     "src/listings.rs": "cb4502fb8d84e75aa26055f8141cbc275ca2c41129ef64ab692f1fe33cf9cc99",
     "src/metrics.rs": "716586bbc6b46a0bbc36adac817ce7fe06e5f45e8083c4d8bc2ea5e365371e2d",
     "src/offer.rs": "ea34e04daeb4e207b33cba86c7a590c450c5b237758eaea78aec79371d81c608",
