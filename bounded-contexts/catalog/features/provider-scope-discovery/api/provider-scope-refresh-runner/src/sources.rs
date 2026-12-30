@@ -375,10 +375,10 @@ impl Source {
                 .collect(),
             Self::TcgdexSeries => {
                 // They are sorted by name, so each needs one.
-                if !items(&answer).all(|series| series["name"].is_string()) {
+                if !identified(&answer).all(|series| series["name"].is_string()) {
                     return Err(self.malformed());
                 }
-                let mut series: Vec<_> = items(&answer)
+                let mut series: Vec<_> = identified(&answer)
                     .map(|series| {
                         json!({
                             "seriesId": series["id"],
@@ -391,7 +391,7 @@ impl Source {
                 by_name(&mut series);
                 Ok(series)
             }
-            Self::TcgdexLanguages | Self::TcgdexExpansions => Ok(items(&answer)
+            Self::TcgdexLanguages | Self::TcgdexExpansions => Ok(identified(&answer)
                 .map(|set| {
                     let cards = &set["cardCount"];
                     json!({
@@ -548,6 +548,14 @@ pub fn languages(codes: &[String]) -> Vec<Value> {
 
 fn items(list: &Value) -> impl Iterator<Item = &Value> {
     list.as_array().into_iter().flatten()
+}
+
+/// Those TCGdex gives an id. Nothing can be asked for without one.
+fn identified(list: &Value) -> impl Iterator<Item = &Value> {
+    items(list).filter(|of| {
+        let id = of["id"].as_str();
+        id.is_some_and(|id| !js::trim(id).is_empty())
+    })
 }
 
 /// What `Entries` kept.

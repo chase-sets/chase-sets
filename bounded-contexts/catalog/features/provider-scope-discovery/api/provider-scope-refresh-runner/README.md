@@ -23,7 +23,7 @@ pass. A setting the incumbent refuses is refused there too, by name.
 - Providers take their turns one after another, the longest due first. None starts later
   than 15 seconds into a pass, and those not reached stay due.
 - All lists of a provider are read before anything is stored, in at most 40 seconds. Of
-  one list, at most 1,250 options are kept.
+  one list, at most 1,250 options are kept. A series or set of TCGdex without an id is none.
 - What it listed is stored 25 at a time. Each batch commits with the mappings it leads to.
   Nothing more is stored after 60 seconds, and a pass ends after 70.
 - A turn that ran out of time, or whose lease was lost, is given back. The next pass asks
