@@ -346,10 +346,13 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     500 for all of them, and those before it are changed. A database that fails is 500.
 26. A price another change came before is 400 `validation_failed`, one within a policy 409
     `managed_offer_conflict`, and a pause, a resumption or a withdrawal 409 `offer_conflict`.
-27. A step of a policy is refused with a code alone: 400 `invalid_authority` for a request that is none, 409 with
-    the same code for terms the policy or its offers do not allow, 409 `stale_preview` where the policy, an offer or
-    a price is another than the caller saw, and 409 `operation_conflict` where its `operationId` was used for another
-    step. A preview of so many offers that its event is too large to store is 400 `validation_failed`.
+27. A step of a policy is refused with a code alone: 400 `invalid_authority` for a request that is none, 404
+    `not_found` for a policy that is not the caller's, 409 `invalid_authority` for terms the policy or its offers do
+    not allow, 409 `stale_preview` where the policy, an offer or a price is another than the caller saw, and 409
+    `operation_conflict` where its `operationId` was used for another step. Told in words as well are 409
+    `attempt_conflict`, where the attempt's name was used for another request, 409 `history_incomplete`, where its
+    events or the policy's cannot be read, and 400 `validation_failed` for a preview of so many offers that its event
+    is too large to store.
 
 ## Proof
 
