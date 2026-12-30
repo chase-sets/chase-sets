@@ -9127,10 +9127,14 @@ async fn a_search_results_add_to_list_without_its_options_goes_to_the_item_page_
 #[tokio::test]
 async fn a_guests_add_to_list_from_a_search_result_registers_back_to_the_search() {
     let pilot = Pilot::new().await;
-    let (status, headers, html) = pilot.send(post_signed_out(SAVE, PREPARE)).await;
+    let mut req = post_signed_out(SAVE, PREPARE);
+    req.extensions_mut().insert(corten::PeerAddr("203.0.113.7:50000".parse().unwrap()));
+    let (status, headers, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(headers[header::LOCATION], "/register?returnTo=%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1");
-    let sent: Value = serde_json::from_str(&saved_list_calls(&pilot)[0].body).unwrap();
+    let call = saved_list_calls(&pilot).remove(0);
+    assert_eq!(call.headers["x-forwarded-for"], "203.0.113.7", "the guest's address, for the API's limit");
+    let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!((&sent["sourcePath"], &sent["sourceSurface"]), (&json!("/search?q=char"), &json!("search")));
     assert_eq!(sent["product"]["productId"], OFFERED);
 }
