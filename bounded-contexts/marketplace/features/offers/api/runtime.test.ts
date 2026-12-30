@@ -13,6 +13,7 @@ import { createMarketplaceOfferMcpHandlers } from "./mcp";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import { getMutationResultCommandReceipt } from "@chase-sets/http/responses";
 import { hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
+import { ListingEvidenceCatalogFactsPendingError } from "../../listing-evidence-policy/domain/policy";
 import { createMarketplaceMutationLookup } from "../../mutation-recovery/api/lookup";
 import { marketplaceOfferCanonicalRequest } from "../../mutation-recovery/domain/contracts";
 
@@ -1301,6 +1302,23 @@ describe("marketplace offer runtime", () => {
     ).rejects.toMatchObject({ code: "listing_evidence_incomplete" });
     expect(listingEvidencePolicyEvaluator.evaluate).toHaveBeenCalledOnce();
     expect(resolveListingTerms).not.toHaveBeenCalled();
+
+    // The item's Catalog facts have not arrived, and a stored rule needs them.
+    const stored = await eventStore.readAll();
+    listingEvidencePolicyEvaluator.evaluate.mockRejectedValueOnce(new ListingEvidenceCatalogFactsPendingError());
+    await expect(
+      services.acceptOffer(
+        {
+          sourceActionKey: "test_accept_29147_identity",
+          offerId: "off_1" as never,
+          sellerAccountId: "acc_seller" as never,
+          listingId: "lst_1",
+          feeQuoteFingerprint: "unused",
+        },
+        { ...context, audit: { ...context.audit, forAccountId: "acc_seller" as never } },
+      ),
+    ).rejects.toMatchObject({ code: "listing_item_details_loading" });
+    expect(await eventStore.readAll()).toEqual(stored);
   });
 });
 
