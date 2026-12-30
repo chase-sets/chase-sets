@@ -227,6 +227,26 @@ describe("atomic participant intake", () => {
     ).rejects.toThrow();
     expect(f.allEvents.filter((event) => event.eventType.endsWith(".evidence-submitted"))).toHaveLength(1);
   });
+  it("leaves the photos of an open unused when the order has an open case already", async () => {
+    const f = participantFixture();
+    await f.executeParticipant(
+      "open-support-request",
+      { orderId: openBody.orderId, flowType: "seller-cannot-fulfill" },
+      undefined,
+      attemptId,
+      responseSeller,
+    );
+    const batch = await staged(f);
+    const count = f.allEvents.length;
+    await expect(
+      f.executeParticipant("open-support-request", {
+        ...body,
+        intakePhotoReferences: batch.intakePhotoReferences,
+        attachmentOperationId: operationId,
+      }),
+    ).rejects.toThrow("A support case is already open for this order.");
+    expect(f.allEvents).toHaveLength(count);
+  });
   it.each([
     "unstored",
     "partial",
