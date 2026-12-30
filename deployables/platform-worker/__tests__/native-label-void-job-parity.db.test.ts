@@ -726,7 +726,10 @@ it.skipIf(!config)(
             expectedVersion: 0,
             context: {
               tenantId: "tnt_seller",
-              audit: { performedByUserId: "usr_seller", forAccountId: confirmed === "elsewhere" ? "acc_other" : seller },
+              audit: {
+                performedByUserId: "usr_seller",
+                forAccountId: confirmed === "elsewhere" ? "acc_other" : seller,
+              },
             } as unknown as EventStoreContext,
             events: events as never,
           });
