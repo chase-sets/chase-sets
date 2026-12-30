@@ -1040,6 +1040,7 @@ it.skipIf(!config)(
         const labelled = (id: string, more?: Record<string, unknown>) => ({
           row: { provider_result_json: label(id, more) },
         });
+        easypost.asked();
         await both("p-empty", "production", "purchases");
         await purchase("paid", bought, { ...labelled("paid"), minutes: 90 });
         await purchase("unheld", bought, { ...labelled("unheld"), minutes: 89, held: false });
