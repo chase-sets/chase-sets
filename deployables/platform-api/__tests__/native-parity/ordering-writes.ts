@@ -247,7 +247,7 @@ export async function odd(bench: Bench) {
   const before = await count(bench);
   const { native } = await compare.same("an event that is too large", 400, cancel(bench, orders.crowded));
   const { message } = native.json<{ error: { message: string } }>().error;
-  compare.note("an event that is too large", message.includes("65536 byte limit") ? null : message);
+  compare.note("an event that is too large", message.includes("1048576 byte limit") ? null : message);
   must(bench, "what is too large", await count(bench), before);
 
   for (const side of sides)
