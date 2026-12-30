@@ -266,6 +266,23 @@ export async function quickAmounts(bench: Bench) {
   });
   await asked("a held sale whose hold was released", "879.85");
   await everywhere(bench, "DELETE FROM settlement_support_hold_releases WHERE support_request_id = $1", [id("sup", 3)]);
+  // An operator's release ends the version of the hold they saw, and no other.
+  const heldAt = (version: number) =>
+    everywhere(bench, "UPDATE settlement_support_holds SET last_stream_version = $2 WHERE support_request_id = $1", [
+      id("sup", 3),
+      version,
+    ]);
+  await heldAt(4);
+  await written(bench, "settlement_support_hold_operator_releases", {
+    support_request_id: id("sup", 3),
+    hold_stream_version: 4,
+    release_reason: "The buyer confirmed the purchase.",
+    released_at: ago(hour),
+  });
+  await asked("a held sale an operator released", "879.85");
+  await heldAt(5);
+  await asked("a held sale whose hold changed after an operator released it", "869.85");
+  await everywhere(bench, "DELETE FROM settlement_support_hold_operator_releases", []);
 }
 
 /** What a wallet with money added by card can spend, which its own stream says. */
@@ -412,7 +429,6 @@ const ofPayouts: Subscribed = ["settlement-payout-projection", 1];
 const ofSetup: Subscribed = ["settlement-payout-readiness-projection", 1];
 const ofEither: readonly Subscribed[] = [
   ["settlement-support-hold-projection", 1],
-  ["settlement-support-hold-release-projection", 1],
   ["settlement-account-risk-source-projection", 1],
 ];
 /** What follows Settlement's own events besides the two above, and what follows those of Payments. */
@@ -421,11 +437,13 @@ const rest: readonly Subscribed[] = [
   ["settlement-protection-coverage-projection", 1],
   ["settlement-payout-transactional-email-projection", 1],
   ["platform-policy-document-projection", 1],
+  ["settlement-support-hold-release-projection", 2],
   ...ofEither,
 ];
 const ofPayments: readonly Subscribed[] = [
   ["settlement-payment-input-projection", 3],
   ["settlement-wallet-funding-source-projection", 1],
+  ["settlement-support-hold-release-projection", 1],
   ...ofEither,
 ];
 
