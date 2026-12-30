@@ -168,7 +168,7 @@ export async function policyRefusals(bench: Bench) {
   const right = selection(await offered(bench));
   await bench.compare.same("a policy to refuse things of", 200, ask(bench, one, "Create", 0));
   await storing(bench, "changes that are refused", 0, async () => {
-    const invalid = (name: string, body: unknown, where = one) =>
+    const invalid = (name: string, body: unknown, where: string = one) =>
       refused(bench, name, "invalid_authority", send(bench, where, body));
     for (const body of ["", "{", "null", "[]", "7", '"text"', "{}"]) await invalid(`a change that is ${body}`, body);
     for (const where of ["a%20b", "a".repeat(129), "a.b", "%F0%9F%90%89"])
