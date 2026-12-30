@@ -172,7 +172,7 @@ it("runtime image inventory includes generated origins but not the host authorit
   const runtime = readFileSync(path.join(root, "Dockerfile"), "utf8").split(" AS runtime")[1];
   expect(runtime).toContain("COPY --chown=node:node infrastructure ./infrastructure");
   expect(runtime).not.toContain("COPY --chown=node:node scripts/environment-hosts.json");
-  expect(runtime).toContain("Only population assets may ship under scripts");
+  expect(runtime).toContain("Only the population command may ship under scripts");
   expect(readFileSync(path.join(root, deriveLinkIntentOrigins(root).path), "utf8").replaceAll("\r\n", "\n")).toBe(
     deriveLinkIntentOrigins(root).source,
   );

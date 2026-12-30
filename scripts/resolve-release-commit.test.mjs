@@ -342,7 +342,7 @@ describe("resolve release commit", () => {
         const script = `
           git() {
             case "$1" in
-              fetch) [[ "$*" == "fetch origin main" ]] || exit 91; return "$FETCH_STATUS";;
+              fetch) [[ "$*" == "fetch origin refs/heads/main" ]] || exit 91; return "$FETCH_STATUS";;
               rev-parse) [[ "$2" == FETCH_HEAD ]] || exit 92; echo "$TIP";;
               merge-base) [[ "$*" == "merge-base --is-ancestor $RELEASE_COMMIT $TIP" ]] || exit 93; return "$ANCESTRY_STATUS";;
               *) exit 94;;
