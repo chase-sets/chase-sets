@@ -321,7 +321,7 @@ async fn little_is_kept_for_a_caller_who_takes_nothing() {
         }
     };
     let kept = timeout(PATIENCE, stands).await.expect("the answer stops");
-    assert!(kept < 512 * 1024, "{kept} bytes");
+    assert!(kept < 256 * 1024, "{kept} bytes");
 }
 
 #[tokio::test]

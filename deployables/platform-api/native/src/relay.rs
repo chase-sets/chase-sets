@@ -5,7 +5,7 @@
 //! stream runs for as long as that API keeps it open.
 
 use crate::{
-    caller::{TO_READ, TO_TAKE},
+    caller::KEPT,
     errors,
     native::{HandedOver, Matched, Native},
     ownership::Ownership,
@@ -106,8 +106,8 @@ impl Relay {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
         connector.set_nodelay(true);
-        connector.set_recv_buffer_size(Some(TO_READ));
-        connector.set_send_buffer_size(Some(TO_TAKE));
+        connector.set_recv_buffer_size(Some(KEPT));
+        connector.set_send_buffer_size(Some(KEPT));
         // The client asks again only for a request it never began to write, so nothing the upstream
         // may have seen is sent twice.
         let client = Client::builder(TokioExecutor::new())
