@@ -1,9 +1,13 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts` and its routers.
+//! The routes themselves: who may call each, and what is behind it. `api.ts` and its routers.
 
 use crate::{
-    NAME, attention, connections, coverage, differences, drift,
+    NAME,
+    answers::{self, Choice},
+    attention,
+    configuration::{self, Which},
+    connections, coverage, differences, drift,
     earnings::{self, Books},
-    history, holds, operations, publication, sales,
+    history, holds, made_by, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -16,16 +20,25 @@ use std::sync::Arc;
 const CONNECTIONS: &str = "/api/channels/connections";
 const HOLDS: &str = "/api/channels/connections/sync/holds";
 const CONNECTION: &str = "/api/channels/connections/{id}";
+const PAUSE: &str = "/api/channels/connections/{id}/pause";
 const ATTENTION: &str = "/api/channels/connections/{connectionId}/attention";
 const DRIFT: &str = "/api/channels/connections/{connectionId}/drift";
+const KEEP: &str = "/api/channels/connections/{connectionId}/drift/{channelListingId}/accept";
+const RESTORE: &str = "/api/channels/connections/{connectionId}/drift/{channelListingId}/repush";
 const DIFFERENCES: &str = "/api/channels/connections/{connectionId}/listing-differences";
 const OPERATIONS: &str = "/api/channels/connections/{connectionId}/outbound-operations";
 const COVERAGE: &str = "/api/channels/connections/{id}/market-coverage";
 const SALES: &str = "/api/channels/connections/{connectionId}/automatic-sales";
+const TO_CHECK: &str = "/api/channels/connections/{connectionId}/orders-to-check";
 const HISTORY: &str = "/api/channels/order-history";
 const PUBLICATIONS: &str = "/api/channels/publication";
 const PUBLICATION: &str = "/api/channels/publication/{connectionId}";
+const SETTINGS: &str = "/api/channels/publication/{connectionId}/settings";
+const MESSAGE: &str = "/api/channels/publication/{connectionId}/shipped-message";
+const MAPPING: &str =
+    "/api/channels/publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision";
 const EARNINGS: &str = "/api/channels/sale-earnings";
+const STAMP: &str = "/api/channels/sale-earnings/stamp-cost";
 
 /// Whose data a sale's earnings are made of, besides its own.
 const FULFILLMENT: &str = "fulfillment";
@@ -33,18 +46,31 @@ const INVENTORY: &str = "inventory";
 const ORDERING: &str = "ordering";
 const SETTLEMENT: &str = "settlement";
 
-/// A read of the seller's own. Every route of the mount asks for `channels.view`, and says no more
-/// of a refusal than its code, twice.
+/// A refusal of the mount says no more than its code, twice.
+const REFUSALS: Refusals = Refusals {
+    signed_out: Some("authentication_required"),
+    forbidden: Some("authorization_forbidden"),
+};
+
+/// A read of the seller's own.
 const fn read(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access: Access::Permission("channels.view"),
-        refusals: Refusals {
-            signed_out: Some("authentication_required"),
-            forbidden: Some("authorization_forbidden"),
-        },
+        refusals: REFUSALS,
         waits,
+    }
+}
+
+/// A change of the seller's own.
+const fn change(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission("channels.manage"),
+        refusals: REFUSALS,
+        waits: Waits::None,
     }
 }
 
@@ -79,6 +105,17 @@ pub static CONTEXT: Context = Context {
             read(PUBLICATIONS, Waits::All),
             read(PUBLICATION, Waits::On(&["channel-owned-publication-state"])),
             read(EARNINGS, Waits::All),
+            change(Method::POST, PAUSE),
+            change(Method::POST, KEEP),
+            change(Method::POST, RESTORE),
+            change(Method::POST, DIFFERENCES),
+            change(Method::POST, HISTORY),
+            change(Method::POST, SALES),
+            change(Method::POST, TO_CHECK),
+            change(Method::PUT, SETTINGS),
+            change(Method::PUT, MESSAGE),
+            change(Method::POST, MAPPING),
+            change(Method::PUT, STAMP),
         ],
         // `/connections/{id}` would take it for a connection.
         relayed: &[Relayed {
@@ -137,7 +174,40 @@ impl Answers for Routes {
 }
 
 impl Routes {
+    async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let (db, caller, body) = (&self.db, call.signed_in()?.clone(), call.body);
+        // As in the TypeScript, only a paused connection tells a caller what to wait for.
+        let context = &made_by(&caller, call.trace);
+        let id = call.params.get("connectionId");
+        let which = Which {
+            account: &caller.account_id,
+            id,
+        };
+        let listing = call.params.get("channelListingId");
+        match rule.path {
+            PAUSE => {
+                let id = call.params.get("id");
+                let which = Which { id, ..which };
+                Ok(connections::pause(db, which, body, context, &call.commits).await)
+            }
+            KEEP => answers::one(db, which, listing, Choice::Keep, body, context).await,
+            RESTORE => answers::one(db, which, listing, Choice::Restore, body, context).await,
+            DIFFERENCES => answers::many(db, which, body, context).await,
+            HISTORY => history::upload(db, &caller, &call.headers, body).await,
+            SALES => sale_changes::switch(db, &caller, id, body).await,
+            TO_CHECK => sale_changes::answer(db, &caller, id, body).await,
+            SETTINGS => configuration::settings(db, which, body, context).await,
+            MESSAGE => configuration::message(db, which, body, context).await,
+            MAPPING => configuration::mapping(db, which, &call.params, body, context).await,
+            STAMP => earnings::stamp::save(db, &caller, body, context).await,
+            _ => Err(unhandled()),
+        }
+    }
+
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        if rule.method != Method::GET {
+            return self.change(rule, call).await;
+        }
         let (db, query, caller) = (&self.db, &call.query, call.signed_in()?);
         let account = &caller.account_id;
         let named = |name| call.params.get(name);
@@ -168,16 +238,21 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
-    use http::{HeaderMap, StatusCode, header};
+    use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+    use serde_json::json;
     use std::{collections::HashMap, time::Duration};
 
-    const ALL: [&str; 5] = [
+    const ALL: [&str; 6] = [
         "channels.view",
         "orders.view",
+        "orders.manage",
         "listings.view",
         "inventory.view",
         "payouts.view",
     ];
+
+    const FILE: &str = "Order Number,Order Time,Status,SKU ID,Quantity,Unit Price USD\n\
+        24A,2026-07-01T10:00:00Z,Shipped,,1,1.00";
 
     /// What a route answers over a database that never does.
     async fn answered(
@@ -185,6 +260,49 @@ mod tests {
         id: &str,
         query: &str,
         permissions: &[&'static str],
+    ) -> Result<Answer, Failed> {
+        let body = match rule.path {
+            _ if rule.method == Method::GET => json!(null),
+            PAUSE => return asked(rule, id, query, permissions, String::new()).await,
+            KEEP => json!({
+                "operationId": "op_1",
+                "expectedDecisionRevision": 0,
+                "observedFingerprint": "a".repeat(64),
+                "expectedMaterialFingerprint": "b".repeat(64),
+            }),
+            RESTORE => json!({ "operationId": "op_1", "expectedDecisionRevision": 0 }),
+            DIFFERENCES => json!({ "decision": "keep", "keys": ["a"] }),
+            HISTORY => return asked(rule, id, query, permissions, FILE.into()).await,
+            SALES => json!({ "enabled": true }),
+            TO_CHECK => json!({ "orderNumber": "24A", "outcome": "handled" }),
+            SETTINGS => json!({ "expectedStreamVersion": 0, "settings": {
+                "titlePrefix": "",
+                "titleSuffix": "",
+                "descriptionFooter": "",
+                "categoryAllowlist": null,
+                "excludedListingIds": [],
+            } }),
+            MESSAGE => json!({ "expectedStreamVersion": 0, "shippedMessage": {
+                "enabled": true,
+                "template": "{trackingLink}",
+            } }),
+            MAPPING => json!({
+                "expectedStreamVersion": 0,
+                "decision": "reject",
+                "targetKey": null,
+            }),
+            STAMP => json!({ "amount": "0.78" }),
+            path => panic!("nothing is said of {path}"),
+        };
+        asked(rule, id, query, permissions, body.to_string()).await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        id: &str,
+        query: &str,
+        permissions: &[&'static str],
+        body: String,
     ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
@@ -203,6 +321,7 @@ mod tests {
         );
         let path = rule.path.split('/').map(|segment| match segment {
             "{id}" | "{connectionId}" => id,
+            "{dimension}" => "category",
             segment => segment,
         });
         let call = Call {
@@ -214,8 +333,18 @@ mod tests {
             }),
             params: rule.params(&path.collect::<Vec<_>>().join("/")),
             query: Query::parse(Some(query)),
-            headers: HeaderMap::new(),
-            body: Body::empty(),
+            headers: if rule.path == HISTORY {
+                HeaderMap::from_iter([
+                    (header::CONTENT_TYPE, HeaderValue::from_static("text/csv")),
+                    (
+                        HeaderName::from_static("idempotency-key"),
+                        HeaderValue::from_static("0aa1b2c3-d4e5-4f60-ab12-0123456789ab"),
+                    ),
+                ])
+            } else {
+                HeaderMap::new()
+            },
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
@@ -232,10 +361,15 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let told = answered(rule, "chn_1", "", &ALL).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            // Three routes answer whatever keeps them from reading.
+            // Some routes answer whatever keeps them from reading.
             let failed = match rule.path {
-                CONNECTION => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
+                KEEP | RESTORE => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 DIFFERENCES => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+                CONNECTION | PAUSE => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
+                _ if rule.method != Method::GET => {
+                    assert!(told.is_err(), "{} {}", rule.method, rule.path);
+                    continue;
+                }
                 DRIFT => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -277,6 +411,77 @@ mod tests {
             assert_eq!(refused.body["error"]["code"], code, "{path} {query}");
         }
         assert!(answered(rule(OPERATIONS), &long, "", &ALL).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_change_that_says_nothing_is_refused_without_the_database() {
+        let mut changes = 0;
+        for rule in CONTEXT.mount.rules {
+            // A pause is what says nothing.
+            if rule.method == Method::GET || rule.path == PAUSE {
+                continue;
+            }
+            changes += 1;
+            let code = match rule.path {
+                SETTINGS | MESSAGE | MAPPING => "invalid_input",
+                KEEP | RESTORE | DIFFERENCES => "invalid-command",
+                HISTORY => "invalid-history-file",
+                _ => "invalid-input",
+            };
+            for body in ["", "{", "null", "[]", "{}", r#"{"more":1}"#] {
+                let refused = asked(rule, "chn_1", "", &ALL, body.into()).await.unwrap();
+                assert_eq!(
+                    refused.status,
+                    StatusCode::BAD_REQUEST,
+                    "{} {body}",
+                    rule.path
+                );
+                assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
+            }
+        }
+        assert_eq!(changes, 10);
+    }
+
+    #[tokio::test]
+    async fn a_pause_says_nothing_besides() {
+        let long = "a".repeat(129);
+        for (id, body, status) in [
+            ("chn_1", "", StatusCode::INTERNAL_SERVER_ERROR),
+            ("chn_1", "\u{feff}", StatusCode::INTERNAL_SERVER_ERROR),
+            ("chn_1", "\u{feff}\u{feff}", StatusCode::BAD_REQUEST),
+            ("chn_1", " ", StatusCode::BAD_REQUEST),
+            ("chn_1", "{}", StatusCode::BAD_REQUEST),
+            (long.as_str(), "", StatusCode::BAD_REQUEST),
+        ] {
+            let told = asked(rule(PAUSE), id, "", &ALL, body.into()).await.unwrap();
+            assert_eq!(told.status, status, "{id} {body:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_may_ask_for_more_than_the_mount_does() {
+        for (method, path, needs) in [
+            (Method::POST, HISTORY, "orders.view"),
+            (Method::POST, HISTORY, "listings.view"),
+            (Method::POST, HISTORY, "orders.manage"),
+            (Method::POST, SALES, "orders.view"),
+            (Method::POST, SALES, "orders.manage"),
+            (Method::POST, TO_CHECK, "orders.view"),
+            (Method::POST, TO_CHECK, "orders.manage"),
+            (Method::PUT, STAMP, "orders.view"),
+            (Method::PUT, STAMP, "inventory.view"),
+            (Method::PUT, STAMP, "payouts.view"),
+        ] {
+            let mut rules = CONTEXT.mount.rules.iter();
+            let rule = rules.find(|rule| rule.path == path && rule.method == method);
+            let mut permissions = ALL.to_vec();
+            permissions.retain(|permission| *permission != needs);
+            // Whoever may not change it is not told what is wrong with what they said.
+            let refused = asked(rule.unwrap(), "chn_1", "", &permissions, "{".into()).await;
+            let refused = refused.unwrap();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path} {needs}");
+            assert!(refused.headers.is_empty(), "{path}");
+        }
     }
 
     #[tokio::test]

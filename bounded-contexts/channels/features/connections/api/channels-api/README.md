@@ -1,9 +1,10 @@
 # Channels API
 
-Thirteen reads of a seller's sales channels under `/api/channels`, for the
+Thirteen reads and eleven changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
-stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. Both read the same tables, so
-requests may be split between them. Nothing here writes, asks a channel, or reads a credential.
+stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
+`PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
+the same locks, so requests may be split between them. Nothing here asks a channel or reads a credential.
 
 | Route | Handler |
 | --- | --- |
@@ -20,6 +21,17 @@ requests may be split between them. Nothing here writes, asks a channel, or read
 | `GET /publication` | `publication.rs` |
 | `GET /publication/{connectionId}` | `publication.rs` |
 | `GET /sale-earnings` | `earnings.rs` |
+| `POST /connections/{id}/pause` | `connections.rs` |
+| `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
+| `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
+| `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
+| `POST /order-history` | `history/upload.rs` and `history/file.rs` |
+| `POST /connections/{connectionId}/automatic-sales` | `sale_changes.rs` |
+| `POST /connections/{connectionId}/orders-to-check` | `sale_changes.rs` |
+| `PUT /publication/{connectionId}/settings` | `configuration.rs` |
+| `PUT /publication/{connectionId}/shipped-message` | `configuration.rs` |
+| `POST /publication/{connectionId}/mappings/{dimension}/{sourceKey}/decision` | `configuration.rs` |
+| `PUT /sale-earnings/stamp-cost` | `earnings/stamp.rs` |
 
 The host relays every other request under `/api/channels`. `LEFT` in `incumbent_tests.rs` names the
 context's reads among them, and these are the reasons:
@@ -31,10 +43,14 @@ context's reads among them, and these are the reasons:
    through the connector's authority, which may end a pairing.
 4. The count for staff reads the table that keeps the credentials.
 
+Every other change stays there too: connecting and ending a connection, selling through it again, pairing a
+connector, a sync by hand, and everything of eBay but a pause and the answer to a difference. So does
+`attention/resolve`, because it also applies a changed health policy, which is the worker's.
+
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
 
-## Who may read what
+## Who may read and change what
 
 1. Every read needs `channels.view` and tells only of the session's account. Another account's connection
    is not found.
@@ -42,11 +58,15 @@ what channels send have prefixes of their own and stay with the TypeScript API.
    `market-coverage` needs `inventory.view`. `sale-earnings` needs `orders.view`, `inventory.view` and
    `payouts.view`, because costs and fees together show a seller's margins. As in the TypeScript API, the handler asks for these, so a
    caller without one is refused after the wait for what it named.
-3. Where a credential is kept is no part of any answer. A connection is told without it.
+3. Every change needs `channels.manage`. The two of sales need `orders.view` and `orders.manage` too, and
+   what a stamp costs needs what `sale-earnings` does. An uploaded history needs `orders.view`,
+   `orders.manage` and `listings.view`. A connection of another account is not found, and
+   neither is one to another channel than TCGplayer where the change is of its sales or its message.
+4. Where a credential is kept is no part of any answer. A connection is told without it.
 
 What somebody changed on eBay itself, and the listings that ended there, are read from what the last looks at
-each listing found. Nothing here looks at eBay, and what was found before is told whether or not the workers
-still look.
+each listing found, and an answer is to that look. Nothing here looks at eBay, and what was found before is told
+whether or not the workers still look.
 
 One connection is told from its events, because a caller may ask right after a change. Every other read is
 of the pages the projections write. The shapes of those events are `connection-runner`'s and are not
@@ -55,6 +75,47 @@ written twice. How health is stored is `connection-health-runner`'s.
 What a sale earned is worked out from what the channels told and what Fulfillment, Inventory, Ordering and
 Settlement keep of the same sale: its labels, its cost, and what was sold on Chase Sets itself. Each is
 read by the statements of the context that owns it, which `incumbent_tests.rs` compares with its source.
+
+## What a change does
+
+1. Settings, the message for a shipped order and the decision on a mapping are events of
+   `channels.channel-publication-configuration-{connectionId}`. The caller names the version they have seen,
+   and any other is 409 `stream-version-conflict`. What is said again as it is stores nothing and is
+   `unchanged`. A decision the mapping's state does not allow is 200 with `refused` and its code. The whole
+   history is read first, and one that holds an event nobody can read is 500 and stays as it is.
+2. Turning automatic sales on fixes from when they count: now, or the time of the newest live export where
+   that is later and known. It is one transaction under the advisory lock that whatever settles the
+   connection's history takes. Sales already read since then are marked to be read once more, and the
+   orders that wait to ship are listed again from the start. Turning them on again keeps the time.
+3. An answer for an order closes what is open of it, under the lock of the connection's row in
+   `channel_order_consumer`. An order that is being worked on is 409 `order-busy`. `record` closes only what
+   was sold while stock was read, and lets the workers record it.
+4. What a stamp costs is an event of `channels.stamp-cost-{accountId}`, stored only where the figure differs.
+5. An answer to a difference is one transaction: the event of
+   `channels.channel-drift-decision-{connectionId}-{channelListingId}`, the row of `channel_drift_decisions`
+   that says the same, and the name the caller gave it. The same name with the same answer is answered as before
+   and stores nothing twice; with another answer it is 409 `operation-reused`. The caller names how many
+   answers they have seen, and what the channel showed and Chase Sets wanted. An answer to anything else is 409
+   `stale-decision`, `stale-fingerprints` or `ineligible`.
+6. To keep a difference stores that the seller accepts it. To restore a listing queues what Chase Sets wants
+   once more in `channel_outbound_operations`, in the same transaction and under the lock of the listing's lane.
+   Where something is still on its way to the channel, nothing is stored and the answer is 503 `unavailable`.
+   The workers and the seller's connector send what is queued.
+7. `listing-differences` takes up to a page of keys. Each is answered in a transaction of its own, so one that has
+   moved on keeps no other from being settled, and the answer counts both.
+8. For eBay an answer is kept with the look it is for, and says `sending` where something was queued. A listing
+   that ended there can only be marked as seen. What is to be sent is queued before the answer is kept, each in
+   a transaction of its own. The same answer again finds what was queued and queues nothing twice.
+9. A file of past orders adds those nobody has told of: neither an earlier file, nor a connector, nor a sale that
+   was read. It is one transaction under the lock of the account's row in `channel_tcgplayer_seller_binding_accounts`,
+   which an account that closes takes too, and is 409 `attempt-conflict` after that. The caller names an upload
+   by a random UUID in `Idempotency-Key`. The same name with the same orders is answered as before, and with
+   others it is 409 too. No stock changes, and nothing is an event.
+10. A pause is an event of `channels.connection-{id}`, and the answer tells the connection as it is after it, with
+    the receipt of that event. One that is paused already stores nothing. One that never sold is 409
+    `invalid-transition`, and one that ended is 409 `connection-disconnected`.
+11. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+    the TypeScript API.
 
 ## Database access
 
@@ -87,7 +148,21 @@ The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_UR
    `event_subscription_checkpoints`. The events of a connection name where its credential is kept, never
    the credential, and no answer tells it.
 
-And in the others on:
+The changes need these too:
+
+1. `INSERT` and `UPDATE` on `channel_order_absorption`, `channel_drift_decisions`, `channel_outbound_lanes`,
+   `channel_outbound_operations` and `channels_ebay_listing_looks`.
+2. `UPDATE` on `channel_order_attention`, `channel_order_history_scans` and `channel_order_observations`, and on
+   `channel_reconciliation_state`, `channel_reconciliation_items` and `channels_channel_listing_links`, whose
+   rows an answer only locks.
+3. `SELECT` and `INSERT` on `channel_drift_decision_operations`, and `SELECT` and `UPDATE` on
+   `channel_order_consumer`, whose row is only locked, and on `channel_order_history_members`.
+4. `INSERT` on `channel_order_history`, `SELECT` and `INSERT` on `channel_order_history_revisions`, and
+   `SELECT`, `INSERT` and `UPDATE` on `channel_order_history_files` and `channel_tcgplayer_seller_binding_accounts`.
+5. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
+   on `event_store_events_global_position_seq`.
+
+In the other contexts it needs `SELECT` on:
 
 1. Fulfillment: `fulfillment_postage_label_operations` and
    `fulfillment_channel_fulfillment_record_tenant_resolutions`.
@@ -113,16 +188,28 @@ And in the others on:
 6. What sales earned takes `days` of 7, 30 or 90, 30 unless asked, and an `offset` up to 10,000. Any other is
    400 `invalid-input`. A sale of which a part is not known is told with what is missing, and is left out of
    the totals.
-7. A database that fails is 503 for the two reads of a comparison, and 500 for every other. So is a row
+7. A database that fails is 503 for the two reads of a comparison and the three answers to one, and 500 for
+   every other. So is a row
    that cannot be read. No answer says a reason. The TypeScript puts `no-store` on a failed
    `automatic-sales`, `order-history`, `sync/holds`, `market-coverage` and `sale-earnings` too, where this
    host says what it says of every failure, `private, no-cache`.
 8. A read that names the writes it must see waits for the projections in `routes.rs`. One connection and
    one publication wait for their own alone.
-9. Why a quantity may not go up on TCGplayer is read as `sync/holds` is asked, per connection. The first of
-   these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
-   for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
-   none is true any more, the changes that still wait are not told.
+9. A change whose words hold the character NUL or half a surrogate pair is 400 `invalid_input`. The
+   TypeScript takes them and answers 500 when the database refuses them, or 503 for an answer to a difference.
+   There half a surrogate pair is `invalid-command`, also in a key, which the TypeScript finds nobody has.
+10. A change asks for the connection alone, where the TypeScript reads a page of its publication first. So
+    rows of that page that cannot be read do not stop a change here.
+11. A file of past orders is `text/csv` of at most 262,144 bytes, 500 lines and 100 orders. Any other kind is
+    415, and more bytes are 413, where the TypeScript answers 500. What is wrong with a file is 400
+    `invalid-history-file` with the reason, the row and the column. The name of a column is told up to 80 UTF-16
+    units, and one that would end in half a character ends before it. The TypeScript tells the half.
+12. A pause looks at the connection once more where somebody changed it between the look and the event, and
+    answers what it is then. The TypeScript answers 500, and the same pause sent again finds what was stored.
+13. Why a quantity may not go up on TCGplayer is read as `sync/holds` is asked, per connection. The first of
+    these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
+    for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
+    none is true any more, the changes that still wait are not told.
 
 ## Proof
 

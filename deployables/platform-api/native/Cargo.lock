@@ -347,6 +347,8 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-drift-runner",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
@@ -369,6 +371,74 @@ dependencies = [
 name = "chase-sets-channels-connection-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-channels-desired-state-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "chase-sets-channels-drift-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-channels-sync-run-runner",
+ "chase-sets-channels-tcgplayer-order-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-channels-live-export-snapshot-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sku-read-port",
+ "chase-sets-inventory-live-export-checker",
+ "chase-sets-marketplace-inbound-clamp-releaser",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-channels-observation-retry-runner"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "chase-sets-channels-sync-run-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-channels-tcgplayer-order-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sale-recorder",
  "chase-sets-projection-runner",
  "serde_json",
 ]
@@ -685,6 +755,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-channel-sale-recorder"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-inventory-channel-sku-read-port"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-inventory-channel-sku-rematch-runner"
 version = "0.1.0"
 dependencies = [
@@ -700,6 +791,23 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-inventory-import-retention-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+]
+
+[[package]]
+name = "chase-sets-inventory-live-export-checker"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-inventory-import-retention-runner",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -751,6 +859,16 @@ dependencies = [
  "unicode-normalization",
  "unicode-properties",
  "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-inbound-clamp-releaser"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

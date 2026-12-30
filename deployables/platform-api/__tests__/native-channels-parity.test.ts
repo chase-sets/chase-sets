@@ -3,6 +3,11 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/channels-reads");
 const earnings = () => import("./native-parity/channels-earnings");
 const changes = () => import("./native-parity/channels-changes");
+const writes = () => import("./native-parity/channels-writes");
+const limits = () => import("./native-parity/channels-write-limits");
+const answers = () => import("./native-parity/channels-answers");
+const pauses = () => import("./native-parity/channels-pauses");
+const uploads = () => import("./native-parity/channels-uploads");
 
 describeParity(
   "the native host answers for Channels",
@@ -23,6 +28,36 @@ describeParity(
     "how a scan stands": async () => (await changes()).scans,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
+    "how a connection publishes is changed": async () => (await writes()).configured,
+    "mappings are decided": async () => (await writes()).mapped,
+    "a configuration nobody can read": async () => (await writes()).damaged,
+    "automatic sales on and off": async () => (await writes()).absorbed,
+    "orders the seller looked at": async () => (await writes()).looked,
+    "what a stamp costs": async () => (await writes()).stamped,
+    "changes nobody can make": async () => (await limits()).refusals,
+    "every caller on every change": async () => (await limits()).writers,
+    "changes that wait": async () => (await limits()).heldUp,
+    "a host that dies while it writes": async () => (await limits()).failures,
+    "a store somebody changed": async () => (await answers()).found,
+    "differences one by one": async () => (await answers()).oneByOne,
+    "answers nobody can read": async () => (await answers()).unread,
+    "many differences": async () => (await answers()).together,
+    "what was changed on eBay": async () => (await answers()).looks,
+    "answers nobody can give": async () => (await answers()).refusals,
+    "every caller on every answer": async () => (await answers()).writers,
+    "answers that wait": async () => (await answers()).heldUp,
+    "a host that dies while it answers": async () => (await answers()).failures,
+    "a connection that is paused": async () => (await pauses()).pauses,
+    "pauses nobody can make": async () => (await pauses()).refusals,
+    "pauses that wait, and a host that dies": async () => (await pauses()).failures,
+    "files of orders": async () => (await uploads()).uploads,
+    "files nobody can read": async () => (await uploads()).refusals,
+    "every caller with a file": async () => (await uploads()).uploaders,
+    "files that wait, and a host that dies": async () => (await uploads()).failures,
     "everything stored": async () => (await changes()).stored,
+    "many changes at once": async () => (await limits()).races,
+    "many answers at once": async () => (await answers()).races,
+    "many files at once": async () => (await uploads()).races,
+    "many pauses at once": async () => (await pauses()).races,
   },
 );
