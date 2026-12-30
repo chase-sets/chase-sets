@@ -1638,8 +1638,8 @@ async fn operator_pages() {
             "/api/catalog/dimensions/bulk-lifecycle/preview",
             json!({ "action": "deprecate", "selection": { "mode": "ids", "ids": ["dim_seed"] } }),
         ),
-        // The refused publish: this item has no display template, so Catalog changes nothing.
-        ("/api/catalog/items/cat_named_untemplated/publish", json!({})),
+        // The refused publish: this item's blueprint is not active, so Catalog changes nothing.
+        ("/api/catalog/items/cat_named_ready/publish", json!({})),
         // The refused change of who opens support case photos: this sign-in is too old for it.
         (
             "/api/identity/account-capabilities/grant",

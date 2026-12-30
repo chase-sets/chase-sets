@@ -348,8 +348,8 @@ const REFUSED = [
   {
     name: "publish",
     session: "staff",
-    path: "/catalog/catalog-items/cat_named_untemplated",
-    words: "the name buyers see",
+    path: "/catalog/catalog-items/cat_named_ready",
+    words: "blueprint must be active before publish",
     async press(page) {
       await page.getByRole("button", { name: "Publish", exact: true }).first().click();
       const publish = page.getByRole("dialog").getByRole("button", { name: "Publish", exact: true });
