@@ -1947,20 +1947,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     params: Readonly<{
       accountId: string;
       inventoryItemId: string;
-      catalogItemId: string;
-      productId: string;
-      selectedOptions: readonly { dimensionId: string; optionId: string }[];
-      gradedCard?: MarketplaceListingState["gradedCard"];
+      recorded: Awaited<ReturnType<typeof resolveInventoryRecordedItem>>;
       storageLocationId: string;
       storageLocationName: string;
       shipFromCode: string;
       shipFromAddress: AddressSnapshot;
-      totalQuantity: number;
-      acquisitionCostAmount: string | null;
-      acquisitionCostCurrencyCode?: string | null;
     }>,
   ) {
-    const cost = parseAcquisitionCostSnapshot(params.acquisitionCostAmount, params.acquisitionCostCurrencyCode);
+    const { recorded } = params;
+    const cost = parseAcquisitionCostSnapshot(recorded.acquisitionCostAmount, recorded.acquisitionCostCurrencyCode);
     const address = parseShipFromAddressSnapshot(params.shipFromAddress);
     assert(address, "Ship-from address is required.");
     // A snapshot bridges projection lag for the account's own stock. Each statement changes an existing row
@@ -1996,6 +1991,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (location.rows.length === 0) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
+    // The item row takes the quantity together with the version of the item's history it was read at, and only over
+    // an older one. The projection adds each later fact's difference and skips the facts the quantity already holds,
+    // so no fact counts twice and an older read never replaces a newer row.
     const item = await deps.db.query(
       `INSERT INTO marketplace_supply_items (
          item_id,
@@ -2010,7 +2008,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          acquisition_cost_currency_code,
          last_stream_version,
          updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, now())
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
        ON CONFLICT (item_id) DO UPDATE SET
          catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id,
          product_id = EXCLUDED.product_id,
@@ -2020,28 +2018,37 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          total_quantity = EXCLUDED.total_quantity,
          acquisition_cost_amount = EXCLUDED.acquisition_cost_amount,
          acquisition_cost_currency_code = EXCLUDED.acquisition_cost_currency_code,
+         last_stream_version = EXCLUDED.last_stream_version,
          updated_at = EXCLUDED.updated_at
        WHERE marketplace_supply_items.account_id = EXCLUDED.account_id
+         AND marketplace_supply_items.last_stream_version < EXCLUDED.last_stream_version
        RETURNING item_id`,
       [
         params.inventoryItemId,
         params.accountId,
-        params.catalogItemId,
-        params.productId,
-        JSON.stringify(params.selectedOptions),
-        params.gradedCard ? JSON.stringify(params.gradedCard) : null,
-        params.storageLocationId,
-        params.totalQuantity,
+        recorded.catalogItemId,
+        recorded.productId,
+        JSON.stringify(recorded.selectedOptions),
+        recorded.gradedCard ? JSON.stringify(recorded.gradedCard) : null,
+        recorded.storageLocationId,
+        recorded.totalQuantity,
         cost.acquisitionCostAmount,
         cost.acquisitionCostCurrencyCode,
+        recorded.streamVersion,
       ],
     );
-    if (item.rows.length === 0) {
+    if (item.rows.length > 0) return;
+    // Nothing written: the account's row is as new already, or the row is another account's.
+    const owned = await deps.db.query(
+      "SELECT item_id FROM marketplace_supply_items WHERE item_id = $1 AND account_id = $2",
+      [params.inventoryItemId, params.accountId],
+    );
+    if (owned.rows.length === 0) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
   }
 
-  /** Inventory alone says how an item is graded and what it selects; a create request's own values are never written. */
+  /** Inventory alone says what an item is and how many there are; a request's or a message's own values are never written. */
   async function resolveInventoryRecordedItem(params: Readonly<{ accountId: string; inventoryItemId: string }>) {
     const authority = deps.inventoryItemGradedCardAuthority;
     if (!authority) throw new Error("Inventory graded item details are unavailable.");
@@ -2656,7 +2663,16 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         "Listing quantity caps cannot exceed created available inventory.",
       );
       const recorded = await resolveInventoryRecordedItem(params);
-      await upsertBatchInventorySnapshot({ ...params, gradedCard: recorded.gradedCard });
+      await upsertBatchInventorySnapshot({
+        accountId: params.accountId,
+        inventoryItemId: params.inventoryItemId,
+        // An item recorded before selections were kept has none of its own; the import row that uses it has.
+        recorded: { ...recorded, selectedOptions: params.selectedOptions },
+        storageLocationId: params.storageLocationId,
+        storageLocationName: params.storageLocationName,
+        shipFromCode: params.shipFromCode,
+        shipFromAddress: params.shipFromAddress,
+      });
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")
@@ -2697,7 +2713,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         params.listingIdOverride,
       );
       const prepare = async () => {
-        const { gradedCard, selectedOptions } = await resolveInventoryRecordedItem(params);
+        const recorded = await resolveInventoryRecordedItem(params);
         const current = await resolveInventoryCurrentItem(params, context);
         // The snapshot only bridges projection lag; a page showing anything other than what Inventory records
         // now is told so rather than listing something else.
@@ -2721,17 +2737,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         await upsertBatchInventorySnapshot({
           accountId: params.accountId,
           inventoryItemId: params.inventoryItemId,
-          catalogItemId: current.catalogItemId,
-          productId: current.productId,
-          selectedOptions,
-          gradedCard,
+          recorded,
           storageLocationId: current.storageLocation.storageLocationId,
           storageLocationName: current.storageLocation.name,
           shipFromCode: current.storageLocation.shipFromCode,
           shipFromAddress: current.storageLocation.shipFromAddress,
-          totalQuantity: current.totalQuantity,
-          acquisitionCostAmount: current.acquisitionCostAmount,
-          acquisitionCostCurrencyCode: current.acquisitionCostCurrencyCode,
         });
       };
       return createListingWithSource(
