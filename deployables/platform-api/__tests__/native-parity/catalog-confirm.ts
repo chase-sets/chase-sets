@@ -28,7 +28,7 @@ export async function confirmed(bench: Bench) {
   for (const [table, name, key] of [
     ["catalog_reference_types", "name", "reference_type_id"],
     ["catalog_reference_records", "name", "reference_record_id"],
-    ["catalog_item_display_identities", "title", "catalog_item_id"],
+    ["catalog_admin_catalog_item_list_pages", "title", "catalog_item_id"],
   ])
     for (const side of sides)
       await databases.on(side, "catalog").query(`UPDATE ${table} SET ${name} = ${name} || ' ' || ${key}`);
