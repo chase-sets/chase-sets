@@ -807,7 +807,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "    applyBulkListingPriceUpdates: async (",
             "\n    },\n",
-            0x2d8c_c612_2714_3a68,
+            0xe5f5_5349_9d63_15e8,
         ),
         (
             ATTEMPT_TS,
