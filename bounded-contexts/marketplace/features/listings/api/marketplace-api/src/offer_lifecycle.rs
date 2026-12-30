@@ -130,7 +130,7 @@ pub struct Admission {
 impl Admission {
     /// What a caller is told while they are not.
     async fn closed(&self) -> Result<Option<Answer>, Failed> {
-        let load = async |sql: &'static str, binds: [&'static str; 1]| {
+        let load = async |sql: &str, binds: [&str; 1]| {
             let found = rows::all(&self.control, sql, &binds.map(Bind::Text)).await?;
             found.first().map(cohort).transpose()
         };

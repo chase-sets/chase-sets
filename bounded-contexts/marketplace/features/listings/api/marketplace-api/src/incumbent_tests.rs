@@ -52,6 +52,19 @@ const REVIEW_API: &str = include_str!("../../../../reviews/api/http.ts");
 const METRICS_API: &str = include_str!("../../../../seller-metrics/api/http.ts");
 const OFFER_ROUTES: &str = include_str!("../../../../offers/api/route.ts");
 const OFFER_ACCESS: &str = include_str!("../../../../offers/api/access.ts");
+const OFFER_RUNTIME: &str = include_str!("../../../../offers/api/runtime.ts");
+const OFFER_RESULTS: &str = include_str!("../../../../offers/api/attempt-result.ts");
+const OFFER_ADMISSION: &str = include_str!("../../../../offers/api/lifecycle-admission.ts");
+const OFFER_AUTHORITY: &str = include_str!("../../../../offers/api/managed-authority.ts");
+const OFFER_DOMAIN: &str = include_str!("../../../../offers/domain/domain.ts");
+const OFFER_CONTROLS: &str = include_str!("../../../../offers/domain/offer-seller-controls.ts");
+const OFFER_ABUSE: &str = include_str!("../../../../offers/domain/offer-abuse-policy.ts");
+const OFFER_VERSIONS: &str = include_str!("../../../../offers/domain/versioning.ts");
+const HOST_ADMISSION: &str =
+    include_str!("../../../../../../../deployables/platform-api/src/offer-lifecycle-admission.ts");
+const WITHHELD: &str = include_str!("../../../../../../../contracts/auth-context/index.ts");
+const ADDRESSES: &str =
+    include_str!("../../../../../../../contracts/primitives/address-snapshot.ts");
 const OFFER_POLICY_ROUTES: &str = include_str!("../../../../offer-policy/api/route.ts");
 const OFFER_PAYMENT_ROUTES: &str =
     include_str!("../../../../offer-payment-authorization/api/route.ts");
@@ -123,7 +136,11 @@ const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.j
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
 fn part(source: &str, from: &str, to: &str) -> String {
     let source = source.replace('\r', "");
-    assert_eq!(source.matches(from).count(), 1, "{from}");
+    // The whole of it where no beginning is named.
+    assert!(
+        from.is_empty() || source.matches(from).count() == 1,
+        "{from}"
+    );
     let (_, rest) = source.split_once(from).unwrap();
     let length = match to {
         "" => rest.len(),
@@ -1679,6 +1696,212 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }\n",
             0xb65d_4c7f_52a2_d547,
         ),
+        (
+            OFFER_ACCESS,
+            "export function requireOfferSubmitAccess(",
+            "\n}\n",
+            0xb462_4546_2ab8_6325,
+        ),
+        (
+            OFFER_ACCESS,
+            "export function requireOfferLifecycleAccess(",
+            "\n}\n",
+            0x0e7d_57df_c8b7_b399,
+        ),
+        (
+            OFFER_ROUTES,
+            "const offerLifecycleActions",
+            "\nfunction parseAcceptanceBatchOffers(",
+            0x004d_6fca_c808_613f,
+        ),
+        (
+            OFFER_ROUTES,
+            "function errorMessage(",
+            "\nfunction parseVersionSelection(",
+            0x1404_862c_dbb9_3d88,
+        ),
+        (
+            OFFER_ROUTES,
+            "function parseVersionSelection(",
+            "\nconst offerSubmissionAccountRateLimiter",
+            0x329f_e2af_0932_482c,
+        ),
+        (
+            OFFER_ROUTES,
+            "const offerSubmissionAccountRateLimiter",
+            "\nconst offerAcceptanceAccountRateLimiter",
+            0x38f4_c96c_c078_34cc,
+        ),
+        (
+            OFFER_ROUTES,
+            "function rateLimitAccountCommand(",
+            "\n}\n",
+            0x34b9_16fb_b779_7069,
+        ),
+        (
+            OFFER_ROUTES,
+            "  app.post(\"/offers/submitted/bulk\", ",
+            "\n  app.get(",
+            0xb601_8168_23a3_e703,
+        ),
+        (
+            OFFER_ROUTES,
+            "  app.post(\"/offers/submitted\", ",
+            "\n  return app;",
+            0x2a15_94a4_d3f1_f119,
+        ),
+        (
+            OFFER_ROUTES,
+            "  app.post(\"/offers/matches/:id/decline\", ",
+            "\n  });\n",
+            0x1363_41b3_c421_e98f,
+        ),
+        (
+            OFFER_RUNTIME,
+            "export class MarketplaceOfferSubmissionAwayError",
+            "\nexport class MarketplaceOfferAcceptanceReadinessError",
+            0xc465_9e9c_8f4d_105f,
+        ),
+        (
+            OFFER_RUNTIME,
+            "export class MarketplaceOfferLifecycleError",
+            "\nexport type MarketplaceOfferAcceptanceResult",
+            0xe264_5c98_5922_56b7,
+        ),
+        (
+            OFFER_RUNTIME,
+            "  async function getCatalogItemSnapshot(",
+            "\n  async function quoteOfferAcceptanceTerms(",
+            0xbaf9_a65c_2b11_6c90,
+        ),
+        (
+            OFFER_RUNTIME,
+            "  async function assertOfferLifecycleAdmitted(",
+            "\n  /** The first acceptance",
+            0xa746_62c4_9640_c9b0,
+        ),
+        (
+            OFFER_RUNTIME,
+            "    submitOffer: async (",
+            "\n    previewOfferAcceptanceTerms: async (",
+            0xaaff_685f_83e2_c430,
+        ),
+        (
+            OFFER_RESULTS,
+            "",
+            "\nexport const offerAcceptanceResultSchema",
+            0x02ef_8445_fee1_6e5e,
+        ),
+        (OFFER_ADMISSION, "", "", 0xc27b_ddc4_9d82_26e8),
+        (
+            OFFER_AUTHORITY,
+            "export class ManagedOfferConflictError",
+            "\nexport function createManagedOfferAuthority(",
+            0x1cfb_1d4c_ecbf_4810,
+        ),
+        (
+            OFFER_AUTHORITY,
+            "  async function load(",
+            "\n  }\n",
+            0xaf96_9e72_b438_930f,
+        ),
+        (
+            OFFER_AUTHORITY,
+            "  function guard(",
+            "\n  }\n",
+            0xcb23_eb57_736a_9c9e,
+        ),
+        (
+            OFFER_DOMAIN,
+            "function assert(",
+            "\nexport type MarketplaceOfferState",
+            0x9978_80fa_742c_f06d,
+        ),
+        (
+            OFFER_DOMAIN,
+            "export function decideManagedMarketplaceOffer(",
+            "\nfunction decideOffer(",
+            0xcf95_7090_8bf1_7157,
+        ),
+        (
+            OFFER_DOMAIN,
+            "    case \"SubmitOffer\":",
+            "\n    case \"AcceptOffer\":",
+            0x4ae4_0cfc_4f86_4c93,
+        ),
+        (
+            OFFER_DOMAIN,
+            "    case \"PauseOffer\":",
+            "\n    default:",
+            0xb14f_5df5_4467_4c42,
+        ),
+        (
+            OFFER_CONTROLS,
+            "function assert(",
+            "\nexport type MarketplaceOfferSellerControlState",
+            0x07d4_f24a_1b31_4d9e,
+        ),
+        (
+            OFFER_CONTROLS,
+            "export const decideMarketplaceOfferSellerControl",
+            "\n};\n",
+            0x20e2_67a1_0047_5e97,
+        ),
+        (
+            OFFER_CONTROLS,
+            "export const evolveMarketplaceOfferSellerControl",
+            "\n};\n",
+            0x04bf_d485_0cdc_10d4,
+        ),
+        (OFFER_ABUSE, "", "", 0x49f0_e977_daa5_11c0),
+        (
+            OFFER_VERSIONS,
+            "function normalizeRequiredText(",
+            "",
+            0x9594_4e76_91f2_1c46,
+        ),
+        (
+            OFFER_POLICY,
+            "export function assertBuyerOfferPolicySelection(",
+            "\n}\n",
+            0x1600_0328_4706_c689,
+        ),
+        (
+            OFFER_POLICY,
+            "export function assertBuyerOfferPolicyAdmission(",
+            "\n}\n",
+            0x1301_55e2_387d_cf6c,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export function marketplaceOfferCanonicalRequest(",
+            "\n}\n",
+            0x8e01_d370_3ad9_3535,
+        ),
+        (
+            HOST_ADMISSION,
+            "export function createOfferLifecycleAdmission(",
+            "",
+            0xda2b_4224_fcf9_d1ec,
+        ),
+        (
+            WITHHELD,
+            "export function permissionAwaitsEmailVerification(",
+            "\n}\n",
+            0x6968_c181_9229_4dc1,
+        ),
+        (
+            ADDRESSES,
+            "function normalizeRequiredText(",
+            "\nfunction normalizeAddressVerification(",
+            0x4f3f_c84b_f319_cfa3,
+        ),
+        (
+            ADDRESSES,
+            "export function normalizeAddressSnapshot(",
+            "\n}\n",
+            0x839b_8a27_ce84_bb75,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1736,17 +1959,10 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 35] = [
+const LEFT_CHANGES: [&str; 28] = [
     "POST /account/offer-policies/{id}/commands",
     "POST /account/offer-payment/commands",
-    "POST /account/offers/submitted/bulk",
-    "POST /account/offers/submitted/{id}/pause",
-    "POST /account/offers/submitted/{id}/resume",
-    "POST /account/offers/submitted/{id}/withdraw",
-    "POST /account/offers/submitted",
-    "PATCH /account/offers/submitted/{id}/price",
     "POST /account/offers/matches/{id}/accept",
-    "POST /account/offers/matches/{id}/decline",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
     "POST /account/listings",
@@ -2074,6 +2290,36 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(rule.refusals, read.unwrap().refusals, "{path}");
             continue;
         }
+        if let Some(own) = path
+            .strip_prefix("/account")
+            .filter(|own| own.starts_with("/offers/"))
+        {
+            assert_eq!(rule.refusals, words, "{path}");
+            let handler = match own.strip_prefix("/offers/submitted/:id/") {
+                Some(step) if step != "price" => {
+                    let registered = format!("app.post(\"{own}\", changeLifecycle(\"{step}\"));");
+                    assert_eq!(OFFER_ROUTES.matches(&registered).count(), 1, "{path}");
+                    part(OFFER_ROUTES, "  const changeLifecycle = ", "\n  };\n")
+                }
+                _ => {
+                    let method = rule.method.as_str().to_lowercase();
+                    let from = format!("app.{method}(\"{own}\", ");
+                    part(OFFER_ROUTES, &from, "\n  });\n")
+                }
+            };
+            // The handlers here ask whether a caller may, where a permission alone does not say it.
+            let (asks, access) = match own {
+                "/offers/submitted" => ("requireOfferSubmitAccess(c)", Access::SignedIn),
+                "/offers/matches/:id/decline" => {
+                    let asks = "requireOfferAccess(c, \"offers.manage\")";
+                    (asks, Access::Permission("offers.manage"))
+                }
+                _ => ("requireOfferLifecycleAccess(c)", Access::SignedIn),
+            };
+            assert_eq!(handler.matches(asks).count(), 1, "{path}");
+            assert_eq!(rule.access, access, "{path}");
+            continue;
+        }
         if let Some(own) = path.strip_prefix("/account") {
             let method = rule.method.as_str().to_lowercase();
             let handler = part(ROUTES, &format!("app.{method}(\"{own}\", "), "\n  });\n");
@@ -2099,7 +2345,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 23);
+    assert_eq!(count, 30);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
