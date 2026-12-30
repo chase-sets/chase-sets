@@ -8,7 +8,12 @@ import { listingErrorContract, type ListingErrorCode } from "../ui/listing-error
 import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-photo-line";
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
-import { MarketplaceListingEvidenceIncompleteError, MarketplaceSalesFeeQuoteStaleError } from "./runtime";
+import { RequestBodyDomainError } from "../../../support/request-support/json-body";
+import {
+  ListingPreconditionError,
+  MarketplaceListingEvidenceIncompleteError,
+  MarketplaceSalesFeeQuoteStaleError,
+} from "./runtime";
 import {
   AuthoredTextRejectedError,
   type AuthoredTextRejectionCode,
@@ -32,6 +37,8 @@ export const listingAttemptErrors: readonly ListingErrorCode[] = [
 ];
 
 function classifyListingError(error: unknown): ListingErrorCode | null {
+  // Not a Listing refusal: the central handler answers it in its own words.
+  if (error instanceof RequestBodyDomainError) throw error;
   if (error instanceof AuthoredTextRejectedError) return authoredTextListingErrorCodes[error.code];
   if (error instanceof MarketplaceListingRequestError) {
     switch (error.code) {
@@ -66,6 +73,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
         return null;
     }
   }
+  if (error instanceof ListingPreconditionError) return "command-rejected";
   if (error instanceof TypedIdBoundaryDomainError) return "id-invalid";
   if (error instanceof MarketplaceListingBulkPriceUpdatePolicyError) return "bulk-price-update-invalid";
   if (error instanceof MarketplaceEvidenceGovernanceError) {

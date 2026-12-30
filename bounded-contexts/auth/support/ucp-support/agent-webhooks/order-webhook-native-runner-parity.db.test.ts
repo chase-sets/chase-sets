@@ -30,6 +30,8 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
+import { readShipmentOrderId } from "../../../../fulfillment/features/shipments/api/shipment-order";
+import { readOrderBuyer } from "../../../../ordering/features/orders/api/order-buyer";
 import { module as authModule } from "../../../index";
 import { createAgentWebhookOrderResolvers } from "../../runtime-support/worker-jobs";
 import { AGENT_ORDER_WEBHOOK_PROJECTION as projection, AGENT_WEBHOOK_ORDER_SCOPE as orderRead } from "./index";
@@ -47,10 +49,14 @@ const roles = [
   "webhook_target_writer",
   "webhook_lease_writer",
   "webhook_orders_reader",
+  "webhook_shipments_reader",
   "webhook_grants_reader",
 ] as const;
 /** What the fixture calls the login of each role. */
-const logins = [...members, "target", "control", "orders", "grants"] as const;
+const logins = [...members, "target", "control", "orders", "shipments", "grants"] as const;
+type Login = (typeof logins)[number];
+/** The logins of the contexts whose stores a fact's handler reads. */
+const lookedUp = ["orders", "shipments", "grants"] as const satisfies readonly Login[];
 const schemas = [
   "webhook_ordering_events",
   "webhook_fulfillment_events",
@@ -58,6 +64,7 @@ const schemas = [
   "webhook_native",
   "webhook_control",
   "webhook_orders",
+  "webhook_shipments",
   "webhook_grants",
   "webhook_incumbent",
   "incumbent_control",
@@ -120,10 +127,15 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
 type Reads = Readonly<{
   sources: Record<Source, PgTransactionalPool>;
   orders: PgTransactionalPool;
+  shipments: PgTransactionalPool;
   grants: PgTransactionalPool;
+  /** Where the platforms of a target are looked up. */
+  clients: ReadonlyMap<PgTransactionalPool, PgTransactionalPool>;
 }>;
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+// The incumbent looks an order and its buyer's platforms up while the target's transaction is open, so `lookups` is
+// another pool of the same database.
+async function setup(raw: PgTransactionalPool, lookups: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
     expect(
@@ -161,12 +173,17 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       `GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO ${roles[i]}`,
     );
   }
-  // Ordering's two read models, as far as a fact's order and buyer are read from them.
-  const orders = pool("webhook_orders");
-  await orders.query(`CREATE TABLE ordering_order_pages (order_id text PRIMARY KEY, buyer_account_id text NOT NULL);
-        CREATE TABLE ordering_fulfillment_cancellation_inputs (order_id text PRIMARY KEY, shipment_id text NOT NULL);
-        GRANT SELECT ON ordering_order_pages,ordering_fulfillment_cancellation_inputs TO webhook_orders_reader`);
-  const grants = pool("webhook_grants");
+  // The orders and shipments a fact's buyer is looked up in: their events, and no read model of either context.
+  const orders = schemaPool(lookups, "webhook_orders"),
+    shipments = schemaPool(lookups, "webhook_shipments");
+  for (const [store, reader] of [
+    [orders, "webhook_orders_reader"],
+    [shipments, "webhook_shipments_reader"],
+  ] as const) {
+    await store.query(composeModuleSchemaSql({ schemaSql: "" }));
+    await store.query(`GRANT SELECT ON event_store_events TO ${reader}`);
+  }
+  const grants = schemaPool(lookups, "webhook_grants");
   await grants.query(composeModuleSchemaSql(identityModule));
   await grants.query("GRANT SELECT ON identity_linked_platform_authorizations TO webhook_grants_reader");
   const native = pool("webhook_native"),
@@ -186,33 +203,26 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO webhook_lease_writer",
   );
-  return { reads: { sources, orders, grants }, native, control, inc, otherControl, passwords };
+  const clients = new Map([
+    [native, schemaPool(lookups, "webhook_native")],
+    [inc, schemaPool(lookups, "webhook_incumbent")],
+  ]);
+  return { reads: { sources, orders, shipments, grants, clients }, native, control, inc, otherControl, passwords };
 }
 
 // The worker builds the subscriptions and the group from Auth's manifest, and
 // gives Auth the lookups of an order's buyer and of that buyer's platforms.
-function incumbent(target: PgTransactionalPool, { sources, orders, grants }: Reads) {
+function incumbent(target: PgTransactionalPool, { sources, orders, shipments, grants, clients }: Reads) {
+  const orderEvents = createPostgresEventStore({ pool: orders }),
+    shipmentEvents = createPostgresEventStore({ pool: shipments });
   const services = authModule.createServices(createProjectionAwarePool(target), {
     agentWebhookOrderResolvers: createAgentWebhookOrderResolvers({
       ordering: {
-        // Ordering's own lookups, which its package keeps.
-        resolveOrderRecipient: async (orderId) => {
-          const { rows } = await orders.query<{ buyer_account_id: string }>(
-            "SELECT buyer_account_id FROM ordering_order_pages WHERE order_id = $1 LIMIT 1",
-            [orderId],
-          );
-          return rows[0]?.buyer_account_id ?? null;
-        },
-        resolveShipmentOrderId: async (shipmentId) => {
-          const { rows } = await orders.query<{ order_id: string }>(
-            "SELECT order_id FROM ordering_fulfillment_cancellation_inputs WHERE shipment_id = $1 LIMIT 1",
-            [shipmentId],
-          );
-          return rows[0]?.order_id ?? null;
-        },
+        resolveOrderRecipient: (orderId) => readOrderBuyer(orderEvents, orderId),
+        resolveShipmentOrderId: (shipmentId) => readShipmentOrderId(shipmentEvents, shipmentId),
       },
       linkedAuthorizations: grants,
-      oauthClients: target,
+      oauthClients: clients.get(target)!,
     }),
   });
   const runners = authModule.buildSubscriptions!(services)
@@ -328,12 +338,12 @@ async function counts(db: PgQueryable) {
   );
 }
 
-/** `alone` names no context to read orders or grants from; `second` is another worker's pass. */
+/** `without` leaves out logins of contexts a handler reads; `second` is another worker's pass. */
 type ProbeInput = {
   step?: "recover" | "rebuild";
   retry?: string;
   checkpoint?: string;
-  alone?: true;
+  without?: readonly (typeof lookedUp)[number][];
   second?: true;
 };
 /** `killed` ends the process where it stands. */
@@ -382,7 +392,7 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        const named = endpoints.filter(([login]) => !input.alone || (login !== "orders" && login !== "grants"));
+        const named = endpoints.filter(([login]) => !input.without?.some((left) => left === login));
         proc.stdin.end(JSON.stringify({ ...Object.fromEntries(named), marker: config.marker, ...input }));
         if (!(await done)) {
           if (killed?.aborted) return "killed";
@@ -478,6 +488,10 @@ const facts: Record<Source, readonly (readonly [Fact, readonly string[]])[]> = {
     [cancelled({ orderId: "ord_2", buyerAccountId: "acc_b", reason: null }), ["agent_b ord_2 cancelled"]],
     [cancelled({ reason: undefined, cancelledAt: undefined }), both("ord_1", "cancelled")],
     [cancelled({ orderId: "ord_unknown" }), []],
+    // An order whose own first event names nobody, or is no creation, has no buyer.
+    [cancelled({ orderId: "ord_unnamed" }), []],
+    [cancelled({ orderId: "ord_number" }), []],
+    [cancelled({ orderId: "ord_late" }), []],
     [cancelled({ orderId: null }), []],
   ],
   fulfillment: [
@@ -493,6 +507,8 @@ const facts: Record<Source, readonly (readonly [Fact, readonly string[]])[]> = {
     [shipped({ shipmentId: "shp_2" }), ["agent_b ord_2 shipped"]],
     [shipped({ shipmentId: "shp_unread" }), []],
     [shipped({ shipmentId: "shp_unknown" }), []],
+    [shipped({ shipmentId: "shp_number" }), []],
+    [shipped({ shipmentId: "shp_late" }), []],
     [shipped({ shipmentId: undefined }), []],
     [delivered(), both("ord_1", "delivered")],
     [delivered({ buyerAccountId: undefined, trackingIdentifier: undefined }), both("ord_1", "delivered")],
@@ -528,14 +544,15 @@ it.skipIf(!config)(
   "queues agent platforms' order updates natively with the incumbent's deliveries, checkpoints, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing agent order webhook fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({ admin: config.url.href, lookups: config.url.href });
     try {
       const { reads, native, control, inc, otherControl, passwords } = await setup(
         pools.admin,
+        pools.lookups,
         config.marker,
         config.major,
       );
-      const { sources, orders, grants } = reads;
+      const { sources, grants } = reads;
       const context = {
         tenantId: "tnt_webhook_fixture",
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
@@ -555,10 +572,34 @@ it.skipIf(!config)(
         return fact!;
       }
 
-      await orders.query(`INSERT INTO ordering_order_pages (order_id,buyer_account_id) VALUES
-          ('ord_1','acc_b'),('ord_2','acc_c'),('ord_nobody','');
-        INSERT INTO ordering_fulfillment_cancellation_inputs (order_id,shipment_id) VALUES
-          ('ord_1','shp_1'),('ord_2','shp_2'),('ord_unread','shp_unread')`);
+      // What each order and shipment began with, and what came after, which decides nothing.
+      const begun = async (pool: PgTransactionalPool, streamId: string, ...events: [string, JsonObject][]) => {
+        await createPostgresEventStore({ pool }).appendToStream({
+          streamId,
+          expectedVersion: "no_stream",
+          context,
+          events: events.map(([eventType, payload]) => ({ eventType, payload })),
+        });
+      };
+      const orderCreated = (more: JsonObject): [string, JsonObject] => ["ordering.order.created", more];
+      for (const [id, ...events] of [
+        ["ord_1", orderCreated({ buyerAccountId: "acc_b" }), orderCreated({ buyerAccountId: "acc_c" })],
+        ["ord_2", orderCreated({ buyerAccountId: "acc_c" })],
+        ["ord_nobody", orderCreated({ buyerAccountId: "" })],
+        ["ord_unnamed", orderCreated({})],
+        ["ord_number", orderCreated({ buyerAccountId: 7 })],
+        ["ord_late", ["ordering.order.cancelled", {}], orderCreated({ buyerAccountId: "acc_b" })],
+      ] satisfies [string, ...[string, JsonObject][]][])
+        await begun(reads.orders, `ordering.order-${id}`, ...events);
+      const shipmentCreated = (more: JsonObject): [string, JsonObject] => ["fulfillment.shipment.created", more];
+      for (const [id, ...events] of [
+        ["shp_1", shipmentCreated({ orderId: "ord_1" }), shipmentCreated({ orderId: "ord_2" })],
+        ["shp_2", shipmentCreated({ orderId: "ord_2" })],
+        ["shp_unread", shipmentCreated({ orderId: "ord_unread" })],
+        ["shp_number", shipmentCreated({ orderId: 7 })],
+        ["shp_late", ["fulfillment.shipment.delivered", {}], shipmentCreated({ orderId: "ord_1" })],
+      ] satisfies [string, ...[string, JsonObject][]][])
+        await begun(reads.shipments, `fulfillment.shipment-${id}`, ...events);
       const link = async () => {
         for (const db of [native, inc])
           await db.query(`INSERT INTO identity_ucp_oauth_clients (client_id,platform_profile_url,webhook_callback_url,webhook_signing_secret)
@@ -601,9 +642,9 @@ it.skipIf(!config)(
         );
       };
 
-      const ts = (db = inc, c = otherControl) =>
+      const ts = (db = inc, c = otherControl, given: Reads = reads) =>
         leased(c, "webhook-incumbent", (ctx) =>
-          createProjectionGroupWorkerRunner(incumbent(db, reads)).runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          createProjectionGroupWorkerRunner(incumbent(db, given)).runOnce({ ...ctx, settleIdleCheckpoints: true }),
         );
       for (const [db, c] of [
         [inc, otherControl],
@@ -651,21 +692,46 @@ it.skipIf(!config)(
         };
         await run("empty");
 
-        // While no platform can be told anything, neither Ordering nor Identity is read.
+        // A pass of the incumbent while one of the stores it looks things up in can't be read.
+        const refuse = async () => {
+          throw new Error("unavailable");
+        };
+        const unavailable = { query: refuse, connect: refuse } as unknown as PgTransactionalPool;
+        const tsWithout = (store: "orders" | "shipments") => ts(inc, otherControl, { ...reads, [store]: unavailable });
+
+        // While no platform can be told anything, no other context is read.
         await append("ordering", cancelled({ orderId: "ord_unknown" }));
-        note("q", await probe({ alone: true }));
+        note("q", await probe({ without: lookedUp }));
         await ts();
         await parity();
         await link();
-        // Once one can, a fact whose reads are unavailable waits for them.
-        await append("ordering", cancelled());
-        const waiting = await unapplied();
-        note("u", await probe({ alone: true }));
-        expect(await unapplied()).toEqual(waiting);
-        expect((await quarantine(native)).poison).toEqual([]);
-        await run("u-available");
-        expect(await queued(native)).toEqual(both("ord_1", "cancelled"));
-        console.info("q, u: what is read elsewhere, and what waits for it");
+        // Once one can, a fact whose reads are unavailable waits for them on both sides.
+        for (const [tag, source, fact, store, told] of [
+          ["u", "ordering", cancelled(), "orders", both("ord_1", "cancelled")],
+          ["v", "fulfillment", shipped(), "shipments", both("ord_1", "shipped")],
+        ] as const) {
+          await append(source, fact);
+          const waiting = await unapplied();
+          note(tag, await probe({ without: [store] }));
+          note(
+            tag + "-incumbent",
+            await tsWithout(store).then(
+              () => "applied",
+              () => "waiting",
+            ),
+          );
+          expect(await unapplied()).toEqual(waiting);
+          expect({ deliveries: await deliveries(inc), reached: await reached(inc) }).toEqual(waiting);
+          for (const db of [native, inc]) expect(await quarantine(db)).toEqual({ blocked: [], poison: [] });
+          await run(tag + "-available");
+          expect((await queued(native)).slice(-2)).toEqual(told);
+        }
+        // Ordering is not asked about a shipment that names no order.
+        await append("fulfillment", shipped({ shipmentId: "shp_unknown" }));
+        note("w", await probe({ without: ["orders"] }));
+        await tsWithout("orders");
+        await parity();
+        console.info("q, u, v, w: what is read elsewhere, and what waits for it");
 
         const before = await last(native);
         for (const source of members) for (const [fact] of facts[source]) await append(source, fact);
@@ -915,24 +981,29 @@ it.skipIf(!config)(
         "empty=applied 0:0:0 0:0:0 0:0:0",
         "q=applied 1001:1:0 0:0:0 0:0:0",
         "u=page refused",
+        "u-incumbent=waiting",
         "u-available=applied 1002:1:0 0:0:0 0:0:0",
-        "a=applied 1022:20:0 2016:16:0 3007:7:0",
+        "v=page refused",
+        "v-incumbent=waiting",
+        "v-available=applied 1002:0:0 2001:1:0 0:0:0",
+        "w=applied 1002:0:0 2002:1:0 0:0:0",
+        "a=applied 1025:23:0 2020:18:0 3007:7:0",
         "b-incumbent=1",
         "b-incumbent-owns=ordering",
-        "b-native=applied 1023:0:0 2017:1:0 3007:0:0",
+        "b-native=applied 1026:0:0 2021:1:0 3007:0:0",
         "b-native-owns=fulfillment,payments",
         "x=contended",
         "k-killed=killed",
         "k-leased=contended",
-        "k=applied 1024:1:0 2017:0:0 3008:0:0",
+        "k=applied 1027:1:0 2021:0:0 3008:0:0",
         "j-refused=page refused",
-        "j=applied 1024:0:0 2018:1:0 3008:0:0",
-        "f-steps=reset,completed 1024:24:0 2018:18:0 3008:8:0",
+        "j=applied 1027:0:0 2022:1:0 3008:0:0",
+        "f-steps=reset,completed 1027:27:0 2022:22:0 3008:8:0",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "g-steps=reset,completed 1024:24:0 2018:18:0 3008:8:0",
-        "g-after=applied 1024:0:0 2018:0:0 3008:0:0",
+        "g-steps=reset,completed 1027:27:0 2022:22:0 3008:8:0",
+        "g-after=applied 1027:0:0 2022:0:0 3008:0:0",
         "s-orderId=page refused",
         "s-orderId-incumbent=1",
         "s-buyerAccountId=page refused",
@@ -945,8 +1016,8 @@ it.skipIf(!config)(
         "s-amount-incumbent=1",
         "s-data=source refused",
         "s-data-incumbent=stalled",
-        "s-data-mended=applied 1027:0:0 2019:0:0 3010:1:0",
-        "d=applied 1027:0:0 2019:0:0 3015:5:3",
+        "s-data-mended=applied 1030:0:0 2023:0:0 3010:1:0",
+        "d=applied 1030:0:0 2023:0:0 3015:5:3",
         "d-blocked=flag:0,object:0,text:1",
         "r-text=still blocked",
         "r-text-incumbent=still-blocked",

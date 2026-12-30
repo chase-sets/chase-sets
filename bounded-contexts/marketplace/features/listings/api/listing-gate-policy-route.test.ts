@@ -2,7 +2,10 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import type { JsonValue } from "@chase-sets/primitives/json";
 import type { MarketplaceApiEnv } from "../../../api";
+import { marketplaceListingGatePolicy } from "../domain/listing-gate-policy";
 import { createListingGatePolicyRoutes } from "./listing-gate-policy-route";
 
 const context = {
@@ -15,6 +18,7 @@ const context = {
 
 function createApp(policies: Partial<PolicyRuntime>, permissions: readonly string[], roleKey = "platform-admin") {
   const app = new Hono<MarketplaceApiEnv>();
+  app.onError(errorHandler);
   app.use("*", async (c, next) => {
     c.set("actor", {
       sessionId: "ses_test",
@@ -188,6 +192,35 @@ describe("marketplace listing-gate policy routes", () => {
     );
   });
 
+  it.each([
+    ["POST", "/", "createPolicyDocument", 201],
+    ["PUT", "/pol_1", "revisePolicyDocument", 200],
+  ] as const)(
+    "changes one limit at %s %s, and refuses a body that is no object",
+    async (method, path, command, status) => {
+      const stored: unknown[] = [];
+      // The policy's own rule decides, as it does behind the real runtime.
+      const store = async (...args: readonly unknown[]) => {
+        const { value } = args[command === "createPolicyDocument" ? 1 : 2] as { value: JsonValue };
+        stored.push(marketplaceListingGatePolicy.decodeValue(value));
+        return { documentId: "pol_1", version: 1 };
+      };
+      const app = createApp({ [command]: store }, ["platform-policy.manage"]);
+      const send = (body: string) =>
+        app.request(path, { method, body, headers: { "Content-Type": "application/json" } });
+
+      const changed = await send(JSON.stringify({ ...samplePolicyValue, maxListingEvidenceCount: 12 }));
+      expect(changed.status).toBe(status);
+      expect(stored).toEqual([{ ...samplePolicyValue, maxListingEvidenceCount: 12 }]);
+
+      for (const body of ["null", "[]", "{not json"]) {
+        const refused = await send(body);
+        expect([body, refused.status]).toEqual([body, 400]);
+        expect(await refused.json()).toMatchObject({ error: { code: "validation_failed" } });
+      }
+      expect(stored).toHaveLength(1);
+    },
+  );
   it("returns 404 for a document id that does not belong to this policy", async () => {
     const getPolicyDocument = vi.fn(async () => ({
       document_id: "pol_other",

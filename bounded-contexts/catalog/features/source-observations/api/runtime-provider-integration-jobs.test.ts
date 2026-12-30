@@ -147,13 +147,24 @@ describe("applied merge-candidate reference refresh", () => {
       ],
     } as const;
     vi.spyOn(mergeCandidates, "persistCatalogMergeCandidatesFromObservations").mockImplementation(
-      async (_rows, _context, options) => {
+      async (rows, _context, options) => {
         await options?.onProgress?.({ stage: "comparing-reviewed-candidates", completed: 1, total: 1 });
         await options?.onReviewedCatalogItemReferenceRefresh?.(refresh);
         await options?.onProgress?.({ stage: "linking-catalog-items", completed: 1, total: 1 });
         return {
           candidates: [],
-          exclusions: [],
+          exclusions: [
+            {
+              observationId: rows[0]!.observation_id,
+              code: "ambiguous-provider-scope" as const,
+              ...{ providerKey: "scryfall", unitKey: null, reason: "", matchingScopeRecordIds: [] },
+            },
+            {
+              observationId: "obs_of_an_earlier_import",
+              code: "unmapped-provider-scope" as const,
+              ...{ providerKey: "scryfall", unitKey: null, reason: "", matchingScopeRecordIds: [] },
+            },
+          ],
           reviewedEvidenceChangedCandidateIds: [refresh.candidateId],
           reviewedCatalogItemReferenceRefreshes: [refresh],
           reviewedCatalogItemReferenceRefreshesPendingApplication: 0,
@@ -235,7 +246,7 @@ describe("applied merge-candidate reference refresh", () => {
       status: "imported",
       observed: 1,
       reason:
-        "1 reviewed Catalog Merge Candidate kept its decision although provider evidence changed. 1 additive external Catalog Item reference was linked to its promoted Catalog Item; 1 external Catalog Item reference was already linked to its promoted Catalog Item; 1 external Catalog Item reference could not be linked because its Catalog Item cannot be modified; reviewed Catalog Item facts and identity were not rewritten.",
+        "1 of 1 imported products got no merge candidate: 1 matches more than one Catalog scope. 1 reviewed Catalog Merge Candidate kept its decision although provider evidence changed. 1 additive external Catalog Item reference was linked to its promoted Catalog Item; 1 external Catalog Item reference was already linked to its promoted Catalog Item; 1 external Catalog Item reference could not be linked because its Catalog Item cannot be modified; reviewed Catalog Item facts and identity were not rewritten.",
     });
   });
 });

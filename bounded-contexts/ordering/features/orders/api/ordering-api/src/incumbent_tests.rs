@@ -13,10 +13,18 @@ const ROUTES: &str = include_str!("../../route.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const CAPACITY: &str = include_str!("../../order-capacity.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const LIMITS: &str = include_str!("../../purchase-limits.ts");
+const CLAIMS: &str = include_str!("../../order-source-claims.ts");
+const ORDER: &str = include_str!("../../../domain/domain.ts");
+const COMMON: &str = include_str!("../../../domain/common.ts");
+const SOURCES: &str = include_str!("../../../../../../../contracts/checkout-order-source/index.ts");
 const REPUTATION: &str = include_str!("../../../integrations/reputation/reputation-queries.ts");
 const POSTAGE_ROUTES: &str = include_str!("../../../../postage-policies/api/route.ts");
 const POSTAGE_QUERIES: &str = include_str!("../../../../postage-policies/read-model/queries.ts");
 const POSTAGE_RUNTIME: &str = include_str!("../../../../postage-policies/api/runtime.ts");
+const POSTAGE: &str = include_str!("../../../../postage-policies/domain/domain.ts");
+const INSTANTS: &str =
+    include_str!("../../../../../../../contracts/primitives/iso-utc-timestamp.ts");
 const MEASURES: &str = include_str!("../../../../../../../contracts/product-measures/index.ts");
 const HOST: &str = include_str!("../../../../../../../deployables/platform-api/src/main.ts");
 const HOST_CONFIG: &str =
@@ -38,6 +46,7 @@ const WORDS: &str =
 const POSTAGE_WORDS: &str =
     include_str!("../../../../postage-policies/ui/localization/locales/en.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
@@ -176,6 +185,150 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport function buildPackagePlan(",
             0x268c_f7c5_a6ef_f3a6,
         ),
+        (
+            ROUTES,
+            "function requireCheckoutAccess(",
+            "\n}\n",
+            0x3539_1fc6_c23f_c1fd,
+        ),
+        (
+            ROUTES,
+            "function errorCode(",
+            "\n}\n",
+            0xc8d1_e1b6_5380_3bcf,
+        ),
+        (
+            ROUTES,
+            "app.get(\"/purchases/checkout/orders\"",
+            "\n  });\n",
+            0xd8e8_96e9_b998_df6a,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/purchases/:id/cancel\"",
+            "\n  });\n",
+            0xee7a_b887_553a_7b10,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/:id/cancel\"",
+            "\n  });\n",
+            0x7219_4666_04f2_b32f,
+        ),
+        (
+            RUNTIME,
+            "const cancelOrderAndReleaseLimits = (",
+            "\n    });\n",
+            0xc908_0d4b_a9e9_02eb,
+        ),
+        (
+            RUNTIME,
+            "const claimedOrderStreamStatus = ",
+            "\n  const completedOrderSourceResult",
+            0xdb5b_7b4f_3e7c_85e4,
+        ),
+        (
+            RUNTIME,
+            "findCheckoutOrderIds: async (",
+            "\n    },\n",
+            0xbc5b_c7b2_9b8d_6396,
+        ),
+        (
+            RUNTIME,
+            "cancelPurchase: async (",
+            "\n    recordPaymentDeadlineStarted:",
+            0xa329_d4ca_c90b_ed0b,
+        ),
+        (
+            RUNTIME,
+            "function paidOrderCancellationRefusal(",
+            "",
+            0xbd81_a184_264a_4578,
+        ),
+        (
+            LIMITS,
+            "export async function releasePurchaseLimitClaimsForOrder(",
+            "\n}\n",
+            0x7d91_7734_f5e9_55bc,
+        ),
+        (
+            LIMITS,
+            "export async function decrementPurchaseLimitUsage(",
+            "\n}\n",
+            0xc1a1_6719_6e8d_3984,
+        ),
+        (
+            CLAIMS,
+            "function mapOrderSourceClaim(",
+            "\nexport async function claimOrderSource(",
+            0x7ca8_6ab9_c904_5047,
+        ),
+        (
+            SOURCES,
+            "export function parseCheckoutOrderingSourceType(",
+            "\n}\n",
+            0x0c65_a22d_726d_18db,
+        ),
+        (
+            ORDER,
+            "case \"CancelOrder\":",
+            "\n    case \"MarkReadyForFulfillment\":",
+            0xd472_ca63_e1cf_4650,
+        ),
+        (
+            COMMON,
+            "export function normalizeRequiredText(",
+            "\n}\n",
+            0xc8e1_5324_fcd5_003d,
+        ),
+        (
+            POSTAGE_ROUTES,
+            "function readArray(",
+            "\nexport function createPostagePolicyRoutes(",
+            0xd690_9f9f_d402_2f21,
+        ),
+        (
+            POSTAGE_ROUTES,
+            "app.post(\"/preview\"",
+            "\n  });\n",
+            0x7d50_826a_7901_6da1,
+        ),
+        (
+            POSTAGE_ROUTES,
+            "app.post(\"/\", ",
+            "\n  return app;",
+            0x01f4_3e96_6166_f31b,
+        ),
+        (
+            POSTAGE_RUNTIME,
+            "export function createPostagePolicyRuntime(",
+            "\n    listPolicies: (params)",
+            0x4c4d_13a5_ac0e_1908,
+        ),
+        (
+            POSTAGE,
+            "const shippingOptions:",
+            "\nexport function mapPostagePolicyDomainError(",
+            0x51ee_93bb_ac7f_8047,
+        ),
+        (
+            MEASURES,
+            "export function buildPackagePlan(",
+            "",
+            0xece7_8e2e_1606_3f13,
+        ),
+        (
+            INSTANTS,
+            "const ISO_INSTANT_RE =",
+            "\n}\n",
+            0xaa84_3158_dd6d_2ab0,
+        ),
+        (
+            INSTANTS,
+            "export function isIsoInstant(",
+            "\n}\n",
+            0x1936_ec3c_c8f7_8f1d,
+        ),
         (HOST, "publicDelivery: {", "\n    },", 0xebc9_36e9_3c5c_db49),
         (
             HOST_CONFIG,
@@ -217,11 +370,15 @@ const FEATURES: [(&str, &str); 9] = [
     ("createChannelShippingPreferencesRoutes", PREFERENCES),
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(code: &str, mount: &str) -> Vec<String> {
-    let registered = code.split("app.get(\"").skip(1);
+type Route = (Method, String);
+
+/// What a function registers, with its parameters as a rule writes them.
+fn routes(code: &str, mount: &str) -> Vec<Route> {
+    let registered = code.split(" app.").skip(1);
     registered
         .map(|rest| {
+            let (method, rest) = rest.split_once("(\"").unwrap();
+            let method = Method::from_bytes(method.to_uppercase().as_bytes()).unwrap();
             let (path, _) = rest.split_once('"').unwrap();
             let segments = path
                 .split('/')
@@ -230,13 +387,21 @@ fn reads(code: &str, mount: &str) -> Vec<String> {
                     None => segment.to_owned(),
                 });
             let path = segments.collect::<Vec<_>>().join("/");
-            format!("{BASE}{mount}{}", path.trim_end_matches('/'))
+            let path = format!("{BASE}{mount}{}", path.trim_end_matches('/'));
+            (method, path)
         })
         .collect()
 }
 
-/// Every read a context mounts under one of these prefixes.
-fn mounted(api: &str, build: &str, prefixes: &[&str]) -> Vec<String> {
+fn sorted(mut routes: Vec<Route>) -> Vec<Route> {
+    routes.sort_unstable_by(|(method, path), (other, than)| {
+        (path, method.as_str()).cmp(&(than, other.as_str()))
+    });
+    routes
+}
+
+/// Every route a context mounts under one of these prefixes.
+fn mounted(api: &str, build: &str, prefixes: &[&str]) -> Vec<Route> {
     let code = part(api, build, "\n}\n");
     let code: String = code.split_whitespace().collect();
     let mut offered = Vec::new();
@@ -251,32 +416,36 @@ fn mounted(api: &str, build: &str, prefixes: &[&str]) -> Vec<String> {
             .find(|(name, _)| *name == function)
             .unwrap_or_else(|| panic!("{function} is not known here"));
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(&code, mount));
+        offered.extend(routes(&code, mount));
     }
-    offered.sort_unstable();
-    offered
+    sorted(offered)
 }
 
-/// Asked while a checkout is confirmed, which is a write the TypeScript still answers.
-const LEFT: [&str; 1] = ["/api/marketplace/account/purchases/checkout/orders"];
+/// A checkout, which the TypeScript still answers.
+const LEFT: [&str; 3] = [
+    "/api/marketplace/account/purchases/checkout",
+    "/api/marketplace/account/purchases/checkout/preview",
+    "/api/marketplace/account/purchases/{id}/cleanup-authority",
+];
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// Whether a rule would take a request.
+fn is_taken((method, path): &Route) -> bool {
+    let mut rules = CONTEXT.mount.rules.iter();
+    rules.any(|rule| rule.method == *method && takes(rule.path, path))
+}
+
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here() {
+fn every_route_is_here() {
     let mut offered = mounted(API, "export function buildOrderingApi(", &[""]);
     for left in LEFT {
-        assert!(offered.iter().any(|path| path == left));
-        let mut rules = CONTEXT.mount.rules.iter();
-        assert!(!rules.any(|rule| takes(rule.path, left)));
-        offered.retain(|path| path != left);
+        let left = (Method::POST, left.to_owned());
+        assert!(offered.contains(&left) && !is_taken(&left));
+        offered.retain(|route| *route != left);
     }
-    let here = CONTEXT.mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path.to_owned()
-    });
-    let mut here: Vec<String> = here.collect();
-    here.sort_unstable();
-    assert_eq!(here, offered);
+    let rules = CONTEXT.mount.rules.iter();
+    let here = rules.map(|rule| (rule.method.clone(), rule.path.to_owned()));
+    assert_eq!(sorted(here.collect()), offered);
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -288,7 +457,7 @@ fn takes(pattern: &str, path: &str) -> bool {
             .all(|(wanted, given)| wanted.starts_with(['{', ':']) || wanted == given)
 }
 
-/// The host relays what no rule matches. A read of Fulfillment that a rule would take must be relayed
+/// The host relays what no rule matches. A route of Fulfillment that a rule would take must be relayed
 /// by name.
 #[test]
 fn a_shipment_is_not_answered_as_a_sale() {
@@ -297,16 +466,9 @@ fn a_shipment_is_not_answered_as_a_sale() {
         "export function buildFulfillmentApi(",
         &["/account"],
     );
-    let rules = CONTEXT.mount.rules;
-    let taken: Vec<&str> = offered
-        .iter()
-        .filter(|path| rules.iter().any(|rule| takes(rule.path, path)))
-        .map(String::as_str)
-        .collect();
-    let relayed = CONTEXT.mount.relayed.iter().map(|one| {
-        assert_eq!(one.method, Method::GET);
-        one.path
-    });
+    let taken: Vec<Route> = offered.into_iter().filter(is_taken).collect();
+    let relayed = CONTEXT.mount.relayed.iter();
+    let relayed = relayed.map(|one| (one.method.clone(), one.path.to_owned()));
     assert_eq!(relayed.collect::<Vec<_>>(), taken);
 }
 
@@ -354,6 +516,42 @@ fn the_projections_are_those_the_workers_run() {
     assert_eq!(followed, run);
 }
 
+/// A read that is too early names what it waited for in the order of the TypeScript API: the
+/// context's own projections as its services list them, then the rest by the order they declare.
+#[test]
+fn the_projections_are_in_the_order_they_are_reported() {
+    let own = [
+        "ordering-postage-policy-projection",
+        "ordering-order-projection",
+        "ordering-order-transactional-email-projection",
+        "platform-policy-document-projection",
+    ];
+    let listed = concat!(
+        "projectors: [...accounts.projectors, ...postagePolicies.projectors, ",
+        "...orders.projectors, ...policies.projectors],"
+    );
+    assert_eq!(SERVICES.matches(listed).count(), 1);
+    let context = json(CONTEXT_JSON);
+    let mut declared: Vec<(u64, &str)> = ["eventSubscriptions", "eventReactions"]
+        .iter()
+        .flat_map(|kind| list(&context[kind]))
+        .map(|one| {
+            let name = one["projectionName"].as_str();
+            let name = name.or_else(|| one["reactionName"].as_str()).unwrap();
+            (one["order"].as_u64().unwrap(), name)
+        })
+        .collect();
+    declared.sort_unstable();
+    let mut names = own.to_vec();
+    for (_, name) in declared {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let followed: Vec<&str> = CONTEXT.mount.projections.iter().map(|it| it.name).collect();
+    assert_eq!(followed, names);
+}
+
 /// The reactions a read waits for, with what follows each of them.
 #[test]
 fn a_reaction_and_its_readers_handle_what_the_workers_handle() {
@@ -379,7 +577,7 @@ fn a_reaction_and_its_readers_handle_what_the_workers_handle() {
         let (on, reaction) = match rule.waits {
             Waits::On(on) => (on, None),
             Waits::Through { on, reaction } => (on, Some(reaction)),
-            Waits::None | Waits::All => panic!("{}", rule.path),
+            Waits::None | Waits::All => continue,
         };
         let reactions: Vec<&str> = on
             .iter()
@@ -408,7 +606,8 @@ fn a_reaction_and_its_readers_handle_what_the_workers_handle() {
     assert_eq!(followed, 2);
 }
 
-/// A read waits for the projections `context.json` names for its path, by name or by table.
+/// A read waits for the projections `context.json` names for its path, by name or by table, and for
+/// all of them where it names none.
 #[test]
 fn a_read_waits_for_what_the_context_names() {
     let context = json(CONTEXT_JSON);
@@ -429,6 +628,10 @@ fn a_read_waits_for_what_the_context_names() {
     let routes = list(&mount["readFreshnessRoutes"]);
     assert_eq!(routes.len(), 6);
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let path = rule.path.strip_prefix(BASE).unwrap();
         let expected: BTreeSet<String> = routes
             .iter()
@@ -436,6 +639,10 @@ fn a_read_waits_for_what_the_context_names() {
             .flat_map(|route| list(&route["dependencies"]))
             .map(named)
             .collect();
+        if expected.is_empty() {
+            assert_eq!(rule.waits, Waits::All, "{path}");
+            continue;
+        }
         let (Waits::On(on) | Waits::Through { on, .. }) = rule.waits else {
             panic!("{path}");
         };
