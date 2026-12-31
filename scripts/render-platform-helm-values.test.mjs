@@ -934,7 +934,7 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with one of its own among them and eleven after them.
+    // Staging lists production's groups in the same order, with one of its own among them and eighteen after them.
     const own = [
       "collision-case",
       "magic-link-email",
