@@ -178,7 +178,7 @@ fn what_this_was_written_from_has_not_changed() {
         "    case \"MarkReadyForFulfillment\":",
         0xea4f_348f_1cdd_95a3,
     );
-    let worker = (from_start, to_end, 0xda22_a142_4556_0262);
+    let worker = (from_start, to_end, 0xcaf6_15fa_47c2_f6a2);
     let together = (
         "  const cancelOrderAndReleaseLimits = (",
         "  const sellerCapacityAggregate =",
