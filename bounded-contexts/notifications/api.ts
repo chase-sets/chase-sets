@@ -1,4 +1,5 @@
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
+import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { Hono } from "hono";
 import {
@@ -233,50 +234,44 @@ export function buildNotificationsProviderWebhookApi(services: NotificationsServ
         provider_message_id: event.providerMessageId,
       });
     } catch (error) {
+      // SNS sends a notice again after a 5xx and never after a 4xx, so only a notice that is itself unusable gets a 400.
+      if (!(error instanceof ProviderWebhookError)) throw error;
       return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: error instanceof Error ? error.message : t("notifications.api.email.webhook.failed"),
-          },
-        },
+        { error: { code: "validation_failed", message: t("notifications.api.email.webhook.failed") } },
         400,
       );
     }
   });
 
   app.post("/mobile-messaging/webhooks", async (c) => {
+    const rawBody = await c.req.raw.text();
+    let event: Awaited<ReturnType<typeof services.mobileMessageWebhookGateway.processMobileMessageWebhook>>;
     try {
-      const rawBody = await c.req.raw.text();
-      const event = await services.mobileMessageWebhookGateway.processMobileMessageWebhook({
+      // This only reads and checks the notice itself, so whatever it throws is about the notice.
+      event = await services.mobileMessageWebhookGateway.processMobileMessageWebhook({
         rawBody,
         url: publicRequestUrl(c.req.raw),
         contentType: c.req.header("Content-Type") ?? null,
         signatureHeader: c.req.header("X-Twilio-Signature") ?? null,
       });
-
-      if (!event) {
-        return c.json({ status: "ignored" });
-      }
-
-      const result = await services.mobileMessages.recordProviderEvent(event);
-
-      return c.json({
-        status: result.recorded ? "recorded" : "duplicate",
-        event_kind: event.eventKind,
-        provider_message_id: event.providerMessageId,
-      });
-    } catch (error) {
+    } catch {
       return c.json(
-        {
-          error: {
-            code: "validation_failed",
-            message: error instanceof Error ? error.message : t("notifications.api.mobile.webhook.failed"),
-          },
-        },
+        { error: { code: "validation_failed", message: t("notifications.api.mobile.webhook.failed") } },
         400,
       );
     }
+
+    if (!event) {
+      return c.json({ status: "ignored" });
+    }
+
+    const result = await services.mobileMessages.recordProviderEvent(event);
+
+    return c.json({
+      status: result.recorded ? "recorded" : "duplicate",
+      event_kind: event.eventKind,
+      provider_message_id: event.providerMessageId,
+    });
   });
 
   return app;

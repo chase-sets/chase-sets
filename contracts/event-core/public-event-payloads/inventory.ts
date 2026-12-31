@@ -208,6 +208,13 @@ export type InventoryItemCreatedPayload = Readonly<{
   receipt?: InventoryReceiptFact;
 }>;
 
+/** The channel sale that took units out of stock, and the Listing it sold them from. `saleId` is the sale's stream. */
+export type InventoryChannelSaleSource = Readonly<{
+  saleId: string;
+  listingId: string;
+  soldAt?: string;
+}>;
+
 export type InventoryItemAdjustedPayload = Readonly<{
   requestIdempotencyKey?: string;
   itemId: string;
@@ -218,6 +225,8 @@ export type InventoryItemAdjustedPayload = Readonly<{
   sourceRef?: InventoryAdjustmentSourceRef;
   acquisitionOccurrence?: AcquisitionOccurrence;
   receipt?: InventoryReceiptFact;
+  /** Present only when a channel sold the units and its recorder knew the Listing. */
+  channelSale?: InventoryChannelSaleSource;
 }>;
 
 export type InventoryItemStockAuthorityClaimedPayload = Readonly<{

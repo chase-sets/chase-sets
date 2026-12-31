@@ -4,7 +4,7 @@ title: "Condition and photo standards for sellers"
 description: Choose the right condition, meet the photo-evidence requirement for top grades and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.
 audience: seller
 category: selling
-reviewedAt: "2026-07-13"
+reviewedAt: "2026-12-25"
 citedPolicies: ["marketplace.listing-evidence"]
 relatedFlows: ["listing-confirmation"]
 claimCategories: []

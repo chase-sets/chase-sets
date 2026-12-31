@@ -66,10 +66,10 @@ pub struct CountSealedApproval<'a>([&'a str; 3]);
 pub struct CountClaimSpendKey<'a>([&'a str; 4]);
 pub struct CountClaimLatestKey<'a>([&'a str; 2]);
 pub struct CountPeriodCreditsKey<'a> {
-    run_id: &'a str,
-    unreflected_since: Option<i64>,
-    slot: &'a str,
-    period_start: Option<&'a str>,
+    pub(crate) run_id: &'a str,
+    pub(crate) unreflected_since: Option<i64>,
+    pub(crate) slot: &'a str,
+    pub(crate) period_start: Option<&'a str>,
 }
 
 impl CountSealedApproval<'_> {

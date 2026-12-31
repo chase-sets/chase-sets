@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { admitted, founders } from "./auth-links";
 import { identityEvent, made, person, recorded, updating, type Loss } from "./auth-codes";
-import { asks, did, somebody, type By, type Did } from "./auth-password-change";
+import { asks, did, signedOutBeneath, somebody, type By, type Did } from "./auth-password-change";
 import {
   born,
   cbor,
@@ -224,6 +224,10 @@ export async function refusedAdding(bench: Bench) {
     await did(bench, name, proven, [0, 0, 2 + n]);
   }
   await has(bench, "proven since", proven, 0);
+  const ends = await somebody(bench, { others: 1 });
+  const gone = "signed out meanwhile";
+  await signedOutBeneath(bench, gone, ends, await anew(bench, gone, fresh(), { by: ends }), undefined, [0, 0, 2]);
+  await has(bench, gone, { ...ends, headers: ends.others[0]! }, 0);
   const unknown = await somebody(bench, { known: "not at all" });
   const stranger = "somebody Identity does not know";
   await refused(bench, stranger, 500, failed, await anew(bench, stranger, fresh(), { by: unknown }));

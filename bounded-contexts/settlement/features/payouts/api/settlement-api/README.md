@@ -191,8 +191,7 @@ Of a run:
    work for each. The workers ask Stripe. A limit out of range is held within it, and one that is no whole
    number is 500, as in the TypeScript.
 2. There is no key to send with it. One that is sent twice is two jobs, each of which looks at the payouts once.
-3. The job is stored with its first event, and its pieces of work are stored after it. A worker that finds a job
-   without them looks for the payouts itself.
+3. The job, its first event and its pieces of work are stored together or not at all.
 
 Of a change to a policy:
 

@@ -54,7 +54,7 @@ Operator response:
 
 - For `created` or `updated` disputes, verify whether evidence was submitted or recorded unavailable.
 - If evidence is unavailable, inspect Fulfillment for missing label purchase, missing tracking identifier, untracked letter mail, or projection lag before escalating.
-- When the processor does not answer, is busy or is unavailable, Payments sends the evidence again on every pass for up to an hour after it recorded the dispute; other disputes wait during that time. After an hour, or at once after a refusal or a server error (status 500), only that Payment's stream is blocked in `payments-dispute-evidence-submission` and the [Durable Stream Alert](./projection-operations.md#durable-stream-alert) fires. When the processor answered, the poison event gives its status and code.
+- When the processor does not answer, is busy or is unavailable, Payments sends the evidence again on every pass for up to an hour after it recorded the dispute; other disputes wait during that time. After an hour, or at once after a refusal or a server error (status 500), only that Payment's stream is blocked in `payments-dispute-evidence-submission` and the [Durable Stream Alert](./projection-operations.md#durable-stream-alert) fires. When the processor answered, the poison event gives its status and code. The native `dispute-submit` group gives the fixed text `payments dispute evidence submission rejected` instead; look at the dispute in the processor's dashboard then. When several Payments are blocked there at once, check the key and account the worker was given for the processor first: the fixed text does not say that it was refused.
 - For such a blocked stream, look at the dispute in the processor's dashboard first, then at the status in the poison event:
   - The dashboard already shows submitted evidence: retry the blocked stream. When the processor answers status 400 or 500 again, Payments looks the dispute up and records the evidence as submitted, including evidence an operator submitted.
   - No status, or status 409, 429, 502, 503 or 504: the processor did not answer, was busy or was unavailable for the whole hour. Retry the blocked stream once it is available again. Submit the evidence in the dashboard if the deadline does not allow the wait.
@@ -78,6 +78,8 @@ A platform admin releases a hold in Admin > Commerce > Wallet Workbench, under "
 
 1. Check the payment in the processor: its warning, every dispute and its outcome, and every refund. For a support request, check that the seller's part of the refund was charged or that none is due.
 2. Release the hold with a reason that says what you checked. It is kept with your user id in the `settlement.support-hold-operator-release-<support_request_id>` stream. A release cannot be undone.
+
+An operator can't release a hold on a sale when any account they belong to is the buyer or the seller, whichever account they are signed in to. Another operator has to do it. If the page says that it could not check your accounts, the hold stays as it was: Identity's memberships were not readable, are being rebuilt, or one of yours is stopped at an event. Try again in a few minutes, and if it repeats, look at Identity's membership projection ([Projection Operations](projection-operations.md)).
 
 What a release does and does not do:
 

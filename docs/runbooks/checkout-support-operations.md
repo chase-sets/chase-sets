@@ -249,7 +249,9 @@ open. Resume the recorded refund instead (step 4).
      failure. Nothing needs doing, and the buyer has been told nothing.
    - `awaiting-source` means the refund has not been decided yet, because
      Payments had not read the order or its payment when it was asked for.
-     Nothing is reserved and nothing has been sent. See step 11.
+     Nothing is reserved and nothing has been sent. See step 11. It also means
+     that the payment is disputed: the refund is decided once the bank has
+     decided the dispute, and `failure_message` says so.
    - `refund-requested` means the processor has the refund.
    - `manual-review` means the refund is parked: Payments stopped submitting
      it and it waits for an operator. `failure_message` says why and
@@ -400,6 +402,16 @@ open. Resume the recorded refund instead (step 4).
       to do anything once `payments-order-input-projection` and
       `payments-payment-projection` have caught up. A wait is never recorded
       as `skipped`.
+    - A refund of a disputed payment waits for the dispute's outcome, which
+      can take months. It is not listed for attention, and no one has to do
+      anything. After a won or withdrawn dispute the job makes the refund on
+      its next run. After a lost one the bank has returned the money, so the
+      effect ends as `skipped`. If the bank returned less than what is left of
+      the payment, or a remedy asked for the refund, a
+      `payments_reconciliation_runs` row of kind `refund-after-lost-dispute`
+      with `attention-required` says what is still open. A release from before
+      this rule skips such a waiting refund, so list the disputed payments
+      before rolling back to one.
     - A decision that has waited more than ten minutes is reported by every
       Payment reconciliation run as an attention item of kind
       `refund-effect`, with the order and the reason it waits. The reason

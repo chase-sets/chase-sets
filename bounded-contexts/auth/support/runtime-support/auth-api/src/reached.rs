@@ -16,7 +16,7 @@ use chase_sets_api_mounts::{
     Answer, Commits, Failed,
     rows::{self, Bind},
 };
-use chase_sets_auth_request_actor::role_permissions;
+use chase_sets_auth_request_actor::of_role;
 use chase_sets_event_store::Pool;
 use chase_sets_identity_api::for_auth::{ForAuth, Named, Registered, Sort};
 use chase_sets_projection_runner::js;
@@ -178,6 +178,7 @@ async fn known_one(
             user: &known.id,
             since: Some(&stands.since),
             settles: stands.has_ended,
+            selection: None,
         },
         method: shown.method,
         account: shown.account,
@@ -240,6 +241,7 @@ async fn new_one(
             user: &registered.user,
             since: Some(&stands.since),
             settles: stands.has_ended,
+            selection: None,
         },
         method: shown.method,
         account: Some(&registered.account),
@@ -288,7 +290,7 @@ pub fn owner_of(registered: &Registered) -> Membership {
         "accountId": registered.account,
         "roleKey": OWNER,
         "status": "active",
-        "rolePermissions": role_permissions(OWNER),
+        "rolePermissions": of_role(OWNER),
     });
     match membership {
         Value::Object(membership) => membership,

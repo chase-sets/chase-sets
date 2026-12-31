@@ -345,8 +345,8 @@ export async function writers(bench: Bench) {
   const theirs = ["escalate", "cancel", "close", "return-delivery"];
   await everyCaller(bench, "support.platform.manage", [
     ...theirs.map((step) => ["POST", `${paths.queue}/${nobodys}/${step}`, 400] as const),
-    // The first that is late is a page without events.
-    ["POST", `${paths.queue}/escalate-overdue`, 400],
+    // Every one that is late is a page without events, which is passed over.
+    ["POST", `${paths.queue}/escalate-overdue`, 200],
   ]);
 }
 
@@ -504,11 +504,11 @@ export async function staffRefusals(bench: Bench) {
       ["a part of one", 500, { limit: 1.5 }],
       ["ten", 500, { limit: "ten" }],
       ["a value without a number", 500, { limit: odd }],
-      // The first that is late is a page without events.
-      ["no JSON", 400, "{"],
-      ["nothing", 400, undefined],
-      ["a list", 400, []],
-      ["many", 400, { limit: "1e9" }],
+      // Every one that is late is a page without events, which is passed over.
+      ["no JSON", 200, "{"],
+      ["nothing", 200, undefined],
+      ["a list", 200, []],
+      ["many", 200, { limit: "1e9" }],
     ] as const)
       await compare.same(`what is late, of ${name}`, status, late(bench, body));
   });
@@ -614,12 +614,27 @@ export async function overdue(bench: Bench) {
   }
   await ask("the first of the queue", { limit: 0 }, 0);
 
-  const one = await begun(bench, isLate);
-  await during(bench, beside(bench, one, 1), () =>
-    compare.same("what is late behind somebody else", 409, late(bench, { limit: 250 })),
-  );
+  // The one that somebody else has comes first, and the next one still goes to support.
+  const one = await begun(bench, { sellerResponseDueAt: at(2 * hour) });
+  await begun(bench, isLate);
+  await during(bench, beside(bench, one, 1), () => ask("what is late behind somebody else", { limit: 250 }, 1));
   await bench.sync();
   await ask("what is late after somebody else", { limit: 250 }, 1);
+  await bench.sync();
+
+  // This one ended, and its page does not say so yet.
+  const gone = await begun(bench, { sellerResponseDueAt: at(2 * hour) });
+  const end = cancelled();
+  await begun(bench, isLate);
+  await tell(bench, gone, [end], 1);
+  await ask("what is late behind one that ended", { limit: 250 }, 1);
+  await bench.sync();
+
+  // A return in dispute is resolved and waits for support. It takes no place among the late ones.
+  const disputed = await begun(bench, isLate, back, delivered);
+  await compare.same("a return in dispute", 200, party(bench, disputed, "return-condition-dispute"));
+  await begun(bench, isLate);
+  await ask("what is late beside a return in dispute", { limit: 250 }, 1);
   await bench.sync();
 }
 
@@ -788,7 +803,7 @@ export async function races(bench: Bench) {
   const some = 3;
   for (let n = 0; n < some; n += 1) await begun(bench, { sellerResponseDueAt: at(hour) });
   const lots = times(() => late(bench, { limit: 250 }));
-  await crowd(bench, "all that are late many times", [200, 409], lots, () => some);
+  await crowd(bench, "all that are late many times", [200], lots, () => some);
   await bench.sync();
   await gaps(bench);
 }

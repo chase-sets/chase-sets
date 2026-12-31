@@ -83,16 +83,6 @@ on:
         required: false
         default: ""
         type: string
-      circuit_issue_number:
-        description: Active canonical delivery circuit issue required for manual recovery while a lane is held.
-        required: false
-        default: ""
-        type: string
-      circuit_reason:
-        description: Audited recovery reason required with circuit_issue_number.
-        required: false
-        default: ""
-        type: string
       reconcile_marker_only:
         description: Repair only the retained production marker from exact source authority. Never deploys.
         required: false
@@ -137,10 +127,10 @@ jobs:
       actions: read
       checks: read
       contents: read
-      issues: write
-      pull-requests: read
+      issues: read
     outputs:
       release_commit: ${{ steps.release.outputs.release_commit }}
+      deploy_incident_open: ${{ steps.deploy_incident.outputs.open }}
       recovery_platform_digest: ${{ steps.recovery_request.outputs.platform_digest }}
       recovery_admin_digest: ${{ steps.recovery_request.outputs.admin_digest }}
       recovery_marketplace_digest: ${{ steps.recovery_request.outputs.marketplace_digest }}
@@ -262,32 +252,24 @@ jobs:
           set -euo pipefail
           node ./scripts/production-recovery-mode.mjs \
             --release-commit "${{ steps.release.outputs.release_commit }}" \
+            --base-commit "${{ steps.deployment_scope.outputs.release_base_commit }}" \
             --changed-files-file "${RUNNER_TEMP}/release-changed-files.json" \
             --force-restore-point "${{ github.event_name == 'workflow_dispatch' && inputs.force_restore_point == true && 'true' || 'false' }}" \
             --recovery-reason "$RECOVERY_REASON" \
             --out artifacts/release-health/production-recovery-mode.json \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Known Failure Guard
+      # Releases run one at a time, so only this run itself can open an incident after this answer; its rerun
+      # keeps the answer. Then, and without an answer, the job that closes incidents runs and looks for itself.
+      - name: Look for open deploy incidents
+        id: deploy_incident
+        if: inputs.staging_recovery_only != true
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_RELEASE_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
-          DELIVERY_CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
-          DELIVERY_CIRCUIT_REASON: ${{ inputs.circuit_reason }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          node ./scripts/release-health-merge-group-failure-signatures.mjs \
-            --command guard \
-            --lane release-dispatch \
-            --lane staging \
-            --lane production \
-            --base-sha "${{ steps.release.outputs.release_commit }}" \
-            --candidate-sha "${{ steps.release.outputs.release_commit }}" \
-            --actor "${{ github.triggering_actor }}" \
-            --automatic "${{ inputs.dispatch_source == 'automatic' && 'true' || 'false' }}" \
-            --circuit-issue-number "$DELIVERY_CIRCUIT_ISSUE_NUMBER" \
-            --circuit-reason "$DELIVERY_CIRCUIT_REASON" \
-            --enforcement "$DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT" \
-            --github-summary "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          open="$(timeout 60 bash ./scripts/file-incident.sh has-open "Incident: Platform Deploy")" || open=unknown
+          echo "open=$open" >> "$GITHUB_OUTPUT"
 
   reconcile-production-marker:
     name: Reconcile Production Marker Only
@@ -317,9 +299,6 @@ jobs:
       PRODUCTION_RELEASE_LOCK_REFERENCE: ${{ vars.PRODUCTION_RELEASE_LOCK_REFERENCE || '' }}
       PRODUCTION_RELEASE_LOCK_EXIT_ROUTE: ${{ vars.PRODUCTION_RELEASE_LOCK_EXIT_ROUTE || '' }}
       PRODUCTION_RELEASE_LOCK_DEADLINE: ${{ vars.PRODUCTION_RELEASE_LOCK_DEADLINE || '' }}
-      DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_RELEASE_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
-      CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
-      CIRCUIT_REASON: ${{ inputs.circuit_reason }}
     steps:
       - name: Validate marker-only admission
         env:
@@ -335,8 +314,6 @@ jobs:
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
           EMERGENCY_REFERENCE: ${{ inputs.emergency_reference }}
           MARKER_RECOVERY_REASON: ${{ inputs.reason }}
-          CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
-          CIRCUIT_REASON: ${{ inputs.circuit_reason }}
         run: |
           set -euo pipefail
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "marker-only recovery requires refs/heads/main" >&2; exit 1; }
@@ -345,7 +322,6 @@ jobs:
           [ -z "$DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT" ] || { echo "marker-only recovery rejects ordinary dispatch provenance" >&2; exit 1; }
           [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] && [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = false ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
           [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
-          [ -z "$CIRCUIT_ISSUE_NUMBER" ] && [ -z "$CIRCUIT_REASON" ] || { echo "marker-only recovery rejects circuit inputs" >&2; exit 1; }
           [ -n "$MARKER_RECOVERY_REASON" ] || { echo "marker-only recovery requires an audited reason" >&2; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -507,6 +483,9 @@ jobs:
     # rebuilding inside the serialized deploy lane (issue #1326). The staging
     # environment binding supplies the environment-scoped registry token.
     environment: staging
+    permissions:
+      actions: read
+      contents: read
     outputs:
       platform_image: ${{ steps.release_image_identity.outputs.image }}
       platform_image_digest: ${{ steps.release_image_identity.outputs.digest }}
@@ -526,6 +505,25 @@ jobs:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
           # Enough history to find the previous release's image, whose layers this build reuses.
           fetch-depth: 13
+
+      - name: Look for native hosts main compiled
+        id: native_hosts
+        # A recovery builds nothing. If this step fails or refuses a host, the build compiles that host. A host it
+        # accepts is final: the build and its boot smoke do not fall back to compiling.
+        if: inputs.staging_recovery_only != true
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+        run: |
+          set -euo pipefail
+          # From the workflow's commit, as below.
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+            || git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git archive "$GITHUB_SHA" scripts/native-release-hosts.mjs | tar -x -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          node ./scripts/native-release-hosts.mjs reuse "$GITHUB_WORKSPACE"
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
         with:
@@ -554,6 +552,7 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+          NATIVE_HOST_CONTEXTS: ${{ steps.native_hosts.outputs.contexts }}
         run: |
           set -euo pipefail
           # A recovery can build a release older than these scripts, so they come from the workflow's commit. The shallow
@@ -1235,6 +1234,7 @@ jobs:
       TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
       TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
       TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
+      SES_EVENT_TOPIC_ARN: ${{ vars.SES_EVENT_TOPIC_ARN || '' }}
       TF_VAR_observability_enabled: ${{ vars.OBSERVABILITY_ENABLED == 'false' && 'false' || 'true' }}
       TF_VAR_observability_otlp_endpoint: ${{ vars.OBSERVABILITY_OTLP_ENDPOINT || '' }}
       TF_VAR_observability_otlp_headers: ${{ secrets.OBSERVABILITY_OTLP_HEADERS || '' }}
@@ -2466,6 +2466,7 @@ jobs:
       TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
       TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
       TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
+      SES_EVENT_TOPIC_ARN: ${{ vars.SES_EVENT_TOPIC_ARN || '' }}
       TF_VAR_observability_enabled: ${{ vars.OBSERVABILITY_ENABLED == 'false' && 'false' || 'true' }}
       TF_VAR_observability_otlp_endpoint: ${{ vars.OBSERVABILITY_OTLP_ENDPOINT || '' }}
       TF_VAR_observability_otlp_headers: ${{ secrets.OBSERVABILITY_OTLP_HEADERS || '' }}
@@ -3845,9 +3846,11 @@ jobs:
     needs:
       - resolve-release
       - deploy-production
+    # The next release waits for this job, and it for a runner, so it starts only when it has something to close.
     if: >
       always() &&
       inputs.staging_recovery_only != true &&
+      (github.run_attempt != 1 || needs.resolve-release.outputs.deploy_incident_open != 'false') &&
       needs.deploy-production.result == 'success'
     permissions:
       contents: read

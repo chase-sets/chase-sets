@@ -154,6 +154,7 @@ impl SignIn {
             evidence: Evidence {
                 user,
                 since: Some(since.as_str()),
+                selection: None,
                 settles: false,
             },
             method: "password",

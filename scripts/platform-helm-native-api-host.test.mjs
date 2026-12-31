@@ -202,7 +202,7 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
-    const changed = ["collections", "notifications"];
+    const changed = ["channels", "collections", "notifications"];
     const others = Object.keys(nativeApiStagingContexts).filter((context) => !changed.includes(context));
     expect(nativeApiStagingExcept).toEqual(others.sort().map((context) => `${context}:writes`));
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");

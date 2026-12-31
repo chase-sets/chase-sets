@@ -21,13 +21,20 @@ import { expected } from "./payments-reads";
 type Lines = readonly Readonly<Record<string, unknown>>[];
 type Items = Readonly<{ items: Lines }>;
 
+export const cart = "/account/cart";
+export const judged = `${cart}/readiness`;
+export const guestCart = "/guest/cart";
+export const guestJudged = `${guestCart}/readiness`;
 export const list = "/account/sell-list";
 export const readiness = `${list}/payout-readiness`;
 export const addresses = `${list}/ship-from-addresses`;
 export const match = (n: number) => `${list}/offer-matches/${offerId(n)}`;
+export const confirmedList = (id: string) => `${list}/confirmations/${id}`;
 export const guestList = "/guest/sell-list";
 export const summary = (n: number) => `/account/checkout-payment-summaries/${paymentId(n)}`;
 export const confirmation = (n: number) => `/account/checkout-sessions/${sessionId(n)}/payment-confirmation`;
+export const session = (n: number) => `/account/checkout-sessions/${sessionId(n)}`;
+export const supported = (reference: string) => `/support/checkout-references/${reference}`;
 export const methods = "/account/checkout-payment-affordances";
 type Asked = Omit<Command, "owner"> & Readonly<{ hash?: string }>;
 export const attempt = ({ kind, target, name, hash = requestHash }: Asked, of: "account" | "guest" = "account") =>
@@ -271,12 +278,14 @@ export async function callers(bench: Bench) {
   for (const name of names)
     for (const method of ["GET", "HEAD"]) {
       for (const [path, others, guest] of [
+        [cart, 200, 200],
         [list, 200, 403],
         [readiness, 200, 403],
         [addresses, 200, 403],
         [match(999), 404, 403],
         [summary(999), 404, 404],
         [confirmation(999), 404, 404],
+        [session(999), 404, 404],
         [methods, 200, 200],
         [attempt({ ...commands.committed, name: "unused" }), 200, 403],
         [attempt({ ...commands.opened, name: "unused" }), 200, 200],
@@ -285,8 +294,21 @@ export async function callers(bench: Bench) {
         const status = refusal(fixture.callers[name], "a caller") ?? (name === "checkout guest" ? guest : others);
         await compare.same(`${method} ${path} by ${name}`, status, at(path, name, { method }));
       }
-      await compare.same(`${method} ${guestList} by ${name}`, 200, at(guestList, name, { method }));
+      const isSupport = name === "platform admin";
+      const looksUp = refusal(fixture.callers[name], "a caller") ?? (isSupport ? 404 : 403);
+      await compare.same(`support asked by ${name}, ${method}`, looksUp, at(supported("CS-NONE"), name, { method }));
+      for (const path of [guestList, guestCart])
+        await compare.same(`${method} ${path} by ${name}`, 200, at(path, name, { method }));
       const lookup = attempt(commands.anonymousCart, "guest");
       await compare.same(`${method} a guest's attempt by ${name}`, 400, at(lookup, name, { method }));
     }
+  for (const name of names) {
+    const post = { method: "POST", body: {} };
+    await compare.same(
+      `a cart judged by ${name}`,
+      refusal(fixture.callers[name], "a caller") ?? 200,
+      at(judged, name, post),
+    );
+    await compare.same(`a guest's cart judged by ${name}`, 400, at(guestJudged, name, post));
+  }
 }

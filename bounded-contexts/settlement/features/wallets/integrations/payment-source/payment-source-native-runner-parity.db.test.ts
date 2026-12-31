@@ -646,21 +646,30 @@ it.skipIf(!config)(
             VALUES ($1,$2,'sup_1','usd',$3,$4,$5,'coverage-1',$6,$6)`,
           ["cov_" + id, "rmd_" + id, amount, status, refundId, at(3)],
         );
-      const reserved = async (id: string, amount: string) => {
-        await coverage(id, amount);
-        await stored("settlement.protection-reserve-usd", "settlement.protection-coverage.reserved.v1", {
+      const answered = (id: string, name: string, data: object) =>
+        stored("settlement.protection-reserve-usd", "settlement.protection-coverage." + name + ".v1", {
           factSchemaVersion: 1,
           coverageId: "cov_" + id,
           remedyId: "rmd_" + id,
           supportRequestId: "sup_1",
-          reservedAmount: amount,
           currencyCode: "usd",
           policyVersion: "coverage-1",
           idempotencyKey: "reserve_" + id,
           causationId: null,
           occurredAt: at(3),
+          ...data,
         });
+      const reserved = async (id: string, amount: string) => {
+        await coverage(id, amount);
+        await answered(id, "reserved", { reservedAmount: amount });
       };
+      // As if these streams' events had been recorded longer ago than one waits for
+      // what it needs of another projection.
+      const aged = (...streams: string[]) =>
+        source.query(
+          "UPDATE event_store_events SET recorded_at=recorded_at-interval '16 minutes' WHERE stream_id=ANY($1::text[])",
+          [streams],
+        );
       const review = (id: string, order: string, seller: string, rating: number, status = "active") =>
         insert(
           `INSERT INTO settlement_account_review_sources (review_id,order_id,subject_account_id,author_role,rating,status,updated_at,revealed_at)
@@ -675,6 +684,12 @@ it.skipIf(!config)(
       ] as const)
         await leased(c, "settlement-payment-source-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
+      // What ends the incumbent's pass when an event has to wait.
+      const waits = () =>
+        ts().then(
+          () => "applied",
+          (error: unknown) => (error instanceof Error ? error.message : "rejected"),
         );
       async function parity() {
         const appended = await events(native);
@@ -898,6 +913,8 @@ it.skipIf(!config)(
         await completed("l14", "l12", 500, attributed("l12_1", 500, 6000, 5500));
         await authorized("l15", "l12", 500, 0);
         await completed("l15", "l12", 500, attributed("l12_3", 500, 500, 5500));
+        // None of them waits any more for a coverage nobody reserved.
+        await aged(payment("m"), payment("n"), payment("l12"));
         note("l", await probe());
         await ts();
         await parity();
@@ -1356,6 +1373,7 @@ it.skipIf(!config)(
           [at(2)],
         );
         await paid("q12", one("q12", { allowance: 100 }));
+        await aged(payment("q6"));
         note("d", await probe());
         await ts();
         for (const db of [native, inc]) await reposition(db);
@@ -1396,6 +1414,65 @@ it.skipIf(!config)(
         await parity();
         expect(await moved(late)).toEqual(["q ledger-entry-posted credit 10.00 pending"]);
         console.info("d: the throws quarantine the same payments; a retry records and credits");
+
+        // A refund that comes before its coverage was reserved or refused waits for
+        // that, with whatever comes after it. Nothing of it is kept or quarantined.
+        const waiting = async (label: string) => {
+          const blocked = (await quarantineDetail(native)).blocked.length;
+          const at = await size();
+          note(label, await probe());
+          note(label + "-incumbent", await waits());
+          for (const db of [native, inc]) await reposition(db);
+          await parity();
+          expect((await quarantineDetail(native)).blocked).toHaveLength(blocked);
+          note(label + "-moved", (await moved(at)).join("; "));
+        };
+        const passed = async (label: string) => {
+          const at = await size();
+          note(label, await probe());
+          await ts();
+          for (const db of [native, inc]) await reposition(db);
+          await parity();
+          note(label + "-moved", (await moved(at)).join("; "));
+        };
+        const split = async (id: string) => {
+          await created(id, [payout(id, "cv", 4000)]);
+          await authorized(id, id, 500, 1000);
+          await completed(id, id, 1500);
+        };
+        await paid("c0", [payout("c0", "cv", 1000)]);
+        await split("c1");
+        await paid("c2", [payout("c2", "cv", 2000)]);
+        await waiting("c-waits");
+        await waiting("c-waits-again");
+        // The reserve's own event is enough: its row comes later.
+        await answered("c1", "reserved", { reservedAmount: "10.00" });
+        await passed("c-reserved");
+        // The refund told again consumes nothing more of the reserve.
+        await completed("c1", "c1", 1500);
+        await passed("c-again");
+        // A refusal is an answer, and so is an end without a refund.
+        await answered("c3", "rejected", { requestedAmount: "10.00", reasonCode: "insufficient-reserve" });
+        await split("c3");
+        await answered("c4", "reserved", { reservedAmount: "10.00" });
+        await answered("c4", "released", { releasedAmount: "10.00", reasonCode: "case-cancelled" });
+        await split("c4");
+        await passed("c-refused");
+        // One that nobody answers waits until 15 minutes after it was recorded.
+        await split("c5");
+        await waiting("c-unanswered");
+        await aged(payment("c5"));
+        await passed("c-late");
+        note(
+          "c-allocations",
+          (
+            await told(
+              `SELECT concat_ws(' ',substr(refund_id,5),reconciliation_status,quarantine_reason,seller_posted_amount,platform_settled_amount) AS told
+                FROM settlement_refund_liability_allocations WHERE refund_id LIKE 'rfd_c%' ORDER BY refund_id`,
+            )
+          ).join("; "),
+        );
+        console.info("c: a refund waits for its coverage, for 15 minutes at most");
 
         // An inquiry takes nothing, and does not open a wallet. When it closes, each
         // seller gets back what their wallet says was once taken for it.
@@ -1480,19 +1557,63 @@ it.skipIf(!config)(
           "xg ledger-entry-posted credit 1.00",
           "xg negative-balance-recovered 0.00",
         ]);
+        // Reports of one dispute can name different amounts. What was taken is given back.
+        await opened("yd");
+        await stored(wallet("yd"), "settlement.wallet.ledger-entry-posted", entry("yd", {}));
+        await wasDebited("yd", "y4", "7.00");
+        const differing = await size();
+        await created("y1", [payout("y1", "ya", 1500)]);
+        await disputed("y1", 1000);
+        await disputed("y1", 3000, won);
+        // An inquiry told of after its dispute was lost ends nothing, unless the debit is no later.
+        await created("y2", [payout("y2", "yb", 1500)]);
+        await disputed("y2", 1000);
+        await disputed("y2", 1000, lost);
+        await inquiry("y2", "closed", { ...ended, disputedAt: at(5) });
+        await created("y3", [payout("y3", "yc", 1500)]);
+        await disputed("y3", 1000);
+        await inquiry("y3", "closed", ended);
+        // One that was debited as an inquiry, and is won as a dispute of another amount.
+        await created("y4", [payout("y4", "yd", 1500)]);
+        await disputed("y4", 3000, won);
+        note("y", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        expect(await moved(differing)).toEqual([
+          "ya opened",
+          "ya ledger-entry-posted debit 1.00",
+          "ya negative-balance-entered -1.00",
+          "ya ledger-entry-posted credit 1.00",
+          "ya negative-balance-recovered 0.00",
+          "yb opened",
+          "yb ledger-entry-posted debit 1.00",
+          "yb negative-balance-entered -1.00",
+          "yc opened",
+          "yc ledger-entry-posted debit 1.00",
+          "yc negative-balance-entered -1.00",
+          "yc ledger-entry-posted credit 1.00",
+          "yc negative-balance-recovered 0.00",
+          "yd ledger-entry-posted credit 7.00",
+        ]);
+        console.info("y: a dispute gives back what it took");
+
         // One whose second seller has a wallet nobody can read, so neither gets anything. It has
         // a pass of its own: the incumbent credits the first seller before it is refused, and
         // that spends a position.
         const unread = await size();
         await created("x8", [payout("x8_1", "xi", 1500), payout("x8_2", "xj", 1500)]);
         await inquiry("x8", "closed", ended);
+        // The wallet is read for a dispute that is won, though its share is nothing.
+        await created("x9", [payout("x9", "xj", 1500)]);
+        await disputed("x9", 0, won);
         note("x-unread", await probe());
         await ts();
         for (const db of [native, inc]) await reposition(db);
         await parity();
         expect(await size()).toBe(unread);
         const refusedNow = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
-        expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8")]);
+        expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8"), payment("x9")]);
         console.info("x: inquiries take nothing and give back what was taken");
 
         // A lost recovery marker with blocked streams: both replay and
@@ -1549,8 +1670,27 @@ it.skipIf(!config)(
         "d-retry-none=already resolved",
         "d-late=resolved",
         "d-late-incumbent=resolved",
+        "c-waits=page refused",
+        "c-waits-incumbent=Protection coverage cov_c1 has not been reserved or rejected yet.",
+        "c-waits-moved=cv opened; cv ledger-entry-posted credit 10.00 pending",
+        "c-waits-again=page refused",
+        "c-waits-again-incumbent=Protection coverage cov_c1 has not been reserved or rejected yet.",
+        "c-waits-again-moved=",
+        "c-reserved=applied 136 3",
+        "c-reserved-moved=cv ledger-entry-posted debit 4.00; cv negative-balance-entered -4.00; reserve-usd settled; cv ledger-entry-posted credit 16.00 pending; cv ledger-entry-posted credit 4.00; cv negative-balance-recovered 0.00",
+        "c-again=applied 137 1",
+        "c-again-moved=cv ledger-entry-posted debit 4.00; cv negative-balance-entered -4.00",
+        "c-refused=applied 143 6",
+        "c-refused-moved=",
+        "c-unanswered=page refused",
+        "c-unanswered-incumbent=Protection coverage cov_c5 has not been reserved or rejected yet.",
+        "c-unanswered-moved=",
+        "c-late=applied 146 1",
+        "c-late-moved=",
+        "c-allocations=c1 reconciled 4.00 10.00; c3 quarantined coverage-not-reserved; c4 quarantined coverage-not-reserved; c5 quarantined coverage-not-reserved",
         "x=applied 152 23",
-        "x-unread=applied 154 2",
+        "y=applied 164 12",
+        "x-unread=applied 168 4",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

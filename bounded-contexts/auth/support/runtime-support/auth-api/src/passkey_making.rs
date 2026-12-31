@@ -3,7 +3,7 @@
 
 use crate::{
     admission::Admission,
-    changes::{Changes, Ended, Evidence, late},
+    changes::{Changes, Ended, Evidence, late, still_in},
     first_proof, member,
     notice::{self, Notice},
     passkey_sign_in,
@@ -147,13 +147,14 @@ async fn add(
         user: asker.user,
         since: asker.signed_in_at,
         settles: false,
+        selection: None,
     };
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
     let identity = ForAuth::new(identity, changes.marketplace, trace, &theirs);
     let id = create_id("crd");
     identity.attach_passkey(asker.user, &id).await?;
     let label = member(body, "label")?;
-    match keep(changes, evidence, (&id, &label, new), Some(pages)).await {
+    match keep(changes, evidence, (&id, &label, new), Some((asker, pages))).await {
         // They proved an address or a number elsewhere since this sign-in, which ended it.
         Err(Ended::Over) => {
             let (code, why) = ("recent_sign_in_required", RECENT_REQUIRED);
@@ -203,6 +204,7 @@ async fn begin(
         user: &registered.user,
         since: Some(&since),
         settles: false,
+        selection: None,
     };
     let id = create_id("crd");
     identity.attach_passkey(&registered.user, &id).await?;
@@ -221,16 +223,20 @@ async fn begin(
     Ok(made(&id, &registered.user, given.told()))
 }
 
-/// Keeps it, if what it rests on still stands, together with an email to whoever added it.
+/// Keeps it, if what it rests on still stands. Of whoever adds one that is their sign-in too, and they are told by an
+/// email, which is kept together with it and leads to `pages`.
 async fn keep(
     changes: &Changes<'_>,
     evidence: Evidence<'_>,
     (id, label, new): (&str, &str, &New),
-    pages: Option<&str>,
+    adding: Option<(Asker<'_>, &str)>,
 ) -> Result<(), Ended> {
     let (user, count) = (evidence.user, i64::from(new.sign_count));
     let mut session = transaction::begin(changes.db).await?;
     let done = async {
+        if let Some(own) = adding.and_then(|(asker, _)| asker.session) {
+            still_in(&mut session, user, own).await?;
+        }
         evidence.stands(&mut session).await?;
         let whose = [
             (&id as _, Type::TEXT),
@@ -247,7 +253,7 @@ async fn keep(
         session.execute(LOOK_UP, &whose).await.map_err(late)?;
         let all = [whose, what].concat();
         session.execute(KEEP, &all).await.map_err(late)?;
-        let Some(pages) = pages else {
+        let Some((_, pages)) = adding else {
             return Ok(());
         };
         let trace = changes.context.trace.as_ref();
