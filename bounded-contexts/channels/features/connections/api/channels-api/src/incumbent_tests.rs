@@ -1702,7 +1702,7 @@ fn the_typescript_is_the_one_this_follows() {
             OUTBOUND,
             "  orders: OrdersToRead = { raisesWait: false, unseenWaits: false },",
             "\n}\n",
-            0xba09_1b93_a843_dde4,
+            0xe0ec_7270_f624_aaf1,
         ),
         (
             OUTBOUND,

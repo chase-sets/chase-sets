@@ -22,7 +22,12 @@ pub(crate) const CANDIDATES: &str = "SELECT operation.operation_id, operation.re
        AND operation.operation_kind = ANY('{publish,update,delist}'::text[])
        AND operation.status = 'pending'
        AND (operation.next_attempt_at <= $2 OR operation.staged_hold_count > 0
-         OR operation.last_rejection_code = $4)
+         OR operation.last_rejection_code = $4
+         OR (operation.last_rejection_code = 'staged-liveSnapshot'
+           AND operation.staged_hold_revision = operation.revision
+           AND EXISTS (SELECT 1 FROM channel_inventory_snapshots AS live
+             WHERE live.connection_id = operation.connection_id AND live.provider_key = 'tcgplayer'
+               AND live.surface = 'live' AND live.captured_at > operation.staged_hold_at)))
        AND lane.blocked_operation_id IS NULL
        AND operation.operation_id = (
          SELECT earliest.operation_id FROM channel_outbound_operations AS earliest

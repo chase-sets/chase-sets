@@ -975,6 +975,10 @@ fn a_reservation_is_the_incumbent_text() {
     let chosen = [
         "WHERE operation.connection_id = $1 AND operation.operation_kind = ANY(",
         "AND operation.status = 'pending' AND (operation.next_attempt_at <= $2 OR ",
+        "OR (operation.last_rejection_code = 'staged-liveSnapshot' AND operation.staged_hold_revision = operation.revision \
+         AND EXISTS (SELECT 1 FROM channel_inventory_snapshots AS live \
+         WHERE live.connection_id = operation.connection_id AND live.provider_key = 'tcgplayer' \
+         AND live.surface = 'live' AND live.captured_at > operation.staged_hold_at)))",
         "AND lane.blocked_operation_id IS NULL",
         "AND operation.operation_id = ( SELECT earliest.operation_id FROM channel_outbound_operations AS earliest \
          WHERE earliest.connection_id=operation.connection_id \
