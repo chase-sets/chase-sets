@@ -351,16 +351,13 @@ struct Context<'a> {
     fields: HashMap<&'a str, Option<&'a Value>>,
     graph: Graph<'a>,
     records: &'a HashMap<String, Record>,
-    /// Absent unless the item's language prefers an English alias.
-    reference_aliases: Option<&'a HashMap<String, Alias>>,
+    reference_aliases: &'a HashMap<String, Alias>,
 }
 
 impl Resolver<'_> {
     /// `resolveCatalogItemDisplayIdentityWithLoadedData`.
     pub fn identity(&self, item: &Item, alias: Option<&Alias>) -> Result<Identity, Stop> {
         let language = language(item.language.as_deref())?;
-        let english = is_english(&language);
-        let alias = alias.filter(|_| english);
         let mut fields = HashMap::new();
         for entry in &item.fields {
             fields.insert(entry.field.as_str(), entry.value.as_ref());
@@ -384,7 +381,7 @@ impl Resolver<'_> {
             fields,
             graph,
             records: self.records,
-            reference_aliases: english.then_some(self.reference_aliases),
+            reference_aliases: self.reference_aliases,
         };
         let titled = |native: &str| match alias {
             Some(alias) => compose(&alias.text, native),
@@ -601,10 +598,7 @@ impl<'a> Context<'a> {
 
     /// `referenceDisplayName`.
     fn reference_name(&self, record: &Record) -> String {
-        match self
-            .reference_aliases
-            .and_then(|aliases| aliases.get(&record.id))
-        {
+        match self.reference_aliases.get(&record.id) {
             Some(alias) => compose(&alias.text, &record.name),
             None => record.name.clone(),
         }
