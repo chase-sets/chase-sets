@@ -13,6 +13,9 @@
 //! verb, and the idle check only `idle.check`. The schedule's socket has verbs of its
 //! own (see projections/schedule.rs). Readiness is local admission after
 //! startup verification, not projection freshness.
+// As in the library.
+#![recursion_limit = "256"]
+
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
@@ -669,7 +672,7 @@ fn retry_member(
 /// without NUL.
 fn stream_id(hex: &[u8]) -> Option<String> {
     if hex.is_empty()
-        || hex.len() % 2 != 0
+        || !hex.len().is_multiple_of(2)
         || hex.len() > 2 * STREAM_ID_LIMIT
         || !hex.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {

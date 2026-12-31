@@ -1,6 +1,6 @@
 # Pricing API
 
-Twenty-two reads, twenty changes and two requests that only work something out, under
+Twenty-seven reads, twenty changes and two requests that only work something out, under
 `/api/marketplace`. The reads are a seller's repricing with its
 policies, what they would do and what became of the prices, what a seller is recommended, what their
 policies and stock come to, and what a product is sold and asked for, which anybody may read. The
@@ -16,6 +16,9 @@ none at all.
 | --- | --- |
 | `GET /account/bulk-reprice` | `bulk.rs` |
 | `GET /account/bulk-reprice/jobs/{jobId}` | `bulk.rs` |
+| `GET /account/bulk-reprice/template.csv` | `results.rs` |
+| `GET /account/bulk-reprice/jobs/{jobId}/results.csv` | `results.rs` |
+| `GET /account/bulk-reprice/jobs/{jobId}/events` | `streams.rs` |
 | `GET /account/repricing-policies` | `policies.rs` |
 | `GET /account/repricing-policies/{policyId}` | `policies.rs` |
 | `GET /account/repricing-policies/halt` | `policies.rs` |
@@ -28,10 +31,12 @@ none at all.
 | `GET /account/repricing-policies/dry-runs` | `dry_runs.rs` |
 | `GET /account/repricing-policies/dry-runs/{dryRunId}` | `dry_runs.rs` |
 | `GET /account/repricing-policies/dry-runs/{dryRunId}/traces` | `dry_runs.rs` |
+| `GET /account/repricing-policies/dry-runs/{dryRunId}/events` | `streams.rs` |
 | `GET /account/pricing-health` | `health.rs` |
 | `GET /account/recommendations` | `recommendations.rs` |
 | `GET /account/recommendations/{id}` | `recommendations.rs` |
 | `GET /account/recommendation-jobs/{jobId}` | `recommendations.rs` |
+| `GET /account/recommendation-jobs/{jobId}/events` | `streams.rs` |
 | `GET /market-rollups/{catalogItemId}/{productId}/series` | `market.rs` |
 | `GET /market-rollups/{catalogItemId}/{productId}/stats` | `market.rs` |
 | `GET /public/market-pages` | `market_pages.rs` |
@@ -59,12 +64,9 @@ none at all.
 | `POST /account/economics/overrides/clear` | `overrides.rs` |
 | `POST /account/economics/overrides/clear-all` | `overrides.rs` |
 
-The host relays the rest:
-
-1. `POST /account/economics/resolve`, which works something out.
-2. The files: `GET /account/bulk-reprice/template.csv` and
-   `GET /account/bulk-reprice/jobs/{jobId}/results.csv`.
-3. The streams of events of an upload, of a dry run and of a recommendation job.
+The host relays the rest: `POST /account/economics/resolve`, which works something out. It also relays the three
+`/events`, which tell where a job stands as it goes on, unless it is told where streams are counted
+(`PLATFORM_CONTROL_DATABASE_URL`).
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as relayed.
 `PLATFORM_API_NATIVE_EXCEPT` hands a single route back to the TypeScript.
@@ -118,7 +120,8 @@ Pricing Health is told from these parts:
 The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its login needs `SELECT` on:
 
 1. `platform_policy_documents`.
-2. `pricing_bulk_reprice_jobs` and `pricing_bulk_reprice_rows`.
+2. `pricing_bulk_reprice_jobs`, `pricing_bulk_reprice_rows`, `pricing_bulk_reprice_job_inputs` and
+   `pricing_bulk_reprice_job_events`.
 3. `pricing_repricing_policies`, `pricing_repricing_halts`, `pricing_repricing_listing_outcomes`,
    `pricing_repricing_policy_listing_pauses`, `pricing_repricing_daily_change_budgets` and
    `pricing_repricing_policy_assignments`, a view.
@@ -128,10 +131,10 @@ The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its log
    shipping cost and what a shipping threshold brought.
 6. `pricing_catalog_category_inputs`, `pricing_catalog_item_inputs` and
    `pricing_inventory_item_inputs`, for what a policy can be made of.
-7. `pricing_repricing_dry_runs`, `pricing_repricing_dry_run_jobs` and
-   `pricing_repricing_dry_run_traces`.
-8. `pricing_recommendation_feed`, a view, with `pricing_recommendation_pages` and
-   `pricing_recommendation_jobs`.
+7. `pricing_repricing_dry_runs`, `pricing_repricing_dry_run_jobs`,
+   `pricing_repricing_dry_run_job_events` and `pricing_repricing_dry_run_traces`.
+8. `pricing_recommendation_feed`, a view, with `pricing_recommendation_pages`,
+   `pricing_recommendation_jobs` and `pricing_recommendation_job_events`.
 9. `pricing_daily_product_rollups`, `pricing_market_state_snapshots`,
    `pricing_product_market_aggregates` and `pricing_inventory_hold_inputs`, for the market of a product.
 10. `pricing_forecast_grades`, `pricing_demand_curve_versions`, `pricing_demand_curve_points` and
@@ -239,6 +242,16 @@ It also reads three databases of other contexts:
 26. When curves cannot be read, `whatIf` is `unavailable`, the rest of the answer is whole, and the host
     logs `pricing.pricing-health.what-if-failed`. When Commercial Terms cannot be read, Economics are
     `unavailable` and it logs `pricing.economics.terms-read-failed`.
+27. The results of an upload are read 500 rows at a time, each page once the one before it is on its way, so
+    a row whose result comes meanwhile is told as it is when its page is read. The TypeScript reads all of
+    them at once. When a page cannot be read the connection ends before the end of the file, which no caller
+    takes for all of it; the first page is read before the answer begins, and then it is 500. A row that an
+    older release left without a result is told from the upload.
+28. A stream of a job is of one the caller could read, and what it tells is what a read of the job does. How
+    streams are counted and when one ends is the
+    [host's](../../../../../../deployables/platform-api/native/README.md#streams). All streams of an account
+    are counted together. After a `Last-Event-ID` above 2,147,483,647, which no event has, a stream waits until
+    its job is over. The TypeScript cannot read the events then and ends the stream.
 
 ## What a change does
 

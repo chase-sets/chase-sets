@@ -229,31 +229,29 @@ describe("release-tuple support deployment instance", () => {
       'list "support-deployment-instance/v1" $root.Release.Namespace $root.Release.Name | toJson',
     );
   });
-  it("renders only the evidence-window admission and Payments overlap keys optional for their consumers", () => {
+  it("renders only the Payments overlap key optional", () => {
     const keep = (name) => ["CHASE_SETS_DEPLOYMENT_INSTANCE", "CHASE_SETS_IMPLEMENTATION_SHA"].includes(name);
     for (const component of ["platform-api", "platform-worker"]) {
       const env = render("release-a", "preview-a", [], undefined, component, false).filter((item) => !keep(item.name));
-      const windowKey = env.filter((item) => item.name === "EVIDENCE_WINDOW_ADMISSION_SECRET");
-      expect(windowKey).toEqual([
-        {
-          name: "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          valueFrom: {
-            secretKeyRef: {
-              name: "chase-sets-platform-runtime",
-              key: "EVIDENCE_WINDOW_ADMISSION_SECRET",
-              optional: true,
-            },
-          },
-        },
-      ]);
       const secretRefs = env.filter((item) => item.valueFrom?.secretKeyRef);
       expect(
         secretRefs.find((item) => item.name === "STRIPE_SECRET_KEY").valueFrom.secretKeyRef.optional,
       ).toBeUndefined();
-      expect(secretRefs.filter((item) => "optional" in item.valueFrom.secretKeyRef).map(({ name }) => name)).toEqual(
+      expect(secretRefs.filter((item) => "optional" in item.valueFrom.secretKeyRef)).toEqual(
         component === "platform-api"
-          ? ["EVIDENCE_WINDOW_ADMISSION_SECRET", "STRIPE_WEBHOOK_SECRET_PREVIOUS"]
-          : ["EVIDENCE_WINDOW_ADMISSION_SECRET"],
+          ? [
+              {
+                name: "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+                valueFrom: {
+                  secretKeyRef: {
+                    name: "chase-sets-platform-runtime",
+                    key: "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+                    optional: true,
+                  },
+                },
+              },
+            ]
+          : [],
       );
     }
   });

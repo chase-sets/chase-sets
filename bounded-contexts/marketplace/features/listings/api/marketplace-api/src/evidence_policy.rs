@@ -1,14 +1,20 @@
 //! What a listing must show before it is published, as an operator sets it: `route.ts` and `runtime.ts` of
 //! the listing evidence policy.
 
-use crate::{counted, documents, evidence, text};
+use crate::{NAME, changes, counted, documents, evidence, evidence_rules, text};
 use chase_sets_api_mounts::{
-    Answer, Failed,
+    Answer, Body, Failed,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Pool, Type, now};
 use chase_sets_marketplace_inventory_supply_runner::policy::{KEY, Policy};
+use chase_sets_policy_documents::{
+    Change, Definition, Maker, Stop,
+    body::{Fields, Window},
+    found,
+};
 use chase_sets_projection_runner::js;
+use http::StatusCode;
 use serde_json::{Value, json};
 
 /// Every document of the policy, the latest first, and how its window lies to a time. A window is in whole
@@ -127,6 +133,86 @@ impl Read {
             lifecycle,
         })
     }
+}
+
+pub const POLICY: Definition = Definition {
+    context: NAME,
+    source: NAME,
+    key: KEY,
+    schema: "Guided Listing Evidence Policy v1: stable identity/trait/price/seller selectors with additive photo-slot, image, trust, and acknowledgment requirements",
+};
+
+pub const MISSING: &str = "Listing Evidence Policy document was not found.";
+pub const NOT_ACTIVE: &str =
+    "Rollback drafts can only be created from a retained active policy version.";
+
+/// A document of this policy as JSON, whatever became of it.
+const STORED: &str = "SELECT json_build_object('status', status, 'value', value)::text \
+    FROM platform_policy_documents WHERE document_id = $1 AND policy_key = $2";
+
+/// `POST /listing-evidence-policy/drafts`
+pub async fn draft(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Failed> {
+    let body = match changes::sent(body).await {
+        Ok(Some(body)) => body,
+        Ok(None) => return Stop::refused(changes::UNREADABLE).answer(),
+        Err(refused) => return Ok(refused),
+    };
+    let asked = async {
+        let body = Fields::of(&body, "policyName")?;
+        let name = body.text("policyName")?;
+        let rules = body.get("rules").filter(|rules| !rules.is_null());
+        store(db, maker, &name, rules.unwrap_or(&json!([])), None).await
+    };
+    asked.await.or_else(Stop::answer)
+}
+
+/// `POST /listing-evidence-policy/documents/{id}/rollback-draft`
+pub async fn rollback(db: &Pool, maker: &Maker, id: &str) -> Result<Answer, Failed> {
+    let asked = async {
+        let document = found(db, STORED, &[(&id, Type::TEXT), (&KEY, Type::TEXT)]).await?;
+        let document = document.flatten().ok_or_else(|| Stop::refused(MISSING))?;
+        let document: Value = serde_json::from_str(&document).map_err(|_| documents::unread())?;
+        let policy = evidence_rules::decoded(&document["value"])?;
+        if document["status"] != "active" || policy["lifecycle"] != "active" {
+            return Err(Stop::refused(NOT_ACTIVE));
+        }
+        let name = policy["policyName"].as_str().unwrap_or_default();
+        let name = format!("Rollback to {name}");
+        store(db, maker, &name, &policy["rules"], Some(id)).await
+    };
+    asked.await.or_else(Stop::answer)
+}
+
+/// `createDraft`: a document that is not in force until it is activated.
+async fn store(
+    db: &Pool,
+    maker: &Maker,
+    name: &str,
+    rules: &Value,
+    source: Option<&str>,
+) -> Result<Answer, Stop> {
+    let value = evidence_rules::decoded(&json!({
+        "schemaVersion": 1,
+        "policyName": name,
+        "lifecycle": "draft",
+        "sourcePolicyDocumentId": source,
+        "validation": null,
+        "rules": rules,
+    }))?;
+    let from_now = json!({});
+    let window = Window::read(Fields::of(&from_now, "")?, &now(), &documents::WINDOW)?;
+    let change = Change {
+        is_active: false,
+        window: &window,
+        value: &value,
+    };
+    let made = chase_sets_policy_documents::change(db, POLICY, None, &change, maker).await?;
+    let told = json!({
+        "policyId": made.body["id"],
+        "version": made.body["version"],
+        "lifecycle": "draft",
+    });
+    Ok(Answer::new(StatusCode::CREATED, told))
 }
 
 /// What a rule can be of, each list by the names a reader knows.

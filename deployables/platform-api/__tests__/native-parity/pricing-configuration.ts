@@ -12,7 +12,7 @@ import {
 import type { JsonObject as Json } from "@chase-sets/primitives/json";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id } from "./callers";
-import type { Caught } from "./collections-failures";
+import { strike, type Caught } from "./collections-failures";
 import type { Answer, AskOf, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { blocking, committing, inserted } from "./identity-attempts";
@@ -21,7 +21,7 @@ import { health, told as withoutHashes } from "./pricing-health";
 import { body, everyRule, halt, policies, policy, requests } from "./pricing-policies";
 import { aimed, goal, listingIds, made, refusedBodies, saying } from "./pricing-run-requests";
 import { words } from "./pricing-words";
-import { count, strike } from "./pricing-writes";
+import { count } from "./pricing-writes";
 
 type Who = "owner" | "stranger";
 type Receipt = Readonly<{ requestedRevision: number; status: string; state?: Json }>;
@@ -1050,7 +1050,7 @@ export async function failures(bench: Bench) {
       const change = ask(bench, `${own}/${n % 2 ? "resume" : "pause"}`, `${name} ${door}`);
       n += 1;
       const before = await versionOf(bench, ownStream);
-      await strike(bench, `${name}, ${door}`, change, write(event), isStored, context);
+      await strike(bench, context ?? "pricing", `${name}, ${door}`, change, write(event), isStored);
       const isMade = name === "as a change is in force";
       must(bench, `the events ${name}`, await versionOf(bench, ownStream), before + (isMade ? 1 : 0));
       const told = await compare.alone(`${name}, again`, "native", change, door, 200);
@@ -1068,9 +1068,9 @@ export async function failures(bench: Bench) {
   const run = await ran(bench, "a run for a host that dies", { ...body, maxChangesPerDay: 9 });
   const make = ask(bench, policies, "a policy as the host dies", { dryRunId: run("native"), name: "Einmal" });
   const policiesMade = () => count(bench, "event_store_events", "payload->>'name' = 'Einmal'");
-  await strike(bench, "before a policy is made", make, inserted("pricing.repricing-policy.created"), false);
+  await strike(bench, "pricing", "before a policy is made", make, inserted("pricing.repricing-policy.created"), false);
   must(bench, "a policy that is not made", await policiesMade(), 0);
-  await strike(bench, "as a policy is made", make, committing("pricing.repricing-policy.created"), true);
+  await strike(bench, "pricing", "as a policy is made", make, committing("pricing.repricing-policy.created"), true);
   for (const door of ["front", "back"] as const)
     await compare.alone("a policy that is made", "native", make, door, 201);
   must(bench, "a policy that is made", await policiesMade(), 1);

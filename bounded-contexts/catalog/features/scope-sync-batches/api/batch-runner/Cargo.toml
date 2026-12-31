@@ -1,0 +1,44 @@
+[package]
+name = "chase-sets-catalog-scope-sync-batch-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+    "chase-sets-catalog-integration-jobs-runner?/native-postgres",
+    "dep:chase-sets-catalog-bulk-review-jobs-runner",
+    "dep:chase-sets-catalog-integration-jobs-runner",
+    "dep:chase-sets-catalog-sync-scope-planner",
+    "dep:chase-sets-platform-runtime",
+    "chase-sets-projection-runner/native-postgres",
+    "dep:catalog-scope-sync-count-quote",
+    "dep:tokio-postgres",
+]
+
+[dependencies]
+catalog-scope-sync-count-quote = { path = "../../read-model/count-quote-backend", optional = true }
+catalog-source-observation-run-status = { path = "../../../source-observations/read-model/sync-run-status-native" }
+chase-sets-catalog-bulk-review-jobs-runner = { path = "../../../source-observations/api/bulk-review-jobs-runner", optional = true }
+chase-sets-catalog-integration-jobs-runner = { path = "../../../source-observations/api/integration-jobs-runner", optional = true }
+chase-sets-catalog-sync-scope-planner = { path = "../../../source-observations/api/providers/sync-scope-planner-native", optional = true }
+chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
+regex = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+tokio-postgres = { version = "0.7", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "catalog_scope_sync_batch_runner_parity"
+required-features = ["native-postgres"]
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

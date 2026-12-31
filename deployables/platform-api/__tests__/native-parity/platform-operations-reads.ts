@@ -23,6 +23,7 @@ export const paths = {
   reported: "experience/reported-content",
   alerts: "experience/risk-alerts",
   feedback: "experience/platform-feedback",
+  file: "experience/platform-feedback/export",
   prompt: "experience/platform-feedback/prompt",
   terms: "platform/commercial-terms-attention",
   runs: "platform/insights/ops/reconciliation-runs",
@@ -144,7 +145,7 @@ export async function reported(bench: Bench) {
   }
   for (const target of [
     "listing/lst_unreported",
-    "listing/lst_ä".replace("ä", "%C3%A4"),
+    "listing/lst_%C3%A4",
     "review/lst_grave",
     "all/lst_late",
     "Listing/lst_late",
@@ -326,6 +327,7 @@ export async function callers(bench: Bench) {
         [`${paths.feedback}/${said(999)}`, 404],
       ],
     ],
+    ["platform-feedback.export", [["experience/platform-feedback/export?status=reviewed", 200]]],
     [
       "a caller",
       [

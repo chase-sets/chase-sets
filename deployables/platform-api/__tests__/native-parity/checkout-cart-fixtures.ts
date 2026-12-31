@@ -128,7 +128,7 @@ const listings: readonly Row[] = [
 ];
 
 /** An event of a cart, and what it says. */
-type Fact = readonly [kind: string, data: Row];
+export type Fact = readonly [kind: string, data: Row];
 
 export const lineId = (n: number) => id("cli", n);
 const line = (n: number, of: ProductName, cart: string, change: Row = {}): Row => ({
@@ -289,10 +289,10 @@ const histories: Readonly<Record<string, readonly Fact[]>> = {
   ],
 };
 
-/** Stores what happened to a cart, after as many events as it has. */
-export async function noted(db: PgTransactionalPool, cart: string, history: readonly Fact[], version = 0) {
+/** Stores events of a stream, after as many as it has. */
+export async function append(db: PgTransactionalPool, streamId: string, history: readonly Fact[], version = 0) {
   await createPostgresEventStore({ pool: db }).appendToStream({
-    streamId: `checkout.cart-${cart}`,
+    streamId,
     expectedVersion: version || "no_stream",
     context: {
       tenantId: "tnt_identity",
@@ -302,6 +302,9 @@ export async function noted(db: PgTransactionalPool, cart: string, history: read
   });
 }
 
+/** Stores what happened to a cart, after as many events as it has. */
+export const noted = (db: PgTransactionalPool, cart: string, history: readonly Fact[], version = 0) =>
+  append(db, `checkout.cart-${cart}`, history, version);
 export async function seedCarts(db: PgTransactionalPool) {
   const tables: readonly (readonly [string, readonly Row[]])[] = [
     ["checkout_cart_line_pages", lines],
@@ -323,3 +326,11 @@ export async function seedCarts(db: PgTransactionalPool) {
 
 /** What a caller sends to add the item that can be added to a cart. */
 export const toAdd = { catalogItemId: id("cat", products.sold), productId: plain, quantity: 1 } as const;
+
+/** Keys in their order, as the hash of a request has them. Every one here is plain. */
+export const inOrder = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(inOrder);
+  if (value === null || typeof value !== "object") return value;
+  const entries = Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1));
+  return Object.fromEntries(entries.map(([key, entry]) => [key, inOrder(entry)]));
+};
