@@ -743,7 +743,12 @@ describeDb("issue-7168 PostgreSQL authority", () => {
     type Door = (typeof doors)[number];
 
     /** One change that takes an owner away, by the ways there are. True when it was made. */
-    async function remove(door: Door, membershipId: string, memberships: MembershipServices = services.memberships) {
+    async function remove(
+      door: Door,
+      membershipId: string,
+      memberships: MembershipServices = services.memberships,
+      management = runtime,
+    ) {
       if (door === "tool-revoke" || door === "tool-role") {
         const handlers = createMembershipMcpHandlers(memberships, services.accounts).toolHandlers;
         const name = door === "tool-role" ? "identity.change-membership-role" : "identity.revoke-membership";
@@ -760,13 +765,14 @@ describeDb("issue-7168 PostgreSQL authority", () => {
         );
       }
       const keyed = door === "keyed-revoke" || door === "keyed-role";
-      return (await request(door.endsWith("role") ? "role" : "revoke", membershipId, { memberships, keyed })).ok;
+      return (await request(door.endsWith("role") ? "role" : "revoke", membershipId, { memberships, management, keyed })).ok;
     }
     function request(
       change: "revoke" | "role" | "reinstate",
       membershipId: string,
       options: Readonly<{
         memberships?: MembershipServices;
+        management?: typeof runtime;
         keyed?: boolean;
         roleKey?: string;
         as?: Partial<ResolvedActor>;
@@ -779,7 +785,14 @@ describeDb("issue-7168 PostgreSQL authority", () => {
         await next();
       });
       app.onError((error, c) => c.json({ error: error.message }, 500));
-      app.route("/", membershipRoutes(options.memberships ?? services.memberships, services.accounts, runtime));
+      app.route(
+        "/",
+        membershipRoutes(
+          options.memberships ?? services.memberships,
+          services.accounts,
+          options.management ?? runtime,
+        ),
+      );
       return app.request(`/${membershipId}/${change}`, {
         method: change === "role" ? "PUT" : "POST",
         headers: {
@@ -798,7 +811,7 @@ describeDb("issue-7168 PostgreSQL authority", () => {
     it.each(doors.flatMap((one, at) => doors.slice(at).map((other) => [one, other] as const)))(
       "when %s and %s take its two owners away at once",
       async (one, other) => {
-        // Neither change is stored before both have looked at the owners.
+        // Neither change takes the account's lock before both are about to.
         const arrive = barrier(2);
         const looked: MembershipServices = {
           ...services.memberships,
@@ -807,12 +820,17 @@ describeDb("issue-7168 PostgreSQL authority", () => {
             return services.memberships.commandHandler(input);
           },
         };
-        const keyed = (door: Door) => door.startsWith("keyed");
-        const go = async (door: Door, id: string) => {
-          if (keyed(door)) await arrive();
-          return remove(door, id, looked);
-        };
-        const made = await Promise.all([go(one, first), go(other, second)]);
+        const keyed = createAccountManagementRuntime(
+          {
+            ...persistence,
+            transaction: async (scopes, work) => {
+              await arrive();
+              return persistence.transaction(scopes, work);
+            },
+          },
+          services,
+        );
+        const made = await Promise.all([remove(one, first, looked, keyed), remove(other, second, looked, keyed)]);
         expect(made.filter(Boolean)).toHaveLength(1);
         expect(await owners()).toBe(1);
       },
