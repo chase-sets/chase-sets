@@ -530,7 +530,7 @@ mod tests {
         super::catalog::{Boundary, Catalog},
         *,
     };
-    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits};
+    use chase_sets_api_mounts::{Access, Acting, Answers, Context, Limits, Rule};
     use std::time::Duration;
 
     #[tokio::test]
@@ -742,12 +742,6 @@ mod tests {
                 let mut rules = context.mount.rules.iter();
                 let rule = rules.find(|rule| (&rule.method, &rule.path) == (method, path));
                 let rule = rule.unwrap_or_else(|| panic!("{} is no route", tool.name));
-                for path in tool.reads_too {
-                    let mut rules = context.mount.rules.iter();
-                    let read = rules.find(|it| it.method == Method::GET && it.path == *path);
-                    let read = read.unwrap_or_else(|| panic!("{path} is no route"));
-                    assert!(!answers.stores(read), "{path} stores");
-                }
                 // Nobody gets by a tool what the route would refuse them.
                 let offer = catalog.offers().find(|offer| offer.name == tool.name);
                 let offer = offer.unwrap_or_else(|| panic!("{} is not let in", tool.name));
@@ -758,13 +752,28 @@ mod tests {
                 assert_eq!(asked.is_read, is_read, "{} stores or does not", tool.name);
                 let asks_one_of =
                     |these: &[&str]| asked.permissions.iter().any(|it| these.contains(&&**it));
-                let is_as_strict = match rule.access {
+                let is_as_strict = |rule: &Rule| match rule.access {
                     Access::Open | Access::Optional => true,
                     Access::SignedIn => asked.scope != Scope::Public,
                     Access::Permission(permission) => asks_one_of(&[permission]),
                     Access::AnyOf(these) => asks_one_of(these),
                 };
-                assert!(is_as_strict, "{} asks for less than its route", tool.name);
+                assert!(
+                    is_as_strict(rule),
+                    "{} asks for less than its route",
+                    tool.name
+                );
+                for path in tool.reads_too {
+                    let mut rules = context.mount.rules.iter();
+                    let read = rules.find(|it| it.method == Method::GET && it.path == *path);
+                    let read = read.unwrap_or_else(|| panic!("{path} is no route"));
+                    assert!(!answers.stores(read), "{path} stores");
+                    assert!(
+                        is_as_strict(read),
+                        "{} asks for less than {path}",
+                        tool.name
+                    );
+                }
                 assert!(!names.contains(&tool.name), "{} is there twice", tool.name);
                 names.push(tool.name);
                 let said = match tool.name.split_once('{') {

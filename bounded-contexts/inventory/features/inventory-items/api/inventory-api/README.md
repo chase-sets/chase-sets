@@ -77,11 +77,11 @@ compares both with the TypeScript text they follow.
 
 At `/mcp`, `agents.rs` answers these tools and addresses with what the read of a route finds. The
 [host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
-answers one only while the route beside it is native.
+answers one only while each route it tells of is native.
 
 | Tool, or address under `chase-sets://inventory/{accountId}/` | Route under `/api/inventory`                       |
 | ------------------------------------------------------------ | -------------------------------------------------- |
-| `inventory.list-items`                                       | `/items`                                           |
+| `inventory.list-items`                                       | `/items`, `/storage-locations`                     |
 | `items/{inventoryItemId}`                                    | `/items/{id}`                                      |
 | `inventory.list-import-sources`                              | `/import-batches/sources`                          |
 | `inventory.get-import-batch`, `import-batches/{batchId}`     | `/import-batches/{id}`, with the first of its rows |

@@ -7,8 +7,8 @@ use crate::{
     mutations::Stop,
     recovered,
     routes::{
-        ATTEMPT, IMPORT, IMPORT_SOURCES, INTAKE_CARDS, INTAKE_COST, ITEM, ITEMS, PRICING,
-        RECOVERED, RECOVERED_METRICS,
+        ATTEMPT, IMPORT, IMPORT_SOURCES, INTAKE_CARDS, INTAKE_COST, ITEM, ITEMS, LOCATIONS,
+        PRICING, RECOVERED, RECOVERED_METRICS,
     },
     stock_intake, text,
 };
@@ -43,28 +43,33 @@ pub(crate) const NO_AVAILABILITY: &str = "availability must be available, held, 
 const PLACES: &str = "SELECT storage_location_id, name FROM inventory_storage_locations \
     WHERE account_id = $1 ORDER BY is_archived ASC, name ASC";
 
-const fn tool(name: &'static str, method: Method, path: &'static str) -> Tool {
+const fn tool(
+    name: &'static str,
+    method: Method,
+    path: &'static str,
+    reads_too: &'static [&'static str],
+) -> Tool {
     Tool {
         name,
         same_as: (method, path),
-        reads_too: &[],
+        reads_too,
     }
 }
 
 pub static TOOLS: Tools = Tools {
     context: NAME,
     tools: &[
-        tool(LIST_ITEMS, Method::GET, ITEMS),
-        tool(ONE_ITEM, Method::GET, ITEM),
-        tool(LIST_SOURCES, Method::GET, IMPORT_SOURCES),
-        tool(GET_IMPORT, Method::GET, IMPORT),
-        tool(ONE_IMPORT, Method::GET, IMPORT),
-        tool(LIST_CARDS, Method::GET, INTAKE_CARDS),
+        tool(LIST_ITEMS, Method::GET, ITEMS, &[LOCATIONS]),
+        tool(ONE_ITEM, Method::GET, ITEM, &[]),
+        tool(LIST_SOURCES, Method::GET, IMPORT_SOURCES, &[]),
+        tool(GET_IMPORT, Method::GET, IMPORT, &[]),
+        tool(ONE_IMPORT, Method::GET, IMPORT, &[]),
+        tool(LIST_CARDS, Method::GET, INTAKE_CARDS, &[]),
         // It is sent what to work out, and stores nothing.
-        tool(PREVIEW_COST, Method::POST, INTAKE_COST),
-        tool(GET_ATTEMPT, Method::GET, ATTEMPT),
-        tool(LIST_RECOVERED, Method::GET, RECOVERED),
-        tool(GET_METRICS, Method::GET, RECOVERED_METRICS),
+        tool(PREVIEW_COST, Method::POST, INTAKE_COST, &[]),
+        tool(GET_ATTEMPT, Method::GET, ATTEMPT, &[]),
+        tool(LIST_RECOVERED, Method::GET, RECOVERED, &[]),
+        tool(GET_METRICS, Method::GET, RECOVERED_METRICS, &[]),
     ],
     runs: |hosted| {
         Arc::new(Agents {

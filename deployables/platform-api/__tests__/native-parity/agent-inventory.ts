@@ -463,6 +463,7 @@ export async function settings(bench: Bench) {
   for (const [name, setting, left] of [
     ["without Inventory", { PLATFORM_API_NATIVE_CONTEXTS: "agent-tools" }, Object.keys(asks)],
     ["with the list of items left", { PLATFORM_API_NATIVE_EXCEPT: "GET /api/inventory/items" }, [listItems]],
+    ["with the places left", { PLATFORM_API_NATIVE_EXCEPT: "GET /api/inventory/storage-locations" }, [listItems]],
     // The preview is sent a body, so its route counts as a change here.
     ["with every change left", { PLATFORM_API_NATIVE_EXCEPT: "inventory:writes" }, [previewCost]],
   ] as const) {
@@ -471,7 +472,7 @@ export async function settings(bench: Bench) {
       await same(compare, `${what} ${name}`, 200, ask, (left as readonly string[]).includes(what) ? relay : {});
   }
   await restart();
-  await sameKept(bench, "what was kept under every setting", 22);
+  await sameKept(bench, "what was kept under every setting", 29);
 }
 
 /** Where something cannot be read, the caller is told no more than that. */
