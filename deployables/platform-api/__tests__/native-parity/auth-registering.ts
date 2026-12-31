@@ -57,7 +57,7 @@ async function toAgree(bench: Bench, name: string, door: Door = "front", by: Cal
 }
 
 /** One that we signed, of another time or with something to agree to. */
-function signed(change: Partial<Resolution> = {}, key: string = consentKeys.current): Resolution {
+export function signed(change: Partial<Resolution> = {}, key: string = consentKeys.current): Resolution {
   const { bundleKey, requirements, resolvedAt }: Resolution = {
     bundleKey: "registration",
     requirements: [],

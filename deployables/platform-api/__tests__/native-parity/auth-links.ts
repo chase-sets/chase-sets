@@ -66,7 +66,7 @@ const useNew = async (bench: Bench, { email }: Readonly<{ email: string }>, more
   use(bench, await sent(bench, email), more);
 
 /** Whether a link is used up. */
-async function became({ compare, databases }: Bench, name: string, { tokenId }: Sent, wanted: "used" | "open") {
+export async function became({ compare, databases }: Bench, name: string, { tokenId }: Sent, wanted: "used" | "open") {
   const sql = `SELECT CASE WHEN consumed_at IS NULL THEN 'open' ELSE 'used' END AS row
     FROM identity_magic_link_tokens WHERE token_id = $1`;
   const { rows } = await databases.on("native", "auth").query<{ row: string }>(sql, [tokenId]);

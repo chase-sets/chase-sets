@@ -497,7 +497,7 @@ fn the_typescript_is_the_one_this_follows() {
             PHONES,
             "  app.post(\"/phone-code/consume\",",
             "\n  });\n",
-            0xbbe4_02d6_effd_ce33,
+            0xa969_3523_0c2c_5d86,
         ),
         (
             PHONES,
@@ -509,7 +509,7 @@ fn the_typescript_is_the_one_this_follows() {
             LINKS,
             "  app.post(\"/magic-link/consume\",",
             "\n  });\n",
-            0xbbea_bb98_f260_4be6,
+            0x2bf3_26b3_c6b8_0de8,
         ),
         (
             STORE,
@@ -629,7 +629,7 @@ fn the_typescript_is_the_one_this_follows() {
             SOCIAL,
             "const SOCIAL_LOGIN_SIGN_IN_FALLBACK_PATH = ",
             "",
-            0xb633_2ea7_53e0_beef,
+            0xe04f_123e_4e81_0dbc,
         ),
         (
             PROVIDERS,
@@ -696,6 +696,36 @@ fn the_typescript_is_the_one_this_follows() {
             "export const SOCIAL_SIGN_IN_PROJECTIONS = ",
             "",
             0xa98b_ddb0_9bb2_80d0,
+        ),
+        (
+            STORE,
+            "export async function restoreMagicLinkToken(",
+            "\n}\n",
+            0x5082_b372_3529_fd23,
+        ),
+        (
+            STORE,
+            "export async function restorePhoneCodeToken(",
+            "\n}\n",
+            0xa0f2_cec1_3402_255d,
+        ),
+        (
+            SUPPORT,
+            "export async function registrationConsentFrom(",
+            "\n}\n",
+            0xd663_1d6e_15b1_e250,
+        ),
+        (
+            REDIRECTS,
+            "export function readRegistrationConsentCookie(",
+            "\n}\n",
+            0x7c66_ebb9_2a37_750f,
+        ),
+        (
+            REDIRECTS,
+            "export function clearRegistrationConsentCookie(",
+            "\n}\n",
+            0xe6a1_583a_5343_9015,
         ),
         (
             REDIRECTS,
@@ -1218,7 +1248,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEYS,
             "  app.post(\"/passkeys/register\",",
             "\n  });\n",
-            0xc785_721c_7dfd_99ec,
+            0xda29_33bf_2af5_d52e,
         ),
         (
             PASSKEYS,
@@ -1386,7 +1416,7 @@ fn the_typescript_is_the_one_this_follows() {
             INVITATIONS,
             "  app.post(\"/invitations/inspect\",",
             "\n  });\n",
-            0x76e3_2648_8ec9_d137,
+            0x1233_b5a5_f8b9_5e97,
         ),
         (
             INVITATIONS,
@@ -1398,7 +1428,7 @@ fn the_typescript_is_the_one_this_follows() {
             INVITATIONS,
             "  app.post(\"/invitations/accept\",",
             "    const identityMutations = createIdentityMutations(c);\n    const token = ",
-            0x386d_e985_da45_b485,
+            0xc39d_155a_76bf_2f8c,
         ),
         (
             INVITATIONS,
@@ -1406,7 +1436,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  });\n",
             0xb020_5be8_609e_f432,
         ),
-        (JOURNEY, "type JourneyInput = ", "", 0x3509_ad68_09c1_357e),
+        (JOURNEY, "type JourneyInput = ", "", 0xb060_ad46_d008_1d3d),
         (
             ATTEMPT,
             "export const ATTEMPT_MAX_EVENTS = ",
@@ -2172,6 +2202,7 @@ fn the_providers_are_those_the_host_knows() {
     for (is, name) in [
         ("SESSION", social::SESSION),
         ("ACCOUNT_SELECTION", social::SELECTION),
+        ("REGISTRATION_CONSENT", social::CONSENT),
     ] {
         let named = format!("AUTH_{is}_COOKIE_NAME = \"{name}\"");
         assert_eq!(COOKIE_NAMES.matches(&named).count(), 1);
@@ -2522,6 +2553,7 @@ fn a_caller_reads_the_same_words() {
         ("invitationAttempt.invalid", accepting::INVALID),
         ("invitationAttempt.required", accepting::REQUIRED),
         ("invitationAttempt.safeRecovery", accepting::RECOVERY),
+        ("invitationAttempt.termsNeeded", accepting::TERMS_NEEDED),
         (
             "support.apiSupport.phoneCodeRoutes.phone.is.required",
             requests::NO_PHONE,

@@ -139,7 +139,7 @@ const send =
 export const accept = (bench: Bench, one: Attempt, at?: Headers) => send(bench, path, one, at);
 
 /** How much of an attempt is stored. */
-async function went({ compare, databases }: Bench, name: string, { attemptId }: Attempt, wanted: number) {
+export async function went({ compare, databases }: Bench, name: string, { attemptId }: Attempt, wanted: number) {
   const sql = "SELECT count(*) FROM event_store_events WHERE stream_id = $1";
   const db = databases.on("native", "auth");
   const { rows } = await db.query<{ count: string }>(sql, [`auth.invitation-acceptance-${attemptId}`]);
@@ -153,7 +153,7 @@ async function is(bench: Bench, name: string, wanted: Outcome, ask: (side: Side)
 }
 
 /** They are let in once. Whoever asks again is told that they have to sign in. */
-async function lets(bench: Bench, name: string, one: Attempt, door: Door = "front") {
+export async function lets(bench: Bench, name: string, one: Attempt, door: Door = "front") {
   const answers = await given(bench, name, "session-started", accept(bench, one), door);
   const { native } = answers;
   bench.compare.note(name, native.text.includes(one.attemptId) ? null : "does not name the attempt");

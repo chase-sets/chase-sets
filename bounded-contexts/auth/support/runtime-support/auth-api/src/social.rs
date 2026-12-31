@@ -21,7 +21,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_identity_api::for_auth::{
-    Agreed, ForAuth, IN_DISPUTE, Login, LoginOwner, Named, Registered, Sort,
+    ForAuth, IN_DISPUTE, Login, LoginOwner, Named, Registered, Sort,
 };
 use chase_sets_projection_runner::{
     js,
@@ -46,6 +46,8 @@ pub const NAMES: [&str; 2] = [GOOGLE, "facebook"];
 const HOME: &str = "/account";
 pub const SESSION: &str = "chase_sets_session";
 pub const SELECTION: &str = "chase_sets_account_selection";
+/// What somebody agreed to before they went to a company. The page sets it.
+pub const CONSENT: &str = "chase_sets_registration_consent";
 
 /// `insertSocialLoginState`
 const KEEP: &str = "INSERT INTO identity_social_login_states \
@@ -123,6 +125,31 @@ pub struct With<'a> {
     /// The site that was asked, as the browser knows it.
     pub site: &'a str,
     pub query: &'a str,
+    pub browser: Browser<'a>,
+}
+
+/// What a browser is given cookies by.
+#[derive(Clone, Copy)]
+pub struct Browser<'a> {
+    /// Whether it reaches the site by HTTPS.
+    pub is_secure: bool,
+    /// What it sent as [`CONSENT`].
+    pub kept: Option<&'a str>,
+}
+
+impl Browser<'_> {
+    /// `readRegistrationConsentCookie`: what they agreed to for signing up with this company. None where nobody can
+    /// read it.
+    fn agreed(&self, provider: &str) -> Option<Value> {
+        let mut kept = coerce::parse(self.kept?.as_bytes())?;
+        let is_for_it = kept["for"] == provider;
+        is_for_it.then(|| kept["submission"].take())
+    }
+
+    /// `clearRegistrationConsentCookie`: it was used, or refused.
+    fn forgets(&self) -> Option<(&'static str, &'static str, i64)> {
+        self.kept.map(|_| (CONSENT, "", 0))
+    }
 }
 
 impl With<'_> {
@@ -157,6 +184,14 @@ impl Came {
     /// `fallback`
     fn refuse(&self, code: &str) -> Result<Answer, Failed> {
         Ok(self.marked(told(code, self.journey, None)?))
+    }
+
+    /// Only that page shows what has to be agreed to, wherever they came from.
+    fn unagreed(&self, browser: Browser<'_>) -> Result<Answer, Failed> {
+        let code = "registration_consent_unavailable";
+        let mut answer = told(code, Journey::Registration, Some(&self.return_to))?;
+        set(&mut answer, browser.forgets(), browser.is_secure)?;
+        Ok(answer)
     }
 
     /// Whoever cannot be told by the company alone signs in some other way, and links the login then.
@@ -515,8 +550,7 @@ async fn signed_in(
         None if has_ended => check_details(&came.return_to),
         None => came.return_to.clone(),
     };
-    let is_secure = with.site.starts_with("https:");
-    let answer = arrived(given, &return_to, came.journey, is_secure)?;
+    let answer = arrived(given, &return_to, came.journey, with.browser)?;
     Ok(came.marked(answer))
 }
 
@@ -598,17 +632,21 @@ async fn register(
         "" => called(email),
         name => name,
     };
+    let brought = with.browser.agreed(came.provider);
+    let Ok(agreed) = with.reached.registering.brought(brought.as_ref())? else {
+        return Ok(Err(came.unagreed(with.browser)?));
+    };
     let named = Named {
         name,
         given: &profile.given,
         family: &profile.family,
-        agreed: Agreed::NOTHING,
+        agreed,
     };
     let registered = identity.register((Sort::Email, email), named, is_founder);
     let registered = match registered.await? {
         Ok(registered) => registered,
         Err(refused) if is_about_consent(&refused) => {
-            return Ok(Err(came.refuse("registration_consent_unavailable")?));
+            return Ok(Err(came.unagreed(with.browser)?));
         }
         Err(refused) => {
             let refused = refused_by_identity(refused)?;
@@ -650,7 +688,7 @@ fn arrived(
     given: Given,
     return_to: &str,
     journey: Journey,
-    is_secure: bool,
+    browser: Browser<'_>,
 ) -> Result<Answer, Failed> {
     let (name, token, ends, to) = match given {
         Given::Session { told, .. } => {
@@ -671,11 +709,24 @@ fn arrived(
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now = now.map_or(0, |now| now.as_millis() as i64);
     let mut answer = redirect(&to)?;
-    for (name, value, seconds) in [(SELECTION, "", 0), (name, token, seconds_to(ends, now))] {
+    let cookies = [Some((SELECTION, "", 0)), browser.forgets()];
+    let own = (name, token, seconds_to(ends, now));
+    let cookies = cookies.into_iter().flatten().chain([own]);
+    set(&mut answer, cookies, browser.is_secure)?;
+    Ok(answer)
+}
+
+/// Each by its name, with what it holds and for how many seconds.
+fn set<'a>(
+    answer: &mut Answer,
+    cookies: impl IntoIterator<Item = (&'a str, &'a str, i64)>,
+    is_secure: bool,
+) -> Result<(), Failed> {
+    for (name, value, seconds) in cookies {
         let set = cookie(name, value, seconds, is_secure)?;
         answer.headers.push((header::SET_COOKIE, set));
     }
-    Ok(answer)
+    Ok(())
 }
 
 /// `maxAgeSecondsFromExpiry`
@@ -821,6 +872,42 @@ mod tests {
     }
 
     #[test]
+    fn what_was_agreed_to_counts_for_the_company_it_was_said_for() {
+        let of = |kept| Browser {
+            is_secure: false,
+            kept,
+        };
+        let agreed = |kept: &str| of(Some(kept)).agreed(GOOGLE);
+        let said = json!({ "affirmed": true });
+        assert_eq!(
+            agreed(r#"{"for":"google","submission":{"affirmed":true}}"#),
+            Some(said)
+        );
+        for none in [
+            "",
+            "{",
+            "null",
+            "[]",
+            "\"google\"",
+            r#"{"submission":{"affirmed":true}}"#,
+            r#"{"for":"facebook","submission":{"affirmed":true}}"#,
+        ] {
+            assert_eq!(agreed(none), None, "{none}");
+        }
+        assert_eq!(agreed(r#"{"for":"google"}"#), Some(Value::Null));
+        assert_eq!(of(None).agreed(GOOGLE), None);
+
+        let refused = |kept| came(Journey::SignIn, None).unagreed(of(kept)).unwrap();
+        let to = "/register?socialLoginError=registration_consent_unavailable&returnTo=%2Fsell%3Fx%3D1%26y%3D%C3%A9";
+        let to = [to];
+        for (kept, cleared) in [(None, 0), (Some(""), 1), (Some("{"), 1)] {
+            let answer = refused(kept);
+            assert_eq!(header_of(&answer, "location"), to);
+            assert_eq!(header_of(&answer, "set-cookie").len(), cleared);
+        }
+    }
+
+    #[test]
     fn whoever_arrives_is_given_what_they_are_signed_in_with() {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let ends = time::iso(now.as_millis() as i64 + 3_600_000).unwrap();
@@ -828,14 +915,17 @@ mod tests {
             id: "ses_1".into(),
             told: json!({ "sessionToken": "session_1", "session": { "expires_at": ends } }),
         };
-        let answer = arrived(session, "/caf\u{e9}?x=1", Journey::SignIn, true).unwrap();
+        let browser = |is_secure, kept| Browser { is_secure, kept };
+        let at = browser(true, Some("{}"));
+        let answer = arrived(session, "/caf\u{e9}?x=1", Journey::SignIn, at).unwrap();
         assert_eq!(header_of(&answer, "location"), ["/caf%C3%A9?x=1"]);
         let rest = "Path=/; HttpOnly; SameSite=Lax; Max-Age=";
-        let [cleared, set] = [
+        let set = [
             format!("chase_sets_account_selection=; {rest}0; Secure"),
+            format!("chase_sets_registration_consent=; {rest}0; Secure"),
             format!("chase_sets_session=session_1; {rest}3600; Secure"),
         ];
-        assert_eq!(header_of(&answer, "set-cookie"), [cleared, set]);
+        assert_eq!(header_of(&answer, "set-cookie"), set);
         for (journey, page) in [
             (Journey::Registration, "/account/select"),
             (Journey::Admin, "/access/account-select"),
@@ -844,7 +934,7 @@ mod tests {
                 token: "acct_1".into(),
                 told: json!({ "selectionExpiresAt": ends }),
             };
-            let answer = arrived(choice, "/sell", journey, false).unwrap();
+            let answer = arrived(choice, "/sell", journey, browser(false, None)).unwrap();
             let to = format!("{page}?returnTo=%2Fsell");
             assert_eq!(header_of(&answer, "location"), [to]);
             let set = format!("chase_sets_account_selection=acct_1; {rest}3600");

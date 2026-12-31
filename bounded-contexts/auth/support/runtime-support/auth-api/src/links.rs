@@ -49,7 +49,10 @@ pub const TRIES: [Surface; 2] = [
 const USE: &str = "UPDATE identity_magic_link_tokens SET consumed_at = now() \
     WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now() \
         AND pending_registration IS NULL \
-    RETURNING user_id, email";
+    RETURNING token_id, user_id, email";
+/// `restoreMagicLinkToken`
+const AGAIN: &str = "UPDATE identity_magic_link_tokens SET consumed_at = NULL \
+    WHERE token_id = $1 AND expires_at > now() AND pending_registration IS NULL";
 /// `hasPendingMagicLinkRegistration`
 const PENDING: &str = "SELECT token_id FROM identity_magic_link_tokens \
     WHERE token_hash = $1 AND pending_registration IS NOT NULL AND consumed_at IS NULL \
@@ -88,13 +91,16 @@ impl Links {
             };
             return Ok(Answer::new(status, json!({ "error": why })));
         };
-        let email = used["email"].as_str().ok_or_else(rows::unread)?;
+        let text = |name: &str| used[name].as_str().ok_or_else(rows::unread);
+        let (token, email) = (text("token_id")?, text("email")?);
         let shown = Shown {
             contact: (Sort::Email, email),
             method: METHOD,
             account: body["accountId"].as_str(),
             name: None,
             refused: REFUSED,
+            brought: body.get("registrationConsent"),
+            again: (AGAIN, token),
         };
         let user = used["user_id"].as_str();
         reached::sign_in(changes, lifetimes, with, user, shown).await
