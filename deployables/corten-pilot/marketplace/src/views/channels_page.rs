@@ -1412,7 +1412,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
             <section class={Section} aria-labelledby="ebay-state">
                 <h2 id="ebay-state" class={PartTitle {}}>{state}</h2>
                 if let Some(id) = live.filter(|_| screen.state == EbayState::Connected && screen.authorization_available) {
-                    <EbayCheckPanel t={t} id={id} screen={screen.matches.as_ref()} reason={None} />
+                    <EbayCheckPanel t={t} clock={clock} id={id} screen={screen.matches.as_ref()} reason={None} />
                     <p class={Row}><a class={outline()} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
                 }
                 if matches!(screen.state, EbayState::Failed | EbayState::Declined) {
@@ -1464,14 +1464,17 @@ fn matches_url(id: &str, compact: bool) -> url::EbayMatches<'_> {
 #[component(css = ChannelsPage)]
 pub fn EbayCheckPanel<'a>(
     t: ChannelsMsg,
+    clock: Clock,
     id: &'a str,
     screen: Option<&'a crate::ebay_matches::Matches>,
     reason: Option<&'static str>,
 ) -> impl Patch {
     html! {
         <div id={EbayCheckId}>
-            if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
-                <p class={Muted} role="status">{words}</p>
+            if let Some(check) = screen {
+                if let Some(reason) = check.deferred.as_deref() {
+                    <p class={Muted} role="status">{deferred_words(t, clock, reason, check.deferred_at.as_deref())}</p>
+                }
             }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
                 <EbayCheck t={t} id={id} check={check} compact={true} />
@@ -1480,9 +1483,11 @@ pub fn EbayCheckPanel<'a>(
                 if screen.is_some_and(|m| !m.summary) {
                     <p><a href={matches_url(id,false)}>{t.ebay_matches_results()}</a></p>
                 }
-                <form method="post" action={matches_url(id,true)} data-patch>
-                    <button class={primary()} type="submit">{t.ebay_matches_open()}</button>
-                </form>
+                if screen.and_then(|m| m.deferred.as_deref()).is_none() {
+                    <form method="post" action={matches_url(id,true)} data-patch>
+                        <button class={primary()} type="submit">{t.ebay_matches_open()}</button>
+                    </form>
+                }
             }
         </div>
     }
@@ -1539,6 +1544,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
 pub fn EbayMatchesPage<'a>(
     t: ChannelsMsg,
     p: Pilot,
+    clock: Clock,
     id: &'a str,
     screen: Option<&'a crate::ebay_matches::Matches>,
     reason: Option<&'static str>,
@@ -1558,7 +1564,11 @@ pub fn EbayMatchesPage<'a>(
             if let Some(number) = adding.added {
                 <p class={Callout::SUCCESS} role="status">{p.ebay_slab_added(number)}</p>
             }
-            if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
+            if let Some(words) = screen
+                .and_then(|m| m.deferred.as_deref().zip(m.deferred_at.as_deref()))
+                .map(|(reason, at)| deferred_words(t, clock, reason, Some(at)))
+                .or_else(|| screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, clock, reason, None)))
+            {
                 <p class={Callout::INFO} role="status">{words}</p>
             }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
@@ -1596,6 +1606,7 @@ pub fn EbayMatchesPage<'a>(
                     <p class={Callout::INFO}>{t.ebay_matches_unverified()}</p>
                 }
                 if screen.can_review {
+                    if screen.deferred.is_none() {
                     <form class={Section} method="post" action={&model} data-patch>
                         <input type="hidden" name={f.intent} value="review">
                         <input type="hidden" name={f.proof} value={&screen.proof}>
@@ -1645,8 +1656,9 @@ pub fn EbayMatchesPage<'a>(
                         <p class={Muted}>{t.ebay_matches_review_hold()}</p>
                         <p class={Row}><button type="submit" class={primary()}>{t.ebay_matches_confirm()}</button></p>
                     </form>
+                    }
                 }
-                if screen.pending > 0 {
+                if screen.pending > 0 && (screen.deferred.is_none() || screen.management_available) {
                     <form class={Section} method="post" action={&model} data-patch>
                         <h2 class={PartTitle {}}>{t.ebay_matches_preview()}</h2>
                         <p class={Muted}>{t.ebay_matches_protection()}</p>
@@ -3125,11 +3137,14 @@ fn unsupported_words(t: ChannelsMsg, blocker: Option<&str>) -> &str {
 }
 
 /// Why a requested check did not start; the page still shows the last results.
-fn deferred_words(t: ChannelsMsg, reason: &str) -> &str {
+fn deferred_words(t: ChannelsMsg, clock: Clock, reason: &str, deferred_at: Option<&str>) -> String {
+    if let Some(at) = deferred_at {
+        return t.ebay_matches_deferred_after(clock.moment(at)).to_string();
+    }
     match reason {
-        "seller-cooldown" => t.ebay_matches_deferred_seller_cooldown(),
-        "seller-daily" => t.ebay_matches_deferred_seller_daily(),
-        _ => t.ebay_matches_deferred_app_daily(),
+        "seller-cooldown" => t.ebay_matches_deferred_seller_cooldown().to_owned(),
+        "seller-daily" => t.ebay_matches_deferred_seller_daily().to_owned(),
+        _ => t.ebay_matches_deferred_app_daily().to_owned(),
     }
 }
 

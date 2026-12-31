@@ -72,7 +72,7 @@ export async function listingCheck(
   census?: CensusLimits | null,
   // Whether a check too soon after the last one starts later instead of not at all.
   mayWait = false,
-): Promise<Status | Result | { deferred: CensusDeferral } | null> {
+): Promise<Status | Result | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean } | null> {
   const keys = [bindingId, target.accountId, target.connectionId, fence];
   if (request) {
     let reservation: string | null = null;

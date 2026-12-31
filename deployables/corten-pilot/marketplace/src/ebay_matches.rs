@@ -10,6 +10,7 @@ use crate::{
     api::Method,
     app::{Shared, read_failed, sign_in, url},
     auth::{ChannelsManager, Viewer},
+    clock::Clock,
     text::ChannelsMsg,
     views::{EbayCheckPanel, EbayMatchesPage, Layout},
 };
@@ -43,6 +44,10 @@ pub struct Matches {
     /// Why a requested check did not start (`seller-cooldown`, `seller-daily` or `app-daily`): the
     /// screen is the last result. Absent from a Channels that predates the listing census budget.
     pub deferred: Option<String>,
+    /// The first time this request can reserve its next rolling-window census check.
+    pub deferred_at: Option<String>,
+    /// Whether the deferred scan left the reserved check available for managing matches.
+    pub management_available: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -213,6 +218,7 @@ async fn render(
     } else {
         caller.read::<Matches>(&path, "channels").await
     };
+    let clock = Clock::of(req);
     let (screen, status, reason) = match answer {
         Ok(screen) => (Some(screen), StatusCode::OK, None),
         Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(req),
@@ -244,7 +250,7 @@ async fn render(
     if let Some(action) = req.action() {
         if compact {
             return action
-                .patch_with_status(status, html! { <EbayCheckPanel t={t} id={id} screen={screen.as_ref()} reason={reason} /> });
+                .patch_with_status(status, html! { <EbayCheckPanel t={t} clock={clock} id={id} screen={screen.as_ref()} reason={reason} /> });
         }
         return action.patch_with_status(
             status,
@@ -252,6 +258,7 @@ async fn render(
                 <EbayMatchesPage
                     t={t}
                     p={req.t()}
+                    clock={clock}
                     id={id}
                     screen={screen.as_ref()}
                     reason={reason}
@@ -273,6 +280,7 @@ async fn render(
                 <EbayMatchesPage
                     t={t}
                     p={req.t()}
+                clock={clock}
                     id={id}
                     screen={screen.as_ref()}
                     reason={reason}

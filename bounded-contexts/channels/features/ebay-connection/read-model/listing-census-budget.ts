@@ -38,7 +38,10 @@ export async function reserveListingCensus(
   limits: CensusLimits,
   // A check that may start later waits out the time between two scans instead of being refused.
   mayWait = false,
-): Promise<{ reservationId: string; waitSeconds: number } | { deferred: CensusDeferral }> {
+): Promise<
+  | { reservationId: string; waitSeconds: number }
+  | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean }
+> {
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [budgetLock]);
   const { rows } = await db.query<{ app_calls: number; seller_checks: number; since_scan: number | null }>(
     `SELECT
@@ -56,8 +59,34 @@ export async function reserveListingCensus(
     intent,
     limits,
   );
+  // Keep the last seller check for the action that makes matched listings managed. A
+  // scan, review or one-way move may use at most all but that final slot; management
+  // still gets the full daily allowance. The application-wide limit remains absolute.
+  const keepManagementSlot = intent !== "manage" && usage.seller_checks >= Math.max(0, limits.sellerChecksPerDay - 1);
+  const limited = deferred ?? (keepManagementSlot ? "seller-daily" : null);
   const waits = mayWait && deferred === "seller-cooldown";
-  if (deferred && !waits) return { deferred };
+  if (limited && !waits) {
+    const window = limits.windowSeconds;
+    const query =
+      limited === "seller-cooldown"
+        ? `SELECT max(reserved_at)+make_interval(secs=>$2) AS retry_at
+         FROM channels_ebay_listing_census_reservations
+         WHERE binding_id=$1 AND intent='scan' AND reserved_at>now()-make_interval(secs=>$2)`
+        : limited === "seller-daily"
+          ? `SELECT min(reserved_at)+make_interval(secs=>$2) AS retry_at
+           FROM channels_ebay_listing_census_reservations
+           WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2)`
+          : `SELECT min(reserved_at)+make_interval(secs=>$1) AS retry_at
+           FROM channels_ebay_listing_census_reservations
+           WHERE reserved_at>now()-make_interval(secs=>$1)`;
+    const values = limited === "app-daily" ? [window] : [bindingId, window];
+    const retry = await db.query<{ retry_at: Date | null }>(query, values);
+    return {
+      deferred: limited,
+      deferredAt: retry.rows[0]?.retry_at?.toISOString(),
+      managementAvailable: limited === "seller-daily" && keepManagementSlot,
+    };
+  }
   const reservationId = randomUUID();
   await db.query(
     `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls)

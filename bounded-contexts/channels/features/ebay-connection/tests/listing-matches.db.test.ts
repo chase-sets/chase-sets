@@ -7,6 +7,7 @@ import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbayListingMatches } from "../api/listing-matches";
 import { claimCheck, interruptCheck, saveProgress } from "../read-model/listing-checks";
+import { reserveListingCensus } from "../read-model/listing-census-budget";
 import { ebayPublicationScope, linkVersion, matchingStock } from "../read-model/listing-matches";
 import {
   deriveChannelListingId,
@@ -905,7 +906,7 @@ describe("committed existing offer links", () => {
     });
     const limits = {
       cooldownSeconds: 3600,
-      sellerChecksPerDay: 3,
+      sellerChecksPerDay: 4,
       appCallsPerDay: 10,
       callsPerCheck: 2,
       windowSeconds: 86400,
@@ -938,7 +939,12 @@ describe("committed existing offer links", () => {
     expect(provider).toHaveBeenCalledTimes(2);
 
     // Within the cooldown nothing starts and the last results stay, with the reason.
-    expect(await jobs.listingMatches(target, scanCommand)).toEqual({ ...first, deferred: "seller-cooldown" });
+    expect(await jobs.listingMatches(target, scanCommand)).toMatchObject({
+      ...first,
+      deferred: "seller-cooldown",
+      deferredAt: expect.any(String),
+      managementAvailable: false,
+    });
     expect(await reservations()).toHaveLength(1);
     expect(provider).toHaveBeenCalledTimes(2);
 
@@ -965,10 +971,23 @@ describe("committed existing offer links", () => {
     await db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id='other-seller'");
     expect(await short.listingMatches(target, scanCommand)).toEqual({ state: "checking", checked: 0, total: null });
     expect(await short.processListingCheck()).toBe(1);
-    // Three checks today: the seller's daily allowance is spent.
-    expect(await short.listingMatches(target, scanCommand)).toMatchObject({ deferred: "seller-daily" });
+    // Three checks today: the final slot stays available for management.
+    expect(await short.listingMatches(target, scanCommand)).toMatchObject({
+      deferred: "seller-daily",
+      deferredAt: expect.any(String),
+      managementAvailable: true,
+    });
     expect(provider).toHaveBeenCalledTimes(4);
     expect(await reservations()).toHaveLength(3);
+    const bindingId = (
+      await db.query<{ binding_id: string }>(
+        "SELECT binding_id FROM channels_ebay_seller_bindings WHERE current_connection_id=$1",
+        [connectionId],
+      )
+    ).rows[0]!.binding_id;
+    expect(await reserveListingCensus(db, bindingId, "manage", limits)).toEqual(
+      expect.objectContaining({ reservationId: expect.any(String) }),
+    );
   });
 });
 
