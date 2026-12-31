@@ -1565,6 +1565,7 @@ const observabilityDockerCompose = readFileSync(
   resolve("infrastructure/digitalocean/observability/templates/docker-compose.yml.tftpl"),
   "utf8",
 );
+const observabilityLokiConfig = readFileSync(resolve("infrastructure/observability/stack/loki-config.yml"), "utf8");
 const observabilityCollectorTemplate = readFileSync(
   resolve("infrastructure/digitalocean/observability/templates/collector-config.yml.tftpl"),
   "utf8",
@@ -6696,6 +6697,29 @@ cat "$GITHUB_OUTPUT"`,
     // longer exports canary_prometheus_* outputs. The scoped query-auth token
     // (X-Chase-Sets-Observability-Query, asserted above) stays for dashboards.
     expect(observabilityOutputs).not.toContain("canary_prometheus");
+  });
+
+  it("limits every service on the shared observability host and leaves it a quarter of its 4 GB", () => {
+    const { services } = parse(observabilityDockerCompose);
+    const mib = (size) => Number(/^(\d+)(?:m|MiB|MB)$/.exec(size)[1]);
+    expect(observabilityVariables).toContain('default     = "s-2vcpu-4gb"');
+    expect(Object.values(services).reduce((sum, service) => sum + mib(service.mem_limit), 0)).toBeLessThanOrEqual(3072);
+    for (const name of ["prometheus", "loki", "tempo"]) {
+      expect(mib(services[name].environment.GOMEMLIMIT), name).toBeLessThan(mib(services[name].mem_limit));
+    }
+    expect(mib(parse(observabilityLokiConfig).ingester.wal.replay_memory_ceiling)).toBeLessThan(
+      mib(services.loki.environment.GOMEMLIMIT),
+    );
+    expect(parse(observabilityCollectorTemplate).processors.memory_limiter.limit_mib).toBeLessThan(
+      mib(services["otel-collector"].mem_limit),
+    );
+  });
+
+  it("has DigitalOcean email the operators when the shared observability host is short of memory", () => {
+    const alert = /resource "digitalocean_monitor_alert" "host_memory" \{\n[\s\S]*?\n\}/.exec(observabilityMain)?.[0];
+    expect(alert).toContain('"v1/insights/droplet/memory_utilization_percent"');
+    expect(alert).toContain("entities    = [digitalocean_droplet.observability.id]");
+    expect(alert).toContain("email = var.alert_emails");
   });
 
   it("keeps every checked-in observability stack file deployed or explicitly excluded", () => {

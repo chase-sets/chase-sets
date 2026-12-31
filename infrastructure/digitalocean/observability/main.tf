@@ -105,6 +105,23 @@ resource "digitalocean_record" "observability_a" {
   ttl    = 60
 }
 
+# DigitalOcean measures the memory and sends this alert, so it still arrives when nothing on the host answers.
+resource "digitalocean_monitor_alert" "host_memory" {
+  count = length(var.alert_emails) > 0 ? 1 : 0
+
+  description = "${local.name_prefix} memory utilization above 90% for 10m"
+  type        = "v1/insights/droplet/memory_utilization_percent"
+  compare     = "GreaterThan"
+  value       = 90
+  window      = "10m"
+  enabled     = true
+  entities    = [digitalocean_droplet.observability.id]
+
+  alerts {
+    email = var.alert_emails
+  }
+}
+
 check "observability_storage_posture" {
   assert {
     condition = (
