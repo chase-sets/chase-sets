@@ -33,7 +33,7 @@ function render(values) {
   const components = Object.fromEntries(
     Object.entries(values.components).map(([name, component]) => [
       name,
-      "image" in component || component.useImageDefaultCommand ? { ...component, image } : component,
+      "image" in component ? { ...component, image } : component,
     ]),
   );
   const file = path.join(scratch, "values.yaml");
