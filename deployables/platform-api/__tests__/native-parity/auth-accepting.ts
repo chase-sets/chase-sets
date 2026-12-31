@@ -585,4 +585,28 @@ export async function rushOfAccepting(bench: Bench) {
   const won = joined.filter(isIn).length;
   compare.note("one invitation, many attempts", won === 1 ? null : `lets in ${won}`);
   await made(bench, "one invitation, many attempts", wanted.email, 3);
+
+  // While another native host is at one, this host waits for its turn, but not for long.
+  const other = await bench.databases.on("native", "auth").connect();
+  const turn = "hashtextextended('auth:native-invitation-acceptance', 0)";
+  const next = await invite(bench);
+  const waiting = by(next, password());
+  const ask = (name: string, status: number) =>
+    compare.alone(name, "native", accept(bench, waiting)("native"), "front", status);
+  try {
+    await other.query(`SELECT pg_advisory_lock(${turn})`);
+    const { text } = await ask("one that waits too long", 503);
+    compare.note("one that waits too long", text.includes(ambiguous) ? null : "says otherwise");
+    await went(bench, "one that waits too long", waiting, 0);
+    const waits = ask("one that waits", 200);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await went(bench, "one that waits", waiting, 0);
+    await other.query(`SELECT pg_advisory_unlock(${turn})`);
+    compare.note("one that waits", isIn(await waits) ? null : "is not let in");
+  } finally {
+    await other.query("SELECT pg_advisory_unlock_all()");
+    other.release();
+  }
+  await went(bench, "one that waits", waiting, whole);
+  await made(bench, "one that waits", next.email, 3);
 }
