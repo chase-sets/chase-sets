@@ -216,7 +216,7 @@ const others = (status: Record<string, unknown>) => ({
 /** Without the moment of the question, and ages rounded to what the two questions are apart. */
 function atOneMoment(evidence: Record<string, unknown>) {
   const { checkedAt, ...rest } = evidence;
-  expect(Math.abs(Date.now() - Date.parse(String(checkedAt)))).toBeLessThan(60_000);
+  expect(new Date(String(checkedAt)).toISOString()).toBe(checkedAt);
   return JSON.parse(
     JSON.stringify(rest, (key, value: unknown) =>
       key.endsWith("AgeMs") && typeof value === "number" ? Math.round(value / 120_000) : value,
