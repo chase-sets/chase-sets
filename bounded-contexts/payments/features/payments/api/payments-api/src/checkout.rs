@@ -124,6 +124,20 @@ fn told(answer: Result<Value, Stop>) -> Result<Answer, Failed> {
     }
 }
 
+/// `preview` for a card and no balance, which asks for nothing but the fee in force.
+pub async fn by_card(terms: &Pool, amount: &str) -> Result<Answer, Failed> {
+    let status = async {
+        let amount = asked_money("Checkout amount", amount)?;
+        let means = Means {
+            credit: 0,
+            method: method(None),
+        };
+        let (policy, _) = fees::in_force(terms).await?;
+        Ok(priced(&policy, &[], amount, &means, false)?)
+    };
+    told(status.await)
+}
+
 impl Checkout<'_> {
     pub async fn status(&self, query: &Query) -> Result<Answer, Failed> {
         let status = async {

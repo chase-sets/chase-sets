@@ -5,7 +5,7 @@ mod wire;
 
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Asked, Call, Context, Failed, File, Mount, Refusals,
-    Relayed, Rule, Waits, coerce,
+    Relayed, Rule, Waits, coerce, launch,
 };
 use chase_sets_event_store::{Stored, room};
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
@@ -306,6 +306,46 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         }
     }
     app(config);
+}
+
+/// The TypeScript API refuses these routes for all contexts at once while nobody may check out. A context that
+/// serves one here has to be told whether that is so.
+#[test]
+fn a_context_that_sells_is_told_whether_checkout_is_open() {
+    let source = include_str!(
+        "../../../../bounded-contexts/checkout/support/request-support/checkout-closed.ts"
+    );
+    let prefix = "/api/marketplace/account";
+    assert!(source.contains(&format!("const accountPrefix = \"{prefix}\";")));
+    let (_, listed) = source.split_once("const closedPosts = new Set([").unwrap();
+    let (listed, _) = listed.split_once("]);").unwrap();
+    let listed = listed
+        .split('`')
+        .filter_map(|part| part.strip_prefix("${accountPrefix}"));
+    let posts: Vec<_> = listed.map(|path| format!("{prefix}{path}")).collect();
+    assert_eq!(posts.len(), 5, "{posts:?}");
+    let sessions = "${accountPrefix}/checkout-sessions/";
+    assert!(source.contains(&format!("route.startsWith(`{sessions}`)")));
+    let mut sellers = Vec::new();
+    for context in CONTEXTS {
+        let is_closed = |rule: &Rule| {
+            let is_listed =
+                rule.method == Method::POST && posts.iter().any(|path| path == rule.path);
+            let of_session = rule
+                .path
+                .starts_with(&format!("{prefix}/checkout-sessions/"));
+            is_listed || (of_session && rule.method != Method::GET)
+        };
+        if !context.mount.rules.iter().any(is_closed) {
+            continue;
+        }
+        let name = context.mount.name;
+        let mut settings = context.settings.iter();
+        let setting = settings.find(|setting| setting.name == launch::CLOSED);
+        assert!(setting.is_some_and(|setting| setting.is_needed), "{name}");
+        sellers.push(name);
+    }
+    assert_eq!(sellers, ["checkout", "ordering"]);
 }
 
 /// They are the only routes outside `/api`, and need nothing of a database that does not answer.
