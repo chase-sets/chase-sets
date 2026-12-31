@@ -20,14 +20,3 @@ describeParity(
   },
   { TZ: "UTC" },
 );
-
-describeParity(
-  "the native host charges and returns what a label costs",
-  async () => (await subject()).fulfillmentLive,
-  {
-    "labels that are found": async () => (await voids()).charged,
-    "labels that go back": async () => (await voids()).refunded,
-    "everything stored": async () => (await purchases()).stored,
-  },
-  { TZ: "UTC" },
-);

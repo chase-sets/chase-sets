@@ -9,7 +9,7 @@ import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtim
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { startCarrier, type Carrier, type Mode } from "./carrier";
-import { Comparison, type Ask } from "./compare";
+import { Comparison, type Ask, type Door } from "./compare";
 import type { ParityConfig } from "./config";
 import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
 import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
@@ -276,9 +276,17 @@ export async function everyCaller({ compare, fixture, at }: Bench, needs: Needs,
         );
 }
 
-/** Asks for all of it at once, half at either host of the native side. */
-export async function atOnce({ compare }: Bench, name: string, allowed: readonly number[], asks: readonly Ask[]) {
-  const answers = await Promise.all(asks.map((ask, n) => compare.alone(name, "native", ask, n % 2 ? "back" : "front")));
+/** Asks for all of it at once, half at either host of the native side unless `doors` says otherwise. */
+export async function atOnce(
+  { compare }: Bench,
+  name: string,
+  allowed: readonly number[],
+  asks: readonly Ask[],
+  doors: readonly Door[] = ["front", "back"],
+) {
+  const answers = await Promise.all(
+    asks.map((ask, n) => compare.alone(name, "native", ask, doors[n % doors.length])),
+  );
   const other = answers.filter(({ status }) => !allowed.includes(status));
   compare.note(name, other.length === 0 ? null : other.map(({ status, text }) => `${status} ${text}`).join(" | "));
   return answers;

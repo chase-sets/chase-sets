@@ -146,7 +146,9 @@ export async function buying(
 /** While a write fails on both sides, a request does, and is asked for that often at the carrier until then. */
 async function failing(bench: Bench, name: string, ask: Confirms, write: Caught, acts: Acts = {}) {
   const undo = await Promise.all(sides.map((side) => trap(bench.databases.on(side, context), true, write)));
-  await bench.compare.same(name, 500, ask);
+  // They differ in one header: the 500 of the native host is that of every route.
+  const answers = await Promise.all(sides.map((side) => bench.compare.alone(name, side, ask(side), "front", 500)));
+  bench.compare.note(name, answers[0]!.text === answers[1]!.text ? null : answers[1]!.text);
   for (const drop of undo) await drop();
   acted(bench, name, acts);
 }
@@ -493,7 +495,11 @@ export async function another(bench: Bench) {
     const order = `is ${name}`;
     await labelled(order);
     const ask = await confirmed(bench, name, more(order, "replacement"), 1);
-    if (isRecorded) await failing(bench, `${name}, while its shipment cannot be stored`, ask, shipped, { rate: 1 });
+    if (isRecorded) {
+      await failing(bench, `${name}, while its shipment cannot be stored`, ask, shipped, { rate: 1 });
+      // The TypeScript API keeps such a purchase for some minutes, and the native host lets go of it at once.
+      await stands(bench, name, order, free);
+    }
     await everywhere(bench, "UPDATE event_store_events SET occurred_at = $2 WHERE stream_id = $1", [
       streamOf(name),
       ago(16 * minute),
@@ -533,7 +539,7 @@ export async function slow(bench: Bench) {
 /** More orders than one event of a confirmation holds. Each side buys as fast as it can. */
 export async function longest(bench: Bench) {
   await opened(bench);
-  const names = Array.from({ length: 130 }, (_, n) => `long ${n}`);
+  const names = Array.from({ length: 180 }, (_, n) => `long ${n}`);
   for (const name of names) await sells(bench, name);
   const all = names.map(() => "bought").join();
   const ask = await reviews(bench, "the longest", of(...names), names.length);
@@ -698,7 +704,8 @@ export async function crowd(bench: Bench) {
     await atOnce(
       bench,
       once,
-      [200],
+      // One that is still reviewing them when another one buys them is told that they changed.
+      [200, 409],
       many(() => ask),
     );
     acting(bench, once, "native", carriers!.native.asked(), sale(names.length));
@@ -859,7 +866,7 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
     [
       context,
       operations,
-      "tenant_id, key_digest",
+      "subject_id, operation_kind, created_at, key_digest",
       "to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL)",
     ],
     ["settlement", "event_store_events", "stream_id, stream_version", events],

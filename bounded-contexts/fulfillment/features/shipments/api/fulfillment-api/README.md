@@ -253,7 +253,9 @@ stored it.
 10. A label without the insurance that was asked for is not used and not charged. Its void is reserved in the
     transaction that takes it from its purchase, and EasyPost is asked for the refund once nothing is held for it.
 11. When something cannot be read or stored, no other package begins in that request. When only the state of a
-    package's orders cannot be told now, that package waits, and the others go on.
+    package's orders cannot be told now, that package waits, and the others go on. A purchase that did not say
+    `invoking` yet is let go of at once then, so the next request goes on with it. The TypeScript API lets
+    some of them wait until their claim lapses.
 12. Another label for an order that has one is only begun within 15 minutes of its confirmation. After that its
     purchase ends.
 
