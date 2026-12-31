@@ -553,6 +553,9 @@ export const doksProductionNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+  // Publishes, retires, edits or removes the Catalog records an operator chose. No such job may be open while a
+  // release lists it or hands it back: the other runtime starts it over.
+  "job:catalog.authoring-bulk-jobs.lane-1",
 ];
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
 // email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
@@ -574,7 +577,6 @@ export const doksStagingNativeJobs = [
   "job:pricing.recommendation-jobs.lane-1",
   "job:pricing.repricing-evaluation-jobs.lane-1",
   "job:pricing.bulk-reprice-jobs.lane-1",
-  "job:catalog.authoring-bulk-jobs.lane-1",
   "marketplace.unlisted-stock-work",
   "channels-drift-reconciliation",
   "job:inventory.import-batch-jobs.lane-1",

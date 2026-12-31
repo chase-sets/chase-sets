@@ -193,12 +193,12 @@ describe("staging aggregate direct backend envelope", () => {
         steady: 2,
         rolling: 4,
       },
-      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds two beside it.
-      nonLockProductionPhases: { steady: 53, rolling: 63, bootstrap: 75 },
-      productionPhases: { steady: 55, rolling: 67, bootstrap: 77 },
-      productionHeadroom: { steady: 39, rolling: 27, bootstrap: 17 },
-      productionRollingTriggerHeadroom: 8,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 73, fitsTrigger: true, fitsLimit: true },
+      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds three beside it.
+      nonLockProductionPhases: { steady: 54, rolling: 64, bootstrap: 76 },
+      productionPhases: { steady: 56, rolling: 68, bootstrap: 78 },
+      productionHeadroom: { steady: 38, rolling: 26, bootstrap: 16 },
+      productionRollingTriggerHeadroom: 7,
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 74, fitsTrigger: true, fitsLimit: true },
     });
     // The capacity evidence leaves the host out of its totals but counts these passes before
     // it calls any listener expansion a fit.
@@ -589,9 +589,9 @@ describe("staging aggregate direct backend envelope", () => {
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
     // Staging hands the host seventeen long jobs and the ten dispatchers, which alone wait on another service, and
-    // production eight long jobs.
+    // production nine long jobs.
     expect(input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|authoring-bulk|unlisted-stock|import-batch|live-export|retention-sweeps/u,
+      /notification-dispatcher|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|import-batch|live-export|retention-sweeps/u,
     );
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
       /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
@@ -600,11 +600,11 @@ describe("staging aggregate direct backend envelope", () => {
     // The long ones pass one at a time, the widest being the job that prices and lists unlisted stock, and a
     // dispatcher beside them.
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(10);
-    // Production's open its own context's and control's, one job at a time.
+    // Production's open their own context's and control's, one job at a time, and the Catalog lane Marketplace's too.
     expect(
       input.productionNativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0),
-    ).toHaveLength(8);
-    expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(2);
+    ).toHaveLength(9);
+    expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(3);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
     expect(nativeDispatchPassSessions("retention-sweeps,settlement.liability-reconciliation", true)).toBe(0);
     // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.
