@@ -178,7 +178,8 @@ fn stored_fields(payload: &Value, keys: &[&str]) -> Result<Map<String, Value>, I
         .collect())
 }
 
-fn trim_scope(scope: &Value) -> Result<Map<String, Value>, InvalidJob> {
+/// `normalizeBulkJobScope`
+pub fn normalized_scope(scope: &Value) -> Result<Map<String, Value>, InvalidJob> {
     let scope = scope.as_object().ok_or(InvalidJob::StoredRecord)?;
     let trim = |key: &str| -> Result<Option<&str>, InvalidJob> {
         match scope.get(key) {
@@ -223,7 +224,7 @@ fn observation(payload: &Value) -> Result<Map<String, Value>, InvalidJob> {
     data.extend([
         (
             "scope".to_owned(),
-            Value::Object(trim_scope(&payload["scope"])?),
+            Value::Object(normalized_scope(&payload["scope"])?),
         ),
         (
             "profileSnapshot".to_owned(),

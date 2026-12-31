@@ -16,6 +16,7 @@ import { createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
+  ebayListingPhotosWaitingSql,
   ebayListingStockWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
@@ -44,8 +45,10 @@ import {
   CATALOG_PICTURE_MAKER,
   nativeCatalogPictures,
   nativeCatalogPromotionEnvironment,
-  validNativeCatalogPictures,
-  type NativeCatalogPictures,
+  nativeListingPictureEnvironment,
+  nativePictures,
+  validNativePictures,
+  type NativePictures,
 } from "../src/native-catalog-jobs";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "../src/native-discovery-jobs";
 import {
@@ -136,6 +139,7 @@ const OUTBOUND = "job:channels.outbound-operations.lane-1";
 const LISTING_CHECKS = "job:channels.ebay-listing-checks.lane-1";
 const LISTING_LABELS = "job:channels.ebay-listing-labels.lane-1";
 const LISTING_STOCK = "job:channels.ebay-listing-stock.lane-1";
+const LISTING_PHOTOS = "job:channels.ebay-listing-photos.lane-1";
 const SETUP_CHECKS = "channels.ebay-seller-setup-reconciliation";
 const COMPARISON = "channels.ebay-listing-comparison";
 // These find their work in Channels' own tables, which know of no parked job.
@@ -144,6 +148,7 @@ const QUESTIONS = new Map<string, string>([
   [LISTING_CHECKS, ebayListingChecksWaitingSql],
   [LISTING_LABELS, ebayListingLabelsWaitingSql],
   [LISTING_STOCK, ebayListingStockWaitingSql],
+  [LISTING_PHOTOS, ebayListingPhotosWaitingSql],
 ]);
 const EBAY_JOBS = [
   "channels.ebay-credential-refresh",
@@ -154,12 +159,14 @@ const EBAY_JOBS = [
   LISTING_CHECKS,
   LISTING_LABELS,
   LISTING_STOCK,
+  LISTING_PHOTOS,
   COMPARISON,
 ] as const;
 /** The jobs that work with the listings a seller has only as far as sellers may ask for it. */
 const ON_REQUEST = [
   [LISTING_LABELS, "labels", "NATIVE_EBAY_LISTING_LABELS"],
   [LISTING_STOCK, "stock", "NATIVE_EBAY_LISTING_STOCK"],
+  [LISTING_PHOTOS, "photos", "NATIVE_EBAY_LISTING_PHOTOS"],
 ] as const;
 const EBAY = {
   application: {
@@ -271,7 +278,7 @@ const EVIDENCE: NativeEvidence = {
   secretAccessKey: "fixture-secret",
   pathStyle: false,
 };
-const PICTURES: NativeCatalogPictures = {
+const PICTURES: NativePictures = {
   bucket: "fixture-catalog",
   region: "us-east-1",
   accessKeyId: "fixture-key",
@@ -763,7 +770,7 @@ describe("native scheduled jobs", () => {
     const environment = (
       name: NativeJobName,
       inherited: Readonly<Record<string, string>> = {},
-      pictures: NativeCatalogPictures | undefined = PICTURES,
+      pictures: NativePictures | undefined = PICTURES,
     ) => {
       const listed = [{ name, intervalMs: 1_000 }];
       const env = categoryHostEnvironment(
@@ -870,10 +877,13 @@ describe("native scheduled jobs", () => {
     // The host counts no picture against a send window.
     const armed = { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
     expect(nativeCatalogPictures(s3, armed, all)).toBeUndefined();
+    // That is about Catalog's providers. The photos of listings come from elsewhere.
+    expect(nativePictures(s3, all)).toEqual(PICTURES);
+    expect(nativePictures(files, all)).toBeUndefined();
     // An image without the program or the library, as a development stack's.
     for (const missing of [CATALOG_PICTURE_MAKER, CATALOG_PICTURE_LIBRARY])
       expect(nativeCatalogPictures(s3, {}, (path) => path !== missing)).toBeUndefined();
-    const valid = (changes: Partial<NativeCatalogPictures>) => validNativeCatalogPictures({ ...PICTURES, ...changes });
+    const valid = (changes: Partial<NativePictures>) => validNativePictures({ ...PICTURES, ...changes });
     expect([valid({}), valid({ publicBaseUrl: "http://localhost:9000/catalog" })]).toEqual([true, true]);
     for (const publicBaseUrl of ["", "assets.example.test", "ftp://assets.example.test", "https://a.test/?x"])
       expect(valid({ publicBaseUrl }), publicBaseUrl).toBe(false);
@@ -1027,7 +1037,7 @@ describe("native scheduled jobs", () => {
         undefined,
         ebay,
         undefined,
-        { labels: false, stock: false },
+        { labels: false, stock: false, photos: false },
       );
       return Object.fromEntries(Object.entries(env).filter(([key]) => /NATIVE_EBAY_(?!LISTING_)|KEYRING/u.test(key)));
     };
@@ -1069,7 +1079,11 @@ describe("native scheduled jobs", () => {
   });
 
   it("tells the host what sellers may do with their eBay listings only with the job that works by it", () => {
-    const environment = (name: NativeJobName, ebayListings?: NativeEbayListings) => {
+    const environment = (
+      name: NativeJobName,
+      ebayListings?: NativeEbayListings,
+      listingPictures: NativePictures | undefined = PICTURES,
+    ) => {
       const listed = [{ name, intervalMs: 1_000 }];
       const env = categoryHostEnvironment(
         "/tmp/x/host.sock",
@@ -1086,15 +1100,19 @@ describe("native scheduled jobs", () => {
         EBAY,
         undefined,
         ebayListings,
+        ...([undefined, undefined, undefined] as const),
+        listingPictures,
       );
-      return Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("NATIVE_EBAY_LISTING_")));
+      return Object.fromEntries(Object.entries(env).filter(([key]) => /^NATIVE_(?:EBAY_)?LISTING_/u.test(key)));
     };
     const [none, every] = [
-      { labels: false, stock: false },
-      { labels: true, stock: true },
+      { labels: false, stock: false, photos: false },
+      { labels: true, stock: true, photos: true },
     ];
+    // Photos also come with a place, while sellers may bring them.
+    const place = (name: string) => (name === LISTING_PHOTOS ? nativeListingPictureEnvironment(PICTURES) : {});
     for (const [name, setting, variable] of ON_REQUEST) {
-      expect(environment(name, { ...none, [setting]: true })).toEqual({ [variable]: "on" });
+      expect(environment(name, { ...none, [setting]: true })).toEqual({ [variable]: "on", ...place(name) });
       expect(environment(name, { ...every, [setting]: false })).toEqual({ [variable]: "off" });
       expect(() => environment(name)).toThrow("refused");
     }
@@ -1102,9 +1120,20 @@ describe("native scheduled jobs", () => {
     // The name the host reads it by, and the one job it is read for.
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const asked = [...registry.matchAll(/OnRequest \{\s*job: "([^"]+)",\s*variable: "([^"]+)",/gu)];
-    expect(asked.map(([, name, variable]) => [name, variable])).toEqual(
-      ON_REQUEST.map(([name, , variable]) => [name, variable]),
+    const named = (name: string) => new RegExp(`pub const ${name}: &str = "([^"]+)";`, "u").exec(registry)![1]!;
+    expect([
+      ...asked.map(([, name, variable]) => [name, variable]),
+      [named("PHOTOGRAPHING"), named("BRINGS_PHOTOS")],
+    ]).toEqual(ON_REQUEST.map(([name, , variable]) => [name, variable]));
+    const photos = /const PHOTOS: \[&str; 8\] = \[([^\]]*)\];/u.exec(registry)![1]!;
+    const endpoint = "https://objects.example.test";
+    expect([...photos.matchAll(/"([^"]+)"/gu)].map((match) => match[1]).concat(named("PHOTOS_ENDPOINT"))).toEqual(
+      Object.keys(nativeListingPictureEnvironment({ ...PICTURES, endpoint })),
     );
+    expect(() => environment(LISTING_PHOTOS, every, { ...PICTURES, bucket: "" })).toThrow("refused");
+    expect(environment(LISTING_PHOTOS, none, { ...PICTURES, bucket: "" })).toEqual({
+      NATIVE_EBAY_LISTING_PHOTOS: "off",
+    });
     expect(
       Object.entries(NATIVE_JOBS).flatMap(([name, job]) =>
         "ebayListingSetting" in job
@@ -2148,7 +2177,8 @@ describe("a job on the native host at boot", () => {
       googleMerchant?: NativeGoogleMerchant;
       email?: NativeEmail;
       evidence?: NativeEvidence;
-      catalogPictures?: NativeCatalogPictures;
+      catalogPictures?: NativePictures;
+      listingPictures?: NativePictures;
       ebay?: NativeEbay;
       prepaidBalance?: boolean;
       ebayListings?: NativeEbayListings;
@@ -2193,6 +2223,7 @@ describe("a job on the native host at boot", () => {
       ...(options.email ? { email: options.email } : {}),
       ...(options.evidence ? { evidence: options.evidence } : {}),
       ...(options.catalogPictures ? { catalogPictures: options.catalogPictures } : {}),
+      ...(options.listingPictures ? { listingPictures: options.listingPictures } : {}),
       ...(options.ebay ? { ebay: options.ebay } : {}),
       ...(options.prepaidBalance === undefined ? {} : { prepaidBalance: options.prepaidBalance }),
       ...(options.ebayListings ? { ebayListings: options.ebayListings } : {}),
@@ -2578,7 +2609,7 @@ describe("a job on the native host at boot", () => {
       const { started, env, errors, acquired } = await start({
         jobs: listed,
         ebay,
-        ebayListings: { labels: false, stock: false },
+        ebayListings: { labels: false, stock: false, photos: false },
       });
       expect(errors).toEqual([]);
       expect(Object.keys(started.jobRunners)).toEqual([RESTORES, ...EBAY_JOBS]);
@@ -2606,8 +2637,9 @@ describe("a job on the native host at boot", () => {
       for (const allowed of [true, false]) {
         const waiting = vi.fn(async () => ({ rows: [{}] }));
         const pools = { channels: { query: waiting } as never };
-        const ebayListings = { labels: !allowed, stock: !allowed, [setting]: allowed };
-        const { started, env, errors } = await start({ jobs: both, ebay: EBAY, ebayListings, pools });
+        const ebayListings = { labels: !allowed, stock: !allowed, photos: !allowed, [setting]: allowed };
+        const listed = { jobs: both, ebay: EBAY, ebayListings, listingPictures: PICTURES, pools };
+        const { started, env, errors } = await start(listed);
         expect(errors).toEqual([]);
         expect(Object.keys(started.jobRunners)).toEqual([RESTORES, name]);
         expect(env[variable]).toBe(allowed ? "on" : "off");
@@ -2620,6 +2652,28 @@ describe("a job on the native host at boot", () => {
       expect(Object.keys(env).filter((name) => /EBAY|KEYRING|CHANNELS|INVENTORY/u.test(name))).toEqual([]);
       expect(errors).toEqual(refusal("host", "ebay-listings", name));
       expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
+  it("takes over the job that brings photos only where the host keeps them as this worker does", async () => {
+    if (process.platform === "win32") return;
+    const both = [...jobs, { name: LISTING_PHOTOS, intervalMs: 1_000 }] as const;
+    const brings = (photos: boolean) => ({ labels: false, stock: false, photos });
+    const served = await start({ jobs: both, ebay: EBAY, ebayListings: brings(true), listingPictures: PICTURES });
+    expect(served.errors).toEqual([]);
+    expect(served.env).toMatchObject(nativeListingPictureEnvironment(PICTURES));
+    for (const refused of [undefined, { ...PICTURES, endpoint: "http://objects.example.test" }]) {
+      const place = refused ? { listingPictures: refused } : {};
+      const { started, env, errors } = await start({ jobs: both, ebay: EBAY, ebayListings: brings(true), ...place });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /PICTURE|EBAY/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "listing-pictures", LISTING_PHOTOS));
+      expect(JSON.stringify(errors)).not.toContain("fixture");
+      // Without photos to bring it needs no place, and still forgets.
+      const off = await start({ jobs: both, ebay: EBAY, ebayListings: brings(false), ...place });
+      expect([Object.keys(off.started.jobRunners), off.errors]).toEqual([[RESTORES, LISTING_PHOTOS], []]);
+      expect(off.env.NATIVE_EBAY_LISTING_PHOTOS).toBe("off");
+      expect(Object.keys(off.env).filter((name) => name.includes("PICTURE"))).toEqual([]);
     }
   });
 
@@ -2811,9 +2865,13 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain("prepaidBalanceSwitch:createSettlementPrepaidBalanceSwitch(),");
     // By the setting this worker's own Channels is given.
     expect(flat).toContain(
-      "ebayListings:{labels:config.ebayListingLabelsEnabled,stock:config.ebayListingStockEnabled},",
+      "ebayListings:{labels:config.ebayListingLabelsEnabled,stock:config.ebayListingStockEnabled,photos:config.ebayListingPhotosEnabled,},",
     );
     expect(flat).toContain("ebayListingLabelsEnabled:config.ebayListingLabelsEnabled,");
+    // In the bucket this worker's own Marketplace keeps them.
+    expect(flat).toContain("constnativeJobListingPictures=nativePictures(config.supportEvidenceStorage);");
+    expect(flat).toContain("...(nativeJobListingPictures?{listingPictures:nativeJobListingPictures}:{}),");
+    expect(flat).toContain("listingPhotoStorage:createCatalogAssetStorage(config.supportEvidenceStorage),");
     // What Discovery's jobs need is given only where this worker would schedule them.
     expect(flat).toContain("constnativeJobVoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");
     expect(flat).toContain("...(nativeJobVoyage?{voyage:nativeJobVoyage}:{}),");

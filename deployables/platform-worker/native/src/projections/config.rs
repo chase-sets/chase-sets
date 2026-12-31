@@ -194,6 +194,9 @@ pub struct Config {
     /// Whether sellers may ask for what each of these jobs does with their eBay listings, custom
     /// labels or a list to choose stock from: each present exactly with its job.
     pub on_request: [Option<bool>; jobs::ON_REQUEST.len()],
+    /// Where the job that brings the photos of sellers' eBay listings makes and keeps them, or
+    /// None inside while sellers may not ask for that: present exactly with it.
+    pub listing_photos: Option<Option<jobs::PhotoStudio>>,
     /// How the job that asks Catalog's providers may ask them: present exactly with it.
     pub catalog_providers: Option<provider_scopes::Settings>,
     /// What the lane that promotes the providers' records may promote and where it keeps their
@@ -441,6 +444,91 @@ fn ebay_custody(asked: bool, get: impl Fn(&str) -> Option<String>) -> Option<Opt
     Some(Some(Custody { ebay, keyring }))
 }
 
+/// Where pictures are made and kept, as the worker names it.
+struct Pictures {
+    values: [String; 7],
+    endpoint: Option<String>,
+    path_style: bool,
+}
+
+impl Pictures {
+    /// None unless every one of `names` is given.
+    fn read(
+        names: [&str; 8],
+        endpoint: &str,
+        get: impl Fn(&str) -> Option<String>,
+    ) -> Option<Self> {
+        let [values @ .., path_style] = names;
+        let mut read = <[String; 7]>::default();
+        for (value, name) in read.iter_mut().zip(values) {
+            *value = get(name)?;
+        }
+        Some(Self {
+            values: read,
+            endpoint: get(endpoint),
+            path_style: on_or_off(&get(path_style)?)?,
+        })
+    }
+
+    /// The maker, its library, the address anyone reads the bucket at, and the bucket.
+    fn parts(&self) -> (PathBuf, PathBuf, &str, BucketSettings<'_>) {
+        let [
+            maker,
+            library,
+            public_url,
+            bucket,
+            region,
+            access_key_id,
+            secret_access_key,
+        ] = &self.values;
+        let bucket = BucketSettings {
+            bucket,
+            region,
+            endpoint: self.endpoint.as_deref(),
+            access_key_id,
+            secret_access_key,
+            path_style: self.path_style,
+        };
+        (maker.into(), library.into(), public_url, bucket)
+    }
+}
+
+fn on_or_off(text: &str) -> Option<bool> {
+    match text {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Where the job that brings the photos of sellers' eBay listings makes and keeps them, if it is
+/// hosted. While sellers may not ask for that it is given no place.
+fn listing_photos(
+    asked: bool,
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<Option<Option<jobs::PhotoStudio>>> {
+    let brings = match get(jobs::BRINGS_PHOTOS) {
+        Some(brings) if asked => Some(on_or_off(&brings)?),
+        None if !asked => None,
+        _ => return None,
+    };
+    if brings != Some(true) {
+        let mut place = jobs::PHOTOS.iter().chain([&jobs::PHOTOS_ENDPOINT]);
+        return place
+            .all(|name| get(name).is_none())
+            .then_some(brings.map(|_| None));
+    }
+    let place = Pictures::read(jobs::PHOTOS, jobs::PHOTOS_ENDPOINT, get)?;
+    let (maker, library, public_url, bucket) = place.parts();
+    let studio = jobs::PhotoStudio::new(jobs::PhotoSettings {
+        maker,
+        library,
+        bucket,
+        public_url,
+    })?;
+    Some(Some(Some(studio)))
+}
+
 /// What the lane that promotes the providers' records goes by, if it is hosted. The worker keeps
 /// it to itself where a provider send window may be armed.
 fn catalog_reviews(
@@ -448,15 +536,14 @@ fn catalog_reviews(
     get: impl Fn(&str) -> Option<String>,
 ) -> Option<Option<catalog_reviews::Settings>> {
     let production = get(jobs::PROMOTES_IN_PRODUCTION);
-    let pictures = jobs::PICTURES.map(&get);
-    let endpoint = get(jobs::PICTURES_ENDPOINT);
     // Each stop is given, set or not: one that is missing may have stopped a promotion.
     if jobs::promotion_stops().any(|name| get(name).is_some() != asked) {
         return None;
     }
     if !asked {
-        let alone = [&production, &endpoint].into_iter().chain(&pictures);
-        return alone.into_iter().all(Option::is_none).then_some(None);
+        let mut place = jobs::PICTURES.iter().chain([&jobs::PICTURES_ENDPOINT]);
+        let alone = production.is_none() && place.all(|name| get(name).is_none());
+        return alone.then_some(None);
     }
     let environment = match production?.as_str() {
         "on" => "production",
@@ -470,35 +557,13 @@ fn catalog_reviews(
         };
         Rollout::read(work, setting).ok()
     };
-    let [
-        Some(maker),
-        Some(library),
-        Some(public_url),
-        Some(bucket),
-        Some(region),
-        Some(access_key_id),
-        Some(secret_access_key),
-        Some(path_style),
-    ] = pictures
-    else {
-        return None;
-    };
+    let place = Pictures::read(jobs::PICTURES, jobs::PICTURES_ENDPOINT, &get)?;
+    let (maker, library, public_url, bucket) = place.parts();
     let studio = Studio::new(StudioSettings {
-        maker: maker.into(),
-        library: library.into(),
-        bucket: BucketSettings {
-            bucket: &bucket,
-            region: &region,
-            endpoint: endpoint.as_deref(),
-            access_key_id: &access_key_id,
-            secret_access_key: &secret_access_key,
-            path_style: match path_style.as_str() {
-                "on" => true,
-                "off" => false,
-                _ => return None,
-            },
-        },
-        public_url: &public_url,
+        maker,
+        library,
+        bucket,
+        public_url,
         stand_in: None,
     })?;
     Some(Some(catalog_reviews::Settings {
@@ -732,6 +797,8 @@ impl Config {
                 _ => return None,
             };
         }
+        let brings = jobs.iter().any(|j| j.job.name() == jobs::PHOTOGRAPHING);
+        let listing_photos = listing_photos(brings, &get)?;
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
             (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
@@ -954,6 +1021,7 @@ impl Config {
             merchant,
             ebay,
             on_request,
+            listing_photos,
             catalog_providers,
             catalog_reviews,
             ses,
