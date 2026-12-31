@@ -19,6 +19,7 @@ describeParity(
     "labels of a channel's orders": async () => (await import("./native-parity/fulfillment-postage")).droppedForATest,
     "everything stored": async () => (await labels()).stored,
     "hosts that die": async () => (await labels()).cut,
+    "orders that are held once the purchase is stored": async () => (await labels()).overtaken,
     "a database that is away for a moment": async () => (await labels()).away,
     "many at once": async () => (await labels()).atOnce,
   },

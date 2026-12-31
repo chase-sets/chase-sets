@@ -165,7 +165,10 @@ stored it.
 11. What the seller pays for a shipment's label is not decided here. Its purchase and its void read and change no
     balance.
 12. While a dispute of the payment holds the order, and once it was lost, no label is bought for it: 409
-    `payment_disputed`. That is looked at before the operation is stored. A repeat of an earlier purchase is still told
+    `payment_disputed`. That is looked at before the operation is stored, and again just before the carrier is asked.
+    An order held in between gets the same answer, and its operation ends as `payment-disputed` without a request to
+    the carrier. The TypeScript route looks only the first time. When the second look fails, the operation ends the
+    same way without a reason, so the seller can start a new purchase. A repeat of an earlier purchase is still told
     what became of it, and a label may still be voided.
 
 ## What a seller picks
