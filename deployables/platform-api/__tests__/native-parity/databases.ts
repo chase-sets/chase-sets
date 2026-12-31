@@ -29,7 +29,10 @@ const controlName = "platform_control";
 export type Databases = Readonly<{
   /** The superuser's address of every context's database. One that is not part of the test does not exist. */
   urls: Readonly<Record<Side, ContextUrls>>;
-  /** The native host's address of each of its side's databases, through the TLS port given. */
+  /**
+   * The native host's address of each of its side's databases, through the TLS port given. As the TypeScript API
+   * does, it has one of every other context's too, which does not exist: a wait asks there and learns nothing.
+   */
   nativeUrls: (port: number, ca: string) => Readonly<Record<string, string>>;
   /** SQL as the superuser, on one side's database of a context. */
   on: (side: Side, context: DatabaseName) => PgTransactionalPool;
@@ -159,8 +162,8 @@ export async function createDatabases(
         return url.href;
       };
       return Object.fromEntries([
-        ...contexts
-          .filter((context) => grants[context])
+        ...[...contextNames, ...(contexts.includes(control) ? ([control] as const) : [])]
+          .filter((context) => grants[context] || !contexts.includes(context))
           .map((context) => [
             context === control
               ? "PLATFORM_CONTROL_DATABASE_URL"
