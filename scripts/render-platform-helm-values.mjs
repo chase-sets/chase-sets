@@ -705,6 +705,8 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  // Only its mount `notification-webhooks`, which nothing names yet, reads it.
+  notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
   ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
