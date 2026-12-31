@@ -314,10 +314,8 @@ fn run(command: &str, held: &mut Option<WorkerLease>) -> Result<Value, FixtureEr
                 command == "admission",
                 &requirement,
                 Some(
-                    async |sql: &'static str,
-                           params: [&'static str; 1]|
-                           -> Result<_, FixtureError> {
-                        let row = exchange(sql, &params)?;
+                    async |sql: &'static str, params: [String; 2]| -> Result<_, FixtureError> {
+                        let row = exchange(sql, &params.each_ref().map(String::as_str))?;
                         if row["kind"] != "snapshot" {
                             return Err("expected snapshot row".into());
                         }

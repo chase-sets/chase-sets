@@ -294,10 +294,30 @@ export function registerEbayListingCheckTests() {
             permissions: ["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.manage"],
           },
         });
-      if (path === "/api/marketplace/items/suggest")
+      // The title finds nothing, and its name and number a card in each of two sets, of which one has 62 cards.
+      if (path === "/api/marketplace/items/suggest") {
+        const found = new URL(req.url!, "http://api").searchParams.get("q") === "muk 13";
+        const muks = [
+          { catalogItemId: "cat_other", title: "Muk", subtitle: "Team Up #13", slug: "other", category: "singles" },
+          { catalogItemId: "cat_muk", title: "Muk", subtitle: "Fossil #13", slug: "muk", category: "singles" },
+        ];
+        return json({ items: found ? muks : [], count: found ? muks.length : 0 });
+      }
+      if (path === "/api/marketplace/items/cards/sets")
         return json({
-          items: [{ catalogItemId: "cat_muk", title: "Muk", subtitle: "Fossil #13", slug: "muk", category: "singles" }],
-          count: 1,
+          items: [
+            ["cat_other", "Team Up", 181, 2019],
+            ["cat_muk", "Fossil", 62, 1999],
+          ].map(([id, name, size, year]) => ({
+            catalog_item_id: id,
+            language_code: "en",
+            set_name: name,
+            set_codes: [],
+            set_size: size,
+            release_year: year,
+            product_line_id: "ref_pokemon",
+          })),
+          title_sets: [],
         });
       if (path === "/api/inventory/storage-locations")
         return json({
@@ -336,6 +356,7 @@ export function registerEbayListingCheckTests() {
       await page.getByRole("link", { name: "Add only Muk 13/62 PSA 10" }).click();
       const card = page.getByRole("radio", { name: /Fossil #13/ });
       await expect(card).not.toBeChecked();
+      await expect(page.getByRole("radio", { name: /Team Up/ })).toHaveCount(0);
       await expect(page.getByText("Stored at Main shelf")).toBeVisible();
       await fits();
       // Nothing is sent until the card and which 10 it is are both chosen.

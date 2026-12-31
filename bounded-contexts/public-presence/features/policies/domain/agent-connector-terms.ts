@@ -245,7 +245,7 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
         decisionRefs: [5696, 7223],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts:30-40",
-          "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts:369-429",
+          "bounded-contexts/public-presence/features/policies/domain/policy-artifact.ts:390-468",
         ],
         openQuestions: [
           "What notice, acceptance, transition, survival, and re-acceptance terms should apply to later versions, and what product wiring would be required before those terms could describe current behavior?",

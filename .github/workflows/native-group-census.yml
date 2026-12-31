@@ -216,7 +216,7 @@ jobs:
           console.log(`- Environment: ${record.environment}; target context: ${record.target}; disposable PostgreSQL ${record.disposablePostgres}`);
           console.log(`- Result: ${record.result}`);
           for (const g of record.groups) {
-            console.log(`- ${g.group}: ${g.outcome}${g.error ? ` (${g.error})` : ""} after ${g.steps} steps, ${g.processed} facts`);
+            console.log(`- ${g.group}: ${g.outcome}${g.error ? ` (${g.error})` : ""} after ${g.steps} steps, ${g.processed} facts, ${(g.milliseconds / 1000).toFixed(1)} s in all, ${(g.longestStepMilliseconds / 1000).toFixed(1)} s the longest step`);
           }
           for (const row of record.blocked) console.log(`- Blocked ${row.key} ${row.state}: ${row.streams} streams, ${row.deferred} deferred`);
           for (const row of record.poison) console.log(`- Poison ${row.key} ${row.failure_kind} ${row.event_type}: ${row.events}`);

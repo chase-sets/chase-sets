@@ -296,7 +296,7 @@ describe("marketplace public presence copy audit: launch mode", () => {
       uncertifiedAgentCommerceClaimMatches: [],
       policyPublicationMetadata: {
         policyKey: "terms-of-service",
-        version: "v1",
+        version: "v2",
         publicationStatus: "published",
         effectiveAt: "2026-09-01T00:00:00.000Z",
       },

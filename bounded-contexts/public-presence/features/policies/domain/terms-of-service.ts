@@ -76,25 +76,26 @@ export type TermsOfServicePolicyArtifact = PublicPolicyArtifact<"terms-of-servic
 export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
   metadata: {
     policyKey: "terms-of-service",
-    version: "v1",
+    version: "v2",
     locale: "en",
     href: "/terms",
-    publicationStatus: "counsel-review-required",
+    // docs/runbooks/legal-corpus-publication.md says when this changes to `published` with a date.
+    publicationStatus: "approved-not-in-effect",
     effectiveAt: null,
     counselApprovalReference: null,
-    rolloutJurisdictionsOrProductLimits: [],
+    ownerApprovalReference: "todd-ruling-4388-6115402920",
+    rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
     launchRequired: true,
   },
   title: "Terms of service",
-  description:
-    "This versioned artifact defines the subjects the operative Chase Sets terms must cover. It is not effective until qualified counsel approves the final language, launch scope, and external approval reference.",
+  description: "The terms for your Chase Sets account, your Wallet, and what you buy and sell.",
   sections: [
     {
       id: "wallet-nature-custody-interest",
       title: "Wallet nature, custody, and interest",
       draftText:
         "The Chase Sets Wallet is a marketplace ledger account that Settlement maintains to record what Chase Sets owes to, or is owed by, your Account. It is not a bank account, and Chase Sets is not a bank. Buyer payments are collected and held on Chase Sets' own platform account with Stripe. After a seller requests and qualifies for payout, Chase Sets transfers net proceeds from its platform balance to the seller's connected account and requests an on-demand payout through Stripe. This describes the technical fund flow, not its legal custody classification.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       claimDisclosures: walletInterestClaimDisclosures,
       reviewManifest: {
         scopeNote: "Describe the Wallet and fund flow; reserve legal classification and ordinary interest for counsel.",
@@ -122,8 +123,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "cash-equivalent-and-marketplace-credit",
       title: "Cash-equivalent balance and Marketplace Credit",
       draftText:
-        "Amounts credited to your Wallet as ordinary available balance are cash-equivalent: spendable toward marketplace purchases and eligible for payout under the same readiness and clearance rules that apply to any other available balance. Prepaid Balance is value you add by card, governed separately by the Payments Terms, including its spending and refund-to-source rules; it is not Marketplace Credit. Chase Sets does not currently offer Marketplace Credit, a separate promotional, non-withdrawable form of value. If Chase Sets offers Marketplace Credit, it will be governed by its own terms, will never be summed into your spendable, payoutable Wallet balance, and will be clearly labeled as distinct from cash-equivalent Wallet funds and Prepaid Balance.",
-      reviewStatus: "counsel-required",
+        "Amounts credited to your Wallet as ordinary available balance are cash-equivalent: spendable toward marketplace purchases and eligible for payout under the same readiness and clearance rules that apply to any other available balance. Where Chase Sets makes Prepaid Balance available to your Account, it is value you add by card, governed separately by the Payments Terms, including its spending and refund-to-source rules; it is not Marketplace Credit. Chase Sets does not currently offer Marketplace Credit, a separate promotional, non-withdrawable form of value. If Chase Sets offers Marketplace Credit, it will be governed by its own terms, will never be summed into your spendable, payoutable Wallet balance, and will be clearly labeled as distinct from cash-equivalent Wallet funds and Prepaid Balance.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote: "Distinguish Wallet funds, Prepaid Balance and Marketplace Credit without asserting activation.",
         decisionRefs: [5004, 7807],
@@ -131,7 +132,9 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#available-adjustment-credit; docs/adr/0020-wallet-adjustment-authority-and-balance-types.md#distinguished-from-marketplace-credit",
           "https://github.com/chase-sets/chase-sets/issues/7807#issuecomment-5625822930",
         ],
-        openQuestions: [],
+        openQuestions: [
+          "Cautious default for v2: Prepaid Balance is described only where it is made available, because it is not switched on everywhere.",
+        ],
         assumptions: [
           {
             assertion: "#7807 distinguishes Prepaid Balance from promotional, non-withdrawable Marketplace Credit.",
@@ -145,7 +148,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Wallet Adjustment authority",
       draftText:
         "Chase Sets may credit or debit your Wallet outside the ordinary course of a purchase or sale, called a Wallet Adjustment, for reasons that include: correcting a mis-posted ledger entry; correcting the wallet-side consequence of a payment refund; correcting a previously posted fee or fee-related credit; resolving a payment processor dispute; recovering confirmed fraud losses; resolving a support case within Chase Sets' published remedy authority; complying with a court order, regulator directive, or other legal mandate; extending a discretionary goodwill credit; and correcting Chase Sets' own operational errors. Every Wallet Adjustment is requested by one authorized Chase Sets operator and approved by a different authorized operator, who may never approve a request they submitted themselves, and is posted as a single, permanent Wallet ledger entry. A high-value Wallet Adjustment, or one that would create or increase a Negative Balance, also requires a second, elevated approval from an operator distinct from both the requester and the first approver, and Chase Sets blocks outright any Wallet Adjustment an operator requests for their own Account.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote: "Authorize evidence-backed Wallet Adjustments for the ratified reasons under the shipped controls.",
         decisionRefs: [5004],
@@ -175,7 +178,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Provisional credits, corrections, and linked reversals",
       draftText:
         "A Wallet Adjustment is never edited or deleted once posted. If Chase Sets later determines that a posted Wallet Adjustment was issued in error, in the wrong amount, or as a duplicate, Chase Sets corrects it by posting a new, linked Wallet Adjustment in the opposite direction, never by altering the original entry, so both the original and the correction remain visible in your Wallet history. A credit issued to you may later be corrected this way if it is found to have been posted in error.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Describe provisional credits, duplicate or error correction, immutable posted adjustments, and new linked opposite-direction reversals.",
@@ -198,7 +201,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Setoff",
       draftText:
         "Where your Wallet has a Negative Balance, Chase Sets applies new sale proceeds, shipping allowances, and available adjustment credits to that Negative Balance before any remainder becomes eligible for payout or further spending. Chase Sets may similarly apply amounts it owes you, including future sale proceeds, refunds, and payouts, against amounts you owe Chase Sets under these Terms, to the extent the law allows, before releasing the remaining balance to you.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Define lawful setoff against available balance, future proceeds, refunds, or payouts, including required limits and notice.",
@@ -222,7 +225,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Negative balances and capability restrictions",
       draftText:
         "Your Wallet can carry a Negative Balance when chargeback, refund, or payout-recovery obligations exceed your available balance. A Wallet Adjustment that would create or increase a Negative Balance always requires elevated, separation-of-duties approval beyond the ordinary single-approver path. Automated postings outside the Wallet Adjustment path, such as a chargeback clawback or a shipping-label postage charge, can also create or increase a Negative Balance without that approval. While your Account remains in Negative Balance at or beyond Chase Sets' configured threshold and grace period, Chase Sets may pause new listings and payout requests until the balance is restored to good standing.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote: "Describe negative-balance creation, approval, recovery, and offset, and capability restrictions.",
         decisionRefs: [5004],
@@ -243,8 +246,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "history-notice-and-disputes",
       title: "Itemized history, notice, and disputes",
       draftText:
-        "Every Wallet Adjustment and other Wallet ledger entry is recorded permanently and is available to you in your Account's money summary. If you believe a Wallet entry is incorrect, you may raise it as a Support Request; Chase Sets investigates, responds, and records the resolution, and may correct the entry with a new, linked Wallet Adjustment where warranted. Chase Sets' published Help Center describes current response-time practice for order- and payment-related Support Requests.",
-      reviewStatus: "counsel-required",
+        "Every Wallet Adjustment and other Wallet ledger entry is recorded permanently and is available to you in your Account's money summary. If you believe a Wallet entry is incorrect, you may raise it as a Support Request; Chase Sets investigates, responds, and records the resolution, and may correct the entry with a new, linked Wallet Adjustment where warranted. Chase Sets' published Help Center describes the deadlines for order-related Support Requests.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Explain itemized Wallet history and notices, the support dispute method, response expectations, and review timing.",
@@ -254,6 +257,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "bounded-contexts/platform-operations/features/support-requests/domain/common.ts#support-request-vocabulary",
         ],
         openQuestions: [
+          "Cautious default for v2: the text names only the deadlines the Help Center publishes, which are for order-related Support Requests.",
           "Response-time practice is published operational copy in the Help Center rather than a contractual SLA; confirm the Help Center article this subject should point to before publication.",
         ],
         assumptions: [
@@ -269,7 +273,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Suspension, closure, dormant balances, and legal holds",
       draftText:
         "Chase Sets may suspend or close your Account under these Terms and the policies that govern Account status. While your Account is suspended or closed, or while your Wallet is in Collections for a Negative Balance at or beyond Chase Sets' configured threshold, Chase Sets may pause new listings and payout requests, and may hold Wallet funds to the extent needed to satisfy obligations you owe under these Terms, a legal process, or an active dispute. Chase Sets releases remaining Wallet funds once the restriction giving rise to the hold is resolved, subject to any legal process directing otherwise.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Define the treatment of Wallet funds during account suspension or closure, dormancy, legal holds, and lawful release of remaining funds.",
@@ -295,8 +299,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "effective-date-notice-and-acceptance",
       title: "Effective date, change notice, and acceptance",
       draftText:
-        "This Wallet Adjustment authority takes effect on the version's effective date recorded in this artifact's publication metadata. Chase Sets describes any material change to this Wallet Adjustment authority in a future version of these Terms and requires renewed acceptance under the changes-notice-and-acceptance subject below before the change applies to your Account.",
-      reviewStatus: "counsel-required",
+        "This Wallet Adjustment authority is part of these Terms and takes effect with them. Chase Sets describes any material change to it in a future version of these Terms and asks you to accept that version, as described under Changes, notice, and acceptance below.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Define the effective date, material-change notice, version acceptance, and any counsel-approved continued-use semantics.",
@@ -305,7 +309,9 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "bounded-contexts/identity/features/consents/domain/terms-of-service-policy.ts#terms-of-service-active-version-policy",
           "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",
         ],
-        openQuestions: [],
+        openQuestions: [
+          "Cautious default for v2: the text does not promise that a change waits for each Account's acceptance, because Wallet Adjustments do not check it.",
+        ],
         assumptions: [
           {
             assertion:
@@ -320,7 +326,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Evidence-backed and fair use",
       draftText:
         "Chase Sets bases every Wallet Adjustment on the reason code, explanation, and evidence recorded at the time of the request, and requires a mandatory written explanation for any adjustment that does not fit a more specific reason code. Wallet Adjustments are a governed correction mechanism, not a discretionary source of forfeiture: Chase Sets does not debit your Wallet to punish you or to seize funds without a stated, evidence-backed reason connected to the categories described in the Wallet Adjustment authority subject above.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Constrain Wallet Adjustments to fair, supportable uses and state that arbitrary forfeiture is not permitted.",
@@ -343,7 +349,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Marketplace role and limited payments agent",
       draftText:
         "Chase Sets operates an online marketplace that connects buyers and sellers of trading cards and related collectibles. When you sell through Chase Sets, you, not Chase Sets, are the seller of the item, responsible for its description, condition, and lawful sale; when you buy through Chase Sets, your contract for the item is with the seller, not with Chase Sets, apart from the marketplace, payment-collection, and platform services Chase Sets itself provides under these Terms. Chase Sets processes buyer payments through Stripe and collects and holds those funds on Chase Sets' own platform account. After the seller requests and qualifies for payout under Chase Sets' payout-readiness rules, Chase Sets transfers the seller's net proceeds, after the fees described in the Marketplace Sales Fee Schedule and the payout fee described in the Payout Fee policy document, from its platform balance to the seller's connected account and requests an on-demand payout through Stripe.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Describe Chase Sets' marketplace-operator role, that sellers and buyers contract with each other, and the platform-held fund flow; leave limited-payments-agent framing for counsel.",
@@ -372,7 +378,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Eligibility and accounts",
       draftText:
         "You must be at least 18 years old and able to form a binding contract to create a Chase Sets Account. You are responsible for the accuracy of the information you provide when you register, for keeping your contact information current, and for safeguarding your credentials, including any password, passkey, or API key. Chase Sets may screen registration and decline, delay, or condition an Account, including through an invitation or waitlist process. Notify Chase Sets promptly through a Support Request if you believe your Account or credentials have been compromised.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       claimDisclosures: accountActivityResponsibilityClaimDisclosures,
       reviewManifest: {
         scopeNote:
@@ -406,8 +412,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "listings-offers-and-contract-formation",
       title: "Listings, offers, and contract formation",
       draftText:
-        "A seller creates a Listing describing an item for sale. A buyer may purchase a Listing directly at checkout or submit an Offer that the seller may accept, counter, or decline. A binding sale contract between buyer and seller forms when Chase Sets' Ordering service records the Order, following direct-purchase checkout or Offer acceptance, a distinct and earlier step from payment capture, and the sale remains subject to the applicable cancellation, payment, and fulfillment terms described in these Terms and Chase Sets' published Help Center, including the buyer's limited self-service cancellation window before shipment. Chase Sets is not a party to the resulting sale contract and does not guarantee that a Listing or Offer is available, accurate, or free of error; sellers are solely responsible for honoring accepted Offers and completed purchases.",
-      reviewStatus: "counsel-required",
+        "A seller creates a Listing describing an item for sale. A buyer may purchase a Listing directly at checkout or submit an Offer, which a seller may accept or decline; declining hides the Offer from that seller only and does not end it for other sellers. A binding sale contract between buyer and seller forms when Chase Sets' Ordering service records the Order, following direct-purchase checkout or Offer acceptance, a distinct and earlier step from payment capture, and the sale remains subject to the applicable cancellation, payment, and fulfillment terms described in these Terms and Chase Sets' published Help Center, including the buyer's limited self-service cancellation window, which ends when the seller starts packing. Chase Sets is not a party to the resulting sale contract and does not guarantee that a Listing or Offer is available, accurate, or free of error; sellers are solely responsible for honoring accepted Offers and completed purchases.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote: "Describe Listings, Offers, when a binding sale contract forms, and that Chase Sets is not a party.",
         decisionRefs: [],
@@ -417,6 +423,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "bounded-contexts/ordering/README.md#ordering-commercial-commitment; bounded-contexts/ordering/README.md#inventory-holds-on-order-commit",
         ],
         openQuestions: [
+          "Cautious default for v2: sellers are told only what they can do with an Offer, which is accept or decline it; there is no seller counteroffer. The buyer's own cancellation ends when packing starts, not at shipment.",
           "Pricing ships a Market-Following Offer Target (bounded-contexts/pricing/GLOSSARY.md#market-following-offer-target): a proposed unit item amount for a buyer Offer, derived from the exact Product's fresh published Market Price and clamped to the buyer's maximum unit item amount. This subject's draft text does not describe it; whether these Terms must address Offers whose amount follows that target is a counsel question.",
         ],
         assumptions: [
@@ -436,8 +443,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "conduct-and-policy-incorporation",
       title: "Conduct and incorporated policies",
       draftText:
-        "These Terms incorporate by reference, as if fully set out here, Chase Sets' other published policies to the extent they apply to your use of the marketplace: the Seller Agreement (chasesets.com/seller-agreement) for seller-specific obligations; the Payments Terms (chasesets.com/payments-terms) for payment processing; the Agent Connector Terms (chasesets.com/agent-terms) for automated and agent access; the Authenticity Service Terms (chasesets.com/authenticity-terms) for the optional authenticity-check service; the Privacy Policy (chasesets.com/privacy) for data practices; and, where applicable to a specific offer, the Founders Offer Terms (chasesets.com/founders). Operational conduct standards, including the seller listing condition and photo standards and the buyer order-protection and refunds-and-returns policies, are published in Chase Sets' Help Center and are likewise incorporated by reference. If a specific incorporated policy conflicts with these Terms on the subject it specifically governs, the specific policy controls; these Terms control on every other subject. You agree to use the marketplace lawfully, to deal honestly with other users, and to comply with every incorporated policy.",
-      reviewStatus: "counsel-required",
+        "These Terms incorporate by reference, as if fully set out here, Chase Sets' other published policies to the extent they apply to your use of the marketplace: the Seller Agreement (chasesets.com/seller-agreement) for seller-specific obligations; the Payments Terms (chasesets.com/payments-terms) for payment processing; the Agent Connector Terms (chasesets.com/agent-terms) for automated and agent access; the Authenticity Service Terms (chasesets.com/authenticity-terms) for any authenticity-check service Chase Sets makes available; the Privacy Policy (chasesets.com/privacy) for data practices; and, where applicable to a specific offer, the Founders Offer Terms (chasesets.com/founders). A document in this list that is marked as under review or not in effect becomes part of these Terms only once it takes effect. Operational conduct standards, including the seller listing condition and photo standards and the buyer order-protection and refunds-and-returns policies, are published in Chase Sets' Help Center and are likewise incorporated by reference. If a specific incorporated policy conflicts with these Terms on the subject it specifically governs, the specific policy controls; these Terms control on every other subject. You agree to use the marketplace lawfully, to deal honestly with other users, and to comply with every incorporated policy.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Enumerate, by slug or href, every other operational and legal-corpus policy this Terms of Service incorporates by reference, so #5695's corpus test can check consistency against the registry.",
@@ -448,6 +455,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "contracts/public-docs/generated/help-article-policy-citations.ts",
         ],
         openQuestions: [
+          "Cautious default for v2: documents that are still drafts are not incorporated until they take effect.",
           "#5693 shipped the prohibited-and-restricted-items and community-guidelines-and-enforcement Help Articles. Counsel must confirm whether and how to incorporate those compliance articles; their existence does not expand this subject's incorporation prose.",
           "#5695 adds the corpus test that checks this subject's slug/href enumeration against the registry; keep this list in sync with contracts/public-docs/policy-corpus.ts if either changes.",
         ],
@@ -464,8 +472,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "user-content-license",
       title: "User content license",
       draftText:
-        "When you submit content to Chase Sets, including listing photos, listing descriptions, reviews, and review responses, you represent that you own the content or otherwise have the right to submit it, and you grant Chase Sets a non-exclusive, worldwide, royalty-free, sublicensable license to host, store, reproduce, adapt (including normalizing images into Chase Sets' standard formats), display, and distribute that content solely to operate, promote, and improve the marketplace. You retain ownership of your content. Chase Sets may remove or restrict content that violates these Terms, including content reported and confirmed as counterfeit, stolen, prohibited, abusive, or otherwise policy-violating, and may act on a valid DMCA copyright notice sent to the designated agent identified in Chase Sets' published Help Center, and on any other valid intellectual-property complaint sent to the notice address in the governing-law-and-forum subject below.",
-      reviewStatus: "counsel-required",
+        "When you submit content to Chase Sets, including listing photos, listing descriptions, reviews, and review responses, you represent that you own the content or otherwise have the right to submit it, and you grant Chase Sets a non-exclusive, worldwide, royalty-free, sublicensable license to host, store, reproduce, adapt (including normalizing images into Chase Sets' standard formats), display, and distribute that content solely to operate, promote, and improve the marketplace. You retain ownership of your content. Chase Sets may remove or restrict content that violates these Terms, including content reported and confirmed as counterfeit, stolen, prohibited, abusive, or otherwise policy-violating, and may act on a valid DMCA copyright notice sent to the DMCA contact named in Chase Sets' published Help Center, and on any other valid intellectual-property complaint sent to the notice address in the governing-law-and-forum subject below.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote: "Describe user content, Chase Sets' license, and how reported or infringing content is handled.",
         decisionRefs: [],
@@ -476,6 +484,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "bounded-contexts/public-presence/features/help/domain/articles/intellectual-property-and-dmca.en.md#where-to-send-a-notice",
         ],
         openQuestions: [
+          "Cautious default for v2: the text names the published DMCA contact and does not claim a designated-agent registration.",
           "#5693 shipped the intellectual-property-and-dmca Help Article. Counsel must reconcile this draft's content-license and complaint language with that article before publication.",
           "The intellectual-property-and-dmca article retains registration-status-unverified for the DMCA designated agent. That marker is not proof of registration; counsel review and verified registration evidence remain required before claiming registration, separately from the general notice address.",
         ],
@@ -497,8 +506,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "electronic-agents-and-automated-access",
       title: "Electronic agents and automated access",
       draftText:
-        "Chase Sets publishes a Model Context Protocol interface and a developer portal (chasesets.com/developers) that let you authorize a software agent to act on your Account within a bounded set of permissions you grant. Automated or agent access to Chase Sets is governed by the Agent Connector Terms (chasesets.com/agent-terms) in addition to these Terms; where the two conflict on automated-access-specific subjects, the Agent Connector Terms control.",
-      reviewStatus: "counsel-required",
+        "Chase Sets publishes a Model Context Protocol interface and a developer portal (chasesets.com/developers) that let you authorize a software agent to act on your Account within a bounded set of permissions you grant. Once the Agent Connector Terms (chasesets.com/agent-terms) take effect, they govern automated or agent access to Chase Sets in addition to these Terms; where the two conflict on automated-access-specific subjects, the Agent Connector Terms control.",
+      reviewStatus: "owner-approved",
       claimDisclosures: agentBoundaryClaimDisclosures,
       reviewManifest: {
         scopeNote:
@@ -510,6 +519,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "bounded-contexts/public-presence/features/policies/domain/agent-connector-terms.ts",
         ],
         openQuestions: [
+          "Cautious default for v2: the Agent Connector Terms are a draft, so they govern only once they take effect.",
           "The full Agent Connector Terms subject taxonomy and draft language are #5690's scope, not this issue's; this subject only cross-references it.",
           "This subject describes the authorization surface and the conflict rule only. It deliberately states no allocation of responsibility or liability to the account holder for actions an authorized software agent takes on the Account; that extent is carried only by this section's canonical claim disclosure. Counsel question: what responsibility or liability, if any, should the account holder bear for an authorized software agent's actions, and should that allocation live in these Terms, in the Agent Connector Terms, or in both with one controlling?",
           "This subject also states no grounds, process, or consequences for disabling, suspending, or revoking an authorized software agent's credentials or access, and none for sanctioning the underlying Account because of agent conduct; that boundary is carried only by this section's canonical claim disclosure. Counsel question: on what grounds and with what notice, process, and consequences may agent access be suspended or revoked, and may agent conduct alone support suspending, restricting, or closing the underlying Account?",
@@ -529,8 +539,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "electronic-communications-and-esign",
       title: "Electronic communications and consent",
       draftText:
-        "By creating an Account, you agree that Chase Sets may deliver Account, order, Wallet, and legal notices, including these Terms and any incorporated policy, to you electronically, including by email and by posting to your Account or the applicable Chase Sets webpage, instead of by paper mail. Before Chase Sets treats an electronic disclosure as effective consent for a record category that legally requires it, Chase Sets presents the required disclosure, including your right to receive a paper copy, how to withdraw consent and the consequences of withdrawal, the scope of records covered, how to update your electronic contact information, and any hardware or software needed to access the disclosure, and obtains your affirmative confirmation that you can access records in that format. You may withdraw electronic-delivery consent at any time by submitting a Support Request; withdrawal may limit or end your ability to use Chase Sets services that depend on electronic delivery.",
-      reviewStatus: "counsel-required",
+        "By accepting these Terms, you agree that Chase Sets may deliver Account, order, Wallet, and legal notices, including these Terms and any incorporated policy, to you electronically, including by email and by posting to your Account or the applicable Chase Sets webpage, instead of by paper mail. This agreement does not replace any separate consent the law requires before a particular record can be delivered to you only electronically.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Describe Chase Sets' target electronic-delivery consent flow per #5685's E-SIGN finding: the required disclosure set, affirmative access confirmation, and withdrawal path.",
@@ -541,6 +551,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-form-and-identity-fields; bounded-contexts/auth/features/registration/ui/register-page.tsx#handle-completed; bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-method-branches",
         ],
         openQuestions: [
+          "Cautious default for v2: the disclosure, access confirmation and withdrawal steps are not built (#5900, #7226), so the text no longer says they happen. It claims only electronic notices.",
           "Gap confirmed by #5685: registration today captures identity/authentication consent but not the affirmative electronic-delivery disclosure set (paper-copy right, withdrawal, scope, hardware/software requirements, access confirmation) described in this subject. Per #5686's instruction, this subject drafts the target flow rather than only the shipped state; the implementation gap is tracked at #5900 and must land, with the disclosure copy and delivery point reviewed by counsel, before this subject can be marked counsel-approved and published.",
         ],
         assumptions: [
@@ -556,19 +567,20 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "disclaimers-and-liability-limits",
       title: "Disclaimers and liability limits",
       draftText:
-        "Chase Sets provides the marketplace on an as-is, as-available basis and disclaims all warranties not expressly stated in these Terms, to the extent the law allows. Chase Sets does not warrant the authenticity, condition, or description of any Listing except through the optional authenticity-check service described in the Authenticity Service Terms (chasesets.com/authenticity-terms), and even that service is limited to the scope stated in those terms. To the extent the law allows, Chase Sets is not liable for indirect, incidental, special, consequential, or punitive damages, or for lost profits, arising from your use of the marketplace, and Chase Sets' total liability to you for claims arising from these Terms is limited to the greater of the marketplace fees you paid Chase Sets on the transaction giving rise to the claim in the twelve months before the claim, or [LIABILITY-CAP-FLOOR-AMOUNT]. Nothing in this subject limits liability that the law does not allow Chase Sets to limit.",
-      reviewStatus: "counsel-required",
+        "Chase Sets provides the marketplace on an as-is, as-available basis and disclaims all warranties not expressly stated in these Terms, to the extent the law allows. Chase Sets does not warrant the authenticity, condition, or description of any Listing except through an authenticity-check service that Chase Sets makes available, and then only to the extent stated in the Authenticity Service Terms (chasesets.com/authenticity-terms). To the extent the law allows, Chase Sets is not liable for indirect, incidental, special, consequential, or punitive damages, or for lost profits, arising from your use of the marketplace, and Chase Sets' total liability to you for claims arising from these Terms is limited to the greater of the marketplace fees you paid Chase Sets in the twelve months before the claim, or US$100. Nothing in this subject limits liability that the law does not allow Chase Sets to limit.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
-          "State the as-is marketplace disclaimer, the authenticity-check carve-out, and a liability limitation consistent with the two-tier no-prose-number rule.",
-        decisionRefs: [],
+          "State the as-is marketplace disclaimer, the authenticity-check carve-out, and the ratified contractual liability limitation. The floor is part of the Terms, not a runtime policy value.",
+        decisionRefs: [4388],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.ts",
           "bounded-contexts/authenticity/README.md",
           "bounded-contexts/authenticity/GLOSSARY.md",
         ],
         openQuestions: [
-          "The liability-cap floor amount is an unresolved business and counsel decision; [LIABILITY-CAP-FLOOR-AMOUNT] is an explicit placeholder pending that decision, consistent with the #5677-style placeholder convention for undecided facts.",
+          "Cautious default for v2: the authenticity check is described only for when it is available, because it is not offered yet.",
+          "Counsel review of the clause for general availability remains open; the business decision on the fee period and floor is recorded.",
         ],
         assumptions: [
           {
@@ -584,7 +596,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "User-to-user dispute release",
       draftText:
         "Chase Sets is not a party to the sale contract between a buyer and a seller and does not resolve buyer-seller disputes as a private mediator; Chase Sets provides a Support Request process through which you and the other party may submit evidence, and Chase Sets support may determine responsibility and direct a remedy within Chase Sets' published remedy authority, up to and including a refund, replacement, or return. If you have a dispute with another user arising from a Listing, Offer, or Order, you release Chase Sets, its officers, and its operators from claims, damages, and demands arising from that dispute, except for Chase Sets' own acts or omissions in operating the Support Request process; this release does not limit either party's right to submit a Support Request or to pursue an available remedy against the other user directly.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Describe the Support Request process as the platform's buyer-seller dispute avenue, and state a release of Chase Sets for user-to-user disputes consistent with that operator-mediated process.",
@@ -612,7 +624,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Dispute resolution with Chase Sets",
       draftText:
         "Any dispute you have with Chase Sets itself, as opposed to another user, that these Terms and Chase Sets' Support Request process cannot resolve informally will be resolved by binding individual arbitration administered by the American Arbitration Association under its Consumer Arbitration Rules, and not by a court or jury, except that either party may bring an individual claim in small-claims court if it qualifies. You and Chase Sets each waive the right to a jury trial and to participate in a class, collective, or representative action; the arbitrator may not consolidate more than one person's claims and may not otherwise preside over a class or representative proceeding. Chase Sets pays the administrator's filing and arbitrator fees for an individual claim of $10,000 or less brought in good faith. Before starting arbitration or a small-claims action, you and Chase Sets agree to send a written notice of dispute to the other and try in good faith to resolve it informally for 45 days. You may opt out of this arbitration agreement by sending written notice to the notice address in the governing-law-and-forum subject below within 30 days of the date you first agree to this version of these Terms; opting out does not affect any other part of these Terms. If 25 or more similar arbitration demands are filed by or on behalf of coordinated claimants, Chase Sets and claimants' counsel follow the batch-filing protocol posted with the arbitration administrator's rules, resolving representative cases first before proceeding to the remainder.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Draft the ratified #5681 arbitration posture (individual arbitration, class-action waiver, opt-out, informal-resolution precondition, small-claims carve-out, batch-filing protocol, jury waiver) from the decision issue's recommended mechanics; preserve unresolved drafting differences for counsel.",
@@ -638,7 +650,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       title: "Governing law and forum",
       draftText:
         "These Terms are governed by the laws of the State of Kansas, without regard to its conflict-of-laws rules, except that the Federal Arbitration Act governs the arbitration agreement in the dispute-resolution-with-platform subject above. Subject to that arbitration agreement, you and Chase Sets consent to the exclusive jurisdiction of the state and federal courts located in Kansas for any dispute not subject to arbitration. Chase Sets Limited, registered in Wichita, Kansas, is the contracting entity for these Terms. Send legal notices, including arbitration opt-out notices, to Chase Sets Limited, PO Box 164, Maize, KS 67101-0164, US, or to legal@chasesets.com.",
-      reviewStatus: "counsel-required",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "State the contracting entity, governing law, forum, and mailing notice address per the ratified contracting decision and the legal-notice email per Todd's recorded selection.",
@@ -664,8 +676,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
       id: "changes-notice-and-acceptance",
       title: "Changes, notice, and acceptance",
       draftText:
-        "Chase Sets may revise these Terms. A material revision is published as a new, numbered version and takes effect on the version's recorded effective date; Chase Sets notifies you of a material revision and requires you to accept the new version, through the same version-gated acceptance mechanism that gates your current acceptance, before your continued use of features that depend on accepting these Terms proceeds under the new version. A non-material, editorial revision, such as a correction of an incorporated policy's link, does not require a new version or renewed acceptance. Your acceptance is recorded against the specific version you accepted, and Chase Sets' identity systems reject a stale acceptance the same way for every account.",
-      reviewStatus: "counsel-required",
+        "Chase Sets may revise these Terms. A material revision is published as a new, numbered version and takes effect on the version's recorded effective date; Chase Sets asks you to accept the new version before you continue to use features that depend on accepting these Terms. A non-material, editorial revision, such as a correction of an incorporated policy's link, does not require a new version or renewed acceptance. Your acceptance is recorded against the specific version you accepted, and accepting an earlier version does not count as accepting a later one.",
+      reviewStatus: "owner-approved",
       reviewManifest: {
         scopeNote:
           "Describe the document-level versioning, material-change notice, and version-gated re-acceptance mechanism for the Terms of Service as a whole.",
@@ -675,7 +687,9 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "bounded-contexts/identity/features/consents/api/terms-route.ts#policy-consent-activation",
           "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-version-match",
         ],
-        openQuestions: [],
+        openQuestions: [
+          "Cautious default for v2: the text promises the request to accept, which exists, and no separate notice such as an email, which does not.",
+        ],
         assumptions: [
           {
             assertion:

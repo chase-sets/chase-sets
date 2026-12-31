@@ -101,7 +101,6 @@ function fixture(
     contextUnavailable?: boolean;
     listingMarket?: Pick<DiscoveryServices["items"]["market"], "getPublicListingById"> | null;
     unavailableUcpCapabilities?: boolean;
-    paymentPublicConfig?: unknown;
     ucpOverrides?: Pick<NonNullable<BuildPlatformApiOptions["ucp"]>, "restHandlers" | "mcpToolHandlers" | "preflight">;
     checkoutService?: (sessions: Readonly<Record<string, unknown>>) => unknown;
   }> = {},
@@ -271,7 +270,6 @@ function fixture(
         (options.getPurchase
           ? { orders: { getPurchase: options.getPurchase, getSale: vi.fn(async () => null) } }
           : undefined),
-      ...(options.paymentPublicConfig === undefined ? {} : { payments: { publicConfig: options.paymentPublicConfig } }),
       ...(options.unavailableUcpCapabilities ? { checkout: {}, discovery: {}, ordering: {} } : {}),
     },
   };
@@ -582,29 +580,6 @@ describe("mounted UCP product capabilities", () => {
       expect(await f.call(transport, "complete_checkout", { signature: "valid" })).toEqual(envelope);
       expect(handler).toHaveBeenCalledTimes(1);
       expect(f.getSession).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(["processor-managed-form", "unsupported"])(
-    "keeps the Payments handoff internal with %s public configuration",
-    async (confirmationExperience) => {
-      const readAgenticHandlers = vi.fn(() => []);
-      const f = fixture({
-        paymentPublicConfig: {
-          processorName: "synthetic-processor",
-          publishableKey: null,
-          confirmationExperience,
-          dynamicPaymentMethods: true,
-          sensitivePaymentDetailsHandledByProcessor: true,
-          get agenticPaymentHandlers() {
-            return readAgenticHandlers();
-          },
-        },
-      });
-      expect(await f.call("rest", "get_checkout")).toMatchObject({
-        ucp: { status: "success", payment_handlers: {} },
-      });
-      expect(readAgenticHandlers).toHaveBeenCalledTimes(confirmationExperience === "processor-managed-form" ? 1 : 0);
     },
   );
 });

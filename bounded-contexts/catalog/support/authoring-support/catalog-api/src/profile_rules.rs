@@ -353,15 +353,17 @@ fn given_by(source: &str) -> Option<&'static [&'static str]> {
         "official-english-source" | CURATED | "provider-same-id-localized-endpoint" => OFFICIAL,
         "provider-localized-name" => &["provider-localized-name"],
         "species-reference" => &["species-name"],
+        CARD_NAME => &["official-equivalent"],
         "machine-translation" => &["literal-translation", "generated-translation"],
         "romanization" => &["romanization"],
         _ => return None,
     })
 }
 
-/// The one source whose names nobody has to look at: an official one needs an approval on record,
+/// The two sources whose names nobody has to look at: an official one needs an approval on record,
 /// which a contract does not carry.
 const CURATED: &str = "curated-operator-mapping";
+const CARD_NAME: &str = "species-card-name";
 
 /// What a template literal makes of a member.
 fn shown(value: Option<&Value>) -> Result<String, Failed> {
@@ -413,7 +415,9 @@ fn alias(path: &str, candidate: &Value, faults: &mut Vec<Fault>) -> Result<(), F
             format!("{path}.confidencePolicy.sourceCategory"),
             format!("Source category '{source}' cannot produce alias type '{kind}'."),
         ));
-    } else if source != CURATED && is(policy, "reviewPolicy", "governed-auto-accept")? {
+    } else if ![CURATED, CARD_NAME].contains(&source)
+        && is(policy, "reviewPolicy", "governed-auto-accept")?
+    {
         faults.push(Fault::new(
             code,
             format!("{path}.confidencePolicy.reviewPolicy"),
@@ -613,5 +617,6 @@ mod tests {
         assert_eq!(source("romanization"), [format!("{policy}.sourceCategory")]);
         let official = source("official-english-source");
         assert_eq!(official, [format!("{policy}.reviewPolicy")]);
+        assert_eq!(source("species-card-name"), [""; 0]);
     }
 }

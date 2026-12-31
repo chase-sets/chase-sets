@@ -550,9 +550,9 @@ describe("public policy corpus compiler", () => {
     }
 
     // A content edit moves the fingerprint and nothing else: the artifact
-    // stays counsel-pending, non-effective, and non-activatable.
+    // stays approved by the owner, non-effective, and non-activatable.
     const terms = regenerated.find((module) => module.relativePath === "terms-of-service-publication.ts");
-    expect(terms?.content).toContain('publicationStatus: "counsel-review-required"');
+    expect(terms?.content).toContain('publicationStatus: "approved-not-in-effect"');
     expect(terms?.content).toContain("effectiveAt: null");
     expect(terms?.content).toContain("counselApprovalReference: null");
     expect(terms?.content).toContain("consentActivatable: false");
@@ -620,14 +620,19 @@ describe("public policy corpus compiler", () => {
     // Re-derived for dropping the home page structured data from the contracting-entity evidence, which shows
     // none of the legal name, mailing address or legal email, and for citing what a support resolution records
     // in place of the line that imports its type.
+    // Re-derived for Terms v2: the text says what the product does, and the owner approved it.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:2517559f0ec01665292187d42f9bf9713e38ec46b6bcef4be794e2cbb9566338");
+    ).toBe("sha256:19b9b46a09fd01a0f1d7e1dae70a97dc4f0e4e520f603ca8fd5b120334c76d2b");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
       expect(fingerprint(module.content), module.relativePath).not.toBe(fingerprint(before));
-      expect(module.content, module.relativePath).toContain('publicationStatus: "counsel-review-required"');
+      expect(module.content, module.relativePath).toContain(
+        module.relativePath === "terms-of-service-publication.ts"
+          ? 'publicationStatus: "approved-not-in-effect"'
+          : 'publicationStatus: "counsel-review-required"',
+      );
       expect(module.content, module.relativePath).toContain("effectiveAt: null");
       expect(module.content, module.relativePath).toContain("counselApprovalReference: null");
       expect(module.content, module.relativePath).toContain("consentActivatable: false");

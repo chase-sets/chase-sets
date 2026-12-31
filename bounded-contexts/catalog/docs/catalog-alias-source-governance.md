@@ -26,6 +26,7 @@ A category describes *how* a candidate English equivalent was produced, independ
 | Provider same-id localized endpoint | Yes | `require-review` | `official-equivalent`, `set-equivalent`, `series-equivalent` |
 | Provider localized name | No | `require-review` | `provider-localized-name` |
 | Species reference | No | `require-review` | `species-name` |
+| Species card name | Yes | `auto-accept` | `official-equivalent` |
 | Machine translation | No | `never-official` | `literal-translation`, `generated-translation` |
 | Romanization | No | `never-official` | `romanization` |
 
@@ -39,7 +40,7 @@ This is the policy downstream slices consume. A source category carries an **acc
 
 The categories assigned to each disposition:
 
-- **`auto-accept`**: official English source (only when legal/source approval for the named source is on record) and curated operator mapping. The alias is promoted to an official equivalent and its acceptance is recorded with the governing policy version.
+- **`auto-accept`**: official English source (only when legal/source approval for the named source is on record), curated operator mapping, and species card name. The alias is promoted to an official equivalent and its acceptance is recorded with the governing policy version.
 - **`require-review`**: provider same-id localized endpoint (strong but cross-language id alignment is not guaranteed), provider localized name, and species reference. An operator must accept before it can become official, and a species reference or provider localized name never becomes an official English equivalent on its own.
 - **`never-official`**: machine translation and romanization. They are retained as low-confidence, evidence-marked aliases for search recall only and can never be promoted to or displayed as official equivalents.
 
@@ -52,8 +53,22 @@ When governed official-English sources disagree on the official English name, th
 1. Official English source (e.g. Pokemon TCG official/card database)
 2. Curated operator mapping
 3. Provider same-id localized endpoint (e.g. TCGdex `en`)
+4. Species card name
 
 Categories that cannot be official (provider localized name, species reference, machine translation, romanization) never participate in the tiebreak. Indonesian `id` evidence is discarded before ranking. If no eligible candidate remains, there is no official English winner and the localized name stays without an official equivalent.
+
+## Species Card Names
+
+A Japanese Pokemon card often has no English card with the same id. Its own facts can still settle its English name, and then the system accepts that name without a person. This is the `species-card-name` category. It applies only when all of these hold:
+
+1. The provider says the card is a Pokemon and gives exactly one national Pokedex number.
+2. The printed Japanese name is exactly that species' Japanese name, alone or followed by ex, EX, GX, V, VMAX, VSTAR, V-UNION or BREAK. Full-width and ordinary letters count as the same.
+
+The English name is the species' English name with the same suffix, for example "Miraidon ex" for "ミライドンex". Any other card keeps its Japanese name: a card of two species, a regional or other form, a Mega, a card that names its owner, a Trainer or an Energy. The number alone is not enough, because "Heat Rotom" and "Black Kyurem" carry the number of the plain species.
+
+The alias records `system` as its actor and has the number, the suffix and the rule (`species-card-name-v1`) as evidence. An operator can revoke it, and it is then never proposed again. When the provider corrects the card so that it no longer settles the name, the next promotion of that card revokes the automatic alias.
+
+The species names are a copy of PokeAPI's list, made once: `features/source-observations/api/providers/tcgdex/pokemon-species-names.json`, with its source, commit, date and licence. Nothing fetches it at build time or run time. To add newer species, copy the file again and update those facts with it.
 
 ## Generated Translation Policy
 

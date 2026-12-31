@@ -922,10 +922,33 @@ describe("observability stack contracts", () => {
     expect(platformApiAlerts).not.toContain("- uid: checkout-operator-alert-events");
     expect(platformApiAlerts).toContain("uid: platform-api-projection-errors");
     expect(platformApiAlerts).not.toContain("- uid: platform-api-projection-errors");
+    for (const uid of [
+      "checkout-launch-alert-events",
+      "acceptance-staging-alert-path",
+      "acceptance-production-alert-path",
+      "acceptance-final-staging",
+      "acceptance-final-production",
+    ]) {
+      expect(platformApiAlerts).toContain(`  - orgId: 1\n    uid: ${uid}\n`);
+    }
 
     const catalogAlerts = readStackFile("grafana/provisioning/alerting/catalog-integration-alerts.yml");
     expect(catalogAlerts).toMatch(/deleteRules:\n  - orgId: 1\n    uid: catalog-control-plane-blockers\n/);
     expect(catalogAlerts).not.toContain("- uid: catalog-control-plane-blockers");
+  });
+
+  it("asks both hosts of the API wherever a panel names the API", () => {
+    const folder = "grafana/dashboards";
+    let named = 0;
+    for (const file of readdirSync(join(root, "stack", folder))) {
+      for (const [selector] of readStackFile(`${folder}/${file}`).matchAll(/service_name[=~!]+\\"[^"]*\\"/gu)) {
+        const services = selector.replace(/^[^"]*"|\\"$/gu, "").split("|");
+        if (!services.includes("platform-api")) continue;
+        named += 1;
+        expect(services, `${file}: ${selector}`).toContain("platform-api-native");
+      }
+    }
+    expect(named).toBeGreaterThan(0);
   });
 
   it("keeps the Checkout dashboard aligned with the typed observability profiles", () => {
