@@ -2982,6 +2982,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     confirmationExperience: savedCheckoutInstrument.confirmation_experience,
                     consentId: savedCheckoutInstrument.consent_id ?? null,
                     agentGrantId: savedCheckoutInstrument.agent_grant_id ?? null,
+                    paymentMethodCategory:
+                      savedCheckoutInstrument.payment_method_category === "bank-account" ? "bank-account" : "card",
                   }
                 : null,
               marketplaceRiskMetadata,
