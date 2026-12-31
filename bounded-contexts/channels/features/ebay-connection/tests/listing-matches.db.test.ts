@@ -1100,7 +1100,10 @@ describe("committed existing offer links", () => {
       reserveListingCensus(db, "seller-a", "manage", limits),
     ]);
     expect([first, second].filter((result) => "reservationId" in result)).toHaveLength(0);
-    expect([first, second].map((result) => result.deferred)).toEqual(["seller-daily", "seller-daily"]);
+    expect([first, second]).toEqual([
+      expect.objectContaining({ deferred: "seller-daily" }),
+      expect.objectContaining({ deferred: "seller-daily" }),
+    ]);
   });
 });
 
