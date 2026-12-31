@@ -11,6 +11,7 @@ use crate::{
 };
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience};
+use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use corten::http::Method;
@@ -212,6 +213,12 @@ impl Config {
             .filter(|(is_so, path, _)| *is_so && ownership.hand_back(&Method::GET, path))
             .map(|(_, path, why)| (path, why))
             .collect();
+        // The TypeScript API starts with "true", "false" or without it. Only it binds a job.
+        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
+            for route in BOUND {
+                ownership.hand_back(&Method::POST, route);
+            }
+        }
 
         if set(CURSOR_SECRET).is_some() {
             ownership.hand_back(&Method::GET, realtime::ACCOUNT);
@@ -607,10 +614,42 @@ mod tests {
     }
 
     #[test]
+    fn reviews_of_many_are_native_only_without_a_send_window() {
+        let native = |value: Option<&str>, path: &str| {
+            let var = |name: &str| {
+                let own = [(CONTEXTS, Some("catalog")), (SEND_WINDOW, value)];
+                let mut set = own
+                    .into_iter()
+                    .chain(NATIVE.map(|(key, is)| (key, Some(is))));
+                set.find(|(key, _)| *key == name)?.1.map(str::to_owned)
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let none = HeaderMap::new();
+            owned.route(&Method::POST, path, None, &none).is_some()
+        };
+        let [all, one] = ["merge-candidate-bulk-jobs/job_1/cancel", "obs_1/reject"]
+            .map(|path| format!("/api/catalog/source-observations/{path}"));
+        for (value, is_native) in [
+            (None, true),
+            (Some(""), true),
+            (Some("false"), true),
+            (Some("true"), false),
+            (Some("False"), false),
+            (Some("0"), false),
+        ] {
+            for path in BOUND {
+                assert_eq!(native(value, path), is_native, "{value:?} {path}");
+            }
+            // Neither queues a job.
+            assert!(native(value, &all) && native(value, &one), "{value:?}");
+        }
+    }
+
+    #[test]
     fn streams_are_native_only_where_they_can_be_counted() {
         const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
-            let all = "catalog,discovery,pricing,realtime,settlement";
+            let all = "catalog,discovery,inventory,pricing,realtime,settlement";
             let set = [
                 (CONTEXTS, all),
                 ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),
