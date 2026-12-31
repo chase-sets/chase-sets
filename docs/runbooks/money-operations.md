@@ -813,6 +813,9 @@ response body, structured logs, and
 - `handler-failure`: enrichment, projection readiness, wallet, or command
   processing failed after parsing. The endpoint returns 400 so Stripe retries;
   the log includes the provider event id and event kind when available.
+  On the native host `cause_code=payment_webhook_unreadable_json` means a
+  correctly signed report whose JSON that host cannot hold. Nothing was stored
+  and Stripe sends it again, so look the event up in Stripe before it gives up.
   One case is acknowledged with 200 instead: `outcome=ignored` with
   `cause_code=payment_webhook_reference_mismatch` means a refund, dispute, fraud
   review or fraud warning named a payment of ours but a payment intent that is
