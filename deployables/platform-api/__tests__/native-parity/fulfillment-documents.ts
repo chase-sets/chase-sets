@@ -694,7 +694,11 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
   for (const [name, key, row] of [
     [table, "record_id", "to_jsonb(row)"],
     // How long a claim holds that nobody needs any more is each side's own.
-    ["fulfillment_postage_label_operations", "tenant_id, key_digest", "to_jsonb(row) - '{claim_token,claim_expires_at}'::text[]"],
+    [
+      "fulfillment_postage_label_operations",
+      "tenant_id, key_digest",
+      "to_jsonb(row) - '{claim_token,claim_expires_at}'::text[]",
+    ],
     ["event_store_events", "stream_id, stream_version", "to_jsonb(row) - 'global_position'"],
   ] as const) {
     const sql = `SELECT (${row})::text AS row FROM ${name} row ORDER BY ${key}`;
