@@ -187,8 +187,7 @@ export async function buying(bench: Bench) {
     ["another digest", { digest: nowhere }],
     ["another sender", { from: sender() }],
   ] as const;
-  for (const [what, change] of others)
-    await does(bench, `the attempt with ${what}`, but(bench, ask, change), bought);
+  for (const [what, change] of others) await does(bench, `the attempt with ${what}`, but(bench, ask, change), bought);
   await sends(bench, "comes back too");
   const other = but(bench, ask, { recordId: recordOf("comes back too") });
   await does(bench, "the attempt for another order", other, `409 ${gone}`);
@@ -363,10 +362,28 @@ export async function standing(bench: Bench) {
     ["recorded, by another", { status: "reserved", ...nothing, ...held }, busy, [busy], [busy]],
     // Its shipment is there, and has the label already.
     ["recorded", { status: "reserved", ...nothing, ...free }, checking, [bought, look], [notBought]],
-    ["recorded, by one that is gone", { status: "reserved", ...nothing, ...lapsed }, checking, [bought, look], [notBought]],
-    ["closing", { status: "reserved", closed_reason: "rate-changed", ...nothing, ...free }, checking, [notBought], [notBought]],
+    [
+      "recorded, by one that is gone",
+      { status: "reserved", ...nothing, ...lapsed },
+      checking,
+      [bought, look],
+      [notBought],
+    ],
+    [
+      "closing",
+      { status: "reserved", closed_reason: "rate-changed", ...nothing, ...free },
+      checking,
+      [notBought],
+      [notBought],
+    ],
     ["recorded too long ago", { status: "reserved", ...old, ...nothing, ...free }, checking, [notBought], [notBought]],
-    ["closed", { status: "failed-safe", closed_reason: "rate-changed", ...nothing, ...free }, "", [notBought], [missing]],
+    [
+      "closed",
+      { status: "failed-safe", closed_reason: "rate-changed", ...nothing, ...free },
+      "",
+      [notBought],
+      [missing],
+    ],
   ] as const satisfies readonly (readonly [
     string,
     Data,
