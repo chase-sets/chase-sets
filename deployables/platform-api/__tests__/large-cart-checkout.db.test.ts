@@ -254,9 +254,9 @@ describeDb("a cart of as many cards as an order takes", () => {
           // The page asks for a quote to the address, and Pay now sends back the revision it showed.
           const quoted = await post(`${session}/fulfillment-preview`, { shippingAddress: home });
           expect(quoted.status, quoted.text.slice(0, 2_000)).toBe(200);
-          const recorded = (await events("checkout")).findLast(
-            ({ type }) => type === "checkout.session.fulfillment-preview-recorded",
-          )!.payload.fulfillmentPreviewRevision as string;
+          const recorded = (await events("checkout"))
+            .filter(({ type }) => type === "checkout.session.fulfillment-preview-recorded")
+            .at(-1)!.payload.fulfillmentPreviewRevision as string;
           await expect
             .poll(async () => ((await get(session)).fulfillment_preview_snapshot as Row | null)?.revision, {
               timeout: 30_000,
