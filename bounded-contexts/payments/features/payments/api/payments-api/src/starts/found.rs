@@ -362,8 +362,9 @@ mod tests {
     fn only_the_same_request_gets_the_payment_that_is_there() {
         let limits = Limits {
             connections: 1,
+            idle: Duration::ZERO,
             wait: Duration::from_millis(1),
-            statement: Duration::from_millis(1),
+            idle_transaction: None,
         };
         let db = Pool::new("postgres://nobody@127.0.0.1:1/none", limits);
         let finder = Finder {

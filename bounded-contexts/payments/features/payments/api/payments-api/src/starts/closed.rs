@@ -51,7 +51,7 @@ impl Starter<'_> {
             let Some(payment) = payment.filter(|payment| self.is_declined(payment)) else {
                 continue;
             };
-            if !self.is_over(&payment).await {
+            if !self.is_over(&payment).await? {
                 return Err(unknown(asked.token.is_some()));
             }
         }
@@ -68,45 +68,48 @@ impl Starter<'_> {
     }
 
     /// Ends one at Stripe and records what became of it.
-    async fn is_over(&self, payment: &Payment) -> bool {
+    async fn is_over(&self, payment: &Payment) -> Result<bool, Halt> {
+        let reference = payment.reference().unwrap_or_default();
         let Some(Closure {
             closed,
             payment: seen,
             ..
-        }) = self.closed(payment.reference().unwrap_or_default()).await
+        }) = self.closed(reference).await?
         else {
-            return false;
+            return Ok(false);
         };
         let is_it = seen.outcome != Outcome::Unknown
             && payment.same_kind(&seen)
             && payment.mismatch(&seen).is_none();
         if !is_it {
-            return false;
+            return Ok(false);
         }
         if payment.nothing_left(&seen) {
-            return true;
+            return Ok(true);
         }
         if !closed && seen.outcome != Outcome::Captured {
-            return false;
+            return Ok(false);
         }
-        let recorded = self.take_in(payment.id(), &seen).await;
-        recorded.unwrap_or_else(|halt| {
-            tracing::warn!(why = ?halt, payment_id = payment.id(), "What became of a declined payment was not recorded.");
-            false
-        })
+        self.take_in(payment.id(), &seen).await
     }
 
-    /// `closePayment`
-    async fn closed(&self, reference: &str) -> Option<Closure> {
-        let first = self.stripe.closure(reference).await.ok()??;
+    /// `closePayment`. While a proof of Stripe's test mode is under way nothing is ended that is no part of it, which is
+    /// the TypeScript API's to say.
+    async fn closed(&self, reference: &str) -> Result<Option<Closure>, Halt> {
+        let Ok(Some(first)) = self.stripe.closure(reference).await else {
+            return Ok(None);
+        };
         if !first.closable {
-            return Some(first);
+            return Ok(Some(first));
+        }
+        if self.is_left().await {
+            return Err(Halt::Left);
         }
         // Whatever comes of this, Stripe says next whether it is closed.
         if let Err(error) = self.stripe.close(&first).await {
             tracing::warn!(?error, "A declined payment could not be closed at Stripe.");
         }
-        self.stripe.closure(reference).await.ok()?
+        Ok(self.stripe.closure(reference).await.unwrap_or_default())
     }
 
     /// False when what Stripe says cannot be recorded as this payment's.
