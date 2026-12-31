@@ -3,7 +3,6 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   DEFAULT_DURABLE_JOB_MAX_ATTEMPTS,
-  DURABLE_JOB_CLAIM_EXHAUSTION_REASON,
   emitDurableJobWorkSignal,
   toDurableJobPublicSnapshot,
   type DurableJobPublicSnapshot,
@@ -37,6 +36,8 @@ export type DurableJobWorkUnitClaim<TJobPayload, TJobProgress, TJobResult, TUnit
   unit: DurableJobWorkUnitRecord<TUnitPayload, TUnitResult>;
   claimOwnerId: string;
   claimToken: string;
+  /** How many claims of the unit ran out in a row before this one. None, after it was given back or ended. */
+  lostClaims: number;
 }>;
 
 export type DurableJobWorkUnitClaimOutcomeReason =
@@ -94,6 +95,24 @@ export type DurableJobWorkUnitTerminalOutcome = "recorded" | "unit-claim-missing
 
 export function isDurableJobWorkUnitTerminalAccepted(outcome: boolean | DurableJobWorkUnitTerminalOutcome): boolean {
   return outcome === true || outcome === "recorded" || outcome === "parent-already-terminal";
+}
+
+/**
+ * Refuses to work on a unit whose claims ran out as often in a row as a whole job may be tried, as they do when its
+ * work ends the worker each time. Such a unit would be claimed again for ever, ahead of the rest of its job and of
+ * every later job.
+ *
+ * A workflow calls this where it starts the work on a claim, inside the try whose catch ends a unit that failed,
+ * with the words it has for one that failed without saying why. The unit then ends as any other that failed does,
+ * and the job goes on as that workflow has it. The native lanes do the same, after the same number.
+ */
+export function refuseDurableJobWorkUnitWhoseClaimsRanOut(
+  claim: Readonly<{ lostClaims: number }>,
+  message: string,
+): void {
+  if (claim.lostClaims >= DEFAULT_DURABLE_JOB_MAX_ATTEMPTS) {
+    throw new Error(message);
+  }
 }
 
 export type DurableJobWorkUnitStore<TJobPayload, TJobProgress, TJobResult, TUnitPayload, TUnitResult> = Readonly<{
@@ -304,15 +323,12 @@ export function createPostgresDurableJobWorkUnitStore<
   }
 
   /**
-   * Fails every unit, of the jobs a claim may take, whose claim ran out as often in a row as a whole job may be
-   * tried, and fails its job with it, as a whole job is failed. Work that ends its worker each time would otherwise
-   * be claimed again for ever, ahead of every later job. For the other units whose claim ran out, it returns how
-   * many of their claims have now run out in a row.
+   * How many claims in a row have now run out of each unit whose claim ran out, of the jobs a claim may take.
    *
    * A claim's token ends with that number after a `~`, which is where the native lanes keep it too. A unit that
    * was given back has no token, so its count starts over: a worker that stops for a deploy uses up nothing.
    */
-  async function failUnitsWhoseClaimsRanOut(
+  async function lostClaimsOfUnitsToClaimAgain(
     queryable: PgQueryable,
     filter: Readonly<{ jobKinds: readonly string[] | null; jobId: string | null; unitId: string | null }>,
   ): Promise<ReadonlyMap<string, number>> {
@@ -332,45 +348,9 @@ export function createPostgresDurableJobWorkUnitStore<
     );
     const lostClaims = new Map<string, number>();
     for (const unit of expired.rows) {
-      if (typeof unit.claim_token !== "string") continue;
-      const lost = lostClaimsBefore(unit.claim_token) + 1;
-      if (lost < DEFAULT_DURABLE_JOB_MAX_ATTEMPTS) {
-        lostClaims.set(workUnitKey(unit.job_id, unit.unit_id), lost);
-        continue;
+      if (typeof unit.claim_token === "string") {
+        lostClaims.set(workUnitKey(unit.job_id, unit.unit_id), lostClaimsBefore(unit.claim_token) + 1);
       }
-      // Only while the claim is still the one that ran out: another worker may have taken the unit since.
-      const failed = await queryable.query(
-        `UPDATE ${workUnitsTable}
-         SET state = 'failed',
-             error_message = $4,
-             claim_owner_id = NULL,
-             claim_token = NULL,
-             claimed_until = NULL,
-             completed_at = now(),
-             updated_at = now()
-         WHERE job_id = $1
-           AND unit_id = $2
-           AND claim_token = $3
-           AND state = 'running'
-           AND claimed_until <= now()`,
-        [unit.job_id, unit.unit_id, unit.claim_token, DURABLE_JOB_CLAIM_EXHAUSTION_REASON],
-      );
-      if (Number(failed.rowCount ?? 0) === 0) continue;
-      const parent = await queryable.query<PrefixedJobRow>(
-        `UPDATE ${jobsTable} AS job
-         SET status = 'failed',
-             error_message = $2,
-             claim_owner_id = NULL,
-             claimed_until = NULL,
-             completed_at = now(),
-             updated_at = now()
-         WHERE job.job_id = $1
-           AND job.status IN ('queued', 'running')
-         RETURNING ${prefixedJobColumns("job")}`,
-        [unit.job_id, DURABLE_JOB_CLAIM_EXHAUSTION_REASON],
-      );
-      if (parent.rows[0])
-        await appendEvent(queryable, mapPrefixedJobRow<TJobPayload, TJobProgress, TJobResult>(parent.rows[0]));
     }
     return lostClaims;
   }
@@ -424,7 +404,7 @@ export function createPostgresDurableJobWorkUnitStore<
       const unitId = input.unitId ?? null;
 
       const claim = await runDurableWorkUnitWrite(db, async (queryable) => {
-        const lostClaims = await failUnitsWhoseClaimsRanOut(queryable, { jobKinds, jobId, unitId });
+        const lostClaims = await lostClaimsOfUnitsToClaimAgain(queryable, { jobKinds, jobId, unitId });
         const result = await queryable.query<ClaimedRow>(
           `WITH workflow_budget AS (
              SELECT count(*)::integer AS active_claims
@@ -528,9 +508,9 @@ export function createPostgresDurableJobWorkUnitStore<
         }
 
         // A claim that follows ones that ran out says how many did.
-        const lost = lostClaims.get(workUnitKey(String(row.unit_job_id), String(row.unit_unit_id)));
-        const countedToken = lost === undefined ? claimToken : `${claimToken}~${lost}`;
-        if (lost !== undefined) {
+        const lost = lostClaims.get(workUnitKey(String(row.unit_job_id), String(row.unit_unit_id))) ?? 0;
+        const countedToken = lost === 0 ? claimToken : `${claimToken}~${lost}`;
+        if (lost > 0) {
           await queryable.query(
             `UPDATE ${workUnitsTable}
              SET claim_token = $4
@@ -545,7 +525,8 @@ export function createPostgresDurableJobWorkUnitStore<
           laneName,
           input.claimOwnerId,
           countedToken,
-          lost === undefined ? row : { ...row, unit_claim_token: countedToken },
+          lost,
+          lost === 0 ? row : { ...row, unit_claim_token: countedToken },
         );
         await appendEvent(queryable, mapped.job);
         return mapped;
@@ -872,6 +853,7 @@ function mapClaimRow<TJobPayload, TJobProgress, TJobResult, TUnitPayload, TUnitR
   laneName: string | null,
   claimOwnerId: string,
   claimToken: string,
+  lostClaims: number,
   row: ClaimedRow,
 ): DurableJobWorkUnitClaim<TJobPayload, TJobProgress, TJobResult, TUnitPayload, TUnitResult> {
   return {
@@ -881,6 +863,7 @@ function mapClaimRow<TJobPayload, TJobProgress, TJobResult, TUnitPayload, TUnitR
     unit: mapPrefixedUnitRow<TUnitPayload, TUnitResult>(row),
     claimOwnerId,
     claimToken,
+    lostClaims,
   };
 }
 

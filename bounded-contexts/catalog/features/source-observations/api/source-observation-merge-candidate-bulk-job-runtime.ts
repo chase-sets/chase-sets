@@ -1,6 +1,7 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { isDurableJobHandoffError, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
+import { refuseDurableJobWorkUnitWhoseClaimsRanOut } from "@chase-sets/platform-runtime/durable-job-work-units";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
@@ -233,6 +234,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         throw new Error("Catalog Merge Candidate bulk job is missing claim context.");
       }
       throwIfJobRunCancelled(input);
+      refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, "Catalog Merge Candidate bulk review failed.");
       const runSideEffect = createSourceObservationWorkUnitSideEffectRunner(workUnitStore, claim, {
         signal: input.signal,
         throwIfLeaseLost: input.throwIfLeaseLost,

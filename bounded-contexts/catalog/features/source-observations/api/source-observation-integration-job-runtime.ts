@@ -5,7 +5,10 @@ import {
   createDurableJobProgressCheckpoint,
   isDurableJobHandoffError,
 } from "@chase-sets/platform-runtime/durable-job-store";
-import { type DurableJobWorkUnitRecord } from "@chase-sets/platform-runtime/durable-job-work-units";
+import {
+  refuseDurableJobWorkUnitWhoseClaimsRanOut,
+  type DurableJobWorkUnitRecord,
+} from "@chase-sets/platform-runtime/durable-job-work-units";
 import { stoppedByWorker } from "@chase-sets/platform-runtime/worker-stop";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -810,6 +813,7 @@ export function createSourceObservationIntegrationJobRuntime({
     const context = claim.job.eventContext;
     try {
       throwIfJobRunCancelled(input);
+      refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, "Source Observation integration reapply failed.");
       if (!context) {
         throw new Error("Source Observation integration job is missing event context.");
       }
