@@ -238,7 +238,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
       id: "liability-limits",
       title: "Liability limits",
       draftText:
-        "Chase Sets' liability for the Authenticity Check service is limited to the scope of this document and is subject to the disclaimers and liability limitation stated in the Terms of Service, which already names the Authenticity Check as the sole exception to Chase Sets' general no-warranty-over-Listings posture, limited to the scope stated in these Authenticity Service Terms. This document does not state a separate numeric liability cap for the Authenticity Check service; any cap remains subject to qualified counsel review, consistent with the Terms of Service's own placeholder treatment of its liability-cap floor.",
+        "Chase Sets' liability for the Authenticity Check service is limited to the scope of this document and is subject to the disclaimers and liability limitation stated in the Terms of Service, which already names the Authenticity Check as the sole exception to Chase Sets' general no-warranty-over-Listings posture, limited to the scope stated in these Authenticity Service Terms. This document does not state a separate numeric liability cap for the Authenticity Check service; any separate cap remains subject to qualified counsel review.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
@@ -248,7 +248,7 @@ export const authenticityServiceTermsPolicyArtifact: PublicPolicyArtifact<
           "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
         ],
         openQuestions: [
-          "Any numeric liability cap specific to the Authenticity Check service is an unresolved counsel and business decision, consistent with the Terms of Service's own '[LIABILITY-CAP-FLOOR-AMOUNT]' placeholder convention for the same undecided fact; no number is stated here.",
+          "Any separate numeric liability cap specific to the Authenticity Check service remains an unresolved counsel and business decision; no number is stated here.",
         ],
         assumptions: [
           {

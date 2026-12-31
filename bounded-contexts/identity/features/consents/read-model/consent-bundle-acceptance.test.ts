@@ -69,6 +69,21 @@ function fakeDb(rows: readonly Record<string, unknown>[]) {
   } as unknown as PgQueryable;
 }
 
+describe("the published Terms of Service version", () => {
+  const { version } = identityConsentPolicyPublications["terms-of-service"];
+
+  it("is newer than every recorded v1 consent, which never counts for it", () => {
+    expect(version).toBe("v2");
+    const required = resolvedRegistration([requirement("terms-of-service", version)]);
+    const satisfied = (policyVersion: string) =>
+      evaluateConsentBundleAcceptance(required, "usr_1", [
+        row({ policy_key: "terms-of-service", policy_version: policyVersion }),
+      ]).satisfied;
+    expect(satisfied("v1")).toBe(false);
+    expect(satisfied(version)).toBe(true);
+  });
+});
+
 describe("consent bundle acceptance is aggregate state, not presence", () => {
   const terms = requirement("terms-of-service", "v2");
   const privacy = requirement("privacy-policy", "v3");
