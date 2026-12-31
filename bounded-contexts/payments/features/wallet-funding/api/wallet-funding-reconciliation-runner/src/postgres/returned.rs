@@ -85,8 +85,10 @@ pub(super) async fn look(
         steps
             .on(PAYMENTS, async |handler: &mut Handler<'_>| {
                 let schedule = handler.prepare(SCHEDULE).await?;
-                let when = handler.execute(&schedule, &[id, at, &hours, &is_answered]);
-                when.await.map(drop)
+                handler
+                    .execute(&schedule, &[id, at, &hours, &is_answered])
+                    .await
+                    .map(drop)
             })
             .await?;
     }
