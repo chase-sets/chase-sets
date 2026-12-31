@@ -459,7 +459,8 @@ impl<'a> Changes<'a> {
         };
         let (mut events, mut changed) = (Vec::new(), Vec::new());
         for event in change {
-            found.take(self.owner(attempt), event.kind, &event.payload)?;
+            let by = &self.caller.user_id;
+            found.take(self.owner(attempt), event.kind, &event.payload, by)?;
             let proof = Proof::new(event.kind, &event.payload);
             changed.push(Identified {
                 id: proof.id.clone(),

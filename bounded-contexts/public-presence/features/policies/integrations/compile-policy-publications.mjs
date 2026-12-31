@@ -117,7 +117,11 @@ function fingerprintArtifactContent(artifact) {
 
 async function renderPublicationModule(entry) {
   const { artifact, requiredSubjectIds } = entry;
-  const { launchRequired: _launchRequired, ...legacyOrder } = artifact.metadata;
+  const {
+    launchRequired: _launchRequired,
+    ownerApprovalReference: _ownerApprovalReference,
+    ...legacyOrder
+  } = artifact.metadata;
   const record = {
     ...artifact.metadata,
     contentFingerprint: fingerprintArtifactContent(artifact),

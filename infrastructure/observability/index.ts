@@ -1432,6 +1432,9 @@ export function recordCatalogControlPlaneEvent(event: CatalogControlPlaneEventSi
   catalogControlPlaneEventCounter.add(1, catalogControlPlaneEventAttributes(event));
 }
 
+/** A caller chooses both counts of its receipt, they multiply as labels, and a meter keeps only so many label sets. */
+const MAX_RECEIPT_COUNT_LABEL = 3;
+
 export function projectionFreshnessAuditMetricRecords(event: ProjectionFreshnessAuditSignal): Readonly<{
   evaluations: readonly ProjectionFreshnessEvaluationMetric[];
   pending: readonly ProjectionFreshnessPendingMetric[];
@@ -1477,8 +1480,8 @@ export function projectionFreshnessAuditMetricRecords(event: ProjectionFreshness
             wait_mode: boundedMetricLabel(event.waitMode),
             receipt: receiptStatus,
             target_context_header: targetHeaderStatus,
-            receipt_source_count: event.receiptSourceCount,
-            receipt_event_count: event.receiptEventCount,
+            receipt_source_count: Math.min(event.receiptSourceCount, MAX_RECEIPT_COUNT_LABEL),
+            receipt_event_count: Math.min(event.receiptEventCount, MAX_RECEIPT_COUNT_LABEL),
           },
         })),
       ),

@@ -2,7 +2,9 @@
 
 The opt-in `native-postgres` feature runs the worker's `payments.reconciliation` job.
 Each pass finds out from Stripe what became of whatever nobody has settled, and records
-it. In this order it
+it. The worker has the [Payments API](../payments-api/README.md#disputes-whose-report-never-arrived) look up disputes
+whose report never arrived before that, for at most 35 seconds. What that leaves open does not stop the pass, and a
+database that fails does. In this order the pass
 
 1. frees the orders of payments that were announced and never begun, and has Settlement
    give back the wallet credit held for them;
@@ -145,7 +147,8 @@ Settlement therefore never change together.
 
 ## Evidence and cutover
 
-`../../../../tests/payment-reconciliation-native-runner-parity.db.test.ts` runs the job
+`../../../../tests/payment-reconciliation-native-runner-parity.db.test.ts` runs the job, as the Payments API
+builds it for the worker (`payments_reconciliation_runner_parity`, an example there),
 against the incumbent over copies of the deployed Payments and Settlement schemas, with one stand-in for
 Stripe on the same machine. It compares every row of every table, the facts, the run row, the
 schedule, and every request with its key, body and API version. It covers payments that
@@ -153,7 +156,7 @@ settled, failed, are under way, were cancelled, do not match or are unknown to S
 Stripe that refuses, hangs up, answers nonsense or takes too long; webhooks that arrive
 during a call; creations of every kind; refunds of every kind and detached methods; passes that are killed
 before and after each database, or lose their lease; two workers at once; open evidence
-windows; and handover in both directions. What the two do differently is run natively alone.
+windows; disputes whose report never arrived; and handover in both directions. What the two do differently is run natively alone.
 
 Nothing here was tried against Stripe itself. The stand-in filters Checkout Sessions by their
 time of creation as the job expects. If Stripe answered with none, a payment whose 15 minutes
@@ -168,7 +171,8 @@ The host binds Payments, Settlement and the control plane. The Payments role nee
   `payments_support_refund_effects`
 - SELECT, INSERT and UPDATE on `payments_work_claims` and
   `payments_provider_idempotency_keys`
-- SELECT and INSERT on `payments_reconciliation_runs`
+- SELECT and INSERT on `payments_reconciliation_runs` and `payments_provider_webhook_events`
+- SELECT on `payments_wallet_funding_pages`
 - SELECT and INSERT on `event_store_events`, with USAGE on its position sequence
 - SELECT, INSERT and UPDATE on `event_store_streams`
 

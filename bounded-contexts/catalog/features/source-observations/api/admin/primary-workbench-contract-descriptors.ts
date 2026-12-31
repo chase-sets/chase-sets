@@ -14,15 +14,6 @@ import type {
 } from "./primary-workbench-shared-contracts";
 import type { CatalogPrimaryWorkbenchRouteContextKey } from "./primary-workbench-selection-contracts";
 
-export type CatalogPrimaryWorkbenchDeploySkewMode = "current" | "old-ui-new-api" | "new-ui-old-api";
-
-export type CatalogPrimaryWorkbenchDeploySkewPolicy = Readonly<{
-  mode: CatalogPrimaryWorkbenchDeploySkewMode;
-  supported: boolean;
-  failClosedBlocker: Extract<CatalogPrimaryWorkbenchBlockerCategory, "deploy-skew-unsupported-version">;
-  forbiddenFallbacks: readonly string[];
-}>;
-
 export type CatalogPrimaryWorkbenchRetirementPolicy = Readonly<{
   term: "retire";
   requiredDisposition: "complete-removal";
@@ -51,7 +42,6 @@ export type CatalogPrimaryWorkbenchSectionContract = Readonly<{
 export type CatalogPrimaryWorkbenchDownstreamIssueKey =
   | "#1033"
   | "#1034"
-  | "#1035"
   | "#1036"
   | "#1037"
   | "#1056"
@@ -605,22 +595,6 @@ export const catalogPrimaryWorkbenchBlockers = [
   blocker("legacy-selector-retired", ["blocked"], "catalog.primary.deploySkew.failClosed"),
 ] as const satisfies readonly CatalogPrimaryWorkbenchBlockerContract[];
 
-export const catalogPrimaryWorkbenchDeploySkewPolicies = [
-  deploySkew("current", true, []),
-  deploySkew("old-ui-new-api", false, [
-    "legacy provider selector",
-    "retired admin module coupling",
-    "raw JSON broad patch",
-    "silent active-profile fallback",
-  ]),
-  deploySkew("new-ui-old-api", false, [
-    "raw provider payload fallback",
-    "generic disabled state",
-    "support-only legacy route",
-    "compatibility redirect",
-  ]),
-] as const satisfies readonly CatalogPrimaryWorkbenchDeploySkewPolicy[];
-
 export const catalogPrimaryWorkbenchRetirementPolicy = {
   term: "retire",
   requiredDisposition: "complete-removal",
@@ -678,12 +652,7 @@ export const catalogPrimaryWorkbenchDownstreamContracts = [
   downstream(
     "#1033",
     ["supporting-evidence"],
-    [
-      "profileAuthoring.status",
-      "profileAuthoring.selectedProfile",
-      "profileAuthoring.availableProfiles",
-      "profileAuthoring.cloneDraft",
-    ],
+    ["profileAuthoring.status", "profileAuthoring.selectedProfile", "profileAuthoring.cloneDraft"],
   ),
   downstream(
     "#1034",
@@ -694,15 +663,6 @@ export const catalogPrimaryWorkbenchDownstreamContracts = [
       "profileAuthoring.sectionWorkspaces.fields",
       "profileAuthoring.sectionWorkspaces.diagnostics",
       "profileAuthoring.sectionWorkspaces.saveOutcome",
-    ],
-  ),
-  downstream(
-    "#1035",
-    ["supporting-evidence"],
-    [
-      "profileAuthoring.sectionWorkspaces.optionQueries",
-      "profileAuthoring.sectionWorkspaces.importScopeControls",
-      "profileAuthoring.sectionWorkspaces.mappingRows",
     ],
   ),
   downstream(
@@ -819,7 +779,6 @@ export const catalogPrimaryWorkbenchDownstreamContracts = [
       "sourceObservationReview.rows",
       "sourceObservationReview.rows.actions",
       "sourceObservationReview.rows.promotionReadiness",
-      "promotionPreview.dispositions",
     ],
   ),
   downstream(
@@ -831,8 +790,6 @@ export const catalogPrimaryWorkbenchDownstreamContracts = [
       "promotionPreview.outcomeCounts",
       "promotionPreview.commandPlanHash",
       "promotionPreview.executionSafeguards",
-      "promotionPreview.reviewDecisions",
-      "promotionPreview.profileWorkflows",
       "promotionResult.auditEvidenceIds",
     ],
   ),
@@ -866,7 +823,7 @@ export const catalogPrimaryWorkbenchDownstreamContracts = [
       "promotion-preview",
       "governance-controls",
     ],
-    ["instrumentation.dimensions", "instrumentation.redactionSafe", "governanceControls.observability.signals"],
+    ["governanceControls.observability.signals"],
   ),
   downstream(
     "#1062",
@@ -930,19 +887,6 @@ function blocker(
     copyKey,
     instrumentationDimension: "blocker_category",
     failClosed: true,
-  };
-}
-
-function deploySkew(
-  mode: CatalogPrimaryWorkbenchDeploySkewMode,
-  supported: boolean,
-  forbiddenFallbacks: readonly string[],
-): CatalogPrimaryWorkbenchDeploySkewPolicy {
-  return {
-    mode,
-    supported,
-    failClosedBlocker: "deploy-skew-unsupported-version",
-    forbiddenFallbacks,
   };
 }
 

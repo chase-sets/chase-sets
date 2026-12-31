@@ -1,5 +1,5 @@
 use crate::{Failure, streams, transaction};
-use chase_sets_event_store::{Pool, Session};
+use chase_sets_event_store::{Client, Pool, Session};
 
 /// `pendingOriginalTerminalSettlement`
 pub(crate) const PENDING: &str = "Owner predicate write pending original terminal settlement.";
@@ -48,8 +48,25 @@ impl Write {
         if keys.is_empty() || streams::close(&mut self.session, keys).await?.is_empty() {
             return Ok(());
         }
-        self.unsettled = streams::ordered(keys);
+        self.meets(keys);
         Err(Failure::Unsettled)
+    }
+
+    /// Says that the work met predicates which are still reserved. [`OwnerWrite::finish`] settles them.
+    pub fn meets(&mut self, keys: &[String]) {
+        self.unsettled = streams::ordered(keys);
+    }
+
+    /// [`Session::lend`], for work that closes the predicates it changes by itself.
+    pub async fn lend<T, E, F>(self, work: F) -> Result<(Self, Result<T, E>), Failure>
+    where
+        T: Send + 'static,
+        E: Send + 'static,
+        F: AsyncFnOnce(&Client, &dyn Fn() -> bool) -> Result<T, E> + Send + 'static,
+    {
+        let Self { session, unsettled } = self;
+        let (session, done) = session.lend(work).await?;
+        Ok((Self { session, unsettled }, done))
     }
 }
 

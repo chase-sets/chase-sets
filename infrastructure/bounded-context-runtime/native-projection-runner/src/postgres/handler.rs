@@ -3,7 +3,7 @@ use super::{
     append::Context,
     clock::{self, Clock},
     source::{Audit, PROJECTION_APPLIED, Source},
-    statements::Statements,
+    statements::{self, Question, Statements},
 };
 use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
@@ -186,6 +186,10 @@ pub struct Handler<'a> {
     appended: Option<Vec<i64>>,
     /// Whether a projection's handler may append.
     signals: bool,
+    /// Whether an append wakes the relay, where a request says so itself.
+    pub(super) wakes: Option<bool>,
+    /// The id and position of each event a request appended.
+    told: Option<Vec<(String, i64)>>,
     /// Whether it writes nothing but what it appends (`Projection::ONLY_READS`).
     pub(super) only_reads: bool,
     on_rejection: Option<OnRejection>,
@@ -195,7 +199,7 @@ pub struct Handler<'a> {
     pub(super) deferred: bool,
 }
 
-fn rejection(error: tokio_postgres::Error) -> Error {
+pub(super) fn rejection(error: tokio_postgres::Error) -> Error {
     // Neither a bind error nor a lost acknowledgement is a confirmed rejection.
     match error.as_db_error() {
         Some(db)
@@ -220,6 +224,16 @@ fn outdated(code: &str, routine: Option<&str>) -> bool {
 /// `createTransientProjectionError`: its SQLSTATE and constraint name match.
 fn retried(code: &str, constraint: Option<&str>, retry: (&str, &str)) -> bool {
     code == retry.0 && constraint == Some(retry.1)
+}
+
+fn typed<'p>(
+    params: &[&'p (dyn ToSql + Sync)],
+    types: &[Type],
+) -> Result<Vec<(&'p (dyn ToSql + Sync), Type)>, Error> {
+    if params.len() != types.len() {
+        return Err(Error::State);
+    }
+    Ok(params.iter().copied().zip(types.iter().cloned()).collect())
 }
 
 impl<'a> Handler<'a> {
@@ -272,6 +286,8 @@ impl<'a> Handler<'a> {
             progress,
             appended: None,
             signals: false,
+            wakes: None,
+            told: None,
             only_reads: false,
             on_rejection: None,
             unsettled: Vec::new(),
@@ -301,11 +317,36 @@ impl<'a> Handler<'a> {
             progress: None,
             appended: None,
             signals: true,
+            wakes: None,
+            told: None,
             only_reads: false,
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
         }
+    }
+
+    /// The scope of a request's open transaction on `target`, whose caller commits it
+    /// or rolls it back: a request does there what a job does in one of its own. It may
+    /// append, and `wakes` says whether that wakes the relay. `active` is asked before
+    /// each statement whether anybody still waits for the answer.
+    pub fn for_request(
+        db: &'a Client,
+        active: &'a dyn Fn() -> bool,
+        target: &'static str,
+        wakes: bool,
+    ) -> Self {
+        Self {
+            wakes: Some(wakes),
+            told: Some(Vec::new()),
+            ..Self::for_job(db, active, target)
+        }
+    }
+
+    /// The id and position of each event a request's work appended, in order. They are
+    /// stored once its caller commits.
+    pub fn told(&mut self) -> Vec<(String, i64)> {
+        self.told.take().unwrap_or_default()
     }
 
     /// Ends this handler's work with the time `clock` gives its fact.
@@ -373,6 +414,12 @@ impl<'a> Handler<'a> {
         }
     }
 
+    pub(super) fn note(&mut self, events: impl Iterator<Item = (String, i64)>) {
+        if let Some(told) = self.told.as_mut() {
+            told.extend(events);
+        }
+    }
+
     pub(super) fn guard(&self) -> Result<(), Error> {
         if !(self.active)() {
             return Err(Error::Lease);
@@ -396,6 +443,14 @@ impl<'a> Handler<'a> {
             set.map_err(|_| Error::Database)?;
         }
         Ok(())
+    }
+
+    /// The connection, for writes that the caller sends without waiting for each answer.
+    /// They share the time that is left now.
+    pub(super) async fn sending(&self) -> Result<&Client, Error> {
+        self.writes()?;
+        self.ready().await?;
+        self.db.client()
     }
 
     /// The open transaction's statements now have `timeout` by a statement of the
@@ -477,6 +532,65 @@ impl<'a> Handler<'a> {
             .map_err(rejection)
     }
 
+    /// Makes a statement ready to be sent. Within a transaction that keeps its statements, this is
+    /// `prepare`. Anyone else prepares it once in the process, to learn the types of its
+    /// parameters, and from then on asks nothing here.
+    pub(super) async fn question(&self, sql: &'static str) -> Result<Question, Error> {
+        if self.statements.is_some() {
+            return self.prepare(sql).await.map(Question::Prepared);
+        }
+        let of = (self.target, sql);
+        if let Some(types) = statements::types(of) {
+            return Ok(Question::Typed(sql, types));
+        }
+        let statement = self.prepare(sql).await?;
+        statements::learn(of, &statement);
+        Ok(Question::Prepared(statement))
+    }
+
+    /// `query` of it.
+    pub(super) async fn ask(
+        &self,
+        question: &Question,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Row>, Error> {
+        let (sql, types) = match question {
+            Question::Prepared(statement) => return self.query(statement, params).await,
+            Question::Typed(sql, types) => (*sql, types),
+        };
+        self.ready().await?;
+        let params = typed(params, types)?;
+        let asked = self.db.client()?.query_typed(sql, &params).await;
+        asked.map_err(|error| self.reread(sql, error))
+    }
+
+    /// `execute` of it.
+    pub(super) async fn tell(
+        &self,
+        question: &Question,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, Error> {
+        let (sql, types) = match question {
+            Question::Prepared(statement) => return self.execute(statement, params).await,
+            Question::Typed(sql, types) => (*sql, types),
+        };
+        self.writes()?;
+        self.ready().await?;
+        let params = typed(params, types)?;
+        let told = self.db.client()?.execute_typed(sql, &params).await;
+        told.map_err(|error| self.reread(sql, error))
+    }
+
+    /// A statement that cannot be read any more is prepared again the next time, as it would have
+    /// been this time. That fails no fact for good.
+    fn reread(&self, sql: &'static str, error: tokio_postgres::Error) -> Error {
+        if statements::unread(&error) {
+            statements::forget((self.target, sql));
+            return Error::Database;
+        }
+        rejection(error)
+    }
+
     /// `query` under REPEATABLE READ, for a read that locks rows: None when one
     /// of them changed after the transaction's snapshot (SQLSTATE 40001). That
     /// aborts the transaction, so the caller must return without another
@@ -546,7 +660,9 @@ impl<'a> Handler<'a> {
         self.unsettled = keys;
     }
 
-    pub(super) fn take_unsettled(&mut self) -> Vec<String> {
+    /// The owner keys work that ended with `Error::Unsettled` met, which are to be settled
+    /// after its rollback.
+    pub fn take_unsettled(&mut self) -> Vec<String> {
         std::mem::take(&mut self.unsettled)
     }
 
@@ -818,6 +934,20 @@ mod cursor_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn one_that_only_reads_sends_no_statement_that_writes() {
+        // Its lease is over, which only a statement that is let through finds out.
+        let replay = crate::tests::fixture();
+        let known = Question::Typed("DELETE FROM kept", [].into());
+        for (only_reads, told) in [(true, Error::State), (false, Error::Lease)] {
+            let mut store = cursor_tests::Recorder::default();
+            let store = Store::Recording(&mut store);
+            let handler = Handler::with_store(store, &|| false, None, "event", &replay, false)
+                .only_reading(only_reads);
+            assert_eq!(handler.tell(&known, &[]).await, Err(told));
+            assert_eq!(handler.ask(&known, &[]).await.err(), Some(Error::Lease));
+        }
+    }
     #[test]
     fn a_complete_stream_runs_from_version_one_without_a_gap() {
         let history = |versions: &[i64]| -> Vec<Fact> {

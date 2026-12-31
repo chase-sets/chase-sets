@@ -513,6 +513,31 @@ The host differs from the TypeScript in three things:
 3. Reading what a guest said waits, for a request that names the writes it must see, before the header of our own servers
    is looked at. Whoever sends none may be told 503 where the wait takes too long.
 
+## Ways that are switched off
+
+1. A way to sign in that somebody switched off for a person lets them in no more. Every sign-in asks Identity's own
+   events for it, because Auth's copy may be behind, and before anything of the person's changes. Where Identity
+   cannot be asked nobody is signed in: the answer is 500, and `provider_failed` on the way back from another company.
+   `switched_off.rs` asks.
+2. The answer is the one for a proof that is no good, so it does not tell that the way is off:
+
+   | Way | Answer |
+   | --- | --- |
+   | Password | 401 as a wrong one, and it stays counted |
+   | Passkey | 401 `passkey_refused` |
+   | Link or code | as for one that is used up |
+   | Another company | `user_unavailable` |
+   | A choice among accounts, when it is made | 401 `sign_in_ended` |
+   | A guest's link, for somebody who is there already | 401 as for a link there is none of |
+   | An invitation, for somebody who is there already | as for one that cannot sign in now |
+   | Registering again with the password that is theirs already | 409 as for an address that is taken |
+
+3. Somebody signed in who adds such a way turns it on by that, unless their own sign-in began with it. Then a password
+   and a passkey are 403 `recent_sign_in_required`, as where the sign-in is too long ago, and another company is
+   `authentication_required`. To Identity all other companies are one way.
+4. One that is off does not count as another way to sign in where a passkey is removed. Identity records the end of the
+   way "passkey" itself where the last one is removed, which switches nothing off: a new passkey turns it on again.
+
 ## Database access
 
 The host reads `DATABASE_URL_AUTH`, which every context needs, and its login has `SELECT` on
@@ -671,6 +696,7 @@ context raises the host's limit from 128 to 160 MiB in the same change. A test o
 8. `otherWays` is how they can sign in without any one of the passkeys: `password` for one that is in use,
    `magic-link` for a confirmed address and `passkey` for another one, which all need an address, then each
    company whose logins are taken here and linked to them. It is empty for somebody without a passkey.
+   A way that somebody switched off for them is left out, as Identity's own events say it at that moment.
    `canRemove` is false while it is empty.
 9. Whoever proves an address or a number for the first time may end what was set up before it. A password
    that was set aside for that, and a login that was linked by then, are not among the ways. When a login

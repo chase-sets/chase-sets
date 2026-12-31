@@ -502,9 +502,9 @@ fn the_rules_are_the_incumbent_text() {
             TCGDEX_CORRECTED,
             "",
             "the corrections",
-            0x951d_8cf9_55e1_06cd,
+            0xf643_b888_2bc2_c943,
         ),
-        (TCGDEX_VARIANTS, "", "the variants", 0x05b5_b42a_e282_96f5),
+        (TCGDEX_VARIANTS, "", "the variants", 0x6111_9d3f_abee_b6ad),
         (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
         (
             NAMES_TAKEN,
@@ -552,7 +552,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processIntegrationReapplyWorkUnit(",
             "\n  }\n",
-            0x6bbd_4bba_6416_fe1b,
+            0x45a8_813f_2925_8b87,
         ),
         (
             JOBS,

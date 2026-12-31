@@ -1348,14 +1348,6 @@ export function createStripePaymentProcessorGateway(
     confirmationExperience: "processor-managed-form",
     dynamicPaymentMethods: true,
     sensitivePaymentDetailsHandledByProcessor: true,
-    agenticPaymentHandlers: [
-      {
-        id: "stripe-shared-payment-token",
-        provider: "stripe",
-        type: "shared_payment_token",
-        confirmationExperience: "server-confirmed-payment-intent",
-      },
-    ],
   };
 
   async function rawStripeRequest<T>(

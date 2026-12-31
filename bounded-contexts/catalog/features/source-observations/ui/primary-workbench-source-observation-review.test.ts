@@ -349,10 +349,6 @@ describe("Catalog primary workbench read model - source observation review", () 
       ]),
     );
     expect(readModel.sourceObservationReview.pagination).toMatchObject({ mode: "offset", total: 1, limit: 25 });
-    expect(readModel.sourceObservationReview.bulkSelection).toMatchObject({
-      selectedCount: 1,
-      eligibleSelectedCount: 1,
-    });
     expect(readModel.sourceObservationReview.rows[0]).toMatchObject({
       observationId: "obs_001",
       providerKey: "tcgdex",
@@ -409,7 +405,7 @@ describe("Catalog primary workbench read model - source observation review", () 
     });
   });
 
-  it("distinguishes new, changed, and eligible promotion saved filters", () => {
+  it("marks new and changed observations as eligible for promotion", () => {
     const readModel = buildCatalogPrimaryWorkbenchReadModel({
       requestUrl:
         "https://admin.example/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex:pokemon:card:import&importScope=en:3:base:base1",
@@ -428,35 +424,13 @@ describe("Catalog primary workbench read model - source observation review", () 
       canManageCatalog: true,
     });
 
-    expect(readModel.sourceObservationReview.savedFilters).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          key: "ready-for-promotion",
-          label: "Eligible for promotion",
-          filters: { providerKey: "tcgdex" },
-          count: 124,
-        }),
-        expect.objectContaining({
-          key: "new-observations",
-          label: "New observations",
-          filters: { providerKey: "tcgdex", status: "observed" },
-          count: 100,
-        }),
-        expect.objectContaining({
-          key: "changed-since-last-pull",
-          label: "Changed observations",
-          filters: { providerKey: "tcgdex", status: "changed" },
-          count: 24,
-        }),
-      ]),
-    );
     expect(readModel.sourceObservationReview.rows.map((row) => row.promotionReadiness.state)).toEqual([
       "eligible",
       "eligible",
     ]);
   });
 
-  it("models explicit-row promotion command scope with decision and profile semantics", () => {
+  it("models explicit-row promotion command scope", () => {
     const readModel = buildCatalogPrimaryWorkbenchReadModel({
       requestUrl:
         "https://admin.example/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex:pokemon:card:import&importScope=en:3:base:base1&filter.status=changed&selectedObservationIds=obs_001&promotionPreviewId=preview_001",
@@ -497,26 +471,6 @@ describe("Catalog primary workbench read model - source observation review", () 
       "permissions",
       "command-inputs",
     ]);
-    expect(readModel.promotionPreview.reviewDecisions.reject).toMatchObject({
-      reasonRequired: true,
-      partialFailureMode: "failed-observations-remain-in-scope",
-    });
-    expect(readModel.promotionPreview.reviewDecisions.defer).toMatchObject({
-      stateChange: "keeps-observation-in-review",
-      returnsToReviewWhen: "next-provider-import-or-filter-reset",
-    });
-    expect(readModel.promotionPreview.profileWorkflows).toMatchObject({
-      reapply: {
-        profileSemantics: "current-active-profile",
-        target: "promoted-observations",
-        profileVersion: "2026.06.04",
-      },
-      replay: {
-        profileSemantics: "original-source-profile-version",
-        target: "source-observation-evidence",
-        profileVersion: "2026.06.04",
-      },
-    });
   });
 
   it("projects the preview's read-only identity validation into blockers and structured evidence", () => {

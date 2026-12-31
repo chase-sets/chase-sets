@@ -32,7 +32,7 @@ const cards = (set: string, count: number) => Array.from({ length: count }, (_, 
 /** A set and its cards, each at its address. */
 function sets(id: string, of: readonly JsonObject[], about: JsonObject = {}, language = "en"): World {
   const world: Record<string, Reply> = {
-    [`${API}${language}/sets/${id}`]: json({
+    [`${API}${language}/sets/${id.toLowerCase()}`]: json({
       ...{ id, name: "Set " + id, releaseDate: "2020-08-14", serie: { id: "swsh", name: "Sword & Shield" } },
       ...{ cardCount: { official: 189, reverse: 150, total: of.length }, abbreviation: { official: "DAA" } },
       cards: of.map(({ id: own, name, localId }) => ({ id: own!, name: name!, localId: localId! })),
@@ -144,7 +144,40 @@ const printed: Readonly<Record<string, readonly JsonObject[]>> = {
   ],
   ex13: [{ variants_detailed: logo, pricing: sold(84687, "normal", "reverse-holofoil") }, { variants_detailed: logo }],
 };
-const numbered = (set: string) => printed[set]!.map((given, i) => card(`${set}-${i + 1}`, given));
+
+const ball = (foil: string, more: JsonObject = {}) => version("reverse", null, { foil, ...more });
+/** A card marked in normal and reverse foil, whose reverse foils are these. */
+const reversed = (reverses: readonly JsonObject[], more: JsonObject = {}): JsonObject => ({
+  variants: marks("normal", "reverse"),
+  variants_detailed: [version("normal", null), ...reverses],
+  ...more,
+});
+const unrated = (localId: string | number, official?: number | null): JsonObject => ({
+  ...{ rarity: "None", localId },
+  set: { id: "any", ...(official !== undefined && { cardCount: { official } }) },
+});
+
+/** Cards with ball patterns, and cards that TCGdex says have no rarity. */
+const corrected: Readonly<Record<string, readonly JsonObject[]>> = {
+  SV2a: [
+    reversed([ball("pokeball"), ball("masterball")]),
+    reversed([ball("pokeball"), ball("masterball"), version("reverse", null)]),
+    reversed([ball("pokeball"), ball("energy")]),
+    reversed([ball("pokeball")], { pricing: sold(610, "normal", "reverse-holofoil") }),
+    reversed([ball("pokeball")], { pricing: sold(611, "normal") }),
+    { variants: marks("reverse"), variants_detailed: [ball("masterball")] },
+    reversed([ball("pokeball", { stamp: ["a-prize"] })]),
+    reversed([ball("pokeball"), ball("masterball", { stamp: ["a-prize"] })]),
+    reversed([ball("pokeball"), version("reverse", null, { size: "jumbo" })]),
+  ],
+  SV7: [
+    ...[unrated("048", 172), unrated("207", 187), unrated("146a", 162), unrated("9"), unrated("10", null)],
+    ...[unrated("094", 102), unrated(96, 102), unrated(95, 102), unrated("000", 102)],
+    { rarity: "None" },
+  ],
+  svp: [unrated("048", 172), unrated("207", 187)],
+};
+const numbered = (set: string) => (printed[set] ?? corrected[set]!).map((given, i) => card(`${set}-${i + 1}`, given));
 
 /** A set in another language, and what English has at the same ids. */
 function translated(language: string): Record<string, Reply> {
@@ -243,6 +276,18 @@ export async function setsOfTcgdex(bench: Bench) {
   const other = numbered("ex13").map((one) => ({ ...one, name: "Another", pricing: sold(9, "normal") }));
   provider.says(sets("ex13", other, { abbreviation: null, tcgOnline: "DF", cardCount: { total: 2 }, serie: null }));
   await both("u-changed", await imported("ex13", { seriesId: "ex" }));
+  await gone();
+  for (const set of Object.keys(corrected)) {
+    provider.says(sets(set, numbered(set)));
+    await both("u-" + set, await imported(set));
+    const rarities = await all(
+      native,
+      `SELECT payload#>>'{normalized,cardNumber}' AS number,coalesce(payload#>>'{normalized,rarity}','missing') AS rarity
+         FROM event_store_events WHERE event_type='catalog.source-observation.recorded'
+          AND payload#>>'{normalized,setId}'='${set}' ORDER BY stream_id COLLATE "C"`,
+    );
+    note("u-" + set + "-rarities", rarities.map((row) => `${row.number} ${row.rarity}`).join(", "));
+  }
   await gone();
 
   console.info("u: sets of TCGdex");

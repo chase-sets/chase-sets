@@ -2985,23 +2985,25 @@ describe("change-scope", () => {
     expect(scope.composeSmokeRequired).toBe(false);
   });
 
-  it.each(["infrastructure/digitalocean/doks/main.tf", "infrastructure/digitalocean/doks/variables.tf"])(
-    "keeps DOKS-only Terraform changes plan-only and off cluster preview: %s",
-    (file) => {
-      const baseDir = path.join(process.cwd(), "repo");
-      const scope = classifyChanges({
-        baseDir,
-        changedFiles: [file],
-        workspaces: [workspace(baseDir, "deployables", "public-web", "@test/public-web")],
-      });
+  it.each([
+    "infrastructure/digitalocean/doks/main.tf",
+    "infrastructure/digitalocean/doks/variables.tf",
+    "infrastructure/digitalocean/observability/main.tf",
+    "infrastructure/digitalocean/observability/templates/docker-compose.yml.tftpl",
+  ])("keeps cluster and monitoring host Terraform changes plan-only and off cluster preview: %s", (file) => {
+    const baseDir = path.join(process.cwd(), "repo");
+    const scope = classifyChanges({
+      baseDir,
+      changedFiles: [file],
+      workspaces: [workspace(baseDir, "deployables", "public-web", "@test/public-web")],
+    });
 
-      expect(scope.terraformRequired).toBe(true);
-      expect(scope.deployRequired).toBe(false);
-      expect(scope.dockerImageRequired).toBe(false);
-      expect(scope.clusterPreviewRequired).toBe(false);
-      expect(scope.composeSmokeRequired).toBe(false);
-    },
-  );
+    expect(scope.terraformRequired).toBe(true);
+    expect(scope.deployRequired).toBe(false);
+    expect(scope.dockerImageRequired).toBe(false);
+    expect(scope.clusterPreviewRequired).toBe(false);
+    expect(scope.composeSmokeRequired).toBe(false);
+  });
 
   it.each([
     "deployables/corten-pilot/admin/src/app.rs",

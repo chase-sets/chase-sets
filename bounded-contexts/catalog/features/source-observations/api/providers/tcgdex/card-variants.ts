@@ -9,7 +9,7 @@ import {
   extractCatalogProviderExternalReferences,
 } from "../../promotion/provider-external-reference-extractor";
 import type { CatalogProviderIntegrationProfile, CatalogProviderVariantRule } from "../profile-types";
-import { specialCopyFinishes } from "./card-corrections";
+import { soldPrintings, specialCopyFinishes } from "./card-corrections";
 
 type JsonRecord = Readonly<Record<string, unknown>>;
 
@@ -78,12 +78,29 @@ function detailedOnly(sourceKey: string | null): boolean {
 }
 
 /**
+ * Whether the card's mark for a reverse foil stands for its ball patterns alone. TCGdex marks a card
+ * that has one either way, and lists each reverse foil it was printed in. A pattern without a variant
+ * of its own still counts as the plain reverse foil, and so does one TCGplayer sells.
+ */
+function hasOnlyBallReverseFoils(card: TcgdexCardVariants, versions: readonly CardVersion[]): boolean {
+  const reverseFoils = versions.filter(
+    ({ detail, rank }) => text(detail.type) === "reverse" && rank !== versionRank.oversized,
+  );
+  return (
+    reverseFoils.length > 0 &&
+    reverseFoils.every((version) => detailedOnlyReverseFoils.has(version.sourceKey)) &&
+    !soldPrintings(card.pricing)?.reverse
+  );
+}
+
+/**
  * The variants a card was printed in, each its own Catalog Item, in the profile's order. The primary
  * one keeps the card's own source key; a variant only the detailed list names never takes it.
  *
- * A finish printed only as a special copy is no variant. If it would have been the primary one, no
- * other variant takes its place: the card's own key may already name an Item of that finish, and
- * giving the key to another variant would move that Item to it.
+ * A finish printed only as a special copy is no variant, nor is a plain reverse foil when the card has
+ * only ball patterns. If it would have been the primary one, no other variant takes its place: the
+ * card's own key may already name an Item of that finish, and giving the key to another variant would
+ * move that Item to it.
  */
 export function tcgdexCardVariants(
   profile: CatalogProviderIntegrationProfile,
@@ -95,9 +112,10 @@ export function tcgdexCardVariants(
       .filter(([key, value]) => value === true && key.trim().length > 0)
       .map(([key]) => key.trim()),
   );
+  const versions = cardVersions(profile, card);
   const detailed = distinctSourceKeys(
     profile,
-    cardVersions(profile, card)
+    versions
       .filter((version) => version.rank === versionRank.ordinary && detailedOnly(version.sourceKey))
       .map((version) => version.sourceKey),
   ).filter((key) => !marked.some((other) => normalizeVariantKey(profile, other) === normalizeVariantKey(profile, key)));
@@ -126,8 +144,9 @@ export function tcgdexCardVariants(
     ];
   }
   const variantKeyOf = (sourceKey: string) => normalizeVariantKey(profile, sourceKey);
-  const specialCopies = specialCopyFinishes(card, variantKeyOf);
-  return [...marked.filter((key) => !specialCopies.has(variantKeyOf(key))), ...detailed]
+  const notPrinted = new Set(specialCopyFinishes(card, variantKeyOf));
+  if (hasOnlyBallReverseFoils(card, versions)) notPrinted.add(variantKeyOf("reverse"));
+  return [...marked.filter((key) => !notPrinted.has(variantKeyOf(key))), ...detailed]
     .sort(compareVariantSourceKeys(profile))
     .map((key) => variant(key, key === primaryKey));
 }

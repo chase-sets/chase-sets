@@ -405,7 +405,7 @@ describe("platform control plane", () => {
     expect(calls[0].params).toEqual([10 * 60_000, 7 * 24 * 60 * 60_000, 100]);
   });
 
-  it("records the latest worker quiesce and reads every heartbeat of the kind with every unexpired lease owner", async () => {
+  it("records the latest worker quiesce and reads the workers that decide with every unexpired lease owner", async () => {
     const queries: Array<{ sql: string; params: readonly unknown[] }> = [];
     let lease_owner_ids: unknown = '["wrk_new","wrk_old"]';
     const db = {
@@ -430,14 +430,14 @@ describe("platform control plane", () => {
     expect(queries[0]?.sql).toContain("DO UPDATE SET quiesced_at = EXCLUDED.quiesced_at");
     expect(queries[0]?.params).toEqual(["platform-worker"]);
 
-    await expect(readWorkerQuiesceCohort(db, "platform-worker")).resolves.toEqual({
+    await expect(readWorkerQuiesceCohort(db, "platform-worker", ["one.event", "other.event"])).resolves.toEqual({
       snapshotAt: "2026-10-14T12:00:00.000Z",
       quiescedAt: "2026-10-14T11:00:00.000Z",
       workers: [{ worker_id: "wrk_new", started_at: "2026-10-14T11:05:00+00:00" }],
       leaseOwnerIds: ["wrk_new", "wrk_old"],
     });
     const cohortSql = queries[1]?.sql ?? "";
-    expect(queries[1]?.params).toEqual(["platform-worker"]);
+    expect(queries[1]?.params).toEqual(["platform-worker", '["one.event","other.event"]']);
     expect(cohortSql).toContain("FROM platform_worker_quiesces WHERE worker_kind = $1");
     expect(cohortSql).toContain("WHERE heartbeat.worker_kind = $1");
     expect(cohortSql).toContain("WHERE lease.expires_at > now()");
@@ -445,7 +445,9 @@ describe("platform control plane", () => {
     expect(cohortSql).not.toMatch(/heartbeat_at\s*[<>]|LIMIT/);
 
     lease_owner_ids = { unexpected: true };
-    await expect(readWorkerQuiesceCohort(db, "platform-worker")).rejects.toThrow("unreadable lease owners");
+    await expect(readWorkerQuiesceCohort(db, "platform-worker", ["one.event", "other.event"])).rejects.toThrow(
+      "unreadable lease owners",
+    );
   });
 
   it("persists projection wake relay cursors with active lease fencing", async () => {

@@ -30,7 +30,7 @@ const other = (door: Door): Door => (door === "front" ? "back" : "front");
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const plain = { address: true } as const;
 /** A login is one more way to sign in. */
-const linking = ["auth-method-enabled", "social-login-linked"] as const;
+export const linking = ["auth-method-enabled", "social-login-linked"] as const;
 const page = "/sell?x=1";
 const details = `/account/check-details?returnTo=${encodeURIComponent(page)}`;
 const workspace = "shop.test";
@@ -39,7 +39,7 @@ type Company = "google" | "facebook";
 type Profile = Readonly<Record<string, unknown>>;
 let subjects = 0;
 /** What a company calls somebody, which is in no log. */
-const subject = () => `sub-${(subjects += 1)}-by-company`;
+export const subject = () => `sub-${(subjects += 1)}-by-company`;
 /** A login as Identity was told of it. */
 const linked = (providerSubject: string, more: JsonObject = {}): JsonObject => ({
   providerName: "google",
@@ -49,12 +49,16 @@ const linked = (providerSubject: string, more: JsonObject = {}): JsonObject => (
   ...more,
 });
 /** What the company says of somebody whose address it has seen. */
-const google = (sub: string, email: string | undefined, more: Profile = {}): Said => ({
+export const google = (sub: string, email: string | undefined, more: Profile = {}): Said => ({
   profile: { sub, email, email_verified: true, ...more },
 });
 /** Somebody with a login that both contexts know. */
-const withLogin = async (bench: Bench, sub: string, how: Parameters<typeof person>[1] = plain, more?: JsonObject) =>
-  person(bench, { ...how, links: [linked(sub, more)], logins: [linked(sub, more)] });
+export const withLogin = async (
+  bench: Bench,
+  sub: string,
+  how: Parameters<typeof person>[1] = plain,
+  more?: JsonObject,
+) => person(bench, { ...how, links: [linked(sub, more)], logins: [linked(sub, more)] });
 
 /** What somebody was sent to a company with. */
 async function sent({ databases }: Bench, row: Readonly<Record<string, unknown>> = {}) {
@@ -77,8 +81,12 @@ const coming = (bench: Bench, asked: Readonly<Record<string, string>>, headers: 
 const back = (bench: Bench, state: string, said: Said, headers?: Headers, company?: Company) =>
   coming(bench, { state, code: codeOf(said) }, headers, company);
 /** With what nobody has come back with yet. */
-const backNew = async (bench: Bench, said: Said, row: Readonly<Record<string, unknown>> = {}, headers?: Headers) =>
-  back(bench, await sent(bench, row), said, headers, row.provider_name as Company | undefined);
+export const backNew = async (
+  bench: Bench,
+  said: Said,
+  row: Readonly<Record<string, unknown>> = {},
+  headers?: Headers,
+) => back(bench, await sent(bench, row), said, headers, row.provider_name as Company | undefined);
 
 const secretIn = ({ headers }: Answer) =>
   /\b(?:session|acct|social)_[0-9a-f]{36}\b/u.exec(`${headers["set-cookie"]} ${headers.location}`)?.[0] ?? null;
@@ -93,7 +101,7 @@ async function goes(bench: Bench, name: string, ask: AskOf, door: Door = "front"
   return answers;
 }
 /** Turned away, for this reason and with nothing given. */
-async function away(bench: Bench, name: string, code: string, ask: AskOf, more: Away = {}) {
+export async function away(bench: Bench, name: string, code: string, ask: AskOf, more: Away = {}) {
   const { at = "/sign-in", to, door } = more;
   const { native, typescript } = await goes(bench, name, ask, door);
   const wanted = new URLSearchParams({ socialLoginError: code, ...(to === undefined ? {} : { returnTo: to }) });
@@ -110,7 +118,7 @@ const linkStart = (returnTo = page, company: Company = "google") =>
 const signedIn = (answer: Answer) => ({ cookie: `${AUTH_SESSION_COOKIE_NAME}=${secretIn(answer)}` });
 type In = Readonly<{ to?: string; door?: Door; account?: string; user?: string; isNew?: boolean; tls?: boolean }>;
 /** Signed in and sent to a page, and let in at both hosts of either side, but for somebody Auth has yet to read of. */
-async function lets(bench: Bench, name: string, ask: AskOf, how: In = {}) {
+export async function lets(bench: Bench, name: string, ask: AskOf, how: In = {}) {
   const { to = page, door = "front", account, user, isNew = false, tls = false } = how;
   const { compare } = bench;
   const answers = await goes(bench, name, ask, door);
@@ -130,7 +138,7 @@ async function lets(bench: Bench, name: string, ask: AskOf, how: In = {}) {
   }
   return answers;
 }
-const theirs = ({ user }: Person) => ({ user, account: accounts.owner });
+export const theirs = ({ user }: Person) => ({ user, account: accounts.owner });
 
 const overTls = { "x-forwarded-proto": "https" };
 /** The TypeScript host believes what a proxy says that it was asked, as the native one always does here. */

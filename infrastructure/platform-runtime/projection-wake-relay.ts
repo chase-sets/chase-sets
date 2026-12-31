@@ -1,5 +1,3 @@
-import { performance } from "node:perf_hooks";
-
 import {
   assertPostgresEventStoreWakeNotificationChannel,
   DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL,
@@ -36,6 +34,7 @@ import type {
   ProjectionWakeIntentRecord,
   WorkSignalPriorityLane,
 } from "./work-signal-store";
+import { keepLeaseRenewed } from "./worker-lease";
 
 const PROJECTION_WAKE_RELAY_FAN_OUT_SCHEMA_VERSION = 1;
 const PROJECTION_WAKE_RELAY_FAN_OUT_METADATA_VERSION = 1;
@@ -325,6 +324,7 @@ export async function runProjectionWakeRelayActiveSession(
     };
   }
 
+  const acquireSentAtMs = performance.now();
   const lease = await input.controlPlane.acquireLease({
     leaseName,
     ownerId: input.workerId,
@@ -361,7 +361,6 @@ export async function runProjectionWakeRelayActiveSession(
     input.signal?.addEventListener("abort", abortFromInput, { once: true });
   }
 
-  let leaseActive = true;
   let caughtUpEventCount = 0;
   let cursorAdvanceCount = 0;
   const sourceStates = activeSources.map((activeSource) =>
@@ -371,37 +370,22 @@ export async function runProjectionWakeRelayActiveSession(
     }),
   );
 
-  const renewalTimer = setInterval(
-    () => {
-      void input.controlPlane
-        .renewLease(lease, input.leaseTtlMs)
-        .then((renewed) => {
-          leaseActive = leaseActive && renewed;
-          if (!renewed) {
-            input.observer?.leaseLost?.({
-              leaseName,
-              workerId: input.workerId,
-              ownerId: lease.ownerId,
-              fencingToken: lease.fencingToken,
-            });
-            abortController.abort();
-          }
-        })
-        .catch((error: unknown) => {
-          leaseActive = false;
-          input.observer?.leaseLost?.({
-            leaseName,
-            workerId: input.workerId,
-            ownerId: lease.ownerId,
-            fencingToken: lease.fencingToken,
-            error,
-          });
-          abortController.abort();
-        });
+  const renewal = keepLeaseRenewed({
+    ttlMs: input.leaseTtlMs,
+    renewIntervalMs: Math.max(1_000, Math.min(input.leaseRenewIntervalMs, Math.floor(input.leaseTtlMs / 3))),
+    confirmedAtMs: acquireSentAtMs,
+    renew: () => input.controlPlane.renewLease(lease, input.leaseTtlMs),
+    onLost: (error) => {
+      input.observer?.leaseLost?.({
+        leaseName,
+        workerId: input.workerId,
+        ownerId: lease.ownerId,
+        fencingToken: lease.fencingToken,
+        ...(error === undefined ? {} : { error }),
+      });
+      abortController.abort();
     },
-    Math.max(1_000, Math.min(input.leaseRenewIntervalMs, Math.floor(input.leaseTtlMs / 3))),
-  );
-  renewalTimer.unref?.();
+  });
 
   // One stop budget from the first abort covers both the in-flight catch-up wait and the listener
   // stop, so the session always reaches its lease release within it.
@@ -430,7 +414,7 @@ export async function runProjectionWakeRelayActiveSession(
     await settleWithin(Promise.allSettled(sourceStates.map((state) => state.processing)), remainingStopMs());
 
     return {
-      status: leaseActive ? "stopped" : "lease-lost",
+      status: renewal.isHeld() ? "stopped" : "lease-lost",
       leaseName,
       sourceContextNames: sourceStates.map((state) => state.source.sourceContextName),
       caughtUpEventCount,
@@ -438,7 +422,7 @@ export async function runProjectionWakeRelayActiveSession(
     };
   } finally {
     input.signal?.removeEventListener("abort", abortFromInput);
-    clearInterval(renewalTimer);
+    renewal.stop();
     abortController.abort();
     const stopWithinMs = remainingStopMs();
     await Promise.allSettled(sourceStates.map((state) => stopSourceListener(state, stopWithinMs)));

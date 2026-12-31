@@ -169,6 +169,21 @@ pub struct Requirements {
     buyer_acknowledgment: Acknowledgment,
 }
 
+impl Requirements {
+    /// What a stored snapshot asks of a listing's photos, and nothing of its seller. An older one may say
+    /// less of the rest.
+    pub fn of_photos(stored: &Value) -> Option<Self> {
+        let mut slots: Vec<Slot> = Vec::deserialize(&stored["requiredSlots"]).ok()?;
+        slots.sort_by_cached_key(|slot| collation(&slot.slot_id));
+        Some(Self {
+            minimum_photo_count: u32::try_from(stored["minimumPhotoCount"].as_u64()?).ok()?,
+            required_slots: slots,
+            seller_trust_requirements: Vec::new(),
+            buyer_acknowledgment: Acknowledgment::None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SellerTrust {

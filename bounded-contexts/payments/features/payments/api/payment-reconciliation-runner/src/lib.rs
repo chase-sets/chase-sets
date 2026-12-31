@@ -358,6 +358,21 @@ impl Payment {
         self.reference.as_deref()
     }
 
+    /// What it is at Stripe, once that is known.
+    pub fn kind(&self) -> Option<&str> {
+        self.kind.as_deref()
+    }
+
+    /// Whether what Stripe made for it is recorded, for one that was recorded before that.
+    pub fn is_attached(&self) -> bool {
+        self.attached
+    }
+
+    /// A field of the first fact of it.
+    pub fn recorded(&self, field: &str) -> Option<&Value> {
+        self.root.get(field)
+    }
+
     /// Whether it was ever captured, whatever became of it since.
     pub fn captured(&self) -> bool {
         self.captured
@@ -472,7 +487,7 @@ impl Payment {
     }
 
     /// `RecordPaymentAuthorization`.
-    fn authorize(&mut self, status: &str, at: &str) -> Result<(), Reason> {
+    pub fn authorize(&mut self, status: &str, at: &str) -> Result<(), Reason> {
         if self.status == Status::ProviderPending {
             return Err(NOT_ATTACHED);
         }
@@ -488,7 +503,7 @@ impl Payment {
     }
 
     /// `RecordPaymentCapture`.
-    fn capture(&mut self, status: &str, at: &str) -> Result<(), Reason> {
+    pub fn capture(&mut self, status: &str, at: &str) -> Result<(), Reason> {
         match self.status {
             Status::Captured => return Ok(()),
             Status::ProviderPending => return Err(NOT_ATTACHED),
@@ -528,7 +543,7 @@ impl Payment {
     }
 
     /// `RecordPaymentFailure`, of nothing that was ever captured.
-    fn fail(&mut self, seen: &payments::Payment, at: &str) -> Result<(), Reason> {
+    pub fn fail(&mut self, seen: &payments::Payment, at: &str) -> Result<(), Reason> {
         match self.status {
             Status::Failed => return Ok(()),
             Status::ProviderPending => return Err(NOT_ATTACHED),
@@ -544,7 +559,7 @@ impl Payment {
     }
 
     /// `CancelPayment`.
-    fn cancel(&mut self, at: &str) -> Result<(), Reason> {
+    pub fn cancel(&mut self, at: &str) -> Result<(), Reason> {
         match self.status {
             Status::ProviderPending => Err(NOT_ATTACHED),
             Status::Cancelled => Ok(()),

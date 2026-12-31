@@ -26,6 +26,59 @@ function version(type: string, tcgplayer: number | null, more: Record<string, un
 const firstEdition = { stamp: ["1st-edition"] };
 
 describe("the variants of a TCGdex card", () => {
+  const ball = (foil: string) => version("reverse", null, { foil });
+  const marks = { firstEdition: false, holo: false, normal: true, reverse: true, wPromo: false };
+  const pokeBall = ["Premium Parallel Set - Poke Ball"];
+  const masterBall = ["Premium Parallel Set - Master Ball"];
+  const reverseFoil = ["Parallel Set - Reverse Foil"];
+
+  it.each<[string, Card, readonly (readonly string[])[]]>([
+    [
+      "SV2a-035, with both ball patterns",
+      { variants: marks, variants_detailed: [version("normal", null), ball("pokeball"), ball("masterball")] },
+      [["Standard Set*"], pokeBall, masterBall],
+    ],
+    [
+      "S11a-001, with the Poke Ball alone",
+      { variants: marks, variants_detailed: [version("normal", null), ball("pokeball")] },
+      [["Standard Set*"], pokeBall],
+    ],
+    [
+      "SV8a-001, with a plain reverse foil too",
+      {
+        variants: marks,
+        variants_detailed: [version("normal", null), ball("masterball"), version("reverse", null)],
+      },
+      [["Standard Set*"], reverseFoil, masterBall],
+    ],
+    [
+      "me02.5-001, whose energy pattern has no Item of its own",
+      { variants: marks, variants_detailed: [version("normal", null), ball("pokeball"), ball("energy")] },
+      [["Standard Set*"], reverseFoil, pokeBall],
+    ],
+    [
+      "one marked in reverse foil alone",
+      { variants: { ...marks, normal: false }, variants_detailed: [ball("masterball")] },
+      [masterBall],
+    ],
+    [
+      "one without a detailed reverse foil",
+      { variants: marks, variants_detailed: [] },
+      [["Standard Set*"], reverseFoil],
+    ],
+  ])("gives a card only the reverse foils TCGdex lists: %s", (_name, card, variants) => {
+    expect(read(card)).toEqual(variants);
+  });
+
+  it("keeps a plain reverse foil that TCGplayer sells", () => {
+    const card = {
+      variants: marks,
+      variants_detailed: [version("normal", 7), ball("pokeball")],
+      pricing: { tcgplayer: { normal: { productId: 7 }, "reverse-holofoil": { productId: 7 } } },
+    };
+    expect(read(card).map(([name]) => name)).toEqual(["Standard Set*", ...reverseFoil, ...pokeBall]);
+  });
+
   it("tells Base Set's Unlimited, Shadowless and 1st Edition prints apart", () => {
     // TCGdex base1-4.
     const charizard = {
