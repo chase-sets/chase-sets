@@ -102,8 +102,9 @@ The host relays everything else under `/api/catalog`, but for `/operator-session
 [a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes
 the creation of many proposed sets at once, a provider that is read at once, the attention queue itself,
 which tells how ready each provider is, and whatever plans, starts or counts a batch of sets.
-Of source observations it includes the promotion of one, the start of an import or of a sync, the
-generation of merge candidates, the options of providers and the pages of the workbench.
+Of source observations it includes the promotion of one, how far the promotion of a set is, the start of
+an import or of a sync, the generation of merge candidates, the options of providers and the pages of
+the workbench.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
