@@ -17,7 +17,7 @@ fn told(kind: &str, payload: Value) -> Stored {
 }
 
 /// A session of this kind that has come this far.
-fn session(from: &str, more: &[(&str, Value)]) -> State {
+pub(crate) fn session(from: &str, more: &[(&str, Value)]) -> State {
     let started = json!({
         "sessionId": "chk_1", "buyerAccountId": "acc_1", "sourceType": from, "shippingOption": "standard",
         "lines": [], "createdAt": "T1",

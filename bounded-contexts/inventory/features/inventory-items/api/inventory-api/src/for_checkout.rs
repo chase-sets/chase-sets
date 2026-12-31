@@ -10,7 +10,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{Answer, Caller, Commits, Failed, Hosted, Rule};
 use chase_sets_event_store::{Pool, Trace};
-use http::Method;
+use http::{Method, StatusCode};
 use serde_json::json;
 
 const FAMILY: &str = "hold-release";
@@ -61,7 +61,8 @@ impl Holds {
         };
         let body = json!({ "checkoutSessionId": session });
         let failed = match asking.release(&attempt, &body, hold).await {
-            Ok(answer) => return Ok(answer),
+            Ok(answer) if !is_unsure(answer.status) => return Ok(answer),
+            Ok(answer) => Failed(format!("a hold's release was answered {}", answer.status)),
             Err(failed) => failed,
         };
         // `recoverCheckoutInventoryWrite`
@@ -72,6 +73,11 @@ impl Holds {
             _ => Err(failed),
         }
     }
+}
+
+/// An answer that leaves open whether it was done.
+fn is_unsure(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT
 }
 
 /// `inventoryMutationAttemptFromSource`
@@ -89,7 +95,6 @@ fn named(id: &str) -> Result<Attempt, Failed> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use http::StatusCode;
     use std::time::Duration;
 
     fn holds() -> Holds {

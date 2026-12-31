@@ -7,10 +7,13 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    cart_merge, found, list_change, list_confirmation, offer_match, payments,
+    cart_merge, found, list_change, list_confirmation, offer_match,
+    others::Others,
+    payments,
     readiness::Decisions,
-    sell_list,
+    sell_list, session_cancel,
     session_change::{self, Chooser},
+    session_preview,
     session_state::{NOT_FOUND, Stop},
     sessions,
     signals::{Actor, Signals},
@@ -22,6 +25,7 @@ use chase_sets_api_mounts::{
     launch::{self, Checkout},
 };
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
+use chase_sets_ordering_api::for_checkout;
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -60,6 +64,10 @@ const SHIPPING: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/s
 const AUTHENTICITY: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in";
 const GOAL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal";
+const PREVIEW: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview";
+const CANCEL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/cancel";
+/// What every change of a session is below, and that it begins with.
+const SESSIONS: &str = "/api/marketplace/account/checkout-sessions";
 const SUPPORT: &str = "/api/marketplace/support/checkout-references/{supportReference}";
 const SAVED: &str = "/api/marketplace/account/checkout-payment-affordances";
 const ATTEMPT: &str = "/api/marketplace/account/command-attempts/{attemptId}";
@@ -209,6 +217,8 @@ pub static CONTEXT: Context = Context {
             asked(SHIPPING, Access::SignedIn, Some(SIGNED_OUT)),
             asked(AUTHENTICITY, Access::SignedIn, Some(SIGNED_OUT)),
             asked(GOAL, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(PREVIEW, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CANCEL, Access::SignedIn, Some(SIGNED_OUT)),
             Rule {
                 method: Method::GET,
                 path: SUPPORT,
@@ -238,7 +248,8 @@ pub static CONTEXT: Context = Context {
             "checkout.payment-affordance-projection": "payments" "v1";
         },
     },
-    reads: &[],
+    // Ordering's preview is made from the first two and Checkout's own, a hold is let go in the others.
+    reads: &["ordering", "commercial-terms", "inventory", "marketplace"],
     settings: &[
         Setting {
             name: PUBLISHABLE_KEY,
@@ -249,12 +260,22 @@ pub static CONTEXT: Context = Context {
             name: launch::CLOSED,
             is_needed: true,
         },
+        optional(for_checkout::SETTINGS[0]),
+        optional(for_checkout::SETTINGS[1]),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
 struct Routes {
     db: Pool,
+    others: Others,
     publishable_key: Option<String>,
     checkout: Checkout,
     signals: Signals,
@@ -267,6 +288,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            others: Others::new(hosted),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             checkout: Checkout::told(hosted.setting(launch::CLOSED)),
             signals: Signals::for_service(),
@@ -315,8 +337,11 @@ impl Routes {
         {
             return self.list_changed(way, is_guest, call).await;
         }
-        if let Some(way) = session_way(rule.path) {
-            return self.chosen(rule, way, call, acting).await;
+        if is_closed_with_checkout(rule) {
+            return match self.closed(rule, &call, acting)? {
+                Some(refused) => Ok(refused),
+                None => self.session_changed(rule, call).await,
+            };
         }
         match rule.path {
             GUEST_CART => return cart::guest(db, owner(&call, CART_OWNER)).await,
@@ -411,48 +436,61 @@ impl Routes {
                 if [sessions::STALE, sessions::REGROUPED].contains(&code) {
                     self.signals.stale(actor);
                 }
-                Ok(Answer::error(StatusCode::BAD_REQUEST, code, message))
+                Ok(Answer::error(StatusCode::BAD_REQUEST, code, &message))
             }
             Err(Stop::Failed(failed)) => Err(failed),
         }
     }
 
-    /// What a buyer chooses for a session, unless nobody may check out yet:
-    /// `createCheckoutClosedMiddleware`.
-    async fn chosen(
+    /// The refusal while nobody may check out yet: `createCheckoutClosedMiddleware`, which knows who asks
+    /// and has not read what.
+    fn closed(
         &self,
         rule: &Rule,
-        way: session_change::Way,
-        call: Call,
+        call: &Call,
         acting: Option<Acting>,
-    ) -> Result<Answer, Failed> {
-        let caller = call.signed_in()?;
-        let session = call.params.get("sessionId");
-        if let Some(refused) = self.checkout.refusal() {
+    ) -> Result<Option<Answer>, Failed> {
+        call.signed_in()?;
+        let refused = self.checkout.refusal();
+        if refused.is_some() {
             let role = acting.map(|acting| acting.role_key).unwrap_or_default();
             tracing::info!(
                 r#type = launch::REFUSAL,
-                route = rule.path.replace("{sessionId}", session),
+                route = rule.path.replace("{sessionId}", call.params.get("sessionId")),
                 method = %rule.method,
                 actorKind = role,
                 "{}",
                 launch::REFUSAL
             );
-            return Ok(refused);
         }
-        let (buyer, context) = (caller.account_id.clone(), by(caller, &call));
-        let body = match call.body.read().await {
-            Ok(body) => coerce::parse(&body),
-            Err(refused) => return Ok(refused),
-        };
+        Ok(refused)
+    }
+
+    /// What a buyer chooses for a session, asks it to come to, or ends it with.
+    async fn session_changed(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let context = by(&caller, &call);
         let chooser = Chooser {
             db: &self.db,
             commits: &call.commits,
             context: &context,
-            session,
-            buyer: &buyer,
+            session: call.params.get("sessionId"),
+            buyer: &caller.account_id,
         };
-        session_change::choose(&chooser, way, body).await
+        if rule.path == CANCEL {
+            return session_cancel::cancel(&chooser, &caller, &self.others).await;
+        }
+        let body = match call.body.read().await {
+            Ok(body) => coerce::parse(&body),
+            Err(refused) => return Ok(refused),
+        };
+        match session_way(rule.path) {
+            Some(way) => session_change::choose(&chooser, way, body).await,
+            None if rule.path == PREVIEW => {
+                session_preview::preview(&chooser, &self.others, body).await
+            }
+            None => Err(unhandled()),
+        }
     }
 
     /// `guestWriter` and `accountWriter`, and then the change itself.
@@ -615,6 +653,11 @@ fn list_way(path: &str) -> Option<(list_change::Way, bool)> {
     })
 }
 
+/// `checkoutClosedRoutes`: whatever changes a checkout session. Reading one goes on.
+fn is_closed_with_checkout(rule: &Rule) -> bool {
+    rule.method != Method::GET && rule.path.starts_with(SESSIONS)
+}
+
 /// What a route lets a buyer choose for a checkout session.
 fn session_way(path: &str) -> Option<session_change::Way> {
     use session_change::Way;
@@ -684,7 +727,7 @@ mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Commits, Limits, Query};
     use http::{HeaderMap, HeaderValue};
-    use std::{collections::HashMap, time::Duration};
+    use std::time::Duration;
 
     const ATTEMPT_ID: &str = "attempt_0123456789-ABCDEF";
 
@@ -713,7 +756,12 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            CONTEXT
+                .reads
+                .iter()
+                .chain([&NAME])
+                .map(|name| (*name, pool.clone()))
+                .collect(),
             closed
                 .map(|said| (launch::CLOSED, said.to_owned()))
                 .into_iter()
@@ -822,16 +870,28 @@ mod tests {
                 for permissions in [&[][..], &[GUEST]] {
                     let told = answered_while(closed, rule, permissions, "", None).await;
                     let is_refused = told.ok() == Checkout::Closed.refusal();
-                    let is_choice = session_way(rule.path).is_some();
+                    let is_change = is_closed_with_checkout(rule);
                     assert_eq!(
                         is_refused,
-                        is_choice && !is_open,
+                        is_change && !is_open,
                         "{} {closed:?}",
                         rule.path
                     );
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_session_is_changed_in_five_ways_and_read_in_two() {
+        let of_sessions = CONTEXT.mount.rules.iter();
+        let of_sessions = of_sessions.filter(|rule| rule.path.starts_with(SESSIONS));
+        let changes = of_sessions
+            .clone()
+            .filter(|rule| is_closed_with_checkout(rule));
+        let changes: Vec<&str> = changes.map(|rule| rule.path).collect();
+        assert_eq!(changes, [SHIPPING, AUTHENTICITY, GOAL, PREVIEW, CANCEL]);
+        assert_eq!(of_sessions.count(), changes.len() + 2);
     }
 
     #[tokio::test]

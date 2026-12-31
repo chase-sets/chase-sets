@@ -29,8 +29,8 @@ impl Previews {
         }
     }
 
-    /// What the route answers this buyer, a refusal too, that checkout is closed among them. That somebody is signed in is for the caller to
-    /// see to, as it is all the route asks.
+    /// What the route answers this buyer, a refusal too, that checkout is closed among them. That
+    /// somebody is signed in is for the caller to see to, as it is all the route asks.
     pub async fn preview(&self, buyer: &str, body: &Value) -> Result<Answer, Failed> {
         if let Some(refused) = self.checkout.refusal() {
             return Ok(refused);

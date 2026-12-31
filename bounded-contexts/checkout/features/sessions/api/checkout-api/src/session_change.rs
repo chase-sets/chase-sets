@@ -3,20 +3,23 @@
 //! `applySessionCommandForBuyer` and `decideCheckoutSession`.
 
 use crate::{
+    Row,
     cart_state::{event, trimmed},
     session_state::{NOT_FOUND, State, Stop, says},
 };
 use chase_sets_api_mounts::{Answer, Commits, Failed, coerce};
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, StoreError, append, now, read_stream,
+    Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, append, now,
+    read_stream,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
 
 /// The code of what is refused without one of its own.
-const INVALID: &str = "validation_failed";
+pub(crate) const INVALID: &str = "validation_failed";
 const UNAVAILABLE: &str = "shipping_option_unavailable";
 const OVERTAKEN: &str = "concurrency_conflict";
+pub(crate) const TOO_LARGE: &str = "cart_too_large";
 
 pub(crate) const NOT_OFFERED: &str = "Choose an available shipping method before continuing.";
 pub(crate) const STANDARD_ALONE: &str = "Accepted offers ship with standard shipping.";
@@ -34,8 +37,9 @@ pub(crate) const UNQUOTED: &str = "Authenticity check opt-in requires a current 
 pub(crate) const OPTIMIZED_AS_ORDERED: &str =
     "Optimization cannot change after orders are created.";
 pub(crate) const CHANGED: &str = "Expected stream version does not match current version.";
+pub(crate) const TOO_MUCH: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
 /// What a text is made of, says JavaScript.
-const NO_TEXT: &str = "Cannot convert object to primitive value";
+pub(crate) const NO_TEXT: &str = "Cannot convert object to primitive value";
 
 /// The routes, each for one thing to choose.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,7 +75,7 @@ pub async fn choose(who: &Chooser<'_>, way: Way, body: Option<Value>) -> Result<
             json!({ "session_id": who.session, "status": way.done() }),
         )),
         Err(Stop::Refused { code, message }) => {
-            Ok(Answer::error(StatusCode::BAD_REQUEST, code, message))
+            Ok(Answer::error(StatusCode::BAD_REQUEST, code, &message))
         }
         Err(Stop::Failed(failed)) => Err(failed),
     }
@@ -82,45 +86,82 @@ fn invalid(message: &'static str) -> Stop {
 }
 
 fn refused(code: &'static str, message: &'static str) -> Stop {
-    Stop::Refused { code, message }
+    Stop::refused(code, message)
 }
 
 impl Chooser<'_> {
     async fn chosen(&self, way: Way, body: &Value) -> Result<(), Stop> {
         let choice = way.asked(body)?;
-        let stream = format!("checkout.session-{}", self.session);
-        let mut db = self.db.session().await.map_err(Failed::from)?;
-        let history = read_stream(&mut db, &stream, usize::MAX).await;
+        let decide = |state: &State| choice.decided(state, &now()).map(Some);
+        self.change(decide).await.map(|_| ())
+    }
+
+    /// `loadSessionStateForBuyer`, and where its stream ends.
+    pub(crate) async fn state(&self, db: &mut Session) -> Result<(State, i64), Stop> {
+        let history = read_stream(db, &self.stream(), usize::MAX).await;
         let history = history.map_err(Failed::from)?;
-        let mut state = State::of(&history)?;
+        let state = State::of(&history)?;
         if !state.is_of(self.session, self.buyer) {
             return Err(invalid(NOT_FOUND));
         }
         state.retained()?;
-        let events = [choice.decided(&state, &now())?];
+        Ok((state, history.last().map_or(0, |event| event.version)))
+    }
+
+    /// `applySessionCommandForBuyer`: what the session is afterwards, and what was stored if anything
+    /// was to be.
+    pub(crate) async fn change(
+        &self,
+        decide: impl FnOnce(&State) -> Result<Option<NewEvent>, Stop>,
+    ) -> Result<(Row, Vec<Stored>), Stop> {
+        let mut db = self.db.session().await.map_err(Failed::from)?;
+        let (mut state, version) = self.state(&mut db).await?;
+        let Some(event) = decide(&state)? else {
+            return Ok((state.row()?, Vec::new()));
+        };
         let appending = Append {
-            stream: &stream,
-            expected: Expected::Version(history.last().map_or(0, |event| event.version)),
+            stream: &self.stream(),
+            expected: Expected::Version(version),
             context: self.context,
-            events: &events,
+            events: &[event],
         };
         let stored = append(&mut db, appending).await;
-        // Another choice came first. It is not tried again, as its buyer may not want both.
+        // Another change came first. It is not tried again, as its buyer may not want both.
         let stored = stored.map_err(|error| match error {
             StoreError::Conflict => refused(OVERTAKEN, CHANGED),
+            // `refusingTooLargeCart`: what a cart costs to send grows with the cart.
+            StoreError::PayloadTooLarge => refused(TOO_LARGE, TOO_MUCH),
             error => Failed::from(error).into(),
         })?;
         self.commits.record(crate::NAME, &stored);
         // What is told of a session is made after it was changed, and may be refused.
         for event in &stored {
-            state.take(
-                &event.kind,
-                event.payload.as_object().unwrap_or(&crate::Row::new()),
-            )?;
+            let data = event.payload.as_object().cloned().unwrap_or_default();
+            state.take(&event.kind, &data)?;
         }
-        state.row()?;
-        Ok(())
+        Ok((state.row()?, stored))
     }
+
+    fn stream(&self) -> String {
+        format!("checkout.session-{}", self.session)
+    }
+}
+
+/// `commitMetadataFromStoredEvents`, which some answers carry besides their headers.
+pub(crate) fn with_commits(mut told: Value, stored: &[Stored]) -> Value {
+    let Some(last) = stored.iter().map(|event| event.position).max() else {
+        return told;
+    };
+    let last = last.to_string();
+    let ids: Vec<&String> = stored.iter().map(|event| &event.id).collect();
+    told["commitPosition"] = json!(last);
+    told["commitEventIds"] = json!(ids);
+    told["commitPositions"] = json!([{
+        "sourceContextName": crate::NAME,
+        "maxGlobalPosition": last,
+        "eventIds": ids,
+    }]);
+    told
 }
 
 impl Way {
@@ -225,4 +266,4 @@ impl Choice {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
