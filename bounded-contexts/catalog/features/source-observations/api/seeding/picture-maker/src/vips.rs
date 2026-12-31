@@ -1,4 +1,4 @@
-//! What sharp 0.35.5 asks of libvips for Catalog's pictures, in its order (`pipeline.cc` and
+//! What sharp 0.35.5 asks of libvips for the pictures this program makes, in its order (`pipeline.cc` and
 //! `common.cc`), so that the same library gives the same bytes. The library is the one sharp
 //! ships with, and is opened when this process starts.
 //!
@@ -36,9 +36,15 @@ const ON_WARNING: c_int = 3;
 const PERCEPTUAL: c_int = 0;
 const NO: c_int = 0;
 const YES: c_int = 1;
+/// `VipsAngle`
+const QUARTER: c_int = 1;
+const HALF: c_int = 2;
+const THREE_QUARTERS: c_int = 3;
+/// `VIPS_DIRECTION_HORIZONTAL`
+const ACROSS: c_int = 0;
 
 /// `limitInputPixels` and `limitInputChannels`, as sharp has them.
-const MOST_PIXELS: i64 = 0x3FFF * 0x3FFF;
+pub const MOST_PIXELS: i64 = 0x3FFF * 0x3FFF;
 const MOST_BANDS: i32 = 5;
 /// The longest side of a WebP picture.
 const LONGEST: i32 = 16_383;
@@ -51,6 +57,7 @@ macro_rules! api {
     ($($name:ident: fn($($of:tt)*) $(-> $gives:ty)?;)*) => {
         pub struct Api {
             $($name: unsafe extern "C" fn($($of)*) $(-> $gives)?,)*
+            most_pixels: i64,
             _library: Library,
         }
 
@@ -62,6 +69,7 @@ macro_rules! api {
                         // SAFETY: the C declaration of this function is the type of its field.
                         *unsafe { library.get(name) }.map_err(|error| error.to_string())?
                     },)*
+                    most_pixels: MOST_PIXELS,
                     _library: library,
                 })
             }
@@ -106,6 +114,8 @@ api! {
     vips_bandjoin_const: fn(Object, *mut Object, *const c_double, c_int, ...) -> c_int;
     vips_extract_band: fn(Object, *mut Object, c_int, ...) -> c_int;
     vips_extract_area: fn(Object, *mut Object, c_int, c_int, c_int, c_int, ...) -> c_int;
+    vips_rot: fn(Object, *mut Object, c_int, ...) -> c_int;
+    vips_flip: fn(Object, *mut Object, c_int, ...) -> c_int;
     vips_getpoint: fn(Object, *mut *mut c_double, *mut c_int, c_int, c_int, ...) -> c_int;
     vips_find_trim: fn(Object, *mut c_int, *mut c_int, *mut c_int, *mut c_int, ...) -> c_int;
     vips_array_double_new: fn(*const c_double, c_int) -> *mut c_void;
@@ -144,11 +154,14 @@ pub enum Output {
 /// One pipeline of sharp.
 #[derive(Default, Clone, Copy)]
 pub struct Asked {
+    /// Turns the picture as its camera says it was held.
+    pub upright: bool,
     /// Cuts a ground away, or without one the ground of the first pixel.
     pub trim: Option<Option<[f64; 4]>>,
     pub ensure_alpha: bool,
-    /// No wider than this, and never made larger.
+    /// No wider and no higher than this, and never made larger.
     pub width: Option<i32>,
+    pub height: Option<i32>,
 }
 
 struct Image<'a> {
@@ -195,6 +208,8 @@ impl Kind {
 
 /// How often a picture is larger than what is asked for, across and down.
 type Shrink = (f64, f64);
+/// The most a picture may be across and down.
+type Bounds = (Option<i32>, Option<i32>);
 
 fn count(of: usize) -> c_int {
     c_int::try_from(of).unwrap_or(c_int::MAX)
@@ -214,6 +229,14 @@ impl Api {
             (api.vips_cache_set_max)(0);
         }
         Ok(api)
+    }
+
+    /// The same library, for pictures of no more pixels than these.
+    pub fn of_at_most(self, most_pixels: i64) -> Self {
+        Self {
+            most_pixels,
+            ..self
+        }
     }
 
     fn error(&self) -> String {
@@ -280,7 +303,7 @@ impl Api {
                 (image.map_err(corrupt)?, kind)
             }
         };
-        if i64::from(image.width()) * i64::from(image.height()) > MOST_PIXELS {
+        if i64::from(image.width()) * i64::from(image.height()) > self.most_pixels {
             return Err("Input image exceeds pixel limit".into());
         }
         if image.bands() > MOST_BANDS {
@@ -429,12 +452,22 @@ impl Api {
 
     fn piped(&self, input: Input<'_>, asked: &Asked, output: Output) -> Result<Pixels, String> {
         let (mut image, kind) = self.input(input)?;
+        // sharp trims and shrinks the picture as it lies, and turns it after that.
+        let (angle, mirrored) = if asked.upright {
+            image.held()
+        } else {
+            (NO, false)
+        };
+        let bounds = match angle {
+            QUARTER | THREE_QUARTERS => (asked.height, asked.width),
+            _ => (asked.width, asked.height),
+        };
         if let Some(ground) = &asked.trim {
             image = image.again_readable()?.trimmed(ground.as_ref())?;
         }
         let mut height = image.height();
-        if let (Some(width), None, Input::Encoded(body)) = (asked.width, &asked.trim, input) {
-            let shrink = image.shrink(height, Some(width));
+        if let (true, None, Input::Encoded(body)) = (bounds != (None, None), &asked.trim, input) {
+            let shrink = image.shrink(height, bounds);
             if let Some(smaller) = self.smaller(body, kind, shrink)? {
                 image = smaller;
             }
@@ -447,8 +480,9 @@ impl Api {
                 (self.vips_image_remove)(image.at, c"gainmap-data".as_ptr());
             }
         }
-        let shrink = image.shrink(height, asked.width);
+        let shrink = image.shrink(height, bounds);
         image = image.in_working_space()?.resized(shrink)?;
+        image = image.turned(angle, mirrored)?;
         if asked.ensure_alpha && !image.has_alpha() {
             let most = unsafe { (self.vips_interpretation_max_alpha)(image.space()) };
             image = image.then(|of, out| unsafe {
@@ -536,10 +570,41 @@ impl<'a> Image<'a> {
         Ok(copy)
     }
 
+    /// `CalculateExifRotationAndFlop`: how far the picture has to be turned, and whether it is
+    /// mirrored after that.
+    fn held(&self) -> (c_int, bool) {
+        match self.int(c"orientation") {
+            Some(2) => (NO, true),
+            Some(3) => (HALF, false),
+            Some(4) => (HALF, true),
+            Some(5) => (QUARTER, true),
+            Some(6) => (QUARTER, false),
+            Some(7) => (THREE_QUARTERS, true),
+            Some(8) => (THREE_QUARTERS, false),
+            _ => (NO, false),
+        }
+    }
+
+    fn turned(self, angle: c_int, mirrored: bool) -> Result<Self, String> {
+        let mut image = self;
+        if angle != NO {
+            let turn = image.api.vips_rot;
+            image = image
+                .again_readable()?
+                .then(|of, out| unsafe { turn(of, out, angle, END) })?;
+        }
+        if mirrored {
+            let mirror = image.api.vips_flip;
+            image = image.then(|of, out| unsafe { mirror(of, out, ACROSS, END) })?;
+        }
+        Ok(image)
+    }
+
     /// `ResolveShrink` of a picture that keeps its proportions.
-    fn shrink(&self, height: i32, width: Option<i32>) -> Shrink {
+    fn shrink(&self, height: i32, (widest, highest): Bounds) -> Shrink {
         let (across, down) = (f64::from(self.width()), f64::from(height));
-        let by = width.map_or(1.0, |width| (across / f64::from(width)).max(1.0));
+        let over = |side: f64, most: Option<i32>| most.map_or(1.0, |most| side / f64::from(most));
+        let by = over(across, widest).max(over(down, highest)).max(1.0);
         (by.min(across), by.min(down))
     }
 

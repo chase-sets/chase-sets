@@ -1,7 +1,7 @@
 //! One pass of `channels.ebay-listing-labels`: the run or the look that has waited longest
 //! (`processListingLabels`).
 use chase_sets_channels_ebay::postgres::CHANNELS;
-use chase_sets_channels_ebay_listing_check_runner::postgres::Pass;
+use chase_sets_channels_ebay_listing_check_runner::postgres::{Pass, budget};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
     Handler,
@@ -86,5 +86,5 @@ pub async fn run_listing_labels(
 /// Reserves the calls of one read of a seller's listings for labels.
 async fn reserve(handler: &Handler<'_>, binding: &str) -> Result<String, Halt> {
     let name = format!("labels:{binding}");
-    reading::reserve(handler, &name, crate::labels::READS_PER_DAY).await
+    reading::reserve(handler, &name, crate::labels::READS_PER_DAY, budget::CALLS).await
 }
