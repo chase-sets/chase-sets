@@ -1062,7 +1062,9 @@ it.skipIf(!config)(
 
         // A replay keeps what was sent, and tells again only what no later news has overtaken.
         for (const db of [native, inc]) {
-          await db.query("UPDATE notification_outbox SET status='sent',attempt_count=1,sent_at='2026-12-09T00:00:00Z' WHERE idempotency_key LIKE '%:dp_handed:%'");
+          await db.query(
+            "UPDATE notification_outbox SET status='sent',attempt_count=1,sent_at='2026-12-09T00:00:00Z' WHERE idempotency_key LIKE '%:dp_handed:%'",
+          );
           await db.query("DELETE FROM notification_outbox WHERE idempotency_key LIKE '%dispute_inquiry:dp_asked:%'");
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [
             disputes + ":payments:v1",
@@ -1100,7 +1102,9 @@ it.skipIf(!config)(
         await parity();
 
         // A seller that is no text is one the native runner does not tell of, and the incumbent does.
-        await disputed("stalled", "needs_response", { sellerPayouts: [{ orderId: "ord_1", sellerAccountId: ["acc_s"] }] });
+        await disputed("stalled", "needs_response", {
+          sellerPayouts: [{ orderId: "ord_1", sellerAccountId: ["acc_s"] }],
+        });
         note("p-stalled", await probe({ group }));
         note("p-stalled-incumbent", String(await applied(native, control)));
         await both("p-after");

@@ -151,8 +151,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     PgTransactionalPool,
   ];
   await source.query(composeModuleSchemaSql({ schemaSql: "" }));
-  for (const target of [native, inc])
-    for (const g of all) await target.query(composeModuleSchemaSql(modules[g]));
+  for (const target of [native, inc]) for (const g of all) await target.query(composeModuleSchemaSql(modules[g]));
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await source.query(
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO dispute_report_source_reader",
@@ -175,7 +174,9 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, g: 
   const { context: contextName, projection, subscription: subscriptionName } = groups[g];
   // Each context's services differ; a test of one projection needs only what is common to them.
   const module = modules[g] as unknown as typeof support;
-  const services = module.createServices(createProjectionAwarePool(target), {} as never);
+  const services = module.createServices(createProjectionAwarePool(target), {
+    inventoryCleanupAuthority: { kind: "not-mounted" },
+  } as never);
   const matches = module.buildSubscriptions!(services).filter((s) => s.projectionName === projection);
   expect(matches).toHaveLength(1);
   const subscription = matches[0]!;
@@ -189,7 +190,10 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, g: 
   expect(subscription.streamPrefixes).toBeUndefined();
   const runner = createSubscriptionRunner(contextName, target, source, subscription);
   expect(runner).toMatchObject({ checkpointKey: keyOf(g), errorPolicy: "strict-per-stream", checkpointBatchSize: 100 });
-  const declared = (module.projectionGroups ?? []).filter((d) => d.projectionName === projection);
+  // A context lists its groups or builds them from its services.
+  const declared = (module.buildProjectionGroups?.(services) ?? module.projectionGroups ?? []).filter(
+    (d) => d.projectionName === projection,
+  );
   expect(declared).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
     [
@@ -202,6 +206,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, g: 
           ...module,
           eventSubscriptions: module.eventSubscriptions?.filter((s) => s.projectionName === projection),
           projectionGroups: declared,
+          buildProjectionGroups: undefined,
         },
       },
     ],
@@ -420,7 +425,7 @@ it.skipIf(!config)(
       const states = async () =>
         (
           await native.query<{ id: string; state: string }>(
-            "SELECT provider_dispute_id AS id,state FROM fulfillment_payment_dispute_holds ORDER BY 1 COLLATE \"C\"",
+            'SELECT provider_dispute_id AS id,state FROM fulfillment_payment_dispute_holds ORDER BY 1 COLLATE "C"',
           )
         ).rows
           .map(({ id, state }) => id + " " + state)
@@ -506,7 +511,11 @@ it.skipIf(!config)(
         note(
           "d-blocked",
           JSON.stringify(
-            (await quarantineDetail(native)).blocked.map((b) => [b.projection_key, b.stream_id, b.deferred_event_count]),
+            (await quarantineDetail(native)).blocked.map((b) => [
+              b.projection_key,
+              b.stream_id,
+              b.deferred_event_count,
+            ]),
           ),
         );
         for (const g of all) {

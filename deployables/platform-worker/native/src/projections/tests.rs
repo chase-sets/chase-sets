@@ -3147,6 +3147,9 @@ fn job_setting(s: &str) -> Option<String> {
         if job.name() == jobs::ADDRESSED && s == jobs::variable(job.name(), "RECIPIENTS") {
             return Some("usr_b,usr_a".into());
         }
+        if job.name() == jobs::SINCE && s == jobs::variable(job.name(), "FROM") {
+            return Some("2027-01-15T00:00:00.000Z".into());
+        }
     }
     if s == jobs::STRIPE_KEY {
         return Some("fixture-key".into());
@@ -3440,6 +3443,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,
                 "ordering.payment-deadline-sweep.run"
+            ),
+            (
+                payment_deadlines::LostDisputes::SCHEDULE.name,
+                "ordering.payment-dispute-lost.run"
             ),
             (
                 refund_effects::RefundDecisions::SCHEDULE.name,
@@ -3882,6 +3889,32 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
     let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
     edits.push((&recipients, None));
+    assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
+}
+
+#[test]
+fn only_the_job_that_acts_on_nothing_from_before_a_time_comes_with_that() {
+    let from = jobs::variable(jobs::SINCE, "FROM");
+    assert_eq!(from, "NATIVE_JOB_ORDERING_PAYMENT_DISPUTE_LOST_FROM");
+    for job in job_config(&[]).unwrap().jobs {
+        let own = (job.job.name() == jobs::SINCE).then_some("2027-01-15T00:00:00.000Z");
+        assert_eq!(job.from.as_deref(), own);
+    }
+    for bad in [
+        None,
+        Some(""),
+        Some("2027-01-15"),
+        Some("2027-01-15T00:00:00Z"),
+    ] {
+        assert!(job_config(&[(&from, bad)]).is_none(), "{bad:?}");
+    }
+    let other = jobs::variable(jobs::JOBS[0].name(), "FROM");
+    assert!(job_config(&[(&other, Some("2027-01-15T00:00:00.000Z"))]).is_none());
+    // It does not come without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::SINCE, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((&from, None));
     assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
 }
 

@@ -2841,6 +2841,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-payments-payment-outcome-runner",
+ "chase-sets-payments-refund-effect-runner",
  "chase-sets-projection-runner",
  "chase-sets-stripe",
  "serde_json",
