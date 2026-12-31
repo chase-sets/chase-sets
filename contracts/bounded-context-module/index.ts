@@ -49,6 +49,11 @@ export type WorkerRunner<TProjectionStatus = never> = Readonly<{
    */
   refreshPriority?: () => Promise<void>;
   projectionStatusSnapshot?: () => TProjectionStatus;
+  /**
+   * See BcProjectionGroupDeclaration.independentSources. A pass that ends because an event
+   * waits for another projection keeps such a runner away no longer each time.
+   */
+  independentSources?: boolean;
 }>;
 
 export type ScheduledJobDeclaration = Readonly<{
@@ -585,6 +590,12 @@ export type BcProjectionGroupDeclaration = Readonly<{
   readonly optionalSourceContextNames?: readonly string[];
   readonly ownedTables: readonly string[];
   readonly sideEffectOnly?: boolean;
+  /**
+   * The sources do not build on each other: each handler waits for what it reads itself. One
+   * that cannot go on, because an event waits for another projection or has blocked its
+   * stream, does not hold back those after it. Without it a pass ends there.
+   */
+  readonly independentSources?: boolean;
   readonly resetStrategy?: BcProjectionGroupResetStrategy;
   readonly requiredDuringBootstrap?: boolean;
 }>;
