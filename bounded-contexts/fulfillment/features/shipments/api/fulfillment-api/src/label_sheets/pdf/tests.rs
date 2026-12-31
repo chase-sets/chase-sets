@@ -92,12 +92,10 @@ fn a_label_is_placed_on_a_page_of_its_stock() {
 
     // An envelope's label is wide, and this one is not.
     let sheet = sheet_of(Size::Letter, &[&label()]).unwrap();
-    let turned = "q 0 1.1666666666666667 -1.1666666666666667 0 504 -60 cm /L Do Q";
     let [(sides, said)] = &drawn(&sheet)[..] else {
         panic!("one page")
     };
     assert_eq!(sides, "504x216");
-    assert_ne!(said, turned);
     // 432 wide and 288 high once turned: 216 / 288 of it fits, centred.
     assert_eq!(said, "q 0 0.75 -0.75 0 414 0 cm /L Do Q");
 }
@@ -193,11 +191,19 @@ fn what_is_packed_is_read() {
 
 #[test]
 fn a_stream_ends_where_it_does_whatever_it_says() {
-    for length in ["7", "9999999", "-1", "6 0 R", "9"] {
+    let ends = [
+        ("7", "7 >>\nstream\nq (a) Q\nendstream"),
+        ("9999999", "7 >>\nstream\nq (a) Q\nendstream"),
+        ("-1", "7 >>\nstream\nq (a) Q\nendstream"),
+        ("6 0 R", "7 >>\nstream\nq (a) Q\nendstream"),
+        // The line's end belongs to what is drawn when it says so.
+        ("9", "9 >>\nstream\nq (a) Q\r\n\nendstream"),
+    ];
+    for (length, right) in ends {
         let drawn = format!("<< /Length {length} >>\nstream\r\nq (a) Q\r\nendstream");
         let read = file(&[CATALOG, TREE, PAGE, &drawn, FONT]);
         let sheet = text(&sheet_of(Size::Parcel, &[&read]).unwrap());
-        assert!(sheet.contains("/Length 7 >>\nstream\nq (a) Q\nendstream") || length == "9");
+        assert!(sheet.contains(&format!("/Length {right}")), "{length}");
     }
 }
 
@@ -269,6 +275,40 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
     let about = format!("/Type /ObjStm /N 5000 /First {}", heads.len());
     let read = bomb(format!("{heads}{list}").into_bytes(), &about);
     assert!(Document::read(&read).is_some());
+    // A length that stands in such a stream is not looked up there, and the stream ends where it says.
+    let content = packed(&vec![b'['; 100 << 20]);
+    let about = "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode";
+    let far = "<< /Length 6 0 R >>\nstream\nq Q\nendstream";
+    let parts = [CATALOG, TREE, PAGE, far, FONT];
+    let read = [file(&parts), b"9 0 obj ".to_vec(), stream(about, &content)].concat();
+    assert!(Document::read(&read).is_none());
+    assert!(text(&sheet_of(Size::Parcel, &[&file(&parts)]).unwrap()).contains("\nq Q\n"));
+    // All streams of objects together say no more than one may, and so do all that pages are made of.
+    let some = |many: usize| {
+        let content = packed(&[&b"50 0 "[..], &vec![b' '; 900_000]].concat());
+        let about = "/Type /ObjStm /N 1 /First 5 /Filter /FlateDecode";
+        let more = (0..many).flat_map(|id| {
+            let head = format!("{} 0 obj ", 60 + id).into_bytes();
+            [head, stream(about, &content)].concat()
+        });
+        [label(), more.collect()].concat()
+    };
+    assert!(Document::read(&some(2)).is_some());
+    assert!(Document::read(&some(3)).is_none());
+    let times = |many: usize| {
+        let page = PAGE.replace("4 0 R", &format!("[{}]", "4 0 R ".repeat(many)));
+        let drawn = stream("/Filter /FlateDecode", &packed(&vec![b' '; 1 << 20]));
+        let parts = [
+            CATALOG.as_bytes(),
+            TREE.as_bytes(),
+            page.as_bytes(),
+            &drawn,
+            FONT.as_bytes(),
+        ];
+        bytes(&parts, "trailer << /Root 1 0 R >>")
+    };
+    assert!(sheet_of(Size::Parcel, &[&times(3)]).is_ok());
+    assert!(sheet_of(Size::Parcel, &[&times(5)]).is_err());
     // More objects than a label has.
     let many: String = (10..30_010).map(|id| format!("{id} 0 ")).collect();
     let about = format!("/Type /ObjStm /N 30000 /First {}", many.len());

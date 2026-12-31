@@ -29,11 +29,11 @@ const MOST_BYTES: usize = 32 * 1024 * 1024;
 const AT_ONCE: usize = 4;
 /// How many sheets of each size and mode the largest batch prints as.
 const MOST_PARTS: i64 = 5;
-const UNAVAILABLE: (&str, &str) = (
+pub const UNAVAILABLE: (&str, &str) = (
     "We couldn't put these labels into one file right now. Nothing was bought again.",
     "Try again in a moment, or open each label from the list.",
 );
-const EMPTY: (&str, &str) = (
+pub const EMPTY: (&str, &str) = (
     "This batch has no bought labels of that size.",
     "Go back to the batch to see its labels.",
 );
@@ -81,8 +81,10 @@ impl<'a> Asked<'a> {
 
 /// Why there is no sheet.
 enum Stop {
-    /// A label could not be read, or not be put on it. None is left out.
+    /// A label could not be had from the carrier. None is left out.
     Unavailable,
+    /// A document that is not read here, whole or not. The TypeScript reads more kinds of them.
+    Unread,
     Failed(Failed),
 }
 
@@ -149,8 +151,8 @@ async fn sheet(easypost: &EasyPost, size: Size, urls: &[&str]) -> Result<Vec<u8>
         let (grown, drawn) =
             drawn.map_err(|error| Stop::Failed(Failed(format!("a sheet ended: {error}"))))?;
         if drawn.is_err() {
-            tracing::warn!("A label's document could not be put on a sheet.");
-            return Err(Stop::Unavailable);
+            tracing::warn!("A label's document is not read here.");
+            return Err(Stop::Unread);
         }
         sheet = grown;
         taken.shrinks(len + cost).await;
@@ -199,6 +201,8 @@ impl Postage<'_> {
         let bytes = match sheet(easypost, asked.size, &urls).await {
             Ok(bytes) => bytes,
             Err(Stop::Unavailable) => return Ok(unavailable()),
+            // Nothing was stored or bought, so whoever reads it may answer.
+            Err(Stop::Unread) => return Ok(Answer::relayed()),
             Err(Stop::Failed(failed)) => return Err(failed),
         };
         let mut answer = Answer::file(File::shown("application/pdf", bytes));

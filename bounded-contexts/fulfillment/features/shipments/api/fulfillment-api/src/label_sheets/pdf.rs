@@ -52,7 +52,7 @@ impl Size {
     }
 }
 
-/// A label that cannot be printed. No sheet leaves one out.
+/// A label that is not put on a sheet here. No sheet leaves one out.
 #[derive(Debug)]
 pub struct Unreadable;
 

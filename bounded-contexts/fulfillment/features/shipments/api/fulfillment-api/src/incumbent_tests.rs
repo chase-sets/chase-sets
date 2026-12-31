@@ -22,6 +22,7 @@ const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const CARRIER_EVENTS: &str = include_str!("../../../read-model/carrier-event-retry.ts");
 const EASYPOST: &str =
     include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
+const LABELS: &str = include_str!("../../../../../../../contracts/postage-labels/index.ts");
 const COMMAND_CENTER: &str = include_str!("../../../read-model/command-center.ts");
 const ACTIONS: &str = include_str!("../../../domain/shipment-action.ts");
 const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
@@ -2482,6 +2483,83 @@ fn labels_are_bought_as_the_incumbent_does() {
             "    async release(",
             "\n    },\n",
             0x4220_afa1_348e_52f5,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+
+/// Which labels a sheet has, where they are read, and how each lies on its page.
+#[test]
+fn labels_are_put_on_sheets_as_the_incumbent_does() {
+    let pins = [
+        (
+            POSTAGE,
+            "  app.post(\"/labels\"",
+            "\n  });\n",
+            0xec94_e231_168d_460f,
+        ),
+        (
+            BATCHES,
+            "    async labels(",
+            "\n    },\n",
+            0x72cb_3361_e732_8492,
+        ),
+        (
+            SHEETS,
+            "export const maxLabelSheetBytes =",
+            "\n\n",
+            0x53aa_12ab_20cb_f7d6,
+        ),
+        (SHEETS, "const pagePoints:", "\n};\n", 0xfd20_0886_0130_1e68),
+        (SHEETS, "function place(", "\n}\n", 0xe575_89ca_2f5e_a710),
+        (
+            SHEETS,
+            "export async function labelSheet(",
+            "\n}\n",
+            0xc1ea_3084_2ad3_817e,
+        ),
+        (
+            EASYPOST,
+            "const easyPostFileHost =",
+            "\n",
+            0x31c5_079e_23a7_015a,
+        ),
+        (
+            EASYPOST,
+            "async function readAtMost(",
+            "\n}\n",
+            0xaaf2_c2c2_40fe_372f,
+        ),
+        (
+            EASYPOST,
+            "export function easyPostLabelDocumentLocation(",
+            "\n}\n",
+            0x800b_6222_c15d_6e12,
+        ),
+        (
+            EASYPOST,
+            "    async readLabelDocument(",
+            "\n    },\n",
+            0x6fbf_2463_58c6_8630,
+        ),
+        (
+            LABELS,
+            "export const maxLabelDocumentBytes =",
+            "\n",
+            0xec0b_63bc_64c5_e9e7,
+        ),
+        (
+            LABELS,
+            "export function labelDocumentType(",
+            "\n}\n",
+            0x6fc4_5c66_6b19_1311,
         ),
     ];
     let changed: Vec<String> = pins
