@@ -289,8 +289,6 @@ describe("the platform API's native host in its pod", () => {
     const read = new Set(
       sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
     );
-    // The host asks for the platform's own database only where a context reads it.
-    if (!Object.values(answered).flat().includes("control")) read.delete("PLATFORM_CONTROL_DATABASE_URL");
     // What the TypeScript API does not set has the same default in both.
     expect([...read]).toEqual(expect.arrayContaining(["DATABASE_POOL_MAX", "READ_CONSISTENCY_TIMEOUT_MS", "NODE_ENV"]));
     const { containers } = workload(documents(render(build()))).spec.template.spec;
