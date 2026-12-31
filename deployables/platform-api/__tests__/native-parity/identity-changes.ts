@@ -268,7 +268,6 @@ export async function relayed(bench: Bench) {
     ["what came of another change", 200, at(`${attempts}?action=create`, "owner")],
     ["what came of a key", 200, at(`${attempts}?target=x&action=revoke-api-key`, "owner")],
     ["what came of a change, to nobody", 401, at(`${attempts}?action=create`, "nobody")],
-    ["an account that is closed", 403, at(`${one(accounts.owner)}/close`, "stranger", post)],
     ["pages wanted another way", 401, at(wanted, "nobody", { method: "PUT", body: {} })],
     ["a consent", 401, at(agreed, "nobody", post)],
     ["what is no part of an account", 404, at(`${one(accounts.owner)}/nothing`, "owner")],

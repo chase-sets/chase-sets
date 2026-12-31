@@ -13,6 +13,7 @@
     "./projection": "./projection.ts",
     "./queries": "./queries.ts",
     "./cache": "./cache.ts",
+    "./replacement": "./replacement.ts",
     "./resolver": "./resolver.ts",
     "./runtime": "./runtime.ts",
     "./policy-history-reader": "./policy-history-reader.ts"
