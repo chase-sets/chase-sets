@@ -67,6 +67,8 @@ const lacking: readonly string[] = [
   "agent of payouts only",
   "agent of the catalog only",
   "platform admin's agent of the catalog only",
+  "agent that sells",
+  "agent that sells for one whose email is not verified",
 ];
 
 export async function everybody(bench: Bench) {
@@ -108,10 +110,7 @@ export async function own(bench: Bench) {
   ]) {
     await alike(bench, `the account ${JSON.stringify(accountId)}`, 200, call(getAccount, { accountId }, headers));
     const its = encodeURIComponent(accountId);
-    // Without a name it is the address of nothing, which is left to the TypeScript API.
-    await alike(bench, `the address of ${JSON.stringify(accountId)}`, 200, read(address(its), headers), {
-      relayed: its === "",
-    });
+    await alike(bench, `the address of ${JSON.stringify(accountId)}`, 200, read(address(its), headers));
   }
   // An account by its stream alone, and one that is not there.
   for (const [caller, words] of [
@@ -136,7 +135,8 @@ export async function operating(bench: Bench) {
         expected(bench, its, await alike(bench, its, 200, call(tool, given, headers)), words);
       }
     if (when === during) await askedByOperators(bench, callers["platform admin"]!);
-    await sameKept(bench, `what was kept of operators ${when}`, 10);
+    // What the lists and the rest left was looked at already.
+    await sameKept(bench, `what was kept of operators ${when}`, when === during ? 0 : 1);
   });
 }
 
@@ -150,13 +150,14 @@ async function lists(bench: Bench, headers: Headers) {
   const all = listed + 2;
   const below = (name: string) => `${name} must be a non-negative integer.`;
   type Asked = readonly [given: Row, found: string | readonly [total: number, count: number]];
-  const everywhere = (total: number): readonly Asked[] => [
+  /** `none` is how many a page of none has. */
+  const everywhere = (total: number, none = 1): readonly Asked[] => [
     [{}, [total, 50]],
     [{ limit: 500 }, [total, Math.min(total, 500)]],
     [{ limit: 501 }, [total, Math.min(total, 500)]],
     [{ limit: 1e300, offset: 0 }, [total, Math.min(total, 500)]],
     [{ limit: 3, offset: 2 }, [total, 3]],
-    [{ limit: 0 }, [total, 50]],
+    [{ limit: 0 }, [total, none]],
     [{ offset: 99_999 }, [total, 0]],
     [{ search: "", status: "" }, [total, 50]],
     [{ search: "a\u0000b" }, internal],
@@ -201,7 +202,7 @@ async function lists(bench: Bench, headers: Headers) {
     [
       listKeys,
       [
-        ...everywhere(10 + herd.size),
+        ...everywhere(10 + herd.size, 50),
         ...least(10 + herd.size),
         [{ search: "KEY_PARITY" }, [10, 10]],
         [{ search: "juniper", status: "active" }, null],

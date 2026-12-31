@@ -171,13 +171,18 @@ fn as_said(call: &ToolCall, name: &str) -> Option<String> {
     Some(text.to_owned())
 }
 
-/// The page of a list that is asked for, as its route is asked.
+/// The page of a list that is asked for, as its route is asked. A route takes a limit of 0 as none, and these tools
+/// as one. Only for keys it is none here too.
 fn page(call: &ToolCall, text: fn(&ToolCall, &str) -> Option<String>) -> Query {
     let number = |name| call.arguments.get(name).map(stringify);
+    let limit = number("limit").map(|limit| match limit.as_str() {
+        "0" if call.tool.name != LIST_KEYS => "1".to_owned(),
+        _ => limit,
+    });
     query([
         ("search", text(call, "search")),
         ("status", text(call, "status")),
-        ("limit", number("limit")),
+        ("limit", limit),
         ("offset", number("offset")),
     ])
 }
@@ -224,6 +229,18 @@ mod tests {
         let asked = page(&call, ToolCall::text);
         assert_eq!(asked.decoded("search"), Some("50% + a&b=é"));
         assert_eq!(asked.decoded("status"), None);
+    }
+
+    #[test]
+    fn a_page_of_none_is_of_one_but_for_keys() {
+        for (name, limit) in [(LIST_USERS, "1"), (LIST_ACCOUNTS, "1"), (LIST_KEYS, "0")] {
+            for none in [json!({ "limit": 0 }), json!({ "limit": -0.0 })] {
+                assert_eq!(
+                    page(&call(name, none), as_said).decoded("limit"),
+                    Some(limit)
+                );
+            }
+        }
     }
 
     #[test]
