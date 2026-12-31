@@ -42,6 +42,12 @@ export const marketFullReadAfterMs = 90 * 86_400_000;
  * can be listed late. Pricing counts a sale that two reads saw unchanged once.
  */
 export const marketSalesOverlapMs = 86_400_000;
+/**
+ * While a long import of orders or card details has work, prices still get a turn this often. A read
+ * holds the extension for up to about two minutes: 40 seconds of pages, and the wait for its next
+ * visit. The import so keeps more than half of the time.
+ */
+export const marketTurnMs = 5 * 60_000;
 /** After an answer that is missing or could not be read in full, wait this long before asking again. */
 export const marketRequestIntervalMs = 15 * 60_000;
 /** A card whose last request got no usable answer lets every other card go first for this long. */

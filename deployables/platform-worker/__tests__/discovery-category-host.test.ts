@@ -62,6 +62,7 @@ import {
   loadDiscoverySearchHostMode,
   loadNativeIdleCheckMode,
   loadNativeSchedulerMode,
+  loadNativeTurns,
 } from "../src/config";
 import { NATIVE_JOBS, nativeJobRunsApart, type NativeJobName } from "../src/native-jobs";
 import {
@@ -4514,7 +4515,7 @@ describe("Discovery category host supervisor", () => {
         control: { query: async () => ({ rows: [] }) } as never,
         logger: { info: () => {}, warn: record, error: record },
         idle: pooledUrls,
-        schedule: { ownerId: "worker-a", controlUrl: pooledControl, pollIntervalMs: 250 },
+        schedule: { ownerId: "worker-a", controlUrl: pooledControl, pollIntervalMs: 250, turns: "one" },
         launch: {
           spawnProcess,
           socketRoot: root,
@@ -4617,7 +4618,7 @@ describe("Discovery category host supervisor", () => {
       control: { query: async () => ({ rows: [] }) } as never,
       logger,
       idle: localUrls,
-      schedule: { ownerId: "worker-a", controlUrl: localUrls.control, pollIntervalMs: 250 },
+      schedule: { ownerId: "worker-a", controlUrl: localUrls.control, pollIntervalMs: 250, turns: "one" },
       local,
       launch: {
         spawnProcess,
@@ -4662,7 +4663,7 @@ describe("Discovery category host supervisor", () => {
       logger: { ...logger, error: (...args: unknown[]) => void errors.push(args) },
       idle: pooledUrls,
       // Direct, which a deployed worker never publishes through.
-      schedule: { ownerId: "worker-a", controlUrl: urls.control, pollIntervalMs: 250 },
+      schedule: { ownerId: "worker-a", controlUrl: urls.control, pollIntervalMs: 250, turns: "one" },
       launch: {
         spawnProcess,
         socketRoot: root,
@@ -5043,8 +5044,16 @@ describe("platform-worker category host wiring", () => {
     expect(loadNativeSchedulerMode(" native ", "native")).toBe("native");
     expect(() => loadNativeSchedulerMode("native", "off")).toThrow("requires WORKER_NATIVE_IDLE_CHECK=native");
     expect(() => loadNativeSchedulerMode("on", "native")).toThrow("must be off or native");
+    expect([undefined, "one", " small "].map((turns) => loadNativeTurns(turns, "native"))).toEqual([
+      "one",
+      "one",
+      "small",
+    ]);
+    // Taking the schedule back must not need this setting to go first.
+    expect(loadNativeTurns("small", "off")).toBe("one");
+    expect(() => loadNativeTurns("pages", "native")).toThrow("must be one or small");
     expect(mainSource.replace(/\s+/gu, "")).toContain(
-      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,},}:{}),',
+      '...(config.nativeScheduler==="native"?{schedule:{ownerId:config.workerId,controlUrl:config.discoveryLocalHost?config.discoveryCategoryHostUrls.control:config.controlDatabaseUrl,pollIntervalMs:config.pollIntervalMs,turns:config.nativeTurns,},}:{}),',
     );
     // A worker whose host has not reached every database it uses is not ready.
     const ready = flat.slice(flat.indexOf('app.get("/health/ready"'));

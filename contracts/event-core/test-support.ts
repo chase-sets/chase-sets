@@ -372,7 +372,8 @@ export function createInMemoryEventStore(options: InMemoryEventStoreOptions = {}
           (event) =>
             !input?.streamPrefixes?.length || input.streamPrefixes.some((prefix) => event.streamId.startsWith(prefix)),
         )
-        .slice(0, limit);
+        .slice(0, limit)
+        .map((event) => (input?.omitPayloads ? { ...event, payload: {} } : event));
     },
   };
 
