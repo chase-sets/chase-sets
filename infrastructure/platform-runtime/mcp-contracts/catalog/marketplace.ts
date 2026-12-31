@@ -683,7 +683,12 @@ export const marketplaceService = {
         objectSchema(
           {
             accountId: stringProperty("Authenticated account scope."),
-            status: stringProperty("Optional listing status."),
+            status: stringProperty("Only listings with this status. Leave it out to list every listing.", [
+              "draft",
+              "active",
+              "paused",
+              "withdrawn",
+            ]),
             limit: integerProperty("Maximum listings to return."),
             offset: integerProperty("Result offset."),
           },

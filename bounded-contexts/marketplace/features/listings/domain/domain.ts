@@ -167,7 +167,8 @@ function feeLockProjectionFields(feeLocks: readonly MarketplaceListingFeeLock[])
   };
 }
 
-export type ListingStatus = "draft" | "active" | "paused" | "withdrawn";
+export const LISTING_STATUSES = ["draft", "active", "paused", "withdrawn"] as const;
+export type ListingStatus = (typeof LISTING_STATUSES)[number];
 
 export type ListingPauseReason =
   | "seller"

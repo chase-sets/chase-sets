@@ -5795,7 +5795,8 @@ export const mcpToolCatalog = [
         },
         status: {
           type: "string",
-          description: "Optional listing status.",
+          description: "Only listings with this status. Leave it out to list every listing.",
+          enum: ["draft", "active", "paused", "withdrawn"],
         },
         limit: {
           type: "integer",

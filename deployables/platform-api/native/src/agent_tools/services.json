@@ -10699,7 +10699,11 @@
             "required": ["accountId"],
             "properties": {
               "accountId": { "type": "string", "description": "Authenticated account scope." },
-              "status": { "type": "string", "description": "Optional listing status." },
+              "status": {
+                "type": "string",
+                "description": "Only listings with this status. Leave it out to list every listing.",
+                "enum": ["draft", "active", "paused", "withdrawn"]
+              },
               "limit": { "type": "integer", "description": "Maximum listings to return." },
               "offset": { "type": "integer", "description": "Result offset." }
             }

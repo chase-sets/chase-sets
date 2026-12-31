@@ -148,6 +148,29 @@ describe("marketplace listing MCP handlers", () => {
     });
   });
 
+  it("lists only the listings with the status it was asked for, and refuses one that does not exist", async () => {
+    const fake = services();
+    const list = (status?: unknown) =>
+      createMarketplaceListingMcpHandlers(fake).toolHandlers["marketplace.list-listings"]!({
+        actor,
+        tool: null as never,
+        arguments: { accountId: "acc_1", ...(status === undefined ? {} : { status }) },
+        request: new Request("https://api.test/mcp"),
+        protocol: legacyMcpProtocol,
+      });
+
+    for (const status of [undefined, "", "draft", "active", "paused", "withdrawn"]) {
+      await list(status);
+      expect(fake.listSellerListings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ accountId: "acc_1", status: status || undefined }),
+      );
+    }
+    for (const status of ["sold", "Draft", 1]) {
+      await expect(list(status)).rejects.toThrow("status must be one of draft, active, paused, withdrawn.");
+    }
+    expect(fake.listSellerListings).toHaveBeenCalledTimes(6);
+  });
+
   it("returns seller insight reads from current Marketplace read models", async () => {
     const fakeServices = services();
     const handlers = createMarketplaceListingMcpHandlers(fakeServices);

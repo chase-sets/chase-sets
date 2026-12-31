@@ -9597,7 +9597,7 @@
       "confirmation": false,
       "idempotency": "not-applicable",
       "dry_run": false,
-      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Optional listing status.\"\n    },\n    \"limit\": {\n      \"type\": \"integer\",\n      \"description\": \"Maximum listings to return.\"\n    },\n    \"offset\": {\n      \"type\": \"integer\",\n      \"description\": \"Result offset.\"\n    }\n  }\n}",
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Only listings with this status. Leave it out to list every listing.\",\n      \"enum\": [\n        \"draft\",\n        \"active\",\n        \"paused\",\n        \"withdrawn\"\n      ]\n    },\n    \"limit\": {\n      \"type\": \"integer\",\n      \"description\": \"Maximum listings to return.\"\n    },\n    \"offset\": {\n      \"type\": \"integer\",\n      \"description\": \"Result offset.\"\n    }\n  }\n}",
       "output_schema": null,
       "manifest": {
         "name": "marketplace.list-listings",
@@ -9619,7 +9619,13 @@
             },
             "status": {
               "type": "string",
-              "description": "Optional listing status."
+              "description": "Only listings with this status. Leave it out to list every listing.",
+              "enum": [
+                "draft",
+                "active",
+                "paused",
+                "withdrawn"
+              ]
             },
             "limit": {
               "type": "integer",
