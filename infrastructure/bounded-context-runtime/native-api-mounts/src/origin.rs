@@ -121,7 +121,9 @@ mod tests {
 
     #[test]
     fn a_proxy_is_trusted_only_where_the_setting_says_true() {
-        let trusts = |told| trusts_forwarded(|name| told.filter(|_| name == TRUST_FORWARDED));
+        let trusts = |told: Option<&'static str>| {
+            trusts_forwarded(|name| told.filter(|_| name == TRUST_FORWARDED))
+        };
         assert!(trusts(Some(" TRUE ")));
         for told in [None, Some(""), Some("1"), Some("yes")] {
             assert!(!trusts(told));

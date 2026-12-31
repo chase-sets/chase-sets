@@ -137,7 +137,6 @@ const PREFERENCE_COOKIE: &str = include_str!("../../../../preferences/api/color-
 const TERMS_ACCEPTANCE: &str = include_str!("../../../../consents/read-model/terms-acceptance.ts");
 const HOST_CONFIG: &str =
     include_str!("../../../../../../../deployables/platform-api/src/config.ts");
-const BUNDLES: &str = include_str!("../../../../consents/domain/consent-bundle.ts");
 const CONSENT_POLICIES: &str =
     include_str!("../../../../consents/domain/terms-of-service-policy.ts");
 const CASES: &str = include_str!("../../../../../../platform-operations/context.json");
