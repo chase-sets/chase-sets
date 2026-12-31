@@ -117,6 +117,11 @@ const JOINED: Readonly<
     rows: `INSERT INTO platform_projection_operations (operation_id,state,completed_at,fixture_row) VALUES
       ('op_done','succeeded',now()-interval '40 days','joined-done'),('op_open','running',NULL,'joined-open')`,
   },
+  "platform-control.unused-realtime-stream-counters": {
+    values: { counter_key: ["'global'", "'connection:used'", "'connection:free'"] },
+    rows: `INSERT INTO platform_realtime_stream_leases (lease_id,connection_key,expires_at,acquired_at)
+      VALUES ('lease_used','used',now()+interval '1 hour',now())`,
+  },
   "collections.terminal-anonymous-saved-list-intents": {
     values: { intent_id: ["'intent_used'", "'intent_free'"] },
     rows: `INSERT INTO collections_saved_list_operations (operation_id,intent_id,status,fixture_row)
