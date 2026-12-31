@@ -8,7 +8,14 @@ import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
 import { noteEvents } from "./freshness";
 import { composeTypeScriptApi } from "./hosts";
-import { caseRows, caseWords, returnRows, shipmentRows } from "./platform-operations-case-fixtures";
+import {
+  caseRows,
+  caseWords,
+  disputeRows,
+  orderRows,
+  returnRows,
+  shipmentRows,
+} from "./platform-operations-case-fixtures";
 import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -467,6 +474,8 @@ export async function seedPlatformOperations(urls: ContextUrls): Promise<Fixture
       ["platform_policy_document_history", revisionRows],
       ["support_request_pages", caseRows],
       ["support_shipment_sources", shipmentRows],
+      ["support_order_sources", orderRows],
+      ["support_payment_dispute_sources", disputeRows],
       ["support_return_label_sources", returnRows],
     ] as const)
       for (const row of rows) await insert(db, table, row);

@@ -164,8 +164,16 @@ pub const SUPPORT_RESOLVED_SQL: &str = r#"INSERT INTO marketplace_seller_metrics
 /// `refreshSellerBehavioralMetrics`' three reads and its upsert.
 pub const ORDER_COUNTS_SQL: &str = r#"SELECT
        COUNT(*)::int AS orders_created_count,
-       COUNT(*) FILTER (WHERE cancellation_reason = $4)::int AS seller_cancelled_count
-     FROM marketplace_seller_metrics_order_sources
+       COUNT(*) FILTER (
+         WHERE cancellation_reason = $4
+           AND NOT EXISTS (
+           SELECT 1 FROM marketplace_seller_metrics_payment_disputes AS dispute
+           WHERE dispute.order_id = o.order_id
+             AND dispute.disputed_at <= o.cancelled_at
+             AND (dispute.state <> 'won' OR o.cancelled_at < dispute.ended_at)
+         )
+       )::int AS seller_cancelled_count
+     FROM marketplace_seller_metrics_order_sources AS o
      WHERE seller_account_id = $1
        AND created_at >= $2::timestamptz - make_interval(days => $3)"#;
 
@@ -173,10 +181,18 @@ pub const SHIPMENT_COUNTS_SQL: &str = r#"SELECT
        COUNT(*)::int AS shipments_dispatched_count,
        COUNT(*) FILTER (
          WHERE o.ready_for_fulfillment_at IS NOT NULL
-           AND s.dispatched_at <= o.ready_for_fulfillment_at + make_interval(hours => $4)
+           AND s.dispatched_at <= GREATEST(o.ready_for_fulfillment_at, held.ended_at) + make_interval(hours => $4)
        )::int AS shipments_on_time_count
      FROM marketplace_seller_metrics_shipment_sources s
      LEFT JOIN marketplace_seller_metrics_order_sources o ON o.order_id = s.order_id
+     LEFT JOIN LATERAL (
+       SELECT MAX(dispute.ended_at) AS ended_at
+       FROM marketplace_seller_metrics_payment_disputes AS dispute
+       WHERE dispute.order_id = s.order_id
+         AND dispute.state = 'won'
+         AND dispute.disputed_at IS NOT NULL
+         AND dispute.ended_at <= s.dispatched_at
+     ) AS held ON true
      WHERE s.seller_account_id = $1
        AND s.dispatched_at IS NOT NULL
        AND s.dispatched_at >= $2::timestamptz - make_interval(days => $3)"#;
