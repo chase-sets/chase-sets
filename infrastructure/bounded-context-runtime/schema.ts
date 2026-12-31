@@ -29,7 +29,7 @@ export const PROJECTION_GROUP_REVISIONS_TABLE = "event_projection_group_revision
 export const PROJECTION_GROUP_GENERATIONS_TABLE = "event_projection_group_generations";
 export const SCHEMA_MIGRATIONS_TABLE = "bounded_context_schema_migrations";
 export const SQL_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const CONCURRENTLY_KEYWORD_RE = /\bconcurrently\b/i;
+export const CONCURRENTLY_KEYWORD_RE = /\bconcurrently\b/i;
 const CONCURRENT_INDEX_CREATE_RE =
   /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?("(?:[^"]|"")+"|[A-Za-z_][\w$]*)/i;
 const INVALID_INDEXES_SQL = `SELECT index_class.relname AS name,
@@ -222,7 +222,8 @@ END $$;`,
   ],
 };
 
-const contextSchemaMigrations = [
+/** What every context's database gets before its own migrations. */
+export const contextSchemaMigrations: readonly BcSchemaMigration[] = [
   eventStoreTableUpgradeMigration,
   contextBackfillMigration,
   concurrentEventStoreIndexesMigration,
@@ -239,7 +240,7 @@ const contextSchemaMigrations = [
       "ALTER TABLE event_subscription_applications ADD COLUMN IF NOT EXISTS output_global_positions bigint[] NULL;",
     ],
   },
-] as const;
+];
 const eventCoreBootstrapSchemaSql = removeEventCoreMigrationStatements(eventCorePostgresSchemaSql.trim());
 
 export const eventSubscriptionSchemaSql = `CREATE TABLE IF NOT EXISTS ${SUBSCRIPTION_CHECKPOINTS_TABLE} (
@@ -779,7 +780,7 @@ async function applyStatementsAndLedgerRow(client: PgPoolClient, migration: BcSc
   );
 }
 
-function concurrentlyCreatedIndexName(statement: string): string | undefined {
+export function concurrentlyCreatedIndexName(statement: string): string | undefined {
   const name = CONCURRENT_INDEX_CREATE_RE.exec(statement)?.[1];
   if (name === undefined) return undefined;
   const identifier = name.startsWith('"') ? name.slice(1, -1).replaceAll('""', '"') : name.toLowerCase();

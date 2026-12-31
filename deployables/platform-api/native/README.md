@@ -57,7 +57,7 @@ Here, for a route this host owns (`src/native.rs`):
    A write may only if it has stored nothing, has read its body and said that it changes only databases.
    What it reads counts towards the memory all answers may hold at once (see below).
 7. The commit headers of everything but a `GET`, on an error too if something was committed before
-   it. The wake relay has already been told of the commit, by the append itself.
+   it. A `GET` that tells what became of an earlier change names the commit of that itself. The wake relay has already been told of the commit, by the append itself.
 
 ## How much answers may hold
 
