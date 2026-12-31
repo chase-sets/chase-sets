@@ -707,6 +707,26 @@ describeDb("registration atomicity and convergence", () => {
     ]);
   });
 
+  it("leaves a phone code switched off when its person registers the phone again", async () => {
+    const harness = createHarness();
+    const phoneOnly = { email: null, phone: "+15555550123", displayName: "PokeBash Phone" };
+    expect((await register(harness, phoneOnly)).status).toBe(201);
+    const [streamId] = (await postState(harness)).users;
+    const operator = createIdentityBootstrapContext();
+    await harness.services.users.commandHandler({
+      streamId: streamId!,
+      command: { type: "SwitchOffAuthMethod", authMethod: "sms-code" },
+      context: { ...operator, audit: { ...operator.audit, performedByUserId: "usr_operator" as never } },
+    });
+
+    expect((await register(harness, phoneOnly)).body).toMatchObject({ userExisted: true });
+    expect((await harness.eventStore.readStream({ streamId: streamId! })).map((event) => event.eventType)).toEqual([
+      "identity.user.created",
+      "identity.user.auth-method-enabled",
+      "identity.user.auth-method-disabled",
+    ]);
+  });
+
   it("opens the founders window inside the same atom as the account it belongs to", async () => {
     const harness = createHarness();
     harness.fault.position = "user";

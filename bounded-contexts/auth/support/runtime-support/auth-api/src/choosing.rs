@@ -5,12 +5,13 @@ use crate::{
     destinations::Destination,
     passwords, secrets,
     starting::{Given, Lifetimes, Proven, is_unavailable},
+    switched_off,
 };
 use chase_sets_api_mounts::{
     Answer, Failed, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Type;
+use chase_sets_event_store::{Pool, Type};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -130,12 +131,16 @@ fn called(role: &str) -> &'static str {
 pub async fn complete(
     changes: &Changes<'_>,
     lifetimes: Lifetimes,
+    identity: &Pool,
     body: &Value,
 ) -> Result<Answer, Ended> {
     let hash = secrets::hashed(&named(body)?);
     let Some(waiting) = Waiting::find(changes, &hash).await? else {
         return Ok(over());
     };
+    if switched_off::is_off(identity, &waiting.user, &waiting.method).await? {
+        return Ok(over());
+    }
     let account = body["accountId"].as_str();
     let destination = waiting.destination()?;
     let has_named = account.is_some_and(|account| !account.is_empty());

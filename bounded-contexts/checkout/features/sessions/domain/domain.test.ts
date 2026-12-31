@@ -308,6 +308,53 @@ describe("checkout session domain", () => {
     ).toThrow("Cart readiness split groups must match checkout line listings.");
   });
 
+  describe("with two lines of one Listing in a group", () => {
+    const twin = { ...line, cartLineId: "cli_2", quantity: 2 };
+    const [group] = cartReadinessSnapshot.fulfillmentGroups;
+    const start = (
+      changes: Partial<NonNullable<typeof group>> = {},
+      lines: readonly (typeof line)[] = [line, twin],
+      includedLineIds: readonly string[] = ["cli_1", "cli_2"],
+    ) =>
+      decideCheckoutSession(initialCheckoutSessionState, {
+        type: "StartCheckoutSession",
+        sessionId: "chk_twins" as never,
+        buyerAccountId: "acc_buyer" as never,
+        sourceType: "cart",
+        shippingOption: "standard",
+        cartReadinessSnapshot: {
+          ...cartReadinessSnapshot,
+          includedLineIds,
+          fulfillmentGroups: [{ ...group!, lineIds: ["cli_1", "cli_2"], ...changes }],
+        },
+        lines,
+        createdAt: "2026-04-29T00:00:00.000Z",
+      });
+
+    it("starts and keeps both lines", () => {
+      expect(start()[0]?.data).toMatchObject({
+        lines: [
+          { cartLineId: "cli_1", listingId: "lst_1", quantity: 1 },
+          { cartLineId: "cli_2", listingId: "lst_1", quantity: 2 },
+        ],
+        splitGroupHandoff: { groups: [{ lineIds: ["cli_1", "cli_2"], listingIds: ["lst_1"] }] },
+      });
+    });
+
+    it("still refuses a Listing that no line has, a line of another Listing and a line counted wrongly", () => {
+      const listings = "Cart readiness split groups must match checkout line listings.";
+      expect(() => start({ listingIds: ["lst_1", "lst_2"] })).toThrow(listings);
+      expect(() => start({ listingIds: ["lst_2"] })).toThrow(listings);
+      expect(() => start({}, [line, { ...twin, listingId: "lst_2", lockedListingId: "lst_2" }])).toThrow(listings);
+      expect(() => start({ lineIds: ["cli_1"] })).toThrow("Cart readiness split groups must cover readiness lines.");
+      expect(() => start({}, [line])).toThrow("Cart readiness split groups must match checkout lines.");
+      expect(() => start({}, [line, twin, twin])).toThrow("Cart readiness split groups must match checkout lines.");
+      expect(() => start({}, [line, twin, { ...twin, cartLineId: "cli_3" }])).toThrow(
+        "Cart readiness split groups must match checkout lines.",
+      );
+    });
+  });
+
   it("rejects cart sessions when readiness omits split group facts", () => {
     expect(() =>
       decideCheckoutSession(initialCheckoutSessionState, {

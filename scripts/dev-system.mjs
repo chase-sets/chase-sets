@@ -21,6 +21,7 @@ import {
   createBrowserE2eProductionIngressDefinitions,
   createAdminWebDevProcessDefinition,
   createMarketplaceDevProcessDefinition,
+  createPlatformApiDevProcessDefinition,
   createPublicWebDevProcessDefinition,
   isBrowserE2eTarget,
   readSandboxPostgresCa,
@@ -210,15 +211,7 @@ const commonPlatformEnv = {
 };
 
 const processes = [
-  {
-    name: "platform-api",
-    workspace: "@chase-sets/app-platform-api",
-    env: {
-      ...commonPlatformEnv,
-      PORT: String(sandbox.ports.platformApi),
-    },
-    port: sandbox.ports.platformApi,
-  },
+  createPlatformApiDevProcessDefinition(sandbox, commonPlatformEnv),
   {
     name: "platform-worker",
     workspace: "@chase-sets/app-platform-worker",

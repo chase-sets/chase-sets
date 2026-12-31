@@ -7,6 +7,7 @@ use crate::{
     choosing, member,
     secrets::{Compared, Passwords},
     starting::{Given, Lifetimes, Proven, is_unavailable},
+    switched_off,
 };
 use chase_sets_api_mounts::{
     Answer, Failed,
@@ -28,6 +29,8 @@ pub const SET_ASIDE: &str = "You confirmed your email or phone after you set thi
 const STANDS: &str = "SELECT CASE WHEN set_aside_at IS NULL THEN 'active' \
         ELSE 'needs-confirmation' END AS status \
     FROM identity_password_credentials WHERE user_id = $1";
+
+const METHOD: &str = "password";
 
 /// `readSignInClock`
 const CLOCK: &str = "SELECT clock_timestamp()::text AS now";
@@ -115,6 +118,7 @@ impl SignIn {
     pub async fn with(
         &self,
         changes: &Changes<'_>,
+        identity: &Pool,
         body: &Value,
         from: &str,
     ) -> Result<Answer, Ended> {
@@ -129,7 +133,7 @@ impl SignIn {
         if let Some(refused) = self.attempts.one_more(db, one).await? {
             return Ok(refused);
         }
-        let look = self.look(db, &email, body);
+        let look = self.look((db, identity), &email, body);
         let is_wrong = |looked: &Looked| matches!(looked, Looked::Wrong);
         let known = match self.attempts.judge(db, one, look, is_wrong).await? {
             Looked::Wrong => return Ok(wrong()),
@@ -166,7 +170,7 @@ impl SignIn {
                 selection: None,
                 settles: false,
             },
-            method: "password",
+            method: METHOD,
             account: body["accountId"].as_str(),
             destination: None,
             memberships: None,
@@ -202,7 +206,12 @@ impl SignIn {
         Ok(holds.map_or_else(Answer::busy, |_| wrong()))
     }
 
-    async fn look(&self, db: &Pool, email: &str, body: &Value) -> Result<Looked, Ended> {
+    async fn look(
+        &self,
+        (db, identity): (&Pool, &Pool),
+        email: &str,
+        body: &Value,
+    ) -> Result<Looked, Ended> {
         let since = rows::all(db, CLOCK, &[]).await?;
         let since = since.first().and_then(|row| row["now"].as_str());
         let since = since.ok_or_else(rows::unread)?.to_owned();
@@ -224,6 +233,10 @@ impl SignIn {
         let (Some(user), Some(stored), Compared::Right(better)) = (user, stored, compared) else {
             return Ok(Looked::Wrong);
         };
+        // The right one counts as a wrong one where passwords were switched off, so the limit does not tell them apart.
+        if switched_off::is_off(identity, &user, METHOD).await? {
+            return Ok(Looked::Wrong);
+        }
         Ok(Looked::Right(Box::new(Known {
             since,
             user,
