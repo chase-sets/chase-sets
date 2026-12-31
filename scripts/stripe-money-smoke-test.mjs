@@ -47,9 +47,15 @@ function authHeaders(env = process.env) {
 }
 
 async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
+  return (await resolveCaller(env, fetchImpl)).headers;
+}
+
+/** The headers of whom the smoke acts for, and the account it registered for that in this run, if it did. */
+async function resolveCaller(env, fetchImpl) {
   const headers = authHeaders(env);
+  const caller = { headers, registered: null };
   if (headers.has("Authorization") || headers.has("Cookie")) {
-    return headers;
+    return caller;
   }
 
   const sellerEmail = readEnv("SMOKE_SELLER_EMAIL", env);
@@ -74,7 +80,7 @@ async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
         fetchImpl,
       );
       headers.set("Authorization", `Bearer ${registration.sessionToken}`);
-      return headers;
+      return { headers, registered: { accountId: registration.accountId, email: sellerEmail } };
     }
 
     const sessionToken = await signInWithPassword(
@@ -88,13 +94,13 @@ async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
       fetchImpl,
     );
     headers.set("Authorization", `Bearer ${sessionToken}`);
-    return headers;
+    return caller;
   }
 
   const adminEmail = readEnv("PLATFORM_ADMIN_EMAIL", env);
   const adminPassword = readEnv("PLATFORM_ADMIN_PASSWORD", env);
   if (!adminEmail || !adminPassword || !authBaseUrl) {
-    return headers;
+    return caller;
   }
 
   const sessionToken = await signInWithPassword(
@@ -109,7 +115,7 @@ async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
   );
 
   headers.set("Authorization", `Bearer ${sessionToken}`);
-  return headers;
+  return caller;
 }
 
 async function signInWithPassword(params, fetchImpl) {
@@ -737,7 +743,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
     adminEmail && adminPassword,
     "Missing PLATFORM_ADMIN_EMAIL or TF_VAR_platform_admin_email, PLATFORM_ADMIN_PASSWORD or TF_VAR_platform_admin_password. Both are required for platform-wide payout checks.",
   );
-  const headers = await resolveAuthHeaders(env, fetchImpl);
+  const { headers, registered } = await resolveCaller(env, fetchImpl);
   assert(
     headers.has("Authorization") || headers.has("Cookie"),
     "Set PLATFORM_API_AUTHORIZATION or PLATFORM_API_COOKIE; set SMOKE_SELLER_EMAIL and SMOKE_SELLER_PASSWORD; or set SMOKE_REGISTER_SELLER=true with SMOKE_SELLER_EMAIL, SMOKE_SELLER_PASSWORD, and PLATFORM_AUTH_BASE_URL before running --seller-flow.",
@@ -798,7 +804,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
   );
 
   const offerPause = await runOfferPauseProbe(baseUrl, { env, fetchImpl, headers });
-  const sellerChanges = await runSellerChangeProbe(baseUrl, { env, fetchImpl, headers });
+  const sellerChanges = await runSellerChangeProbe(baseUrl, { env, fetchImpl, headers, adminHeaders, registered });
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
 
@@ -907,22 +913,23 @@ async function pauseMissingOffer(baseUrl, options) {
   }
 }
 
-// Changes a setting of the seller this smoke registered, reads it back and undoes it. It never runs for
-// an account that was there before, nor outside staging. With "warn" a failure is told and the release
+// Changes a setting of the seller this smoke registered, reads it back and undoes it. A seller may do so
+// only with a confirmed email, so the smoke confirms its own seller's first. It never runs for an account
+// that was there before, nor outside staging. With "warn" a failure is told and the release
 // goes on; with "true" it stops the release.
 async function runSellerChangeProbe(baseUrl, options) {
-  const { env } = options;
+  const { env, registered } = options;
   const mode = readEnv("SMOKE_SELLER_CHANGES", env);
-  const isDisposableSeller =
-    readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" && readEnv("SMOKE_REGISTER_SELLER", env) === "true";
-  if ((mode !== "true" && mode !== "warn") || !isDisposableSeller) {
+  const isStaging = readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging";
+  if ((mode !== "true" && mode !== "warn") || !isStaging || !registered) {
     return "skipped";
   }
 
   try {
     const offerPause = await pauseMissingOffer(baseUrl, options);
+    const emailConfirmation = await confirmRegisteredSellerEmail(baseUrl, options);
     const orderLimit = await changeOrderLimit(baseUrl, options);
-    return { status: "ok", offerPause, orderLimit };
+    return { status: "ok", offerPause, emailConfirmation, orderLimit };
   } catch (error) {
     if (mode === "true") {
       throw error;
@@ -930,6 +937,72 @@ async function runSellerChangeProbe(baseUrl, options) {
     const reason = error instanceof Error ? error.message : "unknown";
     console.warn(`::warning title=Staging seller changes::${reason}`);
     return { status: "failed", reason };
+  }
+}
+
+const STAGING_MARKETPLACE_ORIGIN = "https://marketplace.staging.chasesets.com";
+
+// Nobody can read mail sent to an address of the reserved domain ".test", so the platform admin confirms it.
+// Only staging, and only the user registered in this run: anything else is refused before it is asked for.
+// What is told never names the user.
+async function confirmRegisteredSellerEmail(baseUrl, options) {
+  const { env, fetchImpl, registered } = options;
+  const email = registered?.email.trim().toLowerCase() ?? "";
+  const isStaging =
+    readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" &&
+    URL.parse(baseUrl)?.origin === STAGING_MARKETPLACE_ORIGIN;
+  assert(isStaging, "Refusing to confirm a seller's email outside staging.");
+  assert(/^[^@\s]+@[^@\s]+\.test$/.test(email), "Refusing to confirm an email that does not end in .test.");
+
+  const attempts = 30;
+  const ask = (path, init) => requestJson(`${baseUrl}${path}`, init, fetchImpl);
+  const pause = () => delay(positiveIntegerEnv("SMOKE_SELLER_CHANGES_RETRY_MS", 2_000, env));
+  const readSession = async () => {
+    const session = await ask("/api/auth/session", { method: "GET", headers: options.headers });
+    assertStatusAndCode("the registered seller's session", session);
+    return session.body?.actor;
+  };
+
+  const seller = await readSession();
+  const userId = typeof seller?.userId === "string" ? seller.userId : "";
+  assert(
+    /^usr_[A-Za-z0-9_-]+$/.test(userId) && seller.accountId === registered.accountId,
+    "Refusing to confirm the email of a user this run did not register.",
+  );
+
+  const user = `/api/identity/users/${userId}`;
+  let stored = await ask(user, { method: "GET", headers: options.adminHeaders });
+  for (let attempt = 1; stored.response.status === 404 && attempt < attempts; attempt += 1) {
+    await pause();
+    stored = await ask(user, { method: "GET", headers: options.adminHeaders });
+  }
+  assertStatusAndCode("the registered seller's user", stored);
+  const contacts = Array.isArray(stored.body?.contact_methods) ? stored.body.contact_methods : [];
+  // Identity gives the email a user registers with this name.
+  const contactMethodId = `${userId}-primary-email`;
+  const isTheirs = contacts.some(
+    (contact) =>
+      contact?.contactMethodId === contactMethodId &&
+      contact.type === "email" &&
+      String(contact.value).toLowerCase() === email,
+  );
+  assert(
+    stored.body?.user_id === userId && isTheirs,
+    "Refusing to confirm an email the registered seller does not have.",
+  );
+
+  const verify = `${user}/contact-methods/${contactMethodId}/verify`;
+  assertStatusAndCode(
+    "confirming the seller's email",
+    await ask(verify, { method: "POST", headers: options.adminHeaders }),
+  );
+  for (let attempt = 1; ; attempt += 1) {
+    const session = await readSession();
+    if (Array.isArray(session?.permissions) && session.permissions.includes("listings.manage")) {
+      return { status: "ok", readsUntilAllowed: attempt };
+    }
+    assert(attempt < attempts, `Expected the seller to be allowed to change listings after ${attempts} reads.`);
+    await pause();
   }
 }
 

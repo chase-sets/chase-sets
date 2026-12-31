@@ -1134,16 +1134,41 @@ describe("offer pause probe", () => {
 describe("seller change probe", () => {
   const pause = "/api/marketplace/account/offers/submitted/off_preview_smoke_missing/pause";
   const limit = "/api/marketplace/account/order-capacity";
+  const session = "/api/auth/session";
+  const user = "/api/identity/users/usr_smoke_seller";
+  const verify = `${user}/contact-methods/usr_smoke_seller-primary-email/verify`;
+  const host = "https://marketplace.staging.chasesets.com";
+  const email = "stripe-staging+1-1@chasesets.test";
   const staging = {
     STRIPE_MONEY_SMOKE_ENVIRONMENT: "staging",
     SMOKE_REGISTER_SELLER: "true",
     SMOKE_SELLER_CHANGES: "true",
+    SMOKE_SELLER_EMAIL: email,
+    SMOKE_SELLER_PASSWORD: "staging smoke password",
   };
-  /** A seller whose page shows a change only when it is read a second time. */
-  const run = async (env = {}, refuse = () => null) => {
+  /** The seller this run registers. */
+  const itself = {
+    actor: { userId: "usr_smoke_seller", accountId: "acc_smoke_seller" },
+    contact: { contactMethodId: "usr_smoke_seller-primary-email", type: "email", value: email, verifiedAt: null },
+  };
+  /** A seller whose page and permissions show a change only when they are read a second time. */
+  const run = async (env = {}, refuse = () => null, { baseUrl = host, seller = itself } = {}) => {
     const asked = [];
     const others = createSmokeFetch([]);
     let [stored, shown] = [null, null];
+    let [confirmed, allowed] = [false, false];
+    const identify = (pathname) => {
+      if (pathname === user) {
+        return jsonResponse({ user_id: "usr_smoke_seller", contact_methods: [seller.contact] }, 200);
+      }
+      if (pathname === verify) {
+        confirmed = true;
+        return jsonResponse({ id: "usr_smoke_seller", version: 2, status: "active" }, 200);
+      }
+      const permissions = allowed ? ["listings.view", "listings.manage"] : ["listings.view"];
+      allowed = confirmed;
+      return jsonResponse({ actor: { ...seller.actor, permissions } }, 200);
+    };
     const answer = (init) => {
       if (init.method === "GET") {
         const told = shown;
@@ -1153,16 +1178,18 @@ describe("seller change probe", () => {
       stored = init.method === "POST" ? JSON.parse(init.body).maxOpenOrders : null;
       return jsonResponse({ accountId: "acc_seller", version: 1, maxOpenOrders: stored }, 200);
     };
-    const result = await runSellerFlow("https://marketplace.staging.test", {
+    const result = await runSellerFlow(baseUrl, {
       fetchImpl: async (url, init) => {
         const { pathname } = new URL(String(url));
-        if (pathname !== pause && pathname !== limit) return others(url, init);
+        const isUser = pathname.startsWith("/api/identity/users");
+        if (![pause, limit, session].includes(pathname) && !isUser) return others(url, init);
         asked.push({ pathname, method: init.method, headers: init.headers });
         const refused = refuse(pathname, init.method);
         if (refused) {
           const [status, code] = refused;
           return jsonResponse({ error: { code, message: "words nobody should print" } }, status);
         }
+        if (pathname === session || isUser) return identify(pathname);
         return pathname === pause
           ? jsonResponse({ error: { code: "not_found", message: "Submitted offer not found." } }, 404)
           : answer(init);
@@ -1173,8 +1200,7 @@ describe("seller change probe", () => {
         ...env,
         SMOKE_SELLER_CHANGES_RETRY_MS: "1",
         SMOKE_OFFER_PAUSE_RETRY_MS: "1",
-        PLATFORM_AUTH_BASE_URL: "https://marketplace.staging.test",
-        PLATFORM_API_AUTHORIZATION: "Bearer session_seller",
+        PLATFORM_AUTH_BASE_URL: baseUrl,
       },
     }).then(
       (value) => ({ sellerChanges: value.sellerChanges }),
@@ -1183,18 +1209,72 @@ describe("seller change probe", () => {
     return { ...result, asked, stored };
   };
 
-  it("sets the open order limit, reads it back and clears it", async () => {
-    const { sellerChanges, asked, stored } = await run();
+  it("confirms its own seller's email, sets the open order limit, reads it back and clears it", async () => {
+    const { sellerChanges, asked: all, stored } = await run();
     expect(sellerChanges).toEqual({
       status: "ok",
       offerPause: { status: "ok", attempts: 1 },
+      emailConfirmation: { status: "ok", readsUntilAllowed: 2 },
       orderLimit: { status: "ok", readsUntilSet: 2, readsUntilCleared: 2 },
     });
-    expect(asked.map(({ method }) => method)).toEqual(["POST", "POST", "GET", "GET", "DELETE", "GET", "GET"]);
+    const by = (one) => new Headers(one.headers).get("Authorization");
+    expect(all.slice(0, 6).map((one) => [one.method, one.pathname, by(one)])).toEqual([
+      ["POST", pause, "Bearer session_seller"],
+      ["GET", session, "Bearer session_seller"],
+      ["GET", user, "Bearer session_admin"],
+      ["POST", verify, "Bearer session_admin"],
+      ["GET", session, "Bearer session_seller"],
+      ["GET", session, "Bearer session_seller"],
+    ]);
+    const asked = all.slice(6);
+    expect(asked.every((one) => one.pathname === limit && by(one) === "Bearer session_seller")).toBe(true);
+    expect(asked.map(({ method }) => method)).toEqual(["POST", "GET", "GET", "DELETE", "GET", "GET"]);
     expect(stored).toBeNull();
     const names = asked.map(({ headers }) => headers.get("Idempotency-Key")).filter(Boolean);
     expect(new Set(names).size).toBe(2);
     for (const name of names) expect(name).toMatch(/^[A-Za-z0-9_-]{22,128}$/);
+  });
+
+  const outside = "Refusing to confirm a seller's email outside staging.";
+  const unowned = "Refusing to confirm the email of a user this run did not register.";
+  const unknown = "Refusing to confirm an email the registered seller does not have.";
+  it.each([
+    ["production", { baseUrl: "https://marketplace.chasesets.com" }, {}, outside, []],
+    ["a preview", { baseUrl: "https://pr-1-marketplace.preview.chasesets.com" }, {}, outside, []],
+    ["a host that only looks like it", { baseUrl: `${host}.example.com` }, {}, outside, []],
+    ["staging without TLS", { baseUrl: "http://marketplace.staging.chasesets.com" }, {}, outside, []],
+    [
+      "an address somebody may read",
+      {},
+      { SMOKE_SELLER_EMAIL: "someone.test@example.com" },
+      "Refusing to confirm an email that does not end in .test.",
+      [],
+    ],
+    [
+      "another account's user",
+      { seller: { ...itself, actor: { userId: "usr_other", accountId: "acc_other" } } },
+      {},
+      unowned,
+      [session],
+    ],
+    ["nobody", { seller: { ...itself, actor: { accountId: "acc_smoke_seller" } } }, {}, unowned, [session]],
+    [
+      "another address",
+      { seller: { ...itself, contact: { ...itself.contact, value: "other@chasesets.test" } } },
+      {},
+      unknown,
+      [session, user],
+    ],
+  ])("confirms nothing for %s, and names no user", async (_, more, env, reason, before) => {
+    const { error, asked } = await run(env, () => null, more);
+    expect(error).toBe(reason);
+    expect(asked.map(({ pathname }) => pathname)).toEqual([pause, ...before]);
+  });
+
+  it.each([session, user, verify])("tells a refusal of %s by its status and code alone", async (path) => {
+    const { error } = await run({}, (asked) => (asked === path ? [500, "internal_error"] : null));
+    expect(error).toMatch(/^Expected [a-z' ]+ to return 200, got 500 internal_error\.$/);
+    expect(error).not.toMatch(/usr_|@|words nobody/);
   });
 
   it("stops the release, or only warns, with the status and code alone", async () => {
@@ -1212,7 +1292,7 @@ describe("seller change probe", () => {
     for (const env of [
       { STRIPE_MONEY_SMOKE_ENVIRONMENT: "production" },
       { STRIPE_MONEY_SMOKE_ENVIRONMENT: "" },
-      { SMOKE_REGISTER_SELLER: "" },
+      { PLATFORM_API_AUTHORIZATION: "Bearer session_seller" },
       { SMOKE_SELLER_CHANGES: "" },
     ]) {
       const { sellerChanges, asked } = await run(env);
