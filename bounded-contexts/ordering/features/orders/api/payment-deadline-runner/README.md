@@ -184,8 +184,9 @@ counting as completed, and the others have their turn all the same.
 - **The cancellation and the purchase limits it gives back are one transaction.** A pass that dies
   before its commit leaves the order as it was, and the next one takes it again.
 - No order but the first is taken up after 30 seconds of a pass, where the incumbent has no such limit.
-  The next pass goes on after the last order this one took up, and begins with the first again once it
-  has reached the end. A worker that starts begins with the first.
+  The next pass goes on after the last order this one took up, also when this one was cut off while it
+  worked on that order, and begins with the first again once it has reached the end. A worker that
+  starts begins with the first.
 
 The host runs the job every minute when `WORKER_NATIVE_JOBS` lists it. It asks nothing outside the
 databases. Besides the schedule's tables the roles need what they need for lost disputes, with SELECT

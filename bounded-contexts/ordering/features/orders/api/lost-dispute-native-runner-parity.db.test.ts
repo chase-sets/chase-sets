@@ -1030,6 +1030,7 @@ it.skipIf(!config)(
         // The same worker's job over the orders that were refunded before anybody packed them.
         job = refundedJob;
         await forget();
+        await prepare();
         for (const c of [control, otherControl]) await c.query("DELETE FROM platform_scheduled_runners");
         await both("g-empty");
         await both("g-again");
