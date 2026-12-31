@@ -283,6 +283,7 @@ export async function commanders(bench: Bench) {
     ["POST", all, "accounts.manage", "staff", 400, {}],
     ["POST", `${own}/suspend`, "accounts.manage", "theirs", 400, []],
     ["POST", `${own}/reactivate`, "accounts.manage", "theirs", 400, []],
+    ["POST", `${own}/close`, "accounts.manage", "theirs", 400, []],
     ["POST", `${own}/badges`, "accounts.manage", "staff", 400, {}],
     ["DELETE", `${own}/badges/x`, "accounts.manage", "staff", 400],
     ["POST", users, "security.platform.manage", "anybody", 400, {}],
@@ -421,6 +422,7 @@ export async function thronged(bench: Bench) {
   for (const [name, status, ask, type] of [
     ["many make one account", 201, does(bench, all, body), "identity.account.created"],
     ["many suspend one account", 200, does(bench, `${one(made)}/suspend`), "identity.account.suspended"],
+    ["many close one account", 200, does(bench, `${one(made)}/close`), "identity.account.closed"],
   ] as const) {
     const answers = await atOnce(
       bench,
