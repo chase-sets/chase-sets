@@ -141,12 +141,65 @@ it("writes nothing for a hash that never held, or for a pin that is not stale", 
   expect(() => run("--accept", `${TESTS}:${FEE}`)).toThrow("No stale pin is called");
 });
 
-it("counts the hashes it cannot read", () => {
-  write(TESTS, crate(`${PINS}\n        ("total", 42, 0x1111_2222_3333_4444),`));
-  expect(run()).toMatchObject({
-    status: 0,
-    output: expect.stringContaining("3 pins read, 0 stale.\nNot read: 1 hashes"),
-  });
+const CHANGED = RULES.replace("a + b", "a - b + 100");
+
+it.each([
+  ["with its length", (hash, length) => `("total", part(RULES, "export function total(", END), ${length}, ${hash}),`],
+  ["with a label", (hash) => `("total", RULES, "export function total(", "\\n}\\n", ${hash}),`],
+  ["by a closure", (hash, length) => `(function("total"), ${length}, ${hash}),`],
+  ["in a list below its source", (hash) => `("export function total(", END, ${hash}),`],
+  ["to the end", (hash) => `(RULES, "export function total(", ${hash}),`, ""],
+])("reads a passage pinned %s and writes what it is now", (_, pin, to = "\n}\n") => {
+  const closure = `let function = |name: &str| part(RULES, &format!("export function {name}("), "\\n}\\n");\n`;
+  const test = (text) => {
+    const pinned = passage(text, "export function total(", to).text;
+    return crate(`${closure}${pin(pinHash(pinned), Buffer.byteLength(pinned))}`);
+  };
+  write(TESTS, test(RULES));
+  commit();
+  expect(run()).toMatchObject({ status: 0, output: expect.stringContaining("1 pins read, 0 stale.\nNot read: 0 ") });
+  write("rules.ts", CHANGED);
+  const [name] = run().output.match(/^crate\S+$/m);
+  expect(run("--accept", name).output).toBe("Wrote 1 of 1 stale pins.");
+  expect(tests()).toBe(test(CHANGED));
+});
+
+it.each([
+  ["a file macro", (hash) => `words!("rules.ts", ${hash}),`, "words/rules.ts"],
+  ["any macro beside the file's name", (hash) => `same!(from: RULES, is: ${hash});`, "rules.ts"],
+])("reads a whole file pinned by %s", (_, pin, source) => {
+  write(source, RULES);
+  write(TESTS, crate(pin(pinHash(RULES))));
+  commit();
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  expect(run().output).toContain("1 pins read, 0 stale.\nNot read: 0 ");
+  write(source, CHANGED);
+  commit();
+  expect(run().output).toContain(`${source}, from "" to the end`);
+  expect(run("--accept", `${TESTS}:${pinHash(RULES)}`).output).toBe("Wrote 1 of 1 stale pins.");
+  expect(tests()).toBe(crate(pin(pinHash(CHANGED))));
+});
+
+it("writes nothing when the length beside a hash is not that of the pinned text", () => {
+  const pinned = crate(`(part(RULES, "export function total(", END), 7, ${TOTAL}),`);
+  write(TESTS, pinned);
+  write("rules.ts", CHANGED);
+  commit();
+  expect(() => run("--accept", `${TESTS}:${TOTAL}`)).toThrow("its length 7 is not that of the pinned text. Nothing");
+  expect(tests()).toBe(pinned);
+});
+
+it("counts the hashes it cannot read and names their files when the branch may affect them", () => {
+  write(TESTS, crate(`${PINS}\n    through(RULES, "export function total(", END), 0x1111_2222_3333_4444),`));
+  commit();
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const before = run();
+  expect(before.status).toBe(0);
+  expect(before.output).toContain("3 pins read, 0 stale.\nNot read: 1 hashes");
+  expect(before.output).not.toContain("This branch may affect");
+  write("rules.ts", `${RULES}// more\n`);
+  commit();
+  expect(run().output).toContain(`This branch may affect 1 of them, so run the tests in:\n  1 in ${TESTS}`);
 });
 
 it("fails when it reads no pin", () => {

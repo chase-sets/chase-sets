@@ -17,22 +17,30 @@ import { gitListingOptions, readGitText } from "./lib/git-listing.mjs";
 const STRING = String.raw`"(?:[^"\\]|\\[\s\S])*"`;
 const HASH = /\b0x[0-9a-f]{4}(?:_[0-9a-f]{4}){3}\b/g;
 const FNV_START = "0xcbf2_9ce4_8422_2325";
-// `SOURCE, "from", "to", 0x...` and `part(SOURCE, "from", "to"), 0x...`; without the two texts it is the whole file.
+const ARGUMENT = String.raw`\w+!\(\s*"[^"]+"\s*,?\s*\)|${STRING}|\w+`;
+// Up to five arguments and a hash: `SOURCE, "from", "to", 0x...`, `part(SOURCE, "from", "to"), 0x...` or
+// `whole!("folder/", "file.ts", 0x...)`. A label may come first, and the length of the passage before the hash.
 const PIN = new RegExp(
-  String.raw`(?<![\w!])(?<source>include_str!\(\s*"[^"]+"\s*,?\s*\)|\w+),\s*` +
-    String.raw`(?:(?<from>${STRING}|\w+),\s*(?<to>${STRING}|\w+)\s*,?\s*\)?,\s*)?(?<hash>${HASH.source})`,
-  "g",
+  String.raw`(?<![\w!:])(?:(?<call>\w+!?)\(\s*)?(?<args>(?:(?:${ARGUMENT}),\s*){0,4}(?:${ARGUMENT}))\s*` +
+    String.raw`(?:,\s*|,?\s*(?<closed>\)),\s*(?:(?<length>\d[\d_]*),\s*)?)(?<hash>${HASH.source})`,
+  "dg",
 );
 const CONSTANT = new RegExp(
-  String.raw`\b(?:const|static|let) (?<name>\w+)(?:: &(?:'static )?str)? =\s*(?:(?<macro>\w+)!\(\s*(?<file>"[^"]+")\s*,?\s*\)|(?<text>${STRING}))\s*;`,
+  String.raw`\b(?:const|static|let) (?<name>\w+)(?:: &(?:'static )?str)? =\s*(?<value>\w+!\(\s*"[^"]+"\s*,?\s*\)|${STRING})\s*;`,
+  "g",
+);
+// let method = |name: &str| part(STORE, &format!("async {name}("), "\n}\n");
+const CLOSURE = new RegExp(
+  String.raw`let (?<name>\w+) = \|(?<params>[^|]*)\| part\((?<source>\w+), &format!\((?<from>${STRING})\), (?<to>${STRING})\);`,
   "g",
 );
 // macro_rules! words { ($file:literal) => { include_str!(concat!("../en/", $file)) }; }
-const FILE_MACRO =
-  /macro_rules! (\w+) \{\s*\(\$\w+:literal\) => \{\s*include_str!\(concat!\(\s*"([^"]+)",\s*\$\w+\s*,?\s*\)\)\s*\};?\s*\}/g;
+const FILE_MACRO = /macro_rules! (\w+) \{(?:(?!macro_rules!)[\s\S])*?include_str!\(\s*concat!\(\s*"([^"]+)"/g;
 
+const hashed = new Map();
 /** FNV-1a 64 in the notation the crates use. The product with the prime 2^40 + 0x1b3 is kept in two halves. */
 export function pinHash(text) {
+  if (hashed.has(text)) return hashed.get(text);
   let high = 0xcbf29ce4;
   let low = 0x84222325;
   for (const byte of Buffer.from(text)) {
@@ -42,7 +50,8 @@ export function pinHash(text) {
     low = product % 2 ** 32;
   }
   const digits = [high, low].map((half) => half.toString(16).padStart(8, "0")).join("");
-  return `0x${digits.match(/.{4}/g).join("_")}`;
+  hashed.set(text, `0x${digits.match(/.{4}/g).join("_")}`);
+  return hashed.get(text);
 }
 
 function rustString(literal) {
@@ -75,75 +84,150 @@ function createReader(root) {
     }
     return texts.get(file);
   };
+  const macros = new Map();
+  /** The file a macro includes: its own prefix, if any, followed by the texts it is given. */
+  const included = (file, name, texts) => {
+    if (!macros.has(file)) {
+      const found = [...(read(file) ?? "").matchAll(FILE_MACRO)].map(([, macro, prefix]) => [macro, prefix]);
+      macros.set(file, new Map([["include_str", ""], ...found]));
+    }
+    const prefix = macros.get(file).get(name);
+    return prefix === undefined ? undefined : path.posix.join(path.posix.dirname(file), prefix + texts.join(""));
+  };
   const constantsOf = (file) => {
     if (constants.has(file)) return constants.get(file);
-    const text = read(file) ?? "";
-    const beside = (name) => path.posix.join(path.posix.dirname(file), name);
-    const prefixes = new Map([...text.matchAll(FILE_MACRO)].map(([, name, prefix]) => [name, prefix]));
-    prefixes.set("include_str", "");
     const found = new Map();
-    for (const { groups } of text.matchAll(CONSTANT)) {
-      if (groups.text) found.set(groups.name, { text: rustString(groups.text) });
-      else if (prefixes.has(groups.macro)) {
-        found.set(groups.name, { file: beside(prefixes.get(groups.macro) + rustString(groups.file)) });
-      }
-    }
+    for (const { groups } of (read(file) ?? "").matchAll(CONSTANT)) found.set(groups.name, valueOf(file, groups.value));
     constants.set(file, found);
     return found;
   };
-  /** A constant of the file itself, else of the modules around it. */
-  const constant = (file, name) => {
-    const own = constantsOf(file).get(name);
-    if (own) return own;
+  const outerModules = (file) => {
     const directory = path.posix.dirname(file);
-    if (!/\/src(?:\/|$)/.test(directory)) return undefined;
-    const outer = directory.endsWith("/src") ? ["lib.rs", "main.rs"].map((end) => `${directory}/${end}`) : [];
-    if (outer.length === 0) outer.push(`${directory}.rs`, `${directory}/mod.rs`);
-    for (const module of outer.filter((candidate) => candidate !== file)) {
-      const found = read(module) === undefined ? undefined : constant(module, name);
-      if (found) return found;
-    }
-    return undefined;
+    if (!/\/src(?:\/|$)/.test(directory)) return [];
+    const top = directory.endsWith("/src");
+    const names = (top ? ["/lib.rs", "/main.rs"] : [".rs", "/mod.rs"]).map((name) => directory + name);
+    const outer = names.filter((name) => name !== file && read(name) !== undefined);
+    return top ? outer : outer.flatMap((module) => [module, ...outerModules(module)]);
   };
-  return { read, constant };
+  /** A constant of the file itself, else of the modules around it. */
+  const constant = (file, name) =>
+    [file, ...outerModules(file)].map((module) => constantsOf(module).get(name)).find(Boolean);
+  /** What an argument stands for: a text, or the file whose text it is. */
+  const valueOf = (file, argument) => {
+    if (argument.startsWith('"')) return { text: rustString(argument) };
+    const [, macro, name] = /^(\w+)!\(\s*("[^"]+")/.exec(argument) ?? [];
+    if (!macro) return constant(file, argument);
+    const target = included(file, macro, [rustString(name)]);
+    return target && { file: target };
+  };
+  /** The passages a match of PIN may stand for, likeliest first. `sure` when no other reading is known. */
+  const locate = (file, { call = "", closed }, args, sources) => {
+    const values = args.map((argument) => valueOf(file, argument));
+    if (call.endsWith("!") && values.every((value) => value?.text !== undefined)) {
+      const texts = values.map(({ text }) => text);
+      const source = included(file, call.slice(0, -1), texts);
+      return { sure: true, places: source ? [{ source, from: "", to: "" }] : [] };
+    }
+    const closure = closed && [...read(file).matchAll(CLOSURE)].find(({ groups }) => groups.name === call)?.groups;
+    if (closure) {
+      const params = closure.params.split(",").map((param) => param.split(":")[0].trim());
+      const given = (name) => values[params.indexOf(name)];
+      const source = (given(closure.source) ?? constant(file, closure.source))?.file;
+      const from = rustString(closure.from).replace(/\{\{|\}\}|\{(\w+)\}/g, (all, name) =>
+        name ? (given(name)?.text ?? all) : all[0],
+      );
+      return { sure: true, places: source ? [{ source, from, to: rustString(closure.to) }] : [] };
+    }
+    const at = values.findIndex((value) => value?.file);
+    const texts = values.slice(at + 1).map((value) => value?.text ?? "");
+    const whole = { from: "", to: "" };
+    let ways = [];
+    if (texts.length === 2) {
+      const [from, to] = texts;
+      ways = from ? [{ from, to }] : [{ from, to }, whole];
+    } else if (at >= 0 && texts.length === 1) ways = [{ from: texts[0], to: "" }, { from: "", to: texts[0] }, whole];
+    else if (at >= 0 && texts.length === 0) ways = [whole];
+    // A list of bounds may belong to a source that is named around it.
+    const files = at >= 0 ? [values[at].file] : sources;
+    // A helper other than `part` may cut its passage in a way of its own.
+    const sure = at >= 0 && (!closed || !call || call === "part");
+    return { sure, places: files.flatMap((source) => ways.map((way) => ({ source, named: at >= 0, ...way }))) };
+  };
+  /** Every file whose text a test file includes, by itself or through the modules around it. */
+  const sourcesOf = (file) => {
+    const found = [file, ...outerModules(file)].flatMap((module) =>
+      [...(read(module) ?? "").matchAll(/(\w+)!\(\s*((?:"[^"\n]+"\s*,?\s*)+)/g)].map(([, macro, texts]) =>
+        included(module, macro, texts.match(/[^"]+(?="\s*(?:,|$))/g) ?? []),
+      ),
+    );
+    return [...new Set(found.filter(Boolean))];
+  };
+  return { read, locate, sourcesOf };
 }
 
-/** Every pin that can be read, and how many hashes beside them are written in another way. */
+/** Every pin that can be read, and the files with hashes that cannot, with whether this branch may affect them. */
 export function readPins(root) {
   const list = (...args) => readGitText({ cwd: root, args }).split("\0").filter(Boolean);
   const files = list("ls-files", "-z", "--deduplicate", "--", "*.rs");
   const unmerged = new Set(list("diff", "-z", "--name-only", "--diff-filter=U"));
-  const { read, constant } = createReader(root);
+  // What this branch may affect: whatever differs from its last commit, from main, or from either side of its last merge.
+  const base = git(root, ["merge-base", "HEAD", "origin/main"]).stdout.trim();
+  const merge = git(root, ["rev-list", "-1", "--merges", "--parents", "HEAD", "^origin/main"]).stdout.trim();
+  const olds = new Set(["HEAD", base, ...merge.split(" ").slice(1)].filter(Boolean));
+  const changed = new Set([...olds].flatMap((old) => list("diff", "-z", "--name-only", old)));
+  const { read, locate, sourcesOf } = createReader(root);
+  const history = createHistory(root);
   const pins = [];
-  let unread = 0;
+  const unread = [];
+  const examine = (pin) => {
+    const current = read(pin.source);
+    const found = current === undefined ? { problem: "the file is gone" } : passage(current, pin.from, pin.to);
+    const conflict = [pin.source, pin.file].find((name) => unmerged.has(name));
+    if (conflict) found.problem = `${conflict} has unresolved conflicts`;
+    const now = found.text === undefined ? undefined : pinHash(found.text);
+    return { ...pin, ...found, now, held: now === pin.hash };
+  };
+  /** The reading that gives the pinned hash, now or in an earlier version; if it is not a sure one, there must be one. */
+  const choose = (candidates, sure) => {
+    const examined = candidates.map(examine);
+    const held = examined.find((pin) => pin.held);
+    if (held) return held;
+    const stale = examined
+      .filter((pin) => sure || pin.named || changed.has(pin.source))
+      .map((pin) => ({ ...pin, was: history(pin) }));
+    return stale.find((pin) => pin.was.commit) ?? (sure ? stale[0] : undefined);
+  };
   for (const file of files) {
     const text = read(file);
     if (!text?.includes("0x")) continue;
-    const hashes = [...text.matchAll(HASH)].filter(([hash]) => hash !== FNV_START);
-    if (hashes.length === 0) continue;
-    const before = pins.length;
-    for (const match of text.matchAll(PIN)) {
-      const { source, from, to, hash } = match.groups;
-      const included = /^include_str!\(\s*("[^"]+")/.exec(source);
-      const target = included
-        ? path.posix.join(path.posix.dirname(file), rustString(included[1]))
-        : constant(file, source)?.file;
-      const [start, end] = [from ?? '""', to ?? '""'].map((bound) =>
-        /^\w+$/.test(bound) ? constant(file, bound)?.text : rustString(bound),
-      );
-      if (!target || start === undefined || end === undefined) continue;
-      const at = match.index + match[0].length - hash.length;
+    const hashes = new Map();
+    for (const { 0: hash, index } of text.matchAll(HASH)) if (hash !== FNV_START) hashes.set(index, hash);
+    const found = hashes.size;
+    if (found === 0) continue;
+    const sources = sourcesOf(file);
+    const take = (at, places, sure, rest = {}) => {
+      if (!hashes.has(at)) return;
       const line = text.slice(0, at).split("\n").length;
-      const current = read(target);
-      const found = current === undefined ? { problem: "the file is gone" } : passage(current, start, end);
-      const now = found.text === undefined ? undefined : pinHash(found.text);
-      // Some whole-file pins carry a label in place of the text they end before.
-      const held = now === hash || (start === "" && current !== undefined && pinHash(current) === hash);
-      const conflict = [target, file].find((name) => unmerged.has(name));
-      if (conflict) found.problem = `${conflict} has unresolved conflicts`;
-      pins.push({ file, line, at, hash, source: target, from: start, to: end, now, held, ...found });
+      const known = { file, line, at, hash: hashes.get(at), ...rest };
+      const candidates = places.map((place) => ({ ...known, ...place }));
+      const pin = choose(candidates, sure);
+      if (pin && hashes.delete(at)) pins.push(pin);
+    };
+    for (const { groups, indices } of text.matchAll(PIN)) {
+      const args = groups.args.match(new RegExp(ARGUMENT, "g"));
+      const last = /^\d/.test(args.at(-1)) ? args.pop() : undefined;
+      const { places, sure } = locate(file, groups, args, sources);
+      const length = groups.length ?? last;
+      const lengthAt = groups.length ? indices.groups.length[0] : last && indices.groups.args[1] - last.length;
+      take(indices.groups.hash[0], places, sure, { length, lengthAt });
     }
-    if (pins.length > before || text.includes("include_str!")) unread += hashes.length - (pins.length - before);
+    // Whatever surrounds it, a hash of a whole file that is named here pins that file.
+    const whole = sources.map((source) => ({ source, from: "", to: "" }));
+    for (const at of [...hashes.keys()]) take(at, whole, false);
+    const affected = sources.length === 0 || [file, ...sources].some((name) => changed.has(name));
+    if (hashes.size > 0 && (hashes.size < found || text.includes("include_str!"))) {
+      unread.push({ file, count: hashes.size, affected });
+    }
   }
   return { pins, unread };
 }
@@ -202,7 +286,8 @@ function difference(before, after) {
 
 const nameOf = (pin) => `${pin.file}:${pin.line}:${pin.hash}`;
 
-function describe(pin, held) {
+function describe(pin) {
+  const held = pin.was;
   const bounds = `from ${JSON.stringify(pin.from)} to ${pin.to ? JSON.stringify(pin.to) : "the end"}`;
   const lines = [nameOf(pin), `  ${pin.source}, ${bounds}`, `  ${held.problem ?? `now ${pin.now}`}`];
   if (held.commit) {
@@ -213,7 +298,6 @@ function describe(pin, held) {
 
 /** Writes the hashes of the named pins, or nothing at all when one of them cannot be taken. */
 export function acceptPins(root, stale, names) {
-  const history = createHistory(root);
   const chosen = names.map((name) => {
     const wanted = name.replaceAll("\\", "/");
     const named = stale.filter((pin) => wanted === nameOf(pin) || wanted === `${pin.file}:${pin.hash}`);
@@ -221,15 +305,20 @@ export function acceptPins(root, stale, names) {
     if (named.length > 1) {
       throw new Error(`${name} is several pins. Nothing was written. Name one:\n${named.map(nameOf).join("\n")}`);
     }
-    const { problem } = history(named[0]);
+    const [pin] = named;
+    const wrong = pin.length && Number(pin.length.replaceAll("_", "")) !== Buffer.byteLength(pin.was.text ?? "");
+    const problem = pin.was.problem ?? (wrong ? `its length ${pin.length} is not that of the pinned text` : undefined);
     if (problem) throw new Error(`${name}: ${problem}. Nothing was written.`);
-    return named[0];
+    return pin;
   });
   for (const file of new Set(chosen.map((pin) => pin.file))) {
     const absolute = path.join(root, file);
     let text = readFileSync(absolute, "utf8").replaceAll("\r", "");
-    for (const pin of new Set(chosen.filter((candidate) => candidate.file === file))) {
+    // From the end, because a new length may move what follows it.
+    for (const pin of [...new Set(chosen.filter((one) => one.file === file))].sort((a, b) => b.at - a.at)) {
       text = text.slice(0, pin.at) + pin.now + text.slice(pin.at + pin.hash.length);
+      if (!pin.length) continue;
+      text = text.slice(0, pin.lengthAt) + Buffer.byteLength(pin.text) + text.slice(pin.lengthAt + pin.length.length);
     }
     writeFileSync(absolute, text);
   }
@@ -246,10 +335,15 @@ export function main(argv, { cwd = process.cwd(), log = console.log } = {}) {
     log(`Wrote ${acceptPins(root, stale, accept)} of ${stale.length} stale pins.`);
     return 0;
   }
-  const history = createHistory(root);
-  for (const pin of stale) log(`${describe(pin, history(pin))}\n`);
+  for (const pin of stale) log(`${describe(pin)}\n`);
   log(`${pins.length} pins read, ${stale.length} stale.`);
-  log(`Not read: ${unread} hashes in other shapes, and every SHA-256 pin. The crates' own tests remain the check.`);
+  const total = (some) => some.reduce((sum, { count }) => sum + count, 0);
+  const affected = unread.filter((one) => one.affected);
+  log(
+    `Not read: ${total(unread)} hashes in other shapes, and every SHA-256 pin. The crates' own tests remain the check.`,
+  );
+  if (affected.length > 0) log(`This branch may affect ${total(affected)} of them, so run the tests in:`);
+  for (const { file, count } of affected) log(`  ${count} in ${file}`);
   return stale.length > 0 ? 1 : 0;
 }
 
