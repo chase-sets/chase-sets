@@ -873,10 +873,12 @@ mod tests {
 
     #[test]
     fn what_was_agreed_to_counts_for_the_company_it_was_said_for() {
-        let of = |kept| Browser {
-            is_secure: false,
-            kept,
-        };
+        fn of(kept: Option<&str>) -> Browser<'_> {
+            Browser {
+                is_secure: false,
+                kept,
+            }
+        }
         let agreed = |kept: &str| of(Some(kept)).agreed(GOOGLE);
         let said = json!({ "affirmed": true });
         assert_eq!(
