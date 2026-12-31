@@ -1058,7 +1058,7 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             // Which providers there are is no secret and in no table, and an owner is no guest.
             // A question after a try that names none is told that nobody knows.
-            let is_told = [PROVIDERS, EXIT, CONSENT, ACCEPTED].contains(&rule.path);
+            let is_told = [PROVIDERS, EXIT, ACCEPTED].contains(&rule.path);
             // Nothing says that these come from a page of ours, or from one of our own servers.
             let ways = [PASSWORD, CONFIRM, REMOVE];
             let is_change = rule.method == Method::POST && ways.contains(&rule.path);
