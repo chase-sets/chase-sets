@@ -87,6 +87,7 @@ impl Policy for Limits {
     fn definition(self) -> Definition {
         Definition {
             context: crate::NAME,
+            source: chase_sets_policy_documents::SOURCE,
             key: "payments.wallet-funding-limits",
             schema: "payments.wallet-funding-limits/v1: closed positive decimal limits; rollingWindowDays: 30; allowedCurrencies: usd[]; allowedMethods: card[]",
         }
