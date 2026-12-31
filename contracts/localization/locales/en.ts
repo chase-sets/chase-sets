@@ -12716,7 +12716,7 @@ export const englishTranslations = {
   "settlement.features.payouts.api.route.job.not.found": "Payout reconciliation job not found.",
   "settlement.features.payouts.api.route.payout.not.found": "Payout not found.",
   "settlement.features.payouts.api.route.request.failed": "Request failed.",
-  "settlement.features.payouts.api.route.step.up.required": "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
+  "settlement.features.payouts.api.route.step.up.required": "Your payout destination changed recently. You can request a payout once the waiting period ends.",
   "settlement.features.payouts.api.runtime.payout.completed": "Payout completed",
   "settlement.features.payouts.api.runtime.payout.failed": "Payout failed",
   "settlement.features.payouts.api.runtime.payout.requested": "Payout requested",

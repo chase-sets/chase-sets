@@ -19,6 +19,7 @@ import type { DeploymentEnvironment } from "@chase-sets/platform-runtime/config-
 import { createProtectionCoverageRuntime } from "../../features/protection-coverage/api/protection-coverage-runtime";
 import { createSupportHoldLifecycleRuntime } from "../../features/wallets/integrations/support-hold-lifecycle/support-hold-lifecycle-runtime";
 import { createPayoutRuntime } from "../../features/payouts/api/runtime";
+import { createPayoutReadinessCommit } from "../../features/payout-readiness/api/readiness-commit";
 import { createPayoutReadinessRuntime } from "../../features/payout-readiness/api/runtime";
 import { createLiabilityReconciliationRuntime } from "../../features/liability-reconciliation/api/runtime";
 import { createAccountLinkageRuntime } from "../../features/wallets/api/account-linkage-runtime";
@@ -28,7 +29,7 @@ import { createSupportHoldOperatorReleaseRuntime } from "../../features/wallets/
 import type { CommittedManualPayoutReviewBadgeReader } from "../../features/wallets/integrations/account-risk-source/payout-review-hold-migration";
 import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecorder } from "./operations";
-import type { PayoutDestinationFrictionPolicy, SensitiveActionVerifier } from "../../features/payouts/api/runtime";
+import type { PayoutDestinationFrictionPolicy } from "../../features/payouts/api/runtime";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
 import type { ClosedAccountsPort } from "../../features/wallets/read-model/closed-account-balances";
@@ -46,14 +47,6 @@ export type SettlementHostPorts = Readonly<{
   notificationOutbox?: NotificationOutbox;
   negativeBalancePolicy?: NegativeBalancePolicy;
   payoutDestinationFrictionPolicy?: Partial<PayoutDestinationFrictionPolicy>;
-  /**
-   * Payout **requests** only. Unwired, the payout-destination cooling window is
-   * an unconditional block -- the friction it exists to apply. The embedded
-   * account-management surface deliberately takes no verifier: it evaluates
-   * Auth's recent-authentication fact instead, so no action carries two
-   * competing step-up contracts.
-   */
-  sensitiveActionVerifier?: SensitiveActionVerifier;
   webhookTelemetry?: ProviderWebhookTelemetry;
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
@@ -171,7 +164,12 @@ export function createSettlementServices(
     db,
     moneyMovementGateway,
     operationsRecorder,
-    notificationOutbox,
+    commit: createPayoutReadinessCommit({
+      pool,
+      eventStore,
+      notificationOutboxOn: (transaction) =>
+        ports.notificationOutbox ?? createPostgresNotificationOutbox({ db: transaction }),
+    }),
     payoutDestinationFrictionPolicy: ports.payoutDestinationFrictionPolicy,
   });
   const payouts = createPayoutRuntime({
@@ -185,7 +183,6 @@ export function createSettlementServices(
     notificationOutbox,
     policies,
     payoutDestinationFrictionPolicy: ports.payoutDestinationFrictionPolicy,
-    sensitiveActionVerifier: ports.sensitiveActionVerifier,
     webhookTelemetry: ports.webhookTelemetry,
     closedAccounts: ports.closedAccounts,
   });
