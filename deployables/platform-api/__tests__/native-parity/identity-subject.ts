@@ -9,8 +9,8 @@ const closing = [
 
 export const identity: Subject = {
   context: "identity",
-  // What it follows, besides Platform Operations, which every context needs.
-  others: ["marketplace"],
+  // What it follows, besides Platform Operations, which every context needs, and whose wallets it asks about.
+  others: ["marketplace", "settlement"],
   grants: {
     identity: [
       `SELECT ON identity_accounts, identity_api_keys, identity_consent_current_states, identity_consents, identity_founder_claims,
@@ -26,6 +26,7 @@ export const identity: Subject = {
       ...closing,
     ],
     marketplace: closing,
+    settlement: ["SELECT ON event_store_events, settlement_wallet_funding_kept_facts"],
   },
   seed: seedIdentity,
 };

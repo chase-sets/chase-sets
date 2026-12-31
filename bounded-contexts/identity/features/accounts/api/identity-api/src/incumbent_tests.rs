@@ -16,6 +16,12 @@ const ACCOUNT_ROUTES: &str = include_str!("../../route.ts");
 const ACCOUNT_RUNTIME: &str = include_str!("../../runtime.ts");
 const ACCOUNT_DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const ENFORCEMENT: &str = include_str!("../../account-enforcement.ts");
+const CLOSURE: &str = include_str!("../../account-closure.ts");
+const WALLET: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/account-wallet-reader.ts");
+const WALLET_QUERIES: &str =
+    include_str!("../../../../../../settlement/features/wallets/read-model/queries.ts");
+const MONEY: &str = include_str!("../../../../../../../contracts/localization/money.ts");
 const ACCOUNT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const ACCOUNT_SCHEMA: &str = include_str!("../../../read-model/schema.ts");
 const REPORT_ROUTES: &str = include_str!("../../../../account-profile-reports/api/route.ts");
@@ -1300,6 +1306,42 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ACCOUNT_ROUTES,
+            "  app.post(\"/:id/close\", async (c) => {",
+            "\n  app.post(\"/:id/badges\"",
+            0x396d_5bd3_b724_3118,
+        ),
+        (
+            CLOSURE,
+            "export type AccountWallet = ",
+            "",
+            0x7aba_7ad2_7d47_edb7,
+        ),
+        (
+            WALLET,
+            "export function createAccountWalletReader(",
+            "",
+            0x137b_0dbe_1fb7_44bf,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function hasKeptWalletFundingFacts(",
+            "\n}\n",
+            0xf0ff_8475_a930_f59f,
+        ),
+        (
+            MONEY,
+            "export function formatMoney(",
+            "\n}\n",
+            0x478b_b346_d745_4780,
+        ),
+        (
+            WORDS,
+            "  \"identity.features.accounts.api.closure.available\":",
+            "isn't finished yet.\",",
+            0x6cf7_d60d_9e1b_9443,
+        ),
+        (
+            ACCOUNT_ROUTES,
             "  app.post(\"/:id/badges\", async (c) => {",
             "\n  app.get(",
             0x59d9_44fc_42a6_63fa,
@@ -1321,6 +1363,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    case \"SuspendAccount\": {\n",
             "    case \"CloseAccount\": {\n",
             0x0768_2b5f_404e_aeef,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "    case \"CloseAccount\": {\n",
+            "    case \"OpenFoundersWindow\": {\n",
+            0x992b_4325_bc2b_373d,
         ),
         (
             ACCOUNT_DOMAIN,
@@ -1432,9 +1480,8 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, about credentials, what a provider is asked for, what waits for another context's money,
-/// or proved from streams and what this release was built or deployed with.
-const LEFT: [&str; 34] = [
+/// Between services, about credentials, what a provider is asked for, or proved from streams and what this release was built or deployed with.
+const LEFT: [&str; 33] = [
     "GET /api/identity/account-capabilities/{accountId}/{capabilityKey}",
     "GET /api/identity/consents/terms-of-service",
     "GET /api/identity/internal/auth/registration-consent",
@@ -1442,7 +1489,6 @@ const LEFT: [&str; 34] = [
     "POST /api/identity/account-capabilities/grant",
     "POST /api/identity/account-capabilities/revoke",
     "POST /api/identity/accounts/{accountId}/shipping-addresses",
-    "POST /api/identity/accounts/{id}/close",
     "POST /api/identity/admin/consents/{policyKey}/activate",
     "POST /api/identity/admin/consents/{policyKey}/deactivate",
     "POST /api/identity/api-keys",

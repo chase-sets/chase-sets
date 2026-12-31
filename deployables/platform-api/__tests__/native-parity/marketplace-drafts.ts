@@ -47,14 +47,6 @@ const kept = ({ compare, databases }: Bench, name: string) =>
     `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY anonymous_owner_id, created_at`,
   );
 
-/** What the native host refuses, by the code its route has for it. */
-async function rejects(bench: Bench, name: string, ask: Ask) {
-  await bench.compare.alone(name, "typescript", ask, "front", 500);
-  const { text, json } = await bench.compare.alone(name, "native", ask, "front", 400);
-  const { code } = json<{ error: Readonly<{ code: string }> }>().error;
-  bench.compare.note(name, code === rejected ? null : `is told ${text}`);
-}
-
 export async function draftCallers(bench: Bench) {
   await everyCaller(bench, "listings.manage", [
     ["POST", "/account/listing-draft-intents/ldi_1/claim", 400],
@@ -99,14 +91,14 @@ export async function draftRefusals(bench: Bench) {
   ] as const)
     for (const [n, body] of bodies.entries())
       await refused(bench, `${reason} ${n}`, whyNot(body, reason), keep(bench, guest, body));
-  // It is more than its column holds.
-  await rejects(bench, "a draft of too many", keep(bench, guest, { ...good, quantityCap: 2 ** 31 }));
   for (const [n, body] of [
     ...["items/one", "//elsewhere.example/one", "", null].map((sourcePath) => ({ ...good, sourcePath })),
     ...[" ", null].map((catalogItemId) => ({ ...good, catalogItemId })),
     { ...good, productId: "" },
     ...["0", "-1", "1.005", "ten", "", null, "10000000000"].map((priceAmount) => ({ ...good, priceAmount })),
-    ...[0, -1, 1.5, "ten", null].map((quantityCap) => ({ ...good, quantityCap })),
+    // The highest is what its column holds.
+    ...[0, -1, 1.5, "ten", null, 2 ** 31].map((quantityCap) => ({ ...good, quantityCap })),
+    { ...good, quantityCap: 2 ** 31 - 1, maxUnitsPerOrder: 2 ** 31 },
     { ...good, maxUnitsPerOrder: 0 },
     { ...good, purchaseLimits: { maxUnitsPerDay: 1.5 } },
   ].entries())
