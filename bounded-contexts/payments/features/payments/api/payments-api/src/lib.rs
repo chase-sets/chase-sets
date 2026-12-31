@@ -4,6 +4,7 @@
 
 mod affordances;
 mod attempts;
+mod availability;
 mod changes;
 mod checkout;
 mod chosen;

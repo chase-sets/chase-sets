@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,7 +23,7 @@ import {
 } from "@chase-sets/platform-runtime/ucp-contracts";
 import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
-import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
+import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
@@ -83,6 +83,7 @@ export function composeTypeScriptApi(
   const pools = createPlatformApiPools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
+    ...(urls.control ? { controlDatabaseUrl: urls.control } : {}),
     contextDatabaseUrls: urls,
     port: 6182,
   });
@@ -123,6 +124,10 @@ export function composeTypeScriptApi(
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
+      offerLifecycleAdmission: createOfferLifecycleAdmission({
+        open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
+        ...(urls.control ? { db: pools.control } : {}),
+      }),
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -279,8 +284,11 @@ export async function nativeHosts(
   for (const { file, html } of widgets) await writeFile(join(built, file), html);
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+  // A host that is told it is in production trusts no CA of a development stack, only one where a CI runner has it.
+  const ca = join(dir, "digitalocean-managed-postgres-ca.pem");
+  await copyFile(certificates.caA, ca);
   const collector = await startCollector();
-  const addresses = databases.nativeUrls(proxy.port, certificates.caA);
+  const addresses = databases.nativeUrls(proxy.port, ca);
   const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
   const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
     const port = await freePort();
@@ -296,7 +304,9 @@ export async function nativeHosts(
         RUST_LOG: "info",
         DEPLOYMENT_ENVIRONMENT: "test",
         OTEL_EXPORTER_OTLP_ENDPOINT: collector.url,
-        CHASE_SETS_DEV_POSTGRES_CA: certificates.caA,
+        CHASE_SETS_DEV_POSTGRES_CA: ca,
+        GITHUB_ACTIONS: "true",
+        RUNNER_TEMP: dir,
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,

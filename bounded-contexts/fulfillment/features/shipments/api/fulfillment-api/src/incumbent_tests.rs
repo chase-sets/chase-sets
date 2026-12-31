@@ -878,7 +878,7 @@ fn the_typescript_is_the_one_this_follows() {
             OPERATORS,
             "export function createIdentityOperatorAuthority(",
             "\n}\n",
-            0x223a_037c_adfc_0265,
+            0xdd3e_8505_2ef6_b671,
         ),
         (
             MEMBERSHIPS,

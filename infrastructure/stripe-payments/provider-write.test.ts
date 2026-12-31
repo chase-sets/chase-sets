@@ -745,6 +745,7 @@ describe("governed provider writes", () => {
           expect(init.body).toBe(row.envelope!.bodyText);
           const fields = new URLSearchParams(String(init.body));
           expect(fields.get("metadata[saved_payment_consent_text]")).toBe(input.consentText);
+          expect(fields.get("payment_method_options[us_bank_account][verification_method]")).toBe("instant");
           expect(row.binding.logicalOperationId).toBe("scs_SYNTHETIC");
           expect(new Headers(init.headers).get("Idempotency-Key")).toBe(providerWriteIdempotencyKey(row.key));
           return Response.json({ id: uiMode === "embedded" ? "seti_SYNTHETIC" : "cs_SYNTHETIC", status: "open" });

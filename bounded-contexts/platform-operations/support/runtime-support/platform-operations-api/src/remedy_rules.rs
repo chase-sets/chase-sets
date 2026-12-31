@@ -76,7 +76,7 @@ pub const WHICH_WAIVER: &str = "Remedy override requires a structured reason.";
 pub const WHY_WAIVE: &str = "Remedy override requires a rationale.";
 
 /// `financialEffectKinds`: what only the context that did it can tell.
-const FINANCIAL: [&str; 3] = [
+pub const FINANCIAL: [&str; 3] = [
     "coverage-reservation",
     "refund-completion",
     "settlement-reconciliation",
@@ -625,12 +625,19 @@ fn coverage(terms: &Value) -> Option<Value> {
     }))
 }
 
+/// `RemedyOperator`: the person, and the account they act for.
+#[derive(Clone, Copy, Debug)]
+pub struct Operator<'a> {
+    pub account: &'a str,
+    pub user: &'a str,
+}
+
 /// `decidedBy`: people are compared, so one person counts once in every account they use. A record from before the
 /// person was kept is compared by account, because nobody can tell which colleague it was.
-fn decided_by(account: Js<'_>, user: Js<'_>, act: Act<'_>) -> bool {
+pub fn decided_by(account: Js<'_>, user: Js<'_>, by: Operator<'_>) -> bool {
     match user.filter(|user| truthy(Some(user))) {
-        Some(user) => is(Some(user), act.user),
-        None => is(account, act.account),
+        Some(user) => is(Some(user), by.user),
+        None => is(account, by.account),
     }
 }
 
@@ -660,14 +667,18 @@ fn approval(proposal: &Value, permission: &str, act: Act<'_>) -> Result<Value, S
             "A remedy can only be approved while its workflow is approval-pending; this workflow is {status}."
         )));
     }
+    let by_now = Operator {
+        account: act.account,
+        user: act.user,
+    };
     for held in known(list(of("approvals")))? {
         let by = |name| known(member(Some(held), name));
-        let is_theirs = decided_by(by("approvedByAccountId")?, by("approvedByUserId")?, act);
+        let is_theirs = decided_by(by("approvedByAccountId")?, by("approvedByUserId")?, by_now);
         check(!is_theirs, ONE_EACH)?;
     }
     let needs = of("requiredApprovalCount").and_then(Value::as_f64);
     let needs_two = needs.ok_or_else(rows::unread)? > 1.0;
-    let is_own = decided_by(of("proposedByAccountId"), of("proposedByUserId"), act);
+    let is_own = decided_by(of("proposedByAccountId"), of("proposedByUserId"), by_now);
     check(!needs_two || !is_own, NOT_THE_SAME)?;
     Ok(json!({
         "approvedByAccountId": act.account,
