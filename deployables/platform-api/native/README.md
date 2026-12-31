@@ -468,8 +468,11 @@ and `server/discover` are answered.
    version nobody speaks and headers that say something else are errors of JSON-RPC with 400.
 6. **What stays there.** The whole route while the searches of [point 13](#configuration) do, since one address answers
    them all. A page's request, as above. A body of more than 64 KiB, one that does not say how long it is, and one that does
-   not read as JSON here. An `id` that is no text and no usual number. Everything while this host sees no `build` directory
-   of `deployables/agent-apps`. A signature by a key that is not read here.
+   not read as JSON here. An `id` that is no text and no usual number, and a `method` that is no text. Everything while
+   this host sees no `build` directory of `deployables/agent-apps`, or cannot count calls: without
+   `PLATFORM_CONTROL_DATABASE_URL`, and with `REALTIME_STREAM_LIMITER=memory`. A signature by a key that is not read here.
+7. **Handing it back.** A tool stays here when its request under `/ucp/v1` is handed back, unlike a tool of `/mcp`. Except
+   `POST /ucp/mcp` by its own name too, or all of `agent-commerce:writes`.
 
 `native-agent-shop-tools-parity.test.ts` and `native-agent-shop-checkouts-parity.test.ts` compare both hosts.
 
