@@ -36,7 +36,13 @@ const order = (n: number) => id("ord", n);
 export async function everybody(bench: Bench) {
   const { fixture, compare } = bench;
   for (const [name, { headers, may }] of Object.entries(fixture.callers)) {
-    const status = statusOf(bench, name, "orders.view", "dev.ucp.shopping.order:read");
+    const status = statusOf(
+      bench,
+      name,
+      "orders.view",
+      "dev.ucp.shopping.order:read",
+      "dev.ucp.shopping.checkout:manage",
+    );
     for (const accountId of [owner, stranger]) {
       const orderId = order(purchases.refunded);
       for (const [what, ask] of [
@@ -112,7 +118,7 @@ export async function listed(bench: Bench) {
     await page("owner", given, [50, total, 50]);
     await page("viewer", given, [50, total, 50]);
     await page("stranger", { ...given, limit: 250 }, null);
-    await page("recovery", given, [0, 0, 0]);
+    await page("recovery", given, side === "sale" ? [0, 0, 0] : [50, 56, 50]);
     for (const [asked, right] of pagesOf(total, 250)) await page("owner", { ...given, ...asked }, right);
   }
   await sameKept(bench, "what was kept of lists", 39);
@@ -161,8 +167,10 @@ export async function single(bench: Bench) {
     ["%00", internal],
   ] as const)
     await said(bench, `the address of the order ${orderId}`, read(orderAt(owner, orderId), mine), words);
-  for (const uri of [orderAt(owner, ""), orderAt("", order(1)), `${orderAt(owner, order(1))}/more`])
+  for (const uri of [orderAt(owner, ""), orderAt("", order(1))])
     await same(bench.compare, `the address ${uri}`, 200, read(uri, mine));
+  const more = read(`${orderAt(owner, order(1))}/more`, mine);
+  await same(bench.compare, "an address below an order", 200, more, { relayed: true });
   await sameKept(bench, "what was kept of orders", 80);
 }
 

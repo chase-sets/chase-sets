@@ -200,7 +200,9 @@ export async function single(bench: Bench) {
     const told = content(await said(bench, what, read(itemAt(owner, itemId), headers), words));
     if (words === null) is(bench, what, told?.item_id, itemId);
   }
-  for (const uri of [itemAt(owner, ""), itemAt("", item(1)), `${itemAt(owner, item(1))}/more`])
+  const more = read(`${itemAt(owner, item(1))}/more`, headers);
+  await same(bench.compare, "an address below an item", 200, more, { relayed: true });
+  for (const uri of [itemAt(owner, ""), itemAt("", item(1))])
     await same(bench.compare, `the address ${uri}`, 200, read(uri, headers));
   await sameKept(bench, "what was kept of items", 14);
 }
@@ -494,9 +496,12 @@ export async function failures(bench: Bench) {
     for (const side of sides) await bench.databases.on(side, "pricing").query(`ALTER TABLE ${from} RENAME TO ${to}`);
   };
   await move(estimates, `${estimates}_away`);
-  await said(bench, "what a delivery cost without prices", ask(previewCost), internal);
+  // What was paid needs no price.
+  await said(bench, "what a delivery cost without prices", ask(previewCost), null);
+  const share = call(previewCost, { ...right[previewCost], cost: rate(5_000) }, headers);
+  await said(bench, "a share of the prices without prices", share, internal);
   await move(`${estimates}_away`, estimates);
-  await sameKept(bench, "what was kept without prices");
+  await sameKept(bench, "what was kept without prices", 2);
 }
 
 /** No log says who somebody is, how they are reached or what only a seller may see. */

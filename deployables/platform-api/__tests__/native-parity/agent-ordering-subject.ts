@@ -6,6 +6,8 @@ export const agentOrdering: Subject = {
   ...ordering,
   mount: "agent-tools",
   native: "agent-tools,ordering",
+  // Identity is asked who operates the platform.
+  grants: { ...ordering.grants, identity: ["SELECT ON event_store_events"] },
   hasStreams: true,
   keepsCalls: true,
 };

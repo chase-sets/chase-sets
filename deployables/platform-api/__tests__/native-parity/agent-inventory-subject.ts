@@ -6,6 +6,8 @@ export const agentInventory: Subject = {
   ...inventory,
   mount: "agent-tools",
   native: "agent-tools,inventory",
+  // Identity is asked who operates the platform.
+  grants: { ...inventory.grants, identity: ["SELECT ON event_store_events"] },
   hasStreams: true,
   keepsCalls: true,
 };
