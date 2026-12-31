@@ -11,6 +11,7 @@ import { getPasswordCredentialByUserId, readSignInClock, upgradePasswordCredenti
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
+  authenticationRequired,
   createIdentityMutations,
   getBootstrapContext,
   getRequiredContext,
@@ -65,10 +66,6 @@ function passwordChangeRefusal(code: PasswordChangeRefusal) {
       return { status: 400, message: weakPassword(code).error.message } as const;
   }
 }
-
-const authenticationRequired = () => ({
-  error: { code: "authentication_required", message: t("auth.support.apiSupport.support.authentication.required") },
-});
 
 function passwordNeedsConfirmation() {
   return {
