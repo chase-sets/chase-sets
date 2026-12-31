@@ -552,7 +552,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processIntegrationReapplyWorkUnit(",
             "\n  }\n",
-            0xe292_d022_2511_0e31,
+            0x45a8_813f_2925_8b87,
         ),
         (
             JOBS,

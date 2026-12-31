@@ -104,7 +104,7 @@ const composedSources = {
   "infrastructure/notification-outbox/index.ts": "2ea55c76739c2040b55547b0a23b23d0f7de071572d61ebe518caeacb8bf778e",
   "infrastructure/platform-policy/schema.ts": "144796507d5469fb3a2fece7a539081cecd200a8708b509362f00d801cc95be7",
   "infrastructure/platform-runtime/durable-job-store.ts":
-    "40b252aaf533eb546d5368939a4530d7947d1c96a7b1128114aa47af862711e8",
+    "4a517a65c40ccb3efeab77fbeb6a466d314eaede5e903cac28ee26720c54ab74",
   "infrastructure/platform-runtime/durable-job-work-units.ts":
     "2735c6c4fcb0a25624aab21cbdac8569872f7543194faa5f1e57de21893324c1",
   "infrastructure/bounded-context-runtime/schema.ts":

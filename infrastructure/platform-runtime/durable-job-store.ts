@@ -7,6 +7,7 @@ import {
   type PostgresWorkSignalNotification,
 } from "./work-signal-composite";
 import { getRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
+import { keepLeaseRenewed } from "./worker-lease";
 
 export type DurableJobStatus = "queued" | "running" | "completed" | "failed";
 
@@ -824,6 +825,8 @@ export function createPostgresDurableJobStore<
 }
 
 export type DurableJobExecutionContext<TProgress, TResult> = Readonly<{
+  /** How long each `renew` holds the claim. */
+  claimTtlMs: number;
   signal?: AbortSignal;
   throwIfCancelled: () => void;
   renew: () => Promise<void>;
@@ -870,6 +873,7 @@ export function createDurableJobExecutionContext<TPayload, TProgress, TResult, T
   };
 
   return {
+    claimTtlMs: input.claimTtlMs,
     signal: input.signal,
     throwIfCancelled,
     renew: async () => {
@@ -976,68 +980,42 @@ export async function runDurableJobSideEffect<TProgress, TResult, T>(
   const renewIntervalMs = Math.max(250, Math.floor(options.renewIntervalMs ?? 5_000));
   const abortController = new AbortController();
   const claimLostMessage = options.claimLostMessage ?? "Durable job claim was lost while running a side effect.";
-  let settled = false;
-  let rejectHandoff: ((error: Error) => void) | null = null;
-
   const handoff = new Promise<never>((_resolve, reject) => {
-    rejectHandoff = reject;
+    abortController.signal.addEventListener("abort", () => reject(abortController.signal.reason), { once: true });
   });
   handoff.catch(() => undefined);
-  const toHandoffError = (error: unknown) => {
-    const cause = error instanceof Error ? error : undefined;
-    return error instanceof DurableJobHandoffError
-      ? error
-      : new DurableJobHandoffError(cause?.message ?? claimLostMessage, { cause });
+  const abortFromParent = () => abortController.abort(new DurableJobHandoffError("Durable job was cancelled."));
+  const claim = keepLeaseRenewed({
+    ttlMs: context.claimTtlMs,
+    renewIntervalMs,
+    // Bounds the wait for the first renewal below. The work starts only after its answer.
+    confirmedAtMs: performance.now(),
+    renew: async () => {
+      await context.renew();
+      return true;
+    },
+    onLost: (error) => {
+      const cause = error instanceof Error ? error : undefined;
+      abortController.abort(new DurableJobHandoffError(cause?.message ?? claimLostMessage, { cause }));
+    },
+  });
+  const confirmClaim = async () => {
+    await Promise.race([claim.renewNow(), handoff]);
+    abortController.signal.throwIfAborted();
   };
-  const handOff = (error: unknown) => {
-    const handoffError = toHandoffError(error);
-    if (settled) {
-      return handoffError;
-    }
-
-    abortController.abort(handoffError);
-    rejectHandoff?.(handoffError);
-    return handoffError;
-  };
-  const abortFromParent = () => handOff(new DurableJobHandoffError("Durable job was cancelled."));
 
   context.signal?.addEventListener("abort", abortFromParent, { once: true });
-  let renewalTimer: ReturnType<typeof setInterval> | null = null;
 
   try {
-    await context.renew().catch((error) => {
-      throw handOff(error);
-    });
-    let renewalInFlight = false;
-    renewalTimer = setInterval(() => {
-      if (renewalInFlight) {
-        return;
-      }
-      renewalInFlight = true;
-      void context
-        .renew()
-        .catch(handOff)
-        .finally(() => {
-          renewalInFlight = false;
-        });
-    }, renewIntervalMs);
-    renewalTimer.unref?.();
-
+    await confirmClaim();
     context.throwIfCancelled();
     const workPromise = work(abortController.signal);
     workPromise.catch(() => undefined);
     const result = await Promise.race([workPromise, handoff]);
-    await context.renew().catch((error) => {
-      throw new DurableJobHandoffError(error instanceof Error ? error.message : claimLostMessage, {
-        cause: error instanceof Error ? error : undefined,
-      });
-    });
+    await confirmClaim();
     return result;
   } finally {
-    settled = true;
-    if (renewalTimer) {
-      clearInterval(renewalTimer);
-    }
+    claim.stop();
     context.signal?.removeEventListener("abort", abortFromParent);
     abortController.abort();
   }
