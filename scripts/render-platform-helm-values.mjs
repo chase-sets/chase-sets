@@ -710,6 +710,12 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  identity: [
+    "CHASE_SETS_DEPLOYMENT_INSTANCE",
+    "CHASE_SETS_IMPLEMENTATION_SHA",
+    "CHASE_SETS_TRUST_FORWARDED_HEADERS",
+    "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON",
+  ],
   // Only its mount `notification-webhooks`, which nothing names yet, reads it.
   notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],

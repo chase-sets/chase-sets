@@ -159,6 +159,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x5e3d_0489_0665_cc8a,
         ),
         (
+            CONSENT,
+            "    case \"DeactivateConsentPolicy\"",
+            "\n    }\n",
+            0xb62f_b3e4_d379_e261,
+        ),
+        (
+            CONSENT,
+            "export async function readConsentActivationAuthority(",
+            "\n}\n",
+            0x77c5_f468_2d2d_6e9d,
+        ),
+        (
             REPLACEMENT,
             "export async function replacePolicyDocument<Value>(",
             FUNCTION,

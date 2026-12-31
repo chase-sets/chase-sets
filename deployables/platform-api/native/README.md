@@ -280,6 +280,14 @@ there are for it. No environment names it, so the TypeScript API goes on answeri
 `tools/call`, `resources/read` and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts` compares both hosts.
 
+## Before the TypeScript API goes
+
+Besides the routes that are left to it, this host needs first:
+
+1. The rest of `/mcp`, as [above](#what-agents-find).
+2. To record at its start who may say what an account may do beyond its role, as the TypeScript API does at its own.
+   See [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
+
 ## Database access
 
 What the host's login needs whichever context it answers. A context's own README adds to it.
