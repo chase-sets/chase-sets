@@ -2549,13 +2549,24 @@
     "check": {
       "buyer_after": "We send your refund after {date}.",
       "seller_after": "The buyer gets the refund after {date}. You don’t need to do anything.",
+      "back_buyer": "The seller has the item back",
       "reported_title": "The item is back, and support has to decide",
+      "reported_title_buyer": "The seller has the item back, and support has to decide",
       "seller_reported": "You told us something is wrong with it. The buyer’s refund waits until support has decided.",
       "buyer_reported": "The seller says something is wrong with it. Your refund waits until support has decided. You don’t need to do anything right now.",
       "progress": "Waiting for support to decide",
       "buyer_unsent": "We haven’t sent your refund yet. You don’t need to do anything unless support contacts you.",
       "seller_unsent": "We haven’t sent the buyer’s refund yet. You don’t need to do anything unless support contacts you.",
-      "unsent": "Not sent yet"
+      "unsent": "Not sent yet",
+      "buyer_if_refused": "If support decides against a refund, the item is still yours and the seller must offer to send it back. You pay that postage, unless the refund was refused because of a mistake by us or the seller.",
+      "seller_if_refused": "If support decides against a refund, the item is still the buyer’s and you must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by us or you.",
+      "refused_title": "Support decided against a refund",
+      "buyer_refused": "The seller has the item, but it’s still yours, so they must offer to send it back. You pay that postage, unless the refund was refused because of a mistake by us or the seller. Support will tell you who pays.",
+      "seller_refused": "The item is still the buyer’s, so you must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by us or you. Support will tell you who pays.",
+      "buyer_refused_next": "Contact support to get it back. If the seller won’t send it, we’ll look at the refund again.",
+      "seller_refused_next": "Contact support to arrange it, and keep the item safe until then. If you don’t send it back, we’ll look at the refund again.",
+      "refused_contact": "Contact support",
+      "refused_progress": "No refund"
     }
   },
   "agents": {

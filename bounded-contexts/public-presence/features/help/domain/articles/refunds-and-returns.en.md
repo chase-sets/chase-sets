@@ -4,7 +4,7 @@ title: Refunds and returns
 description: How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.
 audience: buyer
 category: buying
-reviewedAt: "2026-12-29"
+reviewedAt: "2026-12-31"
 citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"]
 relatedFlows: ["return-request", "buyer-cancel-request", "product-not-received", "product-damaged", "wrong-product-received", "missing-products", "refund-status"]
 claimCategories: ["protection", "shipping"]
@@ -27,6 +27,9 @@ promiseTable:
   - claim: Return refunds require completed return evidence, are gated on return delivery, and release after the inspection window unless the seller disputes condition; high-value returns require support review.
     issues: ["#4248"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.test.ts"]
+  - claim: When support decides against a refund for an item that came back, the refund isn't sent and the item is still the buyer's.
+    issues: ["#14989"]
+    tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/payments/tests/refund-effect-durability.db.test.ts"]
   - claim: Platform-covered remedies present the approved refund, return obligation, funding allocation, and next action in neutral customer language.
     issues: ["#5222"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"]
@@ -58,6 +61,8 @@ A full refund for a whole order gives back everything you paid for it: the items
 A return starts as a return request on the order. The buyer selects a reason and provides photos of the item as received plus condition notes before any refund can be resolved. If the seller accepts — or does not respond within {{policy:support-deadlines.return-request.seller-response.hours}} while the evidence checklist is complete — the case resolves as a return for refund.
 
 The refund itself is gated on the return: it is held until return delivery is confirmed, then a five-day inspection window runs. If the seller says nothing, the refund releases automatically; if the seller disputes the returned item's condition within the window, the case converts to a support investigation and only support can release the refund. Returns on orders of $250 or more always require support review before the refund releases.
+
+If support decides against a refund after the item came back, the item is still the buyer's. The seller must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by Chase Sets or the seller. If the seller won't send the item back, support looks at the refund again.
 
 ## What refunds do on the seller side
 
