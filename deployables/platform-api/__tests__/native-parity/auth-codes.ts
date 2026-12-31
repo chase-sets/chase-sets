@@ -696,8 +696,8 @@ export async function storedCodes({ compare, databases, hosts }: Bench) {
   const all = (table: string, order: string, but = "") =>
     `SELECT (to_jsonb(row)${but})::text AS row FROM ${table} row ORDER BY ${order}`;
   const sentHere = `(SELECT * FROM identity_phone_code_tokens WHERE phone LIKE '${ours}%')`;
-  // What names a request is made of a random id, which a test of the crate looks at.
-  const uuid = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+  // What names a request is made of a random id, which a test of the crate looks at. A category has it without its end.
+  const uuid = "[0-9a-f]{8}(-[0-9a-f]{4}){3}(-[0-9a-f]{12})?";
   const events = `SELECT regexp_replace(((to_jsonb(row) - 'event_id' - 'span_id' - 'parent_span_id')
       #- '{payload,bindingDigest}')::text, '${uuid}', 'a random name', 'g') AS row
     FROM event_store_events row
