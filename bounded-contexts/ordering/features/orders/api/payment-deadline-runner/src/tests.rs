@@ -97,6 +97,32 @@ fn no_other_order_is_cancelled() {
     assert_eq!(cancel(&history([unreachable, waits()]), AT), Err(Refused));
 }
 
+#[test]
+fn a_paid_order_whose_payment_was_lost_is_cancelled_with_what_was_packed() {
+    let history = history([created(), held(), waits(), paid()]);
+    let free = cancel_lost(&history, AT, None).unwrap().unwrap();
+    assert_eq!(free["reason"], "payment-dispute-lost");
+    assert_eq!(free["statusBeforeCancellation"], "ready-for-fulfillment");
+    assert_eq!(free["cancelledAt"], AT);
+    assert_eq!(free["reservationRequests"][0]["status"], "confirmed");
+    assert!(free.get("packingStartedAt").is_none());
+    let since = "2026-12-23T08:00:00.000Z";
+    let mut packed = cancel_lost(&history, AT, Some(since)).unwrap().unwrap();
+    let packing = packed.as_object_mut().unwrap().remove("packingStartedAt");
+    assert_eq!(packing, Some(since.into()));
+    assert_eq!(packed, free);
+}
+
+#[test]
+fn an_order_that_is_not_paid_is_no_lost_one() {
+    let cancelled = || ("cancelled", json!({ "orderId": "ord_1" }));
+    let gone = history([created(), held(), waits(), paid(), cancelled()]);
+    assert_eq!(cancel_lost(&gone, AT, None), Ok(None));
+    for events in [vec![], vec![created(), held()], vec![created(), waits()]] {
+        assert_eq!(cancel_lost(&history(events), AT, None), Err(Refused));
+    }
+}
+
 /// The incumbent's, whose line ends depend on the checkout.
 fn plain(source: &str) -> String {
     source.replace("\r\n", "\n")
@@ -153,8 +179,47 @@ fn what_this_was_written_from_has_not_changed() {
         0xea4f_348f_1cdd_95a3,
     );
     let worker = (from_start, to_end, 0xcaf6_15fa_47c2_f6a2);
+    let together = (
+        "  const cancelOrderAndReleaseLimits = (",
+        "  const sellerCapacityAggregate =",
+        0x2c84_f525_d46f_1cd0,
+    );
+    let coverage = (
+        "    async readLostPaymentCoverage(",
+        "    async readOrderRefundedInFull(",
+        0xd684_5d4c_aed1_2cd4,
+    );
+    let answer = (
+        "export function paymentDisputeAnswer(",
+        to_end,
+        0x946d_e999_10db_936f,
+    );
+    let left = (
+        "export function amountNotReturnedByLostDisputes(",
+        "function normalizePaymentDisputeEvidenceSummary(",
+        0x3ff0_99f0_7bea_ee67,
+    );
     for (source, parts) in [
         (include_str!("../../runtime.ts"), runtime),
+        (include_str!("../../runtime.ts"), &[together]),
+        (
+            include_str!("../../lost-dispute-cancellation.ts"),
+            &[(from_start, to_end, 0x65be_a157_cf5f_701e)],
+        ),
+        (
+            include_str!("../../../../../../payments/features/payments/api/runtime.ts"),
+            &[coverage],
+        ),
+        (
+            include_str!(
+                "../../../../../../payments/features/payments/api/payment-dispute-read.ts"
+            ),
+            &[answer],
+        ),
+        (
+            include_str!("../../../../../../payments/features/payments/domain/domain.ts"),
+            &[left],
+        ),
         (include_str!("../../purchase-limits.ts"), limits),
         (include_str!("../../../read-model/queries.ts"), &[list]),
         (include_str!("../../../domain/domain.ts"), &[command]),
@@ -240,6 +305,61 @@ mod sql {
                 runtime.contains(&format!("\n  \"{reason}\",\n")),
                 "{reason}"
             );
+        }
+    }
+
+    #[test]
+    fn the_lost_orders_are_the_incumbent_s() {
+        let own = plain(include_str!("../../lost-dispute-cancellation.ts"));
+        let text = bare(&own);
+        let select = text.split_once("candidateSql=`").unwrap().1;
+        let select = select.split_once('`').unwrap().0;
+        let group = text.split_once("candidateGroupSql=`").unwrap().1;
+        let group = group.split_once('`').unwrap().0;
+        // The buyer comes with it here.
+        for (statement, ours) in [
+            (
+                LOST,
+                "${candidateSql}AND($3::textISNULLORpage.order_id>$3)${candidateGroupSql}ORDERBYpage.order_idLIMIT$4",
+            ),
+            (
+                CANDIDATE,
+                "${candidateSql}ANDpage.order_id=$3${candidateGroupSql}",
+            ),
+        ] {
+            assert!(text.contains(ours), "{ours}");
+            let theirs = ours
+                .replace("${candidateSql}", select)
+                .replace("${candidateGroupSql}", group);
+            let statement = bare(statement);
+            assert_eq!(statement.replace(",page.buyer_account_id", ""), theirs);
+        }
+        assert!(own.contains("SETTLE_MS = 5 * 60 * 1000;"));
+        assert_eq!(SETTLE_MS, 5 * 60 * 1000);
+        assert!(own.contains(&format!("params.limit ?? {BATCH};")));
+        let schedule = LostDisputes::SCHEDULE;
+        assert!(schedule.valid() && !FURTHER.contains(&schedule.target));
+        let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+        assert!(worker.contains(&format!("(\"{}\", 300_000,", schedule.name)));
+        for code in [KEPT, UNCLEAR] {
+            let words = code.split('-').collect::<Vec<_>>();
+            let word = |word: &&str| (2..=20).contains(&word.len());
+            assert!((2..=4).contains(&words.len()) && words.iter().all(word));
+        }
+    }
+
+    #[test]
+    fn the_first_outcome_is_named_as_the_worker_reads_its_setting() {
+        assert!(is_utc_time("2027-01-15T00:00:00.000Z"));
+        for odd in [
+            "",
+            "2027-01-15",
+            "2027-01-15T00:00:00Z",
+            "2027-01-15T00:00:00.000+00:00",
+            "2027-02-30T00:00:00.000Z",
+            " 2027-01-15T00:00:00.000Z",
+        ] {
+            assert!(!is_utc_time(odd), "{odd}");
         }
     }
 

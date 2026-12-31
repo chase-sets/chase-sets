@@ -50,6 +50,7 @@ import {
   validNativeEvidence,
   validNativeGoogleShopping,
   validNativeJobInterval,
+  validNativeJobFrom,
   validNativeJobRecipients,
   validNativeStripeAccount,
   validNativeVoyageAccount,
@@ -499,7 +500,7 @@ function sharedGroups(names: readonly string[] | undefined): readonly NativeShar
   return groups as readonly NativeSharedGroupName[];
 }
 
-/** Registered scheduled jobs, each once and with an interval and recipients the host accepts; anything else is refused. */
+/** Registered scheduled jobs, each once and with an interval, recipients and a time the host accepts; anything else is refused. */
 function scheduledJobs(jobs: readonly NativeJobSchedule[] | undefined): readonly NativeJobSchedule[] {
   const listed = jobs ?? [];
   const names = listed.map((job) => job.name);
@@ -509,7 +510,8 @@ function scheduledJobs(jobs: readonly NativeJobSchedule[] | undefined): readonly
         isNativeJobName(job.name) &&
         names.indexOf(job.name) === i &&
         validNativeJobInterval(job.intervalMs) &&
-        validNativeJobRecipients(job),
+        validNativeJobRecipients(job) &&
+        validNativeJobFrom(job),
     )
   )
     refused();
@@ -747,11 +749,12 @@ export function categoryHostEnvironment(
     }
   }
   scheduledJobs(jobs);
-  for (const { name, intervalMs, recipients, socket: path } of jobs) {
+  for (const { name, intervalMs, recipients, from, socket: path } of jobs) {
     if (!commitWakes) refused();
     env[nativeJobVariable(name, "SOCKET")] = path;
     env[nativeJobVariable(name, "INTERVAL_MS")] = String(intervalMs);
     if (recipients) env[nativeJobVariable(name, "RECIPIENTS")] = recipients.join(",");
+    if (from) env[nativeJobVariable(name, "FROM")] = from;
     // A job may append to its further contexts too, each by that context's own decision.
     const contexts = [NATIVE_JOBS[name].targetContextName, ...nativeJobFurtherContexts(name)];
     env[nativeJobVariable(name, "WAKES")] = contexts.filter(commitWakes).join(",") || "off";

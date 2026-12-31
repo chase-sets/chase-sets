@@ -1602,6 +1602,10 @@ async fn host(stage: &Cell<&'static str>) -> Result<(), ()> {
     if team.is_some_and(|team| !jobs::address_team(team)) {
         return Err(());
     }
+    let from = config.jobs.iter().find_map(|job| job.from.clone());
+    if from.is_some_and(|from| !jobs::from(from)) {
+        return Err(());
+    }
     if stripe.is_some_and(|stripe| !chase_sets_stripe::keep(stripe)) {
         return Err(());
     }

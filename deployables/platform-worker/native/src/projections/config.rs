@@ -105,6 +105,7 @@ pub struct Scheduled {
     pub recipients: Option<Vec<String>>,
     /// What its question about waiting rows compares them with, if it has such a one.
     pub compared: Option<String>,
+    pub from: Option<String>,
 }
 
 /// The idle check's private socket, and how it reaches each context the hosted groups
@@ -710,11 +711,13 @@ impl Config {
         let mut jobs: Vec<Scheduled> = Vec::new();
         for job in JOBS {
             let setting = |setting: &str| get(&jobs::variable(job.name(), setting));
-            let recipients = setting("RECIPIENTS");
+            let (recipients, from) = (setting("RECIPIENTS"), setting("FROM"));
             match (setting("SOCKET"), setting("INTERVAL_MS"), setting("WAKES")) {
-                (None, None, None) if recipients.is_none() => {}
+                (None, None, None) if recipients.is_none() && from.is_none() => {}
                 (Some(socket), Some(interval), Some(wakes))
-                    if recipients.is_some() == (job.name() == jobs::ADDRESSED) =>
+                    if recipients.is_some() == (job.name() == jobs::ADDRESSED)
+                        && from.is_some() == (job.name() == jobs::SINCE)
+                        && from.as_deref().is_none_or(jobs::is_utc_time) =>
                 {
                     jobs.push(Scheduled {
                         job,
@@ -726,6 +729,7 @@ impl Config {
                             None => None,
                         },
                         compared: compared(job.name(), &get),
+                        from,
                     })
                 }
                 _ => return None,

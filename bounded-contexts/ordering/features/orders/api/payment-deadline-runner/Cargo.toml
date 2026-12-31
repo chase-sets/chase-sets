@@ -9,12 +9,15 @@ native-postgres = [
   "chase-sets-payments-payment-outcome-runner/native-postgres",
   "chase-sets-projection-runner/native-postgres",
   "dep:chase-sets-payments-payment-outcome-runner",
+  "dep:chase-sets-payments-refund-effect-runner",
   "dep:chase-sets-stripe",
 ]
 
 [dependencies]
 # An order as its commands read it.
 chase-sets-ordering-support-cancellation-runner = { path = "../../integrations/support-cancellation/support-cancellation-runner" }
+# What a lost dispute left of an order's payment.
+chase-sets-payments-refund-effect-runner = { path = "../../../../../payments/features/refunds/integrations/refund-effect-runner", optional = true }
 # Whether an order was paid after all, as far as Payments and Stripe know.
 chase-sets-payments-payment-outcome-runner = { path = "../../../../../payments/features/payments/api/payment-reconciliation-runner", optional = true }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }

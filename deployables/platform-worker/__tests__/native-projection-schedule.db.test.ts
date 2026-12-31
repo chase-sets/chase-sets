@@ -1611,6 +1611,19 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       );
     });
 
+  const admissionElsewhere = (admission: string) =>
+    until("the admission to be another worker's", 10_000, async () => {
+      const taken = await pools.control!.query(
+        "INSERT INTO platform_control_leases (lease_name, owner_id, fencing_token, expires_at, acquired_at, renewed_at, metadata) VALUES ($1, 'elsewhere', 1, now() + interval '1 hour', now(), now(), '{}') ON CONFLICT DO NOTHING",
+        ["projection-host-admission:" + admission],
+      );
+      return taken.rowCount === 1;
+    });
+  const admissionFree = (admission: string) =>
+    pools.control!.query("DELETE FROM platform_control_leases WHERE lease_name = $1", [
+      "projection-host-admission:" + admission,
+    ]);
+
   step("jobs that the host's schedule runs leave what the worker's own loop leaves", async () => {
     await alone();
     const left: unknown[] = [];
@@ -1627,24 +1640,40 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       });
       // Whoever asks for it, the long job waits while another worker has the admission of those.
       const [long] = mixed.minutely;
-      const admission = "projection-host-admission:notification-dispatch";
       const began = async () => (await jobTimes(mixed)).find((row) => row.name === long)!.began;
       const before = await began();
-      await until("the admission to be another worker's", 10_000, async () => {
-        const taken = await pools.control!.query(
-          "INSERT INTO platform_control_leases (lease_name, owner_id, fencing_token, expires_at, acquired_at, renewed_at, metadata) VALUES ($1, 'elsewhere', 1, now() + interval '1 hour', now(), now(), '{}') ON CONFLICT DO NOTHING",
-          [admission],
-        );
-        return taken.rowCount === 1;
-      });
+      await admissionElsewhere("notification-dispatch");
       await pools.control!.query(
         "UPDATE platform_scheduled_runners SET next_run_at = now() - interval '1 second' WHERE runner_name = $1",
         [long],
       );
       await sleep(4_000);
       expect(await began()).toBe(before);
-      await pools.control!.query("DELETE FROM platform_control_leases WHERE lease_name = $1", [admission]);
+      await admissionFree("notification-dispatch");
       await until("the long job to run again", 30_000, async () => (await began()) !== before);
+      if (schedule === "native") {
+        // Nothing here reads its context, so the host has a pass of the dispatcher each second.
+        const [dispatcher] = mixed.idle;
+        const ran = async () =>
+          (
+            await rowsOf<{ at: string }>(
+              pools.control!,
+              "SELECT last_ran_at::text AS at FROM platform_runner_statuses WHERE runner_name = $1",
+              [dispatcher],
+            )
+          )[0]!.at;
+        const again = async (what: string) => {
+          const at = await ran();
+          await until(what, 90_000, async () => (await ran()) !== at);
+        };
+        await again("the dispatcher to run");
+        await admissionElsewhere("delivery");
+        const at = await ran();
+        await sleep(4_000);
+        expect(await ran()).toBe(at);
+        await admissionFree("delivery");
+        await again("the dispatcher to run again");
+      }
       await jobsDone(mixed, 30_000);
       expect((await worker.lines("native-job-schedule.started")).length).toBe(schedule === "native" ? 1 : 0);
       expect(await worker.lines("platform-worker.runner.failed")).toEqual([]);
