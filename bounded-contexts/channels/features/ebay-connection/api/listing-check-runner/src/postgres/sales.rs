@@ -79,7 +79,7 @@ pub(crate) async fn start(
 }
 
 /// The listing is gone from eBay. Sales made before it ended are still read.
-pub(crate) async fn end(handler: &Handler<'_>, link: &Link) -> Result<(), Error> {
+pub async fn end(handler: &Handler<'_>, link: &Link) -> Result<(), Error> {
     let gone = [
         &link.connection_id,
         &link.external_listing_id,
