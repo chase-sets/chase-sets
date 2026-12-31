@@ -503,6 +503,8 @@ pub enum ReturnGate {
     Inspection,
     /// Support: the seller reported a problem with it.
     Disputed,
+    /// Nothing: support decided against a refund, and the item goes back to the buyer.
+    Refused,
 }
 
 /// A return the refund waited for that ended without the item (`SupportOperationsReturnEnding`).
@@ -718,6 +720,7 @@ impl Detail {
             "awaiting-return-delivery" => Some(ReturnGate::Delivery),
             "awaiting-return-inspection" => Some(ReturnGate::Inspection),
             "return-condition-disputed" => Some(ReturnGate::Disputed),
+            "return-refund-declined" => Some(ReturnGate::Refused),
             _ => None,
         }
     }
