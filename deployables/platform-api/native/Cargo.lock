@@ -186,7 +186,9 @@ name = "chase-sets-auth-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-auth-request-actor",
  "chase-sets-event-store",
+ "chase-sets-owner-writes",
  "http",
  "serde_json",
 ]
@@ -206,6 +208,7 @@ dependencies = [
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
+ "http",
  "serde_json",
  "sha2 0.11.3",
 ]
@@ -1458,6 +1461,7 @@ dependencies = [
 name = "chase-sets-public-presence-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-api-mounts",
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
@@ -1469,8 +1473,11 @@ dependencies = [
  "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-payout-policy-windows",
  "http",
+ "opentelemetry",
+ "ring",
  "serde_json",
  "sha2 0.11.3",
+ "tracing",
 ]
 
 [[package]]

@@ -2,7 +2,9 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, FORBIDDEN, SIGNED_OUT, passkeys, passwords, providers, routes, sessions};
+use crate::{
+    CONTEXT, FORBIDDEN, SIGNED_OUT, changes, passkeys, passwords, providers, routes, sessions,
+};
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
 use serde_json::Value;
@@ -10,6 +12,12 @@ use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../api.ts");
 const SESSION_ROUTES: &str = include_str!("../../../../features/sessions/api/route.ts");
+const SESSION_DOMAIN: &str = include_str!("../../../../features/sessions/domain/domain.ts");
+const SESSION_EPOCHS: &str = include_str!("../../../../features/sessions/api/owner-epochs.ts");
+const SESSION_RUNTIME: &str = include_str!("../../../../features/sessions/api/runtime.ts");
+const SERVICES: &str = include_str!("../../services.ts");
+const MARKETPLACE: &str =
+    include_str!("../../../../../marketplace/features/listings/api/listing-consumer.ts");
 const SESSION_QUERIES: &str = include_str!("../../../../features/sessions/read-model/queries.ts");
 const PASSKEY_LIST: &str = include_str!("../../../../features/sign-in/api/passkey-removal.ts");
 const FIRST_PROOF: &str = include_str!("../../../../features/sign-in/api/first-proof.ts");
@@ -98,6 +106,90 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/:id\", async (c) => {",
             "\n  });\n",
             0xd978_e433_ffcf_7ec3,
+        ),
+        (
+            SESSION_ROUTES,
+            "function sessionRefusal(",
+            "\n}\n",
+            0x3f8b_e7b5_61fc_eb9a,
+        ),
+        (
+            SESSION_ROUTES,
+            "  app.post(\"/:id/switch-account\", async (c) => {",
+            "\n  });\n",
+            0xdebd_2800_986d_b787,
+        ),
+        (
+            SESSION_ROUTES,
+            "  app.post(\"/:id/revoke\", async (c) => {",
+            "\n  });\n",
+            0x4d6f_7ce7_b441_a43e,
+        ),
+        (
+            SESSION_API,
+            "  app.get(\"/session\", async (c) => {",
+            "\n  });\n",
+            0x17f4_1570_1194_41c2,
+        ),
+        (
+            SESSION_API,
+            "  app.get(\"/admin/session\", async (c) => {",
+            "\n  });\n",
+            0x5621_484f_380c_860c,
+        ),
+        (
+            SESSION_API,
+            "  app.post(\"/sign-out\", async (c) => {",
+            "\n  });\n",
+            0xae55_c42b_93bb_1967,
+        ),
+        (
+            SERVICES,
+            "export async function revokeSession(",
+            "\n}\n",
+            0x6104_790f_7b52_631b,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"SwitchSessionAccount\":",
+            "    case \"ExpireSession\":",
+            0x47cb_99e2_9e4e_bcb7,
+        ),
+        (
+            SESSION_DOMAIN,
+            "export const evolveSession:",
+            "",
+            0x0fa1_4f75_580f_3b39,
+        ),
+        (
+            SESSION_RUNTIME,
+            "  const { commandHandler: lifecycleCommandHandler, repository } = ",
+            "    listSessions: (params)",
+            0x6620_4691_382f_e3bd,
+        ),
+        (
+            SESSION_RUNTIME,
+            "    isActiveMember: async (userId, accountId) =>",
+            "\n    getSessionState:",
+            0x89b4_1590_a0e6_6820,
+        ),
+        (
+            SESSION_EPOCHS,
+            "export const sessionAuthorityEventClassification",
+            "\n  /**\n   * Enrollment for a writer",
+            0xd973_43e8_533e_3e53,
+        ),
+        (
+            SESSION_EPOCHS,
+            "/** All production and seed Session appends,",
+            "",
+            0x1b3b_a2a2_ed3b_df5d,
+        ),
+        (
+            MARKETPLACE,
+            "export function createMarketplaceListingConsumer(",
+            "\n}\n",
+            0x7376_aefc_b0a8_e8b5,
         ),
         (
             SESSION_QUERIES,
@@ -237,8 +329,36 @@ const LEFT: [&str; 6] = [
     "/api/auth/social/{provider}/start",
 ];
 
-/// A read that has not been moved yet.
-const LATER: [&str; 2] = ["/api/auth/admin/session", "/api/auth/session"];
+/// A write that has not been moved.
+const LEFT_WRITES: [&str; 27] = [
+    "/api/auth/account-selection/complete",
+    "/api/auth/account-selection/resolve",
+    "/api/auth/guest-checkout/claim-context",
+    "/api/auth/guest-checkout/claim-link/request",
+    "/api/auth/guest-checkout/claim-with-continuation",
+    "/api/auth/guest-checkout/claim-with-magic-link",
+    "/api/auth/guest-checkout/claim-with-passkey",
+    "/api/auth/guest-checkout/contact",
+    "/api/auth/guest-checkout/exit",
+    "/api/auth/guest-checkout/start",
+    "/api/auth/invitations/accept",
+    "/api/auth/invitations/acceptance-link/request",
+    "/api/auth/invitations/acceptance-status",
+    "/api/auth/invitations/inspect",
+    "/api/auth/magic-link/consume",
+    "/api/auth/magic-link/request",
+    "/api/auth/passkeys/challenge",
+    "/api/auth/passkeys/register",
+    "/api/auth/passkeys/sign-in",
+    "/api/auth/passkeys/{id}/remove",
+    "/api/auth/password",
+    "/api/auth/password-sign-in",
+    "/api/auth/password/confirm",
+    "/api/auth/phone-code/consume",
+    "/api/auth/phone-code/request",
+    "/api/auth/register",
+    "/api/auth/staging-persona-sign-in",
+];
 
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 12] = [
@@ -256,15 +376,25 @@ const PARTS: [(&str, &str); 12] = [
     ("registerSessionApiRoutes", SESSION_API),
 ];
 
-/// The paths some code registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
+/// The paths some code registers for a method, with its parameters as a rule writes them.
+fn registered(verb: &str, under: &str, code: &str) -> Vec<String> {
     // Another way to register a route would go unseen.
-    for unseen in ["app.on(", "app.all(", ".basePath(", "app\n    .get("] {
+    for unseen in [
+        "app.on(",
+        "app.all(",
+        "app.put(",
+        "app.patch(",
+        "app.delete(",
+        ".basePath(",
+        "app\n",
+    ] {
         assert!(!code.contains(unseen), "{under} {unseen}");
     }
-    let registered = code.split("app.get(").skip(1);
+    let call = format!("app.{verb}(");
+    let registered = code.split(&call).skip(1);
     registered
         .map(|rest| {
+            let rest = rest.trim_start();
             assert!(rest.starts_with('"'), "{under} has a path of no text");
             let path = format!("{under}{}", rest.split('"').nth(1).unwrap());
             let segments = path.trim_end_matches('/').split('/');
@@ -277,11 +407,10 @@ fn reads(under: &str, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
-#[test]
-fn every_read_is_here_or_left_on_purpose() {
+/// What the TypeScript has a route for, by a method.
+fn offered(verb: &str) -> Vec<String> {
     let api = part(API, "export function buildAuthApi(", "\n}\n");
-    let mut offered = reads(BASE, &api);
+    let mut offered = registered(verb, BASE, &api);
     // It turns one failure into an answer, which no read has.
     assert_eq!(api.matches("app.").count(), 1);
     assert!(api.contains("app.onError("));
@@ -292,9 +421,16 @@ fn every_read_is_here_or_left_on_purpose() {
     let called = called.filter_map(|line| line.split_once("(app"));
     let called: Vec<&str> = called.map(|(function, _)| function).collect();
     assert_eq!(called, PARTS.map(|(name, _)| name));
+    let persona = part(
+        PERSONA_ROUTES,
+        "export const STAGING_PERSONA_SIGN_IN_PATH = ",
+        " as const;",
+    );
+    let persona = persona.split(" = ").nth(1).unwrap().to_owned();
     for (function, source) in PARTS {
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(BASE, &code));
+        let code = code.replace("STAGING_PERSONA_SIGN_IN_PATH", &persona);
+        offered.extend(registered(verb, BASE, &code));
         let mounted: Vec<&str> = code
             .lines()
             .filter(|it| it.contains("app.route("))
@@ -308,20 +444,32 @@ fn every_read_is_here_or_left_on_purpose() {
     }
     let code = part(SESSION_ROUTES, "export function sessionRoutes(", "\n}\n");
     assert!(!code.contains("app.route("));
-    offered.extend(reads(&format!("{BASE}/sessions"), &code));
+    offered.extend(registered(verb, &format!("{BASE}/sessions"), &code));
     offered.sort_unstable();
-    let mount = CONTEXT.mount;
-    for left in LEFT.into_iter().chain(LATER) {
-        let mut rules = mount.rules.iter();
-        assert!(!rules.any(|rule| takes(rule.path, left)), "{left}");
+    offered
+}
+
+fn rules(method: Method) -> impl Iterator<Item = &'static chase_sets_api_mounts::Rule> {
+    let rules = CONTEXT.mount.rules.iter();
+    rules.filter(move |rule| rule.method == method)
+}
+
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_route_is_here_or_left_on_purpose() {
+    for (method, verb, left) in [
+        (Method::GET, "get", &LEFT[..]),
+        (Method::POST, "post", &LEFT_WRITES[..]),
+    ] {
+        for path in left {
+            let mut rules = rules(method.clone());
+            assert!(!rules.any(|rule| takes(rule.path, path)), "{path}");
+        }
+        let here = rules(method).map(|rule| rule.path);
+        let mut here: Vec<&str> = here.chain(left.iter().copied()).collect();
+        here.sort_unstable();
+        assert_eq!(here, offered(verb));
     }
-    let here = mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut here: Vec<&str> = here.chain(LEFT).chain(LATER).collect();
-    here.sort_unstable();
-    assert_eq!(here, offered);
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -534,7 +682,7 @@ fn a_read_waits_for_what_the_context_names() {
         let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
         group.unwrap()["projectionName"].as_str().unwrap()
     };
-    for rule in CONTEXT.mount.rules {
+    for rule in rules(Method::GET) {
         let path = rule.path.strip_prefix(BASE).unwrap();
         let mut routes = list(&mount["readFreshnessRoutes"]).iter();
         let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
@@ -564,6 +712,26 @@ fn a_caller_reads_the_same_words() {
         (
             "support.apiSupport.support.authentication.required",
             SIGNED_OUT,
+        ),
+        (
+            "support.apiSupport.sessionRoutes.authentication.required.2",
+            SIGNED_OUT,
+        ),
+        (
+            "features.sessions.api.route.refused.notActive",
+            changes::NOT_ACTIVE,
+        ),
+        (
+            "features.sessions.api.route.refused.accountRequired",
+            changes::ACCOUNT_REQUIRED,
+        ),
+        (
+            "features.sessions.api.route.refused.accountUnavailable",
+            changes::ACCOUNT_UNAVAILABLE,
+        ),
+        (
+            "features.sessions.api.route.refused.accountCurrent",
+            changes::ACCOUNT_CURRENT,
         ),
         ("support.apiSupport.support.forbidden", FORBIDDEN),
         (
@@ -600,10 +768,20 @@ fn nobody_reads_what_is_personal_without_being_known() {
             *path == rule.path || (*is_prefix && rule.path.starts_with(path))
         });
         let access = match is_open {
+            // The handler looks for the sign-in itself.
+            true if rule.path == routes::SIGN_OUT => Access::Optional,
             true => Access::Open,
             false => Access::SignedIn,
         };
         assert_eq!(rule.access, access, "{}", rule.path);
-        assert_eq!(is_open, rule.path == routes::PROVIDERS, "{}", rule.path);
+        // Who is signed in tells nobody of another, and nothing to somebody unknown.
+        let is_public = [
+            routes::PROVIDERS,
+            routes::CURRENT,
+            routes::CURRENT_STAFF,
+            routes::SIGN_OUT,
+        ]
+        .contains(&rule.path);
+        assert_eq!(is_open, is_public, "{}", rule.path);
     }
 }
