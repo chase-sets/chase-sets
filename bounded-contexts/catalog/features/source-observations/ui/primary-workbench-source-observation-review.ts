@@ -205,7 +205,6 @@ export function sourceObservationReviewCompositionFor(input: {
   const duplicateConflictCount = rows.filter((row) => row.duplicateCount > 0).length;
   const promotionReadyRowCount = rows.filter((row) => row.promotionReadiness.state === "eligible").length;
   const selectedObservationIds = input.routeContext.selectedObservationIds;
-  const selectedRows = rows.filter((row) => selectedObservationIds.includes(row.observationId));
   const summaryMissingButReviewLoaded =
     input.scopeRows.length === 0 && Boolean(input.reviewObservations) && input.reviewUnavailable !== true;
   const effectiveEligible =
@@ -241,12 +240,6 @@ export function sourceObservationReviewCompositionFor(input: {
       duplicateConflictCount,
       promotionReadyCount,
       filters: reviewFiltersFor(input.routeContext),
-      savedFilters: savedReviewFiltersFor(input.routeContext, {
-        eligible: effectiveEligible,
-        changed: input.changed,
-        observed: effectiveObserved,
-        rejected: input.rejected,
-      }),
       statusFilters: reviewStatusFiltersFor(input.routeContext, {
         observed: effectiveObserved,
         changed: input.changed,
@@ -275,11 +268,6 @@ export function sourceObservationReviewCompositionFor(input: {
                 "source-observation-review",
               )
             : null,
-      },
-      bulkSelection: {
-        selectedCount: selectedObservationIds.length,
-        eligibleSelectedCount: selectedRows.filter((row) => row.promotionReadiness.state === "eligible").length,
-        actions: ["observation.promote", "observation.reject", "observation.defer"],
       },
       rows,
     },
@@ -666,15 +654,6 @@ export function promotionPreviewFor(input: {
     validation,
     freshness: staleReasons.length > 0 ? "stale" : eligibleCount > 0 ? "fresh" : "partial",
     scope,
-    dispositions: {
-      eligible: eligibleCount,
-      skipped: skippedCount,
-      blocked: blockedCount,
-      conflicting: conflictingCount,
-      destructive: 0,
-      "stale-preview": staleReasons.length > 0 ? 1 : 0,
-      "confirmation-required": confirmationRequired ? 1 : 0,
-    },
     outcomeCounts: {
       eligible: eligibleCount,
       blocked: blockedCount,
@@ -694,33 +673,6 @@ export function promotionPreviewFor(input: {
       rejectsWhenChanged: ["observations", "profile-version", "rollout-state", "permissions", "command-inputs"],
       staleReasons,
       overlappingActionBlockers,
-    },
-    reviewDecisions: {
-      reject: {
-        reasonRequired: true,
-        partialFailureMode: "failed-observations-remain-in-scope",
-        auditEvidenceRequired: true,
-      },
-      defer: {
-        stateChange: "keeps-observation-in-review",
-        returnsToReviewWhen: "next-provider-import-or-filter-reset",
-        auditEvidenceRequired: true,
-      },
-    },
-    profileWorkflows: {
-      reapply: {
-        profileSemantics: "current-active-profile",
-        target: "promoted-observations",
-        profileVersion: input.activeProfileVersion,
-      },
-      replay: {
-        profileSemantics: "original-source-profile-version",
-        target: "source-observation-evidence",
-        profileVersion:
-          (scopedRows[0]
-            ? input.reviewEvidenceByObservationId.get(scopedRows[0].observationId)?.sourceProfileVersion
-            : null) ?? input.routeContext.profileVersion,
-      },
     },
     blockers: [...blockers],
   };
@@ -992,43 +944,6 @@ function reviewStatusFiltersFor(
       ),
     };
   });
-}
-
-function savedReviewFiltersFor(
-  routeContext: CatalogPrimaryWorkbenchRouteContext,
-  counts: { eligible: number; changed: number; observed: number; rejected: number },
-): CatalogPrimaryWorkbenchReadModel["sourceObservationReview"]["savedFilters"] {
-  const providerFilter: Record<string, string> = {};
-  if (routeContext.providerKey) {
-    providerFilter.providerKey = routeContext.providerKey;
-  }
-
-  return [
-    {
-      key: "ready-for-promotion",
-      label: t("catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.ready"),
-      filters: providerFilter,
-      count: counts.eligible,
-    },
-    {
-      key: "new-observations",
-      label: t("catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.new"),
-      filters: { ...providerFilter, status: "observed" },
-      count: counts.observed,
-    },
-    {
-      key: "changed-since-last-pull",
-      label: t("catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.changed"),
-      filters: { ...providerFilter, status: "changed" },
-      count: counts.changed,
-    },
-    {
-      key: "rejected-audit",
-      label: t("catalog.features.sourceObservations.ui.primaryWorkbench.review.saved.rejected"),
-      filters: { ...providerFilter, status: "rejected" },
-      count: counts.rejected,
-    },
-  ];
 }
 
 function filter(

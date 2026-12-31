@@ -9,6 +9,7 @@ use crate::{
     members::Member,
     names,
     shapes::{self, ROLES},
+    switched_off::{SwitchedOff, is_last_passkey_gone},
 };
 use chase_sets_event_store::{NewEvent, Recorded, Stored};
 use chase_sets_identity_account_state::fold;
@@ -153,7 +154,7 @@ impl Owner {
             Kind::ApiKey => Self::ApiKey(ApiKey::default()),
         };
         for event in history.clone() {
-            owner.take(id, &event.kind, &event.payload)?;
+            owner.take(id, &event.kind, &event.payload, &event.performed_by_user_id)?;
         }
         if kind == Kind::Account {
             // What was done to enforce a policy has rules of its own.
@@ -163,13 +164,13 @@ impl Owner {
         Ok(owner)
     }
 
-    /// One more event, which has to be one of its kind and to come where it may.
-    pub fn take(&mut self, id: &str, kind: &str, payload: &Value) -> Result<(), Invalid> {
+    /// One more event, which has to be one of its kind and to come where it may. `by` is who did it.
+    pub fn take(&mut self, id: &str, kind: &str, payload: &Value, by: &str) -> Result<(), Invalid> {
         if !shapes::is_event(kind, payload) {
             return Err(Invalid);
         }
         match self {
-            Self::User(user) => user.take(id, kind, payload),
+            Self::User(user) => user.take(id, kind, payload, by),
             Self::Invitation(invitation) => invitation.take(id, kind, payload),
             Self::Account(account) => account.take(id, kind, payload),
             Self::Book(book) => book.take(id, kind, payload),
@@ -348,10 +349,14 @@ pub struct User {
     pub contacts: Vec<Contact>,
     /// How they may sign in.
     pub ways: BTreeSet<String>,
+    /// Which of them somebody switched off, and who.
+    pub switched_off: SwitchedOff,
     /// Auth's id of their password.
     pub password: Option<String>,
     /// Auth's ids of their passkeys, also of those that are gone.
     pub passkeys: BTreeSet<String>,
+    /// Whether one of their passkeys is left.
+    pub has_passkey: bool,
     /// The logins with other companies: which company, and what it calls them.
     pub logins: BTreeSet<[String; 2]>,
     display_name: String,
@@ -372,7 +377,11 @@ pub struct Contact {
 
 impl User {
     /// `evolveUser`
-    fn take(&mut self, id: &str, kind: &str, payload: &Value) -> Result<(), Invalid> {
+    fn take(&mut self, id: &str, kind: &str, payload: &Value, by: &str) -> Result<(), Invalid> {
+        self.switched_off.take(kind, payload, by);
+        if is_last_passkey_gone(kind, payload, by) {
+            self.has_passkey = false;
+        }
         let kind = kind.strip_prefix("identity.user.").ok_or(Invalid)?;
         comes(self.is_made, kind, &payload["userId"], id)?;
         let text = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
@@ -421,6 +430,7 @@ impl User {
             }
             "password-credential-attached" => self.password = Some(text(payload, "credentialId")),
             "passkey-registered" => {
+                self.has_passkey = true;
                 self.passkeys.insert(text(payload, "credentialId"));
             }
             "social-login-linked" => {

@@ -89,6 +89,8 @@ function createServices() {
   }));
   return {
     commandHandler,
+    enableOwnAuthMethod: commandHandler,
+    switchOffAuthMethod: commandHandler,
     getHome: vi.fn(async (_query: unknown) => ({})),
     getAccount: oneRow(),
     getUserAccountLink: oneRow(),

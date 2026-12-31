@@ -3,12 +3,14 @@
 use crate::{
     changes::{Ended, late},
     providers::{self, Providers},
+    switched_off::COMPANY,
 };
 use chase_sets_api_mounts::{
     Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Session, Type, column};
+use chase_sets_identity_api::{SwitchedOff, switched_off};
 use serde_json::{Map, Value, json};
 
 pub const OWN_SESSION: &str = "Only the person signed in can see or remove their passkeys.";
@@ -55,16 +57,26 @@ pub async fn is_ended(
 }
 
 /// `listOwnPasskeys`: with how they can sign in without any one of them. The one passkey that is
-/// their only way in cannot be removed.
-pub async fn listed(db: &Pool, providers: &Providers, user: &str) -> Result<Value, Failed> {
+/// their only way in cannot be removed. A way that somebody switched off for them is none, as Identity's own
+/// database says it, because Auth's copy may be behind.
+pub async fn listed(
+    db: &Pool,
+    identity: &Pool,
+    providers: &Providers,
+    user: &str,
+) -> Result<Value, Failed> {
     let items = rows::all(db, LISTED, &[Bind::Text(user)]).await?;
     let mut ways = vec![];
     if let Some(first) = items.first() {
         let first = first.get("id").and_then(Value::as_str);
         let first = first.ok_or_else(rows::unread)?;
+        let off = switched_off(identity, user).await?;
         ways = by_email(db, user, first).await?;
-        let logins = logins(db, providers, user).await?;
-        ways.extend(logins.into_iter().map(|(provider, _)| provider));
+        ways.retain(|way| !off.has(way));
+        if !off.has(COMPANY) {
+            let logins = logins(db, providers, user).await?;
+            ways.extend(logins.into_iter().map(|(provider, _)| provider));
+        }
     }
     Ok(told(items, ways))
 }
@@ -87,19 +99,21 @@ async fn by_email(db: &Pool, user: &str, passkey: &str) -> Result<Vec<&'static s
     Ok(BY_EMAIL.into_iter().filter(has).collect())
 }
 
-/// Whether they can sign in by email without a passkey, as whoever has the transaction sees it.
+/// Whether they can sign in by email without a passkey, as whoever has the transaction sees it. None that is `off`
+/// counts.
 pub async fn has_another_way(
     session: &mut Session,
     user: &str,
     passkey: &str,
+    off: &SwitchedOff,
 ) -> Result<bool, Ended> {
     let of = [(&user as _, Type::TEXT), (&passkey as _, Type::TEXT)];
     let rows = session.query(OTHER_WAYS, &of).await.map_err(late)?;
     let Some(row) = rows.first() else {
         return Ok(false);
     };
-    for at in 0..BY_EMAIL.len() {
-        if column::<Option<bool>>(row, at)? == Some(true) {
+    for (at, way) in BY_EMAIL.iter().enumerate() {
+        if column::<Option<bool>>(row, at)? == Some(true) && !off.has(way) {
             return Ok(true);
         }
     }

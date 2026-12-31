@@ -117,6 +117,8 @@ describe("parseBinaryReport", () => {
     outcome: "completed",
     steps: 3,
     processed: 40,
+    milliseconds: 900,
+    longestStepMilliseconds: 400,
     ...extra,
   });
   const report = (groups: unknown[], target = "inventory", reference: unknown = [], history: unknown = []) =>
@@ -138,6 +140,16 @@ describe("parseBinaryReport", () => {
     ]);
     expect(parsed.reference).toEqual([{ table: "inventory_reference", rows: 3 }]);
     expect(parsed.history).toEqual([{ streams: "inventory.channel-stock-allocation-", events: 40, later: 1 }]);
+  });
+
+  it("knows every word with which the binary names a failure", () => {
+    const binary = readFileSync(new URL("../native/src/bin/native-group-census.rs", import.meta.url), "utf8");
+    const words = [...binary.matchAll(/^\s+Error::\w+ => "([a-z-]+)",$/gmu)].map((match) => match[1]);
+    expect(words).toEqual(expect.arrayContaining(["source", "overrun", "waiting"]));
+    for (const error of words) {
+      const failed = report([entry("allocation", { outcome: "failed", error }), entry("hold")]);
+      expect(parseBinaryReport(failed, plan).groups[0]!.error).toBe(error);
+    }
   });
 
   it("refuses a history entry other than a distinct stream prefix and its event counts", () => {
@@ -213,6 +225,11 @@ describe("parseBinaryReport", () => {
     expect(() => parseBinaryReport(report([entry("allocation", { processed: -1 }), entry("hold")]), plan)).toThrow(
       "unexpected group entry",
     );
+    for (const time of ["milliseconds", "longestStepMilliseconds"])
+      for (const bad of [undefined, -1, 0.5, "1"])
+        expect(() => parseBinaryReport(report([entry("allocation", { [time]: bad }), entry("hold")]), plan)).toThrow(
+          "unexpected group entry",
+        );
     expect(() => parseBinaryReport(report([entry("allocation", { checkpoints: ["1"] }), entry("hold")]), plan)).toThrow(
       "unexpected group entry",
     );

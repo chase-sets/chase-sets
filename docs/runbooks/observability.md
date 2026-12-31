@@ -31,7 +31,7 @@ and OTLP URLs. Grafana uses local-only default credentials `admin` / `admin`.
 `platform-api` reads standard OpenTelemetry-style environment variables:
 
 - `OBSERVABILITY_ENABLED`: set to `false` to disable OTel startup.
-- `OTEL_SERVICE_NAME`: defaults to `platform-api`.
+- `OTEL_SERVICE_NAME`: defaults to `platform-api`. The native host in the same pod reports as `platform-api-native`, so a query for the API names both.
 - `OTEL_SERVICE_VERSION`: deployment version shown in traces and metrics.
 - `OTEL_EXPORTER_OTLP_ENDPOINT`: defaults to `http://localhost:4318`.
 - `OTEL_EXPORTER_OTLP_HEADERS`: comma-separated OTLP HTTP headers for protected collectors, for example `X-Chase-Sets-Observability-Token=<token>`.
@@ -204,7 +204,7 @@ sum by (route_path, target_context, projection, source_context, state, last_erro
 The matching Loki log query is:
 
 ```logql
-{service_name="platform-api"} | json | type="read-after-write.freshness"
+{service_name=~"platform-api|platform-api-native"} | json | type="read-after-write.freshness"
 ```
 
 Treat a freshness alert as customer-affecting when the route is a critical handoff and the browser cannot reach either the intended page or route-owned temporary recovery. For guest Buy Now, follow [Projection Freshness Audit](./projection-freshness-audit.md) before changing route tuning.

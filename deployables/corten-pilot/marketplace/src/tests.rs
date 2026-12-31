@@ -772,7 +772,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 actor(&["offers.view", "listings.view", "offers.manage", "orders.view", "orders.manage"])
             }
             // The account's shipments, as a buyer and as the seller who sends them.
-            "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
+            "shipper" | "shipper_held" => actor(&["fulfillment.view", "fulfillment.manage"]),
             // A seller who prints slips and may open the storage locations their sender comes from.
             "stock_shipper" => actor(&["fulfillment.view", "fulfillment.manage", "inventory.view"]),
             "pick_support" => actor(&["fulfillment.view", "support.view","support.manage"]),
@@ -12539,11 +12539,14 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_unread" => return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         "ord_free" | "ord_free_pair" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_held" => order(rest, "pending-reservation", None),
-        // `ord_dispute_<state>` is paid and its payment disputed; `..._done` is cancelled too.
+        // `ord_dispute_<state>` is paid and its payment disputed; `..._started` is past packing too, and
+        // `..._done` cancelled.
         _ if rest.starts_with("ord_dispute_") => {
-            let state = rest.trim_start_matches("ord_dispute_").trim_end_matches("_done");
+            let state = rest.trim_start_matches("ord_dispute_").trim_end_matches("_done").trim_end_matches("_started");
             let mut disputed = if rest.ends_with("_done") {
                 order(rest, "cancelled", Some("already-cancelled"))
+            } else if rest.ends_with("_started") {
+                order(rest, "ready-for-fulfillment", Some("fulfillment-started"))
             } else {
                 order(rest, "ready-for-fulfillment", None)
             };
@@ -13255,9 +13258,20 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
             "Your order goes on as usual. Any refund from us waits",
             "You can still ship. The bank’s question doesn’t take any money",
         ),
-        ("open", "Your bank decides how the dispute ends.", "don’t ship it yet."),
-        ("won", "Your bank closed it without returning the money.", "you can now."),
-        ("lost", "returned the disputed amount.", "don’t ship it."),
+        (
+            "open",
+            "until then. The seller can’t send this order before that.",
+            "until then. You can’t pack or ship this order before that.",
+        ),
+        ("won", "Your bank closed it without returning the money.", "You can ship this order now."),
+        ("lost", "returned the disputed amount. The seller can’t send this order.", "You can’t ship this order."),
+        (
+            "open_started",
+            "If the seller hasn’t sent this order yet, they can’t before that.",
+            "shipped this order, you can’t before that.",
+        ),
+        ("won_started", "Your bank closed it without returning the money.", "If you haven’t shipped this order, you can now."),
+        ("lost_started", "If the seller hasn’t sent this order yet, they can’t now.", "shipped this order, you can’t now."),
         ("inquiry_done", "Any refund from us waits", "Any refund to the buyer waits until the bank has closed"),
         ("open_done", "Any refund from us waits until then.", "Any refund to the buyer waits until the bank has decided."),
         ("won_done", "Your bank closed it without returning the money.", "without returning the money to the buyer."),
@@ -13271,20 +13285,43 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
             assert_eq!(page.matches(words).count(), 1, "{side} {order}: {page}");
             assert!(page.contains(day), "{side} {order}: {page}");
             // Nothing is left to ship on a cancelled sale, so it says nothing about shipping it.
-            assert!(!order.ends_with("_done") || !page.contains("haven’t shipped this order"), "{side} {order}: {page}");
+            assert!(!order.ends_with("_done") || !page.contains("this order, you can"), "{side} {order}: {page}");
             // Money the bank gave back is not on its way to the seller.
-            let lost = side == "sales" && order == "lost";
+            let lost = side == "sales" && matches!(order, "lost" | "lost_started");
             assert_eq!(page.contains("You don’t get this amount"), lost, "{side} {order}: {page}");
             assert!(!lost || !page.contains("This went to your balance as pending"), "{side} {order}: {page}");
         }
-        // While the money may not come back, the page doesn't open with packing the order.
-        let (_, _, html) = pilot.send(get(&format!("/account/sales/ord_dispute_{order}"), Some("merchant"))).await;
-        let now = html.split_once(r#"id="order-now""#).unwrap().1.split_once("</h2>").unwrap().0;
-        assert_eq!(
-            now.contains("This payment is disputed") || now.contains("The dispute was lost"),
-            matches!(order, "open" | "lost"),
-            "{order}: {now}"
-        );
+        // While the order can't be packed, neither page opens with packing it.
+        for (side, session) in [("purchases", "shopper"), ("sales", "merchant")] {
+            let (_, _, html) = pilot.send(get(&format!("/account/{side}/ord_dispute_{order}"), Some(session))).await;
+            let now = html.split_once(r#"id="order-now""#).unwrap().1.split_once("</h2>").unwrap().0;
+            let titles = ["This payment is disputed", "Your bank returned the money", "The dispute was lost"];
+            let held = matches!(order, "open" | "lost");
+            assert_eq!(titles.iter().any(|title| now.contains(title)), held, "{side} {order}: {now}");
+            assert!(!held || !text(&html).contains("until they do"), "{side} {order}: {html}");
+        }
+    }
+    // Cancelling says what becomes of the money, and that a seller who can't ship is not blamed for it.
+    for (order, buyer, seller, counts) in [
+        ("inquiry", "If you’ve paid, we refund you.", "If they’ve paid, we refund them in full.", true),
+        ("open", "Any refund from us waits until your bank has decided", "Any refund waits until their bank has decided", false),
+        (
+            "lost",
+            "Your bank has already returned the disputed amount",
+            "Their bank has already returned the disputed amount",
+            false,
+        ),
+    ] {
+        for (side, session, words) in [("purchases", "shopper", buyer), ("sales", "merchant", seller)] {
+            let (_, _, html) = pilot.send(get(&format!("/account/{side}/ord_dispute_{order}"), Some(session))).await;
+            let dialog =
+                text(html.split_once(r#"id="cancel-text""#).expect("the cancel dialog").1.split_once("</dialog>").unwrap().0);
+            assert!(dialog.contains(words), "{side} {order}: {dialog}");
+            if side == "sales" {
+                assert_eq!(dialog.contains("It counts toward"), counts, "{order}: {dialog}");
+                assert_eq!(dialog.contains("Cancelling now doesn’t count toward"), !counts, "{order}: {dialog}");
+            }
+        }
     }
     let (_, _, html) = pilot.send(get("/account/sales/ord_new", Some("merchant"))).await;
     // Only the sentence on when the money can be paid out names one.
@@ -13822,18 +13859,32 @@ fn recovered(attempt: &str) -> Response {
 
 /// A shipment the seller packs: `shp_wait` awaits its package, `shp_pack` is packing with 2 of 3
 /// packed, `shp_full` is packing with all 3. Charizard's line holds 2. `shp_prints` is packing cards
-/// apart only by their printing (`with_printings`), two of the second. Each read carries the action
-/// plan the API resolves for its status.
+/// apart only by their printing (`with_printings`), two of the second. A dispute of the payment holds
+/// `shp_held`, which awaits its package, `shp_held_packing` and `shp_held_packed`, whose dispute was
+/// lost; `shp_held_label` is held too, and its order was cancelled. Each read carries the action plan
+/// the API resolves for its status.
 fn packing_shipment(id: &str) -> Option<Value> {
     let (status, packed) = match id {
         "shp_wait" => ("awaiting-package", [None, None]),
         "shp_pack" => ("packing", [Some(1), Some(1)]),
         "shp_full" => ("packing", [Some(1), Some(2)]),
         "shp_prints" => ("packing", [None, None]),
+        "shp_held" => ("awaiting-package", [None, None]),
+        "shp_held_packing" => ("packing", [Some(1), Some(2)]),
+        "shp_held_packed" => ("awaiting-label", [Some(1), Some(2)]),
+        "shp_held_label" => ("label-attached", [Some(1), Some(2)]),
         _ => return None,
     };
     let mut detail = shipment(id, status, None);
-    let primary = if status == "packing" { "complete-packing" } else { "start-packing" };
+    let primary = match id {
+        "shp_held_label" => json!("void-label"),
+        _ if id.starts_with("shp_held") => Value::Null,
+        _ if status == "packing" => json!("complete-packing"),
+        _ => json!("start-packing"),
+    };
+    if id.starts_with("shp_held") {
+        detail["payment_hold"] = json!(if id == "shp_held_packed" { "lost" } else { "open" });
+    }
     detail["action_plan"] = json!({ "status": status, "primary": primary, "disclosed": ["raise-exception"], "terminal": false });
     detail["package_status"] = json!("unpacked");
     detail["total_quantity"] = json!(3);
@@ -13876,6 +13927,7 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
         )),
         ("GET", "") => Some(Json(detail).into_response()),
         ("GET", "mutation-recovery") => Some(recovered(attempt)),
+        ("POST", _) if id.starts_with("shp_held") => Some(refusal(StatusCode::CONFLICT, "payment_disputed", HELD_WORDS)),
         ("POST", _) if attempt == SENT_AGAIN => Some(Json(json!({ "shipmentId": id })).into_response()),
         ("POST", _) if attempt == REFUSED_BEHIND => rule("This shipment has moved on."),
         ("POST", _) if attempt == APPLIED_BEFORE => rule("This request was already processed with a different body."),
@@ -13895,6 +13947,10 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
         _ => Some(StatusCode::METHOD_NOT_ALLOWED.into_response()),
     }
 }
+
+/// Fulfillment's answer to a step of a held shipment (`PaymentDisputedError`).
+const HELD_WORDS: &str =
+    "Don't pack or ship this order yet. The buyer's bank disputed its payment, and we'll tell you when that has ended.";
 
 /// A title as long as a promotional card's, to wrap on the narrowest phone.
 const LONG_ITEM: &str = "Monkey D. Luffy (Alternate Art) (Manga) - Awakening of the New Era Booster Pack Promotional Card";
@@ -13932,6 +13988,26 @@ fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMa
     if rest == "/command-center" && *method == Method::GET {
         if waits_for(headers).as_deref() == Some("44") {
             return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "projection_freshness_timeout", "Not caught up."));
+        }
+        if session == "shipper_held" {
+            let mut waiting = item("shp_held", "awaiting-package");
+            waiting["paymentHold"] = json!("open");
+            waiting["plan"] = json!({ "primary": null, "disclosed": ["raise-exception"] });
+            let mut lost = item("shp_held_packed", "awaiting-label");
+            lost["paymentHold"] = json!("lost");
+            lost["plan"] = json!({ "primary": null, "disclosed": ["raise-exception"] });
+            let mut closing = item("shp_held_label", "label-attached");
+            closing["paymentHold"] = json!("open");
+            closing["plan"] = json!({ "primary": "void-label", "disclosed": [] });
+            let buckets = json!([
+                { "id": "ready-to-dispatch", "items": [closing], "count": 1 },
+                { "id": "needs-label", "items": [lost], "count": 1 },
+                { "id": "needs-packing", "items": [waiting], "count": 1 },
+            ]);
+            return Some(
+                Json(json!({ "source": "fulfillment-ship-by", "buckets": buckets, "queue": [], "totalNeedingAttention": 3 }))
+                    .into_response(),
+            );
         }
         if session != "shipper" {
             let empty = ["exceptions", "ready-to-dispatch", "needs-label", "needs-packing"]
@@ -14965,6 +15041,67 @@ fn packing_writes(pilot: &Pilot) -> Vec<(String, String, String)> {
             (c.path.trim_start_matches(SELLER_SHIPMENTS).to_owned(), attempt, c.body)
         })
         .collect()
+}
+
+#[tokio::test]
+async fn a_disputed_payment_keeps_its_shipment_from_being_packed_or_shipped() {
+    let pilot = Pilot::new().await;
+    let (open, lost) = ("Don’t pack or ship this yet", "Don’t ship this The buyer’s bank decided the dispute");
+    // The shipment's page says why nothing comes next, in the place of what would.
+    for (id, title, next) in [
+        ("shp_held", open, "Pack it next."),
+        ("shp_held_packing", open, "Check each item, then finish packing."),
+        ("shp_held_packed", lost, "Buy its label next."),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/sales/shipments/{id}"), Some("shipper"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert_eq!(shown.matches(title).count(), 1, "{id}: {shown}");
+        assert!(!shown.contains(next), "{id}: {shown}");
+        assert!(!html.contains("Start packing</button>") && !html.contains("Resume packing"), "{id}: {html}");
+        assert!(html.contains(r#"value="raise-exception""#), "a problem can still be reported: {html}");
+    }
+    // The packing page offers no packing either.
+    for (id, title) in [("shp_held", open), ("shp_held_packing", open), ("shp_held_packed", lost)] {
+        let (status, _, html) = pilot.send(get(&format!("/account/sales/shipments/{id}/packing"), Some("shipper"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(text(&html).matches(title).count(), 1, "{id}: {html}");
+        for gone in ["/packing/start\"", "/pack\"", "/packing/scan\"", "Continue to label"] {
+            assert!(!html.contains(gone), "{id}, {gone}: {html}");
+        }
+        for form in html.split("/packing/lines/").skip(1) {
+            let controls = &form[form.find("<fieldset").expect("the line's controls")..];
+            assert!(controls[..controls.find('>').unwrap()].contains("disabled"), "{id}: {form}");
+        }
+    }
+    // A page opened before the dispute still sends a step: the answer says why, in place and as a page,
+    // and turns packing off.
+    for script in [true, false] {
+        let line = "/account/sales/shipments/shp_held_packing/packing/lines/spl_2";
+        let (status, _, html) = pilot.send(post(line, "shipper", &format!("attempt={ATTEMPT}&quantity=1"), script)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(html.contains("bank disputed its payment"), "{html}");
+        let forms: Vec<&str> = html.split("/packing/lines/").skip(1).collect();
+        assert!(!forms.is_empty(), "{html}");
+        for form in forms {
+            let controls = &form[form.find("<fieldset").expect("the line's controls")..];
+            assert!(controls[..controls.find('>').unwrap()].contains("disabled"), "{form}");
+        }
+    }
+    // Once the order is cancelled, the seller voids the label instead of waiting for the bank.
+    let (_, _, html) = pilot.send(get("/account/sales/shipments/shp_held_label", Some("shipper"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("The order was cancelled. Void the label") && !shown.contains(open), "{shown}");
+    // In the list the held ones say so and have no next action.
+    let (status, _, html) = pilot.send(get("/account/sales/shipments", Some("shipper_held"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert_eq!((shown.matches(open).count(), shown.matches(lost).count()), (1, 1), "{shown}");
+    assert!(!html.contains("shp_held/packing") && !html.contains(r#"value="buy-label""#), "{html}");
+    assert!(html.contains(r#"value="void-label""#), "{html}");
+    // A shipment no dispute holds says nothing of one.
+    let (_, _, html) = pilot.send(get("/account/sales/shipments/shp_wait", Some("shipper"))).await;
+    assert!(!text(&html).contains("dispute"), "{html}");
 }
 
 #[tokio::test]
@@ -31739,6 +31876,22 @@ fn support_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, b
         ("GET", id) if ended_return(id, session == "case_ended").is_some() => {
             Json(ended_return(id, session == "case_ended").unwrap()).into_response()
         }
+        // A parcel that never arrived, whose payment is disputed before it left: the seller's time stands still.
+        ("GET", "sup_paused") => {
+            let seller = session == "case_seller";
+            Json(json!({
+                "support_request_id": path, "display_reference": "SUP-1002", "order_id": "ord_case",
+                "buyer_account_id": "acc_case_buyer", "seller_account_id": "acc_case_seller", "flow_type": "product-not-received",
+                "status": "waiting-on-seller", "opened_by_account_id": "acc_case_buyer", "opened_by_role": "buyer",
+                "opened_at": "2026-10-26 09:00:00.25+00", "seller_response_due_at": null, "seller_response_paused": true,
+                "flow": { "flowType": "product-not-received", "title": "Product not received",
+                    "automationSummary": "If the seller does not respond by the deadline, the refund is sent.",
+                    "allowedResponses": if seller { json!(["provide-tracking"]) } else { json!([]) } },
+                "participantPolicy": { "nextActor": "seller", "deadlineAt": null,
+                    "actions": if seller { json!([{ "kind": "record-response" }]) } else { json!([]) } },
+            }))
+            .into_response()
+        }
         ("GET", "sup_1" | "sup_offer") => {
             let seller = session == "case_seller";
             let offer = path == "sup_offer";
@@ -31847,6 +32000,21 @@ fn support_writes(pilot: &Pilot) -> Vec<(String, Value, String, String)> {
             )
         })
         .collect()
+}
+
+#[tokio::test]
+async fn a_case_whose_sellers_time_is_paused_says_why_instead_of_a_deadline() {
+    let pilot = Pilot::new().await;
+    for (session, title, words) in [
+        ("case_buyer", "Waiting on seller", "so the seller can’t ship this order and their time to respond is paused."),
+        ("case_seller", "You need to act", "so you can’t ship this order and your time to respond is paused."),
+    ] {
+        let (status, _, html) = pilot.send(get("/account/support/sup_paused", Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(&format!("{title} The payment is disputed, {words}")), "{session}: {shown}");
+        assert!(!shown.contains("deadline"), "{session}: {shown}");
+    }
 }
 
 #[tokio::test]
@@ -32328,6 +32496,7 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         // Support recorded its delivery, so its carrier's own word is an old one.
         "sup_unscanned" => ("expired", "ready", "awaiting-return-inspection"),
         "sup_refunded" => ("delivered", "ready", "return-refund-released"),
+        "sup_declined" | "sup_declined_own" => ("delivered", "ready", "return-refund-declined"),
         _ => return None,
     };
     let mut row = ended_return("sup_failed", buyer)?;
@@ -32343,6 +32512,9 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
     let shipping = &mut row["return_shipping"];
     shipping["status"] = json!(status);
     shipping["label_status"] = json!(label);
+    if base == "sup_declined_own" {
+        shipping["cost_payer"] = json!("buyer");
+    }
     shipping["ship_by_deadline_at"] = json!("2099-01-20 00:00:00+00");
     if label == "pending" {
         for field in ["tracking_identifier", "label_document_url", "postage_amount_cents", "postage_currency"] {
@@ -32589,7 +32761,7 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
         ),
         (
             "sup_back",
-            ["The item is back", "We send your refund after Jan 25, 2099, 12:00 AM UTC."],
+            ["The seller has the item back", "We send your refund after Jan 25, 2099, 12:00 AM UTC."],
             ["The item is back", "The buyer gets the refund after Jan 25, 2099, 12:00 AM UTC."],
         ),
     ] {
@@ -32612,7 +32784,8 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
     // Once the refund is on its way the return is done, and the order's page has the refund.
     for session in ["case_ended", "case_ended_seller"] {
         let shown = text(&case("sup_refunded", session).await);
-        assert!(!shown.contains("The item is back") && !shown.contains("Waiting for the item"), "{shown}");
+        assert!(!shown.contains("item is back") && !shown.contains("has the item back"), "{shown}");
+        assert!(!shown.contains("Waiting for the item"), "{shown}");
         assert!(shown.contains("The order page shows the refund as it goes through."), "{shown}");
     }
 }
@@ -32638,20 +32811,43 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
     let buyer = case("sup_objected", "case_ended").await;
     assert!(buyer.contains("Your refund waits until support has decided.") && !buyer.contains("We send your refund"), "{buyer}");
     for shown in [&seller, &buyer] {
-        assert!(shown.contains("The item is back, and support has to decide"), "{shown}");
         assert!(shown.contains("Waiting for support to decide") && !shown.contains("item to be checked"), "{shown}");
+        assert!(shown.contains("If support decides against a refund, the item is still"), "{shown}");
+    }
+    assert!(seller.contains("The item is back, and support has to decide"), "{seller}");
+    assert!(buyer.contains("The seller has the item back, and support has to decide"), "{buyer}");
+    // Support decided against a refund: the item is still the buyer's.
+    let seller = case("sup_declined", "case_ended_seller").await;
+    assert!(seller.contains("The item is still the buyer’s, so you must offer to send it back."), "{seller}");
+    let buyer = case("sup_declined", "case_ended").await;
+    assert!(buyer.contains("The seller has the item, but it’s still yours, so they must offer to send it back."), "{buyer}");
+    for shown in [&seller, &buyer] {
+        assert!(shown.contains("Support will tell you who pays.") && !shown.contains("item is back"), "{shown}");
+        assert!(shown.contains("Support decided against a refund") && shown.contains("No refund"), "{shown}");
+        assert!(shown.contains("unless the refund was refused because of a mistake by us"), "{shown}");
+        assert!(shown.contains("we’ll look at the refund again") && shown.contains("Contact support"), "{shown}");
+        assert!(!shown.contains("has to decide") && shown.contains("deducted from the seller balance"), "{shown}");
+    }
+    // The return's postage that the buyer pays comes off a refund, and there is none.
+    for session in ["case_ended", "case_ended_seller"] {
+        let shown = case("sup_declined_own", session).await;
+        assert!(shown.contains("against a refund") && !shown.contains("will be deducted"), "{session}: {shown}");
     }
     // A refund that goes with a remedy is sent on the remedy's terms, so no day is promised for it.
     for (id, progress) in [
         ("sup_back_remedied", "Refund in progress"),
         ("sup_objected_remedied", "Refund in progress"),
         ("sup_back_proposed", "Waiting for support to decide"),
+        // Support looked at the refund again and gave it as a remedy.
+        ("sup_declined_remedied", "Refund in progress"),
     ] {
         for session in ["case_ended", "case_ended_seller"] {
             let shown = case(id, session).await;
             assert!(shown.contains("The item is back") && shown.contains(progress), "{id}, {session}: {shown}");
             assert!(
-                !shown.contains("refund after Jan 25, 2099") && !shown.contains("refund waits until"),
+                !shown.contains("refund after Jan 25, 2099")
+                    && !shown.contains("refund waits until")
+                    && !shown.contains("against a refund"),
                 "{id}, {session}: {shown}"
             );
             let timing = shown.contains("The refund can be submitted after Chase Sets receives and checks the item.");
