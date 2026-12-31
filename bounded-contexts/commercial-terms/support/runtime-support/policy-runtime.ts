@@ -37,7 +37,11 @@ import {
   listPolicyDocumentHistory,
   listPolicyRegistry,
 } from "@chase-sets/platform-policy/queries";
-import { replacePolicyDocument, revisePolicyDocumentInForce } from "@chase-sets/platform-policy/replacement";
+import {
+  createPolicyDocumentOutOfForce,
+  replacePolicyDocument,
+  revisePolicyDocumentInForce,
+} from "@chase-sets/platform-policy/replacement";
 import { createPolicyResolver, type ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import {
@@ -429,10 +433,7 @@ export function createCommercialTermsPolicyRuntime(
       if (params.status === "active") {
         return replacePolicyDocument(deps, definition, { ...params, replacesDocumentId: null }, context);
       }
-      const documentId = createId("pol");
-      const command = buildCreatePolicyDocumentCommand(definition, { ...params, documentId });
-      const result = await commandHandler({ streamId: policyDocumentStreamId(documentId), command, context });
-      return { documentId, version: result.version };
+      return createPolicyDocumentOutOfForce(deps, definition, params, context);
     },
     async revisePolicyDocument(definition, documentId, params, context) {
       if (params.status === "active") {

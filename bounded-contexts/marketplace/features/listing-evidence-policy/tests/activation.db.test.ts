@@ -285,6 +285,40 @@ describeDb("Listing Evidence Policy drafts on a real database", () => {
     expect([...(await rows()).values()].filter((row) => row.status === "active")).toHaveLength(1);
   });
 
+  it("refuses a create that read the policy before another one was stored, shown and put in force", async () => {
+    const value = { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, lifecycle: "active" as const };
+    const params = { value, effectiveFrom: startsAt, effectiveUntil: null, actorUserId: "usr_admin" };
+    const create = (by: PolicyRuntime, status: "active" | "inactive") =>
+      by.createPolicyDocument(marketplaceListingEvidencePolicy, { ...params, status }, context);
+    let resume: () => void = () => {};
+    const stored = new Promise<void>((resolve) => (resume = resolve));
+    let hasRead: () => void = () => {};
+    const read = new Promise<void>((resolve) => (hasRead = resolve));
+    const slow = createPolicyRuntime({
+      eventStore: store(),
+      db: {
+        query: async (sql: string, values: readonly unknown[]) => {
+          const result = await db().query(sql, values as never);
+          hasRead();
+          await stored;
+          return result;
+        },
+      } as never,
+      commitSourceContextName: "marketplace",
+    });
+
+    const late = expect(create(slow, "active")).rejects.toThrow("changed a moment ago");
+    await read;
+    const { documentId } = await create(policies, "inactive");
+    await project();
+    const active = { ...params, status: "active" as const };
+    await policies.revisePolicyDocument(marketplaceListingEvidencePolicy, documentId, active, context);
+    resume();
+    await late;
+
+    expect(await events()).toHaveLength(2);
+  });
+
   it("replaces a policy an earlier release ended without a successor", async () => {
     const old = await policyInForce(startsAt);
     const draft = await validatedDraft("Successor");
