@@ -99,16 +99,8 @@ jobs:
 
           # Terraform diagnostics and saved plans can contain secret data; never publish them.
           if ! terraform init -input=false -lock=false -lockfile=readonly \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config="key=landing/${TARGET_ENVIRONMENT}.tfstate" \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true >"$scratch/init.log" 2>&1; then
+            -backend-config=../spaces.s3.tfbackend \
+            -backend-config="key=landing/${TARGET_ENVIRONMENT}.tfstate" >"$scratch/init.log" 2>&1; then
             echo "Could not initialize the selected remote backend or locked provider." >&2
             exit 1
           fi
