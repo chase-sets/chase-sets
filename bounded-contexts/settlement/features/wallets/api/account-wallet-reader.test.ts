@@ -11,7 +11,14 @@ const context = {
   tenantId: "tnt_test" as never,
   audit: { performedByUserId: "usr_test" as never, forAccountId: SELLER as never },
 };
-const EMPTY = { currencyCode: "usd", available: "0.00", pending: "0.00", prepaid: "0.00", unfinished: false };
+const EMPTY = {
+  currencyCode: "usd",
+  available: "0.00",
+  pending: "0.00",
+  prepaid: "0.00",
+  unfinished: false,
+  payoutUnderWay: false,
+};
 
 function setup() {
   const wallets = createWalletRuntime({
@@ -21,6 +28,10 @@ function setup() {
     prepaidBalanceEnabled: () => true,
   });
   const waitingFundingFacts = vi.fn(async (_accountId: string) => false);
+  const unfinishedPayouts = vi.fn(async (payoutIds: readonly string[]) => ({
+    underWay: payoutIds.length > 0,
+    failed: false,
+  }));
   const post = (id: string, amount: string, options: object = {}) =>
     wallets.postEntry(
       {
@@ -48,7 +59,8 @@ function setup() {
       },
       context,
     );
-  return { wallets, post, fund, waitingFundingFacts, reader: createAccountWalletReader(wallets, waitingFundingFacts) };
+  const reader = createAccountWalletReader(wallets, waitingFundingFacts, unfinishedPayouts);
+  return { wallets, post, fund, waitingFundingFacts, unfinishedPayouts, reader };
 }
 
 describe("what an account's wallet holds", () => {
@@ -71,6 +83,7 @@ describe("what an account's wallet holds", () => {
       pending: "3.00",
       prepaid: "25.00",
       unfinished: false,
+      payoutUnderWay: false,
     });
   });
 
@@ -112,5 +125,48 @@ describe("what an account's wallet holds", () => {
     waitingFundingFacts.mockResolvedValue(true);
     expect(await reader.read(SELLER)).toEqual({ ...EMPTY, unfinished: true });
     expect(waitingFundingFacts).toHaveBeenCalledWith(SELLER);
+  });
+
+  it("sees added money that is recorded while the wallet is being read", async () => {
+    const { reader, wallets, fund, waitingFundingFacts } = setup();
+    let waiting = true;
+    // A worker records the waiting report and then removes it, after the first of the two reads was made.
+    const recordWaiting = async () => {
+      if (!waiting) return;
+      await fund();
+      waiting = false;
+    };
+    const load = wallets.loadWalletState;
+    vi.spyOn(wallets, "loadWalletState").mockImplementation(async (accountId) => {
+      const state = await load(accountId);
+      await recordWaiting();
+      return state;
+    });
+    waitingFundingFacts.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return waiting;
+    });
+    const read = await reader.read(SELLER);
+    expect(read.unfinished || read.prepaid !== "0.00").toBe(true);
+  });
+
+  it("says a payout is under way until its money has arrived or is back in the balance", async () => {
+    const { reader, post, unfinishedPayouts } = setup();
+    const ofPayout = { kind: "payout", payoutId: "pyo_1" };
+    await post("led_1", "10.00");
+    await post("led_2", "9.75", { ...ofPayout, direction: "debit" });
+    await post("led_3", "0.25", { ...ofPayout, kind: "fee", direction: "debit" });
+    expect(await reader.read(SELLER)).toEqual({ ...EMPTY, payoutUnderWay: true });
+    expect(unfinishedPayouts).toHaveBeenLastCalledWith(["pyo_1"]);
+
+    unfinishedPayouts.mockResolvedValueOnce({ underWay: false, failed: false });
+    expect(await reader.read(SELLER)).toEqual(EMPTY);
+    unfinishedPayouts.mockResolvedValueOnce({ underWay: false, failed: true });
+    expect(await reader.read(SELLER)).toEqual({ ...EMPTY, unfinished: true });
+
+    await post("led_4", "9.75", { ...ofPayout, direction: "credit" });
+    await post("led_5", "0.25", { ...ofPayout, kind: "fee", direction: "credit" });
+    expect(await reader.read(SELLER)).toEqual({ ...EMPTY, available: "10.00" });
+    expect(unfinishedPayouts).toHaveBeenLastCalledWith([]);
   });
 });
