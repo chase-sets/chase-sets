@@ -2581,7 +2581,7 @@ fn labels_are_voided_as_the_incumbent_does() {
 }
 const BASE: &str = "/api/marketplace";
 
-/// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
+/// What the TypeScript still answers: it draws labels as sheets, and keeps files.
 const LEFT: [&str; 2] = [
     "POST /api/marketplace/account/sales/channel-postage/labels",
     "POST /api/marketplace/operations/return-intake/evidence",
