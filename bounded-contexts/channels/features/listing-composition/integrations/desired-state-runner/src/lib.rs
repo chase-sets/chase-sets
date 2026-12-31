@@ -157,7 +157,7 @@ pub enum Work {
 
 /// The checkpoints of the four groups that write what a listing is composed from.
 pub const MARKETPLACE_FACTS_KEY: &str = "channel-marketplace-publication-facts:marketplace:v1";
-pub const CATALOG_FACTS_KEY: &str = "channel-catalog-publication-facts:catalog:v1";
+pub const CATALOG_FACTS_KEY: &str = "channel-catalog-publication-facts:catalog:v2";
 pub const INVENTORY_FACTS_KEY: &str = "channel-inventory-publication-facts:inventory:v2";
 pub const CHANNELS_FACTS_KEY: &str = "channel-owned-publication-state:channels:v1";
 
