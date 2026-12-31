@@ -1,7 +1,7 @@
 //! What `createStripePaymentProcessorGateway` asks Stripe about the refunds of a payment, and
 //! how it has Stripe make one. Nothing is asked twice: what came of a request whose answer
 //! did not come is the caller's to look up.
-use super::{Error, LIMIT, Stripe, payments::text, whole};
+use super::{Error, LIMIT, Stripe, creation::named, payments::text, whole};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -18,8 +18,7 @@ pub struct NewRefund<'a> {
     pub intent: &'a str,
     pub payment_id: &'a str,
     pub refund_id: &'a str,
-    /// The orders it is for, joined by commas.
-    pub order_ids: &'a str,
+    pub order_ids: &'a [&'a str],
     /// In minor units.
     pub amount: i64,
     pub reason: &'a str,
@@ -161,19 +160,33 @@ pub struct Listed {
     pub currency: Option<String>,
 }
 
+/// A refund that Stripe made of a payment and has neither failed nor cancelled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    pub reference: String,
+    /// The one it was asked for as, if it says so.
+    pub refund_id: Option<String>,
+    /// In minor units.
+    pub amount: i64,
+    /// None for one that cannot be read.
+    pub currency: Option<String>,
+}
+
 impl Stripe {
     /// Asks for a refund.
     pub async fn refund(&self, refund: &NewRefund<'_>) -> Result<Made, NotMade> {
         let amount = refund.amount.to_string();
+        let (orders, is_whole) = named(refund.order_ids);
         let mut form = vec![
             ("payment_intent", refund.intent),
             ("amount", &amount),
             ("reason", "requested_by_customer"),
             ("metadata[payment_id]", refund.payment_id),
             ("metadata[refund_id]", refund.refund_id),
-            ("metadata[order_ids]", refund.order_ids),
-            ("metadata[refund_reason]", refund.reason),
+            ("metadata[order_ids]", &orders),
         ];
+        form.extend((!is_whole).then_some(("metadata[order_ids_truncated]", "true")));
+        form.push(("metadata[refund_reason]", refund.reason));
         form.extend(refund.purpose.map(|purpose| ("metadata[purpose]", purpose)));
         let request = self.writing(&["refunds"]).map_err(NotMade::Unsure)?;
         let request = request
@@ -242,6 +255,45 @@ impl Stripe {
             return Err(Error::Unreadable);
         }
         Ok(held.into_iter().next())
+    }
+
+    /// Every refund Stripe holds of the payment `payment_id`, which it knows by `reference`,
+    /// a payment intent or a Checkout Session (`retrievePaymentRefunds`). An error unless the
+    /// whole list can be read, or when `refund_id` is there as another payment's.
+    pub async fn refunds_held(
+        &self,
+        payment_id: &str,
+        refund_id: &str,
+        reference: &str,
+    ) -> Result<Vec<Held>, Error> {
+        let intent = match reference.starts_with("cs_") {
+            true => self.intent_of(reference).await?.ok_or(Error::Unreadable)?,
+            false => reference.to_owned(),
+        };
+        let query = [("payment_intent", &*intent)];
+        let (refunds, _) = self.list(&["refunds"], &query).await?;
+        let mut held = Vec::new();
+        for refund in &refunds {
+            let id = refund["id"].as_str().filter(|id| !id.is_empty());
+            let status = refund["status"].as_str().filter(|of| !of.is_empty());
+            let (Some(reference), Some(status), Some(amount)) = (id, status, amount(refund)) else {
+                return Err(Error::Unreadable);
+            };
+            if matches!(Status::of(Some(status)), Status::Failed | Status::Cancelled) {
+                continue;
+            }
+            let own = text(&refund["metadata"], "refund_id")?;
+            if own == Some(refund_id) && refund["metadata"]["payment_id"] != payment_id {
+                return Err(Error::Unreadable);
+            }
+            held.push(Held {
+                reference: reference.to_owned(),
+                refund_id: own.map(str::to_owned),
+                amount,
+                currency: currency(refund),
+            });
+        }
+        Ok(held)
     }
 
     async fn the_refund(&self, reference: &str) -> Result<Value, Error> {

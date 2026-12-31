@@ -386,8 +386,9 @@ export function createSourceObservationIntegrationJobRuntime({
         (job) =>
           JSON.stringify(job.scope) === JSON.stringify(scope) &&
           job.reapplyProfileMode === reapplyProfileMode &&
-          integrationProfileSnapshotKey(job.profileSnapshot, job.jobId) ===
-            integrationProfileSnapshotKey(profileSnapshot, "new integration job"),
+          ((!job.profileSnapshot && !profileSnapshot) ||
+            integrationProfileSnapshotKey(job.profileSnapshot, job.jobId) ===
+              integrationProfileSnapshotKey(profileSnapshot, "new integration job")),
       );
     if (existingJob) {
       return existingJob;
