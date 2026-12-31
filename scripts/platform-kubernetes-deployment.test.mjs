@@ -7766,7 +7766,7 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
                 {
                   name: "platform-api-native",
                   requests: { cpu: "25m", memory: "32Mi" },
-                  limits: { cpu: "1", memory: "128Mi" },
+                  limits: { cpu: "1", memory: "160Mi" },
                 },
               ]
             : [],
