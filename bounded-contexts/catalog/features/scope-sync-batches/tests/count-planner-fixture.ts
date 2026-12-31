@@ -13,40 +13,50 @@ import {
 } from "../../source-observations/api/providers/provider-option-query-cache";
 import { readScrydexCountSource, scrydexCountQuery } from "../../source-observations/api/providers/scrydex/adapter";
 import type { ScrydexCountEvidence, ScrydexCountQuery, ScrydexCountSource } from "../domain/count-acquisition";
-import { countCaptureKindUnitKeys, countCaptureUnitKeys, type CountCaptureKind } from "../domain/count-capture-plan";
 import { createScopeSyncBatchPlanner } from "../api/planner";
 
-// Synthetic capture-scope fixture: one One Piece OP01 English scope and its three
+type CountKind = ScrydexCountQuery["kind"];
+export const countUnitKeys = [
+  "scrydex:one-piece:set:reference-data",
+  "scrydex:one-piece:single-card:source-observation-import",
+  "scrydex:one-piece:sealed-product:source-observation-import",
+] as const;
+const countKindUnitKeys = { cards: countUnitKeys[1], sealed: countUnitKeys[2] } as const satisfies Record<
+  CountKind,
+  (typeof countUnitKeys)[number]
+>;
+
+// Synthetic fixture: one One Piece OP01 English scope and its three
 // Scrydex units, read through the real count reader at one fixed instant.
-export const captureNow = "2026-10-13T08:04:10.000Z";
-export const captureScopeRecordId = "scope-synthetic-op01";
-export const captureContext: EventStoreContext = {
+export const countNow = "2026-10-13T08:04:10.000Z";
+export const countScopeRecordId = "scope-synthetic-op01";
+export const countContext: EventStoreContext = {
   tenantId: "tnt_synthetic_9584",
   audit: { performedByUserId: "usr_synthetic_9584", forAccountId: "acc_synthetic_9584" },
 };
 const profileKeys = {
   cards: "one-piece-card-print-source-observation",
   sealed: "one-piece-sealed-product-source-observation",
-} as const satisfies Record<CountCaptureKind, string>;
-const totals = { cards: 121, sealed: 7 } as const satisfies Record<CountCaptureKind, number>;
+} as const satisfies Record<CountKind, string>;
+const totals = { cards: 121, sealed: 7 } as const satisfies Record<CountKind, number>;
 
-export function captureCountQuery(kind: CountCaptureKind): ScrydexCountQuery {
+export function syntheticCountQuery(kind: CountKind): ScrydexCountQuery {
   return scrydexCountQuery({
     environment: "staging",
     accountRevision: "synthetic-revision",
     productDomain: "one-piece",
     profileKey: profileKeys[kind],
     profileVersion: "2026.06.22",
-    unitKey: countCaptureKindUnitKeys[kind],
+    unitKey: countKindUnitKeys[kind],
     kind,
     languageCode: "en",
     parentValue: "OP01",
   });
 }
 
-export function pageOneEvidence(kind: CountCaptureKind, overrides: Partial<ScrydexCountEvidence> = {}) {
+export function pageOneEvidence(kind: CountKind, overrides: Partial<ScrydexCountEvidence> = {}) {
   return {
-    query: captureCountQuery(kind),
+    query: syntheticCountQuery(kind),
     validationKind: "page-1-count",
     sourceId: `synthetic-${kind}-debit`,
     totalCount: totals[kind],
@@ -60,8 +70,8 @@ export function pageOneEvidence(kind: CountCaptureKind, overrides: Partial<Scryd
 }
 
 // An option-query cache record the reader accepts as complete for `kind`.
-export function completeCacheRecord(kind: CountCaptureKind, fetchedAt: string): CatalogProviderOptionQueryCacheRecord {
-  const query = captureCountQuery(kind);
+export function completeCacheRecord(kind: CountKind, fetchedAt: string): CatalogProviderOptionQueryCacheRecord {
+  const query = syntheticCountQuery(kind);
   const request: CatalogProviderOptionQueryRequest = {
     providerKey: "scrydex",
     profileKey: query.profileKey,
@@ -105,41 +115,41 @@ export function completeCacheRecord(kind: CountCaptureKind, fetchedAt: string): 
 
 // The real reader over synthetic count evidence and cache records. `read` lets a
 // hostile case replace one unit's read; by default every unit reads once.
-export function createCaptureReaderFixture(
+export function createCountReaderFixture(
   input: {
-    counts?: Partial<Record<CountCaptureKind, unknown>>;
-    caches?: Partial<Record<CountCaptureKind, CatalogProviderOptionQueryCacheRecord>>;
+    counts?: Partial<Record<CountKind, unknown>>;
+    caches?: Partial<Record<CountKind, CatalogProviderOptionQueryCacheRecord>>;
   } = {},
 ) {
   const counts = input.counts ?? { cards: pageOneEvidence("cards"), sealed: pageOneEvidence("sealed") };
-  const now = vi.fn(() => new Date(captureNow));
+  const now = vi.fn(() => new Date(countNow));
   const countReader = { read: vi.fn(async (query: ScrydexCountQuery) => (counts[query.kind] ?? null) as never) };
   const cacheStore: CatalogProviderOptionQueryCacheStore = {
     read: vi.fn(async (request) => input.caches?.[request.queryKind === "cards" ? "cards" : "sealed"] ?? null),
     write: vi.fn(async () => {
-      throw new Error("The capture reader fixture never writes.");
+      throw new Error("The count reader fixture never writes.");
     }),
   };
   const options = { now, countReader, cacheStore };
   return { now, countReader, cacheStore, read: (query: ScrydexCountQuery) => readScrydexCountSource(query, options) };
 }
 
-type UnitRead = (kind: CountCaptureKind) => Promise<ScrydexCountSource | null>;
+type UnitRead = (kind: CountKind) => Promise<ScrydexCountSource | null>;
 
-// The real batch planner over the capture scope. Its scope preview stands in for
+// The real batch planner over that scope. Its scope preview stands in for
 // adapter planning and estimates each count unit from `readUnit`.
-export function createCapturePlannerFixture(readUnit: UnitRead, mappingVersion?: { value: string }) {
+export function createCountPlannerFixture(readUnit: UnitRead, mappingVersion?: { value: string }) {
   // node-postgres returns timestamptz columns as Date, whatever the row type says.
   const record = {
-    scope_record_id: captureScopeRecordId,
+    scope_record_id: countScopeRecordId,
     product_domain: "one-piece",
     scope_kind: "set",
     lifecycle_status: "active",
     updated_at: new Date("2026-10-13T07:00:00.000Z"),
   };
-  const mappings = countCaptureUnitKeys.map((unitKey, index) => ({
+  const mappings = countUnitKeys.map((unitKey, index) => ({
     mapping_id: `mapping-synthetic-${index}`,
-    scope_record_id: captureScopeRecordId,
+    scope_record_id: countScopeRecordId,
     provider_key: "scrydex",
     unit_key: unitKey,
     product_line_id: null,
@@ -172,9 +182,9 @@ export function createCapturePlannerFixture(readUnit: UnitRead, mappingVersion?:
   const previewCatalogSyncScope = vi.fn<Parameters<typeof createScopeSyncBatchPlanner>[0]["previewCatalogSyncScope"]>(
     async ({ scope, acceptedScopeMappings }) => {
       const units: CatalogSyncProviderParticipationUnit[] = [];
-      for (const unitKey of countCaptureUnitKeys) {
-        const kind = (Object.keys(countCaptureKindUnitKeys) as CountCaptureKind[]).find(
-          (candidate) => countCaptureKindUnitKeys[candidate] === unitKey,
+      for (const unitKey of countUnitKeys) {
+        const kind = (Object.keys(countKindUnitKeys) as CountKind[]).find(
+          (candidate) => countKindUnitKeys[candidate] === unitKey,
         );
         const source = kind && acceptedScopeMappings?.length ? await readUnit(kind) : null;
         const estimatedRequestCount = kind
@@ -228,11 +238,11 @@ export function createCapturePlannerFixture(readUnit: UnitRead, mappingVersion?:
       } satisfies CatalogSyncProviderParticipationPreview;
     },
   );
-  const planner = createScopeSyncBatchPlanner({ db, previewCatalogSyncScope, now: () => captureNow });
+  const planner = createScopeSyncBatchPlanner({ db, previewCatalogSyncScope, now: () => countNow });
   const input = {
-    selection: { mode: "ids" as const, scopeRecordIds: [captureScopeRecordId] },
+    selection: { mode: "ids" as const, scopeRecordIds: [countScopeRecordId] },
     budget: { creditedProviderRequestLimits: { scrydex: 10 } },
-    context: captureContext,
+    context: countContext,
   };
   return { planner, input, previewCatalogSyncScope, db };
 }

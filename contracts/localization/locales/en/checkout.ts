@@ -1,4 +1,6 @@
 export const checkoutEnglishTranslations = {
+  "checkout.support.requestSupport.checkoutConfirmation.stock.unconfirmed":
+    "We couldn't hold the stock for this checkout just now. Nothing was ordered. Try again in a moment.",
   "checkout.support.request.checkout.closed.until.public.launch": "Checkout is closed until public launch.",
   "checkout.routes.accountSellList.managed.offer.refresh.detail":
     "{itemTitle}: this offer's terms are out of date. Refresh the match, then check its price, fees and photos. Your Sell List choice is kept.",
@@ -152,7 +154,9 @@ export const checkoutEnglishTranslations = {
     "Payment setup is still catching up. Review checkout again before payment starts.",
   "checkout.features.sessions.api.route.register.or.sign.in.before.placing.purchase.intent":
     "Register or sign in before submitting an offer.",
-  "checkout.features.sessions.api.route.request.failed": "Request failed.",
+  "checkout.features.sessions.api.route.request.failed": "That didn't work. Check your checkout, then try again.",
+  "checkout.features.sessions.api.route.changed.meanwhile":
+    "Your checkout changed at the same time. Check it, then try again.",
   "checkout.features.sessions.readModel.schema.create.table.if.not.exists.checkout":
     "\nCREATE TABLE IF NOT EXISTS checkout_session_pages (\n  session_id text PRIMARY KEY,\n  buyer_account_id text NOT NULL,\n  source_type text NOT NULL,\n  shipping_option text NOT NULL,\n  lines jsonb NOT NULL DEFAULT '[]'::jsonb,\n  order_ids jsonb NOT NULL DEFAULT '[]'::jsonb,\n  payment_id text NULL,\n  handoff_expires_at timestamptz NULL,\n  created_at timestamptz NOT NULL,\n  updated_at timestamptz NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS checkout_session_pages_buyer_idx\n  ON checkout_session_pages (buyer_account_id, updated_at DESC, session_id DESC);\n",
   "checkout.features.sessions.ui.agentCheckout.total.subtotal": "Subtotal",
@@ -1064,6 +1068,8 @@ export const checkoutEnglishTranslations = {
   "checkout.routes.sellCheckoutSession.confirmation.line.completed": "{itemTitle}: confirmed.",
   "checkout.routes.sellCheckoutSession.confirmation.line.partial":
     "{itemTitle}: part of the quantity is confirmed. The rest stays in your Sell List.",
+  "checkout.routes.sellCheckoutSession.handoff.interrupted":
+    "We couldn't finish this item. Check what happened to it before you try again.",
   "checkout.routes.sellCheckoutSession.handoff.not.attempted": "Not attempted.",
   "checkout.routes.checkoutSession.checkout.marketplace": "Checkout | Marketplace",
   "checkout.routes.checkoutSession.checkout.session.not.found": "Checkout session not found.",
@@ -1094,7 +1100,7 @@ export const checkoutEnglishTranslations = {
   "checkout.routes.checkoutSession.fulfillment.preview.temporarily.unavailable":
     "Checkout totals are temporarily unavailable. Refresh before confirming payment.",
   "checkout.routes.checkoutSession.payment.has.not.started": "Your payment has not started.",
-  "checkout.routes.checkoutSession.request.failed": "Request failed.",
+  "checkout.routes.checkoutSession.request.failed": "That didn't work. Check your checkout, then try again.",
   "checkout.routes.checkoutSession.payment.details.required": "Enter your payment details before selecting Pay now.",
   "checkout.routes.checkoutSession.secure.checkout": "Secure checkout",
   "checkout.routes.checkoutSession.sign.in.to.continue": "Sign in to continue",

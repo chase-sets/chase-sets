@@ -2386,6 +2386,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           }
           readyLines.push(line);
         } catch (error) {
+          // The buyer reads the reason, so only a refusal gives its own words.
+          const isRefusal = error instanceof OrderingDomainError;
+          if (!isRefusal)
+            console.warn("[ordering] a checkout line could not be checked", {
+              checkoutSessionId: params.checkoutSessionId,
+              lineKey,
+              error: error instanceof Error ? error.message : String(error),
+            });
           unavailableLines.push({
             lineKey,
             catalogItemId: line.catalogItemId,
@@ -2393,7 +2401,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             itemTitle: line.itemTitle,
             productSummary: line.productSummary,
             quantity: line.quantity,
-            reason: error instanceof Error ? error.message : "This line cannot be fulfilled.",
+            reason: isRefusal ? error.message : "We couldn't check this item right now. Try again shortly.",
           });
         }
       }
