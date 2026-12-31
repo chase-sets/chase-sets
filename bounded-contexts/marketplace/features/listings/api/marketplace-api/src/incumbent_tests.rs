@@ -966,9 +966,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             CONSENT_TEXT,
-            "export const offerPaymentConsentPublications",
+            "\nconst automaticChargeV1:",
             "",
-            0x7827_dbe4_4170_beaf,
+            0xcf7b_7dab_0acf_2237,
         ),
         (
             HISTORY,
