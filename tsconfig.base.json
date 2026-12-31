@@ -279,9 +279,6 @@
       "@chase-sets/easypost-postage": [
         "./infrastructure/easypost-postage/index.ts"
       ],
-      "@chase-sets/embedded-surface-theme": [
-        "./contracts/embedded-surface-theme/index.ts"
-      ],
       "@chase-sets/event-core": [
         "./contracts/event-core/index.ts"
       ],
