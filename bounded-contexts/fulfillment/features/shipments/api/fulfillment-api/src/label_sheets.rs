@@ -128,7 +128,8 @@ fn unread_by(error: chase_sets_easypost::Error) -> Stop {
 /// Every label at these addresses, in this order.
 async fn sheet(easypost: &EasyPost, size: Size, urls: &[&str]) -> Result<Vec<u8>, Stop> {
     let taken = Taken::default();
-    let reads = urls.iter().map(|url| read(easypost, url, &taken));
+    // Made at once, though each begins only in its turn: a closure kept in the stream is not `Send` here.
+    let reads: Vec<_> = urls.iter().map(|url| read(easypost, url, &taken)).collect();
     let mut documents = stream::iter(reads).buffered(AT_ONCE);
     let mut sheet = Sheet::new(size);
     let mut all = 0;
