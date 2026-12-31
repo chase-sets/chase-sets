@@ -50,6 +50,29 @@ impl fmt::Display for Cents {
     }
 }
 
+/// Why a price has no lock.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unquoted {
+    /// `SalesFeeExceedsPriceError`: the fee is more than the price.
+    Fee,
+    Stopped(Stop),
+}
+
+impl From<Stop> for Unquoted {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl From<Unquoted> for Stop {
+    fn from(unquoted: Unquoted) -> Self {
+        match unquoted {
+            Unquoted::Fee => Self::Poison,
+            Unquoted::Stopped(stop) => stop,
+        }
+    }
+}
+
 /// The seller's `commercial_terms_account_pages` row.
 #[derive(Clone, Debug, Default)]
 pub struct Account {
@@ -101,9 +124,9 @@ impl Terms {
         price: &str,
         seller: &Account,
         at: &str,
-    ) -> Result<Value, Stop> {
+    ) -> Result<Value, Unquoted> {
         if self.schedules.len() > 1 || self.agreements.len() > 1 {
-            return Err(Stop::Poison);
+            return Err(Stop::Poison.into());
         }
         let (schedule, agreement) = (self.schedules.first(), self.agreements.first());
         tranche(units, price, seller, schedule, agreement, at)
@@ -119,17 +142,17 @@ pub fn tranche(
     schedule: Option<&Policy>,
     agreement: Option<&Policy>,
     at: &str,
-) -> Result<Value, Stop> {
+) -> Result<Value, Unquoted> {
     let sells = matches!(
         account.kind.as_deref(),
         Some("personal" | "business" | "enterprise")
     ) && account.status.as_deref() == Some("active");
     if !sells || (schedule.is_none() && agreement.is_none()) {
-        return Err(Stop::Poison);
+        return Err(Stop::Poison.into());
     }
     let free = |p: &Policy| p.bps == Some(0) && p.fixed.as_deref() == Some("0.00");
     if covers(&account.founders, at)? && !agreement.is_some_and(free) {
-        return Err(Stop::Poison);
+        return Err(Stop::Poison.into());
     }
 
     let share = |read: fn(&Policy) -> Option<i32>| {
@@ -161,7 +184,7 @@ pub fn tranche(
 
 /// `requoteMarketplaceListingFeeLock`, normalized: the units of a stored lock at
 /// `price`, by the terms they were locked at.
-pub fn requote(lock: &Value, price: Cents) -> Result<Value, Stop> {
+pub fn requote(lock: &Value, price: Cents) -> Result<Value, Unquoted> {
     let terms = &lock["terms"];
     let whole = |value: &Value| {
         let whole = value.as_f64().filter(|n| n.fract() == 0.0);
@@ -177,14 +200,14 @@ pub fn requote(lock: &Value, price: Cents) -> Result<Value, Stop> {
     // The incumbent reads an amount in every cap that is not null, a missing one
     // too.
     let cap = match terms.get("marketplaceSalesFeeCapAmount") {
-        None => return Err(Stop::Poison),
+        None => return Err(Stop::Poison.into()),
         Some(Value::Null) => None,
         Some(cap) => Some(money(cap)?),
     };
     let units = whole(&lock["unitCount"])?;
     let at = js::trim(text("termsResolvedAt").unwrap_or_default());
     if units < 1 || at.is_empty() {
-        return Err(Stop::Poison);
+        return Err(Stop::Poison.into());
     }
     let locked = Locked {
         bps: share("marketplaceSalesFeePercentageBps")?,
@@ -211,7 +234,7 @@ struct Locked<'a> {
 
 impl Locked<'_> {
     /// The lock of `units` that sell at `amount`. A fee above it is refused.
-    fn quote(self, units: i64, amount: Cents) -> Result<Value, Stop> {
+    fn quote(self, units: i64, amount: Cents) -> Result<Value, Unquoted> {
         let Self {
             bps,
             fixed,
@@ -222,13 +245,13 @@ impl Locked<'_> {
             at,
         } = self;
         if cap == Some(Cents::ZERO) {
-            return Err(Stop::Poison);
+            return Err(Stop::Poison.into());
         }
         // `applyFeeFormula`: the share rounds up to a whole cent.
         let share = Cents::new((amount.0 * i128::from(bps) + 9_999) / 10_000)?;
         let fee = Cents::new(share.0 + fixed.0)?;
         let fee = cap.map_or(fee, |cap| fee.min(cap));
-        let net = Cents::new(amount.0 - fee.0)?;
+        let net = Cents::new(amount.0 - fee.0).map_err(|_| Unquoted::Fee)?;
         let fingerprint = format!(
             "{amount}|{fee}|{net}|{shipping}|{}|{}",
             schedule.unwrap_or_default(),
