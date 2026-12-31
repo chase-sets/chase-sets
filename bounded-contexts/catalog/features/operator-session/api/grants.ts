@@ -123,7 +123,7 @@ export function createOperatorSessionGrants(
       } catch {
         throw authorityUnavailable();
       }
-      if (decision.kind === "denied" && decision.reason === "authority-unavailable") {
+      if (decision?.kind === "denied" && decision.reason === "authority-unavailable") {
         throw authorityUnavailable();
       }
       if (!decision || !grantsCatalogManage(decision)) {
