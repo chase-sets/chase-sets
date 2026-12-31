@@ -291,9 +291,9 @@ async fn send(reach: &mut Reach<'_, '_>, work: &Work, payment: &Payment) -> Resu
     match answer.await? {
         Ok(Created::Made(made)) if payment.made(&made) => attach(reach, work, Some(&made)).await,
         Ok(Created::Made(_)) => Err(Fault::Left(UNCLEAR)),
-        Ok(Created::Declined(reference)) => reject(reach, work, Some(&reference)).await,
-        // Stripe did not take the request as it is, and never will.
-        Err(chase_sets_stripe::Error::Refused(400)) => {
+        Ok(Created::Declined(card)) => reject(reach, work, Some(&card.reference)).await,
+        // An earlier one may have been taken.
+        Ok(Created::NotTaken { .. }) => {
             let block = async |handler: &mut Handler<'_>| {
                 lock(handler, &format!("payment:{}", work.payment)).await?;
                 let block = handler.prepare(BLOCK).await?;

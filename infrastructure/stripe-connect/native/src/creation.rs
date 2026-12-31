@@ -1,14 +1,17 @@
-//! The two requests of `createStripePaymentProcessorGateway` that create a payment and may
-//! be sent again (`replayablePaymentRequest`): a payment with a saved method, confirmed as
-//! it is made, and a Checkout Session. A second one is sent with the key and the body of
-//! the first, so Stripe answers it with what came of that one.
+//! The requests of `createStripePaymentProcessorGateway` that create a payment for orders.
+//!
+//! Two of them may be sent again (`replayablePaymentRequest`): a payment with a saved method,
+//! confirmed as it is made, and a Checkout Session. A second one is sent with the key and the
+//! body of the first, so Stripe answers it with what came of that one. The other two carry
+//! what can be used once, a new card or what an agent was granted, and are sent once.
 use super::{
-    Error, Stripe,
+    Error, Fault, LATE, Stripe,
     payments::{FORM, Payment, checkout, payment},
-    whole,
+    read,
 };
 use reqwest::{Url, header::CONTENT_TYPE};
 use serde_json::Value;
+use std::fmt;
 
 const INTENTS: &str = "/v1/payment_intents";
 const SESSIONS: &str = "/v1/checkout/sessions";
@@ -68,21 +71,94 @@ pub struct Saved<'a> {
 }
 
 /// A request as it goes to Stripe.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     pub endpoint: &'static str,
     pub body: String,
+}
+
+impl fmt::Debug for Request {
+    /// Without the body, which can hold what pays.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request")
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What came of a request to create a payment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Created {
     Made(Box<Payment>),
-    /// The card was declined, which makes no payment. The payment intent Stripe kept of it.
-    Declined(String),
+    /// The card was declined, which makes no payment.
+    Declined(Declined),
+    /// Stripe did not take this request, and never will. It may still have taken one before it.
+    NotTaken {
+        /// Whether Stripe says that the request itself is invalid and names no payment
+        /// (`isInvalidRequest`).
+        invalid: bool,
+    },
+}
+
+/// What Stripe says of a declined card (`PaymentCreateRejection`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declined {
+    /// The payment intent Stripe kept of it.
+    pub reference: String,
+    pub code: Option<String>,
+    pub message: String,
+}
+
+/// The new card or Link account a buyer typed into Checkout's form, as far as a payment
+/// needs to know it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Card {
+    /// Whether the form took cards only. The payment has to say the same.
+    only_cards: bool,
 }
 
 impl Stripe {
+    /// The card behind Checkout's confirmation token. It is asked for once more after a lost
+    /// answer or an error of Stripe's own (`readTwice`), for that changes nothing there. None
+    /// when no payment can be made with it, or when Stripe did not say.
+    pub async fn card(&self, token: &str, saves: bool) -> Option<Card> {
+        let told = match self.card_told(token).await {
+            Err(()) => self.card_told(token).await.ok()?,
+            Ok(told) => told,
+        }?;
+        let kind = &told["payment_method_preview"]["type"];
+        let to_save = told["setup_future_usage"]
+            .as_str()
+            .is_some_and(|usage| !usage.is_empty());
+        let usable = (kind == "card" || kind == "link") && (saves || !to_save);
+        usable.then(|| Card {
+            only_cards: told["metadata"]["allowed_payment_method_types"] == "card",
+        })
+    }
+
+    /// An error if asking again can help, and None if it cannot.
+    async fn card_told(&self, token: &str) -> Result<Option<Value>, ()> {
+        let Ok(request) = self.reading(&["confirmation_tokens", token], &[]) else {
+            return Ok(None);
+        };
+        let reply = self.ask(request).await.map_err(|_| ())?;
+        match reply.status().as_u16() {
+            200..=299 => answer(reply).await.map_err(|_| ()),
+            500.. => Err(()),
+            _ => Ok(None),
+        }
+    }
+
+    /// Sends a request that pays with what an agent was granted. An answer that is no payment
+    /// says nothing about whether there is one.
+    pub async fn create_for_agent(&self, request: &Request, key: &str) -> Result<Payment, Error> {
+        match self.create(request, key).await? {
+            Created::Made(made) => Ok(*made),
+            Created::Declined(_) => Err(Error::Refused(402)),
+            Created::NotTaken { .. } => Err(Error::Refused(400)),
+        }
+    }
+
     /// Sends `request`. Only a declined card proves that it made no payment; after any
     /// error it may have.
     pub async fn create(&self, request: &Request, key: &str) -> Result<Created, Error> {
@@ -97,7 +173,7 @@ impl Stripe {
         let reply = self.ask(post).await?;
         match reply.status().as_u16() {
             200..=299 => {
-                let made = whole(reply).await?;
+                let made = answer(reply).await?.ok_or(Error::Unreadable)?;
                 let made = match request.endpoint {
                     SESSIONS => checkout(&made, None)?,
                     _ => payment(&made)?,
@@ -105,19 +181,68 @@ impl Stripe {
                 let made = made.ok_or(Error::Unreadable)?;
                 Ok(Created::Made(Box::new(made)))
             }
-            402 => declined(&whole(reply).await?["error"])
-                .map(|intent| Created::Declined(intent.to_owned()))
+            402 => declined(&answer(reply).await?.unwrap_or_default()["error"])
+                .map(Created::Declined)
                 .ok_or(Error::Refused(402)),
+            400 => Ok(Created::NotTaken {
+                invalid: is_invalid(&answer(reply).await?.unwrap_or_default()["error"]),
+            }),
             status => Err(Error::Refused(status)),
         }
     }
 }
 
-/// `classifyPaymentCreateRejection`: the payment intent of a declined card.
-fn declined(error: &Value) -> Option<&str> {
+/// Reads a reply to its end. None for one that is no JSON or was cut off, which the
+/// incumbent reads as nothing, and an error for one that took too long.
+async fn answer(reply: reqwest::Response) -> Result<Option<Value>, Error> {
+    match read(reply).await {
+        Ok(told) => Ok(Some(told)),
+        Err(Fault { error, class }) if class == LATE => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// `classifyPaymentCreateRejection`: what is known of a declined card.
+fn declined(error: &Value) -> Option<Declined> {
     let intent = &error["payment_intent"];
     let kept = error["type"] == "card_error" && intent["status"] == "requires_payment_method";
-    intent["id"].as_str().filter(|id| kept && is_intent(id))
+    let reference = intent["id"].as_str().filter(|id| kept && is_intent(id))?;
+    let message = error["message"].as_str();
+    Some(Declined {
+        reference: reference.to_owned(),
+        code: error["code"]
+            .as_str()
+            .filter(|code| is_code(code))
+            .map(str::to_owned),
+        message: message.map_or_else(|| Error::Refused(402).to_string(), str::to_owned),
+    })
+}
+
+/// `^[a-z][a-z0-9_]{0,127}$`.
+fn is_code(code: &str) -> bool {
+    code.len() <= 128
+        && code.starts_with(|first: char| first.is_ascii_lowercase())
+        && code
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+}
+
+/// `isInvalidRequest`. An error about an earlier request with the same key has another type.
+fn is_invalid(error: &Value) -> bool {
+    let names_a_payment = match &error["payment_intent"] {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(id) => !id.is_empty(),
+        Value::Number(id) => id.as_f64() != Some(0.0),
+        _ => true,
+    };
+    error["type"] == "invalid_request_error" && !names_a_payment
+}
+
+/// Whether `id` can be a confirmation token's (`isPaymentConfirmationTokenId`).
+pub fn is_card_token(id: &str) -> bool {
+    id.strip_prefix("ctoken_").is_some_and(|id| {
+        (1..=200).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
 }
 
 /// Whether `id` is a payment intent's: `^pi_[A-Za-z0-9]{1,253}$`.
@@ -128,7 +253,77 @@ pub(crate) fn is_intent(id: &str) -> bool {
 }
 
 impl NewPayment<'_> {
-    /// The request for it.
+    /// The request for it with the card behind `token`, which is where the buyer comes back to
+    /// after their bank asked them something. None without such a place.
+    pub fn with_card(&self, token: &str, card: Card) -> Option<Request> {
+        let back = self
+            .return_url
+            .map(super::trim)
+            .filter(|url| !url.is_empty())?;
+        let mut form = Form::default();
+        form.set("amount", self.amount.to_string());
+        form.set("currency", self.currency);
+        form.set("capture_method", "automatic");
+        form.set("confirm", "true");
+        form.set("confirmation_token", token);
+        form.set("use_stripe_sdk", "false");
+        form.set("return_url", back);
+        form.set("description", self.description);
+        form.set("statement_descriptor_suffix", DESCRIPTOR);
+        form.set("transfer_group", self.group());
+        form.given("customer", self.customer);
+        self.authentication(&mut form);
+        self.metadata("metadata", &mut form);
+        form.set("metadata[funds_strategy]", "platform-held");
+        self.authentication_metadata("metadata", &mut form);
+        self.risk_metadata("metadata", &mut form);
+        if let Some((consent, words)) = self.consent {
+            form.set("setup_future_usage", "off_session");
+            form.set("metadata[saved_payment_consent_id]", consent);
+            form.set("metadata[saved_payment_consent_text]", words);
+        }
+        if card.only_cards {
+            form.set("allowed_payment_method_types[0]", "card");
+        }
+        Some(Request {
+            endpoint: INTENTS,
+            body: form.text(),
+        })
+    }
+
+    /// The request for it with `granted`, what an agent was given to pay with
+    /// (`createAgenticPaymentSession`).
+    pub fn with_grant(&self, granted: &str) -> Request {
+        let mut form = Form::default();
+        form.set("amount", self.amount.to_string());
+        form.set("currency", self.currency);
+        form.given("customer", self.customer);
+        form.set("shared_payment_granted_token", granted);
+        form.set("confirm", "true");
+        form.set("description", self.description);
+        form.set("statement_descriptor_suffix", DESCRIPTOR);
+        form.set("transfer_group", self.group());
+        self.authentication(&mut form);
+        self.metadata("metadata", &mut form);
+        form.set("metadata[funds_strategy]", "platform-held");
+        form.set("metadata[transfer_group]", self.group());
+        form.set(
+            "metadata[ucp_payment_handler]",
+            "stripe-shared-payment-token",
+        );
+        self.authentication_metadata("metadata", &mut form);
+        self.risk_metadata("metadata", &mut form);
+        Request {
+            endpoint: INTENTS,
+            body: form.text(),
+        }
+    }
+
+    fn group(&self) -> String {
+        format!("payment:{}", self.payment_id)
+    }
+
+    /// The request for it that may be sent again.
     pub fn request(&self) -> Request {
         let mut form = Form::default();
         let known = |saved: Saved<'_>| saved.reference.is_some_and(|known| !known.is_empty());
@@ -147,7 +342,7 @@ impl NewPayment<'_> {
     }
 
     fn with_saved(&self, saved: Saved<'_>, form: &mut Form) {
-        let group = format!("payment:{}", self.payment_id);
+        let group = self.group();
         let off_session = match saved.confirmation {
             "off-session-token" => "true",
             _ => "false",
@@ -174,7 +369,7 @@ impl NewPayment<'_> {
 
     fn with_session(&self, form: &mut Form) {
         const INNER: &str = "payment_intent_data[metadata]";
-        let group = format!("payment:{}", self.payment_id);
+        let group = self.group();
         let back = self.return_url.map(str::trim).filter(|url| !url.is_empty());
         let methods: &[&str] = match self.method {
             "bank-account" => &["us_bank_account"],
