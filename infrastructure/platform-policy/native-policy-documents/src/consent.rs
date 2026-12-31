@@ -20,15 +20,35 @@ const MOST_EVENTS: usize = 9_999;
 /// 2020 and 2200, between which every time must be.
 const YEARS: std::ops::Range<i64> = 1_577_836_800_000..7_258_118_400_000;
 
-/// The version in force. A history no command writes is a failure and not no version.
+/// What the authority of a text says.
+pub struct Authority {
+    /// The version in force, whether anybody published it or not.
+    pub active: Option<String>,
+    /// How many events say so. An append that names it is made only while they are all there are.
+    pub version: i64,
+}
+
+/// The stream of the text's authority.
+pub fn stream(key: &str) -> String {
+    format!("{STREAMS}{key}")
+}
+
+/// The version in force.
 pub async fn version(db: &Pool, key: &str) -> Result<Option<String>, Failed> {
-    let stream = format!("{STREAMS}{key}");
-    let history = read_stream(&mut db.session().await?, &stream, MOST_EVENTS).await?;
+    Ok(authority(db, key).await?.active)
+}
+
+/// A history no command writes is a failure and not no version.
+pub async fn authority(db: &Pool, key: &str) -> Result<Authority, Failed> {
+    let history = read_stream(&mut db.session().await?, &stream(key), MOST_EVENTS).await?;
     let events = history.iter();
     let events = events.map(|event| (event.kind.as_str(), event.version, &event.payload));
     let active = active(key, events)
         .ok_or_else(|| Failed("the consent's history could not be read".into()))?;
-    Ok(active.map(str::to_owned))
+    Ok(Authority {
+        active: active.map(str::to_owned),
+        version: history.last().map_or(0, |event| event.version),
+    })
 }
 
 /// The version in force, or in it none. Of each event it takes the type, the version and the payload.

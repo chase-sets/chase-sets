@@ -60,9 +60,10 @@ Requests use domain-scoped throttling:
 The Operator Extension retains only the pairing grant needed to relay browser
 data. It does not read or push provider cookies, and pairing is not provider
 success proof. Each observation request must first authorize the grant hash and
-then confirm the creator's live active platform-admin Membership aggregate with
-`catalog.manage`; revoked, expired, or authority-lost grants are rejected before
-the request body is read.
+then confirm the creator's live active platform-admin Membership, user and
+account with `catalog.manage`; revoked, expired, or authority-lost grants are
+rejected before the request body is read. A suspended or closed person or
+account requires pairing again after reactivation.
 
 ## Catalog Sync Flow
 

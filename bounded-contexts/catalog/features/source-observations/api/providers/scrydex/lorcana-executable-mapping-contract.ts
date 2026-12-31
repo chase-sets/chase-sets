@@ -333,6 +333,13 @@ function scrydexLorcanaSetNormalizedObservation(): CatalogProviderExecutableMapp
 }
 
 function scrydexLorcanaSealedNormalizedObservation(): CatalogProviderExecutableMappingContract["normalizedObservation"] {
+  // Payloads recorded before the form was read from the printed name have none.
+  const sealedProductForm = coalesceExpression(
+    [pathSelector("sealedProductForm", false), { kind: "constant", value: "sealed-product" }],
+    "catalog-truth",
+    ["normalized-observation", "hash-material"],
+  );
+
   return {
     outputKind: "lorcana-sealed-product",
     languageCode: languageExpression(),
@@ -359,10 +366,7 @@ function scrydexLorcanaSealedNormalizedObservation(): CatalogProviderExecutableM
         "normalized-observation",
         "hash-material",
       ]),
-      sealedProductForm: constantExpression("sealed-product", "catalog-truth", [
-        "normalized-observation",
-        "hash-material",
-      ]),
+      sealedProductForm,
       releaseDate: optionalPathExpression("sealedProduct.expansion.release_date", "catalog-truth", [
         "normalized-observation",
         "hash-material",
@@ -390,6 +394,7 @@ function scrydexLorcanaSealedNormalizedObservation(): CatalogProviderExecutableM
         {
           id: pathExpression("sealedProduct.id", "external-reference", ["hash-material"]),
           name: pathExpression("sealedProduct.name", "catalog-truth", ["hash-material"]),
+          sealedProductForm,
         },
         "catalog-truth",
         ["hash-material"],

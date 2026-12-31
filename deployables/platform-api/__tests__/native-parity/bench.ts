@@ -9,13 +9,32 @@ import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtim
 import type { StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
+import { companies } from "./companies";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
-import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
-import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
+import {
+  control as platform,
+  createDatabases,
+  sides,
+  type ContextUrls,
+  type DatabaseName,
+  type Databases,
+  type Side,
+} from "./databases";
+import {
+  nativeHosts,
+  startTypeScriptApi,
+  type Admission,
+  type Logins,
+  type NativeHost,
+  type NativeHosts,
+  type TypeScriptApi,
+} from "./hosts";
 import { startPictures, type Pictures } from "./pictures";
 import { startStripe, type StripeStandIns } from "./stripe";
 import { startVoyage, voyageKey, voyageKeyBehind, type Voyage } from "./voyage";
+
+export type { Admission };
 
 export type Fixture = Readonly<{
   callers: Readonly<Record<CallerName, Caller>>;
@@ -23,7 +42,7 @@ export type Fixture = Readonly<{
   secrets: readonly string[];
 }>;
 
-type Grants = Readonly<Partial<Record<PlatformApiContextName, readonly string[]>>>;
+type Grants = Readonly<Partial<Record<DatabaseName, readonly string[]>>>;
 
 /** The context whose routes are compared, and what they need. */
 export type Subject = Readonly<{
@@ -40,7 +59,7 @@ export type Subject = Readonly<{
   others: readonly PlatformApiContextName[];
   /** The projections that are run to their end, where some of the context's need a database that takes no part. */
   projections?: readonly string[];
-  /** What the native host's login may do for this context. Its README lists the same. */
+  /** What the native host's login may do for this context, the platform's own database among them. Its README lists the same. */
   grants: Grants;
   seed: (urls: ContextUrls) => Promise<Fixture>;
   /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
@@ -116,6 +135,11 @@ export type Bench = Readonly<{
   waitForHandledEvents: (only: boolean) => Promise<void>;
   /** Puts both hosts in front anew, with payout accounts kept with one of Stripe's two interfaces. */
   keepAccountsWith: (api: StripeConnectAccountsApi) => Promise<void>;
+  /**
+   * Puts both hosts in front anew, and what is behind the native one, which ask this of whoever registers and take
+   * these logins.
+   */
+  admit: (admission?: Admission, logins?: Logins) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
   firstRun: () => Promise<void>;
   /** Runs the context's projections to their end, on both sides. */
@@ -153,9 +177,20 @@ export async function openBench(
       ...stripe?.settings,
       READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
     });
-    const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
+    const contexts = [
+      ...new Set([
+        "auth",
+        "identity",
+        "platform-operations",
+        ...others,
+        context,
+        ...(grants[platform] ? ([platform] as const) : []),
+      ] as const),
+    ];
     const needed = neededFor(grants);
-    const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
+    const widened = Object.entries(needed).map(
+      ([name, own]) => [name, name === platform ? own : [...own, ...toJudge]] as const,
+    );
     const given: Grants = handledEvents ? Object.fromEntries(widened) : needed;
     const databases = await createDatabases(
       config,
@@ -185,7 +220,13 @@ export async function openBench(
     const pictures = await startPictures();
     opened.push(pictures.close);
     const keys = { typescript: voyageKey, native: voyageKeyBehind } as const;
-    const incumbent = (side: Side, only: boolean, accounts?: StripeConnectAccountsApi) =>
+    const incumbent = (
+      side: Side,
+      only: boolean,
+      accounts?: StripeConnectAccountsApi,
+      admission?: Admission,
+      logins?: Logins,
+    ) =>
       startTypeScriptApi(
         databases.urls[side],
         only,
@@ -197,18 +238,21 @@ export async function openBench(
         keys[side],
         stripe?.urls[side],
         accounts,
+        admission,
+        logins,
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
-    const behind = await incumbent("native", handledEvents);
-    opened.push(behind.close);
+    let behind = await incumbent("native", handledEvents);
+    opened.push(() => behind.close());
     if (handledEvents) await runGroups(databases, alone, context);
     const hosts = await nativeHosts(config, databases, behind.port, owned, voyage, controlled);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
       await native.stop("SIGTERM");
-      native = await hosts.start({ ...setting(handledEvents), ...settings });
+      const upstream = { PLATFORM_API_UPSTREAM: `http://127.0.0.1:${behind.port}` };
+      native = await hosts.start({ ...setting(handledEvents), ...upstream, ...settings });
     };
     const replace = async (next: TypeScriptApi, settings: Readonly<Record<string, string>>) => {
       const last = alone;
@@ -243,6 +287,23 @@ export async function openBench(
         const next = await incumbent("typescript", handledEvents, api);
         await replace(next, { STRIPE_CONNECT_ACCOUNTS_API: api });
       },
+      admit: async (admission, logins = {}) => {
+        const next = await incumbent("typescript", handledEvents, undefined, admission, logins);
+        const last = behind;
+        behind = await incumbent("native", handledEvents, undefined, admission, logins);
+        const { mode = "invitation", disposableEmailMode = "log-only", disposableEmailDomains = [] } = admission ?? {};
+        await replace(next, {
+          REGISTRATION_ADMISSION_MODE: mode,
+          REGISTRATION_DISPOSABLE_EMAIL_MODE: disposableEmailMode,
+          REGISTRATION_DISPOSABLE_EMAIL_DOMAINS: disposableEmailDomains.join(" , "),
+          ...(logins.facebook && {
+            FACEBOOK_SOCIAL_LOGIN_CLIENT_ID: companies.facebook.clientId,
+            FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET: companies.facebook.clientSecret,
+          }),
+          ...(logins.workspaces && { ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: logins.workspaces.join(" , ") }),
+        });
+        await last.close();
+      },
       firstRun: () => runGroups(databases, alone, context),
       sync: async () => {
         await Promise.all([alone.sync(context, projections), behind.sync(context, projections)]);
@@ -261,7 +322,7 @@ export async function openBench(
 }
 
 type Route = readonly [
-  method: "GET" | "POST" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   status: number,
   own?: Readonly<{ needs?: Needs; body?: unknown }>,

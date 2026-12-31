@@ -13,12 +13,13 @@ use chase_sets_event_store::{NewEvent, Recorded, Stored};
 use chase_sets_identity_account_state::fold;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fmt};
 
 pub const RENAMED: &str = "identity.user.profile-updated";
 pub const INVITED: &str = "identity.invitation.created";
 pub const RESENT: &str = "identity.invitation.resent";
 pub const CANCELLED: &str = "identity.invitation.cancelled";
+pub const PROVABLE: &str = "identity.invitation.acceptance-token-issued";
 pub const PROFILED: &str = "identity.account.profile-updated";
 pub const USUAL: &str = "identity.shipping-address.default-set";
 pub const ARCHIVED: &str = "identity.shipping-address.archived";
@@ -258,8 +259,12 @@ pub struct Account {
     pub status: Option<&'static str>,
     /// Each once and in order.
     pub badges: BTreeSet<String>,
+    /// `accountType`
+    pub sort: String,
+    pub display_name: String,
+    /// `foundersWindow`, of which there is one ever.
+    pub is_founder: bool,
     name: String,
-    display_name: String,
 }
 
 impl Account {
@@ -281,8 +286,12 @@ impl Account {
                 self.badges.remove(badge);
             }
         }
+        self.is_founder |= kind == "founders-window-opened";
+        let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
+        if kind == "created" {
+            self.sort = text("accountType");
+        }
         if ["created", "profile-updated"].contains(&kind) {
-            let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
             self.name = text("name");
             self.display_name = text("displayName");
         }
@@ -331,6 +340,12 @@ pub struct User {
     pub contacts: Vec<Contact>,
     /// How they may sign in.
     pub ways: BTreeSet<String>,
+    /// Auth's id of their password.
+    pub password: Option<String>,
+    /// Auth's ids of their passkeys, also of those that are gone.
+    pub passkeys: BTreeSet<String>,
+    /// The logins with other companies: which company, and what it calls them.
+    pub logins: BTreeSet<[String; 2]>,
     display_name: String,
     given_name: String,
     family_name: String,
@@ -343,6 +358,8 @@ pub struct Contact {
     /// `email` or `phone`.
     pub sort: String,
     pub value: String,
+    /// Whether they have shown that it is theirs.
+    pub is_verified: bool,
 }
 
 impl User {
@@ -363,11 +380,13 @@ impl User {
                         id: text(first, "contactMethodId"),
                         sort: text(first, "type"),
                         value: text(first, "value"),
+                        is_verified: !first["verifiedAt"].is_null(),
                     },
                     None => Contact {
                         id: format!("{id}-primary-email"),
                         sort: "email".into(),
                         value: text(payload, "primaryEmail"),
+                        is_verified: false,
                     },
                 };
                 if kind == "created" && !first.value.is_empty() {
@@ -378,12 +397,27 @@ impl User {
                 id: text(payload, "contactMethodId"),
                 sort: text(payload, "contactMethodType"),
                 value: text(payload, "value"),
+                is_verified: false,
             }),
+            "contact-method-verified" => {
+                let id = text(payload, "contactMethodId");
+                for contact in self.contacts.iter_mut().filter(|it| it.id == id) {
+                    contact.is_verified = true;
+                }
+            }
             "auth-method-enabled" => {
                 self.ways.insert(text(payload, "authMethod"));
             }
             "auth-method-disabled" => {
                 self.ways.remove(&text(payload, "authMethod"));
+            }
+            "password-credential-attached" => self.password = Some(text(payload, "credentialId")),
+            "passkey-registered" => {
+                self.passkeys.insert(text(payload, "credentialId"));
+            }
+            "social-login-linked" => {
+                let login = ["providerName", "providerSubject"];
+                self.logins.insert(login.map(|name| text(payload, name)));
             }
             "suspended" => self.is_suspended = true,
             "reactivated" => self.is_suspended = false,
@@ -417,22 +451,45 @@ impl User {
     }
 }
 
-/// An invitation. What proves one is not kept: a change does not look at it.
+/// An invitation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Invitation {
     /// None until it is made.
     pub account: Option<String>,
+    pub email: String,
+    pub role: String,
     pub status: &'static str,
+    /// Who accepted it.
+    pub taken_by: Option<String>,
     /// When it ends, in milliseconds.
     until: Option<i64>,
+    /// None until a link was asked for.
+    proof: Option<Proof>,
+}
+
+/// What the last link to an invitation holds, as a hash, and until when that proves anything.
+#[derive(Clone, Eq, PartialEq)]
+struct Proof {
+    hash: String,
+    until: Option<i64>,
+}
+
+impl fmt::Debug for Proof {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str("Proof")
+    }
 }
 
 impl Default for Invitation {
     fn default() -> Self {
         Self {
             account: None,
+            email: String::new(),
+            role: String::new(),
             status: "pending",
+            taken_by: None,
             until: None,
+            proof: None,
         }
     }
 }
@@ -449,11 +506,23 @@ impl Invitation {
         match kind {
             "created" => {
                 self.account = payload["accountId"].as_str().map(str::to_owned);
+                self.email = payload["email"].as_str().unwrap_or_default().to_owned();
+                self.role = payload["roleKey"].as_str().unwrap_or_default().to_owned();
                 self.until = until();
             }
             "resent" => self.until = until(),
+            "acceptance-token-issued" => {
+                let hash = payload["tokenHash"].as_str().ok_or(Invalid)?.to_owned();
+                self.proof = Some(Proof {
+                    hash,
+                    until: until(),
+                });
+            }
             "cancelled" => self.status = "cancelled",
-            "accepted" => self.status = "accepted",
+            "accepted" => {
+                self.status = "accepted";
+                self.taken_by = payload["userId"].as_str().map(str::to_owned);
+            }
             "declined" => self.status = "declined",
             "expired" => self.status = "expired",
             _ => {}
@@ -463,6 +532,39 @@ impl Invitation {
 
     fn is_over(&self, now: i64) -> bool {
         self.until.is_some_and(|until| until <= now)
+    }
+
+    /// `requirePendingInvitationForAuth`: one that waits and has not ended.
+    pub fn is_open(&self, now: i64) -> bool {
+        let is_whole = !self.email.is_empty() && self.until.is_some();
+        is_whole && self.waits().is_ok() && !self.is_over(now)
+    }
+
+    /// Whether what ends `at` ends no later than this.
+    pub fn outlives(&self, at: i64) -> bool {
+        self.until.is_none_or(|until| at <= until)
+    }
+
+    /// `validateInvitationAcceptanceToken`: whether `hash` is of the last link, while that lasts.
+    pub fn is_proven_by(&self, hash: &str, now: i64) -> bool {
+        let lasting = self.proof.as_ref().filter(|proof| {
+            let until = proof.until;
+            until.is_some_and(|until| until > now)
+        });
+        self.is_open(now) && lasting.is_some_and(|proof| is_same(&proof.hash, hash))
+    }
+
+    /// Whether `hash` is of the last link, also once that is over or somebody has accepted by it.
+    pub fn was_linked_by(&self, hash: &str) -> bool {
+        self.proof
+            .as_ref()
+            .is_some_and(|proof| is_same(&proof.hash, hash))
+    }
+
+    /// Whether the last link proves nothing any more.
+    pub fn is_link_over(&self, now: i64) -> bool {
+        let until = self.proof.as_ref().and_then(|proof| proof.until);
+        until.is_none_or(|until| until <= now)
     }
 
     /// `requirePendingInvitation`
@@ -516,6 +618,17 @@ impl Invitation {
         self.waits()?;
         Ok(Some(event(CANCELLED, json!({}))))
     }
+}
+
+/// `equalSha256HexDigests`: it takes as long wherever the two part.
+fn is_same(kept: &str, given: &str) -> bool {
+    let is_digest =
+        |it: &str| it.len() == 64 && it.bytes().all(|it| matches!(it, b'0'..=b'9' | b'a'..=b'f'));
+    let odd = kept
+        .bytes()
+        .zip(given.bytes())
+        .fold(0, |odd, (kept, given)| odd | (kept ^ given));
+    is_digest(kept) && is_digest(given) && std::hint::black_box(odd) == 0
 }
 
 pub fn event(kind: &'static str, payload: Value) -> NewEvent {
@@ -757,6 +870,43 @@ mod tests {
             ("acceptance-token-issued", issued),
         ];
         assert!(resend(&on_again).is_ok() && cancel(&on_again).is_ok());
+    }
+
+    #[test]
+    fn a_link_proves_an_invitation_while_both_last() {
+        let [hash, other] = ["a", "b"].map(|digit| digit.repeat(64));
+        let at = shapes::instant_ms(LATER).unwrap();
+        let of = |events: &[(&str, Value)]| match invitation(events).unwrap() {
+            Owner::Invitation(invitation) => invitation,
+            _ => unreachable!(),
+        };
+        let link = |hash: &str, until: &str| {
+            let issued = json!({ "tokenHash": hash, "expiresAt": until });
+            ("acceptance-token-issued", issued)
+        };
+        let open = of(&[invited(LATER)]);
+        assert!(open.is_open(NOW) && open.is_open(at - 1) && !open.is_open(at));
+        assert!(open.outlives(at) && !open.outlives(at + 1));
+        assert!(!open.is_proven_by(&hash, NOW));
+        assert!(!of(&[]).is_open(NOW));
+
+        let half = "2027-01-01T00:00:00Z";
+        let given = of(&[invited(LATER), link(&other, LATER), link(&hash, half)]);
+        assert!(given.is_proven_by(&hash, NOW));
+        for (hash, now) in [
+            (other.as_str(), NOW),
+            (&hash.to_uppercase(), NOW),
+            (&hash[1..], NOW),
+            ("", NOW),
+            (&hash, shapes::instant_ms(half).unwrap()),
+        ] {
+            assert!(!given.is_proven_by(hash, now), "{now}");
+        }
+        assert!(!format!("{given:?}").contains(&hash));
+        let odd = of(&[invited(LATER), link("x", LATER)]);
+        assert!(!odd.is_proven_by("x", NOW));
+        let ended = [invited(LATER), link(&hash, LATER), ("cancelled", json!({}))];
+        assert!(!of(&ended).is_open(NOW) && !of(&ended).is_proven_by(&hash, NOW));
     }
 
     #[test]

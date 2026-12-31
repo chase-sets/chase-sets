@@ -15,5 +15,6 @@
       "language_code": "en"
     }
   },
+  "sealedProductForm": "booster-box",
   "sourceUrl": "https://api.scrydex.com/lorcana/v1/expansions/1/sealed"
 }

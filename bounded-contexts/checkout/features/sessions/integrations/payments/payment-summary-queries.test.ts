@@ -4,7 +4,13 @@ import { getCheckoutPaymentSummary } from "./payment-summary-queries";
 
 describe("checkout payment summary query", () => {
   it("requires payment id and buyer account in the summary lookup", async () => {
-    const summary = { payment_id: "pay_owned", amount: "27.29", currency_code: "usd", status: "captured" };
+    const summary = {
+      payment_id: "pay_owned",
+      amount: "27.29",
+      currency_code: "usd",
+      marketplace_checkout_fee_amount: "0.93",
+      status: "captured",
+    };
     const rows = [
       { ...summary, buyer_account_id: "acc_buyer" },
       { ...summary, payment_id: "pay_unowned", buyer_account_id: null },
@@ -12,7 +18,7 @@ describe("checkout payment summary query", () => {
     const query = vi.fn(async (sql: string, values: readonly unknown[]) => {
       const normalized = sql.replace(/\s+/g, " ").trim();
       expect(normalized).toBe(
-        "SELECT payment_id, amount, currency_code, status FROM checkout_payment_summary_pages WHERE payment_id = $1 AND buyer_account_id = $2",
+        "SELECT payment_id, amount, currency_code, marketplace_checkout_fee_amount, status FROM checkout_payment_summary_pages WHERE payment_id = $1 AND buyer_account_id = $2",
       );
       const matches = rows.filter((row) => row.payment_id === values[0] && row.buyer_account_id === values[1]);
       return {
