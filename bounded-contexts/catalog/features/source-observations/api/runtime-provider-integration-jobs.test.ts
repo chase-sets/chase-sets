@@ -83,6 +83,24 @@ describe("applied merge-candidate reference refresh", () => {
     expect(calls).toEqual(["LinkExternalCatalogItemReference", "LinkExternalCatalogItemReference"]);
   });
 
+  it("writes each link at the version the finish was checked at", async () => {
+    const versions: unknown[] = [];
+    const items = {
+      commandHandler: async ({ expectedVersion }: Parameters<CatalogItemServices["commandHandler"]>[0]) => {
+        versions.push(expectedVersion);
+        return { newEvents: [{}], state: {}, version: Number(expectedVersion) + 1, storedEvents: [] } as never;
+      },
+    } as unknown as CatalogItemServices;
+    const references = ["product:1", "product:2"].map((externalKey) => ({ providerKey: "tcgplayer", externalKey }));
+
+    await linkReviewedCatalogItemReferences({
+      items,
+      refresh: { candidateId: "cand_refresh", catalogItemId: "cat_refresh", references, expectedVersion: 7 },
+      context,
+    });
+    expect(versions).toEqual([7, 8]);
+  });
+
   it("links no further reference once the import is interrupted", async () => {
     const run = new AbortController();
     const commandHandler = vi.fn(async () => {

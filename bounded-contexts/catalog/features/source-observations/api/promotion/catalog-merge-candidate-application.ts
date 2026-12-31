@@ -1314,7 +1314,7 @@ async function backfillAppliedCandidateItem(
   const finish = accepted.find(({ fieldId }) => fieldId === finishFieldId);
   const correctionEvents = [
     ...correctionCommands.flatMap((command) => decideCatalogItem(target, command)),
-    ...(finish ? finishReferenceEvents(target, snapshot, members, finish.value) : []),
+    ...(finish ? finishReferenceEvents(target, members, finish.value) : []),
   ];
   if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
@@ -1500,7 +1500,7 @@ type CorrectableField = Readonly<{ factKey: (typeof correctableFactKeys)[number]
 type FieldCorrection = Readonly<{ fieldId: string; value: JsonValue }>;
 
 /** Marks a value this backfill wrote, so a later correction can tell it from an operator's edit. */
-const correctionMetadataKey = "correctedByCandidateId";
+export const correctionMetadataKey = "correctedByCandidateId";
 
 /** The correctable facts this plan wrote from provider evidence alone. A reviewer's own value is never replaced. */
 function correctableFields(
@@ -1609,12 +1609,11 @@ const itemReferenceKey = ({ providerKey, externalKey }: Readonly<{ providerKey: 
 
 /**
  * A marketplace product is sold in one finish, so a corrected Item gives up the products TCGdex named for
- * another finish of this card. Back in its approved finish it gets the approved ones again. Products of a
- * new finish are linked by the next import, which can tell the ones that several cards share.
+ * another finish of this card. The next import links those of the finish it has now: only an import can
+ * tell a product that several cards share.
  */
 function finishReferenceEvents(
   item: CatalogItemState,
-  snapshot: CatalogMergeCandidateReviewSnapshot,
   members: readonly MemberRevisions[],
   finish: JsonValue,
 ): readonly CatalogItemEvent[] {
@@ -1629,27 +1628,9 @@ function finishReferenceEvents(
   );
   const isStale = (reference: ItemReference) =>
     otherFinish.has(itemReferenceKey(reference)) && !current.has(itemReferenceKey(reference));
-  const approved = cards.some((card) => labelOf(card.approved) === finish)
-    ? snapshot.proposedExternalCatalogItemReferences.filter((reference) => current.has(itemReferenceKey(reference)))
-    : [];
-  const commands: CatalogItemCommand[] = [
-    ...item.externalCatalogItemReferences
-      .filter(isStale)
-      .map((reference) => ({ type: "UnlinkExternalCatalogItemReference" as const, ...reference })),
-    ...approved.map(({ providerKey, externalKey }) => ({
-      type: "LinkExternalCatalogItemReference" as const,
-      providerKey,
-      externalKey,
-    })),
-  ];
-  const events: CatalogItemEvent[] = [];
-  let state = item;
-  for (const command of commands) {
-    const decided = decideCatalogItem(state, command);
-    state = decided.reduce(evolveCatalogItem, state);
-    events.push(...decided);
-  }
-  return events;
+  return item.externalCatalogItemReferences
+    .filter(isStale)
+    .flatMap((reference) => decideCatalogItem(item, { type: "UnlinkExternalCatalogItemReference", ...reference }));
 }
 
 function isReviewed(

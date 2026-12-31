@@ -2647,7 +2647,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(variantValues(fixture.item())).toEqual(["Cosmos Foil"]);
     });
 
-    it("gives up the marketplace products of the finish it had, and gets the approved one back", async () => {
+    it("gives up the marketplace products of the finish it had, and links none itself", async () => {
       const product = (externalKey: string) => ({ providerKey: "tcgplayer", externalKey });
       const products = (...keys: string[]) => ({ externalCatalogItemReferences: keys.map(product) });
       const standard = card(products("product:1", "product:9"));
@@ -2674,7 +2674,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       fixture.recordObservation(card(products("product:1", "product:9"), "3").observation);
       await expect(fixture.apply("job_synthetic_standard")).resolves.toMatchObject({ status: "promoted" });
       expect(variantValues(fixture.item())).toEqual(["Standard Set"]);
-      expect(linked()).toEqual(["product:1", "product:9"]);
+      expect(linked()).toEqual(["product:9"]);
     });
 
     it("takes a corrected rarity when its finish stays", async () => {

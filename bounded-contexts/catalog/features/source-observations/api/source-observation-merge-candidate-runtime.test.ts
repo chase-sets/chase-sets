@@ -1635,11 +1635,15 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
       await appendCandidateDecision(harness, reviewedStream, decision);
       harness.project();
       const history = [...harness.streams.get(reviewedStream)!];
-      async function reimport(rows: readonly (typeof primary)[]) {
+      async function reimport(
+        rows: readonly (typeof primary)[],
+        onReviewedCatalogItemReferenceRefresh?: (refresh: { expectedVersion?: number }) => Promise<void>,
+      ) {
         for (const row of rows) await recordSourceObservation(harness, row);
         harness.rows.splice(0, harness.rows.length, ...rows);
         const result = await runtime.persistCatalogMergeCandidatesFromObservations(rows, context, {
           preserveTerminalProviderReplays: true,
+          ...(onReviewedCatalogItemReferenceRefresh ? { onReviewedCatalogItemReferenceRefresh } : {}),
         });
         harness.project();
         return result;
@@ -1682,8 +1686,8 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
         source_record_hash: `${row.source_record_hash}-${references.length}`,
         normalized: { ...pokemonFacts(row), externalCatalogItemReferences: references },
       });
-      async function arrangeOnItem() {
-        const arranged = await arrangeReviewed(promote, withProducts(primary));
+      async function arrangeOnItem(...approved: (typeof product)[]) {
+        const arranged = await arrangeReviewed(promote, withProducts(primary, ...approved));
         const { harness, reviewedId, reviewedStream } = arranged;
         const { snapshot } = harness.states().find((state) => state.id === reviewedId)!;
         const planFingerprint = `sha256:${"a".repeat(64)}`;
@@ -1718,21 +1722,22 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
         });
         harness.project();
         let version = 0;
-        async function setFinish(value: string) {
+        async function record(name: string, payload: JsonObject, metadata: JsonObject = {}) {
           await harness.deps.eventStore.appendToStream({
             streamId: `catalog.item-${itemId}`,
             expectedVersion: version,
             context,
-            events: [
-              { eventType: "catalog.catalog-item.field-value-set", payload: { fieldId: "card-variant", value } },
-            ],
+            events: [{ eventType: `catalog.catalog-item.${name}`, payload, metadata }],
           });
           version += 1;
         }
+        const setFinish = (value: string, metadata?: JsonObject) =>
+          record("field-value-set", { fieldId: "card-variant", value }, metadata);
+        const ours = { correctedByCandidateId: reviewedId };
         await setFinish(pokemonFacts(primary).cardVariantLabel);
         const linkedBy = async (row: typeof primary) =>
           (await arranged.reimport([row, renamedSibling])).reviewedCatalogItemReferenceRefreshes;
-        return { reviewedId, setFinish, linkedBy };
+        return { ...arranged, record, ours, setFinish, linkedBy };
       }
       const linked = (candidateId: string) => [{ candidateId, catalogItemId: itemId, references: [product] }];
 
@@ -1757,6 +1762,54 @@ describe("source observation merge candidate repeat-import re-keying (#12660)", 
         expect(await linkedBy(standard)).toEqual([]);
         await setFinish(pokemonFacts(primary).cardVariantLabel);
         expect(await linkedBy(standard)).toEqual(linked(reviewedId));
+      });
+
+      it.each([
+        ["the approved product", product],
+        ["another product", { ...product, externalKey: "product:replacement" }],
+      ])("links %s once the Item is back in the approved finish", async (_case, named) => {
+        const { reviewedId, record, ours, setFinish, linkedBy } = await arrangeOnItem(product);
+        await setFinish("Holofoil", ours);
+        await setFinish(pokemonFacts(primary).cardVariantLabel, ours);
+        await record("external-catalog-item-reference-unlinked", product, ours);
+        const back = withProducts({ ...primary, sync_run_id: "job_sync_3" }, named);
+        expect(await linkedBy(back)).toEqual([{ candidateId: reviewedId, catalogItemId: itemId, references: [named] }]);
+        await record("external-catalog-item-reference-linked", named);
+        expect(await linkedBy(back)).toEqual([]);
+        await record("external-catalog-item-reference-unlinked", named);
+        expect(await linkedBy(back)).toEqual([]);
+      });
+
+      it("does not give back a product that two cards now name", async () => {
+        const { record, ours, setFinish, reimport } = await arrangeOnItem(product);
+        await setFinish("Holofoil", ours);
+        await setFinish(pokemonFacts(primary).cardVariantLabel, ours);
+        await record("external-catalog-item-reference-unlinked", product, ours);
+        const back = withProducts({ ...primary, sync_run_id: "job_sync_3" }, product);
+        const result = await reimport([back, withProducts(renamedSibling, product)]);
+        expect(result.reviewedCatalogItemReferenceRefreshes).toEqual([]);
+      });
+
+      it("reads the finish again before it links, and once more when the Item changes in between", async () => {
+        const { harness, record, setFinish, reimport } = await arrangeOnItem();
+        await setFinish("Holofoil");
+        const versions: (number | undefined)[] = [];
+        const link = vi.fn(async ({ expectedVersion }: { expectedVersion?: number }) => {
+          versions.push(expectedVersion);
+          // First another change of the Item, then an operator's own finish, each just before the write.
+          await (versions.length === 1
+            ? record("field-value-set", { fieldId: "rarity", value: "Rare" })
+            : setFinish("Cosmos"));
+          await harness.deps.eventStore.appendToStream({
+            streamId: `catalog.item-${itemId}`,
+            expectedVersion: expectedVersion!,
+            context,
+            events: [{ eventType: "catalog.catalog-item.external-catalog-item-reference-linked", payload: product }],
+          });
+        });
+        await reimport([withProducts(reKeyed, product), renamedSibling], link);
+        expect(versions).toEqual([2, 3]);
+        expect(harness.streams.get(`catalog.item-${itemId}`)).toHaveLength(4);
       });
     });
 
