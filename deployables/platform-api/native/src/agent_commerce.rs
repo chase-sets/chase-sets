@@ -95,7 +95,7 @@ const fn changes(method: Method, path: &'static str, name: &'static str) -> Oper
     }
 }
 
-const OPERATIONS: [Operation; 9] = [
+static OPERATIONS: [Operation; 9] = [
     reads(
         Method::POST,
         SEARCH,
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn a_platform_has_to_speak_a_version_that_is_offered() {
-        for Operation { capability, .. } in OPERATIONS {
+        for Operation { capability, .. } in &OPERATIONS {
             let ours = versions(capability).next().unwrap();
             assert_eq!(speaks(&profile(capability, ours), capability), Ok(()));
             let without = refused(StatusCode::OK, "capabilities_incompatible");

@@ -253,10 +253,11 @@ a context taken out takes its exceptions with it.
    [README](../../../bounded-contexts/notifications/features/notification-center/api/notifications-api/README.md#webhooks).
    It uses the database of `notifications`. Its log and error texts hold only the names of settings.
 16. `agent-commerce` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself ("What agents that shop read"
-   below). It needs the databases of `discovery`, `ordering`, `checkout` and `commercial-terms` and
-   `PLATFORM_CONTROL_DATABASE_URL`, and reads the settings of points 9 and 10, those of Discovery's search,
+   below). It needs the databases of `discovery`, `ordering`, `checkout`, `commercial-terms`,
+   `inventory` and `marketplace` and `PLATFORM_CONTROL_DATABASE_URL`, and reads the settings of points 9 and 10, those of Discovery's search,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `CHASE_SETS_CHECKOUT_CLOSED`, which is
-   required, `DEPLOYMENT_ENVIRONMENT` and `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`. All are the TypeScript API's settings
+   required, `DEPLOYMENT_ENVIRONMENT`, `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`, `AGENT_GRANT_WRITE_RATE_LIMIT_*` and
+   `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS`. A window that is no positive number stops the start. All are the TypeScript API's settings
    of the same names.
 17. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
