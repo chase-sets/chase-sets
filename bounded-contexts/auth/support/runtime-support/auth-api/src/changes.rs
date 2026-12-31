@@ -269,8 +269,8 @@ impl Evidence<'_> {
             return Err(Ended::Over);
         }
         if let Some(selection) = self.selection {
-            let used = session.execute(USE_UP, &[(&selection as _, Type::TEXT)]);
-            if used.await.map_err(late)? == 0 {
+            let used = session.execute(USE_UP, &[(&selection, Type::TEXT)]).await;
+            if used.map_err(late)? == 0 {
                 return Err(Ended::Over);
             }
         }
