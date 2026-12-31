@@ -23,6 +23,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as outerWorkbenchFacade from "../primary-workbench-admin-contracts";
 import * as workbenchFacade from "./primary-workbench-admin-contracts";
+import { namesRetiredPrimaryWorkbenchRoute } from "./primary-workbench-shared-contracts";
 import type {
   CatalogPrimaryWorkbenchActionReadModel,
   CatalogPrimaryWorkbenchPromotionCommandPreview,
@@ -268,6 +269,26 @@ describe("Catalog primary workbench admin contracts", () => {
       expect(blocker.copyKey).toMatch(/^catalog\.primary\./);
       expect(blocker.instrumentationDimension).toBe("blocker_category");
       expect(blocker.category).not.toBe("disabled");
+    }
+  });
+
+  it("tells a link to a retired page from a link that carries a set's name", () => {
+    const set = "expansionName=Legacy+of+Destruction&importScope=en%3Acompat%3Araw-json";
+    for (const link of [
+      `/catalog/integrations?${set}`,
+      `/api/catalog/source-observations/integration-options?${set}`,
+      `/catalog/integrations?returnPath=${encodeURIComponent(`/catalog/integrations?${set}`)}`,
+    ]) {
+      expect(namesRetiredPrimaryWorkbenchRoute(link), link).toBe(false);
+    }
+    for (const link of [
+      "/catalog/legacy-review",
+      "/catalog/integrations?section=raw-json",
+      "/catalog/integrations?source=legacy",
+      "/catalog/integrations?compatMode=1",
+      `/catalog/integrations?returnPath=${encodeURIComponent("/catalog/god-page")}`,
+    ]) {
+      expect(namesRetiredPrimaryWorkbenchRoute(link), link).toBe(true);
     }
   });
 
@@ -1740,7 +1761,7 @@ describe("Catalog primary workbench admin contracts", () => {
         ),
       ),
     );
-    expect(functionOwners.size).toBe(26);
+    expect(functionOwners.size).toBe(27);
 
     const facadeSource = readAdminSource(facadeFile);
     expect(facadeSource).not.toMatch(/^export\s*\*/m);
@@ -3108,11 +3129,13 @@ const workbenchOwnerCensus: Readonly<Record<WorkbenchOwner, WorkbenchOwnerCensus
       "assertCatalogPrimaryWorkbenchBlockerCategory",
       "assertCatalogPrimaryWorkbenchActionState",
       "isSafePrimaryWorkbenchReturnPath",
+      "namesRetiredPrimaryWorkbenchRoute",
       "isSafePrimaryWorkbenchObservabilityLink",
       "assertPrimaryWorkbenchBlockers",
     ],
     siblingExports: [
       "isSafePrimaryWorkbenchReturnPath",
+      "namesRetiredPrimaryWorkbenchRoute",
       "isSafePrimaryWorkbenchObservabilityLink",
       "assertPrimaryWorkbenchBlockers",
     ],
@@ -3489,6 +3512,7 @@ const baselineThrownMessages: Readonly<Record<string, readonly string[]>> = {
   downstream: [],
   isSafePrimaryWorkbenchObservabilityLink: [],
   isSafePrimaryWorkbenchReturnPath: [],
+  namesRetiredPrimaryWorkbenchRoute: [],
   section: [],
   validateCatalogPrimaryWorkbenchReadModelContract: [
     "Primary workbench schema version mismatch must fail closed.",
