@@ -33,6 +33,7 @@ export type OperationsAttentionSourceId =
   | "support-request-deadline"
   | "reported-content-response"
   | "order-payment-overdue"
+  | "order-dispute-lost"
   | "payment-fraud-signal"
   | "platform-feedback-unreviewed";
 
@@ -134,6 +135,15 @@ export const OPERATIONS_ATTENTION_SOURCES: readonly OperationsAttentionSourceDes
     buildHref: (entityId) => `/support/reference-lookup?reference=${encodeURIComponent(entityId)}`,
   },
   {
+    id: "order-dispute-lost",
+    ownerSlice: "support-reference-lookup",
+    entity: "order",
+    surface: "support-reference-lookup",
+    peakSeverity: "critical",
+    requiredPermission: "support.platform.manage",
+    buildHref: (entityId) => `/support/reference-lookup?reference=${encodeURIComponent(entityId)}`,
+  },
+  {
     id: "payment-fraud-signal",
     ownerSlice: "support-reference-lookup",
     entity: "payment",
@@ -163,12 +173,13 @@ export const OPERATIONS_ATTENTION_SOURCES: readonly OperationsAttentionSourceDes
 // (a poisoned or blocked projection) and stalled wake work outrank an unreviewed
 // feedback note — the policy the operator surface presents.
 export const OPERATIONS_ATTENTION_SOURCE_PRIORITY: Readonly<Record<OperationsAttentionSourceId, number>> = {
-  "projection-poison-event": 8,
-  "projection-blocked-stream": 7,
-  "wake-stalled-job": 6,
-  "reported-content-response": 5,
-  "payment-fraud-signal": 4,
-  "support-request-deadline": 3,
+  "projection-poison-event": 9,
+  "projection-blocked-stream": 8,
+  "wake-stalled-job": 7,
+  "reported-content-response": 6,
+  "payment-fraud-signal": 5,
+  "support-request-deadline": 4,
+  "order-dispute-lost": 3,
   "order-payment-overdue": 2,
   "platform-feedback-unreviewed": 1,
 };

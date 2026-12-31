@@ -66,6 +66,13 @@ export type ListOrdersPastPaymentDeadline = (params: Readonly<{ deadlineBefore: 
   }>
 >;
 
+export type ListOrdersHeldAfterLostDispute = (params: Readonly<{ lostBefore: string; limit: number }>) => Promise<
+  Readonly<{
+    items: readonly Readonly<{ order_id: string; display_reference: string; dispute_lost_at: string }>[];
+    total: number | "unknown";
+  }>
+>;
+
 export type ListPaymentFraudSignals = (
   params: Readonly<{ receivedAfter: string; openReviewAfter: string; perKind: number }>,
 ) => Promise<Readonly<{ items: readonly PaymentFraudSignalInput[]; complete: boolean }>>;
@@ -111,6 +118,8 @@ export type PlatformOperationsHostPorts = Readonly<{
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
   /** Ordering's read of unpaid orders held past their payment deadline, for the operations attention API. */
   listOrdersPastPaymentDeadline?: ListOrdersPastPaymentDeadline;
+  /** Ordering's read of unshipped orders whose payment was lost in a dispute, for the operations attention API. */
+  listOrdersHeldAfterLostDispute?: ListOrdersHeldAfterLostDispute;
   /** Payments' read of its processor fraud signals, for the operations attention API. */
   listPaymentFraudSignals?: ListPaymentFraudSignals;
 }>;
@@ -139,6 +148,7 @@ export type PlatformOperationsServices = Readonly<{
   sellerComplianceCohorts: ReturnType<typeof createCohortEvaluationRuntime>;
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
   listOrdersPastPaymentDeadline?: ListOrdersPastPaymentDeadline;
+  listOrdersHeldAfterLostDispute?: ListOrdersHeldAfterLostDispute;
   listPaymentFraudSignals?: ListPaymentFraudSignals;
 }>;
 
@@ -281,6 +291,7 @@ export function createPlatformOperationsServices(
     }),
     operationsAttentionRuntimeReads: ports.operationsAttentionRuntimeReads,
     listOrdersPastPaymentDeadline: ports.listOrdersPastPaymentDeadline,
+    listOrdersHeldAfterLostDispute: ports.listOrdersHeldAfterLostDispute,
     listPaymentFraudSignals: ports.listPaymentFraudSignals,
   };
 }
