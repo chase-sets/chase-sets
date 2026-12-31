@@ -186,7 +186,7 @@ fn what_this_was_written_from_has_not_changed() {
     );
     let coverage = (
         "    async readLostPaymentCoverage(",
-        "    submitDisputeEvidence: (",
+        "    async readOrderRefundedInFull(",
         0xd684_5d4c_aed1_2cd4,
     );
     let answer = (
