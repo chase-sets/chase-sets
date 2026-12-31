@@ -256,5 +256,3 @@ export async function unpaired(bench: Bench) {
   }
   await alike(bench, "after every end of the seller's");
 }
-
-export { context };

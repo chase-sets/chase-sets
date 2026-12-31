@@ -164,7 +164,7 @@ export async function refusals(bench: Bench) {
       const { typescript } = await compare.ask(ask, door);
       await compare.same(`a browser with ${more}`, typescript.status, ask, { door });
     }
-    for (const more of [
+    for (const more of <Record<string, string>[]>[
       { response_type: "token" },
       { client_id: "cc_client_none" },
       { client_id: "a b" },
