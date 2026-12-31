@@ -1,18 +1,14 @@
 //! The grants themselves, with what each may spend and what it spent.
 
-use crate::{AgentAuthorizations, Fields, grant_revoked, object, refused};
+use crate::{AgentAuthorizations, Fields, clients::text, form, grant_revoked, hashed, refused};
 use chase_sets_api_mounts::{
     Answer, Call, Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Param, Pool, Type};
-use chase_sets_projection_runner::{
-    js,
-    time::{self, Parsed},
-};
+use chase_sets_projection_runner::time::{self, Parsed};
 use http::StatusCode;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     time::{SystemTime, UNIX_EPOCH},
@@ -103,12 +99,12 @@ pub async fn one(identity: &Pool, account: &str, id: &str) -> Result<Option<Fiel
     Ok(found.into_iter().next())
 }
 
-fn text<'a>(row: &'a Fields, field: &str) -> Result<&'a str, Failed> {
+pub fn column<'a>(row: &'a Fields, field: &str) -> Result<&'a str, Failed> {
     row[field].as_str().ok_or_else(rows::unread)
 }
 
 pub fn client_of(grant: &Fields) -> Result<&str, Failed> {
-    text(grant, "client_id")
+    column(grant, "client_id")
 }
 
 /// `normalizeAgentOAuthScopes` of a stored list.
@@ -126,8 +122,14 @@ async fn by(
     name: &str,
 ) -> Result<HashMap<String, Fields>, Failed> {
     let rows = rows::all(db, sql, binds).await?.into_iter();
-    rows.map(|row| Ok((text(&row, name)?.to_owned(), row)))
+    rows.map(|row| Ok((column(&row, name)?.to_owned(), row)))
         .collect()
+}
+
+/// `Date.now()`
+pub fn now_ms() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |since| since.as_millis() as i64)
 }
 
 /// What `authorizationToJson` says of each.
@@ -137,7 +139,7 @@ pub async fn told(auth: &Pool, control: &Pool, grants: Vec<Fields>) -> Result<Ve
     }
     let ids: Result<Vec<_>, _> = grants
         .iter()
-        .map(|of| text(of, "authorization_id"))
+        .map(|of| column(of, "authorization_id"))
         .collect();
     let clients: Result<Vec<_>, _> = grants.iter().map(client_of).collect();
     let (ids, mut clients) = (ids?, clients?);
@@ -145,19 +147,18 @@ pub async fn told(auth: &Pool, control: &Pool, grants: Vec<Fields>) -> Result<Ve
     clients.dedup();
     let clients = by(auth, CLIENTS, &[Bind::Texts(&clients)], "client_id").await?;
     let mandates = by(control, MANDATES, &[Bind::Texts(&ids)], "grant_id").await?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let now = now.map_or(0, |since| since.as_millis() as i64);
+    let now = now_ms();
     let since = |days: i64| time::iso(now - days * DAY_MS).ok_or_else(rows::unread);
     let (day, month) = (since(1)?, since(30)?);
     let binds = [Bind::Texts(&ids), Bind::Text(&day), Bind::Text(&month)];
     let spent = by(control, SPENT, &binds, "grant_id").await?;
 
     let told = |grant: &Fields| -> Result<Value, Failed> {
-        let id = text(grant, "authorization_id")?;
+        let id = column(grant, "authorization_id")?;
         let client = clients.get(client_of(grant)?);
         let of_client = |field: &str| client.map_or(Value::Null, |client| client[field].clone());
         let cents = |field: &str| match spent.get(id) {
-            Some(spent) => text(spent, field).map(number),
+            Some(spent) => column(spent, field).map(number),
             None => Ok(json!(0)),
         };
         Ok(json!({
@@ -303,39 +304,25 @@ async fn of_token(identity: &Pool, hash: &str) -> Result<Option<Fields>, Failed>
 /// What a token is good for, to whoever has it.
 pub async fn introspect(identity: &Pool, control: &Pool, call: Call) -> Result<Answer, Failed> {
     let inactive = || Ok(Answer::ok(json!({ "active": false })));
-    let kind = call.header("content-type").unwrap_or_default();
-    let token = if kind.contains("application/x-www-form-urlencoded") {
-        call.body.read().await.map(|body| {
-            // Of several, the last.
-            let fields = url::form_urlencoded::parse(&body);
-            let token = fields.filter(|(name, _)| name == "token").last();
-            token.map(|(_, token)| token.into_owned())
-        })
-    } else {
-        let sent = object(call.body).await;
-        sent.map(|sent| Some(sent?.get("token")?.as_str()?.to_owned()))
-    };
-    let token = match token {
-        Ok(token) => token.unwrap_or_default(),
+    let sent = match form(call).await {
+        Ok(sent) => sent,
         Err(unread) => return Ok(unread),
     };
-    let token = js::trim(&token);
-    if token.is_empty() {
+    let Some(token) = text(&sent, "token") else {
         return inactive();
-    }
-    let digest = Sha256::digest(token);
-    let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    };
+    let hash = hashed(token);
     let Some(grant) = of_token(identity, &hash).await? else {
         return inactive();
     };
-    let mandate = mandate_of(control, text(&grant, "authorization_id")?).await?;
+    let mandate = mandate_of(control, column(&grant, "authorization_id")?).await?;
     // It may have ended meanwhile.
     let now = of_token(identity, &hash).await?;
     let is_same = |field| now.as_ref().is_some_and(|now| now[field] == grant[field]);
     if !is_same("authorization_id") || !is_same("account_id") {
         return inactive();
     }
-    let Parsed::Ms(expires) = time::parse(text(&grant, "access_token_expires_at")?) else {
+    let Parsed::Ms(expires) = time::parse(column(&grant, "access_token_expires_at")?) else {
         return Err(rows::unread());
     };
     Ok(Answer::ok(json!({

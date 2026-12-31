@@ -178,7 +178,7 @@ misspelled hand-back cannot pass for one.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
-   in its place, and `agent-authorizations` has it besides those of Auth and Identity. The mount
+   in its place, and `agent-authorizations` has it besides those of Auth, Identity and Marketplace. The mount
    `operator-session` is no context either, and reads the Catalog's. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -204,8 +204,8 @@ misspelled hand-back cannot pass for one.
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
    contexts too, unless it sets the second to something else, for example `local`.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
-   the streams of callers who are not signed in are counted by their address. `agent-documents` and
-   `operator-session` believe a proxy's headers only where it is `true`. `REALTIME_CURSOR_SIGNING_SECRET`: where it is set, `/api/realtime` stays with the
+   the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
+   `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`. `REALTIME_CURSOR_SIGNING_SECRET`: where it is set, `/api/realtime` stays with the
    TypeScript API, since this host reads no signed cursor.
 10. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: with the setting before it, for the mount `agent-documents`, which
    is no context and has no database. Its
@@ -219,7 +219,10 @@ misspelled hand-back cannot pass for one.
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
     turned off and there is no key, or a number that cannot be read. The TypeScript API without a key only
     compares words.
-13. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+13. `CHASE_SETS_MARKETPLACE_ORIGIN`, `UCP_OAUTH_*_TTL_MS` and `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_*`: the TypeScript API's
+    settings of the same names, for `agent-authorizations`. Its
+    [README](../../../bounded-contexts/auth/support/ucp-support/agent-authorizations-api/README.md) lists them.
+14. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 12 leaves to the TypeScript API is named in a warning at the

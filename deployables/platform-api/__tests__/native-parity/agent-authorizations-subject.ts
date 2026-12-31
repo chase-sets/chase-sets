@@ -1,9 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
+import { initializeConfigurationConsumer } from "@chase-sets/event-core-postgres";
 import { platformAgentGuardrailsSchemaSql } from "@chase-sets/platform-runtime/agent-guardrails";
 import { platformMcpAuditLogSchemaSql } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import { composeTypeScriptApi } from "./hosts";
+import { storeIdentity } from "./identity-fixtures";
 
 const hour = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * hour).toISOString();
@@ -20,6 +22,32 @@ export const grant = {
   adopted: id("upa", 56),
 } as const;
 export const client = { plain: "parity-plain", calling: "parity-calling", local: "parity-local" } as const;
+
+/** Clients that ask to be let in, by how they are registered, and where the first sends people back to. */
+export const asking = {
+  plain: "parity-asking",
+  nameless: "parity-nameless",
+  renewing: "parity-renewing",
+  secretive: "parity-secretive",
+} as const;
+export const callback = "https://agent.example.test/callback";
+
+/** Grants whose tokens are renewed. */
+export const renewed = {
+  plain: id("upa", 60),
+  limited: id("upa", 61),
+  relied: id("upa", 62),
+  scopeless: id("upa", 63),
+  raced: id("upa", 64),
+  struck: id("upa", 65),
+  late: id("upa", 66),
+  ended: id("upa", 67),
+} as const;
+export type Renewed = keyof typeof renewed;
+/** What each is renewed with. */
+export const renewing = Object.fromEntries(
+  Object.keys(renewed).map((name) => [name, `ucp_rt_${randomBytes(18).toString("hex")}`]),
+) as Readonly<Record<Renewed, string>>;
 
 /** Tokens nobody signs in with. */
 export const token = Object.fromEntries(
@@ -164,6 +192,47 @@ async function seedGrants(auth: NonNullable<Pools["auth"]>, identity: NonNullabl
   });
 }
 
+async function seedAsking(auth: NonNullable<Pools["auth"]>, identity: NonNullable<Pools["identity"]>) {
+  const asked = {
+    platform_profile_url: "https://agent.example.test/profile",
+    redirect_uris: [callback],
+    scopes: ["catalog:read", "offers:read", "dev.ucp.shopping.order:read"],
+  };
+  for (const row of [
+    {
+      client_id: asking.plain,
+      client_name: "Asking Agent",
+      redirect_uris: [callback, `${callback}?state=1&code=2&a=%20b`, "http://localhost:3000/back"],
+    },
+    { client_id: asking.nameless },
+    { client_id: asking.renewing, grant_types: ["refresh_token"] },
+    { client_id: asking.secretive, token_endpoint_auth_method: "client_secret_basic" },
+  ])
+    await insert(auth, "identity_ucp_oauth_clients", { ...asked, ...row });
+  const own: Readonly<Partial<Record<Renewed, Readonly<Record<string, unknown>>>>> = {
+    limited: { absolute_expires_at: ago(-0.5) },
+    scopeless: { scopes: ["orders:unknown"] },
+    late: { refresh_token_expires_at: ago(1) },
+    ended: { status: "revoked", revoked_at: ago(1) },
+  };
+  for (const [name, authorization_id] of Object.entries(renewed) as [Renewed, string][])
+    await insert(identity, "identity_linked_platform_authorizations", {
+      authorization_id,
+      platform_profile_url: asked.platform_profile_url,
+      client_id: asking.plain,
+      user_id: id("usr", 1),
+      account_id: accounts.owner,
+      scopes: ["offers:read", "catalog:read"],
+      status: "active",
+      access_token_hash: hashed(randomBytes(24).toString("hex")),
+      access_token_expires_at: ago(1),
+      refresh_token_hash: hashed(renewing[name]),
+      refresh_token_expires_at: ago(-24),
+      granted_at: "2026-11-30T00:00:00Z",
+      ...own[name],
+    });
+}
+
 /** What came of deliveries, the newest first: to which address, how it is, and what its last try said. */
 const sent: readonly (readonly [to: string, status: string, error: string | null, response: number | null])[] = [
   ["https://elsewhere.example.test/", "failed", "callback_destination_refused", null],
@@ -263,22 +332,37 @@ async function seedControl(control: NonNullable<Pools["platform-operations"]>) {
   await call(401, { agent_grant_id: grant.second });
 }
 
+/** What it takes to stop, at its source and where it is relied on, what rests on a grant. */
+const closing = [
+  "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+  "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
+];
+
 /** The grants are Identity's, the webhooks Auth's, and the control tables are the platform's own. */
 export const agentAuthorizations: Subject = {
   context: "platform-operations",
   control: "agent-authorizations",
-  others: [],
+  // It is asked to stop before a grant's tokens change.
+  others: ["marketplace"],
   grants: {
     auth: [
-      "SELECT ON identity_agent_webhook_deliveries, identity_ucp_oauth_clients",
+      `SELECT ON auth_first_contact_proofs, identity_agent_webhook_deliveries, identity_ucp_oauth_clients,
+        identity_ucp_oauth_consent_requests`,
+      `INSERT ON identity_ucp_oauth_authorization_codes, identity_ucp_oauth_clients,
+        identity_ucp_oauth_consent_requests`,
+      "UPDATE (consumed_at) ON identity_ucp_oauth_consent_requests",
+      "SELECT, INSERT, UPDATE, DELETE ON auth_attempt_counts",
       `UPDATE (webhook_callback_url, webhook_signing_secret, webhook_signing_secret_created_at)
         ON identity_ucp_oauth_clients`,
     ],
     identity: [
       "SELECT ON event_store_events, event_store_streams",
-      // To hold a grant as it is. None is written.
-      "UPDATE (updated_at) ON identity_linked_platform_authorizations",
+      // To hold a grant as it is, and to renew its tokens.
+      `UPDATE (access_token_expires_at, access_token_hash, last_refreshed_at, refresh_token_expires_at,
+        refresh_token_hash, refresh_token_rotated_at, updated_at) ON identity_linked_platform_authorizations`,
+      ...closing,
     ],
+    marketplace: closing,
     "platform-operations": [
       "SELECT ON platform_agent_grant_spend_authorizations, platform_mcp_audit_log",
       "SELECT, INSERT, UPDATE ON platform_agent_grant_spending_mandates",
@@ -287,11 +371,14 @@ export const agentAuthorizations: Subject = {
   seed: async (urls) => {
     const { pools, close } = composeTypeScriptApi(urls);
     try {
+      for (const store of ["identity", "marketplace"] as const)
+        await initializeConfigurationConsumer(pools[store]!, storeIdentity(store));
       const { callers, tokens } = await seedCallers(pools.auth!, pools.identity!);
       await seedGrants(pools.auth!, pools.identity!);
+      await seedAsking(pools.auth!, pools.identity!);
       await seedDeliveries(pools.auth!);
       await seedControl(pools["platform-operations"]!);
-      return { callers, secrets: [...tokens, ...Object.values(token), secret] };
+      return { callers, secrets: [...tokens, ...Object.values(token), ...Object.values(renewing), secret] };
     } finally {
       await close();
     }

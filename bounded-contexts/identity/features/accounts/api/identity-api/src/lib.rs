@@ -34,6 +34,7 @@ mod shapes;
 mod user_commands;
 mod users;
 
+pub use closing::{close, delegation, drive};
 pub use history::operates;
 pub use routes::CONTEXT;
 

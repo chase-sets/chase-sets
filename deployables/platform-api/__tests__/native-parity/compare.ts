@@ -81,12 +81,25 @@ const minute = 60 * 1_000;
 const hour = 60 * minute;
 const month = 30 * 24 * hour;
 /**
- * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
+ * How far ahead of its writing a time may lie, on both sides alike: a person has ten minutes to let an agent in,
+ * whose token lasts an hour, a feedback case is due after four hours
  * or two days, what the platform bears is reserved for a day, a return is refunded after five days, a decided
  * request closes after seven, and a checkout keeps stock for 15 minutes and then for 5 more. A time that only one
  * side puts ahead still differs, because the two may not be `apart`.
  */
-const ahead = [0, 5 * minute, 15 * minute, 4 * hour, 24 * hour, 2 * 24 * hour, 5 * 24 * hour, 7 * 24 * hour, month];
+const ahead = [
+  0,
+  5 * minute,
+  10 * minute,
+  15 * minute,
+  hour,
+  4 * hour,
+  24 * hour,
+  2 * 24 * hour,
+  5 * 24 * hour,
+  7 * 24 * hour,
+  month,
+];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 
@@ -270,7 +283,7 @@ export class Comparison {
    * Both sides answer `status`, the same headers and the same body. An answer the native host only
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash an
    * answer must hold, where it is of something each side said on its own, such as a time. `told` is
-   * the body to compare, for a list whose order the API leaves open.
+   * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
    */
   async same(
     name: string,
@@ -281,11 +294,13 @@ export class Comparison {
       relayed = door === "back",
       hashOf,
       told = ({ text }) => readable(text),
+      place = (to) => to,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | null;
       told?: (answer: Answer) => string;
+      place?: (to: string) => string;
     }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
@@ -315,7 +330,8 @@ export class Comparison {
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
-        const difference = this.twins.difference(headerText(header, left), headerText(header, right));
+        const written = (value: string) => (header === "location" ? place(value) : headerText(header, value));
+        const difference = this.twins.difference(written(left), written(right));
         this.note(name, difference && `header ${header}: ${difference}`);
       }
     }

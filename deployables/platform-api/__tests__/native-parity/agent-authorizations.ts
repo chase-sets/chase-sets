@@ -16,7 +16,8 @@ const own = "/ucp/oauth";
 const mandates_ = "platform_agent_grant_spending_mandates";
 const grants_ = "identity_linked_platform_authorizations";
 const clients_ = "identity_ucp_oauth_clients";
-const minted: string[] = [];
+/** Tokens and secrets that were made as the spec ran. */
+export const minted: string[] = [];
 
 const at = ({ fixture }: Bench, path: string, caller: CallerName = "owner", more: Omit<Ask, "path"> = {}): Ask => ({
   ...more,
@@ -561,15 +562,10 @@ export async function revocations(bench: Bench) {
   await compare.same("the grants when the release has two events", 200, at(bench, "/authorizations"));
 }
 
-/** What gives, changes or ends an agent's access is the TypeScript API's to answer. */
+/** What ends an agent's access is the TypeScript API's to answer. */
 export async function relayed(bench: Bench) {
   const { compare } = bench;
   for (const [method, path] of [
-    ["POST", "/register"],
-    ["GET", "/authorize"],
-    ["POST", "/authorize"],
-    ["GET", "/consent"],
-    ["POST", "/token"],
     ["POST", "/revoke"],
     ["POST", of("none", "/revoke")],
     ["GET", "/none"],

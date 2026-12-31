@@ -1,7 +1,10 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or
 //! see that nothing here depends on it, and then take the hash the failure names.
 
-use crate::{CONTEXT, activity, grants, leading_number, revocation, webhooks};
+use crate::{
+    CONTEXT, activity, clients, consents, grants, leading_number, limits, revocation, tokens,
+    webhooks,
+};
 use serde_json::{Map, Value, json};
 
 const OAUTH: &str = include_str!("../../oauth.ts");
@@ -23,21 +26,28 @@ const REASONS: &str =
 const LIMITER: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/mcp-tool-call-limiter.ts");
 const ACTORS: &str = include_str!("../../../../../../contracts/auth-context/index.ts");
+const EPOCHS: &str = include_str!(
+    "../../../../../../bounded-contexts/identity/features/accounts/api/owner-epochs.ts"
+);
+const COUNTS: &str = include_str!(
+    "../../../../../../bounded-contexts/auth/features/sign-in/read-model/attempt-counts.ts"
+);
+const RATES: &str =
+    include_str!("../../../../../../bounded-contexts/auth/features/sign-in/api/rate-limits.ts");
+const STORE: &str =
+    include_str!("../../../../../../bounded-contexts/auth/support/auth-support/store.ts");
+const ADAPTERS: &str =
+    include_str!("../../../../../../bounded-contexts/auth/support/auth-support/adapters.ts");
+const CONFIG: &str = include_str!("../../../../../../deployables/platform-api/src/config.ts");
+const SCHEMA: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/config-schema.ts");
 const APP: &str = include_str!("../../../../../../deployables/platform-api/src/app.ts");
 
-/// What gives, changes or ends an agent's access, which the TypeScript API still answers.
-const LEFT: [&str; 7] = [
-    "post /register",
-    "get /authorize",
-    "get /consent",
-    "post /authorize",
-    "post /token",
-    "post /revoke",
-    "post /authorizations/{id}/revoke",
-];
+/// What ends an agent's access, which the TypeScript API still answers.
+const LEFT: [&str; 2] = ["post /revoke", "post /authorizations/{id}/revoke"];
 
 type Pin = (&'static str, &'static str, &'static str, u64);
-const PINS: [Pin; 51] = [
+const PINS: [Pin; 83] = [
     (
         OAUTH,
         "function isInteractiveSessionActor(",
@@ -344,6 +354,198 @@ const PINS: [Pin; 51] = [
         "    app.use(\"/ucp/v1/*\"",
         0x7399_271d_0a4b_f120,
     ),
+    (
+        OAUTH,
+        "  app.post(\"/register\", async",
+        "\n  });\n",
+        0xc74a_ae64_530f_1519,
+    ),
+    (
+        OAUTH,
+        "  app.get(\"/authorize\", async",
+        "\n  });\n",
+        0x71be_74c0_0ac7_8610,
+    ),
+    (
+        OAUTH,
+        "  app.get(\"/consent\", async",
+        "\n  });\n",
+        0xb272_6289_1f6f_45a2,
+    ),
+    (
+        OAUTH,
+        "  app.post(\"/authorize\", async",
+        "\n  });\n",
+        0xe595_cdbe_d429_724a,
+    ),
+    (
+        OAUTH,
+        "  app.post(\"/token\", async",
+        "\n  });\n",
+        0x42d7_8be3_cdba_6e1d,
+    ),
+    (
+        OAUTH,
+        "const ucpOAuthRegistrationIpRateLimiter",
+        "function oauthRateLimitResponse(",
+        0xd133_22a6_a293_e566,
+    ),
+    (
+        OAUTH,
+        "function oauthRateLimitResponse(",
+        "\n}\n",
+        0x947e_1091_d9e9_9bc8,
+    ),
+    (
+        OAUTH,
+        "async function checkOAuthRateLimit(",
+        "\n}\n",
+        0xebf1_c664_e249_32bb,
+    ),
+    (
+        OAUTH,
+        "export const MAX_CLIENT_METADATA_URL_LENGTH",
+        "\n\n",
+        0x9208_8e70_7229_f5b7,
+    ),
+    (
+        OAUTH,
+        "const UCP_OAUTH_DEFAULT_SCOPES",
+        "export const UCP_OAUTH_SCOPE_FAMILIES",
+        0xcf92_5aba_6908_a197,
+    ),
+    (
+        OAUTH,
+        "async function readConsentRequest(",
+        "export function resolveUcpScopedPermissions(",
+        0x2f04_9106_f743_0402,
+    ),
+    (
+        OAUTH,
+        "  const marketplaceUrl = URL.parse(",
+        "  app.post(\"/register\", async",
+        0x459f_2c51_f528_8d33,
+    ),
+    (
+        OAUTH,
+        "async function refreshAccessToken(",
+        "async function revokeActivatedGrant(",
+        0x891d_ee66_ca8b_7f44,
+    ),
+    (
+        OAUTH,
+        "function normalizeScopes(",
+        "function parseClientRegistrationMetadata(",
+        0x48d2_46d9_d7d7_1639,
+    ),
+    (
+        OAUTH,
+        "function parseClientRegistrationMetadata(",
+        "async function readInjectedClientIdMetadata(",
+        0x6175_255c_44f1_6c83,
+    ),
+    (
+        OAUTH,
+        "async function fetchPinnedClientIdMetadata(",
+        "function normalizeRequestedScopes(",
+        0x789a_dc59_d329_189d,
+    ),
+    (
+        OAUTH,
+        "function normalizeRequestedScopes(",
+        "function readObject(",
+        0x860b_dc12_b51b_176c,
+    ),
+    (
+        OAUTH,
+        "function readString(",
+        "function pkceS256(",
+        0x66c0_1377_3b73_5050,
+    ),
+    (
+        OAUTH,
+        "function requestOrigin(",
+        "\n}\n",
+        0x36ce_c8e4_bffb_5655,
+    ),
+    (
+        GRANTS,
+        "    rotateRefreshToken: (params)",
+        "\n      }),\n",
+        0x600c_2a71_0346_3236,
+    ),
+    (
+        EPOCHS,
+        "  async function enrollDelegation(",
+        "  return {",
+        0xf57b_6a53_3b69_0c6b,
+    ),
+    (
+        EPOCHS,
+        "          if (key.startsWith(\"delegation/\")) {",
+        "\n          }\n",
+        0x2194_0592_5ccf_ae62,
+    ),
+    (
+        COUNTS,
+        "export function attemptCountKey(",
+        "export async function uncountAttempts(",
+        0x8a74_ffc3_fda2_c55e,
+    ),
+    (
+        RATES,
+        "function configured(",
+        "async function uncount(",
+        0xad55_6e31_9d86_4827,
+    ),
+    (
+        RATES,
+        "export function createAuthRateLimit(",
+        "\n}\n",
+        0x4908_83fa_9b10_21ae,
+    ),
+    (
+        STORE,
+        "export async function isEndedByFirstProof(",
+        "\n}\n",
+        0xc5e5_d178_c6c2_5466,
+    ),
+    (
+        ADAPTERS,
+        "    issueOpaqueToken: (prefix) =>",
+        "\n    verifySecret",
+        0x7b57_4893_e392_a5d9,
+    ),
+    (
+        ACTORS,
+        "export function resolveRecentAuthenticationStatus(",
+        "\n}\n",
+        0x2bd0_be97_19b4_167a,
+    ),
+    (
+        ACTORS,
+        "export const AGENT_OAUTH_OPERATOR_SCOPE_FAMILY",
+        "} as const",
+        0x7934_39c7_2372_ce24,
+    ),
+    (
+        ACTORS,
+        "export function isAgentOAuthOperatorScope(",
+        "\n}\n",
+        0x267b_0d80_43aa_93e0,
+    ),
+    (
+        CONFIG,
+        "    ucpAccessTokenTtlMs:",
+        "\n  };\n",
+        0x1215_a8a9_1d10_6a8a,
+    ),
+    (
+        SCHEMA,
+        "export function getBoundedDurationEnv(",
+        "\n}\n",
+        0xe77e_2cd0_ce0f_2883,
+    ),
 ];
 
 /// From the one place where a source says `from` to where it next says `to`.
@@ -417,6 +619,14 @@ fn the_statements_are_the_same() {
         (webhooks::CLIENT, OAUTH),
         (crate::HOLD, REVOCATION),
         (revocation::LOCK, REVOCATION),
+        (clients::REGISTERED, OAUTH),
+        (consents::HELD, OAUTH),
+        (consents::USE, OAUTH),
+        (consents::MEMBERSHIPS, OAUTH),
+        (consents::KEEP_CODE, OAUTH),
+        (consents::ENDED, STORE),
+        (tokens::FOUND, GRANTS),
+        (limits::DELETE_ENDED, COUNTS),
     ] {
         assert!(one_line(theirs).contains(&one_line(ours)), "{ours}");
     }

@@ -2,7 +2,8 @@
 //! secret is told once, when the address is set. After that only its last four letters are.
 
 use crate::{
-    AgentAuthorizations, Fields, NO_CLIENT, grant_revoked, leading_number, not_found, refused,
+    AgentAuthorizations, Fields, NO_CLIENT, clients::text, grant_revoked, leading_number,
+    not_found, refused,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use chase_sets_api_mounts::{
@@ -162,6 +163,37 @@ fn failed_for(sent: &Fields) -> Option<&'static str> {
     }
 }
 
+fn admitted(address: &str) -> Result<&str, &'static str> {
+    if js::length(address) > LONGEST {
+        Err(TOO_LONG)
+    } else if !accepts(address) {
+        Err(NOT_PUBLIC)
+    } else {
+        Ok(address)
+    }
+}
+
+/// `parseWebhookRegistration`: the address a client registers with, if it has one.
+pub fn registered(sent: &Fields) -> Result<Option<&str>, &'static str> {
+    let nested = || {
+        let webhook = sent.get("webhook")?.as_object()?;
+        let first = webhook.get("callback_url").filter(|it| !it.is_null());
+        let nested = js::trim(first.or_else(|| webhook.get("url"))?.as_str()?);
+        (!nested.is_empty()).then_some(nested)
+    };
+    let address = text(sent, "webhook_callback_url").or_else(nested);
+    address.map(admitted).transpose()
+}
+
+/// What is told of an address as it is set, its secret among it.
+pub fn set_up(address: &str, secret: &str) -> Value {
+    json!({
+        "callback_url": address,
+        "signing_secret": secret,
+        "signing_secret_preview": preview(secret),
+    })
+}
+
 /// `parseWebhookConfiguration`: the address, or none to turn it off.
 pub fn address(sent: Option<&Fields>) -> Result<Option<&str>, &'static str> {
     let address = match sent.and_then(|sent| sent.get("callback_url")) {
@@ -171,12 +203,8 @@ pub fn address(sent: Option<&Fields>) -> Result<Option<&str>, &'static str> {
     };
     if address.is_empty() {
         Err(NEEDED)
-    } else if js::length(address) > LONGEST {
-        Err(TOO_LONG)
-    } else if !accepts(address) {
-        Err(NOT_PUBLIC)
     } else {
-        Ok(Some(address))
+        admitted(address).map(Some)
     }
 }
 
@@ -206,18 +234,13 @@ pub async fn set(
     if stored.is_empty() {
         return Ok(not_found(NO_CLIENT));
     }
-    let webhook = secret.map(|secret| {
-        json!({
-            "callback_url": address,
-            "signing_secret": secret,
-            "signing_secret_preview": preview(&secret),
-        })
-    });
+    let webhook = address.zip(secret);
+    let webhook = webhook.map(|(address, secret)| set_up(address, &secret));
     Ok(Answer::ok(json!({ "webhook": webhook })))
 }
 
 /// `generateAgentWebhookSigningSecret`
-fn secret() -> Result<String, Failed> {
+pub fn secret() -> Result<String, Failed> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|_| Failed("no randomness".into()))?;
     Ok(format!("{KIND}{}", BASE64_URL_SAFE_NO_PAD.encode(bytes)))

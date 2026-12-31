@@ -166,11 +166,14 @@ dependencies = [
  "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-event-store",
+ "chase-sets-identity-api",
+ "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "getrandom 0.4.4",
  "http",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "url",
 ]
 
@@ -240,10 +243,19 @@ dependencies = [
 name = "chase-sets-auth-webhook-dispatch-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
  "hmac",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-rustls",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]

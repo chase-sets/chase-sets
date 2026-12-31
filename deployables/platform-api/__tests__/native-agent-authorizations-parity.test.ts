@@ -1,11 +1,18 @@
 import { describeParity } from "./native-parity/spec";
 
 const access = () => import("./native-parity/agent-authorizations");
+const oauth = () => import("./native-parity/agent-oauth");
 
 describeParity(
-  "the native host tells and sets what linked agents may do as the TypeScript API does",
+  "the native host lets agents in and tells and sets what they may do as the TypeScript API does",
   async () => (await import("./native-parity/agent-authorizations-subject")).agentAuthorizations,
   {
+    "a client that registers": async () => (await oauth()).registrations,
+    "a client that asks": async () => (await oauth()).wishes,
+    "what a person is shown": async () => (await oauth()).consents,
+    "what a person decides": async () => (await oauth()).decisions,
+    "tokens that are renewed": async () => (await oauth()).renewals,
+    "too many requests": async () => (await oauth()).limits,
     "every caller": async () => (await access()).everybody,
     "whose grant it is": async () => (await access()).owners,
     "what an agent did": async () => (await access()).activity,
@@ -18,5 +25,10 @@ describeParity(
     "how far the end of a grant is": async () => (await access()).revocations,
     "what is left to the TypeScript API": async () => (await access()).relayed,
     logs: async () => (await access()).logs,
+  },
+  {
+    CHASE_SETS_MARKETPLACE_ORIGIN: "https://shop.example.test",
+    CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_REGISTER_IP_MAX: "3",
+    CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_AUTHORIZE_IP_MAX: "3",
   },
 );
