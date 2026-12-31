@@ -478,7 +478,7 @@ impl Confirming<'_> {
                     return with(conflict(PENDING, REVIEW_AGAIN), &run.receipts);
                 }
                 match refusal(status, &body) {
-                    Stop::Refused { code, message } => (code, message),
+                    Stop::Refused { code, message } => (code, message.into_owned()),
                     Stop::Failed(failed) => return Err(failed),
                 }
             }
