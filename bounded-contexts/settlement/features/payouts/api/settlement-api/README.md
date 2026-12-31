@@ -1,6 +1,6 @@
 # Settlement API
 
-Twenty-five reads of wallets, payouts and payout setup under `/api/settlement`, the two policies
+Twenty-six reads of wallets, payouts and payout setup under `/api/settlement`, the two policies
 behind them with four changes, the five requests that adjust a wallet, and six more things operators
 do about wallets and payouts, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
@@ -17,6 +17,7 @@ tables and write the same events, so requests may be split between them. Nothing
 | `GET /wallet/prepaid-funding-candidates`                   | `prepaid.rs`        |
 | `GET /wallet/prepaid-funding-candidates/{fundingId}`       | `prepaid.rs`        |
 | `GET /wallet/prepaid/accounts/{accountId}`                 | `prepaid.rs`        |
+| `GET /wallet/prepaid/attention`                            | `attention.rs`      |
 | `POST /wallet/prepaid/kept-facts/{eventId}/set-aside`      | `kept.rs`           |
 | `POST /wallet/prepaid/kept-facts/{eventId}/return`         | `kept.rs`           |
 | `POST /wallet/negative-balances/evaluate-collections`      | `collections.rs`    |
@@ -68,8 +69,7 @@ The host relays every other request under `/api/settlement`: the other changes, 
 3. `/payouts/reconciliation/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 4. `/wallet/staging-proof-credits/{accountId}` is for staging only.
-5. `/wallet/prepaid/attention` also reads what waits for a person in Payments.
-6. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
+5. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
    workbench and nothing else.
 
 ## Who may read what
@@ -78,9 +78,9 @@ The host relays every other request under `/api/settlement`: the other changes, 
    session's account. Another account's payout, adjustment or lot is not found.
 2. Unfinished payouts, runs and jobs need `payouts.reconcile` or `payouts.platform.view`, and
    idempotency keys need `payouts.reconcile`. Without `payouts.platform.view` a caller sees the
-   payouts, jobs and keys of their own account. One account's added funds, kept facts and collections
-   need `payouts.reconcile`, whichever account they are of. So does a run, which looks at the payouts of
-   the account its operator is signed in to.
+   payouts, jobs and keys of their own account. One account's added funds, what waits for a person in them,
+   kept facts and collections need `payouts.reconcile`, whichever account they are of. So does a run, which
+   looks at the payouts of the account its operator is signed in to.
 3. A review hold is read with `payout-review-holds.manage` or `payouts.platform.view`, and changed with
    the first.
 4. Every read under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account. A
@@ -93,10 +93,17 @@ The host relays every other request under `/api/settlement`: the other changes, 
    Settlement's own words (`seller.rs`), and no description of an adjustment or of a payout that
    came back.
 
+## Settings
+
+`SETTLEMENT_PREPAID_BALANCE_ENABLED`: whether Settlement holds added funds, which `attention.rs` tells. It is
+on when it is `true` and must be what the TypeScript API is told, which, unlike this host, takes no spaces
+around it.
+
 ## Database access
 
-The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In it its login needs
-`SELECT` on:
+The host reads `DATABASE_URL_SETTLEMENT` and `DATABASE_URL_PAYMENTS`, besides what every context needs. In
+Payments its login needs `SELECT` on `payments_wallet_funding_pages` and
+`payments_wallet_funding_creation_reservations`. In Settlement it needs `SELECT` on:
 
 1. `settlement_wallet_pages`, `settlement_ledger_entry_pages`, `settlement_wallet_adjustment_pages`,
    `settlement_wallet_spend_holds`, `settlement_support_holds`, `settlement_support_hold_releases` and
@@ -107,7 +114,9 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
    `settlement_payout_reconciliation_job_events`.
 3. `platform_policy_documents` and `platform_policy_document_history`, and `event_store_events`, for
    review holds and for money added by card.
-4. `event_projection_blocked_streams`, `event_projection_poison_events`,
+4. `settlement_wallet_prepaid_items`, `settlement_wallet_funding_kept_facts` and
+   `settlement_wallet_funding_kept_fact_actions`.
+5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
@@ -115,8 +124,8 @@ For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on tha
 `event_store_events_global_position_seq`. A run needs `INSERT` on
 `settlement_payout_reconciliation_jobs`, and `SELECT` and `INSERT` on
 `settlement_payout_reconciliation_job_events` and `settlement_payout_reconciliation_work_units`. Kept
-facts need `SELECT` and `UPDATE` on
-`settlement_wallet_funding_kept_facts`, `INSERT` on `settlement_wallet_funding_kept_fact_actions` and
+facts need `UPDATE` on `settlement_wallet_funding_kept_facts`, `INSERT` on
+`settlement_wallet_funding_kept_fact_actions` and
 `USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`.
 
 ## What it refuses and what it keeps
@@ -151,6 +160,11 @@ facts need `SELECT` and `UPDATE` on
     page told: 409 `prepaid_funding_candidates_changed` when the wallet has moved on since, and 400
     `prepaid_funding_candidates_invalid` for a page nobody can turn to. One lot by its id is 404 until the
     wallet's page has its entry too.
+
+13. What waits for a person in added funds is told in lists of 1 to 200, 50 unless asked, each with an offset
+    of its own. One that is no number counts as not given, and an offset of 2^63 or more is 500, as in the
+    TypeScript. When Payments cannot be read, its part is `null` with the status `unavailable`, Settlement's
+    own is told all the same, and the reason is logged.
 
 Of a kept fact, which is a report from Payments that could not be applied to a wallet yet:
 

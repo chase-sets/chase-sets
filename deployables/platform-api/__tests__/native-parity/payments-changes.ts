@@ -9,6 +9,7 @@ import { feesOf, preview, recovery, status } from "./payments-checkout";
 import { inputs, noted, orderId, pages, payment, streams } from "./payments-fixtures";
 import * as reads from "./payments-reads";
 import {
+  canFund,
   expected,
   feePolicy,
   methods,
@@ -186,6 +187,7 @@ export async function readAfterWrite(bench: Bench) {
     methods,
     timeline(pages.cancelled),
     walletFundings,
+    canFund,
     preview,
     `${recovery}?orderId=${orderId(inputs.plain)}`,
   ];
@@ -258,7 +260,6 @@ export async function relayed(bench: Bench) {
     ["a payment that is begun", 401, at("/account/payments", "nobody", post)],
     ["methods that are reconciled", 401, at("/account/payment-methods/reconcile", "nobody", post)],
     ["a funding that is begun", 401, at(walletFundings, "nobody", post)],
-    ["whether funds can be added", 200, at(`${walletFundings}/availability`, "owner")],
     ["a funding that is checked", 401, at(`${walletFundings}/${id("wfp", 1)}/check`, "nobody", post)],
     ["a method that is removed", 401, at(`${methods}/${id("sci", 1)}/remove`, "nobody", post)],
     ["a payment asked of the provider", 200, at(checked(pages.captured), "owner")],
