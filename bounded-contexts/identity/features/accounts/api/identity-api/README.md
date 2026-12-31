@@ -317,7 +317,8 @@ Where this differs from the TypeScript:
    time without a zone.
 6. Whoever waited over 2 seconds for a history is told as anybody who was second. The TypeScript says that a retry may
    help.
-7. A wallet in another currency than US dollars is one that cannot be read. There is none.
+7. A wallet in another currency than US dollars is one that cannot be read, and so is one with an entry that does not
+   say whether it is of a payout. There is none.
 
 ## Personal data
 

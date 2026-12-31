@@ -68,9 +68,9 @@ const disputed: Event = [
 ];
 
 /** What a payout of 12.21 and its fee took out of the wallet, or what puts it back. */
-const paid = (direction: "credit" | "debit", from = 1): readonly Event[] => [
-  entry(from, direction, "12.21", { kind: "payout", payoutId: id("pyo", 1) }),
-  entry(from + 1, direction, "0.29", { kind: "payout-fee", payoutId: id("pyo", 1) }),
+const paid = (direction: "credit" | "debit", from = 1, payout = 1): readonly Event[] => [
+  entry(from, direction, "12.21", { kind: "payout", payoutId: id("pyo", payout) }),
+  entry(from + 1, direction, "0.29", { kind: "payout-fee", payoutId: id("pyo", payout) }),
 ];
 const sold = entry(9, "credit", "12.50");
 
@@ -177,6 +177,9 @@ export async function ended(bench: Bench) {
   await said("closed over a payout that failed", "owner", undefined, [
     "closed yet. A payment, refund or dispute isn't",
   ]);
+  // Another payout has no page yet, so one failed and one is on its way.
+  await holds(bench, own, [opened, sold, ...paid("debit"), entry(10, "credit", "12.50"), ...paid("debit", 11, 2)]);
+  await said("closed over two payouts", "owner", undefined, [` A payment, refund or dispute isn't`]);
   await holds(bench, own, [opened, sold, ...paid("debit"), ...paid("credit", 3)]);
   await said("closed over a payout that is put back", "owner", undefined, ["yet. The wallet has $12.50 from sales"]);
 
