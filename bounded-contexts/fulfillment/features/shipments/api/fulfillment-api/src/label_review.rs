@@ -273,6 +273,7 @@ struct Another {
 fn basis(ids: &[String]) -> String {
     hex(format!("channel-postage-standing/v1\n{}", ids.join("\n")))
 }
+
 /// The orders of a review, in the order they were asked for.
 struct Selection<'a> {
     asked: &'a Asked,
@@ -642,6 +643,7 @@ fn covered(packages: &[Value], spendable: i64) -> (usize, i64) {
     }
     paid
 }
+
 /// The account at the carrier whose prices a review tells.
 pub struct Carrier<'a> {
     pub easypost: &'a EasyPost,
