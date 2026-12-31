@@ -1,5 +1,6 @@
 import { t } from "@chase-sets/localization";
 import { applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
+import { isSignInMethodSwitchedOff } from "../../features/sign-in/api/switched-off-methods";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { randomInt } from "node:crypto";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
@@ -129,9 +130,9 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
       codeHash: services.auth.hashSecret(createPhoneCodeSecret(phone, code)),
       maxFailedAttempts: PHONE_CODE_MAX_FAILED_ATTEMPTS,
     });
-    if (verification.status === "rejected") {
-      return c.json({ error: t("auth.support.apiSupport.phoneCodeRoutes.phone.code.is.invalid.or.has") }, 401);
-    }
+    const refuseCode = () =>
+      c.json({ error: t("auth.support.apiSupport.phoneCodeRoutes.phone.code.is.invalid.or.has") }, 401);
+    if (verification.status === "rejected") return refuseCode();
     const record = verification.token;
 
     // The code proves the phone, whether the person is new, known, or made a moment ago.
@@ -180,6 +181,9 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
 
         throw error;
       }
+      if (identity.userExisted && (await isSignInMethodSwitchedOff(identityMutations, identity.userId, "sms-code"))) {
+        return refuseCode();
+      }
       const firstProof = identity.userExisted ? await provePhone(identity.userId, false) : null;
       if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
       await insertCreatedAuthIdentityAccountMirror(services.db, {
@@ -210,6 +214,7 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
     }
 
     if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
+    if (await isSignInMethodSwitchedOff(identityMutations, user.user_id, "sms-code")) return refuseCode();
 
     const phoneContact = (
       user.contact_methods as readonly { type?: unknown; value?: unknown; verifiedAt?: unknown }[]

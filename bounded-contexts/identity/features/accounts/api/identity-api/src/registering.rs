@@ -367,8 +367,10 @@ impl Found {
             });
             plan.user.push(event(user_commands::CREATED, created));
         }
-        // A code to their phone lets them in from now on.
-        if operation.sort == Sort::Phone && !self.user.0.ways.contains(user_commands::BY_CODE) {
+        // A code to their phone lets them in from now on, unless somebody switched that off.
+        let has_codes = self.user.0.ways.contains(user_commands::BY_CODE)
+            || self.user.0.switched_off.has(user_commands::BY_CODE);
+        if operation.sort == Sort::Phone && !has_codes {
             let way = json!({ "authMethod": user_commands::BY_CODE });
             plan.user.push(event(user_commands::ENABLED, way));
         }

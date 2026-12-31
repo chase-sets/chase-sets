@@ -18,6 +18,7 @@ use crate::{
     sites::Site,
     starting::{Lifetimes, Proven, is_unavailable},
     strength::{Weakness, weakness},
+    switched_off,
     webauthn::{self, Asked},
     webauthn_new,
 };
@@ -458,6 +459,10 @@ impl Journey<'_> {
             if is_unavailable(status.as_deref()) {
                 return Err(Stop::Unavailable);
             }
+            let (known, way) = (self.with.reached.identity, input.kind().name());
+            if switched_off::is_off(known, &person.id, way).await? {
+                return Err(Stop::Unavailable);
+            }
         }
         let mut proof = None;
         let mut state = match before {
@@ -783,11 +788,11 @@ impl Journey<'_> {
         let person = lets.person.as_ref().ok_or(Unfit::Ambiguous)?;
         match state.binding.kind {
             Kind::Passkey if person.passkeys.contains(id) => {}
-            Kind::Passkey => self.identity.attach_passkey(user, id).await?,
+            Kind::Passkey => self.identity.attach_passkey(user, id, false).await?,
             Kind::Password => match person.password.as_ref().filter(|own| !own.is_empty()) {
                 Some(own) if own != id => return Err(Unfit::Conflict.into()),
                 Some(_) => {}
-                None => self.identity.attach_password(user, id).await?,
+                None => self.identity.attach_password(user, id, false).await?,
             },
         }
         Ok(())
