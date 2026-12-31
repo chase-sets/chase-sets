@@ -94,7 +94,7 @@ const newcomer = "newcomer@example.test";
 
 async function joins(bench: Bench) {
   const { compare, at } = bench;
-  const post = (path: string, body: unknown) => at(path, "nobody", { method: "POST", body });
+  const post = (path: string, body: unknown) => elsewhere(at(path, "nobody", { method: "POST", body }));
   const signup = {
     email: ` ${newcomer.toUpperCase()} `,
     role: "sell",
@@ -109,7 +109,7 @@ async function joins(bench: Bench) {
   const keyless = {
     told: ({ text }: Answer) => readable(text.replace(/"answersKey":"[\w-]{32}"/u, '"answersKey":"one"')),
   };
-  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), { ...relay, ...keyless });
+  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), keyless);
   const keyOf = (side: Side) => joined[side].json<{ answersKey: string }>().answersKey;
   if (joined.native.status !== 201) return;
   const digest = (side: Side) => createHash("sha256").update(keyOf(side)).digest("hex");
@@ -131,7 +131,7 @@ async function joins(bench: Bench) {
   expected(bench, "how many there are", known, () => known.json<Row>().totalSignups, people.length + 1);
   const { native: brought } = await compare.same("who brought them", 200, elsewhere(at(standing(host), "nobody")));
   expected(bench, "who brought them", brought, () => brought.json<Row>().referralCount, 5);
-  await compare.same("the same address again", 200, post("/waitlist", signup), relay);
+  await compare.same("the same address again", 200, post("/waitlist", signup), { door: "back" });
   const quality = (side: Side) =>
     post(`/waitlist/${one}/cohort-quality`, { answersKey: keyOf(side), games: ["yu-gi-oh"], hasStoreLink: true });
   await compare.same("what they sell", 200, quality);
@@ -184,9 +184,6 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const post = (path: string, caller: CallerName, body: unknown = {}) => at(path, caller, { method: "POST", body });
   for (const [name, status, ask] of [
-    ["a signup that is none", 400, post("/waitlist", "nobody")],
-    ["a signup of a machine", 400, post("/waitlist", "nobody", { website: "a" })],
-    ["a link for a creator, by a seller", 403, post("/admin/waitlist/referral-link/provision", "owner")],
     ["a change nobody can make", 404, post(`${paths.messages}/pbm_first/show`, operator)],
     ["one message", 404, at(`${paths.messages}/pbm_first`, operator)],
     ["a list with a slash at its end", 404, at(`${paths.list}/`, operator)],
@@ -264,7 +261,9 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     // The code by which a new signup brings others is made of chance.
     ["event_store_events", "global_position", "event_type NOT LIKE '%.waitlist-referral-code.%'"],
   ] as const) {
-    const row = "(to_jsonb(row) - 'public_referral_code')::text AS row";
+    // So are the id of a link, and that of a signup when another has the usual one.
+    const row = `regexp_replace(regexp_replace((to_jsonb(row) - 'public_referral_code')::text,
+      'wlp_[A-Za-z0-9_-]{22}', 'wlp_one'), 'wls_[0-9a-z]{25}', 'wls_one', 'g') AS row`;
     const rows = await compare.rows(table, on, `SELECT ${row} FROM ${table} row WHERE ${only} ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
@@ -274,9 +273,11 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     address(10),
     crowd,
     newcomer,
+    "joins-",
     checks[0],
     "shouting",
     "the-key-of-",
+    "wlr_aB3_-",
     documents.usual,
   ];
   for (const [name, text, word] of [

@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { ebayHosts, type EbayGrant } from "../domain/configuration";
 import { ebayCertificate, ebayConditionKey, identifyingCertificate } from "../domain/condition";
 import type { Assignment, EbayOffer, ListingCheckpoint } from "../domain/listing-matches";
-import { usable, type EbayOfferBlocker } from "../domain/offer-details";
+import {
+  usable,
+  type EbayOfferBlocker,
+  type EbayQuantityPart,
+  type EbayUnknownQuantity,
+} from "../domain/offer-details";
 import { EbayAnswerRefused, EbayAnswerStopped, failed, identifier, kind, shape } from "./provider-answers";
 import type { SetupRead } from "./setup-listing";
 
@@ -171,12 +176,32 @@ function count(value: unknown) {
 // unknown: the item's does not stand in for it.
 // https://developer.ebay.com/api-docs/sell/inventory/resources/offer/methods/getOffers
 function shownQuantity(item: Record<string, unknown>, offered: unknown) {
-  const at = (value: unknown, key: string) =>
-    value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
   const stocked = count(at(at(item.availability, "shipToLocationAvailability"), "quantity"));
   if (offered === undefined || offered === null) return stocked;
   const quantity = count(offered);
   return quantity === null || stocked === null ? quantity : Math.min(quantity, stocked);
+}
+
+function at(value: unknown, key: string) {
+  return value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+/** Which quantity was not there, and which was there without a readable number. */
+function unknownQuantity(item: Record<string, unknown>, offered: unknown): EbayUnknownQuantity {
+  const part = (value: unknown): EbayQuantityPart =>
+    value === undefined || value === null ? "absent" : (count(value) ?? -1) < 0 ? "unreadable" : "read";
+  const general = at(item.availability, "shipToLocationAvailability");
+  // Something else in the place of eBay's containers is not the same as a quantity left out.
+  const misshapen = [item.availability, general].some(
+    (value) => value !== undefined && value !== null && (typeof value !== "object" || Array.isArray(value)),
+  );
+  return {
+    offer: part(offered),
+    item: misshapen ? "unreadable" : part(at(general, "quantity")),
+    beside: (["availabilityDistributions", "allocationByFormat"] as const).filter(
+      (key) => (at(general, key) ?? null) !== null,
+    ),
+  };
 }
 
 type Progress = {
@@ -271,6 +296,8 @@ async function readEveryOffer(
           const price = record("offers.price", record("offers.pricingSummary", offer.pricingSummary ?? {}).price ?? {});
           const amount = text(price.value, 24);
           const quantity = shownQuantity(item, offer.availableQuantity);
+          const unknown =
+            quantity === null || quantity < 0 ? unknownQuantity(item, offer.availableQuantity) : undefined;
           const priceUsd = price.currency === "USD" && amount && /^\d+(?:\.\d{1,2})?$/u.test(amount) ? amount : null;
           const sold = listing.soldQuantity;
           // eBay sends a lot size for lots only, so none, zero and one are all a single item.
@@ -291,7 +318,8 @@ async function readEveryOffer(
           if (lot !== 0 && lot !== 1) blockers.push("lot");
           blockers.push(...condition.blockers);
           if (!priceUsd) blockers.push("price");
-          if (quantity === null || quantity < 0) blockers.push("quantity");
+          if (unknown)
+            blockers.push(unknown.offer === "absent" && unknown.item === "absent" ? "quantity-missing" : "quantity");
           else if (!quantity) blockers.push("sold-out");
           else if (condition.certificate && quantity !== 1) blockers.push("copies");
           return [
@@ -309,6 +337,7 @@ async function readEveryOffer(
               sold: Number.isSafeInteger(sold) && Number(sold) >= 0 ? Number(sold) : null,
               ...usable(blockers),
               ...(condition.undescribed ? { undescribed: true } : {}),
+              ...(unknown ? { unknownQuantity: unknown } : {}),
               ...(ended ? { ended } : {}),
             },
           ];
