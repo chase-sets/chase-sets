@@ -20,7 +20,7 @@ use platform::{
 };
 
 use super::{
-    on_marketplace,
+    on_marketplace, on_public,
     order_page::display_reference,
     support_list_page::{
         RemedyStatus, case_status, ending_next, ending_reason, ending_title, postage, refund_timing, resolution as outcome,
@@ -116,6 +116,8 @@ fn next_title(t: SupportMsg, screen: &SupportScreen) -> String {
     }
     match screen.next_actor {
         Some(next) if next == screen.viewer_role => t.page_next_you().to_owned(),
+        // It has no deadline for now.
+        Some(Role::Seller) if request.seller_response_paused => t.page_status_waiting_on_seller().to_owned(),
         Some(Role::Support) => t.page_next_support().to_owned(),
         Some(Role::Buyer) => t.page_next_waiting(t.page_party_buyer()).to_string(),
         _ => t.page_next_waiting(t.page_party_seller()).to_string(),
@@ -186,6 +188,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
     let reference = if request.display_reference.is_empty() { &request.support_request_id } else { &request.display_reference };
     let said = &screen.said;
     let done = result(t, screen.action.as_deref());
+    let paused = !over && request.seller_response_paused && screen.next_actor == Some(Role::Seller);
     let actions = screen.offer_decision || !screen.responses.is_empty() || screen.review;
     html! {
         <header class={(HeadRow {}, Header)}>
@@ -240,6 +243,9 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                             </span>
                         </p>
                     }
+                    None if paused => {
+                        <p>{if acts { p.support_paused_yours() } else { p.support_paused_seller() }}</p>
+                    }
                     None => { <p class={Muted}>{t.deadline_none()}</p> }
                 }
             }
@@ -258,7 +264,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                 Some(ToDo::Review) => {
                     <p><a class={Link} href={SupportActionsTitleId.fragment()}>{t.page_review_submit()}</a></p>
                 }
-                None if !over && !acts => { <p>{&request.flow.automation_summary}</p> }
+                None if !over && !acts && !paused => { <p>{&request.flow.automation_summary}</p> }
                 None => { {()} }
             }
         </section>
@@ -409,15 +415,24 @@ fn OpenReturn<'a>(
     let buyer = role == Role::Buyer;
     // A remedy sends its refund on its own terms, which `refund_timing` says.
     let waits = request.return_check().filter(|_| !request.remedy_decides());
+    // A remedy can have the item sent to Chase Sets instead of the seller.
+    let to_platform =
+        request.customer_remedy_status.as_ref().is_some_and(|s| s.return_directive.as_deref() == Some("return-to-platform"));
     let title = match (stage, buyer) {
         (ReturnStage::MakingLabel, true) => t.shipping_buyer_making(),
         (ReturnStage::MakingLabel, false) => t.shipping_seller_making(),
         (ReturnStage::ToSend, true) => t.shipping_buyer_send(),
         (ReturnStage::ToSend, false) => t.shipping_seller_waiting(),
         (ReturnStage::OnItsWay, _) => t.shipping_on_its_way(),
-        (ReturnStage::Back, _) if waits == Some(ReturnCheck::Disputed) => p.support_check_reported_title(),
+        (ReturnStage::Back, true) if waits == Some(ReturnCheck::Disputed) => p.support_check_reported_title_buyer(),
+        (ReturnStage::Back, false) if waits == Some(ReturnCheck::Disputed) => p.support_check_reported_title(),
+        (ReturnStage::Back, _) if waits == Some(ReturnCheck::Refused) => p.support_check_refused_title(),
+        (ReturnStage::Back, true) if !to_platform => p.support_check_back_buyer(),
         (ReturnStage::Back, _) => t.shipping_back(),
     };
+    let refused = waits == Some(ReturnCheck::Refused);
+    // The buyer's postage comes off a refund, and a refused one leaves none.
+    let no_postage = stage == ReturnStage::MakingLabel || (refused && shipping.cost_payer == "buyer");
     // What the refund waits for once the item is back.
     let refund_after = request.return_refund_release_due_at.as_deref().map(|at| clock.moment(at));
     // While a proposed remedy that ran out holds the refund, its carrier's delivery isn't recorded, so the item
@@ -426,6 +441,8 @@ fn OpenReturn<'a>(
     let check = match (waits, buyer, &refund_after) {
         (Some(ReturnCheck::Disputed), true, _) => Some(p.support_check_buyer_reported().to_owned()),
         (Some(ReturnCheck::Disputed), false, _) => Some(p.support_check_seller_reported().to_owned()),
+        (Some(ReturnCheck::Refused), true, _) => Some(p.support_check_buyer_refused().to_owned()),
+        (Some(ReturnCheck::Refused), false, _) => Some(p.support_check_seller_refused().to_owned()),
         (_, true, _) if unsent => Some(p.support_check_buyer_unsent().to_owned()),
         (_, false, _) if unsent => Some(p.support_check_seller_unsent().to_owned()),
         (Some(ReturnCheck::Open), true, Some(at)) => Some(p.support_check_buyer_after(at).to_string()),
@@ -446,6 +463,13 @@ fn OpenReturn<'a>(
             if let Some(check) = &check {
                 <p>{check}</p>
             }
+            if waits == Some(ReturnCheck::Disputed) {
+                <p>{if buyer { p.support_check_buyer_if_refused() } else { p.support_check_seller_if_refused() }}</p>
+            }
+            if refused {
+                <p>{if buyer { p.support_check_buyer_refused_next() } else { p.support_check_seller_refused_next() }}</p>
+                <p><a class={outline()} href={&on_public("/contact")}>{p.support_check_refused_contact()}</a></p>
+            }
             if stage == ReturnStage::MakingLabel {
                 <p>{if buyer { t.shipping_buyer_making_about() } else { t.remedy_next_action_none() }}</p>
             }
@@ -458,7 +482,7 @@ fn OpenReturn<'a>(
             if buyer && stage != ReturnStage::MakingLabel && check.is_none() {
                 <p>{request.customer_remedy_status.as_ref().map_or(t.shipping_buyer_refund_after(), |s| refund_timing(t, s))}</p>
             }
-            if stage != ReturnStage::MakingLabel {
+            if !no_postage {
                 <p class={Muted}>{postage(t, shipping)}</p>
             }
         </section>
@@ -479,6 +503,7 @@ fn refund_progress(t: SupportMsg, p: Pilot, request: &SupportRequest) -> String 
             {
                 p.support_check_progress()
             }
+            _ if request.return_check() == Some(ReturnCheck::Refused) => p.support_check_refused_progress(),
             Some((_, ReturnStage::Back)) if request.remedy_ran_out() => p.support_check_unsent(),
             Some((_, ReturnStage::Back)) => t.page_resolution_refund_waits_check(),
             Some(_) => t.page_resolution_refund_waits_return(),

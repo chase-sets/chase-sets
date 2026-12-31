@@ -933,7 +933,7 @@ fn the_typescript_is_the_one_this_follows() {
             ALIAS_SOURCES,
             "export const catalogAliasSourceGovernancePolicies =",
             "\n]",
-            0x7da5_af86_f693_85a6,
+            0x4b52_42ad_4f52_39b1,
         ),
         (
             ALIAS_SOURCES,
@@ -2086,7 +2086,7 @@ fn the_typescript_is_the_one_this_follows() {
             ALIAS_SOURCES,
             "export const catalogAliasSourceGovernancePolicies = ",
             "] as const",
-            0x140e_ee54_fcac_2344,
+            0x4f01_077d_c8b8_18c1,
         ),
         (
             ALIAS_SOURCES,
@@ -2586,7 +2586,7 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 8] = [
     ("POST", "/reapply"),
 ];
 
-/// What the TypeScript API still answers of these features.
+/// What this crate leaves of these features. `catalog-promotions-api` answers the second.
 const LEFT: [(&str, &str); 4] = [
     ("GET", "/api/catalog/attention-queue"),
     (

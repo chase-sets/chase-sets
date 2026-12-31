@@ -16,17 +16,16 @@ import {
   factsOf,
   failed,
   hears,
-  lately,
   namesOf,
   pageOf,
   paid,
   paidFrom,
   then,
   type Known,
-  type Outcome,
   type Row,
 } from "./settlement-webhook";
 import type { Reply } from "./stripe";
+import { lately, type Outcome } from "./stripe-deliveries";
 import { day, hour } from "./times";
 
 /** What a person may have been asked about a payout: what its end answers, what only a failure does, and the rest. */

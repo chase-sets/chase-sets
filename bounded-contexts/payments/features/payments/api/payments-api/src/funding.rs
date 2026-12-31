@@ -45,7 +45,9 @@ pub async fn single(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed
 }
 
 /// `evolveWalletFunding` over a whole stream.
-fn folded<'a>(events: impl Iterator<Item = (&'a str, &'a Value)>) -> Result<Value, Failed> {
+pub(crate) fn folded<'a>(
+    events: impl Iterator<Item = (&'a str, &'a Value)>,
+) -> Result<Value, Failed> {
     let malformed = || Failed("a wallet funding's events could not be read".into());
     let mut state = initial_state();
     for (kind, payload) in events {

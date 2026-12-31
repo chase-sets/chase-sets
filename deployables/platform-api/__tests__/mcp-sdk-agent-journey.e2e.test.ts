@@ -763,14 +763,6 @@ describe("native MCP SDK full commerce journey @mcp-sdk-journey", () => {
         confirmationExperience: "processor-managed-form",
         dynamicPaymentMethods: true,
         sensitivePaymentDetailsHandledByProcessor: true,
-        agenticPaymentHandlers: [
-          {
-            id: "stripe-shared-payment-token",
-            provider: "stripe",
-            type: "shared_payment_token",
-            confirmationExperience: "server-confirmed-payment-intent",
-          },
-        ],
       },
       getCheckoutStatus: vi.fn(async (_params: Readonly<Record<string, unknown>>) => ({
         order_ids: ["order_1"],

@@ -153,7 +153,7 @@ describeDb("inline seed lease loss (real Postgres)", () => {
     const plane = createRecordingControlPlane(pools().platform);
     const before = await seededOnce(plane);
     let thief: Awaited<ReturnType<typeof holdTargetLease>> | undefined;
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     // Revision 2 makes the seed's required sync rebuild the group through this reset.
     const registry = createTargetRegistry(
       {
@@ -173,7 +173,7 @@ describeDb("inline seed lease loss (real Postgres)", () => {
     const plane = createRecordingControlPlane(pools().platform);
     const before = await seededOnce(plane);
     let thief: Awaited<ReturnType<typeof holdTargetLease>> | undefined;
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const registry = createTargetRegistry({
       beforeProject: async (itemId) => {
         if (itemId === "item-2" && !thief) thief = await stealLeaseAndRenew(plane);

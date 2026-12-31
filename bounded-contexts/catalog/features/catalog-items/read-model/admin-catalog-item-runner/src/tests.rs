@@ -931,6 +931,18 @@ fn the_shared_fixture_resolves_to_the_incumbents_identities() {
         let found = resolver
             .identity(&item, item_aliases.get(&item.id))
             .unwrap();
+        // Its own alias and those of the records it names are shown in every language.
+        let elsewhere = Item {
+            language: s("ja"),
+            ..fixture_item(row)
+        };
+        let shown = resolver
+            .identity(&elsewhere, item_aliases.get(&item.id))
+            .unwrap();
+        assert_eq!(
+            (&shown.title, &shown.subtitle),
+            (&found.title, &found.subtitle)
+        );
         let (key, kind, target) = match found.template {
             Some((key, kind, target)) => (Some(key), Some(kind), target),
             None => (None, None, None),
@@ -952,7 +964,11 @@ fn the_shared_fixture_resolves_to_the_incumbents_identities() {
     }
     let own: Vec<String> = items
         .iter()
-        .map(|row| identity::own(&fixture_item(row), collation()).unwrap().hash)
+        .map(|row| {
+            identity::own(&fixture_item(row), None, collation())
+                .unwrap()
+                .hash
+        })
         .collect();
     assert_eq!(json!(own), fixture["ownHashes"]);
 }

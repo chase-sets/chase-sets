@@ -1625,8 +1625,8 @@ it.skipIf(!config)(
         await both("h-unit");
         note("h-unit-says", await unitStates(native, worn), await state(native, worn));
         await gone();
-        // The native lane fails a unit whose claims were lost ten times in a row, as its
-        // work may be what ends the worker.
+        // Either fails a unit whose claims were lost ten times in a row, as its work may
+        // be what ends the worker.
         await drafts("itm_fatal", "itm_nearly");
         const fatal = await remove("itm_fatal", "itm_nearly");
         await inc.query(
@@ -2182,7 +2182,7 @@ const RECEIPTS: readonly string[] = [
   "h-unit-says=itm_worn completed attempt 11 | completed completed 1/1 attempt 0 failed 0 skipped 0 succeeded 1",
   "h-lost=ran 2 1 1 1 | processed 2",
   "h-lost-says=itm_fatal failed attempt 11 Catalog authoring bulk work unit failed.; itm_nearly completed attempt 11 | completed completed 2/2 attempt 0 failed 0 skipped 0 succeeded 1",
-  "h-lost-says=itm_fatal completed attempt 11; itm_nearly completed attempt 11 | completed completed 2/2 attempt 0 failed 0 skipped 0 succeeded 2",
+  "h-lost-says=itm_fatal failed attempt 11 Catalog authoring bulk work unit failed.; itm_nearly completed attempt 11 | completed completed 2/2 attempt 0 failed 0 skipped 0 succeeded 1",
   "h-unreadable=ran 2 1 1 1 | processed 2 | catalog-item.published 1",
   "h-unreadable-says=itm_deep failed attempt 1 Catalog authoring bulk work unit failed.; itm_shown completed attempt 1 | itm_shown published",
   "h-unreadable-says=itm_deep skipped attempt 1; itm_shown completed attempt 1 | itm_deep skipped Missing required field values: Name fld_name.; itm_shown published",
