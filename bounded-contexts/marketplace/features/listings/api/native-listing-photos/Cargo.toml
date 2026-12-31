@@ -1,0 +1,31 @@
+[package]
+name = "chase-sets-marketplace-listing-photos"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-marketplace-inventory-supply-runner/native-postgres",
+  "chase-sets-marketplace-listing-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chase-sets-object-storage",
+  "dep:futures-util",
+  "dep:tokio",
+]
+
+[dependencies]
+# What a listing is, from its events.
+chase-sets-marketplace-inventory-supply-runner = { path = "../../integrations/supply/inventory-supply-runner" }
+# What a change does to a listing's photos.
+chase-sets-marketplace-listing-runner = { path = "../../read-model/listing-runner" }
+chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["io-util", "process", "rt", "time"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }

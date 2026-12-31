@@ -31,7 +31,7 @@ describe("commercial terms schedule seed lifecycle", () => {
             {
               status: "active",
               value,
-              effective_from: "2026-01-01T00:00:00.000Z",
+              effective_from: new Date("2026-01-01T00:00:00.000Z"),
               effective_until: null,
             },
           ],

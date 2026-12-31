@@ -680,6 +680,7 @@ fn outcome_line(p: Pilot, outcome: &LifecycleOutcome, title: Option<&str>) -> St
         (_, _, Some("not_found")) => p.submitted_offers_refused_missing(offer).to_string(),
         (_, _, Some("offer_transition_rejected")) => p.submitted_offers_refused_final(offer).to_string(),
         (_, _, Some("offer_conflict")) => p.submitted_offers_refused_conflict(offer).to_string(),
+        (_, _, Some("history_incomplete")) => p.submitted_offers_refused_unreadable(offer).to_string(),
         (_, _, Some("offer_lifecycle_closed")) => p.submitted_offers_refused_closed().to_owned(),
         _ => p.submitted_offers_refused_unknown(offer).to_string(),
     }

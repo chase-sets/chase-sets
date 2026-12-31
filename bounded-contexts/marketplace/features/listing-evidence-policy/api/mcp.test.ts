@@ -302,7 +302,13 @@ function createStoredRuntime() {
         });
       }
       let rows: Record<string, unknown>[] = [];
-      if (sql.includes("FROM platform_policy_document_history")) {
+      if (sql.includes("AS active_revisions")) {
+        const active = [...documents.values()].filter((row) => row.status === "active");
+        const active_revisions = String(allEvents.filter((event) => event.payload.status === "active").length);
+        rows = active.length
+          ? active.map((row) => ({ ...row, active_revisions, stream_version: row.version }))
+          : [{ active_revisions, document_id: null }];
+      } else if (sql.includes("FROM platform_policy_document_history")) {
         rows = allEvents
           .filter((e) => e.payload.documentId === values[0])
           .map((e) => ({

@@ -41,7 +41,7 @@ const STEPS: [&str; 6] = [
 const PRESENTED: usize = 2;
 const SUBMITTED: usize = 5;
 
-static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
+pub static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
     Collator::try_new(locale!("en-US").into(), CollatorOptions::default())
         .expect("the collation of en-US is compiled in")
 });
@@ -52,7 +52,7 @@ pub fn no_time(field: &str) -> Answer {
 }
 
 /// `sortedUnique`
-fn sorted<'a>(values: Option<&Vec<&'a str>>) -> Vec<&'a str> {
+pub fn sorted<'a>(values: Option<&Vec<&'a str>>) -> Vec<&'a str> {
     let mut sorted: Vec<&str> = Vec::new();
     for value in values.into_iter().flatten() {
         if !sorted.contains(value) {
