@@ -1740,7 +1740,8 @@ const CHECKOUT_SESSIONS: &str = "/api/marketplace/account/checkout-sessions/";
 /// Pay now with a card the page took (a `confirmationTokenId`): `chk_3ds`'s issuer asks for 3-D
 /// Secure, `chk_declined`'s card is declined, `chk_notsent`'s payment is refused without a reason
 /// (`payment_creation_rejected`), and `chk_startlost`'s Payments cannot tell whether it started
-/// (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a session's
+/// (`payment_start_ambiguous`), though it recorded `pay_1`. `chk_payopen`'s order has another
+/// payment, and `chk_paysent`'s payment waits for the provider's answer. Payments' record of a session's
 /// payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
 /// Pay now went and `chk_ordered_paid`; `chk_ordered_unsure` cannot tell; any other has none.
 ///
@@ -2034,6 +2035,10 @@ fn checkout_sessions(
         "confirm" if id == "chk_notsent" => {
             refusal(StatusCode::CONFLICT, "payment_creation_rejected", "Payment creation was rejected.")
         }
+        "confirm" if id == "chk_payopen" => refusal(StatusCode::BAD_REQUEST, "active_payment_exists_for_order_set", ACTIVE_PAYMENT),
+        "confirm" if id == "chk_paysent" => {
+            refusal(StatusCode::CONFLICT, "payment_creation_in_progress", "Payment creation is in progress.")
+        }
         "confirm" if id == "chk_startlost" => refusal(StatusCode::CONFLICT, "payment_start_ambiguous", "Payment is in progress."),
         // Confirm made the order, but Payments could not see it yet (Checkout's 409 with the
         // metadata of the writes it made, `paymentStartPendingFromMissingOrder`).
@@ -2161,6 +2166,23 @@ fn wallet_of(session: &str, path: &str) -> Option<Response> {
     Some(Json(json!({ "available_balance_amount": balance, "currency_code": "USD" })).into_response())
 }
 
+/// Payments' own words for an order that has a payment, which no page shows.
+const ACTIVE_PAYMENT: &str = "An active payment already exists for this order set.";
+
+/// Payments' refusal to start a payment for `body`'s orders: `ord_paying` has another payment, the
+/// provider has not answered for `ord_unnamed`'s, and it refused to make `ord_unmade`'s.
+fn held_order(body: &str) -> Option<Response> {
+    if body.contains("ord_paying") {
+        Some(refusal(StatusCode::BAD_REQUEST, "active_payment_exists_for_order_set", ACTIVE_PAYMENT))
+    } else if body.contains("ord_unnamed") {
+        Some(refusal(StatusCode::CONFLICT, "payment_creation_in_progress", "Payment creation is in progress."))
+    } else if body.contains("ord_unmade") {
+        Some(refusal(StatusCode::CONFLICT, "payment_creation_rejected", "Payment creation was rejected."))
+    } else {
+        None
+    }
+}
+
 /// A buyer's payments, as Payments answers them. `pay_1` waits for the buyer with a Payment
 /// Intent's secret, `pay_cs` with a Checkout Session's; `pay_paid` is captured, `pay_failed`
 /// was declined, `pay_noemail`'s order has no email, `pay_slow` has not caught up with any
@@ -2172,12 +2194,15 @@ fn wallet_of(session: &str, path: &str) -> Option<Response> {
 /// credit it applies is what was asked, at most the orders' $620.00 ($500.00 for `held_rich`), and
 /// each method's fee is on what that leaves, as Payments' own policy has it: nothing left has no fee
 /// and is paid by the wallet alone. A quote's fingerprint names the credit it applied. Starting a
-/// payment (Continue to payment) starts `pay_new`.
+/// payment (Continue to payment) starts `pay_new`, except for the orders of `held_order`.
 fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     if *method == Method::POST && uri.path() == "/api/marketplace/account/payments" {
         let sent: Value = serde_json::from_str(body).unwrap_or_default();
         if sent["orderIds"] == json!(["ord_refused"]) {
             return Some(refusal(StatusCode::CONFLICT, "payment_quote_stale", "The payment quote changed. Review it again."));
+        }
+        if let Some(held) = held_order(body) {
+            return Some(held);
         }
         let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
         let headers = [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)];
@@ -2188,6 +2213,9 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
     }
     // Retry payment: a new payment for the orders, at the quote Payments gives for them again.
     if *method == Method::POST && uri.path() == "/api/marketplace/account/checkout/recover" {
+        if let Some(held) = held_order(body) {
+            return Some(held);
+        }
         let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
         let headers = [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)];
         return Some(
@@ -2299,11 +2327,12 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             })
         };
         let mut orders = Vec::new();
-        if asked.contains("ord_pay") {
-            orders.push(order("ord_pay", Some("collector@chasesets.test")));
-        }
-        if asked.contains("ord_noemail") {
-            orders.push(order("ord_noemail", None));
+        for id in asked.split(['=', ',', '&']) {
+            match id {
+                "ord_pay" => orders.push(order(id, Some("collector@chasesets.test"))),
+                "ord_noemail" | "ord_paying" | "ord_unnamed" | "ord_unmade" => orders.push(order(id, None)),
+                _ => {}
+            }
         }
         return Some(Json(json!({ "orders": orders })).into_response());
     }
@@ -2420,7 +2449,11 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 .map(|(kind, at)| json!({ "provider_event_id": kind, "event_kind": kind, "received_at": at }))
                 .collect();
         }
-        "pay_failed" => {
+        // `pay_failed_held`'s order has a newer payment.
+        "pay_failed" | "pay_failed_held" => {
+            if id == "pay_failed_held" {
+                payment["order_ids"] = json!(["ord_paying"]);
+            }
             payment["status"] = json!("failed");
             payment["failure_code"] = json!("card_declined");
             payment["failure_message"] = json!("Your card was declined.");
@@ -26634,6 +26667,29 @@ async fn pay_now_with_a_new_card_whose_answer_is_lost_asks_payments_whether_it_s
 }
 
 #[tokio::test]
+async fn pay_now_for_an_order_that_already_has_a_payment_says_so_and_is_held_back() {
+    let pilot = Pilot::new().await;
+    let body = checkout_body(&format!("intent=confirm-checkout&{CARD_TOKEN}"));
+    for (id, status, says, never) in [
+        ("chk_payopen", StatusCode::CONFLICT, "A payment was already started We didn’t start another one", ACTIVE_PAYMENT),
+        // This Pay now may be the payment that was sent, so the page cannot say nothing was charged.
+        ("chk_paysent", StatusCode::OK, "We’re checking your payment Stripe hasn’t told us yet", "nothing new was charged"),
+    ] {
+        let at = format!("/checkout/buy/session/{id}");
+        let (answered, _, html) = pilot.send(post(&at, "payer", &body, false)).await;
+        let page = text(&html);
+        assert_eq!(answered, status, "{id}: {html}");
+        assert!(page.contains(says) && !page.contains(never), "{id}: {page}");
+        assert!(
+            !page.contains("We couldn&#39;t confirm your order yet") && !html.contains("data-checkout-error"),
+            "{id}: {page}"
+        );
+        assert!(!html.contains("card-entry-part") && !html.contains(r#"data-commit="pay">"#), "{id}: {html}");
+        assert_eq!(hrefs(&html, "Check again"), [at.as_str()], "{id}: {html}");
+    }
+}
+
+#[tokio::test]
 async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_pay_now_back() {
     let pilot = Pilot::new().await;
     let (status, headers, html) = pilot.send(get("/checkout/buy/session/chk_ordered_paid", Some("payer"))).await;
@@ -26642,7 +26698,8 @@ async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_
 
     let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_ordered_unsure", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("We could not confirm whether your order went through."), "{html}");
+    assert!(text(&html).contains("We’re checking your payment Stripe hasn’t told us yet if it went through"), "{html}");
+    assert_eq!(hrefs(&html, "Check again"), ["/checkout/buy/session/chk_ordered_unsure"], "{html}");
     assert!(!html.contains("card-entry-part") && !html.contains(r#"data-commit="pay">"#), "{html}");
     let page = text(&html);
     assert!(!page.contains("waiting for payment") && !page.contains("nothing was charged"), "it cannot tell: {page}");
@@ -27465,6 +27522,45 @@ async fn while_the_read_after_accepting_catches_up_the_wallet_stays_withheld_wit
     assert!(text(&html).contains("Wallet status is catching up. Refresh before using wallet balance."), "{html}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(!calls.iter().any(|c| c.method == Method::POST && c.path == "/api/marketplace/account/payments"), "{calls:?}");
+}
+
+#[tokio::test]
+async fn starting_a_payment_for_orders_that_have_one_links_to_it() {
+    let pilot = Pilot::new().await;
+    let start = |ids: &str| format!("order_ids={ids}&payment_method_category=card&balance_credit_mode=none");
+    let open = "A payment was already started We didn’t start another one, and nothing new was charged. Open the first one";
+    let checking = "We’re checking your payment Stripe hasn’t told us yet if it went through, so don’t pay again.";
+    for (ids, says, link, to) in [
+        ("ord_paying", open, "Go to payment", "/account/payments/pay_1"),
+        ("ord_unnamed", checking, "Open purchase", "/account/purchases/ord_unnamed"),
+    ] {
+        let (status, _, html) = pilot.send(post("/account/payments/new", "payer", &start(ids), false)).await;
+        let page = text(&html);
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{ids}: {html}");
+        assert!(page.contains(says), "{ids}: {page}");
+        assert!(!page.contains(ACTIVE_PAYMENT) && !page.contains("Payment creation"), "{ids}: {page}");
+        assert_eq!(hrefs(&html, link).first(), Some(&to), "{ids}: {html}");
+        // Nothing on the page asks for another payment or names a total for one.
+        for not in ["Continue to payment", "Pick a payment method", "Pay by card", "Total due"] {
+            assert!(!page.contains(not), "{ids}: {not}: {page}");
+        }
+        assert!(!html.contains("payment_method_category"), "{ids}: {html}");
+    }
+    // The provider refused and made no payment, so the buyer can pay again at once.
+    let (_, _, html) = pilot.send(post("/account/payments/new", "payer", &start("ord_unmade"), false)).await;
+    let page = text(&html);
+    assert!(page.contains("Your payment didn’t go through and nothing was charged. Try again, or pay another way."), "{page}");
+    assert!(page.contains("Continue to payment") && !page.contains("Payment creation"), "{page}");
+
+    // A guest who retries a payment that a newer one replaced reads the same words.
+    let (status, _, html) =
+        pilot.send(as_guest(Method::POST, "/checkout/payments/pay_failed_held", "intent=retry-payment")).await;
+    let page = text(&html);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(
+        page.contains("We didn’t start another one, and nothing new was charged.") && !page.contains(ACTIVE_PAYMENT),
+        "{page}"
+    );
 }
 
 #[tokio::test]

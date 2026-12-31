@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 use tokio::time::Instant;
 
 #[derive(Default)]
-struct Fake {
-    held: Cell<bool>,
+pub(super) struct Fake {
+    pub(super) held: Cell<bool>,
     elsewhere: Cell<bool>,
     starting: Cell<bool>,
     slow: Cell<bool>,
     unread: Cell<bool>,
     lost: Cell<bool>,
-    log: RefCell<Vec<String>>,
+    pub(super) log: RefCell<Vec<String>>,
 }
 impl Leases for Fake {
     type Held = u32;
@@ -59,7 +59,7 @@ fn admission(leases: &Fake) -> Admission<'_, Fake> {
     stoppable(leases, &watch::Sender::new(false))
 }
 
-fn stoppable<'a>(leases: &'a Fake, stop: &watch::Sender<bool>) -> Admission<'a, Fake> {
+pub(super) fn stoppable<'a>(leases: &'a Fake, stop: &watch::Sender<bool>) -> Admission<'a, Fake> {
     Admission::new(
         leases,
         "worker-1".into(),
@@ -375,7 +375,7 @@ async fn the_lease_of_a_worker_that_died_is_free_once_it_expires() {
 }
 
 /// The order in which each pass that asks at a given second runs, and for how long.
-async fn order(asks: &[(&'static str, u64, u64)]) -> Vec<&'static str> {
+pub(super) async fn order(asks: &[(&'static str, u64, u64)]) -> Vec<&'static str> {
     let leases = Fake::default();
     let admission = &admission(&leases);
     let order = &RefCell::new(Vec::new());

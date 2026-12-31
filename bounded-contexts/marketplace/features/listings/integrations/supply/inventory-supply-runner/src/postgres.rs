@@ -478,6 +478,14 @@ pub fn refreshed(requirements: Value) -> Decided {
     }
 }
 
+/// The same for a publication that has to find a version, which is asked again after a
+/// refusal: a listing with these requirements on record does not record them again.
+pub fn refreshed_once(history: &[Fact], requirements: Value) -> Option<Decided> {
+    let asked = requirements["requirementHash"].as_str();
+    let is_known = asked.is_some() && listing::required(history) == asked;
+    (!is_known).then(|| refreshed(requirements))
+}
+
 /// `PublishListing` at `now`.
 pub fn published(listing: &Listing, now: &str) -> Decided {
     Decided {

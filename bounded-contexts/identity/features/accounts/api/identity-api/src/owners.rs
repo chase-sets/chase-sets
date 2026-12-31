@@ -2,6 +2,7 @@
 //! not whole and valid proves nothing, so nothing is decided on it.
 
 use crate::{
+    api_key_changes::ApiKey,
     attempts::{Action, Current, MOST, Request},
     books::Book,
     consents::Consent,
@@ -76,6 +77,7 @@ pub enum Kind {
     Book,
     Consent,
     Membership,
+    ApiKey,
 }
 
 impl Kind {
@@ -87,6 +89,7 @@ impl Kind {
             Self::Book => "shipping-address-book",
             Self::Consent => "consent",
             Self::Membership => "membership",
+            Self::ApiKey => "api-key",
         }
     }
 
@@ -97,7 +100,7 @@ impl Kind {
     /// Where a caller sees what was changed: `ownerReadDestination`.
     pub fn page(self) -> &'static str {
         match self {
-            Self::User => "/account/security",
+            Self::User | Self::ApiKey => "/account/security",
             Self::Invitation | Self::Membership => "/account/team",
             Self::Account => "/account",
             Self::Book => "/account/shipping-addresses",
@@ -124,6 +127,7 @@ pub enum Owner {
     Book(Book),
     Consent(Box<Consent>),
     Membership(Member),
+    ApiKey(ApiKey),
 }
 
 impl Owner {
@@ -146,6 +150,7 @@ impl Owner {
             Kind::Book => Self::Book(Book::default()),
             Kind::Consent => Self::Consent(Box::default()),
             Kind::Membership => Self::Membership(Member::default()),
+            Kind::ApiKey => Self::ApiKey(ApiKey::default()),
         };
         for event in history.clone() {
             owner.take(id, &event.kind, &event.payload)?;
@@ -170,6 +175,7 @@ impl Owner {
             Self::Book(book) => book.take(id, kind, payload),
             Self::Consent(consent) => consent.take(id, kind, payload),
             Self::Membership(member) => member.take(id, kind, payload),
+            Self::ApiKey(key) => key.take(id, kind, payload),
         }
     }
 
@@ -182,6 +188,7 @@ impl Owner {
             Self::Account(account) => account.status.unwrap_or("active"),
             Self::Consent(consent) => consent.status(),
             Self::Membership(member) => member.status(),
+            Self::ApiKey(key) => key.status(),
         };
         Current {
             id: id.to_owned(),
@@ -199,7 +206,8 @@ impl Owner {
         }
     }
 
-    /// `planOwnerMutation`: what is stored to do what is asked, or nothing where it is done already.
+    /// `planOwnerMutation`: what is stored to do what is asked, or nothing where it is done already. A key says
+    /// itself what comes of it, because it also makes a secret.
     pub fn change(
         &self,
         id: &str,

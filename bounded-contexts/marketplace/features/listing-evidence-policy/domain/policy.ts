@@ -532,7 +532,7 @@ const certificateNumberFormatLaunchRules: readonly ListingEvidencePolicyRule[] =
   [
     ["psa", 8, 10],
     ["bgs", 8, 10],
-    ["cgc", 7, 10],
+    ["cgc", 7, 13],
     ["sgc", 6, 10],
   ] as const
 ).map(([company, minimumDigits, maximumDigits], index) => ({
