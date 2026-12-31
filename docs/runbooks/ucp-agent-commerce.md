@@ -173,7 +173,7 @@ The native API host never gets the private key. Where it answers `/.well-known` 
 
 General UCP response signing is deferred for v1, and no UCP response, including checkout, is signed. Operators should not promise signed UCP responses; protected writes rely on signed requests, digest verification, OAuth scope, durable idempotency, and audit evidence.
 
-Headless checkout completion uses only the stored-payment-method rail: a signed agent names a saved checkout instrument, and the agent grant spending mandate gates the charge. Agent-provided payment instruments, including Stripe shared payment tokens, are never submitted headlessly. OAuth ChatGPT calls and every other completion return trusted checkout handoff continuations instead of creating orders or payments.
+No agent completes a checkout headlessly. `complete_checkout` changes nothing, for signed agents and OAuth ChatGPT calls alike: until the buyer has paid on the web checkout it answers `requires_escalation` with a `continue_url`. It creates no order or payment, and it uses neither a saved checkout instrument nor an agent-provided payment instrument such as a Stripe shared payment token.
 
 Check OAuth metadata:
 
@@ -243,14 +243,14 @@ For suspected replay or agent abuse:
 - OAuth identity linking requires PKCE S256, rotates refresh tokens, supports token introspection, and exposes linked-platform consent revocation.
 - Signature verification resolves agent keys from UCP profile/key discovery and is enabled in production runtime composition.
 - Idempotency records are durable, survive process restarts, carry a retention expiry, and can be pruned.
-- Payment-handler support is guarded: Payments declares trusted, Stripe shared-payment-token, and stored-payment-method handlers. Only the stored-payment-method handler completes headlessly; the others require trusted UI.
-- A completion request without a saved checkout instrument returns trusted checkout handoff with no money-moving side effects.
+- `payment_handlers` is empty in the UCP profile and in every checkout answer, because no Payment Handler is declared.
+- A completion request moves no money and returns the trusted checkout handoff, also when it names a saved checkout instrument.
 - Stripe webhook configuration includes `shared_payment.granted_token.used` and `shared_payment.granted_token.deactivated` alongside PaymentIntent, Checkout Session, refund, dispute, Connect, and payout events.
 - Staging smoke confirms `/.well-known/ucp`, `/.well-known/oauth-authorization-server`, PKCE/refresh metadata, `/ucp/v1`, `/ucp/mcp`, native `/mcp` discovery/authentication posture, and linked-account order reads on the marketplace host.
 
 ## Marketing Certification Gate
 
-Do not market UCP or the Agent Payments Protocol as launch-ready, agent-commerce capable, autonomous-payment capable, or headless-checkout capable until a separate certification record is approved. The public launch posture is trusted checkout handoff: agents may prepare or inspect supported shopping flows, but account-scoped checkout completion must move through buyer UI review unless the agent completes with the buyer's saved payment method under the agent grant spending mandate.
+Do not market UCP or the Agent Payments Protocol as launch-ready, agent-commerce capable, autonomous-payment capable, or headless-checkout capable until a separate certification record is approved. The public launch posture is trusted checkout handoff: agents may prepare or inspect supported shopping flows, but account-scoped checkout completion always moves through buyer UI review.
 
 The certification record must include:
 

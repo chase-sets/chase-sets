@@ -32,7 +32,7 @@ The ChatGPT app uses mixed authentication:
 - Public catalog tools use no-auth and read Discovery-owned public marketplace data.
 - Checkout and order tools use OAuth through the Auth-owned UCP authorization server and Identity-owned Linked Platform Authorization records.
 
-ChatGPT OAuth does not replace UCP request signatures. If ChatGPT calls signed checkout completion or cancellation tools without `UCP-Agent`, HTTP Message Signature, `Content-Digest`, and idempotency headers, the MCP runtime returns a trusted checkout handoff instead of invoking headless money movement. Signed UCP agents keep the existing signed-write path and the Payments-owned completion decision.
+ChatGPT OAuth does not replace UCP request signatures. If ChatGPT calls signed checkout completion or cancellation tools without `UCP-Agent`, HTTP Message Signature, `Content-Digest`, and idempotency headers, the MCP runtime returns a trusted checkout handoff. Signed UCP agents keep the existing signed-write path; their completion requests return the same handoff.
 
 ## Ownership
 
@@ -43,7 +43,7 @@ ChatGPT OAuth does not replace UCP request signatures. If ChatGPT calls signed c
 | Price and availability signals | Discovery projections from Marketplace and Inventory-owned facts |
 | Cart and checkout sessions | Checkout |
 | Order state | Ordering, with Payment and Fulfillment facts projected where needed |
-| Payment handlers | Payments |
+| Payment handlers | Payments; none is declared today |
 | Identity linking | Auth for OAuth journey, Identity for durable consent/client facts |
 | Signatures, digest, replay plumbing | Infrastructure |
 
@@ -66,9 +66,9 @@ The native `/mcp` bridge is intentionally narrower than UCP. Its production cont
 
 ## Trusted Checkout
 
-Agents may prepare purchase intent. Checkout completion hands off to trusted UI unless a signed agent names a Saved Checkout Instrument from the stored-payment-method setup rail. Then Checkout reuses the same confirmation path as trusted UI: it records shipping details, creates Ordering-owned purchases, enforces the agent grant spending mandate, asks Payments to create the off-session payment, then records the payment on the Checkout Session.
+Agents may prepare purchase intent. Checkout completion always hands off to trusted UI. `complete_checkout` reads the Checkout Session and changes nothing: until the buyer has paid it answers `requires_escalation` with a `continue_url` to the web checkout, where the buyer reviews and pays.
 
-Payments owns the completion decision. It recognizes a saved checkout instrument id (`sci_`) in UCP payment data and otherwise makes no decision, so Checkout answers with a Trusted Checkout Handoff. Agent-provided payment instruments never reach a processor payment.
+No Payment Handler is declared, so `payment_handlers` is empty in the UCP profile and in every checkout answer. A saved checkout instrument or an agent-provided payment instrument in a completion request never reaches a processor payment.
 
 Stripe shared payment tokens are handled through the payment processor boundary. The Stripe adapter creates and confirms a PaymentIntent with `shared_payment_granted_token`, records normal Chase Sets payment metadata, and keeps idempotency tied to the internal payment id. UCP checkout completion does not supply one.
 
@@ -86,7 +86,7 @@ General response signing is not part of the v1 production baseline. UCP REST and
 
 UCP OAuth identity linking requires PKCE S256, rotates refresh tokens, supports token introspection, and lets the linked account revoke platform consent. Public non-local HTTP redirect/profile URLs are rejected.
 
-Payments completes headless checkout only against a Saved Checkout Instrument. Every other completion, including agent-provided payment instruments and unsupported payment data, returns a trusted UI continuation instead of moving money.
+No checkout is completed headlessly. Every completion request, whatever payment data it carries, returns a trusted UI continuation instead of moving money.
 
 Remaining external gates are Stripe private-preview account enablement for shared payment tokens and production key-rotation operations for the business signing key material.
 
