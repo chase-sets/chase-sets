@@ -1,6 +1,6 @@
 //! What an event of an owner has to say to be believed: `validateOwnerEvent` of `domain/owner-event.ts`.
 
-use crate::attempts::closed;
+use crate::attempts::{closed, is_digest};
 use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
@@ -21,8 +21,8 @@ type Check = fn(&Value) -> bool;
 /// A field, whether it has to be there, and what it may be.
 type Field = (&'static str, bool, Check);
 
-/// Whether this is an event of a person, an account, an invitation, a membership, an address or a consent, with
-/// what one says and no more.
+/// Whether this is an event of a person, an account, an invitation, a membership, an address, a consent or a key,
+/// with what one says and no more.
 pub fn is_event(kind: &str, payload: &Value) -> bool {
     let kind = kind.strip_prefix("identity.");
     match kind.and_then(|kind| kind.split_once('.')) {
@@ -32,6 +32,7 @@ pub fn is_event(kind: &str, payload: &Value) -> bool {
         Some(("membership", kind)) => is_memberships(kind, payload),
         Some(("shipping-address", kind)) => is_addresses(kind, payload),
         Some(("consent", kind)) => is_consents(kind, payload),
+        Some(("api-key", kind)) => is_keys(kind, payload),
         _ => false,
     }
 }
@@ -286,6 +287,28 @@ fn is_consents(kind: &str, payload: &Value) -> bool {
     )
 }
 
+fn is_keys(kind: &str, payload: &Value) -> bool {
+    match kind {
+        "created" => object(
+            payload,
+            &[
+                ("apiKeyId", true, text),
+                ("userId", true, text),
+                ("name", true, text),
+                ("keyPrefix", true, text),
+            ],
+        ),
+        "rotated" => object(payload, &[("keyPrefix", true, text)]),
+        "revoked" => object(payload, &[]),
+        "used" => object(payload, &[("usedAt", true, instant)]),
+        "verifier-recorded" => object(
+            payload,
+            &[("keyPrefix", true, text), ("secretHash", true, proof)],
+        ),
+        _ => false,
+    }
+}
+
 fn object(value: &Value, fields: &[Field]) -> bool {
     let names: Vec<&str> = fields.iter().map(|(name, ..)| *name).collect();
     closed(value, &names).is_some_and(|given| {
@@ -341,6 +364,10 @@ fn redaction(value: &Value) -> bool {
 fn founder(value: &Value) -> bool {
     let number = value.as_f64();
     number.is_some_and(|number| number.fract() == 0.0 && (1.0..=500.0).contains(&number))
+}
+
+fn proof(value: &Value) -> bool {
+    value.as_str().is_some_and(is_digest)
 }
 
 fn instant(value: &Value) -> bool {
@@ -496,6 +523,14 @@ mod tests {
         })
     }
 
+    fn key() -> Value {
+        json!({ "apiKeyId": "key_1", "userId": "usr_1", "name": "", "keyPrefix": "key_1" })
+    }
+
+    fn proof(length: usize) -> Value {
+        json!({ "keyPrefix": "key_1", "secretHash": "a".repeat(length) })
+    }
+
     #[test]
     fn an_event_says_what_one_of_its_kind_does() {
         for (kind, payload) in [
@@ -512,6 +547,11 @@ mod tests {
             ("membership.role-changed", json!({ "roleKey": "owner" })),
             ("membership.revoked", json!({})),
             ("membership.reinstated", json!({})),
+            ("api-key.created", key()),
+            ("api-key.rotated", json!({ "keyPrefix": "key_1" })),
+            ("api-key.revoked", json!({})),
+            ("api-key.used", json!({ "usedAt": "2026-12-31T00:00:00Z" })),
+            ("api-key.verifier-recorded", proof(64)),
             ("consent.recorded", consent("recordedAt")),
             ("consent.withdrawn", consent("withdrawnAt")),
         ] {
@@ -577,6 +617,17 @@ mod tests {
             ("membership.revoked", json!({ "why": "x" })),
             ("membership.reinstated", Value::Null),
             ("membership.moved", json!({})),
+            ("api-key.created", but(key(), "name", Value::Null)),
+            ("api-key.created", but(key(), "secret", json!("x"))),
+            ("api-key.rotated", json!({})),
+            ("api-key.revoked", json!({ "why": "x" })),
+            ("api-key.used", json!({ "usedAt": "today" })),
+            ("api-key.verifier-recorded", proof(63)),
+            (
+                "api-key.verifier-recorded",
+                but(proof(64), "secretHash", json!("A1".repeat(32))),
+            ),
+            ("api-key.expired", json!({})),
             ("user", json!({})),
         ] {
             assert!(!is(kind, &payload), "{kind}");

@@ -14,7 +14,7 @@ use futures_util::{Stream, stream};
 /// page of Inventory's export.
 const MAKING: usize = 4 * 1024 * 1024;
 
-/// A file that its caller saves, with the status and the headers of its answer. `held` is what the
+/// A file that its caller saves or shows, with the status and the headers of its answer. `held` is what the
 /// answer took so far.
 pub fn response(answer: Answer, file: File, held: Held, room: Room) -> Response {
     let File {
@@ -24,7 +24,8 @@ pub fn response(answer: Answer, file: File, held: Held, room: Room) -> Response 
         rest,
         held: holds,
     } = file;
-    let Ok(name) = HeaderValue::try_from(format!("attachment; filename=\"{name}\"")) else {
+    let name = name.map(|name| HeaderValue::try_from(format!("attachment; filename=\"{name}\"")));
+    let Ok(name) = name.transpose() else {
         return errors::internal();
     };
     let kept = held.keep(first.len() + holds);
@@ -37,7 +38,7 @@ pub fn response(answer: Answer, file: File, held: Held, room: Room) -> Response 
     let mut response = media.into_response();
     *response.status_mut() = answer.status;
     let headers = response.headers_mut();
-    headers.insert(header::CONTENT_DISPOSITION, name);
+    headers.extend(name.map(|name| (header::CONTENT_DISPOSITION, name)));
     for (name, value) in answer.headers {
         headers.append(name, value);
     }
@@ -120,6 +121,15 @@ mod tests {
             let file = File::whole("text/csv", name, "a");
             assert_eq!(sent(file, &room).await.status(), status, "{name:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_shown_has_no_name() {
+        let room = Room::new(SIZES, WAIT);
+        let shown = sent(File::shown("image/png", "a"), &room).await;
+        assert!(!shown.headers().contains_key(header::CONTENT_DISPOSITION));
+        assert_eq!(shown.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(read(shown).await.as_deref(), Some(&b"a"[..]));
     }
 
     #[tokio::test]

@@ -34,7 +34,7 @@ FROM fulfillment_unidentified_return_package_pages
 WHERE unidentified_package_id = $1";
 
 const CORRECTED: &str = "fulfillment.return-shipment.facility-intake-corrected.v1";
-const RECORDED: &str = "fulfillment.unidentified-return-package.recorded.v1";
+pub(crate) const RECORDED: &str = "fulfillment.unidentified-return-package.recorded.v1";
 const RECONCILED: &str = "fulfillment.unidentified-return-package.reconciled.v1";
 
 pub const NO_RETURN: &str = "Return shipment was not found.";
@@ -63,9 +63,11 @@ pub const POLICY: &str = "return-intake-v1";
 
 /// Why a change was not made.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub(crate) enum Stop {
     Told(&'static str),
     Overtaken,
+    /// Only the TypeScript API can tell. Nothing was stored.
+    Relayed,
     Failed(Failed),
 }
 
@@ -89,7 +91,7 @@ impl From<StoreError> for Stop {
 
 impl Stop {
     /// `refusalResponse`
-    fn answer(self, code: &str, status: StatusCode) -> Result<Answer, Failed> {
+    pub fn answer(self, code: &str, status: StatusCode) -> Result<Answer, Failed> {
         match self {
             Self::Told(words) => Ok(Answer::error(status, code, words)),
             Self::Overtaken => Ok(Answer::error(
@@ -97,22 +99,23 @@ impl Stop {
                 "stale_intake",
                 OVERTAKEN,
             )),
+            Self::Relayed => Ok(Answer::relayed()),
             Self::Failed(why) => Err(why),
         }
     }
 }
 
-fn asked(given: bool, words: &'static str) -> Result<(), Stop> {
+pub(crate) fn asked(given: bool, words: &'static str) -> Result<(), Stop> {
     given.then_some(()).ok_or(Stop::Told(words))
 }
 
 /// What JavaScript throws for, outside of any refusal.
-fn thrown() -> Failed {
+pub(crate) fn thrown() -> Failed {
     Failed("a body that could not be read".into())
 }
 
 /// `String(body[name] ?? "")`. Null has no fields, and any other value has none by these names.
-fn said_of(body: &Value, name: &str) -> Result<String, Failed> {
+pub(crate) fn said_of(body: &Value, name: &str) -> Result<String, Failed> {
     coerce::text(body.get(name)).ok_or_else(thrown)
 }
 
@@ -125,23 +128,31 @@ fn change_of(body: &Value, name: &str) -> Result<Option<String>, Failed> {
 
 /// `readCommandKey(body.correctionId ?? createId("ric"))`
 fn key(body: &Value) -> Result<String, &'static str> {
-    let key = match body.get("correctionId") {
-        None | Some(Value::Null) => return Ok(create_id("ric")),
-        Some(given) => js::trim(given.as_str().unwrap_or_default()),
-    };
+    match body.get("correctionId") {
+        None | Some(Value::Null) => Ok(create_id("ric")),
+        given => command_key(given, [NO_KEY, LONG_KEY, ODD_KEY]),
+    }
+}
+
+/// `readCommandKey`, with what is told of none, of a long one and of one with odd characters.
+pub(crate) fn command_key(
+    given: Option<&Value>,
+    [none, long, odd]: [&'static str; 3],
+) -> Result<String, &'static str> {
+    let key = js::trim(given.and_then(Value::as_str).unwrap_or_default());
     if key.is_empty() {
-        Err(NO_KEY)
+        Err(none)
     } else if js::length(key) > LONGEST {
-        Err(LONG_KEY)
+        Err(long)
     } else if key.contains(char::is_control) {
-        Err(ODD_KEY)
+        Err(odd)
     } else {
         Ok(key.to_owned())
     }
 }
 
 /// The version a body says its sender saw. One that no stream can have is one that none has.
-fn version(body: &Value) -> Option<i64> {
+pub(crate) fn version(body: &Value) -> Option<i64> {
     let version = body.get("expectedVersion")?.as_f64()?;
     (version.fract() == 0.0).then_some(version as i64)
 }
@@ -170,7 +181,7 @@ impl Correction {
     /// `CorrectReturnShipmentFacilityIntake`
     fn decide(&self, of: &Return, remedy: &str, user: &str, at: &str) -> Result<NewEvent, Stop> {
         asked(of.is_requested(), NOT_ASKED_FOR)?;
-        let received = of.received.as_ref().ok_or(Stop::Told(NOT_TAKEN_IN))?;
+        let received = of.received().ok_or(Stop::Told(NOT_TAKEN_IN))?;
         let is_change = [&self.owner, &self.next, &self.custody]
             .into_iter()
             .any(Option::is_some);
@@ -191,7 +202,7 @@ impl Correction {
             _ => false,
         };
         asked(is_later, TOO_EARLY)?;
-        asked(of.remedy.as_deref() == Some(remedy), ANOTHER_REMEDY)?;
+        asked(of.is_of(remedy), ANOTHER_REMEDY)?;
         let mut payload = Map::new();
         payload.extend(of.id.clone().map(|id| ("returnShipmentId".into(), id)));
         payload.insert(
@@ -206,21 +217,23 @@ impl Correction {
                 "custodyIdentifier": self.custody,
             }),
         );
-        payload.insert(
-            "metadata".into(),
-            json!({
-                "correlationRemedyId": remedy,
-                "causationId": null,
-                "idempotencyKey": self.id,
-                "policyVersion": POLICY,
-            }),
-        );
+        payload.insert("metadata".into(), metadata(remedy, &self.id));
         Ok(NewEvent {
             kind: CORRECTED,
             payload: payload.into(),
             metadata: Value::Null,
         })
     }
+}
+
+/// `normalizeMetadata`
+pub(crate) fn metadata(remedy: &str, key: &str) -> Value {
+    json!({
+        "correlationRemedyId": remedy,
+        "causationId": null,
+        "idempotencyKey": key,
+        "policyVersion": POLICY,
+    })
 }
 
 /// Writes down what was wrong about a parcel that was taken in.
@@ -253,7 +266,7 @@ pub async fn correct(db: &Pool, call: Call) -> Result<Answer, Failed> {
         let of = Return::of(&events)?;
         let event = correction.decide(&of, remedy, &context.performed_by_user_id, &now())?;
         let expected = version(&body).unwrap_or(of.version);
-        append(db, &call.commits, &context, &stream, expected, event).await
+        append(db, &call.commits, &context, &stream, expected, &[event]).await
     };
     match made.await {
         Ok(version) => Ok(Answer::ok(
@@ -265,15 +278,17 @@ pub async fn correct(db: &Pool, call: Call) -> Result<Answer, Failed> {
 
 /// A parcel that nobody could name when it arrived.
 #[derive(Debug, Default, PartialEq)]
-struct Unnamed {
-    version: i64,
-    id: Value,
+pub(crate) struct Unnamed {
+    pub version: i64,
+    pub id: Value,
+    pub facility: Value,
+    pub custody: Value,
     returned: Value,
 }
 
 impl Unnamed {
     /// `evolveUnidentifiedReturnPackage`
-    fn of(events: &[Row]) -> Result<Self, Failed> {
+    pub fn of(events: &[Row]) -> Result<Self, Failed> {
         if has_gap(events) {
             return Err(unread());
         }
@@ -285,7 +300,11 @@ impl Unnamed {
             let data = payload(event).as_object().ok_or_else(unread)?;
             let of = |name: &str| data.get(name).cloned().unwrap_or_default();
             match said(event, "event_type") {
-                Ok(RECORDED) => unnamed.id = of("unidentifiedPackageId"),
+                Ok(RECORDED) => {
+                    unnamed.id = of("unidentifiedPackageId");
+                    unnamed.facility = of("facilityId");
+                    unnamed.custody = of("custodyIdentifier");
+                }
                 Ok(RECONCILED) => {}
                 _ => return Err(unread()),
             }
@@ -324,6 +343,11 @@ impl Unnamed {
     }
 }
 
+/// `unidentifiedReturnPackageStreamId`
+pub(crate) fn stream_of(package: &str) -> String {
+    format!("fulfillment.unidentified-return-package-{package}")
+}
+
 /// Writes down which return a parcel without a name belongs to.
 pub async fn reconcile(db: &Pool, call: Call) -> Result<Answer, Failed> {
     let context = acting_for(call.signed_in()?, call.trace.clone());
@@ -349,14 +373,14 @@ pub async fn reconcile(db: &Pool, call: Call) -> Result<Answer, Failed> {
     };
     let id = text(target, "return_shipment_id")?;
     let reason = said_of(&body, "reason")?;
-    let stream = format!("fulfillment.unidentified-return-package-{package}");
+    let stream = stream_of(package);
     let made = async {
         let unnamed = Unnamed::of(&stored(db, &stream).await?)?;
         let user = &context.performed_by_user_id;
         match unnamed.decide(id, &reason, user, &now())? {
             Some(event) => {
                 let version = unnamed.version;
-                append(db, &call.commits, &context, &stream, version, event).await
+                append(db, &call.commits, &context, &stream, version, &[event]).await
             }
             None => Ok(unnamed.version),
         }
@@ -371,20 +395,20 @@ pub async fn reconcile(db: &Pool, call: Call) -> Result<Answer, Failed> {
     }
 }
 
-/// The version the stream has with the event.
-async fn append(
+/// The version the stream has with the events.
+pub(crate) async fn append(
     db: &Pool,
     commits: &Commits,
     context: &Context,
     stream: &str,
     expected: i64,
-    event: NewEvent,
+    events: &[NewEvent],
 ) -> Result<i64, Stop> {
     let append = Append {
         stream,
         expected: Expected::Version(expected),
         context,
-        events: &[event],
+        events,
     };
     let stored = append_all(&mut db.session().await?, &[append]).await;
     let stored = match stored {

@@ -705,13 +705,15 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
   });
 
   it.each([
-    { providerStatus: 402, saved: false },
-    { providerStatus: 402, saved: true },
-    { providerStatus: 400, saved: false },
-    { providerStatus: 400, saved: true },
+    { providerStatus: 402, errorType: "card_error", saved: false },
+    { providerStatus: 402, errorType: "card_error", saved: true },
+    { providerStatus: 400, errorType: "invalid_request_error", saved: false },
+    { providerStatus: 400, errorType: "invalid_request_error", saved: true },
+    { providerStatus: 400, errorType: "idempotency_error", saved: false },
+    { providerStatus: 400, errorType: "idempotency_error", saved: true },
   ])(
-    "payment-create HTTP and operation disposition parity: $providerStatus saved=$saved",
-    async ({ providerStatus, saved }) => {
+    "payment-create HTTP and operation disposition parity: $providerStatus $errorType saved=$saved",
+    async ({ providerStatus, errorType, saved }) => {
       const orderId = "ord_SYNTHETIC" as OrderId;
       const at = new Date().toISOString();
       const pool = pools.payments;
@@ -739,12 +741,12 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
       const error =
         providerStatus === 402
           ? {
-              type: "card_error",
+              type: errorType,
               code: "card_declined",
               payment_intent: { id: "pi_SYNTHETIC", status: "requires_payment_method" },
               message,
             }
-          : { type: "invalid_request_error", code: "parameter_missing", message };
+          : { type: errorType, code: "parameter_missing", message };
       const fetch = vi.fn(async (url: string, init: RequestInit) => {
         if (init.method === "GET" && new URL(url).pathname === "/v1/payment_intents/search") {
           return Response.json({ data: [] });
@@ -797,7 +799,7 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
           marketplaceCheckoutFeeQuoteFingerprint: quote.marketplace_checkout_fee.quote_fingerprint,
         }),
       });
-      const rejected = providerStatus === 402;
+      const rejected = errorType !== "idempotency_error";
       expect(response.status).toBe(409);
       await expect(response.json()).resolves.toEqual({
         error: {
@@ -809,7 +811,7 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
         "SELECT status, error_message, creation_replay_blocked_at IS NOT NULL AS replay_blocked FROM payments_provider_operations",
       );
       expect(operations.rows).toEqual([
-        { status: rejected ? "failed" : "pending", error_message: null, replay_blocked: !rejected },
+        { status: rejected ? "failed" : "pending", error_message: null, replay_blocked: providerStatus === 400 },
       ]);
       await pool.query("UPDATE payments_work_claims SET claim_expires_at = clock_timestamp()");
       await payments.scanPaymentsNeedingReconciliation({ limit: 5 }, setupAttemptContext);

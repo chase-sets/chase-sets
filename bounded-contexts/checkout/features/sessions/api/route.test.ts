@@ -2089,6 +2089,7 @@ describe("checkout session routes", () => {
 
   it.each([
     ["payment_declined", 400, "ctoken_fixture"],
+    ["active_payment_exists_for_order_set", 400, null],
     ["payment_creation_in_progress", 409, null],
     ["payment_creation_rejected", 409, null],
     ["payment_start_ambiguous", 409, "ctoken_fixture"],
@@ -2117,6 +2118,33 @@ describe("checkout session routes", () => {
 
     expect(response.status).toBe(status);
     await expect(response.json()).resolves.toEqual({ error });
+    expect(services.recordPaymentStarted).not.toHaveBeenCalled();
+  });
+
+  it("keeps a Payments code it does not know to itself", async () => {
+    mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
+      orderIds: ["ord_1"],
+      readyLineKeys: ["cli_1"],
+      writeResult: orderingApiWriteResult,
+    });
+    const message = "Payment could not start.";
+    mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
+      Object.assign(new Error(message), {
+        status: 400,
+        body: { error: { code: "active_payment_exists_elsewhere", message } },
+      }),
+    );
+    const services = createServices();
+    const response = await buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shippingAddress, marketplaceCheckoutFeeQuoteFingerprint: "quote_1" }),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: { code: "validation_failed", message } });
     expect(services.recordPaymentStarted).not.toHaveBeenCalled();
   });
 
