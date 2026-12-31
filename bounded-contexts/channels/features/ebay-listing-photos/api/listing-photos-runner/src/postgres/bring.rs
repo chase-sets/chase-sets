@@ -3,7 +3,7 @@
 //!
 //! The incumbent does all of it in one go. Here a pass is bounded, so what a claim still has to
 //! do is kept in this process until the next one, and the cards stay held meanwhile.
-use super::{Photos, fetch::Picture, store::Claim};
+use super::{Photos, fetch::Picture, slabs, store::Claim};
 use crate::listed::{self, Brought, Missed, READS_PER_DAY};
 use chase_sets_channels_ebay::Listings;
 use chase_sets_channels_ebay_listing_check_runner::postgres::{Pass, budget};
@@ -123,12 +123,23 @@ async fn begin(pass: &Pass<'_, '_>, claims: Vec<Claim>) -> Result<Work, Halt> {
         .beyond(async |steps| read(steps, &account, &ids).await)
         .await?;
     work.limits = limits;
+    // A draft found by its slab must still be the only one, however old the list is by now.
+    let matched = match claims.iter().find(|claim| claim.matched) {
+        Some(claim) => {
+            on(pass, async |handler: &mut Handler<'_>| {
+                Ok(slabs::read(handler, claim.seller()).await?)
+            })
+            .await?
+        }
+        None => HashMap::new(),
+    };
+    let found = |claim: &Claim| !claim.matched || matched.get(&claim.listing) == Some(&claim.draft);
     let mut ready = Vec::new();
     for claim in claims {
         match drafts.get(&claim.draft) {
-            Some(draft) if draft.open => ready.push((claim, draft)),
-            Some(_) => decline(pass, &claim, CLOSED).await?,
-            None => decline(pass, &claim, NO_DRAFT).await?,
+            Some(draft) if !draft.open => decline(pass, &claim, CLOSED).await?,
+            Some(draft) if found(&claim) => ready.push((claim, draft)),
+            _ => decline(pass, &claim, NO_DRAFT).await?,
         }
     }
     if ready.is_empty() {

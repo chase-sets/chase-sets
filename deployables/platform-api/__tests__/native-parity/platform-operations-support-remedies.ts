@@ -248,7 +248,7 @@ async function refunds(bench: Bench, name: string, of: Pick<Of, "one">, wanted: 
 async function reads({ compare, at: ask }: Bench, name: string, one: string) {
   for (const who of ["owner", "stranger"] as const)
     await compare.same(`${name}, for ${who}`, 200, ask(`${paths.cases}/${one}`, who));
-  await compare.same(`${name}, for support`, 200, ask(`${paths.queue}/${one}`, operator), { relayed: true });
+  await compare.same(`${name}, for support`, 200, ask(`${paths.queue}/${one}`, operator));
 }
 
 const notFound = "Support request not found.";

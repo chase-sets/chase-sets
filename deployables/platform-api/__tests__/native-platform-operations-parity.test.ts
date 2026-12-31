@@ -10,7 +10,10 @@ const reports = () => import("./native-parity/platform-operations-reports");
 const docs = () => import("./native-parity/platform-operations-doc-reviews");
 const steps = () => import("./native-parity/platform-operations-support-steps");
 const decisions = () => import("./native-parity/platform-operations-support-decisions");
+const evidence = () => import("./native-parity/platform-operations-support-evidence");
+const opening = () => import("./native-parity/platform-operations-support-opening");
 const remedies = () => import("./native-parity/platform-operations-support-remedies");
+const whole = () => import("./native-parity/platform-operations-whole-cases");
 
 describeParity(
   "the native host answers for Platform Operations",
@@ -27,6 +30,7 @@ describeParity(
     "the policies as they are set": async () => (await policies()).told,
     "the support requests an operator works through": async () => (await cases()).queue,
     "support requests as their buyer and seller read them": async () => (await cases()).parties,
+    "support requests as support reads them whole": async () => (await whole()).wholeCases,
     "what the TypeScript API fails at": async () => (await reads()).refused,
     "every caller on every route": async () => (await reads()).callers,
     "rows nobody can read": async () => (await changes()).unread,
@@ -63,6 +67,8 @@ describeParity(
     "what a buyer or a seller did at the other host": async () => (await steps()).across,
     "steps of support that cannot be done": async () => (await steps()).staffRefusals,
     "what support did at the other host": async () => (await steps()).staffAcross,
+    "what was decided about a return": async () => (await whole()).returnDecisions,
+    "attempts nobody can ask about": async () => (await whole()).lookups,
     "support requests that are late": async () => (await steps()).overdue,
     "support requests with a history nobody writes": async () => (await steps()).histories,
     "steps that somebody holds up": async () => (await steps()).heldUp,
@@ -76,6 +82,16 @@ describeParity(
     "answers to a history nobody writes": async () => (await decisions()).histories,
     "decisions that somebody holds up": async () => (await decisions()).heldUp,
     "decisions of hosts that die and callers who leave": async () => (await decisions()).failures,
+    "every kind of case that is opened": async () => (await opening()).everyKind,
+    "cases that cannot be opened": async () => (await opening()).refusals,
+    "cases with photos": async () => (await opening()).photos,
+    "one open case of an order": async () => (await opening()).oneOpen,
+    "cases that somebody holds up": async () => (await opening()).failures,
+    "every kind of evidence": async () => (await evidence()).everyKind,
+    "evidence that is refused": async () => (await evidence()).refusals,
+    "evidence with files": async () => (await evidence()).files,
+    "evidence that was sent at the other host": async () => (await evidence()).across,
+    "evidence that somebody holds up": async () => (await evidence()).failures,
     "remedies that cannot be proposed": async () => (await remedies()).refusals,
     "every caller on the steps of a remedy": async () => (await remedies()).writers,
     "every remedy to its end": async () => (await remedies()).everyRule,
@@ -90,12 +106,15 @@ describeParity(
     "the receipts of the steps": async () => (await steps()).paired,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
+    "orders somebody asks support about": async () => (await whole()).casesOrders,
     "many at once": async () => (await feedback()).races,
     "many who act at once": async () => (await reports()).races,
     "many who look at one help page": async () => (await docs()).races,
     "many who set at once": async () => (await setting()).races,
     "many who take a step at once": async () => (await steps()).races,
     "many who decide at once": async () => (await decisions()).races,
+    "many who open a case at once": async () => (await opening()).races,
+    "many who send evidence at once": async () => (await evidence()).races,
     "many who refund at once": async () => (await remedies()).races,
     "nothing at all": async () => (await changes()).empty,
   },
