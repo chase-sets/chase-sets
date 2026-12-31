@@ -747,13 +747,14 @@ describeDb("issue-7168 PostgreSQL authority", () => {
       if (door === "tool-revoke" || door === "tool-role") {
         const handlers = createMembershipMcpHandlers(memberships, services.accounts).toolHandlers;
         const name = door === "tool-role" ? "identity.change-membership-role" : "identity.revoke-membership";
-        return handlers[name]!({
+        const call = handlers[name]!({
           actor,
           tool: null as never,
           arguments: door === "tool-role" ? { membershipId, roleKey: "viewer" } : { membershipId },
           request: new Request("https://api.test/mcp"),
           protocol: null as never,
-        }).then(
+        });
+        return Promise.resolve(call).then(
           () => true,
           () => false,
         );
