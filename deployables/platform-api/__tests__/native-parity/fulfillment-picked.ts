@@ -150,9 +150,11 @@ const orders: Readonly<Record<string, Order>> = {
 };
 
 const providerOf = ({ on = "tcgplayer" }: Order) => on;
-/** `channelFulfillmentRecordId`. One that is not here was sold on TCGplayer. */
+/** Where the orders were sold that a spec stored itself. */
+const soldOn = new Map<string, keyof typeof channels>();
+/** `channelFulfillmentRecordId`. One that nobody stored was sold on TCGplayer. */
 export function recordOf(name: string) {
-  const provider = providerOf(orders[name] ?? { lines: [] });
+  const provider = soldOn.get(name) ?? providerOf(orders[name] ?? { lines: [] });
   const identity = JSON.stringify([channels[provider].connection, provider, name]);
   return `cfr_${createHash("sha256").update(identity).digest("hex")}`;
 }
@@ -459,6 +461,7 @@ async function accept({ channels: channel, fulfillment }: Accepting, name: strin
 
 /** One more order of the same seller, sold on TCGplayer. */
 export async function seedOrder(pools: Accepting, name: string, order: Order) {
+  if (order.on) soldOn.set(name, order.on);
   await seedStreams(pools.fulfillment, [streamOf(name, order)]);
   await accept(pools, name, order, ago(hour));
 }
