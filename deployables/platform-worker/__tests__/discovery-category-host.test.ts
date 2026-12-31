@@ -4941,7 +4941,9 @@ describe("platform-worker category host wiring", () => {
   it("publishes the passes and blocked streams of TypeScript and native groups for their alerts", () => {
     const source = mainSource.replace(/\s+/gu, "");
     expect(source).toContain("recordProjectionPass=trackProjectionPasses(runtime.projectionGroups);");
-    expect(source).toContain("observer:observeProjectionPasses(createWorkerObserver(");
+    expect(source).toContain("constobserver=observeProjectionPasses(createWorkerObserver(");
+    // Both kinds of loop take it: the worker's own and the host's schedule of its jobs.
+    expect(source.match(/observer,onError,/gu)).toHaveLength(2);
     expect(source).toContain("=>recordProjectionPass(runnerName,step,positions)");
     expect(source).toContain("onStatus:recordProjectionStatus,");
     // Each of the four pumps takes onPass and onStatus from here.
