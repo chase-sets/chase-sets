@@ -78,6 +78,7 @@ const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/pos
 const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
 const PLANNED_WITH: &str = include_str!("../../../../channel-fulfillment/api/package-rules.ts");
 const SHEETS: &str = include_str!("../../../../channel-fulfillment/api/label-sheets.ts");
+const IMAGES: &str = include_str!("../../../../channel-fulfillment/api/label-image.ts");
 const PACKAGE_STATES: &str =
     include_str!("../../../../channel-fulfillment/read-model/package-projection.ts");
 const PLANNED_FROM: &str =
@@ -2523,7 +2524,33 @@ fn labels_are_put_on_sheets_as_the_incumbent_does() {
             SHEETS,
             "export async function labelSheet(",
             "\n}\n",
-            0xc1ea_3084_2ad3_817e,
+            0x8800_0953_3ee9_b345,
+        ),
+        (
+            IMAGES,
+            "export const maxLabelImagePoints =",
+            "\n",
+            0x6587_cfd2_443f_493c,
+        ),
+        (IMAGES, "const pictureChunks =", "\n", 0xd559_e3e8_82a9_db1a),
+        (IMAGES, "const pngColors:", "\n};\n", 0x7172_2f2d_e27a_df64),
+        (
+            IMAGES,
+            "const interlacedPasses =",
+            "\n] as const;\n",
+            0x5c16_3851_d7b3_c9c5,
+        ),
+        (
+            IMAGES,
+            "export function wholePng(",
+            "\n}\n",
+            0x8970_55e3_ed01_6329,
+        ),
+        (
+            IMAGES,
+            "export function wholeJpeg(",
+            "\n}\n",
+            0x03af_4999_40fd_2d83,
         ),
         (
             EASYPOST,

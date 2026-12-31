@@ -197,10 +197,11 @@ export function png(kind: 0 | 2 | 4 | 6, width: number, height: number, point: (
   return Buffer.concat([start, chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
 
-/** The start of a photo of 4 by 6 points, which no reader here looks into any further, and as many bytes as are wanted. */
+/** A photo of 4 by 6 points of as many bytes as are wanted. No reader here looks into its points. */
 export function jpeg(colors: 1 | 3 | 4, length = 64) {
   const all = Buffer.alloc(length, 0x55);
   all.set([0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc0, 0, 11, 8, 0, 6, 0, 4, colors]);
+  all.set([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0], 21);
   all.set([0xff, 0xd9], length - 2);
   return all;
 }

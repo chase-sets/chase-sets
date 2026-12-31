@@ -111,6 +111,7 @@ export async function kinds(bench: Bench) {
 export async function missing(bench: Bench) {
   const good = { bytes: await label("good", [[288, 432]]) };
   const whole = written();
+  const image = png(0, 60, 90, (at) => at * at);
   const [unread, damaged] = [new Set<string>(), new Set<string>()];
   const files: Record<string, Kept> = {
     good,
@@ -119,6 +120,8 @@ export async function missing(bench: Bench) {
     "cut-off": { ...good, hangsUp: true },
     "cut-off-without-a-length": { ...good, hangsUp: true, isOpen: true },
     "of-text": { bytes: Buffer.from("<html>no label</html>") },
+    "of-half-an-image": { bytes: image.subarray(0, image.length / 2) },
+    "of-half-a-photo": { bytes: jpeg(3).subarray(0, 40) },
     "too-large": { bytes: jpeg(3, 5 * mebibyte + 1) },
     "too-large-without-a-length": { bytes: jpeg(3, 5 * mebibyte + 1), isOpen: true },
   };
@@ -154,20 +157,6 @@ export async function missing(bench: Bench) {
     for (const [side, asked] of Object.entries(looked(bench)))
       bench.compare.note(name, asked.length ? `${side} asked for ${asked.length} files` : null);
   }
-  // The host reads every kind of image, so it is the one to refuse half of one.
-  const image = png(0, 60, 90, (at) => at * at);
-  keeps(bench, { good, half: { bytes: image.subarray(0, image.length / 2) } });
-  await batch(bench, "with half an image", { one: filed("good"), two: filed("half") });
-  const { native } = bench.carriers!;
-  native.asked();
-  const refusal = await bench.compare.alone(
-    "half an image",
-    "native",
-    post(bench, about("with half an image")),
-    "front",
-    503,
-  );
-  bench.compare.note("half an image", refusal.text.includes("labels_unavailable") ? null : refusal.text);
   await batch(bench, "of no label", { one: { purchase: real, label: null } });
   await unavailable(bench, "of no label");
 }
