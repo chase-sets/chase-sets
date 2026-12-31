@@ -15466,7 +15466,7 @@ async fn the_page_names_the_tcgplayer_cards_a_sync_did_not_match_and_why() {
     assert!(cards.contains("a-reason-of-tomorrow"), "{cards}");
     // Nothing left over is said, and so is a list the viewer may not see or that did not read.
     assert!(part("job_all_matched").contains("All 5 cards TCGplayer lists in this set are matched"), "{html}");
-    assert!(part("job_of_another").contains("Only the person who started this sync can see"), "{html}");
+    assert!(part("job_of_another").contains("The card list is unavailable for this sync."), "{html}");
     assert!(part("job_broken").contains("could not be read"), "{html}");
     // A set name refresh, a sync still running and another game's cards have no such list; the last two are not read.
     for job in ["job_set_names", "job_running", "job_pokemon"] {
