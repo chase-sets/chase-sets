@@ -135,6 +135,42 @@ const ROOT_CAUSES = Object.freeze({
   },
 });
 
+const SENSITIVE_ENV_NAMES = [
+  "PASSWORD",
+  "PWD",
+  "SECRET",
+  "TOKEN",
+  "API_KEY",
+  "COOKIE",
+  "DATABASE_URL",
+  "CONNECTION_STRING",
+];
+
+/** Whether the name is a sensitive word, alone or between underscores. A single trailing underscore does not count. */
+function isSensitiveEnvName(name) {
+  const words = `_${name}`;
+  return SENSITIVE_ENV_NAMES.some((sensitive) => {
+    const at = words.indexOf(`_${sensitive}_`);
+    return words.endsWith(`_${sensitive}`) || (at !== -1 && at + sensitive.length + 2 < words.length);
+  });
+}
+
+function redactEnvironmentAssignments(value) {
+  const assignment = /\b([A-Z][A-Z0-9_]*)\s*=\s*/g;
+  const secret = /[^\s,;]+/y;
+  let cursor = 0;
+  let output = "";
+  for (let match = assignment.exec(value); match !== null; match = assignment.exec(value)) {
+    if (!isSensitiveEnvName(match[1])) continue;
+    secret.lastIndex = assignment.lastIndex;
+    if (!secret.test(value)) continue;
+    output += `${value.slice(cursor, assignment.lastIndex)}[REDACTED]`;
+    cursor = secret.lastIndex;
+    assignment.lastIndex = cursor;
+  }
+  return output + value.slice(cursor);
+}
+
 export function redactDeployDiagnosticText(value) {
   return String(value ?? "")
     .replace(/(^|\r?\n)(\s*(?:cookie|set-cookie)\s*:\s*)([^\r\n]*)/gim, (_match, lineStart, prefix, headerValue) => {
@@ -149,10 +185,7 @@ export function redactDeployDiagnosticText(value) {
       "$1[REDACTED]",
     )
     .replace(/\b(?:gho_|ghp_|ghs_|github_pat_|dop_v1_|sk_(?:live|test)_)[A-Za-z0-9_-]+/gi, "[REDACTED_TOKEN]")
-    .replace(
-      /(\b(?:[A-Z][A-Z0-9_]*_)?(?:PASSWORD|PWD|SECRET|TOKEN|API_KEY|COOKIE|DATABASE_URL|CONNECTION_STRING)(?:_[A-Z0-9_]+)*\s*=\s*)([^\s,;]+)/g,
-      "$1[REDACTED]",
-    )
+    .replace(/[\s\S]+/, (text) => redactEnvironmentAssignments(text))
     .replace(
       /((?:\\?["'])?(?:password|pwd|secret|token|api[_-]?key|cookie|set-cookie|database[_-]?url|connection[_-]?string)(?:\\?["'])?\s*[=:]\s*(?:\\?["'])?)([^\s,;}'"\\]+)/gi,
       "$1[REDACTED]",

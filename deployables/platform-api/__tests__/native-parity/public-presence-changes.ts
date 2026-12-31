@@ -44,7 +44,7 @@ export async function readAfterWrite(bench: Bench) {
   const last = Number(rows[0]!.last);
   const everything: Readonly<Record<string, number>> = { identity: noted, [own]: last - 1 };
   const staff: readonly string[] = [paths.metrics, paths.campaign, paths.messages];
-  const broad = [...staff, paths.count, paths.bar, standing(person(1))];
+  const broad = [...staff, paths.count, paths.bar, paths.policies, standing(person(1))];
   const callerOf = (path: string): CallerName => (path === paths.list || staff.includes(path) ? operator : "nobody");
   type Sources = Readonly<Record<string, number>>;
   const step = async (when: string, sources: Sources, status: 200 | 503, those: readonly string[]) => {

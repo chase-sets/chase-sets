@@ -283,6 +283,7 @@ name = "chase-sets-auth-webhook-dispatch-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "hmac",
  "http-body-util",
@@ -839,6 +840,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay-listing-comparison-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-outbound-operations-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "futures-util",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "zeroize",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-listing-label-runner"
 version = "0.1.0"
 dependencies = [
@@ -852,6 +870,24 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-photos-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-marketplace-listing-photos",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -2280,6 +2316,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-listing-photos"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-marketplace-listing-runner",
+ "chase-sets-object-storage",
+ "chase-sets-projection-runner",
+ "futures-util",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-marketplace-listing-quantity-runner"
 version = "0.1.0"
 dependencies = [
@@ -3005,7 +3055,9 @@ dependencies = [
  "chase-sets-channels-ebay-credential-refresh-runner",
  "chase-sets-channels-ebay-deletion-consumer-runner",
  "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-comparison-runner",
  "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-channels-ebay-listing-photos-runner",
  "chase-sets-channels-ebay-listing-stock-runner",
  "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-ebay-receipt-expiry-runner",

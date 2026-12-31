@@ -2,7 +2,7 @@ use std::{cmp::Ordering, error::Error, fmt, future::Future};
 
 use serde::Serialize;
 
-use crate::CursorState;
+use crate::{CursorState, PagingRequest};
 
 use super::page::decode_postgres_rank_text;
 use super::{
@@ -72,6 +72,139 @@ pub trait LexicalQueryPort: Sync {
         &self,
         statement: &Statement,
     ) -> impl Future<Output = Result<Vec<CategoryCount>, Self::Error>> + Send;
+
+    /// The filter counts of a first page. Counting reads every item that matches, so a port
+    /// may share the counts between the requests whose [`CountRead::key`] is the same.
+    fn filter_counts(
+        &self,
+        read: &CountRead,
+        collate: impl Fn(&str, &str) -> Ordering + Send,
+    ) -> impl Future<Output = Result<FilterCounts, LexicalReadError<Self::Error>>> + Send
+    where
+        Self: Sized,
+    {
+        read.now(self, collate)
+    }
+}
+
+/// What a first page tells of every item that matches.
+#[derive(Clone, Debug, Default)]
+pub struct FilterCounts {
+    pub facets: Vec<FacetGroup>,
+    pub categories: Vec<CategoryCount>,
+}
+
+/// Everything the filter counts depend on: the request without its place in the list, and the
+/// words it was read as.
+#[derive(Clone, Debug)]
+pub struct CountRead {
+    request: LexicalRequest,
+    terms: Option<SearchTerms>,
+}
+
+impl CountRead {
+    fn new(request: &LexicalRequest, terms: Option<&SearchTerms>) -> Self {
+        let mut request = request.clone();
+        let paging = &mut request.paging;
+        (paging.limit, paging.offset, paging.cursor) = (None, None, None);
+        paging.include_total = false;
+        // Of the orders, only those by price read the items another way, and both the same way.
+        let is_by_price = matches!(paging.sort.as_deref(), Some("price_asc" | "price_desc"));
+        paging.sort = is_by_price.then(|| "price_asc".into());
+        Self {
+            request,
+            terms: terms.cloned(),
+        }
+    }
+
+    pub fn key(&self) -> String {
+        let LexicalRequest {
+            paging,
+            status,
+            category,
+            categories,
+            tag,
+            blueprint_id,
+            language,
+            market_activity,
+            price_min,
+            price_max,
+            price_currency,
+            in_stock,
+            field_filters,
+            reference_filters,
+        } = &self.request;
+        let PagingRequest {
+            search,
+            sort,
+            limit: _,
+            offset: _,
+            cursor: _,
+            include_total: _,
+            dimension_filters,
+        } = paging;
+        let words = (search, sort, &self.terms);
+        let items = (
+            status,
+            category,
+            categories,
+            tag,
+            blueprint_id,
+            language,
+            field_filters,
+            reference_filters,
+            dimension_filters,
+        );
+        let market = (
+            market_activity,
+            price_min,
+            price_max,
+            price_currency,
+            in_stock,
+        );
+        serde_json::to_string(&(words, items, market)).expect("texts and lists of texts are JSON")
+    }
+
+    /// Counts by the database as it is now.
+    pub async fn now<P: LexicalQueryPort>(
+        &self,
+        port: &P,
+        collate: impl Fn(&str, &str) -> Ordering + Send,
+    ) -> Result<FilterCounts, LexicalReadError<P::Error>> {
+        let (request, terms) = (&self.request, self.terms.as_ref());
+        let plan = LexicalPlan::compile(request, terms, None, true);
+        let LexicalPlan {
+            page,
+            category_counts,
+            ..
+        } = plan.map_err(LexicalReadError::Plan)?;
+        let mut counts = FilterCounts::default();
+        if let Some(statement) =
+            compile_facet_summary(request, terms, &page).map_err(LexicalReadError::Plan)?
+        {
+            let summaries = port
+                .facet_summaries(&statement)
+                .await
+                .map_err(LexicalReadError::Port)?;
+            let batch = compile_facet_group_reads(request, terms, &summaries, collate)
+                .map_err(LexicalReadError::Plan)?;
+            let rows = if batch.reads().is_empty() {
+                Vec::new()
+            } else {
+                port.facet_values(batch.reads())
+                    .await
+                    .map_err(LexicalReadError::Port)?
+            };
+            counts.facets = batch.finish(rows).map_err(LexicalReadError::FacetRows)?;
+        }
+        if let Some(statement) = category_counts {
+            counts.categories = port
+                .category_counts(&statement)
+                .await
+                .map_err(LexicalReadError::Port)?;
+        }
+        Ok(counts)
+    }
 }
 
 pub struct LexicalReadOptions<'a> {
@@ -225,35 +358,68 @@ pub async fn read_lexical_page<P: LexicalQueryPort>(
     } else {
         Vec::new()
     };
-    let facets = if let Some(statement) =
-        compile_facet_summary(request, terms, &plan.page).map_err(LexicalReadError::Plan)?
-    {
-        let summaries = port
-            .facet_summaries(&statement)
-            .await
-            .map_err(LexicalReadError::Port)?;
-        let batch = compile_facet_group_reads(request, terms, &summaries, collate)
-            .map_err(LexicalReadError::Plan)?;
-        let rows = if batch.reads().is_empty() {
-            Vec::new()
-        } else {
-            port.facet_values(batch.reads())
-                .await
-                .map_err(LexicalReadError::Port)?
-        };
-        batch.finish(rows).map_err(LexicalReadError::FacetRows)?
+    let FilterCounts { facets, categories } = if plan.page.load_facets {
+        let read = CountRead::new(request, terms);
+        port.filter_counts(&read, collate).await?
     } else {
-        Vec::new()
-    };
-    let categories = if let Some(category_counts) = plan.category_counts {
-        port.category_counts(&category_counts)
-            .await
-            .map_err(LexicalReadError::Port)?
-    } else {
-        Vec::new()
+        FilterCounts::default()
     };
     let lexical = visible
         .assemble(base.count.as_deref(), market, categories)
         .map_err(LexicalReadError::Rows)?;
     Ok(SearchPage { lexical, facets })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn key(changes: Value) -> String {
+        let mut request = json!({"search": "mew", "category": "cards", "sort": "relevance"});
+        let given = request.as_object_mut().unwrap();
+        given.extend(changes.as_object().unwrap().clone());
+        let request = serde_json::from_value(request).unwrap();
+        let terms = SearchTerms {
+            english: "mew".into(),
+            simple: "mew".into(),
+            expanded: false,
+            has_identity_text: true,
+        };
+        CountRead::new(&request, Some(&terms)).key()
+    }
+
+    #[test]
+    fn counts_are_the_same_wherever_a_page_begins_and_differ_with_what_it_lists() {
+        let same = key(json!({}));
+        for page in [
+            json!({"limit": 5, "offset": 10, "cursor": "a", "includeTotal": true}),
+            json!({"sort": null}),
+            json!({"sort": "newest"}),
+        ] {
+            assert_eq!(key(page.clone()), same, "{page}");
+        }
+        let by_price = key(json!({"sort": "price_asc"}));
+        assert_eq!(key(json!({"sort": "price_desc"})), by_price);
+        assert_ne!(by_price, same);
+        for other in [
+            json!({"search": "mewtwo"}),
+            json!({"status": "active"}),
+            json!({"category": "sealed"}),
+            json!({"category": null, "categories": ["cards"]}),
+            json!({"category": null, "tag": "cards"}),
+            json!({"blueprintId": "a"}),
+            json!({"language": "ja"}),
+            json!({"marketActivity": "any"}),
+            json!({"priceMin": "1"}),
+            json!({"priceMax": "1"}),
+            json!({"priceCurrency": "USD"}),
+            json!({"inStock": true}),
+            json!({"fieldFilters": [{"fieldId": "a", "value": "b"}]}),
+            json!({"referenceFilters": [{"typeKey": "a", "referenceId": "b"}]}),
+            json!({"dimensionFilters": [{"dimensionId": "a", "optionId": "b"}]}),
+        ] {
+            assert_ne!(key(other.clone()), same, "{other}");
+        }
+    }
 }

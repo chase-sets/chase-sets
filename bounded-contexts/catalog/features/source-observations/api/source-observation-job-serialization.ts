@@ -637,17 +637,6 @@ export function jobMatchesContext(
   );
 }
 
-export function isImpactBlockingJob(
-  status: string,
-  action: "import" | "reapply" | SourceObservationBulkJobAction,
-): boolean {
-  return action !== "reject" && action !== "defer" && (status === "queued" || status === "running");
-}
-
-export function impactJobProviderKey(job: SourceObservationIntegrationJob): string | null {
-  return job.profileSnapshot?.providerKey ?? job.scope.provider ?? null;
-}
-
 export function parseJsonField<T>(value: unknown, fieldName: string): T {
   if (typeof value === "string") {
     return JSON.parse(value) as T;
