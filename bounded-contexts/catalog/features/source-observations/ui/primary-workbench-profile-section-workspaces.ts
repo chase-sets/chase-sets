@@ -98,6 +98,7 @@ export function profileSectionWorkspacesFor(input: {
       commandKey: "provider-profile.edit-section",
       sectionFingerprint: input.profile.sectionFingerprints[metadata.section],
       fields: profileSectionFields(input.profile, metadata.section, disabled),
+      // Read by the staging preview check (scope-sync-batches/domain/preview-probe-receipt.ts), not by the admin.
       optionQueries: profileSectionOptionQueries(input.profile, metadata.section, input.controlPlaneOverview),
       diagnostics,
       semanticChangeCount: sectionChangeCount(input.profile, metadata.section),
