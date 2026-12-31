@@ -1091,7 +1091,24 @@ export function createSourceObservationIntegrationJobRuntime({
     }>
   > {
     throwIfJobRunCancelled(input.context);
-    const targets = await resolveProviderAdapterImportTargets(input.scope, input.providerProfileVersion);
+    const jobContext = createDurableJobExecutionContext(integrationJobStore, {
+      jobId: input.job.jobId,
+      claimOwnerId: input.job.claimOwnerId,
+      claimTtlMs: input.claimTtlMs,
+      signal: input.context.signal,
+      throwIfLeaseLost: input.context.throwIfLeaseLost,
+      cancelledMessage: "Source Observation job run was cancelled.",
+      claimLostMessage: "Source Observation job claim was lost before the status update completed.",
+    });
+    const progressCheckpoint = createDurableJobProgressCheckpoint(jobContext, {
+      minRenewIntervalMs: Math.max(1_000, Math.floor(input.claimTtlMs / 3)),
+      completed: (progress) => progress.completed,
+      isTerminal: (progress) => progress.phase === "completed" || progress.phase === "failed",
+    });
+    const targets = await resolveProviderAdapterImportTargets(input.scope, input.providerProfileVersion, async () => {
+      throwIfJobRunCancelled(input.context);
+      await progressCheckpoint.checkpoint({ ...input.job.progress, phase: "processing" });
+    });
     throwIfJobRunCancelled(input.context);
     // Each set is taken once per job: a failed one keeps its outcome, and an operator's retry asks for it again.
     const previousOutcomes = latestIntegrationJobOutcomes(input.job.result?.outcomes ?? []);
@@ -1111,20 +1128,6 @@ export function createSourceObservationIntegrationJobRuntime({
       };
     }
 
-    const jobContext = createDurableJobExecutionContext(integrationJobStore, {
-      jobId: input.job.jobId,
-      claimOwnerId: input.job.claimOwnerId,
-      claimTtlMs: input.claimTtlMs,
-      signal: input.context.signal,
-      throwIfLeaseLost: input.context.throwIfLeaseLost,
-      cancelledMessage: "Source Observation job run was cancelled.",
-      claimLostMessage: "Source Observation job claim was lost before the status update completed.",
-    });
-    const progressCheckpoint = createDurableJobProgressCheckpoint(jobContext, {
-      minRenewIntervalMs: Math.max(1_000, Math.floor(input.claimTtlMs / 3)),
-      completed: (progress) => progress.completed,
-      isTerminal: (progress) => progress.phase === "completed" || progress.phase === "failed",
-    });
     const recordRenewIntervalMs = Math.max(1_000, Math.floor(input.claimTtlMs / 3));
     let lastRecordRenewedAt = 0;
 

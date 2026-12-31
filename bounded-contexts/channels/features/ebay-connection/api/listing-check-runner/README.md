@@ -61,6 +61,9 @@ as completed.
   the two differ, or the search did not finish, the listing is not linked. One already managed
   here stays managed.
 - A listing that can't be managed keeps the first reason why in the scan, as `blocker`.
+- A listing without a title, or with one that can't be shown, is shown with the title that the
+  listing search of the same check has for it, if that search finished. Only what the seller sees
+  depends on it.
 - A slab eBay names by its certificate is that one card, wherever eBay says that it ships
   from. Everything else about it still has to agree.
 - A listing has moved when it has an offer id beside a success. It was refused when it has

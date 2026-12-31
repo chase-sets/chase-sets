@@ -3,6 +3,7 @@ import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card
 import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
 import { BoundedHttpObjectError } from "./bounded-http-object";
 import { fetchKnownPicture } from "./picture-hosts";
+import { createProviderReadPatience, readProviderPatiently, type ProviderReadPatience } from "./patient-provider-read";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { SourceObservationPokemonCardNormalized } from "../../domain/domain";
@@ -123,7 +124,7 @@ export async function fetchTcgdexSeriesOptions(input: {
   const fetcher = input.fetch ?? globalThis.fetch;
   const connector = requireTcgdexConnector(input.profile);
   const url = tcgdexUrl(connector, connector.endpoints.seriesList, { language: languageCode });
-  const series = await fetchJson<readonly Omit<TcgdexSeries, "sets">[]>(fetcher, url, "option-query");
+  const series = await fetchJson<readonly Omit<TcgdexSeries, "sets">[]>(fetcher, url, "option-query", null);
 
   return series
     .filter(hasId)
@@ -140,21 +141,23 @@ export async function fetchTcgdexExpansionOptions(input: {
   languageCode: string;
   seriesId?: string | null;
   fetch?: typeof globalThis.fetch;
+  onWaiting?: () => void | Promise<void>;
 }): Promise<readonly TcgdexExpansionOption[]> {
   const languageCode = normalizeKey(input.languageCode || "en");
   const seriesId = input.seriesId ? normalizeKey(input.seriesId) : null;
   const fetcher = input.fetch ?? globalThis.fetch;
   const connector = requireTcgdexConnector(input.profile);
+  const patience = input.onWaiting ? createProviderReadPatience(input.onWaiting) : null;
 
   if (seriesId) {
     const url = tcgdexUrl(connector, connector.endpoints.seriesDetail, { language: languageCode, seriesId });
-    const series = await fetchJson<TcgdexSeries>(fetcher, url, "option-query");
+    const series = await fetchJson<TcgdexSeries>(fetcher, url, "option-query", patience);
 
     return series.sets.filter(hasId).map((item) => toExpansionOption(item, series));
   }
 
   const url = tcgdexUrl(connector, connector.endpoints.expansionList, { language: languageCode });
-  const sets = await fetchJson<readonly TcgdexSetBrief[]>(fetcher, url, "option-query");
+  const sets = await fetchJson<readonly TcgdexSetBrief[]>(fetcher, url, "option-query", patience);
 
   return sets.filter(hasId).map((item) => toExpansionOption(item, null));
 }
@@ -222,24 +225,26 @@ export async function fetchTcgdexSetObservationPayloads(input: {
     language: languageCode,
     expansionId: setId,
   });
-  const set = await fetchJson<TcgdexSet>(fetcher, setUrl);
+  let progress: TcgdexSetImportProgress = { phase: "fetching", completed: 0, total: 0, currentName: null };
+  const report = (next: TcgdexSetImportProgress) => {
+    progress = next;
+    return input.onProgress?.(progress);
+  };
+  // Said again while it waits for TCGdex, the progress keeps the job's claim and ends the wait of a stopped one.
+  const patience = createProviderReadPatience(() => report(progress));
+  const set = await fetchJson<TcgdexSet>(fetcher, setUrl, "import", patience);
   const observedAt = input.observedAt ?? new Date().toISOString();
   const observations: TcgdexObservationPayload[] = [];
   const cards = set.cards ?? [];
   const withoutNumber: string[] = [];
-  await input.onProgress?.({
-    phase: "fetching",
-    completed: 0,
-    total: cards.length,
-    currentName: null,
-  });
+  await report({ phase: "fetching", completed: 0, total: cards.length, currentName: null });
 
   for (const [index, cardBrief] of cards.entries()) {
     const cardUrl = tcgdexUrl(connector, connector.endpoints.productDetail, {
       language: languageCode,
       cardId: cardBrief.id,
     });
-    const card = await fetchJson<TcgdexCard>(fetcher, cardUrl);
+    const card = await fetchJson<TcgdexCard>(fetcher, cardUrl, "import", patience);
     if (hasCollectorNumber(card)) {
       observations.push(
         ...(await toObservations({
@@ -255,12 +260,7 @@ export async function fetchTcgdexSetObservationPayloads(input: {
     } else {
       withoutNumber.push(cardBrief.id);
     }
-    await input.onProgress?.({
-      phase: "fetching",
-      completed: index + 1,
-      total: cards.length,
-      currentName: card.name,
-    });
+    await report({ phase: "fetching", completed: index + 1, total: cards.length, currentName: card.name });
   }
 
   const stated = set.cardCount?.total ?? set.cardCount?.official ?? null;
@@ -601,22 +601,27 @@ function toJsonValue(value: unknown): JsonValue {
   return String(value);
 }
 
+/** With patience it is a read of an import, which can wait. What somebody waits for on a page is asked for once. */
 async function fetchJson<T>(
   fetcher: typeof globalThis.fetch,
   url: string,
-  purpose: "import" | "option-query" = "import",
+  purpose: "import" | "option-query",
+  patience: ProviderReadPatience | null,
 ): Promise<T> {
-  const response = await sendCatalogProviderRequest("tcgdex", fetcher, url);
-  if (!response.ok) {
-    if (purpose === "option-query" && response.status >= 500 && response.status <= 599) {
-      throw new CatalogProviderOptionQueryUnavailableError(
-        `TCGdex option query failed with upstream HTTP ${response.status}.`,
-      );
-    }
-    throw new Error(`TCGdex request failed with ${response.status} for ${url}.`);
+  const read = async () => {
+    const response = await sendCatalogProviderRequest("tcgdex", fetcher, url);
+    if (response.ok) return { response, body: (await response.json()) as T };
+    await response.body?.cancel();
+    return { response, body: null };
+  };
+  const { response, body } = patience ? await readProviderPatiently(read, patience) : await read();
+  if (response.ok) return body as T;
+  if (purpose === "option-query" && response.status >= 500 && response.status <= 599) {
+    throw new CatalogProviderOptionQueryUnavailableError(
+      `TCGdex option query failed with upstream HTTP ${response.status}.`,
+    );
   }
-
-  return response.json() as Promise<T>;
+  throw new Error(`TCGdex request failed with ${response.status} for ${url}.`);
 }
 
 function normalizeKey(value: string): string {

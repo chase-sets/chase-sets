@@ -7,6 +7,7 @@ import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api
 import { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { CatalogAuthoringBulkJobServices } from "../../../support/authoring-support/bulk-authoring-jobs";
 import { normalizeBulkSelection, toOptionalString } from "../../../support/runtime-support/bulk-lifecycle";
+import { normalizeCategoryMarketplaceFacts } from "../domain/domain";
 
 export function categoryRoutes(services: CategoryServices, authoringBulkJobs: CatalogAuthoringBulkJobServices) {
   const app = new Hono<CatalogAuthoringEnv>();
@@ -26,6 +27,9 @@ export function categoryRoutes(services: CategoryServices, authoringBulkJobs: Ca
         description: coerceLocalizedTextMap(body.description ?? ""),
         parentCategoryId: parseOptionalTypedIdBoundary(body.parentCategoryId, "ctg", "parentCategoryId"),
         displayOrder: body.displayOrder,
+        ...(body.marketplaceFacts === undefined
+          ? {}
+          : { marketplaceFacts: normalizeCategoryMarketplaceFacts(body.marketplaceFacts) }),
       },
       context,
     });
@@ -72,6 +76,9 @@ export function categoryRoutes(services: CategoryServices, authoringBulkJobs: Ca
         description: coerceLocalizedTextMap(body.description ?? ""),
         parentCategoryId: parseOptionalTypedIdBoundary(body.parentCategoryId, "ctg", "parentCategoryId"),
         displayOrder: body.displayOrder,
+        ...(body.marketplaceFacts === undefined
+          ? {}
+          : { marketplaceFacts: normalizeCategoryMarketplaceFacts(body.marketplaceFacts) }),
       },
       context,
     });
