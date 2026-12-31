@@ -438,7 +438,7 @@ pub(super) fn has_holds(session: &Row) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session_change::tests::session;
+    use crate::session_change::tests::{session, session_with};
 
     fn made(lines: Value) -> Made<'static> {
         let position = |name: &str, position: &str, events: Value| json!({ "sourceContextName": name, "maxGlobalPosition": position, "eventIds": events });
@@ -466,10 +466,9 @@ mod tests {
 
     #[test]
     fn orders_are_recorded_with_what_leaves_the_carts() {
-        let state = session("cart", &[sent()]);
-        let lines = state.list("lines").unwrap();
-        let id = lines[0]["cartLineId"].clone();
-        assert!(id.is_string(), "{lines:?}");
+        let id = json!("cli_1");
+        let lines = json!([{ "cartLineId": id }, { "cartLineId": "cli_2" }]);
+        let state = session_with("cart", lines, &[sent()]);
         let event = decided(&state, &made(json!([id])), "T9").unwrap().unwrap();
         assert_eq!(event.kind, "checkout.session.orders-created");
         let data = event.payload;
