@@ -2838,7 +2838,7 @@ fn EbayPhotosCheck<'a>(
                             <span class={Strong}>{p.ebay_photos_right()}</span>
                         </label>
                     }
-                    if again(card) && card.list_old { <PhotoListOld p={p} id={id} /> }
+                    if again(card) && card.list_old { <PhotoListOld p={p} id={id} card={card} /> }
                     <p class={Row}>
                         <PhotoDraft t={t} p={p} card={card} />
                         if again(card) && !card.list_old {
@@ -2928,8 +2928,10 @@ fn PhotoNotes<'a>(p: Pilot, card: &'a ebay_photos::Card) -> impl Render {
 
 /// Why this card's photos can't be asked for now, and the way to the list that must be read again.
 #[component(css = ChannelsPage)]
-fn PhotoListOld<'a>(p: Pilot, id: &'a str) -> impl Render {
-    html! { <p>{p.ebay_photos_list_old()} " " <a href={url::EbayStock { id }}>{p.ebay_stock_read_again()}</a></p> }
+fn PhotoListOld<'a>(p: Pilot, id: &'a str, card: &'a ebay_photos::Card) -> impl Render {
+    let some = card.draft.as_ref().is_some_and(|draft| !draft.photos.is_empty());
+    let words = if some { p.ebay_photos_list_old_more() } else { p.ebay_photos_list_old() };
+    html! { <p>{words} " " <a href={url::EbayStock { id }}>{p.ebay_stock_read_again()}</a></p> }
 }
 
 /// The way to the card's own listing.
@@ -2985,7 +2987,7 @@ fn EbayPhotosNeeded<'a>(
                             </p>
                         }
                         <PhotoNotes p={p} card={card} />
-                        if allowed && card.list_old { <PhotoListOld p={p} id={id} /> }
+                        if allowed && card.list_old { <PhotoListOld p={p} id={id} card={card} /> }
                         <div class={Row}>
                             if allowed && !card.list_old {
                                 <form method="post" action={here}>

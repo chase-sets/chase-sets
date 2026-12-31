@@ -38826,6 +38826,7 @@ async fn ebay_photos_show_what_each_card_has_and_what_it_still_needs() {
     assert!(text(&html).contains("Get the photos of all 2 cards"), "{html}");
     assert_eq!(html.matches(r#"name="bring""#).count(), 4, "both cards, together and alone: {html}");
     assert!(!html.contains(r#"name="bring" value="o""#) && !html.contains(r#"name="bring" value="a""#), "{html}");
+    assert!(text(&html).contains("To get its photos, read") && text(&html).contains("To get more photos, read"), "{html}");
     let stock = format!("{old}/stock");
     assert_eq!(hrefs(&html, "Read my eBay listings again"), [stock.as_str(), stock.as_str()], "{html}");
     // A single card starts ticked: saving it is the seller's word.
