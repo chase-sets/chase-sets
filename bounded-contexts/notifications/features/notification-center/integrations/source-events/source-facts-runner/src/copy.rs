@@ -47,7 +47,7 @@ pub const ENGLISH: [(&str, &str); 98] = [
     ),
     (
         "notifications.intents.paymentDispute.inquiry.body",
-        "You can still ship the order. The money is out of your balance until the bank closes its question. We'll tell you if it becomes a dispute.",
+        "You can still ship the order. The bank's question doesn't take any money from your balance. We'll tell you if it becomes a dispute.",
     ),
     (
         "notifications.intents.paymentDispute.inquiryClosed.title",
@@ -55,7 +55,7 @@ pub const ENGLISH: [(&str, &str); 98] = [
     ),
     (
         "notifications.intents.paymentDispute.inquiryClosed.body",
-        "It ended without a dispute. The money is back in your balance.",
+        "The bank's question ended without a dispute. Nothing was taken from your balance for it.",
     ),
     (
         "notifications.intents.paymentDispute.opened.title",

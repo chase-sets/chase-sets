@@ -7,10 +7,13 @@ type ReadContext = Readonly<{ contextName: string; module: Readonly<{ apiMounts:
 
 /**
  * Reactions that a read waits for without declaring it: what they append reaches the read through
- * the group named here, so each takes its first turn right before that group.
+ * the group named here, so each takes its first turn right before that group. That group may be such a
+ * reaction itself.
  */
 const SHOWN_BY: Partial<Record<NativeSharedGroupName, NativeSharedGroupName>> = {
-  // Checkout's confirm asks Payments again and again until its copy of the order has its stock reserved.
+  // Checkout's confirm asks Payments again and again until its copy of the order has its stock reserved: Inventory holds
+  // the stock, Ordering records that, and Payments copies the order.
+  "order-reserve": "reserve-outcome",
   "reserve-outcome": "payment-orders",
   // The buyer's and the seller's order pages then say that the order is paid.
   "payment-capture": "order-page",
@@ -58,9 +61,14 @@ export function readsFirst(
     return Math.min(critical.size + 1, ...waiting.map(({ rank }) => rank));
   };
   const ranked = names.map((name, listed) => {
-    const shownBy = SHOWN_BY[name];
-    const shownAt = shownBy === undefined ? -1 : names.indexOf(shownBy);
-    return { name, rank: rank(shownBy ?? name), place: shownAt < 0 ? listed : shownAt - 0.5 };
+    let shown = name;
+    let steps = 0;
+    for (let next = SHOWN_BY[shown]; next !== undefined; next = SHOWN_BY[shown]) {
+      shown = next;
+      steps += 1;
+    }
+    const shownAt = names.indexOf(shown);
+    return { name, rank: rank(shown), place: shownAt < 0 ? listed : shownAt, steps };
   });
-  return ranked.sort((a, b) => a.rank - b.rank || a.place - b.place).map(({ name }) => name);
+  return ranked.sort((a, b) => a.rank - b.rank || a.place - b.place || b.steps - a.steps).map(({ name }) => name);
 }

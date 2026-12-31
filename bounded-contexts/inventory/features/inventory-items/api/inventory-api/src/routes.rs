@@ -24,7 +24,7 @@ const HOLDS: &str = "/api/inventory/items/{id}/holds";
 const RELEASE: &str = "/api/inventory/holds/{id}/release";
 const CHECKOUTS: &str = "/api/inventory/checkout-reservations";
 const CHECKOUT_MORE: &str = "/api/inventory/checkout-reservations/{id}/extend";
-const CHECKOUT_RELEASE: &str = "/api/inventory/checkout-reservations/{id}/release";
+pub(crate) const CHECKOUT_RELEASE: &str = "/api/inventory/checkout-reservations/{id}/release";
 const ALLOCATION: &str = "/api/inventory/items/{itemId}/channel-stock-allocation";
 const CARD: &str = "/api/inventory/catalog-items/{id}";
 const INTAKE_CARDS: &str = "/api/inventory/stock-intake/cards";
@@ -60,9 +60,9 @@ const SKU_ANSWER: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/answer";
 const SKU_IGNORE: &str = "/api/inventory/channel-skus/tcgplayer/{skuId}/ignore";
 const TURNAROUND: &str = "/api/inventory/turnaround";
 
-const MARKETPLACE: &str = "marketplace";
+pub(crate) const MARKETPLACE: &str = "marketplace";
 const PRICING: &str = "pricing";
-const CHECKOUT: &str = "checkout";
+pub(crate) const CHECKOUT: &str = "checkout";
 
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -79,7 +79,7 @@ const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     }
 }
 
-const fn change(method: Method, path: &'static str, access: Access) -> Rule {
+pub(crate) const fn change(method: Method, path: &'static str, access: Access) -> Rule {
     Rule {
         method,
         path,
@@ -97,7 +97,7 @@ const RETURN_CHANGES: Access = Access::Permission("recovered-inventory.manage");
 const ATTEMPTS: Access =
     Access::AnyOf(&["inventory.view", "orders.manage", "guest-checkout.manage"]);
 
-const BUYING: Access = Access::AnyOf(&["orders.manage", "guest-checkout.manage"]);
+pub(crate) const BUYING: Access = Access::AnyOf(&["orders.manage", "guest-checkout.manage"]);
 
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {

@@ -5,6 +5,7 @@ use crate::{
     pool::{DbError, Param, Session},
     room::Weight,
     wakes::announce,
+    watch::watched,
 };
 use chase_sets_projection_runner::{
     event_store::{
@@ -249,7 +250,8 @@ async fn pages<T>(
             (&next, Type::INT8),
             (&PAGE, Type::INT8),
         ];
-        let rows = session.query_weighing(sql, &params, Weight::EVENT).await?;
+        let page = session.query_weighing(sql, &params, Weight::EVENT);
+        let rows = watched("read_stream", page).await?;
         for (row, expected) in rows.iter().zip(next..) {
             let event = read(row)
                 .filter(|event| version(event) == expected)
@@ -364,6 +366,20 @@ async fn store(
     if appends.is_empty() {
         return Ok(Vec::new());
     }
+    let name = match (appends.len(), session.in_transaction()) {
+        (1, true) => "append_to_stream_in_transaction",
+        (_, true) => "append_to_streams_in_transaction",
+        (1, false) => "append_to_stream",
+        (_, false) => "append_to_streams",
+    };
+    watched(name, stored_by(session, appends, occurred)).await
+}
+
+async fn stored_by(
+    session: &mut Session,
+    appends: &[Ready<'_>],
+    occurred: Option<&str>,
+) -> Result<Vec<Vec<Stored>>, StoreError> {
     if session.in_transaction() {
         let stored = write(session, appends, occurred).await?;
         for (append, stored) in appends.iter().zip(&stored) {
