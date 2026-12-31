@@ -1,15 +1,18 @@
 # Checkout API
 
-What is in a cart, how it is changed and whether it can be bought, what goes into a Sell List and out of it,
-three choices a buyer makes for a checkout, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
+What is in a cart, how it is changed, whether it can be bought and what it costs delivered, how a checkout
+begins, is changed and is cancelled, what goes into a Sell List and out of it, what a Sell List
+comes to, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
-write the same tables, so requests may be split between them. Nothing here asks the payment provider.
+write the same tables, so requests may be split between them. EasyPost is asked about the address a checkout is sent
+to. Nothing here asks the payment provider.
 
 | Route | Handler |
 | --- | --- |
 | `GET /account/cart` | `cart.rs` |
 | `POST /account/cart/readiness` | `cart.rs`, `readiness.rs` |
+| `GET /account/cart/delivered-quote` | `cart.rs`, `delivered_quote.rs` |
 | `GET /guest/cart` | `cart.rs` |
 | `POST /guest/cart/readiness` | `cart.rs`, `readiness.rs` |
 | `POST /account/cart`, `/bulk`, `/commands` | `cart_commands.rs`, `cart_attempt.rs` |
@@ -17,34 +20,42 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | the same six under `/guest/cart` | `cart_commands.rs`, `cart_attempt.rs` |
 | `POST /guest/cart/merge-to-account` | `cart_merge.rs` |
 | `GET /account/sell-list` | `sell_list.rs` |
+| `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
 | `GET /account/sell-list/confirmations/{confirmationId}` | `list_confirmation.rs` |
 | `GET /account/checkout-payment-summaries/{paymentId}` | `payments.rs` |
 | `GET /account/checkout-sessions/{sessionId}` | `sessions.rs`, `session_state.rs` |
+| `POST /account/checkout-sessions` | `session_entry.rs`, `session_start.rs` |
 | `POST /account/checkout-sessions/{sessionId}/shipping-option` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/shipping-address` | `session_address.rs` |
 | `POST /account/checkout-sessions/{sessionId}/authenticity-check-opt-in` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/optimization-goal` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/fulfillment-preview` | `session_preview.rs` |
+| `POST /account/checkout-sessions/{sessionId}/cancel` | `session_cancel.rs` |
 | `GET /account/checkout-sessions/{sessionId}/payment-confirmation` | `payments.rs` |
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
 | `GET /account/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /guest/sell-list` | `sell_list.rs` |
+| `GET /guest/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `POST /account/sell-list`, `/commands`, `/{lineId}/remove` | `list_change.rs`, `list_lines.rs` |
 | the same three under `/guest/sell-list` | `list_change.rs`, `list_lines.rs` |
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-how a checkout begins, where it is sent, what it comes to, its confirmation and its end, what a cart costs delivered, and the review of a Sell List with its terms, how it
-is confirmed and how a guest's becomes that of an account.
+the confirmation of a checkout, where one is sent if the host has no `EASYPOST_API_KEY`, and whether a Sell List can be confirmed, its confirmation and
+how a guest's becomes that of an account.
 
 ## Who may read what
 
 1. The routes under `/account` need a session. A guest, who has `guest-checkout.manage`, reads its cart,
    what its payment came to, what confirms it and its payment methods, and looks up only the command that
    opened its own Checkout Session. It changes no cart of an account, but for the lines it takes into the
-   cart of the account its own session is of.
+   cart of the account its own session is of. It is not told what a cart costs delivered. It begins and
+   cancels a checkout of its own like anybody else, except one that makes an Offer, which needs an account.
+   An agent makes one only with `offers.manage`.
 2. Everything is of the session's account. Another account's payment or session is not found. An Offer
    is shown only beside a Listing of the account that can sell what it asks for.
 3. The routes under `/guest` are open to everyone. Whose list it is, is what the caller says in
@@ -63,7 +74,9 @@ is confirmed and how a guest's becomes that of an account.
    A Sell List is changed by the account of the session, which is not a guest's, or under the name the caller
    says. Adding to one without an account has the same limit, counted apart. Taking out has none.
 6. What confirms a payment with the provider is told only while the payment can be confirmed.
-7. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
+7. What a Sell List comes to is told to its seller with the terms of the account, and to anybody who names a
+   list without an account with the standard terms alone. No offers, stock or photos are told there.
+8. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
    `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
 
 ## What a change stores
@@ -101,6 +114,26 @@ is confirmed and how a guest's becomes that of an account.
     something else was stored meanwhile it is 400 `concurrency_conflict`, and nobody decides again for the buyer.
     A checkout that was ordered or cancelled takes no choice, and one of an accepted Offer neither another
     shipping option than `standard` nor the authenticity check.
+12. A checkout begins with a cart, with one card that is bought at once or with an Offer. It is stored in one
+    transaction with what became of its attempt. The key of the attempt is in the body or in one of three
+    headers. Only a cart may do without, as the judgement it names says which cart it is. Asked again, to
+    either host, it is the same checkout, whatever became of it since. The same key with other details is 409
+    `checkout_attempt_conflict`, and opens nothing.
+13. A cart is judged again before its checkout begins, and must still be what the buyer was shown. What its
+    order would come to is asked of Ordering afterwards, for the first address the buyer has saved. Where that
+    fails the checkout stays, and its page asks again. Only of a cart that is too large the buyer hears at
+    once. A card that is bought at once is asked about first, and without an answer nothing is stored.
+14. `fulfillment-preview` asks Ordering again, for the address and the shipping option the body names or
+    those the checkout has, and keeps the answer in one event. A preview the caller sends is never read.
+15. A cancelled checkout lets go of what is kept of sellers' stock first, one hold at a time under an attempt
+    of its own, and is stored as cancelled after that. Where it is not known whether a hold is gone, it is
+    400 and still open, and to cancel again goes on from there. A checkout that is cancelled already is told as
+    it is. One that has an order, a payment or an Offer is 409 `checkout_session_not_cancellable`.
+16. EasyPost is asked about an address before anything else is looked at, and it is stored with what was said of
+    it. Where EasyPost would write it another way the buyer chooses first: 409
+    `address_standardization_suggested`, with both. One that nothing can be delivered to is 400. Where EasyPost
+    fails, says nothing or cannot be understood, the address is taken as it is and is stored as unchecked. Nothing
+    is sent out of the states or to a post office box.
 
 ## Settings
 
@@ -108,21 +141,33 @@ is confirmed and how a guest's becomes that of an account.
 key and the webhook secrets stay with the TypeScript API.
 
 `CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
-whatever is not `0`, `false`, `no` or `off` closes. Then the three choices are 503 `checkout_closed` for whoever
-is signed in, before their body is read, and the refusal is logged with its route and the caller's role.
+whatever is not `0`, `false`, `no` or `off` closes. Then whatever begins or changes a checkout is 503
+`checkout_closed` for whoever is signed in, before their body is read, and the refusal is logged with its route
+and the caller's role. A cart is still told, without what it costs delivered.
+
+`TAX_PROVIDER_BACKED_QUOTES_REQUIRED` and `DEPLOYMENT_ENVIRONMENT`: what
+[Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings) reads for a preview.
+Neither has to be there.
+
+`EASYPOST_API_KEY`, `EASYPOST_MODE` and `EASYPOST_API_BASE_URL`: the account that addresses are checked with, as the
+TypeScript API reads them. None has to be there. Without the key the TypeScript API is left to say where a checkout is
+sent. The key is in no answer and no log, and neither is an address.
 
 ## Database access
 
-The host reads `DATABASE_URL_CHECKOUT`, besides what every context needs. Its login needs `SELECT` on:
+The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
+`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE` and `DATABASE_URL_IDENTITY` to start, besides what every context needs. In Checkout
+its login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
    `checkout_sell_payout_readiness_pages` and `checkout_ship_from_addresses`.
 2. `checkout_sell_offer_pages`, `checkout_marketplace_seller_options`, `checkout_seller_accounts` and
    `checkout_buyer_offer_standing`.
 3. `checkout_session_pages`, `checkout_payment_summary_pages` and `checkout_payment_affordance_pages`.
-4. `checkout_cart_line_pages`, `checkout_cart_claims`, `checkout_catalog_items` and
+4. `checkout_supply_items`, `checkout_supply_locations` and `checkout_supply_holds`.
+5. `checkout_cart_line_pages`, `checkout_cart_claims`, `checkout_catalog_items` and
    `checkout_catalog_item_pictures`.
-5. `event_projection_blocked_streams`, `event_projection_group_generations`,
+6. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
    `event_subscription_checkpoints`.
@@ -132,6 +177,19 @@ To make changes it needs besides:
 1. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
 3. `DELETE` on `checkout_sell_list_line_pages`.
+
+Four things are worked out by the code of other contexts, over the databases of those contexts and with the
+access their READMEs list, even where the environment does not name them:
+
+1. A preview, by [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#what-checkout-asks).
+2. What paying by card costs, by
+   [Payments](../../../../../payments/features/payments/api/payments-api/README.md), from Commercial Terms.
+3. The release of a hold, by
+   [Inventory](../../../../../inventory/features/inventory-items/api/inventory-api/README.md). It writes to
+   Inventory and settles in Marketplace.
+4. What a sale to an offer comes to, by
+   [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
+   from Commercial Terms and Identity.
 
 ## What it refuses and what it keeps
 
@@ -181,12 +239,23 @@ To make changes it needs besides:
     as the host's README says. It may then be counted by both. One that finds no connection is told to come
     again only where its handler fails with that: taking over a guest's cart is 500 `cart_merge_failed` then, and
     a cart that could not be looked up may be told as closed.
+17. Beginning a checkout, its preview and its cancellation answer 500 where a database does not answer. Of
+    another context's the TypeScript route says 400. Where a hold may or may not be gone, both say 400.
+18. What a cart costs delivered is asked for 3 seconds. After that the cart is told with `quote-timeout`. No
+    refusal of Ordering or Payments fails the read: the answer says what is missing.
+19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
+    The TypeScript route tells the seller the error itself. An offer that a product could be sold to is left out
+    then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
+20. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
+21. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
 
 ## Proof
 
 `native-checkout-parity.test.ts` and, for what changes a cart, a Sell List or a checkout,
-`native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts` and
-`native-checkout-session-parity.test.ts` in
+`native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts`,
+`native-checkout-session-parity.test.ts`, `native-checkout-address-parity.test.ts` and
+`native-checkout-entry-parity.test.ts`, and for what a Sell List
+comes to `native-checkout-review-parity.test.ts`, in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for

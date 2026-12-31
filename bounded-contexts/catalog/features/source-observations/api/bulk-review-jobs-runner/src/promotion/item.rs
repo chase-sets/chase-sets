@@ -7,7 +7,7 @@ use super::{
 };
 use chase_sets_catalog_admin_item_runner::identity::{Identity, RESOLVER_VERSION};
 use chase_sets_catalog_api::decisions::{
-    About, Command, Event, Fallback, Item as Record, Key as External, Record as _, Refused,
+    About, Command, Event, Fallback, Item as Record, Key as External, Record as _, Refused, Target,
 };
 use chase_sets_catalog_product_selection::Selected;
 use chase_sets_projection_runner::js;
@@ -222,6 +222,8 @@ fn decide(now: Option<&Record>, command: &Value) -> Result<Option<Event>, Refuse
         "SetCatalogItemImageUrls" => Command::SetImages(texts("imageUrls").ok_or_else(unread)?),
         "SetCatalogItemImageFallback" => Command::SetFallback(Fallback::sent(command)?),
         "LinkExternalCatalogItemReference" => Command::LinkItem(external()?),
+        "UnlinkExternalCatalogItemReference" => Command::Unlink(external()?, Target::Item),
+        "UnlinkExternalProductReference" => Command::Unlink(external()?, Target::Product),
         "LinkExternalProductReference" => {
             let options = list(command, "selectedOptions").iter().map(|option| {
                 Some(Selected {

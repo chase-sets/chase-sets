@@ -7,10 +7,16 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    cart_merge, found, list_change, list_confirmation, offer_match, payments,
+    cart_merge, found, list_change, list_confirmation,
+    list_review::{self, Reviewer},
+    list_screen, offer_match,
+    others::Others,
+    payments,
     readiness::Decisions,
-    sell_list,
+    sell_list, session_address, session_cancel,
     session_change::{self, Chooser},
+    session_entry::{self, Entry, Source},
+    session_preview, session_start,
     session_state::{NOT_FOUND, Stop},
     sessions,
     signals::{Actor, Signals},
@@ -19,8 +25,11 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Limit,
     Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    launch::{self, Checkout},
 };
+use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
+use chase_sets_ordering_api::for_checkout;
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -28,6 +37,8 @@ use std::sync::Arc;
 
 const CART: &str = "/api/marketplace/account/cart";
 const CART_READINESS: &str = "/api/marketplace/account/cart/readiness";
+/// The cart, with what it costs delivered.
+const QUOTE: &str = "/api/marketplace/account/cart/delivered-quote";
 const GUEST_CART: &str = "/api/marketplace/guest/cart";
 const GUEST_CART_READINESS: &str = "/api/marketplace/guest/cart/readiness";
 const CART_BULK: &str = "/api/marketplace/account/cart/bulk";
@@ -45,6 +56,9 @@ const LIST: &str = "/api/marketplace/account/sell-list";
 const READINESS: &str = "/api/marketplace/account/sell-list/payout-readiness";
 const ADDRESSES: &str = "/api/marketplace/account/sell-list/ship-from-addresses";
 const MATCH: &str = "/api/marketplace/account/sell-list/offer-matches/{offerId}";
+/// What the list comes to: each line with its terms, and whether it can be confirmed.
+const REVIEW: &str = "/api/marketplace/account/sell-list/composite-review";
+const GUEST_REVIEW: &str = "/api/marketplace/guest/sell-list/composite-review";
 const GUEST_LIST: &str = "/api/marketplace/guest/sell-list";
 const LIST_COMMANDS: &str = "/api/marketplace/account/sell-list/commands";
 const LIST_REMOVE: &str = "/api/marketplace/account/sell-list/{lineId}/remove";
@@ -56,20 +70,22 @@ const CONFIRMATION: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/payment-confirmation";
 const SESSION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}";
 const SHIPPING: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-option";
+const DESTINATION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address";
 const AUTHENTICITY: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in";
 const GOAL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal";
+const PREVIEW: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview";
+const CANCEL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/cancel";
+/// Where a session begins, and every change of one is below.
+const SESSIONS: &str = "/api/marketplace/account/checkout-sessions";
 const SUPPORT: &str = "/api/marketplace/support/checkout-references/{supportReference}";
 const SAVED: &str = "/api/marketplace/account/checkout-payment-affordances";
 const ATTEMPT: &str = "/api/marketplace/account/command-attempts/{attemptId}";
 const GUEST_ATTEMPT: &str = "/api/marketplace/guest/command-attempts/{attemptId}";
 
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
-/// Whether nobody may check out yet.
-const CLOSED: &str = "CHASE_SETS_CHECKOUT_CLOSED";
 
 pub(crate) const SIGNED_OUT: &str = "Authentication required.";
-pub(crate) const NOT_OPEN: &str = "Checkout is closed until public launch.";
 pub(crate) const NOT_A_SELLER: &str = "Sell List review requires a seller account.";
 pub(crate) const FORBIDDEN: &str = "Forbidden.";
 pub(crate) const TOO_OFTEN: &str =
@@ -95,6 +111,18 @@ pub(crate) const GUEST: &str = "guest-checkout.manage";
 /// The role of a buyer without an account.
 pub(crate) const GUEST_BUYER: &str = "guest-buyer";
 
+/// What an agent needs to change Offers.
+pub(crate) const OFFERS: &str = "offers.manage";
+pub(crate) const UNREGISTERED: &str = "Register or sign in before submitting an offer.";
+pub(crate) const KEYLESS: &str =
+    "Start checkout again from the item or your Buy Cart so it is started only once.";
+
+/// Where the key of a checkout that begins may be, besides its body.
+pub(crate) const KEYS: [&str; 3] = [
+    "idempotency-key",
+    "x-idempotency-key",
+    "x-checkout-entry-attempt-key",
+];
 pub(crate) const LIST_OWNER: &str = "x-checkout-anonymous-sell-list-id";
 pub(crate) const CART_OWNER: &str = "x-checkout-anonymous-cart-id";
 
@@ -168,6 +196,7 @@ pub static CONTEXT: Context = Context {
         rules: &[
             signed_in(CART, OF_CART),
             asked(CART_READINESS, Access::SignedIn, Some(SIGNED_OUT)),
+            signed_in(QUOTE, Waits::All),
             guest(GUEST_CART, OF_CART),
             asked(GUEST_CART_READINESS, Access::Open, None),
             asked(CART, Access::SignedIn, Some(SIGNED_OUT)),
@@ -196,6 +225,18 @@ pub static CONTEXT: Context = Context {
             asked(LIST, Access::SignedIn, Some(SIGNED_OUT)),
             asked(LIST_COMMANDS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(LIST_REMOVE, Access::SignedIn, Some(SIGNED_OUT)),
+            signed_in(
+                REVIEW,
+                Waits::On(&[
+                    "checkout.sell-list-projection",
+                    "checkout.offer-standing-projection",
+                    "checkout-marketplace-listing-options-projection",
+                    "checkout-seller-accounts-projection",
+                    "checkout-inventory-supply-projection",
+                    "checkout-catalog-item-projection",
+                ]),
+            ),
+            guest(GUEST_REVIEW, Waits::On(&["checkout.sell-list-projection"])),
             signed_in(READINESS, Waits::All),
             signed_in(ADDRESSES, Waits::All),
             signed_in(MATCH, Waits::All),
@@ -208,9 +249,13 @@ pub static CONTEXT: Context = Context {
             signed_in(CONFIRMATION, Waits::All),
             signed_in(SAVED, Waits::All),
             signed_in(SESSION, Waits::On(&["checkout.session-projection"])),
+            asked(SESSIONS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(SHIPPING, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(DESTINATION, Access::SignedIn, Some(SIGNED_OUT)),
             asked(AUTHENTICITY, Access::SignedIn, Some(SIGNED_OUT)),
             asked(GOAL, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(PREVIEW, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CANCEL, Access::SignedIn, Some(SIGNED_OUT)),
             Rule {
                 method: Method::GET,
                 path: SUPPORT,
@@ -240,7 +285,15 @@ pub static CONTEXT: Context = Context {
             "checkout.payment-affordance-projection": "payments" "v1";
         },
     },
-    reads: &[],
+    // Ordering's preview is made from the first two and Checkout's own, and a hold is let go in the next two.
+    // What a sale comes to is Marketplace's to say, by Commercial Terms and who the seller is.
+    reads: &[
+        "ordering",
+        "commercial-terms",
+        "inventory",
+        "marketplace",
+        "identity",
+    ],
     settings: &[
         Setting {
             name: PUBLISHABLE_KEY,
@@ -248,17 +301,44 @@ pub static CONTEXT: Context = Context {
         },
         // Without it nobody could tell whether a buyer may go on.
         Setting {
-            name: CLOSED,
+            name: launch::CLOSED,
             is_needed: true,
         },
+        optional(for_checkout::SETTINGS[0]),
+        optional(for_checkout::SETTINGS[1]),
+        EASYPOST_KEY,
+        EASYPOST_MODE,
+        EASYPOST_BASE,
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
+/// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
+const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
+const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
+const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
+/// The account the environment names, or None where it names none that can be used.
+fn account(hosted: &Hosted) -> Option<EasyPost> {
+    let setting = |setting: Setting| hosted.setting(setting.name);
+    let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
+    EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
+}
+
 struct Routes {
     db: Pool,
+    others: Others,
+    /// Who knows whether mail can be delivered to an address, where this host may ask.
+    easypost: Option<EasyPost>,
     publishable_key: Option<String>,
-    is_closed: bool,
+    checkout: Checkout,
     signals: Signals,
     captures: Limiter,
     list_captures: Limiter,
@@ -269,8 +349,10 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            others: Others::new(hosted),
+            easypost: account(hosted),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
-            is_closed: is_closed(hosted.setting(CLOSED)),
+            checkout: Checkout::told(hosted.setting(launch::CLOSED)),
             signals: Signals::for_service(),
             captures: Limiter::new(CAPTURES, MOST_CAPTURES),
             list_captures: Limiter::new(CAPTURES, MOST_CAPTURES),
@@ -317,8 +399,12 @@ impl Routes {
         {
             return self.list_changed(way, is_guest, call).await;
         }
-        if let Some(way) = session_way(rule.path) {
-            return self.chosen(rule, way, call, acting).await;
+        if is_closed_with_checkout(rule) {
+            return match self.closed(rule, &call, acting.as_ref())? {
+                Some(refused) => Ok(refused),
+                None if rule.path == SESSIONS => self.entered(call, acting).await,
+                None => self.session_changed(rule, call).await,
+            };
         }
         match rule.path {
             GUEST_CART => return cart::guest(db, owner(&call, CART_OWNER)).await,
@@ -329,6 +415,10 @@ impl Routes {
                 return self.judged(&owner, None, Actor::Guest, call.body).await;
             }
             GUEST_LIST => return sell_list::guest(db, owner(&call, LIST_OWNER).as_deref()).await,
+            GUEST_REVIEW => {
+                let owner = owner(&call, LIST_OWNER);
+                return list_review::guest(&self.reviewer(), owner.as_deref()).await;
+            }
             GUEST_ATTEMPT => {
                 let Some(owner) = attempt_owner(&call) else {
                     return Ok(unnamed());
@@ -352,12 +442,10 @@ impl Routes {
             }
             return support::lookup(db, named("supportReference")).await;
         }
-        let actor = match acting {
-            Some(acting) if acting.role_key == GUEST_BUYER => Actor::Guest,
-            _ => Actor::SignedIn,
-        };
+        let actor = actor(acting.as_ref());
         match rule.path {
             CART => cart::account(db, account, owner(&call, CART_OWNER)).await,
+            QUOTE => cart::quoted(db, &self.others, caller, owner(&call, CART_OWNER)).await,
             CART_READINESS => {
                 let (account, presented) = (account.clone(), owner(&call, CART_OWNER));
                 self.judged(&account, presented, actor, call.body).await
@@ -378,6 +466,13 @@ impl Routes {
                 }))
             }
             LIST => sell_list::account(db, account).await,
+            REVIEW => {
+                let compares = call.query.get("includeStandardComparison") == Some("true");
+                let path = call.query.get("sellListPath");
+                let path = path.filter(|path| *path == list_screen::DESK_PATH);
+                let path = path.unwrap_or(list_screen::USUAL_PATH);
+                list_review::account(&self.reviewer(), account, compares, path).await
+            }
             READINESS => sell_list::payout_readiness(db, account).await,
             ADDRESSES => sell_list::ship_from_addresses(db, account).await,
             MATCH => offer_match::read(db, account, named("offerId")).await,
@@ -401,6 +496,13 @@ impl Routes {
         }
     }
 
+    fn reviewer(&self) -> Reviewer<'_> {
+        Reviewer {
+            db: &self.db,
+            quotes: &self.others.quotes,
+        }
+    }
+
     async fn session(&self, account: &str, session: &str, actor: Actor) -> Result<Answer, Failed> {
         match sessions::read(&self.db, account, session).await {
             Ok(session) => {
@@ -413,47 +515,118 @@ impl Routes {
                 if [sessions::STALE, sessions::REGROUPED].contains(&code) {
                     self.signals.stale(actor);
                 }
-                Ok(Answer::error(StatusCode::BAD_REQUEST, code, message))
+                Ok(Answer::error(StatusCode::BAD_REQUEST, code, &message))
             }
             Err(Stop::Failed(failed)) => Err(failed),
         }
     }
 
-    /// What a buyer chooses for a session, unless nobody may check out yet:
-    /// `createCheckoutClosedMiddleware`.
-    async fn chosen(
+    /// The refusal while nobody may check out yet: `createCheckoutClosedMiddleware`, which knows who asks
+    /// and has not read what.
+    fn closed(
         &self,
         rule: &Rule,
-        way: session_change::Way,
-        call: Call,
-        acting: Option<Acting>,
-    ) -> Result<Answer, Failed> {
-        let caller = call.signed_in()?;
-        let session = call.params.get("sessionId");
-        if self.is_closed {
-            let role = acting.map(|acting| acting.role_key).unwrap_or_default();
+        call: &Call,
+        acting: Option<&Acting>,
+    ) -> Result<Option<Answer>, Failed> {
+        call.signed_in()?;
+        let refused = self.checkout.refusal();
+        if refused.is_some() {
+            let role = acting.map(|acting| acting.role_key.as_str());
             tracing::info!(
-                r#type = "checkout_closed_refusal",
-                route = rule.path.replace("{sessionId}", session),
+                r#type = launch::REFUSAL,
+                route = rule.path.replace("{sessionId}", call.params.get("sessionId")),
                 method = %rule.method,
-                actorKind = role,
-                "checkout_closed_refusal"
+                actorKind = role.unwrap_or_default(),
+                "{}",
+                launch::REFUSAL
             );
-            return Ok(not_open());
         }
-        let (buyer, context) = (caller.account_id.clone(), by(caller, &call));
+        Ok(refused)
+    }
+
+    /// A checkout that begins, with a cart, a card that is bought at once or an Offer.
+    async fn entered(&self, call: Call, acting: Option<Acting>) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let context = by(&caller, &call);
+        let presented = owner(&call, CART_OWNER);
+        let headers = KEYS.map(|name| call.header(name));
         let body = match call.body.read().await {
             Ok(body) => coerce::parse(&body),
             Err(refused) => return Ok(refused),
         };
+        let body = body.filter(|body| !body.is_null());
+        let body = body.ok_or_else(|| Failed("a checkout begins with no JSON".into()))?;
+        let entry = Entry::told(&body, presented)?;
+        let actor = actor(acting.as_ref());
+        if matches!(entry.source, Source::Offer { .. }) {
+            if actor == Actor::Guest {
+                let code = "account_registration_required";
+                return Ok(Answer::error(StatusCode::FORBIDDEN, code, UNREGISTERED));
+            }
+            // A person may always offer. Marketplace asks the same of an agent once more.
+            let is_agent = acting.is_some_and(|acting| acting.grant_id.is_some());
+            if is_agent && !caller.may(OFFERS) {
+                return Ok(forbidden(FORBIDDEN));
+            }
+        }
+        let Ok(key) = session_entry::key(&body, headers, &entry.source)? else {
+            let code = "checkout_attempt_required";
+            return Ok(Answer::error(StatusCode::BAD_REQUEST, code, KEYLESS));
+        };
+        let who = Chooser {
+            db: &self.db,
+            commits: &call.commits,
+            context: &context,
+            session: "",
+            buyer: &caller.account_id,
+        };
+        match session_start::start(&who, &self.others, &entry, key.as_deref()).await {
+            Ok(started) => Ok(Answer::new(StatusCode::CREATED, started)),
+            Err(Stop::Refused { code, message }) => {
+                if code == sessions::UNRESOLVED {
+                    self.signals.unassigned(actor);
+                }
+                let status = match code {
+                    session_start::CONFLICT => StatusCode::CONFLICT,
+                    _ => StatusCode::BAD_REQUEST,
+                };
+                Ok(Answer::error(status, code, &message))
+            }
+            Err(Stop::Failed(failed)) => Err(failed),
+        }
+    }
+
+    /// What a buyer chooses for a session, asks it to come to, or ends it with.
+    async fn session_changed(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let context = by(&caller, &call);
         let chooser = Chooser {
             db: &self.db,
             commits: &call.commits,
             context: &context,
-            session,
-            buyer: &buyer,
+            session: call.params.get("sessionId"),
+            buyer: &caller.account_id,
         };
-        session_change::choose(&chooser, way, body).await
+        if rule.path == CANCEL {
+            return session_cancel::cancel(&chooser, &caller, &self.others).await;
+        }
+        let body = match call.body.read().await {
+            Ok(body) => coerce::parse(&body),
+            Err(refused) => return Ok(refused),
+        };
+        match session_way(rule.path) {
+            Some(way) => session_change::choose(&chooser, way, body).await,
+            None if rule.path == DESTINATION => match &self.easypost {
+                Some(easypost) => session_address::send(&chooser, easypost, body).await,
+                // Where nobody can be asked about an address, the TypeScript API takes the request.
+                None => Ok(Answer::relayed()),
+            },
+            None if rule.path == PREVIEW => {
+                session_preview::preview(&chooser, &self.others, body).await
+            }
+            None => Err(unhandled()),
+        }
     }
 
     /// `guestWriter` and `accountWriter`, and then the change itself.
@@ -560,6 +733,13 @@ impl Routes {
     }
 }
 
+fn actor(acting: Option<&Acting>) -> Actor {
+    match acting {
+        Some(acting) if acting.role_key == GUEST_BUYER => Actor::Guest,
+        _ => Actor::SignedIn,
+    }
+}
+
 /// Whoever is signed in, as who changes something.
 fn by(caller: &Caller, call: &Call) -> store::Context {
     store::Context {
@@ -616,6 +796,11 @@ fn list_way(path: &str) -> Option<(list_change::Way, bool)> {
     })
 }
 
+/// `checkoutClosedRoutes`: whatever changes a checkout session. Reading one goes on.
+fn is_closed_with_checkout(rule: &Rule) -> bool {
+    rule.method != Method::GET && rule.path.starts_with(SESSIONS)
+}
+
 /// What a route lets a buyer choose for a checkout session.
 fn session_way(path: &str) -> Option<session_change::Way> {
     use session_change::Way;
@@ -625,17 +810,6 @@ fn session_way(path: &str) -> Option<session_change::Way> {
         GOAL => Way::Goal,
         _ => return None,
     })
-}
-
-/// Nobody checks out by mistake: whatever does not say that it is open is closed.
-fn is_closed(setting: Option<&str>) -> bool {
-    let said = setting.map(str::to_lowercase);
-    !matches!(said.as_deref(), Some("0" | "false" | "no" | "off"))
-}
-
-fn not_open() -> Answer {
-    let status = StatusCode::SERVICE_UNAVAILABLE;
-    Answer::error(status, "checkout_closed", NOT_OPEN)
 }
 
 fn too_often(message: &str, seconds: i64) -> Answer {
@@ -667,7 +841,8 @@ fn forbidden(message: &str) -> Answer {
 /// What a guest is told on a route that is not for guests. One may look up the entry it sent itself.
 fn refused_to_a_guest(path: &str, kind: Option<&str>) -> Option<&'static str> {
     match path {
-        LIST | READINESS | ADDRESSES | MATCH | CONFIRMED => Some(NOT_A_SELLER),
+        LIST | REVIEW | READINESS | ADDRESSES | MATCH | CONFIRMED => Some(NOT_A_SELLER),
+        QUOTE => Some(FORBIDDEN),
         ATTEMPT if kind != Some(ENTRY) => Some(FORBIDDEN),
         _ => None,
     }
@@ -696,7 +871,7 @@ mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Commits, Limits, Query};
     use http::{HeaderMap, HeaderValue};
-    use std::{collections::HashMap, time::Duration};
+    use std::time::Duration;
 
     const ATTEMPT_ID: &str = "attempt_0123456789-ABCDEF";
 
@@ -725,9 +900,14 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            CONTEXT
+                .reads
+                .iter()
+                .chain([&NAME])
+                .map(|name| (*name, pool.clone()))
+                .collect(),
             closed
-                .map(|said| (CLOSED, said.to_owned()))
+                .map(|said| (launch::CLOSED, said.to_owned()))
                 .into_iter()
                 .collect(),
             Arc::new(Limits::new(pool)),
@@ -833,17 +1013,40 @@ mod tests {
             for rule in CONTEXT.mount.rules {
                 for permissions in [&[][..], &[GUEST]] {
                     let told = answered_while(closed, rule, permissions, "", None).await;
-                    let is_refused = told == Ok(not_open());
-                    let is_choice = session_way(rule.path).is_some();
+                    let is_refused = told.ok() == Checkout::Closed.refusal();
+                    let is_change = is_closed_with_checkout(rule);
                     assert_eq!(
                         is_refused,
-                        is_choice && !is_open,
+                        is_change && !is_open,
                         "{} {closed:?}",
                         rule.path
                     );
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_session_begins_is_changed_in_six_ways_and_read_in_two() {
+        let of_sessions = CONTEXT.mount.rules.iter();
+        let of_sessions = of_sessions.filter(|rule| rule.path.starts_with(SESSIONS));
+        let changes = of_sessions
+            .clone()
+            .filter(|rule| is_closed_with_checkout(rule));
+        let changes: Vec<&str> = changes.map(|rule| rule.path).collect();
+        assert_eq!(
+            changes,
+            [
+                SESSIONS,
+                SHIPPING,
+                DESTINATION,
+                AUTHENTICITY,
+                GOAL,
+                PREVIEW,
+                CANCEL
+            ]
+        );
+        assert_eq!(of_sessions.count(), changes.len() + 2);
     }
 
     #[tokio::test]

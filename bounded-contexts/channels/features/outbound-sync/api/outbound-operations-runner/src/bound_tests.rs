@@ -1,4 +1,6 @@
-use crate::bound::{Claimant, Expiry, Fence, Held, Member, Outcome, Run, expire, kept};
+use crate::bound::{
+    Claimant, Expiry, Fence, Held, Member, Outcome, RAISE_HELD, RECHECK, Run, end, expire, kept,
+};
 use serde_json::json;
 
 const UNTIL: i64 = 1_000_000;
@@ -252,6 +254,36 @@ fn an_outcome_reads_as_the_incumbent_writes_it() {
 #[test]
 fn only_a_staged_hold_outlives_an_abandoned_claim() {
     assert_eq!(kept(Some("staged-session")), Some("staged-session"));
+    assert_eq!(kept(Some(RAISE_HELD)), Some(RAISE_HELD));
+    assert_eq!(kept(Some(RECHECK)), None);
     assert_eq!(kept(Some("rate-limited")), None);
     assert_eq!(kept(None), None);
+}
+
+#[test]
+fn a_person_ends_a_run_of_theirs_that_still_holds_what_it_was_made_of() {
+    let ends = |run: &Run, held: &[Held], to: &str| end(run, held, to).is_some();
+    for (state, to) in [
+        ("claimed", "abandoned"),
+        ("claimed", "validation-rejected"),
+        ("awaiting-verification", "applied"),
+        ("awaiting-verification", "application-unknown"),
+    ] {
+        let theirs = run("manual", state);
+        assert!(ends(&theirs, &held(&theirs), to), "{state} {to}");
+        assert!(!ends(&theirs, &held(&theirs)[1..], to), "{state} {to}");
+        let extension = run("connector", state);
+        assert!(!ends(&extension, &held(&extension), to), "{state} {to}");
+        let torn = Run {
+            whole: false,
+            ..run("manual", state)
+        };
+        assert!(!ends(&torn, &held(&torn), to), "{state} {to}");
+    }
+    for state in ["applied", "abandoned", "awaiting-live-verification"] {
+        let over = run("manual", state);
+        assert!(!ends(&over, &held(&over), "abandoned"), "{state}");
+    }
+    let claimed = run("manual", "claimed");
+    assert!(!ends(&claimed, &held(&claimed), "claimed"));
 }

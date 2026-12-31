@@ -2,20 +2,24 @@
 //! mounts.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts, addresses, api_key_changes, api_keys,
+    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts,
+    activation::{self, Activation},
+    addresses, api_key_changes, api_keys,
     attempts::{Action, Key},
+    capabilities::{AUTHORITY, Administration, Authority, DEPLOYMENT, INSTANCE, NODE, RELEASE},
     changes::{self, Changes, Outcome},
     closing::MARKETPLACE,
     cohort,
     commands::{Commands, Ended, json_of},
     consents, display, hub, invitations, memberships,
     owners::Kind,
-    preferences, reports, user_commands, users,
+    preference_changes, preferences, reports, user_commands, users,
     wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
     Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    origin::{TRUST_FORWARDED, trusts_forwarded},
 };
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{Pool, Trace, room::changes_only_databases};
@@ -68,6 +72,13 @@ const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
 const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
 const COHORT: &str = "/api/public/identity/founders-cohort";
 const ATTEMPTS: &str = "/api/identity/account-management/attempts";
+const TERMS: &str = "/api/identity/consents/terms-of-service";
+const ACCEPT: &str = "/api/identity/consents/terms-of-service/accept";
+const ACTIVATE: &str = "/api/identity/admin/consents/{policyKey}/activate";
+const DEACTIVATE: &str = "/api/identity/admin/consents/{policyKey}/deactivate";
+const CAPABILITY: &str = "/api/identity/account-capabilities/{accountId}/{capabilityKey}";
+const GRANT: &str = "/api/identity/account-capabilities/grant";
+const TAKE_AWAY: &str = "/api/identity/account-capabilities/revoke";
 
 /// The header that makes a change one that can be asked after. Without it the same change is a command.
 const KEYED: &str = "idempotency-key";
@@ -91,6 +102,14 @@ const fn rule(method: Method, path: &'static str, access: Access, waits: Waits) 
             forbidden: Some(FORBIDDEN),
         },
         waits,
+    }
+}
+
+/// Without one of them nothing is given, or the site is taken for the one the host names.
+const fn setting(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
     }
 }
 
@@ -170,6 +189,8 @@ pub static CONTEXT: Context = Context {
             read(HUB_USER, VIEW, Waits::All),
             read(COHORT, Access::SignedIn, Waits::All),
             read(ATTEMPTS, Access::SignedIn, Waits::All),
+            read(TERMS, Access::SignedIn, Waits::All),
+            read(CAPABILITY, Access::SignedIn, Waits::All),
             command(Method::PUT, USER, SECURITY),
             command(Method::POST, INVITATIONS, INVITE),
             command(Method::POST, RESEND, INVITE),
@@ -202,6 +223,12 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, KEYS, SECURITY),
             command(Method::POST, ROTATE_KEY, SECURITY),
             command(Method::POST, REVOKE_KEY, SECURITY),
+            command(Method::PUT, PREFERENCES, Access::SignedIn),
+            command(Method::POST, ACCEPT, Access::SignedIn),
+            command(Method::POST, ACTIVATE, Access::SignedIn),
+            command(Method::POST, DEACTIVATE, Access::SignedIn),
+            command(Method::POST, GRANT, Access::SignedIn),
+            command(Method::POST, TAKE_AWAY, Access::SignedIn),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -222,7 +249,17 @@ pub static CONTEXT: Context = Context {
         },
     },
     reads: &[MARKETPLACE, SETTLEMENT],
-    settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE],
+    settings: &[
+        setting(AUTHORITY),
+        setting(INSTANCE),
+        setting(RELEASE),
+        setting(DEPLOYMENT),
+        setting(NODE),
+        setting(TRUST_FORWARDED),
+        EASYPOST_KEY,
+        EASYPOST_MODE,
+        EASYPOST_BASE,
+    ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -250,6 +287,9 @@ struct Routes {
     settlement: Pool,
     /// Who knows whether mail can be delivered to an address, where this host may ask.
     easypost: Option<EasyPost>,
+    /// Who may say what an account may do beyond its role. None where nobody may.
+    authority: Option<Authority>,
+    trusts_forwarded: bool,
 }
 
 impl Routes {
@@ -259,6 +299,8 @@ impl Routes {
             marketplace: hosted.database(MARKETPLACE),
             settlement: hosted.database(SETTLEMENT),
             easypost: account(|setting| hosted.setting(setting.name)),
+            authority: Authority::of(|name| hosted.setting(name)),
+            trusts_forwarded: trusts_forwarded(|name| hosted.setting(name)),
         }
     }
 }
@@ -289,9 +331,20 @@ impl Routes {
             ATTEMPTS => return self.look(call, acting.as_ref()).await,
             WITHDRAW => return self.withdraw(call, acting.as_ref()).await,
             REPORTS => return reports::submit(&self.db, call).await,
+            TERMS => return activation::terms(&self.db, call.signed_in()?).await,
+            ACCEPT => return Ok(activation::accept_terms(call.signed_in()?)),
+            PREFERENCES if rule.method == Method::PUT => {
+                let context = changes::context(call.signed_in()?, call.trace.clone());
+                let trusts_forwarded = self.trusts_forwarded;
+                return preference_changes::change(&self.db, call, &context, trusts_forwarded)
+                    .await;
+            }
             _ => {}
         }
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
+        if let ACTIVATE | DEACTIVATE | CAPABILITY | GRANT | TAKE_AWAY = rule.path {
+            return self.administer(rule.path, call, &acting).await;
+        }
         if rule.method != Method::GET {
             // The TypeScript API may take the request as long as nothing is stored. That it then asks about the
             // address again does no harm.
@@ -335,6 +388,43 @@ impl Routes {
             COHORT => cohort::count(db).await,
             _ => Err(unhandled()),
         }
+    }
+
+    /// What an administrator says for everybody, or of what an account may do.
+    async fn administer(
+        &self,
+        path: &'static str,
+        call: Call,
+        acting: &Acting,
+    ) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let context = &changes::context(&caller, call.trace);
+        let (db, params, body) = (&self.db, &call.params, call.body);
+        let administration = Administration {
+            db,
+            authority: self.authority.as_ref(),
+            context,
+        };
+        Ok(match path {
+            CAPABILITY => {
+                let (account, key) = (params.get("accountId"), params.get("capabilityKey"));
+                administration.told(acting, account, key).await
+            }
+            GRANT | TAKE_AWAY => administration.change(acting, path == GRANT, body).await,
+            _ => {
+                let commits = &call.commits;
+                let activation = Activation {
+                    db,
+                    context,
+                    commits,
+                };
+                let text = params.get("policyKey");
+                let is_put_in_force = path == ACTIVATE;
+                activation
+                    .change(&caller, acting, text, body, is_put_in_force)
+                    .await
+            }
+        })
     }
 
     /// `submitAccountManagement`, behind what each route looks at before it.
@@ -738,7 +828,7 @@ mod tests {
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
             // What came of a change is told as unknown, which the tests of changes hold.
-            if rule.method != Method::GET || rule.path == ATTEMPTS {
+            if rule.method != Method::GET || [ATTEMPTS, CAPABILITY].contains(&rule.path) {
                 continue;
             }
             let own = match rule.path {

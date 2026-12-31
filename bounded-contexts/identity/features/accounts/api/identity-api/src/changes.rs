@@ -6,7 +6,7 @@
 
 use crate::{
     NAME,
-    address_checks::{self, Asked, Decision, Verdict},
+    address_checks::{self, Asked},
     api_key_changes::{self as keys, Secret},
     attempts::{
         Action, Binding, Current, DECISION, IS_USUAL, Key, MOST, Proof, RECEIPT, Receipt, Request,
@@ -19,7 +19,10 @@ use crate::{
     shapes, uncached,
 };
 use chase_sets_api_mounts::{Acting, Answer, Caller, Commits, coerce};
-use chase_sets_easypost::EasyPost;
+use chase_sets_easypost::{
+    EasyPost,
+    choice::{Decision, Verdict},
+};
 use chase_sets_event_store::{
     AppendIdentified, Context, DbError, Expected, Identified, NewEvent, Pool, Recorded, Session,
     StoreError, Stored, Trace, Type, append_identified, create_id, read_stream, read_to_head,

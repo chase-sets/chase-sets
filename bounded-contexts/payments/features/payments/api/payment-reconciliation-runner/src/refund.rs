@@ -320,9 +320,13 @@ pub fn conflicting(id: &str) -> String {
 
 /// Why one is parked that Stripe made and then failed or cancelled
 /// (`refundFailedAtProcessorReason`).
-pub fn undone(id: &str, outcome: &str, code: Option<&str>) -> String {
+pub fn undone(id: &str, outcome: &str, code: Option<&str>, is_issued: bool) -> String {
     let code = code.map_or(String::new(), |code| format!(" ({code})"));
+    let before = match is_issued {
+        true => "was recorded as issued and the payment processor then",
+        false => "was accepted by the payment processor, which then",
+    };
     format!(
-        "Refund {id} was accepted by the payment processor, which then {outcome} it{code}. It did not reach the buyer and needs manual review."
+        "Refund {id} {before} {outcome} it{code}. It did not reach the buyer and needs manual review."
     )
 }

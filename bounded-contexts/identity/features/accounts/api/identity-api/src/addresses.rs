@@ -1,7 +1,7 @@
 //! Where an account has things sent: `shipping-addresses/api/route.ts` and its queries.
 
 use crate::{
-    address_checks::{self, Asked, Decision, Verdict},
+    address_checks::{self, Asked},
     attempts::{DECISION, IS_USUAL},
     books::Book,
     changes,
@@ -14,7 +14,10 @@ use chase_sets_api_mounts::{
     Answer, Caller, Failed, Query, coerce,
     rows::{self, Bind},
 };
-use chase_sets_easypost::EasyPost;
+use chase_sets_easypost::{
+    EasyPost,
+    choice::{Decision, Verdict},
+};
 use chase_sets_event_store::{Pool, create_id};
 use chase_sets_projection_runner::js;
 use http::StatusCode;

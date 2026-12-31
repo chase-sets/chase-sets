@@ -363,6 +363,30 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             ROLLOUT,
+            "const rolloutEvidenceCapabilities = [",
+            "\n}\n",
+            0xd397_b600_d1a1_6766,
+        ),
+        (
+            ROLLOUT,
+            "function modeControl(",
+            "function providerScopeControl(",
+            0x82e4_267c_4602_e765,
+        ),
+        (
+            ROLLOUT,
+            "function optionQueryControl(",
+            "function magicProductionSignoffControl(",
+            0x108f_c48b_7ead_06f0,
+        ),
+        (
+            ROLLOUT,
+            "function workerControl(",
+            "function scopeMatches(",
+            0xd032_e05c_78ca_f161,
+        ),
+        (
+            ROLLOUT,
             "function scopeMatches(",
             "function parseOptionQueryMode(",
             0x14c1_428a_e91d_8e30,

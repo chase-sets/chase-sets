@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 const STARTED: &str = "payments.saved-checkout-instrument-attempt.started.v1";
 const COMPLETED: &str = "payments.saved-checkout-instrument-attempt.completed.v1";
-/// The change this host makes. The TypeScript makes the other two, and one id names one change of any kind.
-const KIND: &str = "default";
-const KINDS: [&str; 3] = ["setup", KIND, "remove"];
+const SETUP: &str = "setup";
+const DEFAULT: &str = "default";
+const REMOVE: &str = "remove";
 /// `SAVED_CHECKOUT_INSTRUMENT_ATTEMPT_MAX_EVENTS`
 pub const MOST_EVENTS: usize = 10;
 
@@ -30,12 +30,47 @@ fn is_small_digit(byte: u8) -> bool {
     matches!(byte, b'0'..=b'9' | b'a'..=b'f')
 }
 
-/// How far a change has come.
+/// What is asked for. One id names one change of any kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Change<'a> {
+    /// Saves another method, on a page that is left for this address afterwards.
+    Setup {
+        return_url: &'a str,
+    },
+    Default {
+        method: &'a str,
+    },
+    Remove {
+        method: &'a str,
+    },
+}
+
+impl<'a> Change<'a> {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Setup { .. } => SETUP,
+            Self::Default { .. } => DEFAULT,
+            Self::Remove { .. } => REMOVE,
+        }
+    }
+
+    /// The method that is named. A setup gets the name of what it changes when it is begun.
+    fn method(self) -> Option<&'a str> {
+        match self {
+            Self::Setup { .. } => None,
+            Self::Default { method } | Self::Remove { method } => Some(method),
+        }
+    }
+}
+
+/// How far a change has come, with the method or the setup it is of.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Come {
     Nowhere,
-    Begun,
-    Done,
+    /// This very request began it. Nothing else says so later on.
+    New(String),
+    Begun(String),
+    Done(String),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,11 +81,11 @@ pub enum Unlike {
     Unreadable,
 }
 
-/// One account making one method the one it pays with.
+/// One change of the methods of one account.
 pub struct Attempt<'a> {
     tenant: &'a str,
     account: &'a str,
-    method: &'a str,
+    change: Change<'a>,
     fingerprint: String,
     pub stream: String,
     pub audit: String,
@@ -62,7 +97,7 @@ impl<'a> Attempt<'a> {
         tenant: &'a str,
         account: &'a str,
         grant: Option<&str>,
-        method: &'a str,
+        change: Change<'a>,
         id: &str,
     ) -> Self {
         let actor = match grant.filter(|grant| !grant.is_empty()) {
@@ -70,44 +105,44 @@ impl<'a> Attempt<'a> {
             None => format!("account:{account}"),
         };
         let of = |parts: Value| digest(&js::stringify(&parts));
-        // The last two are what only the setup of a method has.
-        let fingerprint = of(json!([1, KIND, account, actor, method, null, null]));
+        let kind = change.kind();
+        let (shown, return_url) = match change {
+            Change::Setup { return_url } => (Some("embedded"), Some(return_url)),
+            _ => (None, None),
+        };
+        let named = change.method();
+        let fingerprint = of(json!([1, kind, account, actor, named, shown, return_url]));
         let stream = of(json!([account, id]));
         let stream = format!("payments.saved-checkout-instrument-attempt-{stream}");
         let audit = of(json!([stream, fingerprint]));
         Self {
             tenant,
             account,
-            method,
+            change,
             fingerprint,
             stream,
-            audit: format!("audit_{KIND}_{audit}"),
+            audit: format!("audit_{kind}_{audit}"),
         }
     }
 
-    pub fn started(&self) -> NewEvent {
-        event(
-            STARTED,
-            json!({
-                "version": 1,
-                "kind": KIND,
-                "accountId": self.account,
-                "instrumentId": self.method,
-                "fingerprint": self.fingerprint,
-            }),
-        )
+    /// `target` is the method or the setup it is of.
+    pub fn started(&self, target: &str) -> NewEvent {
+        let kind = self.change.kind();
+        let mut payload = json!({ "version": 1, "kind": kind, "accountId": self.account });
+        payload[named(kind)] = target.into();
+        payload["fingerprint"] = self.fingerprint.as_str().into();
+        event(STARTED, payload)
     }
 
-    pub fn completed(&self) -> NewEvent {
-        event(
-            COMPLETED,
-            json!({
-                "version": 1,
-                "kind": KIND,
-                "instrumentId": self.method,
-                "auditId": self.audit,
-            }),
-        )
+    /// `has_changed` says whether this attempt made the change, and so left a note of it.
+    pub fn completed(&self, target: &str, has_changed: bool) -> NewEvent {
+        let kind = self.change.kind();
+        let mut payload = json!({ "version": 1, "kind": kind });
+        payload[named(kind)] = target.into();
+        if self.change.method().is_some() {
+            payload["auditId"] = has_changed.then_some(&*self.audit).into();
+        }
+        event(COMPLETED, payload)
     }
 
     /// `history` is all there is, from the first version on.
@@ -122,14 +157,22 @@ impl<'a> Attempt<'a> {
         if begun["fingerprint"] != self.fingerprint {
             return Err(Unlike::Another);
         }
-        if begun["kind"] != KIND || begun["instrumentId"] != self.method {
+        let kind = self.change.kind();
+        let target = begun[named(kind)].as_str().unwrap_or_default();
+        let is_named = self.change.method().is_none_or(|method| method == target);
+        if begun["kind"] != kind || !is_named {
             return Err(Unlike::Unreadable);
         }
         let Some(last) = rest.first() else {
-            return Ok(Come::Begun);
+            return Ok(Come::Begun(target.into()));
         };
-        let is_end = self.is_own(last, COMPLETED) && last.event.payload == self.completed().payload;
-        is_end.then_some(Come::Done).ok_or(Unlike::Unreadable)
+        let ends = |has_changed| last.event.payload == self.completed(target, has_changed).payload;
+        let may_be_unchanged = matches!(self.change, Change::Remove { .. });
+        if self.is_own(last, COMPLETED) && (ends(true) || may_be_unchanged && ends(false)) {
+            Ok(Come::Done(target.into()))
+        } else {
+            Err(Unlike::Unreadable)
+        }
     }
 
     fn is_own(&self, recorded: &Recorded, kind: &str) -> bool {
@@ -142,18 +185,22 @@ impl<'a> Attempt<'a> {
     fn is_beginning(&self, payload: &Value) -> bool {
         let text = |name: &str| payload[name].as_str().unwrap_or_default();
         let kind = text("kind");
-        let target = match kind {
-            "setup" => "setupReferenceId",
-            _ => "instrumentId",
-        };
         let hash = text("fingerprint");
-        KINDS.contains(&kind)
+        [SETUP, DEFAULT, REMOVE].contains(&kind)
             && payload.as_object().is_some_and(|fields| fields.len() == 5)
             && payload["version"] == 1
             && text("accountId") == self.account
-            && !text(target).is_empty()
+            && !text(named(kind)).is_empty()
             && hash.len() == 64
             && hash.bytes().all(is_small_digit)
+    }
+}
+
+/// The field that says what a change is of.
+fn named(kind: &str) -> &'static str {
+    match kind {
+        SETUP => "setupReferenceId",
+        _ => "instrumentId",
     }
 }
 
@@ -174,11 +221,16 @@ mod tests {
     // What `savedCheckoutInstrumentAttempt` makes of the same.
     const OWN: &str = "aa535a7e2318f73983efb2653764860309c3ea60c376007e7d63ad5ae5c14df7";
     const AGENTS: &str = "93c4c9394fc77fba599001715290c08ae3480c48b243f5b008759ccb7d5740bd";
+    const SETUPS: &str = "b2989426fb00c8deb1c42257817ca966050f20156ecbeba90eb90c0728a7c785";
     const STREAM: &str = "294168f55beb32685bea9ae4e4d337fd7203514ff67d827f4bc74951a191ec83";
     const AUDIT: &str = "5d1723447d274b11ea4c46967b4f4e573eaccfcf861e1b0d53ebc52caea8d9de";
 
+    fn of(grant: Option<&str>, change: Change<'static>) -> Attempt<'static> {
+        Attempt::new("tnt_1", "acc_1", grant, change, ID)
+    }
+
     fn attempt(grant: Option<&str>) -> Attempt<'static> {
-        Attempt::new("tnt_1", "acc_1", grant, "sci_1", ID)
+        of(grant, Change::Default { method: "sci_1" })
     }
 
     fn recorded(event: NewEvent, version: i64) -> Recorded {
@@ -200,7 +252,12 @@ mod tests {
     }
 
     fn history(of: &Attempt<'_>) -> Vec<Recorded> {
-        vec![recorded(of.started(), 1), recorded(of.completed(), 2)]
+        let target = of.change.method().unwrap_or("scs_1");
+        let events = [of.started(target), of.completed(target, true)];
+        (1..)
+            .zip(events)
+            .map(|(at, event)| recorded(event, at))
+            .collect()
     }
 
     #[test]
@@ -237,18 +294,49 @@ mod tests {
         let own = attempt(None);
         let whole = history(&own);
         assert_eq!(own.come(&[]), Ok(Come::Nowhere));
-        assert_eq!(own.come(&whole[..1]), Ok(Come::Begun));
-        assert_eq!(own.come(&whole), Ok(Come::Done));
+        assert_eq!(own.come(&whole[..1]), Ok(Come::Begun("sci_1".into())));
+        assert_eq!(own.come(&whole), Ok(Come::Done("sci_1".into())));
         // The same id for an agent, for another method or for another kind of change.
         assert_eq!(attempt(Some("agr_1")).come(&whole), Err(Unlike::Another));
-        let other = Attempt::new("tnt_1", "acc_1", None, "sci_2", ID);
-        assert_eq!(other.come(&whole), Err(Unlike::Another));
-        let mut setup = whole[0].clone();
-        setup.event.payload = json!({
-            "version": 1, "kind": "setup", "accountId": "acc_1", "setupReferenceId": "scs_1",
-            "fingerprint": AGENTS,
-        });
-        assert_eq!(own.come(&[setup]), Err(Unlike::Another));
+        let return_url = "https://shop.example/account/payment-methods";
+        for other in [
+            Change::Default { method: "sci_2" },
+            Change::Remove { method: "sci_1" },
+            Change::Setup { return_url },
+        ] {
+            let other = of(None, other);
+            assert_eq!(other.come(&whole), Err(Unlike::Another));
+            assert_eq!(own.come(&history(&other)), Err(Unlike::Another));
+        }
+    }
+
+    #[test]
+    fn a_setup_is_named_when_it_is_begun() {
+        let return_url = "https://shop.example/account/payment-methods";
+        let setup = of(None, Change::Setup { return_url });
+        assert_eq!(setup.fingerprint, SETUPS);
+        let whole = history(&setup);
+        assert_eq!(setup.come(&whole[..1]), Ok(Come::Begun("scs_1".into())));
+        assert_eq!(setup.come(&whole), Ok(Come::Done("scs_1".into())));
+        assert_eq!(
+            whole[1].event.payload,
+            json!({ "version": 1, "kind": "setup", "setupReferenceId": "scs_1" })
+        );
+        let mut other = whole;
+        other[1].event.payload["setupReferenceId"] = "scs_2".into();
+        assert_eq!(setup.come(&other), Err(Unlike::Unreadable));
+    }
+
+    #[test]
+    fn a_method_can_be_removed_without_a_change() {
+        let method = "sci_1";
+        let removal = of(None, Change::Remove { method });
+        let mut whole = history(&removal);
+        assert_eq!(removal.come(&whole), Ok(Come::Done(method.into())));
+        whole[1].event.payload["auditId"] = Value::Null;
+        assert_eq!(removal.come(&whole), Ok(Come::Done(method.into())));
+        whole[1].event.payload["auditId"] = "audit_1".into();
+        assert_eq!(removal.come(&whole), Err(Unlike::Unreadable));
     }
 
     #[test]
