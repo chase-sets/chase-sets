@@ -108,7 +108,9 @@ settled who asks, that their platform signed it, and that its key was not used
 3. Lines cannot be changed, and `complete` changes nothing: its buyer pays at the page the answer names.
 4. A cancel lets go of the holds and then ends the checkout, as its buyer's own does. A checkout that is over or cancelled
    can still be cancelled.
-5. A failure on the way is no refusal. The host is told, because something may have been stored.
+5. A failure on the way is no refusal. The host is told, because something may have been stored. Two are refusals all the
+   same: a hold nobody can say was let go, and a preview that fails. Asking again is safe: the same key finds a
+   checkout that was begun, and a cancel goes on from where it stopped.
 6. The four are tools of `/ucp/mcp` too. There what a checkout is of is in `checkout` of the arguments, beside `id` alone. A
    checkout that is begun without a key is refused.
 

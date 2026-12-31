@@ -417,7 +417,7 @@ rules for fetching one are held by `src/agent_commerce/profiles/tests.rs`, with 
 | `POST /ucp/v1/checkout-sessions/{id}/cancel` | Gives a checkout up and lets go of what sellers hold for it |
 
 Checkout's [crate](../../../bounded-contexts/checkout/features/sessions/api/checkout-api/README.md#what-an-agent-is-told)
-makes each of them. Before that, in this order, and with nothing stored until point 5:
+makes each of them. Before that, in this order, and with nothing of the request stored until point 5:
 
 1. **Whose agent it is**, as for a read.
 2. **The signature** (`src/agent_commerce/signed.rs`). `Signature-Input`, `Signature`, `Content-Digest` and `UCP-Agent` have

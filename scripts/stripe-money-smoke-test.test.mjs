@@ -82,7 +82,7 @@ const platformAdminEnv = {
   PLATFORM_ADMIN_PASSWORD: "correct horse battery staple",
 };
 
-function createSmokeFetch(calls, { sellerBearer } = {}) {
+function createSmokeFetch(calls, { sellerBearer, terms = [] } = {}) {
   const platformReads = new Set([
     "/api/settlement/provider-health",
     "/api/settlement/payouts/provider-idempotency",
@@ -158,12 +158,15 @@ function createSmokeFetch(calls, { sellerBearer } = {}) {
     if (path === "/api/auth/registration-consent") {
       return jsonResponse({
         bundleKey: "registration",
-        requirements: [],
+        requirements: terms,
         resolvedAt: "2026-07-25T00:00:00.000Z",
         signature: "server-minted-test-signature",
       });
     }
     if (path === "/api/auth/register") {
+      if (terms.length > 0 && JSON.parse(init.body).registrationConsent.affirmed !== true) {
+        return jsonResponse({ error: { code: "registration_consent_affirmation_required" } }, 400);
+      }
       return jsonResponse(
         {
           type: "session-started",
@@ -938,6 +941,37 @@ describe("stripe money smoke test", () => {
       (call) => call.url === "https://marketplace.preview.test/api/settlement/account-status",
     );
     expect(accountStatusCall.init.headers.get("Authorization")).toBe("Bearer session_seller");
+  });
+
+  it("agrees to the registration terms the server asks for, as it was shown them", async () => {
+    const calls = [];
+    const terms = [
+      { policyKey: "terms-of-service", version: "v2", href: "/terms" },
+      { policyKey: "privacy-policy", version: "v1", href: "/legal/privacy-notice" },
+    ];
+    const result = await runSellerFlow("https://marketplace.preview.test", {
+      fetchImpl: createSmokeFetch(calls, { terms }),
+      env: {
+        PLATFORM_AUTH_BASE_URL: "https://marketplace.preview.test",
+        PLATFORM_ADMIN_EMAIL: "admin@example.test",
+        PLATFORM_ADMIN_PASSWORD: "correct horse battery staple",
+        SMOKE_REGISTER_SELLER: "true",
+        SMOKE_SELLER_EMAIL: "stripe-smoke@example.test",
+        SMOKE_SELLER_PASSWORD: "preview smoke password",
+      },
+    });
+
+    expect(result.accountStatus).toBe("ok");
+    const registration = calls.find((call) => new URL(call.url).pathname === "/api/auth/register");
+    expect(JSON.parse(registration.init.body).registrationConsent).toEqual({
+      affirmed: true,
+      resolution: {
+        bundleKey: "registration",
+        requirements: terms,
+        resolvedAt: "2026-07-25T00:00:00.000Z",
+        signature: "server-minted-test-signature",
+      },
+    });
   });
 
   it("waits for throwaway seller invitation projection catch-up before registration", async () => {
