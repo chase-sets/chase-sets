@@ -128,8 +128,9 @@ jumbo ones aside, are Poke Ball or Master Ball patterns and TCGplayer's prices, 
 name none. If that mark was the card's own, no other variant takes its key.
 
 The word `None` is no rarity. A card gets `No rarity mark` if its `localId` is a plain number from 1 to
-the `cardCount.official` in its own record, and no rarity otherwise. The ACE SPEC cards of `SV7`,
-`SV7a`, `SV8` and `SV8a` get none either, and a promo is `Promo` whatever TCGdex says.
+the `cardCount.official` in its own record, and no rarity otherwise. A count written as text is none. The
+ACE SPEC cards of `SV7`, `SV7a`, `SV8` and `SV8a` get no rarity either, and a promo is `Promo` whatever
+TCGdex says.
 
 ## Reapply
 
