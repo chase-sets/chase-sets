@@ -28,6 +28,7 @@ macro_rules! feature {
     };
 }
 const ARTICLES: &str = feature!("help/api/public-policy-values.ts");
+const PUBLIC: &str = feature!("help/domain/public-policy-value-whitelist.mjs");
 const ANALYTICS: &str = feature!("waitlist/api/analytics.ts");
 const RUNTIME: &str = feature!("waitlist/api/runtime.ts");
 const COMMON: &str = feature!("waitlist/domain/common.ts");
@@ -238,21 +239,27 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ADDRESSES,
-            "function normalizedBucketKey(",
+            "const MAX_KEPT_KEY_LENGTH =",
             FUNCTION,
-            0x81f0_850d_9f2a_06d5,
+            0x8c9b_4929_f703_907d,
         ),
         (
             ADDRESSES,
-            "function evictIfFull(",
+            "function normalizedBucketKey(",
             FUNCTION,
-            0x70d0_1892_ccde_2b66,
+            0xf2d8_5959_1b63_988f,
+        ),
+        (
+            ADDRESSES,
+            "function makeRoom(",
+            FUNCTION,
+            0xc33b_f41e_75b5_db01,
         ),
         (
             ADDRESSES,
             "function decideBucket(",
             FUNCTION,
-            0xa916_9b4e_d941_149f,
+            0xbdb9_4c4b_c0f3_dd9b,
         ),
         (
             ADDRESSES,
@@ -416,6 +423,24 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0xb3fb_1f97_1f82_6e34,
         ),
+        (
+            ARTICLES,
+            "export const PUBLIC_POLICY_PROPAGATION_SECONDS =",
+            "",
+            0x4886_2b22_f871_1745,
+        ),
+        (
+            PUBLIC,
+            "export const publicPolicyValueWhitelist = [",
+            "",
+            0x6553_5b55_a758_b103,
+        ),
+        (
+            RESOLVER,
+            "export function createFreshPolicyWindowSource<",
+            FUNCTION,
+            0x320d_f092_d936_25b6,
+        ),
         (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
         (
             LISTS,
@@ -481,8 +506,7 @@ const PARTS: [(&str, &str, &str); 6] = [
 ];
 
 /// What is left to the TypeScript. The README says why.
-const LEFT: [&str; 4] = [
-    "GET /api/public-presence/policy-values",
+const LEFT: [&str; 3] = [
     "POST /api/public-presence/admin/waitlist/referral-link/provision",
     "POST /api/public-presence/analytics/waitlist",
     "POST /api/public-presence/waitlist",

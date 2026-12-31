@@ -1,12 +1,12 @@
 {
   "version": 2,
   "discovery": {
-    "scannedFiles": 86,
+    "scannedFiles": 81,
     "scannedSurfaces": 34
   },
   "playwrightUploadFence": {
-    "trackedFiles": 86,
-    "workflowFiles": 79,
+    "trackedFiles": 81,
+    "workflowFiles": 74,
     "compositeActionFiles": 7
   },
   "surfaces": [

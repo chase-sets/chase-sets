@@ -2,6 +2,8 @@ import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
+  ebayListingPhotosWaitingSql,
+  ebayListingStockWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
   parseEbayOAuthConfiguration,
@@ -241,6 +243,32 @@ export const NATIVE_JOBS = Object.freeze({
     asksStripe: true,
     alarms: true,
   }),
+  // Settlement: applies the facts of added funds that were kept, which Payments' own record can hold back, then asks
+  // Stripe how each unsettled payout stands, completes or fails it, and sends what was never sent.
+  "settlement.payout-reconciliation": Object.freeze({
+    targetContextName: "settlement",
+    furtherContextNames: Object.freeze(["payments"] as const),
+    intervalKey: "payoutReconciliationIntervalMs",
+    asksStripe: true,
+    readsPrepaidSetting: true,
+    long: true,
+    warnsOf: Object.freeze({
+      type: "settlement.payout-review-attention",
+      message: "Payouts need a person to look.",
+    }),
+  }),
+  // Settlement: asks Stripe about the payouts a seller or an operator wants checked, and completes or fails them.
+  "job:settlement.payout-reconciliation-jobs.lane-1": Object.freeze({
+    targetContextName: "settlement",
+    intervalMs: 1_000,
+    asksStripe: true,
+    pendingSql: durableLaneWork("job:settlement.payout-reconciliation-jobs.lane-1", {
+      jobs: "settlement_payout_reconciliation_jobs",
+      kinds: ["payout-reconciliation"],
+      units: { table: "settlement_payout_reconciliation_work_units", kinds: ["payout-reconciliation"] },
+    }),
+    long: true,
+  }),
   // Ordering: cancels the orders nobody paid in time, once neither Payments nor Stripe knows of a capture.
   "ordering.payment-deadline-sweep": Object.freeze({
     targetContextName: "ordering",
@@ -429,6 +457,14 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: finishes the purchases of channel order labels and return labels that no request finished, and
+  // charges the seller's wallet for a label the carrier sold. It buys none.
+  "fulfillment.channel-label-purchase-reconciliation": Object.freeze({
+    targetContextName: "fulfillment",
+    furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalMs: 300_000,
+    asksEasyPost: true,
+  }),
   // Fulfillment: finishes the label purchases and voids of shipments that their request left unfinished.
   // It buys labels.
   "fulfillment.postage-operation-reconciliation": Object.freeze({
@@ -580,7 +616,40 @@ export const NATIVE_JOBS = Object.freeze({
     long: true,
     asksOutside: true,
     usesEbay: true,
-    readsLabelsSetting: true,
+    ebayListingSetting: "labels",
+  }),
+  // Channels: lists which of a seller's eBay listings are graded cards that can become inventory. It only reads eBay,
+  // and the seller adds each in the API.
+  "job:channels.ebay-listing-stock.lane-1": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 1_000,
+    // Its parameter is whether sellers may add their listings.
+    pendingSql: ebayListingStockWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+    ebayListingSetting: "stock",
+  }),
+  // Channels: brings the photos of a seller's eBay listings into the draft listings of the same cards. It reads eBay and
+  // its picture servers, and stores what it makes of each photo with Marketplace's.
+  "job:channels.ebay-listing-photos.lane-1": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    // Its parameter is whether sellers may bring photos.
+    pendingSql: ebayListingPhotosWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+    ebayListingSetting: "photos",
+  }),
+  // Channels: compares the eBay listings Chase Sets manages with what sellers have here, and keeps what someone changed
+  // on eBay for the seller to answer. It only reads eBay.
+  "channels.ebay-listing-comparison": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 60_000,
+    asksOutside: true,
+    usesEbay: true,
   }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
@@ -748,6 +817,7 @@ export const NATIVE_JOBS = Object.freeze({
       " AND attempt_count < max_attempts)" +
       " OR (status = 'sending' AND claimed_until <= now()) LIMIT 1",
     asksOutside: true,
+    delivers: true,
   }),
   // Auth: closes what Marketplace still holds for sign-ins that have ended, where the request could not.
   "auth.session-closure-recovery": Object.freeze({
@@ -940,7 +1010,7 @@ export function nativeJobKeepsContextsOpen(name: NativeJobName) {
 /**
  * Whether a pass of this job can take from seconds to a minute, because it is long or
  * waits on a server outside our databases. It then runs beside the host's other passes,
- * under an admission it shares only with the others that do, so it holds back no
+ * under an admission it shares only with others that do, so it holds back no
  * projection.
  */
 export function nativeJobRunsApart(name: NativeJobName) {
@@ -951,6 +1021,15 @@ export function nativeJobRunsApart(name: NativeJobName) {
     nativeJobAsksVoyage(name) ||
     nativeJobAsksOutside(name)
   );
+}
+
+/**
+ * Whether a pass of this job, which runs apart, delivers what somebody waits for: mail, such
+ * as a sign-in link, or an agent's order update. These share an admission of their own, so
+ * that no import or closer that works for a minute holds a delivery back.
+ */
+export function nativeJobDelivers(name: NativeJobName) {
+  return nativeJobSends(name) || "delivers" in NATIVE_JOBS[name];
 }
 
 /**
@@ -990,16 +1069,16 @@ export function composedNativeJobs<Job extends Named>(jobs: readonly Job[], comp
 
 /**
  * Gives each job the host took over the place of its TypeScript runner, whichever group that
- * was composed in. A dispatcher that runs apart stays where its incumbent did: a pass can wait
- * a minute on the mail provider or on an agent, which must not hold back the other native jobs.
- * Any other leaves its group for `native`, as it can wait more than a minute for the host's
+ * was composed in. One that delivers stays where its incumbent did, in the dispatch group, where
+ * no other native job goes: a pass can wait a minute on the mail provider or on an agent, which
+ * must not hold back those, nor they a delivery. Any other leaves its group for `native`, as it can wait more than a minute for the host's
  * admission, which must not hold back the TypeScript jobs. A job without an incumbent is not
  * run, unless it stands alone.
  */
 export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner>, hosted: readonly Runner[]) {
   const native = ({ name }: Runner) => hosted.find((runner) => nativeJobIncumbent(runner.name) === name);
   const remaining = (runners: readonly Runner[]) => runners.filter((runner) => !native(runner));
-  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobRunsApart(name);
+  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobDelivers(name);
   const dispatch = composed.dispatch.flatMap((incumbent) => {
     const runner = native(incumbent) ?? incumbent;
     return runner === incumbent || stays(runner) ? [runner] : [];
@@ -1020,10 +1099,19 @@ export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
   return "readsPrepaidSetting" in NATIVE_JOBS[name];
 }
 
-/** Whether this job works by whether sellers may ask for custom labels on their eBay listings. */
-export function nativeJobReadsLabelsSetting(name: NativeJobName) {
-  return "readsLabelsSetting" in NATIVE_JOBS[name];
+/** Which setting for sellers' eBay listings this job works by: whether they may ask for labels, for a stock list, or for photos. */
+export function nativeJobEbayListingSetting(name: NativeJobName) {
+  const job = NATIVE_JOBS[name];
+  return "ebayListingSetting" in job ? job.ebayListingSetting : undefined;
 }
+/** What sellers may do with the eBay listings they have, as this worker's own Channels is told. */
+export type NativeEbayListings = Readonly<Record<NonNullable<ReturnType<typeof nativeJobEbayListingSetting>>, boolean>>;
+/** The names the host reads those settings by, `on` or `off`, each only with the job that works by it. */
+export const nativeEbayListingVariables = {
+  labels: "NATIVE_EBAY_LISTING_LABELS",
+  stock: "NATIVE_EBAY_LISTING_STOCK",
+  photos: "NATIVE_EBAY_LISTING_PHOTOS",
+} as const satisfies Readonly<Record<keyof NativeEbayListings, string>>;
 
 /** What this job warns of when a pass counts anything that waits for a person. */
 export function nativeJobWarning(name: NativeJobName) {

@@ -15,17 +15,24 @@ use chase_sets_channels_observation_retry_runner::{
     },
 };
 use chase_sets_inventory_channel_sale_recorder::{
-    Command,
-    postgres::{Outcome as Recorded, record as record_in_inventory, stock_count},
+    Cancellation, Command,
+    postgres::{
+        Outcome as Recorded, cancel as cancel_in_inventory, record as record_in_inventory,
+        stock_count,
+    },
 };
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
+pub use chase_sets_projection_runner::postgres::{
+    Endpoint, Error,
+    job::JobPass,
+    sweeps::{Done, Failed},
+};
 use chase_sets_projection_runner::{
     js,
     postgres::{
         Audit, Handler,
         append::{Context, Decided, now},
         job::Schedule,
-        steps::{Steps, run_steps_fenced},
+        steps::{Completion, Fault, Steps, run_steps_fenced},
     },
     time,
 };
@@ -50,10 +57,15 @@ pub const FURTHER: &[&str] = &["inventory", "marketplace"];
 const ORDER: &str = "order";
 /// The most withdrawals a pass publishes, the incumbent's `limit`.
 const WITHDRAWALS: i64 = 100;
+/// What a failure to publish them is named by.
+const WITHDRAWN: &str = "evidence-withdrawals";
 /// No connection or order starts later in a pass than this, and no sale later
 /// than the other, so the pass ends by itself. What is left goes on in the next.
 pub(crate) const STARTING: Duration = Duration::from_secs(20);
 pub(crate) const RECORDING: Duration = Duration::from_secs(40);
+/// A connection's turn ends after this many reads that failed, the incumbent's
+/// `failuresPerPass`.
+pub(crate) const FAILURES: usize = 5;
 
 /// Public so the host's registry reads its schedule.
 pub struct TcgplayerOrders;
@@ -69,6 +81,9 @@ impl TcgplayerOrders {
 }
 
 // The statements keep the incumbent's text; the tests compare them with it.
+/// Which of these streams have an event.
+const KNOWN: &str =
+    "SELECT stream_id FROM event_store_events WHERE stream_id=ANY($1::text[]) AND stream_version=1";
 /// `publishSellerMarketEvidenceWithdrawals`.
 pub(crate) const WITHDRAW: &str = "DELETE FROM channel_seller_market_evidence_pending_withdrawals
        WHERE subject IN (
@@ -111,14 +126,38 @@ pub(crate) const MOVE: &str =
           WHERE connection_id=$1 AND owner=$2 AND revision=$3";
 pub(crate) const PENDING: &str = "SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
           sale_started,sale_targets
-        FROM channel_order_observations WHERE connection_id=$1 AND state IN ('pending','processing','gap')
-        ORDER BY attempted_at,channel_order_observations.sequence LIMIT 100";
+        FROM channel_order_observations
+        JOIN (SELECT turn_id,failed,row_number() OVER (PARTITION BY failed IS NULL ORDER BY failed,attempted_at,sequence)
+              *CASE WHEN failed IS NULL THEN 1 ELSE 5 END AS place
+          FROM (SELECT provider_event_id AS turn_id,attempted_at,sequence,
+              max(failed_at) FILTER (WHERE state='processing')
+                OVER (PARTITION BY COALESCE(order_reference,provider_event_id) ORDER BY sequence) AS failed
+            FROM channel_order_observations
+            WHERE connection_id=$1 AND state IN ('pending','processing','gap')) AS waiting
+          ORDER BY place,failed LIMIT 100) AS turns ON turn_id=provider_event_id
+        ORDER BY failed NULLS FIRST,attempted_at,channel_order_observations.sequence";
 pub(crate) const BEGIN: &str =
     "UPDATE channel_order_observations SET state='processing',revision=revision+1
             WHERE provider_event_id=$1 AND revision=$2";
+pub(crate) const FAILED: &str =
+    "UPDATE channel_order_observations SET failed_at=clock_timestamp() WHERE provider_event_id=$1";
 pub(crate) const OTHERS: &str = "SELECT pull_id,sequence::text,record,line_outcomes,sale_started FROM channel_order_observations
      WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3 AND provider_event_id<>$4
      ORDER BY (pull_id=$5) DESC NULLS LAST,channel_order_observations.sequence DESC LIMIT $6";
+/// `readCancellation`: whether any read of the order says it was cancelled, whether one
+/// that does was interpreted before, and each line any of them began recording.
+pub(crate) const CANCELLATION: &str = r#"WITH reads AS (
+       SELECT record->'cancelled'='true'::jsonb AS cancelled,
+         line_outcomes @> '[{"reason":"tcgplayer-order-cancelled"}]' AS told,
+         CASE WHEN sale_started<>'[]'::jsonb THEN record->'lines' END AS lines,sale_started
+       FROM channel_order_observations WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3
+         AND (record->'cancelled'='true'::jsonb OR sale_started<>'[]'::jsonb))
+     SELECT COALESCE(bool_or(cancelled),false) AS cancelled,COALESCE(bool_or(told),false) AS told,
+       (SELECT COALESCE(jsonb_agg(begun.line),'[]') FROM (
+          SELECT DISTINCT ON (identity) line FROM reads,jsonb_array_elements_text(sale_started) AS identity,
+            jsonb_array_elements(lines) AS line
+          WHERE identity::jsonb=jsonb_build_array(line->'productId',line->'skuId') ORDER BY identity) AS begun) AS started
+     FROM reads"#;
 /// `readRow` of the sale absorption, of what an order needs.
 pub(crate) const CUTOFF: &str =
     "SELECT absorb_from,interval_from,snapshot_captured_at,revision::text
@@ -159,9 +198,9 @@ pub(crate) const PULL: &str = "INSERT INTO channel_order_pulls (connection_id,pu
 
 /// One leased pass of the job.
 ///
-/// Of the pass it returns, `due` counts the connections listed, `ran` those it
-/// looked at and `acted` the orders and pull summaries it interpreted with the
-/// withdrawals it published.
+/// Of the pass it returns, `due` counts the connections listed, `ran` those whose
+/// turn went without a failure and `acted` the orders and pull summaries it
+/// interpreted with the withdrawals it published. `failed` names what did not.
 pub async fn run_tcgplayer_orders(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -180,17 +219,31 @@ pub async fn run_tcgplayer_orders(
                 due.iter().map(|row| get(row, 0)).collect()
             })
             .await?;
-        let (mut ran, mut acted) = (0, 0);
+        let (mut ran, mut acted, mut failed) = (0, 0, Vec::new());
         for connection in &connections {
             if steps.elapsed() >= STARTING {
                 break;
             }
-            acted += interpret_connection(steps, connection).await?;
-            ran += 1;
+            let before = failed.len();
+            match interpret_connection(steps, connection, &mut failed).await {
+                Ok(interpreted) => acted += interpreted,
+                Err(error) => failed.push(failure(steps, connection.clone(), error)?),
+            }
+            ran += u64::from(failed.len() == before);
         }
-        acted += published?;
+        match published {
+            Ok(published) => acted += published,
+            Err(error) => failed.push(failure(steps, WITHDRAWN.into(), error)?),
+        }
+        if !failed.is_empty() {
+            // The incumbent goes on after a failure too, and throws the first at the end.
+            steps.complete_as(Completion::Skip);
+        }
         let due = connections.len() as u64;
-        Ok(JobPass::Ran { due, ran, acted }.into())
+        Ok(Done {
+            failed,
+            ..JobPass::Ran { due, ran, acted }.into()
+        })
     };
     run_steps_fenced(
         &TcgplayerOrders::SCHEDULE,
@@ -203,6 +256,22 @@ pub async fn run_tcgplayer_orders(
     .await
 }
 
+/// A failure that ends its item alone. One that ends the pass is an error again.
+/// A claim that another pass took over ends the connection's turn, not the job's.
+fn failure(steps: &Steps<'_>, item: String, error: Error) -> Result<Failed, Error> {
+    let code = match error {
+        Error::Lease if steps.active() => "claim-lost".into(),
+        error => match Fault::from(error) {
+            Fault::Ends(error) => return Err(error),
+            Fault::Failed(code) => code,
+        },
+    };
+    Ok(Failed {
+        item,
+        code: Some(code),
+    })
+}
+
 /// `publishEvidenceWithdrawals`: each names a pseudonym, never its seller.
 async fn publish_withdrawals(steps: &mut Steps<'_>) -> Result<u64, Error> {
     steps
@@ -213,8 +282,18 @@ async fn publish_withdrawals(steps: &mut Steps<'_>) -> Result<u64, Error> {
             let mut pending = pending.collect::<Result<Vec<(String, String)>, Error>>()?;
             pending.sort_unstable();
             let context = acting("acc_channels_system");
+            let stream =
+                |subject: &str| format!("channels.seller-market-evidence-withdrawn-{subject}");
+            // A subject is withdrawn once. Queued again, it only leaves the queue.
+            let streams: Vec<_> = pending.iter().map(|(subject, _)| stream(subject)).collect();
+            let known = rows(handler, KNOWN, &[&streams]).await?;
+            let known = known.iter().map(|row| get(row, 0));
+            let known = known.collect::<Result<HashSet<String>, _>>()?;
             for (subject, reason) in &pending {
-                let stream = format!("channels.seller-market-evidence-withdrawn-{subject}");
+                let stream = stream(subject);
+                if known.contains(&stream) {
+                    continue;
+                }
                 let withdrawn = Decided {
                     kind: "channels.seller-market-evidence.withdrawn",
                     payload: json!({ "subject": subject, "reason": reason, "withdrawnAt": at }),
@@ -241,8 +320,13 @@ fn acting(account: &str) -> Context {
     }
 }
 
-/// `interpretConnection`: how many orders and pull summaries it interpreted.
-async fn interpret_connection(steps: &mut Steps<'_>, connection: &str) -> Result<u64, Error> {
+/// `interpretConnection`: how many orders and pull summaries it interpreted. One
+/// that failed is named in `failed`.
+async fn interpret_connection(
+    steps: &mut Steps<'_>,
+    connection: &str,
+    failed: &mut Vec<Failed>,
+) -> Result<u64, Error> {
     // It has had its turn even when it fails, so the others come before it.
     let account = steps
         .on(CHANNELS, async |handler: &mut Handler<'_>| {
@@ -273,7 +357,7 @@ async fn interpret_connection(steps: &mut Steps<'_>, connection: &str) -> Result
     let Some(claim) = claim else {
         return Ok(0);
     };
-    let interpreted = interpret_pending(steps, &claim).await;
+    let interpreted = interpret_pending(steps, &claim, failed).await;
     if interpreted != Err(Error::Drain) {
         steps
             .settle(CHANNELS, async |handler: &mut Handler<'_>| {
@@ -447,7 +531,7 @@ async fn admitted<'e>(
 /// An observation that is not settled.
 struct Read {
     id: String,
-    record: Option<Value>,
+    record: Value,
     revision: i64,
     sequence: i64,
     outcomes: Vec<Value>,
@@ -466,6 +550,8 @@ struct Sent {
 struct Stock {
     item: String,
     location: String,
+    /// None when an earlier release began recording the line.
+    listing: Option<String>,
 }
 
 impl Read {
@@ -493,32 +579,79 @@ impl Sent {
             stock: Stock {
                 item: text("inventoryItemId")?,
                 location: text("storageLocationId")?,
+                listing: value
+                    .get("listingId")
+                    .map(|_| text("listingId"))
+                    .transpose()?,
             },
         })
     }
 }
 
-async fn interpret_pending(steps: &mut Steps<'_>, claim: &Claim<'_>) -> Result<u64, Error> {
+/// Interprets the connection's reads. One that failed is set back behind the others of
+/// a pass, and the later reads of its order with it, because an order's first read is
+/// its sale. Where more wait than a pass takes, one in five is kept for those.
+async fn interpret_pending(
+    steps: &mut Steps<'_>,
+    claim: &Claim<'_>,
+    failed: &mut Vec<Failed>,
+) -> Result<u64, Error> {
     let (pending, late) = steps
         .on(CHANNELS, async |handler: &mut Handler<'_>| {
             let pending = rows(handler, PENDING, &[&claim.connection]).await?;
-            let pending = pending
-                .iter()
-                .map(Read::of)
-                .collect::<Result<Vec<_>, _>>()?;
             let document = handler.active_policy(policy::KEY, &now()?).await?;
             let late = policy::backdating_after(document.as_ref()).ok_or(Error::Handler)?;
             Ok((pending, late))
         })
         .await?;
-    let mut interpreted = 0;
-    for read in &pending {
-        if steps.elapsed() >= STARTING || !interpret(steps, claim, read, late).await? {
+    let (mut interpreted, mut failures) = (0, 0);
+    let mut stuck = HashSet::new();
+    for row in &pending {
+        if steps.elapsed() >= STARTING {
             break;
         }
-        interpreted += 1;
+        let order = numbered(row);
+        if order.as_ref().is_some_and(|order| stuck.contains(order)) {
+            continue;
+        }
+        let error = match interpret(steps, claim, row, late).await {
+            Ok(true) => {
+                interpreted += 1;
+                continue;
+            }
+            // The pass had no time left, which is no failure.
+            Ok(false) => break,
+            Err(error) => error,
+        };
+        let read: String = get(row, 0)?;
+        let item = format!("{}.{}", claim.connection, number(row, 6)?);
+        failed.push(failure(steps, item, error)?);
+        let marked = steps
+            .on(CHANNELS, async |handler: &mut Handler<'_>| {
+                claim.fence(handler).await?;
+                execute(handler, FAILED, &[&read]).await
+            })
+            .await;
+        if let Err(error) = marked {
+            // Another worker has the connection, or Channels' own database does not
+            // answer. The read is named already.
+            failure(steps, read, error)?;
+            break;
+        }
+        stuck.extend(order);
+        failures += 1;
+        if failures == FAILURES {
+            break;
+        }
     }
     Ok(interpreted)
+}
+
+/// The number of the order a read is of, also of one that says nothing else.
+fn numbered(row: &Row) -> Option<String> {
+    let record: Value = get(row, 2).ok()?;
+    let number = (record["kind"] == "order").then(|| record["orderNumber"].as_str())?;
+    number.map(str::to_owned)
 }
 
 /// Interprets one observation. False when the pass had no time to finish it:
@@ -526,18 +659,25 @@ async fn interpret_pending(steps: &mut Steps<'_>, claim: &Claim<'_>) -> Result<u
 async fn interpret(
     steps: &mut Steps<'_>,
     claim: &Claim<'_>,
-    read: &Read,
+    row: &Row,
     late: i64,
 ) -> Result<bool, Error> {
-    let Some(value) = &read.record else {
+    if matches!(get::<Option<Value>>(row, 2), Ok(None)) {
         return Ok(true);
-    };
-    let record = Record::read(value).ok_or(Error::State)?;
-    let (scope, plan) = steps
+    }
+    // By itself, so what fails after it leaves the observation begun: it takes no
+    // answer from then on, and its order's later reads wait behind it.
+    steps
         .on(CHANNELS, async |handler: &mut Handler<'_>| {
             claim.fence(handler).await?;
-            // From here on an answer is refused as busy, so one is read that stands.
-            one(execute(handler, BEGIN, &[&read.id, &read.revision]).await?)?;
+            let (id, revision) = (get::<&str>(row, 0)?, number(row, 4)?);
+            one(execute(handler, BEGIN, &[&id, &revision]).await?)
+        })
+        .await?;
+    let read = &Read::of(row)?;
+    let record = Record::read(&read.record).ok_or(Error::State)?;
+    let (scope, plan) = steps
+        .on(CHANNELS, async |handler: &mut Handler<'_>| {
             let scope = Scope {
                 account: claim.account,
                 connection: claim.connection,
@@ -586,6 +726,9 @@ struct Plan<'v> {
     whole: Whole,
     /// What a superseded read already says, which it goes on saying.
     kept: Option<Vec<Value>>,
+    /// The keys of the sales begun before the first read that says the order was
+    /// cancelled, which this one is. Inventory is told of them first.
+    withdrawn: Vec<Value>,
     lines: Vec<Planned<'v>>,
     /// The issues the seller answered, which do not open again.
     answered: Vec<String>,
@@ -610,6 +753,8 @@ struct Selling<'v> {
     started: bool,
     /// That attempt also kept where it sent it.
     sent: bool,
+    /// A read of the order says it was cancelled, though perhaps not this one.
+    cancelled: bool,
 }
 
 impl<'v> Plan<'v> {
@@ -642,6 +787,7 @@ impl<'v> Plan<'v> {
             });
         }
         let absorbed = allowed.map(|allowed| if asked { Absorbed::Sale } else { allowed });
+        let (cancelled, begun) = cancellation(handler, scope, order).await?;
         let sold_at = time::iso(order.sold).ok_or(Error::State)?;
         let sale = |(at, line)| {
             let named = !ambiguous(&order.lines, at);
@@ -719,6 +865,7 @@ impl<'v> Plan<'v> {
                             target.map(|target| Stock {
                                 item: target.item,
                                 location: target.location,
+                                listing: Some(target.listing),
                             })
                         }
                     };
@@ -733,6 +880,7 @@ impl<'v> Plan<'v> {
                             stock,
                             started,
                             sent: sent.is_some(),
+                            cancelled,
                         }),
                     }
                 }
@@ -741,6 +889,7 @@ impl<'v> Plan<'v> {
         Ok(Self {
             whole,
             kept,
+            withdrawn: begun,
             lines,
             answered,
             asked,
@@ -780,6 +929,32 @@ async fn history(
     });
     let others = others.collect::<Result<Vec<_>, Error>>()?;
     Ok(Rule::of(order, read.sequence, &others))
+}
+
+/// Whether any read of the order says it was cancelled and, for the first one that does,
+/// the keys of the sales begun before it. Inventory was told of those once such a read is
+/// settled, and hears of a later sale as it is made.
+async fn cancellation(
+    handler: &Handler<'_>,
+    scope: &Scope<'_>,
+    order: &Order<'_>,
+) -> Result<(bool, Vec<Value>), Error> {
+    let values: [&(dyn ToSql + Sync); 3] = [&scope.account, &scope.connection, &order.number];
+    let found = rows(handler, CANCELLATION, &values).await?;
+    let found = found.first().ok_or(Error::State)?;
+    let (cancelled, told): (bool, bool) = (get(found, 0)?, get(found, 1)?);
+    if !order.cancelled || told {
+        return Ok((cancelled, Vec::new()));
+    }
+    let begun = list(found, 2)?;
+    let key = |line: &Value| {
+        let part = |name: &str| line[name].as_str().ok_or(Error::State);
+        let (product, sku) = (part("productId")?, part("skuId")?);
+        let (account, connection) = (scope.account, scope.connection);
+        Ok(sale::key(account, connection, order.number, product, sku))
+    };
+    let keys = begun.iter().map(key).collect::<Result<_, Error>>()?;
+    Ok((cancelled, keys))
 }
 
 /// What the connection's cutoff allows the order to record.
@@ -831,8 +1006,15 @@ enum Sold {
     Unsure,
 }
 
-/// Records what the plan sells, line by line, and returns what the order says in
-/// the end. None when the pass had no time for all of it.
+/// Tells Inventory that TCGplayer cancelled the order of a sale. A sale it never recorded
+/// is none to it, and telling it again changes nothing.
+async fn withdraw(steps: &mut Steps<'_>, account: &str, key: &Value) -> Result<(), Error> {
+    let cancellation = Cancellation::read(account, key.clone()).ok_or(Error::Handler)?;
+    Ok(cancel_in_inventory(steps, &cancellation).await?)
+}
+
+/// Tells Inventory what was cancelled, records what the plan sells, line by line, and
+/// returns what the order says in the end. None when the pass had no time for all of it.
 async fn carry_out(
     steps: &mut Steps<'_>,
     claim: &Claim<'_>,
@@ -843,11 +1025,19 @@ async fn carry_out(
     let Plan {
         mut whole,
         kept,
+        withdrawn,
         lines,
         answered,
         asked,
         backdated,
     } = plan;
+    // Before anything says the read is done, so a stop in between only tells it again.
+    for key in &withdrawn {
+        if steps.elapsed() >= RECORDING {
+            return Ok(None);
+        }
+        withdraw(steps, claim.account, key).await?;
+    }
     let late = backdated.then_some(BACKDATED);
     let mut said = Vec::with_capacity(lines.len());
     for line in lines {
@@ -937,12 +1127,15 @@ impl Selling<'_> {
         if !self.sent {
             // Committed before Inventory is asked, so a later read of the order is
             // compared with this one even if the attempt stops there.
-            let sent = json!([{
+            let mut sent = json!({
                 "identity": identity,
                 "inventoryItemId": stock.item,
                 "storageLocationId": stock.location,
-            }]);
-            let sent = js::stringify(&sent);
+            });
+            if let Some(listing) = &stock.listing {
+                sent["listingId"] = listing.as_str().into();
+            }
+            let sent = js::stringify(&json!([sent]));
             steps
                 .on(CHANNELS, async |handler: &mut Handler<'_>| {
                     claim.fence(handler).await?;
@@ -950,7 +1143,7 @@ impl Selling<'_> {
                 })
                 .await?;
         }
-        let command = Command::read(&json!({
+        let mut command = json!({
             "accountId": claim.account,
             "inventoryItemId": stock.item,
             "storageLocationId": stock.location,
@@ -960,12 +1153,19 @@ impl Selling<'_> {
             "currencyCode": "USD",
             "soldAt": sold,
             "connectionAuditReference": claim.connection,
-        }))
-        .ok_or(Error::Handler)?;
+        });
+        if let Some(listing) = &stock.listing {
+            command["listingId"] = listing.as_str().into();
+        }
+        let command = Command::read(&command).ok_or(Error::Handler)?;
         let committed = match record_in_inventory(steps, &command).await? {
             Recorded::Committed(sale) => js::stringify(&sale),
             Recorded::Conflict => return Ok(Sold::Refused),
         };
+        // An earlier read of the order can be the last to finish.
+        if self.cancelled {
+            withdraw(steps, claim.account, &sale.key).await?;
+        }
         steps
             .settle(CHANNELS, async |handler: &mut Handler<'_>| {
                 claim.fence(handler).await?;

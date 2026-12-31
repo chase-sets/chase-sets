@@ -210,6 +210,18 @@ describeDb("resuming listings TCGplayer never confirmed (synthetic, no provider 
     expect(await stopped()).toEqual([]);
   });
 
+  it("sends a refused change the seller asked for again, whatever Live shows", async () => {
+    at(0);
+    await unconfirmed("asked");
+    await h.db.query("UPDATE channel_outbound_lanes SET blocked_reason='policy-rejected'");
+    await queueAgain("repush");
+    await live(10, { asked: 1 });
+    at(11);
+    expect(await resume()).toBe(1);
+    expect(await stopped()).toEqual([]);
+    expect(await operations("asked")).toEqual(["desired-state failed", "repush pending"]);
+  });
+
   it("sends the same change already queued instead of adding another", async () => {
     at(0);
     await unconfirmed("queued");

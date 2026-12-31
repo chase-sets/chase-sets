@@ -1,7 +1,7 @@
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, insert } from "./callers";
-import { readable, type Answer, type Ask } from "./compare";
+import { readable, type Answer } from "./compare";
 import { addressWords, eventsOf, seedStreams, type Appended, type Stored } from "./fulfillment-histories";
 import { ago, day, hour, minute } from "./times";
 
@@ -12,11 +12,12 @@ const tracking = "parity-tracking-words";
 export const returnSecrets = [tracking, addressWords];
 
 /** Facilities by what is there. */
-const facilities = {
+export const facilities = {
   busy: "fac_parity busy",
   tidy: "fac_parity_tidy",
   unnamed: "fac_parity_unnamed",
   odd: "fac_parity_odd",
+  open: "fac_parity_open",
   none: "fac_parity_none",
 } as const;
 const numbers = '{"whole":1.0,"small":1e-7,"large":1e21,"exact":12345678901234567890,"minus":-0.0}';
@@ -72,6 +73,48 @@ const parcels = {
   empty: 35,
   nowhere: 41,
 } as const;
+
+/** Returns at a facility whose people change them, by what is special about each. */
+export const open = {
+  ready: 60,
+  untaken: 61,
+  bare: 62,
+  other: 63,
+  early: 64,
+  undated: 65,
+  misdated: 66,
+  ended: 67,
+  again: 68,
+  nobody: 69,
+  type: 70,
+  metadata: 71,
+  held: 72,
+  overtaken: 73,
+  cut: 74,
+  lost: 75,
+  crowd: 76,
+  twice: 77,
+  twiceMore: 78,
+} as const;
+/** Parcels without a name at the same facility. */
+export const unnamed = {
+  known: 20,
+  done: 21,
+  bare: 22,
+  type: 23,
+  held: 24,
+  overtaken: 25,
+  cut: 26,
+  lost: 27,
+  crowd: 28,
+} as const;
+/** The tracking number of the first of those returns. */
+export const openTracking = "parity-open";
+const tracked: Readonly<Record<number, Row>> = {
+  [open.ready]: { tracking_identifier: openTracking },
+  [open.twice]: { tracking_identifier: "parity-open-twice" },
+  [open.twiceMore]: { tracking_identifier: "parity-open-twice" },
+};
 const returns: readonly Row[] = [
   returned(parcels.full, {
     affected_order_line_ids: [id("oln", 1), id("oln", 3), id("oln", 3), id("oln", 99)],
@@ -148,6 +191,7 @@ const returns: readonly Row[] = [
     returned(n, { facility_id: facilities.odd }),
   ),
   returned(parcels.nowhere, { facility_id: null }),
+  ...Object.values(open).map((n) => returned(n, { facility_id: facilities.open, ...tracked[n] })),
 ];
 
 const unidentified = (n: number, change: Row = {}) => ({
@@ -178,9 +222,11 @@ const packages: readonly Row[] = [
   unidentified(3, { measured_weight_ounces: "NaN" }),
   unidentified(5, { received_at: ago(4 * day), measured_weight_ounces: "1e3" }),
   unidentified(6, { facility_id: facilities.unnamed, measured_weight_ounces: "0" }),
+  ...Object.values(unnamed).map((n) => unidentified(n, { facility_id: facilities.open })),
 ];
 
-const streamOf = (n: number) => `fulfillment.return-shipment-${id("rsh", n)}`;
+export const streamOf = (n: number) => `fulfillment.return-shipment-${id("rsh", n)}`;
+export const unnamedStream = (n: number) => `fulfillment.unidentified-return-package-${id("urp", n)}`;
 const metadata = {
   correlationRemedyId: id("rem", 1),
   causationId: null,
@@ -226,7 +272,59 @@ const steps = [
   did("cancelled", { reason: "x", cancelledAt: ago(day) }),
 ];
 const taken = [requested(parcels.corrected), ...steps.slice(5, 8)];
+const takenIn = (n: number, change: Row = {}) => [
+  requested(n),
+  did("facility-intake-completed", { intake: { ...intake("expected"), ...change } }),
+];
+const named = (step: string, data: Row): Stored => [`fulfillment.unidentified-return-package.${step}.v1`, data];
+const recorded = (n: number) =>
+  named("recorded", {
+    unidentifiedPackageId: id("urp", n),
+    facilityId: facilities.open,
+    stationId: "station-1",
+    operatorUserId: id("usr", 9),
+    receivedAt: ago(3 * day),
+    packageCondition: "intact",
+    sealCondition: "intact",
+    measuredWeightOunces: null,
+    evidence: [{ attachmentId: `unidentified-${n}` }],
+    custodyIdentifier: `custody-${n}`,
+    notes: null,
+    owner: "facility",
+    nextAction: words,
+  });
+const reconciledTo = (n: number, to: number) =>
+  named("reconciled", {
+    unidentifiedPackageId: id("urp", n),
+    returnShipmentId: id("rsh", to),
+    reconciledByUserId: id("usr", 9),
+    reconciledAt: ago(day),
+    reason: words,
+  });
+/** What happened to each return and each parcel at that facility. One that is bare has no history. */
+const happened: readonly (readonly [n: number, events: readonly Stored[]])[] = [
+  ...[open.ready, open.held, open.overtaken, open.cut, open.lost, open.crowd].map((n) => [n, takenIn(n)] as const),
+  [open.untaken, [requested(open.untaken)]],
+  [open.other, [requested(open.other, 2, { remedyId: id("rem", 1) }), ...takenIn(open.other).slice(1)]],
+  [open.early, takenIn(open.early, { receivedAt: ago(-day) })],
+  [open.undated, takenIn(open.undated, { receivedAt: undefined })],
+  [open.misdated, takenIn(open.misdated, { receivedAt: "some day" })],
+  [open.ended, [requested(open.ended, 1), ...steps]],
+  [open.again, [...takenIn(open.again), requested(open.again)]],
+  [open.nobody, [requested(open.nobody, 2, { returnShipmentId: null })]],
+  [open.type, [...takenIn(open.type), did("parity-noted")]],
+  [open.metadata, [requested(open.metadata, 2, { metadata: null })]],
+];
+const unnamedHistories: readonly (readonly [n: number, events: readonly Stored[]])[] = [
+  ...[unnamed.known, unnamed.held, unnamed.overtaken, unnamed.cut, unnamed.lost, unnamed.crowd].map(
+    (n) => [n, [recorded(n)]] as const,
+  ),
+  [unnamed.done, [recorded(unnamed.done), reconciledTo(unnamed.done, open.ready)]],
+  [unnamed.type, [recorded(unnamed.type), named("parity-noted", {})]],
+];
 const appended: readonly Appended[] = [
+  ...happened.map(([n, events]) => ({ stream: streamOf(n), events })),
+  ...unnamedHistories.map(([n, events]) => ({ stream: unnamedStream(n), events })),
   { stream: streamOf(parcels.full), events: [requested(parcels.full), ...steps] },
   { stream: streamOf(parcels.first), events: [requested(parcels.first, 1)] },
   { stream: streamOf(parcels.corrected), events: taken },
@@ -295,10 +393,10 @@ export async function seedReturns(pool: PgTransactionalPool) {
   await seedStreams(pool, appended);
 }
 
-const base = "/operations/return-intake";
+export const base = "/operations/return-intake";
 const asking = (path: string, asked: Readonly<Record<string, string>>) => `${path}?${new URLSearchParams(asked)}`;
 const queue = (facilityId: string) => asking(base, { facilityId });
-const expected = (identifier: string | number, facilityId: string = facilities.busy) =>
+export const expected = (identifier: string | number, facilityId: string = facilities.busy) =>
   asking(`${base}/resolve`, {
     facilityId,
     identifier: typeof identifier === "number" ? id("rsh", identifier) : identifier,
@@ -414,22 +512,3 @@ export const staff = (bench: Bench) =>
     ["GET", expected(9_999), 404],
     ["GET", `${base}/resolve`, 400],
   ]);
-
-/** A change the TypeScript API makes is one more version. */
-export async function corrected(bench: Bench) {
-  const { compare, at } = bench;
-  const ask: Ask = at(expected(parcels.corrected), "platform admin");
-  const body = {
-    facilityId: facilities.busy,
-    correctionId: "00000000-0000-4000-8000-000000000001",
-    expectedVersion: taken.length,
-    reason: "Asked for",
-    owner: "facility",
-  };
-  const change = at(`${base}/${id("rsh", parcels.corrected)}/corrections`, "platform admin", { method: "POST", body });
-  await compare.same("a correction", 200, change, { relayed: true });
-  const { native } = await compare.same("after a correction", 200, ask);
-  const { version } = native.json<Resolved>();
-  compare.note("after a correction", version === taken.length + 1 ? null : `is version ${version}`);
-  await compare.same("the same correction again", 409, change, { relayed: true });
-}

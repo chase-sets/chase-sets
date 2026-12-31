@@ -111,6 +111,7 @@ dependencies = [
  "ryu-js",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 
@@ -119,6 +120,15 @@ name = "chase-sets-bounded-context-runtime"
 version = "0.1.0"
 dependencies = [
  "chase-sets-event-core-postgres-read-model",
+]
+
+[[package]]
+name = "chase-sets-commercial-terms-public-fee-windows"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "ryu-js",
+ "serde_json",
 ]
 
 [[package]]
@@ -151,11 +161,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-native-fresh-policy-window"
+version = "0.1.0"
+dependencies = [
+ "time",
+]
+
+[[package]]
+name = "chase-sets-platform-public-rate-limit-window"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-platform-runtime"
 version = "0.1.0"
 dependencies = [
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "chase-sets-platform-support-deadline-window"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "serde_json",
 ]
 
 [[package]]
@@ -175,16 +208,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-public-policy-values"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-public-presence-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
+ "chase-sets-native-fresh-policy-window",
+ "chase-sets-platform-public-rate-limit-window",
+ "chase-sets-platform-support-deadline-window",
  "chase-sets-projection-runner",
+ "chase-sets-public-policy-values",
+ "chase-sets-settlement-clearance-window",
+ "chase-sets-settlement-payout-policy-windows",
  "http",
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "chase-sets-settlement-clearance-window"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-policy-windows"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "serde_json",
 ]
 
 [[package]]

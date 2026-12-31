@@ -394,6 +394,12 @@ impl<'a> Handler<'a> {
         self.clock.map_or(most, |clock| clock.rest().min(most))
     }
 
+    /// Refuses work outside the database that can take `needed` when less than that is
+    /// left of the pass. The fact then rolls back, and the next pass begins with it.
+    pub fn time_for(&self, needed: std::time::Duration) -> Result<(), Error> {
+        self.clock.map_or(Ok(()), |clock| clock.time_for(needed))
+    }
+
     pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
         self.ready().await?;
         let client = self.db.client()?;
@@ -567,6 +573,19 @@ impl<'a> Handler<'a> {
     /// fact bound is a state error.
     pub async fn target_projection_applied(&self, key: &str) -> Result<bool, Error> {
         let (_, fact) = self.source.ok_or(Error::State)?;
+        self.target_projection_applied_event(key, &fact.id, &fact.stream, fact.position)
+            .await
+    }
+
+    /// The same asked of another event, which the applied fact names: its id,
+    /// its stream and its global position.
+    pub async fn target_projection_applied_event(
+        &self,
+        key: &str,
+        event: &str,
+        stream: &str,
+        position: i64,
+    ) -> Result<bool, Error> {
         let statement = self.prepare(PROJECTION_APPLIED).await?;
         let types = statement.params();
         if types.len() != 4
@@ -578,7 +597,7 @@ impl<'a> Handler<'a> {
             return Err(Error::State);
         }
         let rows = self
-            .query(&statement, &[&key, &fact.id, &fact.stream, &fact.position])
+            .query(&statement, &[&key, &event, &stream, &position])
             .await?;
         match rows.as_slice() {
             [row] => row

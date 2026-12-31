@@ -17,8 +17,8 @@ const captureBody = {
   productSummary: "Red dragon",
 };
 
-function captureRequest(anonymousOwnerId?: string): RequestInit {
-  const headers = new Headers({ "content-type": "application/json" });
+function captureRequest(anonymousOwnerId?: string, address = "198.51.100.41"): RequestInit {
+  const headers = new Headers({ "content-type": "application/json", "x-forwarded-for": address });
   if (anonymousOwnerId) {
     headers.set("x-collections-anonymous-saved-list-id", anonymousOwnerId);
   }
@@ -152,18 +152,18 @@ describe("Saved List composed actor boundary", () => {
     expect(createAnonymousIntent).not.toHaveBeenCalled();
   });
 
-  it("limits each opaque owner independently and preserves the aggregate policy surface", async () => {
+  it("limits each address, whatever owner ids it sends, and preserves the aggregate policy surface", async () => {
     const createAnonymousIntent = vi.fn(async () => ({ id: "sli_guest" }));
     const rateLimitPolicyResolver = vi.fn(async (_surface: string, defaults: RateLimitRule) => defaults);
     const app = buildApi({ discovery: { createAnonymousIntent }, rateLimitPolicyResolver });
 
     for (let requestNumber = 1; requestNumber <= 30; requestNumber += 1) {
-      const admitted = await app.request(capturePath, captureRequest("anon_owner_a"));
+      const admitted = await app.request(capturePath, captureRequest(`anon_owner_${requestNumber}`));
       expect(admitted.status, `request ${requestNumber}`).toBe(201);
     }
 
-    await expectRateLimited(await app.request(capturePath, captureRequest("anon_owner_a")));
-    expect((await app.request(capturePath, captureRequest("anon_owner_b"))).status).toBe(201);
+    await expectRateLimited(await app.request(capturePath, captureRequest("anon_owner_new")));
+    expect((await app.request(capturePath, captureRequest("anon_owner_new", "198.51.100.42"))).status).toBe(201);
     expect(createAnonymousIntent).toHaveBeenCalledTimes(31);
     expect(rateLimitPolicyResolver).toHaveBeenCalledWith("collections.saved-list.anonymous-capture", {
       max: 30,
@@ -176,10 +176,10 @@ describe("Saved List composed actor boundary", () => {
     expect(new Set(rateLimitPolicyResolver.mock.calls.map(([surface]) => surface))).toEqual(
       new Set(["collections.saved-list.anonymous-capture", "collections.saved-list.anonymous-capture-surface"]),
     );
-    expect(JSON.stringify(rateLimitPolicyResolver.mock.calls)).not.toContain("anon_owner");
+    expect(JSON.stringify(rateLimitPolicyResolver.mock.calls)).not.toMatch(/anon_owner|198\.51/);
   });
 
-  it("does not charge owner-limited requests and stops distinct owners at the aggregate ceiling", async () => {
+  it("does not charge address-limited requests and stops distinct addresses at the aggregate ceiling", async () => {
     const createAnonymousIntent = vi.fn(async () => ({ id: "sli_guest" }));
     const rateLimitPolicyResolver = vi.fn(async (surface: string, defaults: RateLimitRule) => {
       if (surface === "collections.saved-list.anonymous-capture") return { ...defaults, max: 1 };
@@ -189,9 +189,9 @@ describe("Saved List composed actor boundary", () => {
     const app = buildApi({ discovery: { createAnonymousIntent }, rateLimitPolicyResolver });
 
     expect((await app.request(capturePath, captureRequest("anon_owner_a"))).status).toBe(201);
-    await expectRateLimited(await app.request(capturePath, captureRequest("anon_owner_a")));
-    expect((await app.request(capturePath, captureRequest("anon_owner_b"))).status).toBe(201);
-    await expectRateLimited(await app.request(capturePath, captureRequest("anon_owner_c")));
+    await expectRateLimited(await app.request(capturePath, captureRequest("anon_owner_b")));
+    expect((await app.request(capturePath, captureRequest("anon_owner_c", "198.51.100.42"))).status).toBe(201);
+    await expectRateLimited(await app.request(capturePath, captureRequest("anon_owner_d", "198.51.100.43")));
     expect(createAnonymousIntent).toHaveBeenCalledTimes(2);
   });
 

@@ -2,12 +2,14 @@
 //! listens: a host that guessed would answer for the wrong server.
 
 use crate::{
+    agent_tools::NAME as AGENT_TOOLS,
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
     streams::{self, Control},
     wakes::Wakes,
 };
+use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
@@ -32,6 +34,8 @@ const HOSTS: &str = "HOSTS";
 /// with it set the route below is not native.
 const SUGGESTION_READER: &str = "DISCOVERY_SUGGESTION_READER_ORIGIN";
 const SUGGESTIONS: &str = "/api/marketplace/items/suggest";
+/// The search that asks Voyage what words mean, which takes a key.
+const SEARCH: &str = "/api/marketplace/items";
 
 /// The platform's own database, where the open streams of every process are counted. Without it, or
 /// where the TypeScript API counts them elsewhere, streams stay with that API.
@@ -53,6 +57,12 @@ pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
 pub const PLATFORM_OPERATIONS: &str = "platform-operations";
 
+/// The mounts that are no context, and have the control database as their own.
+const CONTROLLED: [&str; 2] = [
+    chase_sets_platform_control_api::NAME,
+    chase_sets_platform_control_api::health::NAME,
+];
+
 /// The databases of the contexts the enabled handlers read, and how their connections are kept.
 /// The names, defaults and fallback are the TypeScript API's.
 pub struct Databases {
@@ -70,10 +80,11 @@ impl fmt::Debug for Databases {
     }
 }
 
-#[derive(Debug)]
 pub struct Config {
     pub upstream: Upstream,
     pub ownership: Ownership,
+    /// The `GET` routes another setting leaves to the TypeScript API, and why.
+    pub handed_back: Vec<(&'static str, &'static str)>,
     /// Empty when no context is enabled.
     pub databases: Databases,
     /// What the enabled contexts read of the environment themselves.
@@ -82,6 +93,21 @@ pub struct Config {
     pub wakes: Wakes,
     /// None where streams stay with the TypeScript API.
     pub streams: Option<Control>,
+}
+
+impl fmt::Debug for Config {
+    /// Of the settings the names only, since one may be a key.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("upstream", &self.upstream)
+            .field("ownership", &self.ownership)
+            .field("handed_back", &self.handed_back)
+            .field("databases", &self.databases)
+            .field("settings", &self.settings.keys())
+            .field("patience", &self.patience)
+            .field("wakes", &self.wakes)
+            .finish()
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -94,6 +120,8 @@ pub enum ConfigRefused {
     MissingDatabase(String),
     /// A setting that an enabled context needs.
     MissingSetting(&'static str),
+    /// A setting that an enabled context cannot use, and why. The reason holds nothing of the value.
+    UnusableSetting(&'static str, &'static str),
     NotPositive(&'static str),
     NotBoolean(&'static str),
     /// A place would end before it is renewed.
@@ -112,6 +140,7 @@ impl fmt::Display for ConfigRefused {
             ),
             Self::MissingDatabase(name) => write!(f, "neither {name} nor DATABASE_URL is set"),
             Self::MissingSetting(name) => write!(f, "{name} is not set"),
+            Self::UnusableSetting(name, why) => write!(f, "{name} {why}"),
             Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
             Self::NotBoolean(name) => write!(f, "{name} must be true or false"),
             Self::RenewedTooLate => write!(f, "{RENEWAL_MS} must be less than {PLACE_MS}"),
@@ -168,9 +197,21 @@ impl Config {
             &set(EXCEPT).unwrap_or_default(),
         )
         .map_err(ConfigRefused::Ownership)?;
-        if set(SUGGESTION_READER).is_some() {
-            ownership.hand_back(&Method::GET, SUGGESTIONS);
-        }
+        let is_elsewhere = set(SUGGESTION_READER).is_some();
+        let cannot_search = !chase_sets_discovery_api::can_search(set);
+        let handed_back = [
+            (is_elsewhere, SUGGESTIONS, "another service answers it"),
+            (
+                cannot_search,
+                SEARCH,
+                "its settings lack a key or are wrong",
+            ),
+        ];
+        let handed_back = handed_back
+            .into_iter()
+            .filter(|(is_so, path, _)| *is_so && ownership.hand_back(&Method::GET, path))
+            .map(|(_, path, why)| (path, why))
+            .collect();
 
         if set(CURSOR_SECRET).is_some() {
             ownership.hand_back(&Method::GET, realtime::ACCOUNT);
@@ -223,13 +264,17 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // It reads the databases of the others.
-                .filter(|name| **name != realtime::NAME);
+                // The first reads the databases of the others, and the other two have none.
+                .filter(|name| ![realtime::NAME, AGENT_DOCUMENTS, AGENT_TOOLS].contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
-                let own = format!(
-                    "DATABASE_URL_{}",
-                    context.replace('-', "_").to_ascii_uppercase()
-                );
+                let own = if CONTROLLED.contains(context) {
+                    chase_sets_platform_control_api::DATABASE.to_owned()
+                } else {
+                    format!(
+                        "DATABASE_URL_{}",
+                        context.replace('-', "_").to_ascii_uppercase()
+                    )
+                };
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
@@ -245,6 +290,10 @@ impl Config {
                 }
                 None => {}
             }
+        }
+        if let Some(keys) = settings.get(SIGNING_KEYS) {
+            PublicKeys::read(keys)
+                .map_err(|why| ConfigRefused::UnusableSetting(SIGNING_KEYS, why))?;
         }
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
@@ -263,6 +312,7 @@ impl Config {
         Ok(Self {
             upstream,
             ownership,
+            handed_back,
             databases: Databases { urls, limits },
             settings,
             patience,
@@ -374,11 +424,92 @@ mod tests {
             native.settings,
             HashMap::from([("PHOTO_BASE_URL", "https://photos.test".to_owned())])
         );
+        // The databases' addresses and the settings, of which any may hold a secret.
         let said = format!("{native:?}");
-        assert!(
-            !said.contains("secret") && !said.contains("shared"),
-            "{said}"
+        assert!(said.contains("PHOTO_BASE_URL"));
+        for hidden in ["secret", "shared", "photos.test"] {
+            assert!(!said.contains(hidden), "{hidden}");
+        }
+    }
+
+    #[test]
+    fn the_control_database_has_a_name_of_its_own() {
+        let started = |more: &[(&str, &str)]| {
+            let enabled = (CONTEXTS, "platform-control,platform-health");
+            let vars = [&NATIVE[..], &[enabled], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rfind(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS).map(|told| {
+                let [url, same] = CONTROLLED.map(|name| told.databases.urls[name].clone());
+                assert_eq!(url, same);
+                url
+            })
+        };
+        let own = "postgresql://api@control:5432/control";
+        assert_eq!(
+            started(&[(chase_sets_platform_control_api::DATABASE, own)]).unwrap(),
+            own
         );
+        assert_eq!(started(&[]).unwrap(), NATIVE[3].1);
+        // Every context's own address says nothing of it.
+        let names = chase_sets_platform_control_api::CONTEXT.reads.iter();
+        let names: Vec<_> = names
+            .map(|name| {
+                format!(
+                    "DATABASE_URL_{}",
+                    name.replace('-', "_").to_ascii_uppercase()
+                )
+            })
+            .chain(["DATABASE_URL_PLATFORM_CONTROL".to_owned()])
+            .collect();
+        let others = names.iter().map(|name| (name.as_str(), own));
+        let without: Vec<_> = others.chain([("DATABASE_URL", "")]).collect();
+        assert_eq!(
+            started(&without).unwrap_err(),
+            ConfigRefused::MissingDatabase(chase_sets_platform_control_api::DATABASE.into())
+        );
+    }
+
+    #[test]
+    fn agent_documents_need_no_database_and_only_public_keys() {
+        let started = |keys: Option<&str>| {
+            let var = |name: &str| {
+                let value = match name {
+                    UPSTREAM => RELAYED.1,
+                    CONTEXTS => AGENT_DOCUMENTS,
+                    HOSTS => "chasesets.test",
+                    "DATABASE_URL_AUTH"
+                    | "DATABASE_URL_IDENTITY"
+                    | "DATABASE_URL_PLATFORM_OPERATIONS" => NATIVE[3].1,
+                    SIGNING_KEYS => return keys.map(str::to_owned),
+                    _ => return None,
+                };
+                Some(value.to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let public = format!(
+            r#""kty":"EC","crv":"P-256","kid":"merchant-1","x":"{0}","y":"{0}""#,
+            "a".repeat(43)
+        );
+        let with_keys = started(Some(&format!("[{{{public}}}]"))).unwrap();
+        assert!(with_keys.settings.contains_key(SIGNING_KEYS));
+        assert!(!format!("{:?}", with_keys.databases).contains(AGENT_DOCUMENTS));
+        assert!(started(None).unwrap().settings.is_empty());
+
+        // A key pair, which holds everything a public key does.
+        for member in ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] {
+            let refused = started(Some(&format!(r#"[{{{public},"{member}":"sealed"}}]"#)));
+            let refused = refused.unwrap_err();
+            assert!(
+                matches!(refused, ConfigRefused::UnusableSetting(SIGNING_KEYS, _)),
+                "{member}"
+            );
+            let said = format!("{refused} {refused:?}");
+            assert!(!said.contains("sealed") && !said.contains("merchant-1"));
+        }
     }
 
     #[test]
@@ -417,21 +548,50 @@ mod tests {
         assert_eq!(told("maybe"), Err(ConfigRefused::NotBoolean(NAME)));
     }
 
+    fn built(contexts: &str, more: &[(&str, &str)]) -> Config {
+        let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
+        let var = |name: &str| {
+            let mut set = vars.iter().rev();
+            let found = set.find(|(key, _)| *key == name);
+            found.map(|(_, value)| (*value).to_owned())
+        };
+        Config::from(var, crate::CONTEXTS).unwrap()
+    }
+
+    fn native(path: &str, contexts: &str, more: &[(&str, &str)]) -> bool {
+        let owned = built(contexts, more).ownership;
+        let route = owned.route(&Method::GET, path, None, &HeaderMap::new());
+        route.is_some()
+    }
+
+    #[test]
+    fn a_search_is_native_only_with_what_it_needs_to_search_by_meaning() {
+        const KEY: (&str, &str) = ("VOYAGE_API_KEY", "fixture-voyage-key");
+        for (more, is_native) in [
+            (&[][..], false),
+            (&[("VOYAGE_API_KEY", " ")], false),
+            (&[KEY], true),
+            (
+                &[KEY, ("DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS", "soon")],
+                false,
+            ),
+            (&[("DISCOVERY_SEARCH_EMBEDDINGS", "disabled")], true),
+            (&[("DISCOVERY_SEARCH_RESCUE", "off")], true),
+        ] {
+            let config = built("discovery", more);
+            assert_eq!(native(SEARCH, "discovery", more), is_native);
+            let told: Vec<_> = config.handed_back.iter().map(|(path, _)| *path).collect();
+            assert_eq!(told, if is_native { vec![] } else { vec![SEARCH] });
+            assert!(!format!("{config:?}").contains(KEY.1));
+        }
+        assert!(built("", &[]).handed_back.is_empty());
+        let except = [(EXCEPT, "GET /api/marketplace/items")];
+        assert!(built("discovery", &except).handed_back.is_empty());
+        assert!(native("/api/marketplace/items/a", "discovery", &[]));
+    }
+
     #[test]
     fn suggestions_another_service_looks_up_are_not_native() {
-        let native = |path: &str, contexts: &str, more: &[(&str, &str)]| {
-            let vars = [&NATIVE[..], &[(CONTEXTS, contexts)], more].concat();
-            let var = |name: &str| {
-                let mut set = vars.iter().rev();
-                let found = set.find(|(key, _)| *key == name);
-                found.map(|(_, value)| (*value).to_owned())
-            };
-            let config = Config::from(var, crate::CONTEXTS).unwrap();
-            let owned = config.ownership;
-            owned
-                .route(&Method::GET, path, None, &HeaderMap::new())
-                .is_some()
-        };
         let another = [(SUGGESTION_READER, "http://suggestions:8080")];
         assert!(native(SUGGESTIONS, "discovery", &[]));
         assert!(native(
@@ -450,7 +610,7 @@ mod tests {
     fn streams_are_native_only_where_they_can_be_counted() {
         const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
-            let all = "catalog,discovery,pricing,realtime,settlement";
+            let all = "catalog,discovery,inventory,pricing,realtime,settlement";
             let set = [
                 (CONTEXTS, all),
                 ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),

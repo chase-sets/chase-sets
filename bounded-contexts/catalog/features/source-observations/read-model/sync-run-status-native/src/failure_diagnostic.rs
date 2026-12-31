@@ -1,7 +1,8 @@
 //! Support diagnostics for a terminal sync run. Stored errors and outcome
-//! reasons are untrusted; only fixed messages or field roots are emitted.
+//! reasons are untrusted; only fixed messages or field roots are emitted, and
+//! the refusals of `import_credits`, which are matched whole.
 
-use crate::{ChildStatus, RunStatus};
+use crate::{ChildStatus, RunStatus, import_credits::is_refusal};
 
 const EXTENSION_UNAVAILABLE: &str = "extension-unavailable";
 const EXTENSION_FAILURES: [&str; 5] = [
@@ -55,6 +56,9 @@ pub fn terminal_failure_diagnostic(
         RunStatus::Cancelled => "cancelled",
         _ => return None,
     };
+    if let Some(refused) = refusal(children) {
+        return Some(refused.to_owned());
+    }
     if children
         .iter()
         .any(|child| child.job_error == Some(EXTENSION_UNAVAILABLE))
@@ -118,6 +122,25 @@ pub fn terminal_failure_diagnostic(
         "Scope Sync Run ended {run_state}{}.",
         summary.unwrap_or_default()
     ))
+}
+
+/// Why the first import was not asked for, if nothing went wrong but that imports were refused for
+/// want of credits.
+fn refusal<'a>(children: &[FailureChild<'a>]) -> Option<&'a str> {
+    let mut ended = children.iter().filter(|child| {
+        matches!(
+            child.status,
+            ChildStatus::Failed | ChildStatus::Partial | ChildStatus::Cancelled
+        )
+    });
+    let refused = |child: &FailureChild<'a>| {
+        let has_job = child.job_error.is_some() || child.result.is_some();
+        child
+            .link_error
+            .filter(|words| !has_job && is_refusal(words))
+    };
+    let first = refused(ended.next()?)?;
+    ended.all(|child| refused(child).is_some()).then_some(first)
 }
 
 fn known_http_status(message: &str) -> Option<String> {

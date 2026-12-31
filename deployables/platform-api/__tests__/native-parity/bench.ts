@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   configureDefaultDurableJobStreamLimiter,
   createDurableJobStreamLimiterFromRealtime,
@@ -9,6 +12,7 @@ import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
 import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
+import { startVoyage, voyageKey, voyageKeyBehind, type Voyage } from "./voyage";
 
 export type Fixture = Readonly<{
   callers: Readonly<Record<CallerName, Caller>>;
@@ -21,6 +25,10 @@ type Grants = Readonly<Partial<Record<PlatformApiContextName, readonly string[]>
 /** The context whose routes are compared, and what they need. */
 export type Subject = Readonly<{
   context: PlatformApiContextName;
+  /** The native host's name for the routes that use the control tables, which are then in that context's database. */
+  control?: string;
+  /** The native host's name for routes that are no context's, where it has one of its own. */
+  mount?: string;
   /** What its paths begin with, where that is not its name. */
   prefix?: string;
   /** What the native host answers, where that is not the context alone. */
@@ -87,6 +95,8 @@ export type Bench = Readonly<{
   fixture: Fixture;
   databases: Databases;
   hosts: NativeHosts;
+  /** What stands in for the provider of embeddings, for every host. */
+  voyage: Voyage;
   /** Where each side is asked now. */
   ports: () => Ports;
   /** The native host that is in front now. */
@@ -104,13 +114,20 @@ export type Bench = Readonly<{
   close: () => Promise<void>;
 }>;
 
+/** Whose statements run or wait on the server, and who holds them up. Statements carry no values. */
+const activity = `SELECT datname, usename, application_name, pid, pg_blocking_pids(pid) AS blocked_by, state,
+    wait_event_type, wait_event, now() - xact_start AS in_transaction, now() - query_start AS asked_ago,
+    left(query, 400) AS statement
+  FROM pg_stat_activity WHERE datname IS NOT NULL AND pid <> pg_backend_pid() ORDER BY datname, query_start`;
+
 export async function openBench(
   config: ParityConfig,
   subject: Subject,
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
-  const { context, prefix = context, native: owned = context, others, projections, grants, seed } = subject;
-  const { hasStreams = false } = subject;
+  const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
+  const { native: owned = control ?? mount, hasStreams = false } = subject;
+  const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -146,14 +163,26 @@ export async function openBench(
       opened.push(async () => configureDefaultDurableJobStreamLimiter(undefined));
     }
     const { callers, secrets } = fixture!;
+    const voyage = await startVoyage();
+    opened.push(voyage.close);
+    const keys = { typescript: voyageKey, native: voyageKeyBehind } as const;
     const incumbent = (side: Side, only: boolean) =>
-      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), places);
+      startTypeScriptApi(
+        databases.urls[side],
+        only,
+        contexts.includes("marketplace"),
+        controlled,
+        false,
+        false,
+        places,
+        keys[side],
+      );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
     const behind = await incumbent("native", handledEvents);
     opened.push(behind.close);
     if (handledEvents) await runGroups(databases, alone, context);
-    const hosts = await nativeHosts(config, databases, behind.port, owned);
+    const hosts = await nativeHosts(config, databases, behind.port, owned, voyage, controlled);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
@@ -165,11 +194,17 @@ export async function openBench(
       native: { front: native.port, back: behind.port },
     });
     return {
-      compare: new Comparison(ports, handledEvents),
+      compare: new Comparison(ports, handledEvents, async (side) => {
+        const file = join(await mkdtemp(join(tmpdir(), "parity-silence-")), `${side}.json`);
+        const { rows } = await databases.on(side, context).query(activity);
+        await writeFile(file, JSON.stringify({ activity: rows, log: native.log().slice(-200_000) }, null, 2));
+        return file;
+      }),
       ports,
-      fixture: { callers, secrets },
+      fixture: { callers, secrets: [...secrets, voyageKey] },
       databases,
       hosts,
+      voyage,
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {

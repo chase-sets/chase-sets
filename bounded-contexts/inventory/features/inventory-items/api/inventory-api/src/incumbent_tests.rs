@@ -4,11 +4,15 @@
 
 use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, allocations, attempts, cards, certificates,
-    channel_sku_changes, channel_skus, collisions, holds, imports, items, location_changes,
-    mutations, offline_sales, receipts, recovered, recovered_changes, reductions, restock,
-    returned, stock,
+    channel_sku_changes, channel_skus, checkouts, collisions, holds, import_commits,
+    import_creates, import_rows, import_stock, imports, items, jobs, location_changes, mutations,
+    offline_sales, receipts, recovered, recovered_changes, reductions, restock, returned, stock,
+    stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
+use chase_sets_inventory_import_batch_jobs_runner::{
+    commit::EVIDENCE, conflicts::Conflict, csv::Unread,
+};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -20,7 +24,11 @@ const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
+const INTAKE_BODIES: &str = include_str!("../../stock-intake-request.ts");
+const INTAKE_COSTS: &str = include_str!("../../../domain/intake-cost.ts");
 const INTAKE_QUERIES: &str = include_str!("../../../read-model/stock-intake-queries.ts");
+const MARKET_PRICES: &str =
+    include_str!("../../../../../../pricing/features/offer-targets/read-model/queries.ts");
 const VERSIONING: &str = include_str!("../../../integrations/catalog/versioning.ts");
 const GRADED: &str = include_str!("../../../integrations/catalog/graded-selection.ts");
 const CARD_QUERIES: &str = include_str!("../../../integrations/catalog/queries.ts");
@@ -58,11 +66,19 @@ const HOLD_ROUTES: &str = include_str!("../../../../holds/api/route.ts");
 const IMPORT_ROUTES: &str = include_str!("../../../../import-batches/api/route.ts");
 const IMPORT_RUNTIME: &str = include_str!("../../../../import-batches/api/runtime.ts");
 const IMPORTS: &str = include_str!("../../../../import-batches/read-model/queries.ts");
+const SNAPSHOTS: &str = include_str!("../../../../import-batches/api/safe-snapshot.ts");
 const SHADOWS: &str = include_str!("../../../../import-batches/read-model/connector-shadows.ts");
 const REVIEW: &str = include_str!("../../../../import-batches/domain/import-batch-review.ts");
 const PROFILES: &str = include_str!("../../../../import-batches/domain/import-source-profiles.ts");
+const IMPORT_CSV: &str = include_str!("../../../../import-batches/domain/csv.ts");
 const HELD: &str = include_str!("../../../../import-batches/domain/row-held-reason.ts");
+const FIXES: &str = include_str!("../../../../import-batches/domain/row-resolve-conflict.ts");
+const SHADOW: &str = include_str!("../../../../import-batches/api/connector-shadow.ts");
 const JOB_KINDS: &str = include_str!("../../../../import-batches/domain/job-kinds.ts");
+const JOBS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const UNITS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const LEDGER_ROUTES: &str = include_str!("../../../../import-batches/api/ledger-route.ts");
 const LEDGER_READS: &str = include_str!("../../../../import-batches/read-model/ledger.ts");
 const LEDGER: &str = include_str!("../../../../import-batches/domain/ledger.ts");
@@ -101,6 +117,16 @@ const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.t
 const COLLISION: &str = include_str!("../../../../hold-collisions/domain/domain.ts");
 const HOLDS: &str = include_str!("../../../../holds/domain/domain.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../holds/api/runtime.ts");
+const HOLD_QUERIES: &str = include_str!("../../../../holds/read-model/queries.ts");
+const BUYERS: &str = include_str!(
+    "../../../../../../checkout/features/sessions/api/inventory-reservation-authority.ts"
+);
+const SESSIONS: &str =
+    include_str!("../../../../../../checkout/features/sessions/domain/domain.ts");
+const PREVIEWS: &str =
+    include_str!("../../../../../../checkout/features/sessions/domain/fulfillment-preview.ts");
+const CLIENT: &str =
+    include_str!("../../../../../../checkout/support/request-support/checkout-confirmation.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const RESERVATIONS: &str = include_str!("../../../../reservations/domain/domain.ts");
 const HISTORY: &str = include_str!("../../../../../support/runtime-support/stock-history.ts");
@@ -339,6 +365,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             IMPORT_ROUTES,
+            "  app.get(\"/jobs/:jobId/events\", async (c) => {",
+            "\n  });\n",
+            0xba5e_1a21_b474_9d1f,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "    listImportBatchJobEvents: (jobId,",
+            "\n",
+            0x1b43_2ee4_17a5_63dd,
+        ),
+        (
+            IMPORT_ROUTES,
             "function canReadJob(",
             "\n}\n",
             0xd787_2e41_ab67_acd4,
@@ -426,6 +464,242 @@ fn the_typescript_is_the_one_this_follows() {
             "export const INVENTORY_IMPORT_ROW_HELD_REASONS",
             "",
             0x9067_49d4_f76e_53a1,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.get(\"/templates/native-csv\", async (c) => {",
+            "\n  });\n",
+            0x94a8_370d_81e3_4af4,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.get(\"/exports/native-csv\", async (c) => {",
+            "\n  });\n",
+            0x8487_83bc_b866_dc88,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "    getNativeCsvTemplate: async (params) => {",
+            "\n    resolveAccountSkuMappingsToInventoryItems:",
+            0x22ae_06f7_0f1c_7ade,
+        ),
+        (
+            IMPORT_CSV,
+            "export const nativeInventoryImportCsvTemplateHeaders = [",
+            "\n/**\n",
+            0x5ce8_cca1_e513_550c,
+        ),
+        (
+            IMPORT_CSV,
+            "function nativeInventoryExportOptionColumns(",
+            "\nfunction parseRecords(",
+            0x7a21_fded_5769_43b2,
+        ),
+        (
+            QUERIES,
+            "export async function listNativeInventoryExportItems(",
+            "\n}\n",
+            0x12e0_a350_a485_2fe7,
+        ),
+        (
+            LEDGER_ROUTES,
+            "  app.get(\"/template.csv\", (c) =>",
+            "\n  );\n",
+            0xfd3d_7eba_6660_3e85,
+        ),
+        (
+            LEDGER,
+            "export const ledgerHeader =",
+            "\nconst columns",
+            0xc467_e135_12d0_f31a,
+        ),
+        (
+            IMPORT_ROUTES,
+            "const RESOLVE_ROW_KEYS = [",
+            "\nexport function inventoryImportBatchRoutes(",
+            0x6aa1_6814_2f59_e800,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.post(\"/:id/rows/:rowId/resolve\"",
+            "\n  });\n",
+            0xf0bf_010a_6fd7_1fda,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "function accountSkuMappingChoice(",
+            "\n/** Batch states a row fix may land in",
+            0x93a6_d06a_5af9_c79c,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "async function refreshBatchCounts(",
+            "\n}\n",
+            0x2e28_1be2_7f83_9324,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  async function persistAccountSkuMapping(",
+            "\n  }\n",
+            0xa1c6_8b7a_d727_6d9d,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  function rowForManualResolution(",
+            "\n  }\n",
+            0x455b_869a_a422_118c,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  async function resolveBatchRow(",
+            "\n  }\n",
+            0x0545_064f_ecbb_18b9,
+        ),
+        (
+            IMPORT_ROUTES,
+            "function ebayProblem(",
+            "\nfunction errorMessage(",
+            0xaed3_6ef4_6937_0490,
+        ),
+        (
+            IMPORT_ROUTES,
+            "async function parseCreateBatchRequest(",
+            "\n}\n",
+            0xa86e_0530_a294_d900,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x1012_5a35_13ad_9e98,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  async function ensureCreateBatchHeader(",
+            "\n  }\n",
+            0x8eb6_dbb8_1164_8ad5,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  function enqueueCreateWorkUnits(",
+            "\n  }\n",
+            0xa42d_b6b7_925b_33f2,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  async function enqueueCreateBatchJob(",
+            "\n  }\n",
+            0x81a5_768a_7569_76ba,
+        ),
+        (
+            SNAPSHOTS,
+            "export async function stageInventoryImportSnapshot(",
+            "\n}\n",
+            0xf225_1cac_73d0_c338,
+        ),
+        (
+            RECOVERY,
+            "    enqueueCreateBatchJob: (params, context) => {",
+            "\n    },\n",
+            0xc314_2efd_83e6_1bb6,
+        ),
+        (
+            INTENTS,
+            "    case \"import-create\": {",
+            "\n    }\n",
+            0x485b_32e6_335a_faf6,
+        ),
+        (
+            JOB_KINDS,
+            "export const INVENTORY_IMPORT_SNAPSHOT_JOB_KIND",
+            ";\n",
+            0x59a2_59d5_f5eb_2a21,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.post(\"/:id/commit\"",
+            "\n  });\n",
+            0x0848_3583_7f5e_4c68,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "/** Refuses accepted rows with one plain reason each",
+            "\n/** Refuses a row before it writes anything",
+            0xa4c4_4131_4ca9_0eeb,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  function commitInputRow(",
+            "\n  async function loadCommitInput(",
+            0x1828_ecdd_cd11_bab6,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "    enqueueCommitBatchJob: async (params, context) => {",
+            "\n    },\n",
+            0xa3bd_bc98_110a_a414,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "function replaceRowsByStock(",
+            "\n}\n",
+            0x0bd0_a2e6_513e_d6dd,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "function importBatchJobProgress(",
+            "\n}\n",
+            0xda96_1f3c_8801_122e,
+        ),
+        (
+            RECOVERY,
+            "    enqueueCommitBatchJob: (params, context) =>",
+            "\n  };\n",
+            0x53e0_b50f_e7bf_c3ed,
+        ),
+        (
+            INTENTS,
+            "    case \"import-commit\": {",
+            "\n    }\n",
+            0x38ba_537c_eae2_53d9,
+        ),
+        (
+            JOB_KINDS,
+            "export const INVENTORY_IMPORT_COMMIT_JOB_KIND",
+            ";\n",
+            0xf767_bfec_351f_c122,
+        ),
+        (
+            JOBS,
+            "  async function appendEvent(",
+            "\n  }\n",
+            0x6e45_a2d5_91b1_c244,
+        ),
+        (
+            JOBS,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x22fe_8d76_d8e2_9716,
+        ),
+        (
+            JOBS,
+            "function mapJobRow<",
+            "\nfunction readJobSnapshot<",
+            0x96aa_9963_47ff_7fdb,
+        ),
+        (
+            UNITS,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x98e5_1529_830d_8456,
+        ),
+        (FIXES, "/** Opaque row version", "", 0x90af_2f46_6f77_a325),
+        (INTENTS, "function options(", "\n}\n", 0x2570_ac72_8e90_e9f5),
+        (
+            INTENTS,
+            "    case \"import-resolve-row\": {",
+            "\n    }\n",
+            0xfaa3_7adf_9bf0_7fbf,
         ),
         (LEDGER_ROUTES, "const uuid =", ";\n", 0x4e66_8b44_f98f_d500),
         (
@@ -892,7 +1166,7 @@ fn the_typescript_is_the_one_this_follows() {
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0x4e7f_5b90_3ec9_ad23,
+            0x3b5b_afba_c7a5_6af5,
         ),
         (
             COLLISIONS,
@@ -959,8 +1233,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             SLABS,
             "export async function groupByCertificate<",
-            "export async function recordHeldCertificates(",
-            0x05b4_ca8b_1f8b_d281,
+            "",
+            0xb233_4518_c9a0_4e1d,
         ),
         (BOUNDARY, "  adjust: [", "\n  ],\n", 0xac65_def6_bdcc_fae6),
         (
@@ -1393,6 +1667,193 @@ fn the_typescript_is_the_one_this_follows() {
             "\n      ),\n",
             0x0297_6d5d_7b35_40d5,
         ),
+        (
+            INTAKE_ROUTES,
+            "const optionalText =",
+            "app.get(\"/cards\"",
+            0x7114_07a1_8451_566c,
+        ),
+        (
+            INTAKE_ROUTES,
+            "app.post(\"/cost-preview\", async (c) => {",
+            "\n  return app;",
+            0xf489_9874_f33a_c834,
+        ),
+        (
+            INTAKE,
+            "function stockIntakeItemId(",
+            "  return {\n",
+            0x8a6e_85f6_9ac4_1557,
+        ),
+        (
+            INTAKE,
+            "    previewIntakeCost: async (params) => {",
+            "",
+            0xd200_f179_6b12_9e9a,
+        ),
+        (
+            INTAKE_BODIES,
+            "export const stockIntakeFields = [",
+            "",
+            0x2db1_36eb_f69f_ec97,
+        ),
+        (
+            INTAKE_COSTS,
+            "export function parseStockIntakeCost(",
+            "",
+            0x9319_0a41_7c48_80be,
+        ),
+        (
+            INTAKE_QUERIES,
+            "export async function readIntakeCatalogItems(",
+            "\n}\n",
+            0x2cea_4aca_2f5f_5999,
+        ),
+        (
+            INTAKE_QUERIES,
+            "export async function findStockItemsByProduct(",
+            "",
+            0xfe5e_08ac_ea9f_1c09,
+        ),
+        (
+            COSTS,
+            "export function marketRateCents(",
+            "\n}\n",
+            0x2fee_a92c_d638_07e4,
+        ),
+        (
+            MONEY,
+            "export function allocateMoneyByLargestRemainder(",
+            "\n}\n",
+            0x7023_d46f_1089_3539,
+        ),
+        (
+            MARKET_PRICES,
+            "export async function loadCurrentMarketAmounts(",
+            "",
+            0xe340_00dc_9dd1_3bf0,
+        ),
+        (
+            BOUNDARY,
+            "  if (allowed === fields.intake)",
+            "\n",
+            0x1284_475f_fefd_af32,
+        ),
+        (
+            INTENTS,
+            "    case \"stock-intake\": {",
+            "\n    }\n",
+            0xb849_0a99_34bb_1d09,
+        ),
+        (
+            RECOVERY,
+            "    intakeStock: (params, context) =>",
+            "\n      ),\n",
+            0x118b_1d97_94b1_1544,
+        ),
+        (
+            HOLD_ROUTES,
+            "const CHECKOUT_RESERVATION_TTL_MS =",
+            "type InventoryHoldReadModel",
+            0x82e9_00f7_3f35_8e27,
+        ),
+        (
+            HOLD_ROUTES,
+            "function checkoutReservationHoldId(",
+            "export function inventoryHoldRoutes(",
+            0xd7a5_3044_7315_cd06,
+        ),
+        (
+            HOLD_ROUTES,
+            "export function inventoryCheckoutReservationRoutes(",
+            "",
+            0x6dc6_141d_c226_eff9,
+        ),
+        (
+            HOLD_QUERIES,
+            "export async function getInventoryHold(",
+            "",
+            0xb767_3a2e_a590_555e,
+        ),
+        (
+            HOLD_RUNTIME,
+            "  const lapsedCheckoutHoldOwner =",
+            "  const planCreateHold = async (",
+            0xd7cb_31aa_49f6_aa3e,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    expireDueCheckoutHolds: async (",
+            "    sweepDueCheckoutHolds: async (",
+            0x0260_3413_4906_e020,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    extendCheckoutHold: async (",
+            "    getHold: (holdId, accountId) =>",
+            0xd582_c560_eda4_abde,
+        ),
+        (
+            HOLDS,
+            "    case \"ReleaseInventoryHold\":\n      requireCreatedInventoryHold(",
+            "\n      ];\n",
+            0x139b_cc20_674c_16e1,
+        ),
+        (
+            HOLDS,
+            "    case \"ExpireInventoryHold\":\n      requireCreatedInventoryHold(",
+            "    default:",
+            0x5881_ff95_2865_a0d1,
+        ),
+        (
+            ATTEMPTS,
+            "export function withInventoryMutationTargetAccount(",
+            "\n}\n",
+            0x165e_83c2_b514_023a,
+        ),
+        (
+            ATTEMPTS,
+            "  async function child<T>(",
+            "\n  }\n",
+            0x6973_bebd_f64d_695b,
+        ),
+        (
+            BOUNDARY,
+            "  checkout: [",
+            "\n  restock:",
+            0x2fb3_d182_fad0_03c6,
+        ),
+        (
+            INTENTS,
+            "    case \"hold-release\": {",
+            "\n    }\n",
+            0xebb0_54fd_a327_5257,
+        ),
+        (
+            BUYERS,
+            "export function createCheckoutInventoryReservationAuthority(",
+            "\n}\n",
+            0x5b90_f314_3c93_c0fd,
+        ),
+        (
+            SESSIONS,
+            "export const evolveCheckoutSession:",
+            "",
+            0x061a_e2c4_fb06_a5fd,
+        ),
+        (
+            PREVIEWS,
+            "export function checkoutHoldLines(",
+            "\n}\n",
+            0x5def_06e5_d714_906c,
+        ),
+        // What it makes of an answer that is no answer.
+        (
+            CLIENT,
+            "async function recoverCheckoutInventoryWrite<",
+            "\n}\n",
+            0xf18d_3921_3579_fc0b,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1427,6 +1888,14 @@ fn a_kind_is_named_in_the_same_words() {
     assert_eq!(reasons, BTreeSet::from(here));
     let held = listed(HELD, "INVENTORY_IMPORT_ROW_HELD_REASONS = [", "]");
     assert_eq!(held, [imports::HELD]);
+    let codes = listed(FIXES, "importRowResolveConflictCodes = [", "]");
+    assert_eq!(codes, import_rows::CONFLICTS.map(|(code, _)| code));
+    for (code, message) in import_rows::CONFLICTS {
+        let line = format!("\n  {code}: \"{message}\",\n");
+        assert_eq!(FIXES.replace('\r', "").matches(&line).count(), 1, "{code}");
+    }
+    let open = listed(IMPORT_RUNTIME, "]> = new Set([", "]");
+    assert_eq!(open, import_rows::OPEN);
     let reasons = "inventoryCallerSelectableAdjustmentReasons = [";
     assert_eq!(listed(PAYLOADS, reasons, "]"), adjustments::REASONS);
     let channels = listed(PAYLOADS, "inventoryOfflineSaleChannels = [", "]");
@@ -1508,14 +1977,6 @@ fn a_returned_card_is_spoken_of_in_the_same_words() {
 
 const BASE: &str = "/api/inventory";
 
-/// A file, or a stream of events.
-const LEFT: [&str; 4] = [
-    "/api/inventory/import-batches/exports/native-csv",
-    "/api/inventory/import-batches/jobs/{jobId}/events",
-    "/api/inventory/import-batches/templates/native-csv",
-    "/api/inventory/switching-tools/template.csv",
-];
-
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 14] = [
     ("inventoryCatalogItemRoutes", CARD_ROUTES),
@@ -1532,18 +1993,6 @@ const PARTS: [(&str, &str); 14] = [
     ("inventoryHoldRoutes", HOLD_ROUTES),
     ("inventoryTurnaroundRoutes", TURNAROUND_ROUTES),
     ("inventoryCheckoutReservationRoutes", HOLD_ROUTES),
-];
-
-/// The changes the TypeScript goes on making.
-const LEFT_CHANGES: [&str; 8] = [
-    "POST /api/inventory/checkout-reservations",
-    "POST /api/inventory/checkout-reservations/{id}/extend",
-    "POST /api/inventory/checkout-reservations/{id}/release",
-    "POST /api/inventory/import-batches",
-    "POST /api/inventory/import-batches/{id}/commit",
-    "POST /api/inventory/import-batches/{id}/rows/{rowId}/resolve",
-    "POST /api/inventory/stock-intake",
-    "POST /api/inventory/stock-intake/cost-preview",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.
@@ -1596,14 +2045,11 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
     rules.filter(move |rule| (rule.method == Method::GET) == is_read)
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A read the TypeScript gains must be moved here.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
-    for left in LEFT {
-        assert!(!here(true).any(|rule| takes(rule.path, left)), "{left}");
-    }
-    let paths = here(true).map(|rule| rule.path).chain(LEFT);
-    let mut paths: Vec<String> = paths.map(|path| format!("GET {path}")).collect();
+fn every_read_is_here() {
+    let paths = here(true).map(|rule| format!("GET {}", rule.path));
+    let mut paths: Vec<String> = paths.collect();
     paths.sort_unstable();
     assert_eq!(paths, offered(&["get"]));
 }
@@ -1611,18 +2057,20 @@ fn every_read_is_here_or_left_on_purpose() {
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
 /// is no read.
 #[test]
-fn every_change_is_here_or_left_on_purpose() {
+fn every_change_is_here() {
     let named = here(false).map(|rule| {
-        let is_returned = rule.path.contains("/recovered-items/");
-        let needed = if is_returned {
-            "recovered-inventory.manage"
+        let needed = if rule.path.contains("/recovered-items/") {
+            Access::Permission("recovered-inventory.manage")
+        } else if rule.path.contains("/checkout-reservations") {
+            // A buyer's, signed in or a guest.
+            Access::AnyOf(&["orders.manage", "guest-checkout.manage"])
         } else {
-            "inventory.manage"
+            Access::Permission("inventory.manage")
         };
-        assert_eq!(rule.access, Access::Permission(needed));
+        assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
-    let mut named: Vec<String> = named.chain(LEFT_CHANGES.map(str::to_owned)).collect();
+    let mut named: Vec<String> = named.collect();
     named.sort_unstable();
     assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
 }
@@ -1809,6 +2257,14 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"inventory.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    for (key, told) in [
+        ("unavailable", checkouts::NOT_KEPT_TEXT),
+        ("extensionUnavailable", checkouts::NO_MORE_TIME_TEXT),
+        ("releaseUnavailable", checkouts::NOT_RELEASED_TEXT),
+    ] {
+        let line = format!("\"inventory.checkoutReservation.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     let line = format!("\"inventory.page.invalid\": \"{NOT_WHOLE}\",");
     assert_eq!(words.matches(&line).count(), 1);
     let mut said = vec![
@@ -1858,11 +2314,34 @@ fn a_caller_reads_the_same_words() {
         (ROUTES, offline_sales::NO_NOTE),
         (ROUTES, offline_sales::NO_MODE),
         (ROUTES, offline_sales::NOT_SURE),
+        (IMPORT_ROUTES, import_rows::NOT_A_FIX),
+        (IMPORT_RUNTIME, import_rows::CUSTOM),
+        (IMPORT_RUNTIME, imports::NOT_FOUND),
+        (IMPORT_RUNTIME, import_commits::EXPIRED),
+        (IMPORT_RUNTIME, import_commits::UNCHECKED),
+        (IMPORT_RUNTIME, import_commits::RUNNING),
+        (IMPORT_RUNTIME, import_commits::NOTHING),
+        (IMPORT_RUNTIME, import_commits::QUEUED),
+        (IMPORT_RUNTIME, import_commits::UNIT),
+        (IMPORT_RUNTIME, import_stock::CHANGED),
+        (JOB_KINDS, import_commits::KIND),
+        (ATTEMPTS, import_commits::NO_NAME),
+        (INTENTS, import_rows::TWICE),
+        (SHADOW, EVIDENCE),
         (HOLD_RUNTIME, holds::TOO_MANY),
         (HOLD_RUNTIME, holds::NOT_FOUND),
         (HOLD_RUNTIME, holds::NOT_BY_HAND),
         (HOLDS, holds::NOT_ACTIVE),
         (HOLDS, holds::NO_REASON),
+        (HOLDS, holds::NOT_A_CHECKOUTS),
+        (HOLDS, checkouts::NO_LINE),
+        (HOLDS, checkouts::NO_MORE),
+        (HOLDS, checkouts::NOT_LATER),
+        (HOLD_RUNTIME, checkouts::NOT_EXTENDABLE),
+        (HOLD_RUNTIME, checkouts::TAKEN),
+        (HOLD_ROUTES, checkouts::NOT_KEPT_TEXT),
+        (HOLD_ROUTES, checkouts::DIFFERENT),
+        (HOLD_ROUTES, checkouts::EXHAUSTED),
         (ALLOCATION, allocations::NO_MODE),
         (ALLOCATION, allocations::NO_LIST),
         (ALLOCATION, allocations::NOT_SHARED),
@@ -1874,6 +2353,21 @@ fn a_caller_reads_the_same_words() {
         (RESTOCK_RUNTIME, returned::DECIDED),
         (RESTOCK_RUNTIME, returned::CHANGED),
         (RESTOCK_HISTORY, returned::UNREADABLE),
+        (INTAKE_BODIES, stock_intake::NO_LINES),
+        (INTAKE_BODIES, stock_intake::NO_LINE),
+        (INTAKE_BODIES, stock_intake::NO_OPTIONS),
+        (COMMON, stock_intake::NOT_CLOSED),
+        (COSTS, stock_intake::NO_COST),
+        (INTAKE_COSTS, stock_intake::NO_RATE),
+        (INTAKE_COSTS, stock_intake::NO_TOTAL),
+        (INTAKE_COSTS, stock_intake::BELOW_ZERO),
+        (INTAKE_COSTS, stock_intake::NO_VALUE),
+        (INTAKE, stock_intake::NOTHING),
+        (INTAKE, stock_intake::GRADED),
+        (INTAKE, stock_intake::TWO_COSTS),
+        (INTAKE, stock_intake::ONLY_WITH_A_COST),
+        (INTAKE, stock_intake::NO_BASIS),
+        (INTAKE, stock_intake::TOO_DEAR),
     ];
     for rule in CONTEXT.mount.rules {
         said.push((API, rule.refusals.signed_out.unwrap()));
@@ -1885,6 +2379,98 @@ fn a_caller_reads_the_same_words() {
     let (_, late) = mutations::TIMED_OUT.split_once(": ").unwrap();
     assert!(EPOCHS.contains(&format!("\"{late}\"")));
     assert!(EPOCHS.contains("CONFIGURATION_EPOCH_STEP_TIMEOUT_MS = 5000;"));
-    let most = cards::TOO_MANY.replace("100", "${MAX_STOCK_INTAKE_LINES}");
-    assert!(INTAKE.contains(&most));
+    for told in [cards::TOO_MANY, stock_intake::TOO_MANY] {
+        assert!(INTAKE.contains(&told.replace("100", "${MAX_STOCK_INTAKE_LINES}")));
+    }
+    let copies = stock_intake::NOT_COUNTED.replace("10000", "${MAX_STOCK_INTAKE_QUANTITY}");
+    assert!(INTAKE.contains(&copies));
+    assert!(INTAKE.contains("MAX_STOCK_INTAKE_QUANTITY = 10_000;"));
+}
+
+/// The statements that leave work to the import jobs are the incumbent ones, and so is what is kept
+/// of a row for them.
+#[test]
+fn work_is_left_as_the_typescript_leaves_it() {
+    let flat = |text: &str| text.split_whitespace().collect::<String>();
+    let tables = |text: &str| {
+        let text = text.replace("${jobsTable}", "inventory_import_batch_jobs");
+        let text = text.replace("${eventsTable}", "inventory_import_batch_job_events");
+        flat(&text.replace("${workUnitsTable}", "inventory_import_batch_work_units"))
+    };
+    let (jobs, units) = (tables(JOBS), tables(UNITS));
+    let (add, columns) = jobs::ADD.split_once(" RETURNING ").unwrap();
+    assert!(jobs.contains(&flat(add)));
+    let listed = part(JOBS, "const DURABLE_JOB_COLUMNS =", ";\n");
+    let listed = listed.split('`').nth(1).unwrap();
+    assert_eq!(flat(columns), flat(listed));
+    assert!(jobs.contains(&flat(jobs::SAY)));
+    assert!(units.contains(&flat(jobs::SHARE)));
+    assert!(flat(IMPORT_RUNTIME).contains(&flat(import_commits::KEEP)));
+    let shadow = "CASE WHEN ${isConnectorShadowSql(\"$1\")} THEN '${CONNECTOR_SHADOW_STORED_STATUS}' ELSE 'uploaded' END";
+    let runtime = flat(IMPORT_RUNTIME).replace(&flat(shadow), "'uploaded'");
+    assert!(runtime.contains(&flat(import_creates::OPEN)));
+    assert!(flat(SNAPSHOTS).contains(&flat(import_creates::KEEP)));
+    // A row, its index and its proof come side by side here, and in one object there.
+    let mut rows = import_creates::KEEP_ROWS.to_owned();
+    for (here, there) in [
+        ("kept->'row',", "row - 'rowIndex' - 'proof',"),
+        ("kept->'row'", "row"),
+        ("kept->>'index'", "row->>'rowIndex'"),
+        ("kept->'proof'", "row->'proof'"),
+        ("AS kept", "AS row"),
+    ] {
+        assert!(rows.contains(here), "{here}");
+        rows = rows.replace(here, there);
+    }
+    assert!(flat(SNAPSHOTS).contains(&flat(&rows)), "{rows}");
+    assert!(IMPORT_RUNTIME.contains(&format!("\"{}\"", import_creates::QUEUED)));
+    assert!(JOB_KINDS.contains(&format!("\"{}\"", import_creates::KIND)));
+    for table in [
+        "jobsTable: \"inventory_import_batch_jobs\"",
+        "eventsTable: \"inventory_import_batch_job_events\"",
+        "workUnitsTable: \"inventory_import_batch_work_units\"",
+    ] {
+        assert!(IMPORT_RUNTIME.contains(table), "{table}");
+    }
+    assert!(JOBS.contains("\"durable_job_events\""));
+
+    let kept = part(IMPORT_RUNTIME, "  function commitInputRow(", "\n  }\n");
+    let kept = kept
+        .lines()
+        .filter_map(|line| line.trim().split_once(": row."));
+    let kept = kept.map(|(name, column)| {
+        assert_eq!(column, format!("{name},"));
+        name.to_owned()
+    });
+    assert_eq!(kept.collect::<Vec<_>>(), import_commits::KEPT);
+}
+
+/// What is wrong with a file is told in the words of `contracts/localization`.
+#[test]
+fn a_file_is_refused_in_the_incumbent_words() {
+    use Conflict::{Listing, Notation, Parent, Quantity, Slab};
+    let said = |name: &str| {
+        let name = format!("\"inventory.features.importBatches.api.route.{name}\":");
+        let (_, text) = WORDS.split_once(&name).unwrap();
+        text.split('"').nth(1).unwrap()
+    };
+    let unread = |why| import_creates::unread(why).into_owned();
+    for (name, told) in [
+        ("import.source.not.accepted", import_creates::UNREAD.into()),
+        ("csv.encoding", unread(Unread::Encoding)),
+        ("csv.headers", unread(Unread::Headers(7))),
+        ("csv.columns", unread(Unread::Columns(7))),
+        ("csv.quotes", unread(Unread::Quotes(7))),
+        ("csv.empty", import_creates::EMPTY.into()),
+        ("ebay.parent", import_creates::problem(Parent(7))),
+        ("ebay.notation", import_creates::problem(Notation(7))),
+        ("ebay.quantity", import_creates::problem(Quantity(7))),
+        ("ebay.slab", import_creates::problem(Slab(7, 9))),
+        ("ebay.listing", import_creates::problem(Listing(7, 9))),
+        ("ebay.more", import_creates::more(7)),
+    ] {
+        let text = said(name).replace("{row}", "7").replace("{count}", "7");
+        let text = text.replace("{first}", "7").replace("{second}", "9");
+        assert_eq!(told, text, "{name}");
+    }
 }

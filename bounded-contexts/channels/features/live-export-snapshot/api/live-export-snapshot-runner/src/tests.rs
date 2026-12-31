@@ -740,7 +740,8 @@ fn the_statements_are_the_incumbents() {
         (
             RUNTIME,
             &[
-                UNNOTED, PAYLOAD, NOTED, UNREAD, ACCOUNT, CURSOR, CLAIM, FENCE, RELEASE, MOVE,
+                UNNOTED, TRIED, PAYLOAD, NOTED, UNREAD, SCANNED, ACCOUNT, CURSOR, CLAIM, FENCE,
+                RELEASE, MOVE,
             ][..],
         ),
         (
@@ -856,7 +857,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "runtime.ts",
             RUNTIME,
-            "136fc4088b9ba885d47efbd03be44fbab010c1a8c918ce34456def21cca8ed30",
+            "1de5680ec3a0f88495cd8948d33a504c7b64158dd9efa695c33241f37c7e8ea8",
         ),
         (
             "listing-links.ts",
@@ -939,7 +940,7 @@ fn the_decisions_are_the_incumbents() {
                 "export async function readStoppedListings(",
                 "/** What a seller is waiting on",
             ),
-            "5723ef3388fce6354edd54df3cd7a76ea46f7f6c2cb2ff0f16114c4cceca08da",
+            "cb9d021f9a1c19321ff0e5af264fc5929c8076c7b1f8a2cb9040e36d06624483",
         ),
         (
             "clearOutboundLane",

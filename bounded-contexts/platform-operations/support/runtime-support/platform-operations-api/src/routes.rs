@@ -2,13 +2,15 @@
 //! route files it mounts.
 
 use crate::{
-    NAME, alerts, attention, comparisons, feedback,
+    NAME, alerts, attention, comparisons,
+    doc_reviews::{self, Cited},
+    feedback,
     moderation::{self, Target},
     operators,
     participants::{self, Act, Attempt},
     parties::{self, Party},
     policies::{self, Policy},
-    queue, reported,
+    queue, remedies, remedy_policy, reported,
     saying::{self, Maker, Step},
 };
 use chase_sets_api_mounts::{
@@ -41,6 +43,9 @@ const NOTE: &str = "/api/experience/platform-feedback/{id}/notes";
 const REVIEW: &str = "/api/experience/platform-feedback/{id}/review";
 const ARCHIVE: &str = "/api/experience/platform-feedback/{id}/archive";
 const TERMS: &str = "/api/platform/commercial-terms-attention";
+const DOC_REVIEWS: &str = "/api/platform/public-doc-reviews";
+const DOC_REVIEWED: &str =
+    "/api/platform/public-doc-reviews/{locale}/{articleSlug}/{policyKey}/confirm";
 const RECONCILIATION: &str = "/api/platform/insights/ops/reconciliation-runs";
 const LIMITS: &str = "/api/platform/rate-limit-policy";
 const LIMIT: &str = "/api/platform/rate-limit-policy/{id}";
@@ -51,16 +56,31 @@ const FLOWS: &str = "/api/marketplace/support-requests/flows";
 const PURCHASES: &str = "/api/marketplace/support-requests/purchases";
 const SALES: &str = "/api/marketplace/support-requests/sales";
 const CASE: &str = "/api/marketplace/support-requests/{id}";
+const RESPOND: &str = "/api/marketplace/support-requests/{id}/responses";
+const ACCEPT: &str = "/api/marketplace/support-requests/{id}/offers/{offerId}/accept";
+const RESOLVE: &str = "/api/marketplace/support-requests/{id}/resolve";
 const DECLINE: &str = "/api/marketplace/support-requests/{id}/offers/{offerId}/decline";
 const ESCALATE: &str = "/api/marketplace/support-requests/{id}/escalate";
 const CANCEL: &str = "/api/marketplace/support-requests/{id}/cancel";
 const CLOSE: &str = "/api/marketplace/support-requests/{id}/close";
 const DISPUTE: &str = "/api/marketplace/support-requests/{id}/return-condition-dispute";
 const LATE_ONES: &str = "/api/marketplace/support-requests/ops/escalate-overdue";
+const OPS_RESPOND: &str = "/api/marketplace/support-requests/ops/{id}/responses";
+const OPS_RESOLVE: &str = "/api/marketplace/support-requests/ops/{id}/resolve";
 const OPS_ESCALATE: &str = "/api/marketplace/support-requests/ops/{id}/escalate";
 const OPS_CANCEL: &str = "/api/marketplace/support-requests/ops/{id}/cancel";
 const OPS_CLOSE: &str = "/api/marketplace/support-requests/ops/{id}/close";
 const OPS_DELIVER: &str = "/api/marketplace/support-requests/ops/{id}/return-delivery";
+const RETURN: &str = "/api/marketplace/support-requests/ops/{id}/return-refund/release";
+const PREVIEW: &str = "/api/marketplace/support-requests/ops/{id}/remedy-proposals/preview";
+const PROPOSE: &str = "/api/marketplace/support-requests/ops/{id}/remedy-proposals";
+const APPROVE: &str = "/api/marketplace/support-requests/ops/{id}/remedy-proposals/approve";
+const CORRECT: &str = "/api/marketplace/support-requests/ops/{id}/remedy-corrections";
+const EFFECTS: &str = "/api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects";
+const RETRY: &str =
+    "/api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/retry";
+const WAIVE: &str =
+    "/api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/override";
 
 const fn read(path: &'static str, access: Access, refusals: Refusals, waits: Waits) -> Rule {
     Rule {
@@ -119,6 +139,14 @@ const fn change(path: &'static str, access: Access) -> Rule {
     post(path, access, EXPERIENCE)
 }
 
+/// The TypeScript has no words for these either. About the help pages it sends no body at all.
+const UNSAID: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
+};
+const POLICIES_VIEW: Access = Access::Permission("platform-policy.view");
+const POLICIES_MANAGE: Access = Access::Permission("platform-policy.manage");
+
 const LIMITS_MANAGE: Access = Access::Permission("security.platform.manage");
 const OF_LIMITS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -155,6 +183,13 @@ const fn by_support(path: &'static str) -> Rule {
     post(path, DEADLINES_MANAGE, OF_CASES)
 }
 
+/// What becomes of a remedy, for each step of which there is a permission.
+const fn of_remedy(path: &'static str, permission: &'static str) -> Rule {
+    post(path, Access::Permission(permission), OF_CASES)
+}
+
+const APPROVERS: Access = Access::AnyOf(&[remedy_policy::APPROVE, remedy_policy::APPROVE_ELEVATED]);
+
 const FEEDBACK_VIEW: Access = Access::Permission("platform-feedback.view");
 const FEEDBACK_EXPORTS: Access = Access::Permission("platform-feedback.export");
 const FEEDBACK_MANAGE: Access = Access::Permission("platform-feedback.manage");
@@ -183,15 +218,9 @@ pub static CONTEXT: Context = Context {
             change(NOTE, FEEDBACK_MANAGE),
             change(REVIEW, FEEDBACK_MANAGE),
             change(ARCHIVE, FEEDBACK_MANAGE),
-            read(
-                TERMS,
-                Access::Permission("platform-policy.view"),
-                Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
-                Waits::All,
-            ),
+            read(TERMS, POLICIES_VIEW, UNSAID, Waits::All),
+            read(DOC_REVIEWS, POLICIES_VIEW, UNSAID, Waits::All),
+            post(DOC_REVIEWED, POLICIES_MANAGE, UNSAID),
             read(
                 RECONCILIATION,
                 Access::Permission("insights-dashboards.view"),
@@ -211,16 +240,29 @@ pub static CONTEXT: Context = Context {
             of_cases(PURCHASES, "support.view"),
             of_cases(SALES, "support.view"),
             of_cases(CASE, "support.view"),
+            by_party(RESPOND),
+            by_party(ACCEPT),
+            by_party(RESOLVE),
             by_party(DECLINE),
             by_party(ESCALATE),
             by_party(CANCEL),
             by_party(CLOSE),
             by_party(DISPUTE),
             by_support(LATE_ONES),
+            by_support(OPS_RESPOND),
+            by_support(OPS_RESOLVE),
             by_support(OPS_ESCALATE),
             by_support(OPS_CANCEL),
             by_support(OPS_CLOSE),
             by_support(OPS_DELIVER),
+            by_support(RETURN),
+            of_remedy(PREVIEW, remedy_policy::PROPOSE),
+            of_remedy(PROPOSE, remedy_policy::PROPOSE),
+            post(APPROVE, APPROVERS, OF_CASES),
+            of_remedy(RETRY, remedy_policy::RETRY),
+            of_remedy(CORRECT, remedy_policy::CORRECT),
+            of_remedy(EFFECTS, remedy_policy::OVERRIDE_RETURN),
+            of_remedy(WAIVE, remedy_policy::WAIVE),
         ],
         relayed: &[],
 
@@ -244,7 +286,7 @@ const fn from(source: &'static str, checkpoint: &'static str) -> Subscription {
 }
 
 /// In the order the TypeScript API runs them, which is how it names those that are behind.
-const PROJECTIONS: &[Projection] = &[
+pub const PROJECTIONS: &[Projection] = &[
     projection(
         "experience-platform-feedback-projection",
         &[from(
@@ -445,6 +487,7 @@ impl Routes {
             FEEDBACK_EXPORT => feedback::export(db, query).await,
             FEEDBACK_ONE => feedback::detail(db, named("id")).await,
             TERMS => attention::read(db).await,
+            DOC_REVIEWS => doc_reviews::pending(db).await,
             RECONCILIATION => comparisons::runs(db, query).await,
             LIMITS => reads::current(db, Policy::Limits).await,
             LIMIT => of_policy(Policy::Limits).await,
@@ -480,13 +523,16 @@ impl Routes {
 
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.db;
-        let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let caller = call.signed_in()?.clone();
+        let maker = Maker::new(&caller, call.trace.clone(), call.commits.clone());
         let id = call.params.get("id");
         let target = Target {
             kind: call.params.get("targetType"),
             id: call.params.get("targetId"),
         };
         let act = match rule.path {
+            RESPOND => Some(Act::Respond),
+            ACCEPT => Some(Act::Accept),
             DECLINE => Some(Act::Decline),
             ESCALATE => Some(Act::Escalate),
             CANCEL => Some(Act::Cancel),
@@ -501,7 +547,16 @@ impl Routes {
             OPS_CLOSE => {
                 return operators::step(db, operators::Step::Close, id, &json!({}), &maker).await;
             }
+            RETURN => return remedies::release_return(db, id, &maker).await,
             TAKE => return moderation::acknowledge(db, target, &maker).await,
+            DOC_REVIEWED => {
+                let cited = Cited {
+                    locale: call.params.get("locale"),
+                    article: call.params.get("articleSlug"),
+                    policy: call.params.get("policyKey"),
+                };
+                return doc_reviews::confirm(db, cited, &maker).await;
+            }
             REVIEW => return saying::step(db, Step::Review, id, &maker).await,
             ARCHIVE => return saying::step(db, Step::Archive, id, &maker).await,
             _ => {}
@@ -511,6 +566,26 @@ impl Routes {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
+        let step = match rule.path {
+            PREVIEW => Some(remedies::Step::Preview),
+            PROPOSE => Some(remedies::Step::Propose),
+            APPROVE => Some(remedies::Step::Approve),
+            RETRY => Some(remedies::Step::Retry),
+            CORRECT => Some(remedies::Step::Correct),
+            EFFECTS => Some(remedies::Step::Release),
+            WAIVE => Some(remedies::Step::Waive),
+            _ => None,
+        };
+        if let Some(step) = step {
+            let body = coerce::parse(&body);
+            let body = body.ok_or_else(|| Failed("a body is no JSON".into()))?;
+            let path = remedies::Path {
+                request: id,
+                remedy: call.params.get("remedyId"),
+                effect: call.params.get("effect"),
+            };
+            return remedies::step(db, step, path, &body, &caller, &maker).await;
+        }
         let step = match rule.path {
             OPS_ESCALATE => Some(operators::Step::Escalate),
             OPS_CANCEL => Some(operators::Step::Cancel),
@@ -523,6 +598,14 @@ impl Routes {
             let body = coerce::parse(&body).or_else(|| is_optional.then(|| json!({})));
             let body = body.ok_or_else(|| Failed("a body is no JSON".into()))?;
             return operators::step(db, step, id, &body, &maker).await;
+        }
+        if [OPS_RESPOND, OPS_RESOLVE, RESOLVE].contains(&rule.path) {
+            let body = coerce::parse(&body);
+            let body = body.ok_or_else(|| Failed("a body is no JSON".into()))?;
+            return match rule.path {
+                OPS_RESPOND => operators::respond(db, id, &body, &maker).await,
+                path => operators::resolve(db, id, &body, path == RESOLVE, &maker).await,
+            };
         }
         if rule.path == LATE_ONES {
             let body = coerce::parse(&body).unwrap_or_else(|| json!({}));
@@ -590,7 +673,7 @@ mod tests {
 
     /// Whether a buyer or a seller does something here, who is told of a failure and not only that there was one.
     fn is_of_party(rule: &Rule) -> bool {
-        rule.access == Access::Permission("support.manage")
+        rule.access == Access::Permission("support.manage") && rule.path != RESOLVE
     }
 
     /// What a route answers over a database that never does.
@@ -605,7 +688,7 @@ mod tests {
 
     /// Enough for every other change that has a body.
     const SAID: &str = r#"{"rating":1,"topic":"other","workflow":"offer-submit","sourceRoutePath":"/",
-        "body":"One.","feedbackIds":["pfb_1"]}"#;
+        "body":"One.","feedbackIds":["pfb_1"],"effect":"operator-release","idempotencyKey":"k"}"#;
 
     async fn asked(rule: &'static Rule, query: &str, body: String) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
@@ -627,6 +710,7 @@ mod tests {
             permissions: Vec::new(),
         };
         let path = rule.path.replace("{targetType}", "listing");
+        let path = path.replace("{remedyId}", "rmd_1");
         let path = match is_of_party(rule) {
             true => path.replace("{id}", "sup_1"),
             false => path,
@@ -695,13 +779,29 @@ mod tests {
     async fn a_body_nobody_can_read_changes_nothing() {
         for rule in CONTEXT.mount.rules {
             if rule.method == Method::GET
-                || matches!(rule.path, REVIEW | ARCHIVE | TAKE | OPS_CLOSE)
+                || matches!(
+                    rule.path,
+                    REVIEW | ARCHIVE | TAKE | DOC_REVIEWED | OPS_CLOSE | RETURN
+                )
             {
                 continue;
             }
             if matches!(
                 rule.path,
-                OPS_ESCALATE | OPS_CANCEL | OPS_DELIVER | LATE_ONES
+                OPS_ESCALATE
+                    | OPS_CANCEL
+                    | OPS_DELIVER
+                    | OPS_RESPOND
+                    | OPS_RESOLVE
+                    | RESOLVE
+                    | PREVIEW
+                    | PROPOSE
+                    | APPROVE
+                    | RETRY
+                    | CORRECT
+                    | EFFECTS
+                    | WAIVE
+                    | LATE_ONES
             ) {
                 let told = asked(rule, "", "{".into()).await;
                 assert!(told.is_err(), "{}", rule.path);

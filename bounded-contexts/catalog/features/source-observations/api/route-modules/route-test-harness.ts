@@ -52,6 +52,11 @@ export function rolloutDenied(
   return new CatalogIntegrationRolloutControlError(decision);
 }
 
+/** What a test that names no jobs under way gets. */
+const noBlockingJobs: Partial<SourceObservationRouteServices> = {
+  listProfileLifecycleBlockingJobs: async () => ({ count: 0, jobs: [] }),
+};
+
 export function buildApp(
   services: SourceObservationRouteServices,
   profileVersions?: CatalogProviderIntegrationProfileVersionStore,
@@ -71,7 +76,7 @@ export function buildApp(
   app.route(
     "/source-observations",
     sourceObservationRoutes(
-      services,
+      { ...noBlockingJobs, ...services },
       profileVersions,
       readCountSpend,
       listRefreshSchedules,
@@ -87,7 +92,7 @@ export function mutableProfileStore(
   initialRecords: readonly CatalogProviderIntegrationProfileVersionRecord[] = catalogProviderIntegrationProfileVersions,
 ): CatalogProviderIntegrationProfileVersionStore {
   let records: CatalogProviderIntegrationProfileVersionRecord[] = [...initialRecords];
-  return {
+  const store: CatalogProviderIntegrationProfileVersionStore = {
     seedProfileVersions: async () => records,
     upsertProfileVersion: async (version, guard) => {
       guard?.(
@@ -109,6 +114,8 @@ export function mutableProfileStore(
       records = [...records, version];
       return version;
     },
+    changeProfileVersion: async (providerKey, profileVersion, selector, change) =>
+      store.upsertProfileVersion(change(await store.getProfileVersion(providerKey, profileVersion, selector))),
     listProfileVersions: async (providerKey) =>
       records.filter((version) => !providerKey || version.providerKey === providerKey),
     getProfileVersion: async (providerKey, profileVersion, selector) =>
@@ -125,6 +132,7 @@ export function mutableProfileStore(
       updateProfileVersion(providerKey, profileVersion, selector, "active", true),
     countProfileVersionReferences: async () => 0,
   };
+  return store;
 
   // As the stored profiles are found: by key or unit, and refused when several match.
   function findProfileVersion(

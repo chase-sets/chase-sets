@@ -40,11 +40,7 @@ import {
   MCP_PROTOCOL_VERSION_2026_07_28,
   MCP_PROTOCOL_VERSION_HEADER,
 } from "@chase-sets/platform-runtime/mcp-protocol";
-import {
-  EVIDENCE_WINDOW_ADMISSION_HEADER,
-  type EvidenceWindowRegistration,
-  type PlatformControlPlane,
-} from "@chase-sets/platform-runtime/control-plane";
+import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import {
   deriveProjectionTriage,
   deriveWakeAttentionItems,
@@ -62,7 +58,7 @@ import {
   UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
   UCP_VERSION,
 } from "@chase-sets/platform-runtime/ucp";
-import { buildPlatformApiApp, createPlatformApiHost, type BuildPlatformApiOptions } from "../src/app";
+import { buildPlatformApiApp, createPlatformApiHost } from "../src/app";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
 import { apiContextRegistry } from "../src/context-registry";
 import type { createIdentityAuthMiddleware, TenantContextEnv } from "../src/middleware/auth-context";
@@ -211,47 +207,6 @@ function createEmptyRuntime(
     projectionGroups,
     subscriptionRunners: [],
   } as never;
-}
-
-function evidenceWindowSourceFixture() {
-  const windowId = "0123456789abcdef0123456789abcdef";
-  const openedAt = new Date(Date.now() - 60_000).toISOString();
-  const source = {
-    windowId,
-    subInvocation: "2a",
-    windowOpenedAt: openedAt,
-    sourceIdentity: { sourceType: "cart-checkout", sourceReferenceId: "chk_fixture", buyerAccountId: "acc_1" },
-    creatorState: "closed",
-    dischargedAt: null,
-    terminalReport: null,
-    version: 2,
-  } as const;
-  type Sources = OrderingOrderServices["evidenceWindowSources"];
-  const sources = {
-    read: vi.fn<Sources["read"]>().mockResolvedValue([source]),
-    close: vi.fn<Sources["close"]>().mockResolvedValue({ outcome: "existing", source }),
-    release: vi.fn<Sources["release"]>().mockResolvedValue(null),
-    observe: vi.fn<Sources["observe"]>(),
-  };
-  const registrationById = vi.fn(async () => ({
-    windowId,
-    openedAt,
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    state: "open" as const,
-    observedMode: "test" as const,
-  }));
-  const recovery = {
-    admissionSecret: "synthetic-evidence-window-source-secret",
-    authority: { effectiveMode: "test", gatewayKinds: { paymentProcessor: "fake", moneyMovement: "fake" } },
-    registrationById,
-  } satisfies NonNullable<BuildPlatformApiOptions["evidenceWindowSourceRecovery"]>;
-  return {
-    recovery,
-    sources,
-    source,
-    path: `/internal/evidence-windows/${windowId}/sources`,
-    headers: { [EVIDENCE_WINDOW_ADMISSION_HEADER]: recovery.admissionSecret, "content-type": "application/json" },
-  };
 }
 
 async function withUninstrumentedPlatformApiRuntime(
@@ -624,7 +579,7 @@ describe("platform api app wiring", () => {
     });
   });
 
-  it("keeps every evidence-window route unmounted until dedicated admission is configured", async () => {
+  it("mounts no evidence-window route", async () => {
     const app = buildPlatformApiApp(createEmptyRuntime());
 
     const responses = await Promise.all([
@@ -639,72 +594,7 @@ describe("platform api app wiring", () => {
     expect(responses.map((response) => response.status)).toEqual([404, 404, 404, 404, 404, 404]);
   });
 
-  it("mounts Ordering evidence recovery without order lookups and preserves its authority and source identity", async () => {
-    const { recovery, sources, source, path, headers } = evidenceWindowSourceFixture();
-    const runtime = createEmptyRuntime({ ordering: { orders: { evidenceWindowSources: sources } } });
-    expect((await buildPlatformApiApp(runtime).request(path, { headers })).status).toBe(404);
-    const live = buildPlatformApiApp(runtime, {
-      evidenceWindowSourceRecovery: { ...recovery, authority: { ...recovery.authority, effectiveMode: "live" } },
-    });
-    const modeRefused = await live.request(path, { headers });
-    expect(modeRefused.status).toBe(409);
-    await expect(modeRefused.json()).resolves.toEqual({ error: { code: "evidence-window-mode-not-test" } });
-
-    const app = buildPlatformApiApp(runtime, { evidenceWindowSourceRecovery: recovery });
-    const refused = await app.request(path);
-    expect(refused.status).toBe(403);
-    await expect(refused.json()).resolves.toEqual({ error: { code: "evidence-window-admission-rejected" } });
-    expect(recovery.registrationById).not.toHaveBeenCalled();
-    expect(sources.read).not.toHaveBeenCalled();
-
-    const listed = await app.request(path, { headers });
-    expect(listed.status).toBe(200);
-    await expect(listed.json()).resolves.toEqual({ sources: [source] });
-    const closed = await app.request(`${path}/2a/close`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ expectedVersion: 2 }),
-    });
-    expect(closed.status).toBe(200);
-    await expect(closed.json()).resolves.toEqual({ outcome: "existing", source });
-    const released = await app.request(`${path}/2a/release`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ windowOpenedAt: source.windowOpenedAt }),
-    });
-    expect(released.status).toBe(404);
-    await expect(released.json()).resolves.toEqual({ error: { code: "evidence-window-source-unknown" } });
-    const windowId = source.windowId;
-    expect(sources.read.mock.calls).toEqual([[windowId], [windowId], [windowId]]);
-    expect(sources.close).toHaveBeenCalledExactlyOnceWith({ windowId, subInvocation: "2a", expectedVersion: 2 });
-    expect(sources.release).toHaveBeenCalledExactlyOnceWith({
-      sourceIdentity: source.sourceIdentity,
-      windowOpenedAt: source.windowOpenedAt,
-    });
-    for (const operation of [sources.read, sources.close, sources.release]) {
-      for (const receiver of operation.mock.contexts) expect(receiver).toBe(sources);
-    }
-  });
-
-  it.each(["absent", "purchase-only", "malformed sources"] as const)(
-    "keeps private Ordering recovery routes unmounted with %s services",
-    async (surface) => {
-      const { recovery, sources, path, headers } = evidenceWindowSourceFixture();
-      const orders = {
-        getPurchase: vi.fn<OrderingOrderServices["getPurchase"]>(),
-        ...(surface === "malformed sources" ? { evidenceWindowSources: { ...sources, release: true } } : {}),
-      };
-      const runtime = createEmptyRuntime(surface === "absent" ? {} : { ordering: { orders } });
-      const app = buildPlatformApiApp(runtime, { evidenceWindowSourceRecovery: recovery });
-
-      expect((await app.request(path, { headers })).status).toBe(404);
-      expect(recovery.registrationById).not.toHaveBeenCalled();
-      expect(sources.read).not.toHaveBeenCalled();
-    },
-  );
-
-  it("keeps checkout evidence admission and actor context when private recovery cannot mount", async () => {
-    const { recovery, path, headers, source } = evidenceWindowSourceFixture();
+  it("checks out with the signed-in buyer's identity and refuses a checkout that names an evidence window", async () => {
     const actor = platformActor(["orders.manage"]);
     const createOrdersFromCheckout = vi
       .fn<OrderingOrderServices["createOrdersFromCheckout"]>()
@@ -745,100 +635,37 @@ describe("platform api app wiring", () => {
       subscriptionRunners: [],
     };
     const app = buildPlatformApiApp(runtime, {
-      evidenceWindowSourceRecovery: recovery,
       resolveActor: async (request) => (request.headers.has("x-fixture-actor") ? actor : null),
     });
-    const checkout = (withActor: boolean, withEvidence = true) =>
+    const checkout = (headers: Record<string, string>) =>
       app.request("/api/marketplace/account/purchases/checkout", {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(withEvidence
-            ? { "x-evidence-window-id": source.windowId, "x-evidence-window-sub-invocation": "2a" }
-            : {}),
-          ...(withActor ? { "x-fixture-actor": "present" } : {}),
-        },
+        headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify({ checkoutSessionId: "chk_fixture", sourceType: "cart-checkout" }),
       });
+    const signedIn = { "x-fixture-actor": "present" };
+    const evidence = {
+      "x-evidence-window-id": "0123456789abcdef0123456789abcdef",
+      "x-evidence-window-sub-invocation": "2a",
+    };
 
-    const unauthorized = await checkout(false);
+    const unauthorized = await checkout(evidence);
     expect(unauthorized.status).toBe(401);
     await expect(unauthorized.json()).resolves.toMatchObject({ error: { code: "authentication_required" } });
-    expect(recovery.registrationById).not.toHaveBeenCalled();
+    const refused = await checkout({ ...signedIn, ...evidence });
+    expect(refused.status).toBe(409);
+    await expect(refused.json()).resolves.toEqual({ error: { code: "evidence-window-source-failed" } });
     expect(createOrdersFromCheckout).not.toHaveBeenCalled();
-    expect((await app.request(path, { headers })).status).toBe(404);
-    expect((await checkout(true)).status).toBe(201);
-    expect(recovery.registrationById).toHaveBeenCalledExactlyOnceWith(source.windowId);
+
+    expect((await checkout(signedIn)).status).toBe(201);
     expect(createOrdersFromCheckout).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        buyerAccountId: actor.accountId,
-        evidenceWindowSourceAdmissionConfigured: true,
-        evidenceWindowSource: { windowId: source.windowId, subInvocation: "2a", windowOpenedAt: source.windowOpenedAt },
-      }),
+      expect.objectContaining({ buyerAccountId: actor.accountId }),
       expect.objectContaining({
         tenantId: actor.tenantId,
         audit: expect.objectContaining({ performedByUserId: actor.userId, forAccountId: actor.accountId }),
       }),
     );
     expect(createOrdersFromCheckout.mock.contexts[0]).toBe(orders);
-
-    expect((await checkout(true, false)).status).toBe(201);
-    expect(createOrdersFromCheckout.mock.calls[1]?.[0]).toMatchObject({
-      evidenceWindowSourceAdmissionConfigured: true,
-    });
-    expect(createOrdersFromCheckout.mock.calls[1]?.[0]).not.toHaveProperty("evidenceWindowSource");
-    expect(recovery.registrationById).toHaveBeenCalledTimes(1);
-  });
-
-  it("mounts the three registration-only routes under the dedicated admission contract", async () => {
-    const registration: EvidenceWindowRegistration = {
-      open: vi.fn(async ({ windowId }) => ({
-        windowId,
-        state: "open" as const,
-        openedAt: "2026-09-05T20:00:00.000Z",
-        expiresAt: "2026-09-05T21:00:00.000Z",
-        version: 1,
-      })),
-      current: vi.fn(async () => null),
-      close: vi.fn(async ({ windowId }) => ({
-        windowId,
-        state: "closed" as const,
-        closedAt: "2026-09-05T20:30:00.000Z",
-        version: 2,
-      })),
-    };
-    const app = buildPlatformApiApp(createEmptyRuntime(), {
-      evidenceWindowRegistration: {
-        admissionSecret: "synthetic-evidence-window-secret",
-        authority: {
-          effectiveMode: "test",
-          gatewayKinds: { paymentProcessor: "fake", moneyMovement: "stripe" },
-        },
-        registration,
-      },
-    });
-    const headers = {
-      "content-type": "application/json",
-      [EVIDENCE_WINDOW_ADMISSION_HEADER]: "synthetic-evidence-window-secret",
-    };
-
-    const open = await app.request("/internal/evidence-windows/open", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ windowId: "0123456789abcdef0123456789abcdef", retentionSeconds: 3_600 }),
-    });
-    const current = await app.request("/internal/evidence-windows/current", { headers });
-    const close = await app.request("/internal/evidence-windows/0123456789abcdef0123456789abcdef/close", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ expectedVersion: 1 }),
-    });
-
-    expect([open.status, current.status, close.status]).toEqual([200, 200, 200]);
-    await expect(current.json()).resolves.toEqual({ current: null });
-    expect(registration.open).toHaveBeenCalledTimes(1);
-    expect(registration.current).toHaveBeenCalledTimes(1);
-    expect(registration.close).toHaveBeenCalledTimes(1);
   });
 
   it("mounts platform health aliases", async () => {
@@ -860,6 +687,20 @@ describe("platform api app wiring", () => {
       status: "ok",
       checks: [{ name: "control.database", status: "ok" }],
     });
+  });
+
+  it("shares one projection status reading between the health aliases", async () => {
+    const getProjectionReplay = vi.fn(async () => {
+      throw new Error("synthetic projection failure");
+    });
+    const app = buildPlatformApiApp(createEmptyRuntime(), { getProjectionReplay });
+
+    for (const path of ["/health", "/api/health"]) {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toContain("synthetic projection failure");
+    }
+    expect(getProjectionReplay).toHaveBeenCalledOnce();
   });
 
   it("serves OAuth protected-resource metadata for native MCP connector bootstrap", async () => {

@@ -34,7 +34,7 @@ import { settlementSupportSourceSchemaSql } from "./support-source-schema";
 
 const name = "settlement_support_hold_runner_parity";
 const projection = "settlement-support-hold-projection";
-// The group that decides when a hold ends. It has no native runner, and a release before it has no such group.
+// The group that decides when a hold ends, which the incumbent runs here. A release before it has no such group.
 const releaseProjection = "settlement-support-hold-release-projection";
 // The group's members in manifest order.
 const keys = [

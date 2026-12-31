@@ -1896,7 +1896,12 @@ pub trait SavedLists {
     /// and line ids make it one addition however often it is sent. The answer and its receipt.
     async fn add_to_saved_list(&self, addition: &impl Serialize) -> Result<(SavedListAddition, Option<Receipt>), ApiError>;
     /// Saves a guest's addition as an intent owned by `guest` (`CreateAnonymousSavedListIntentRequest`).
-    async fn saved_list_intent(&self, guest: &str, intent: &impl Serialize) -> Result<SavedListIntent, ApiError>;
+    async fn saved_list_intent(
+        &self,
+        guest: &str,
+        intent: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<SavedListIntent, ApiError>;
     /// What the account needs to finish `guest`'s saved addition.
     async fn saved_list_claim(&self, guest: &str, intent: &str) -> Result<SavedListClaim, ApiError>;
     /// Finishes it (`ClaimAnonymousSavedListIntentRequest`): the kept product, added to the list
@@ -1919,12 +1924,17 @@ impl SavedLists for Caller<'_> {
         self.write::<SavedListAddition>(req).await
     }
 
-    async fn saved_list_intent(&self, guest: &str, intent: &impl Serialize) -> Result<SavedListIntent, ApiError> {
+    async fn saved_list_intent(
+        &self,
+        guest: &str,
+        intent: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<SavedListIntent, ApiError> {
         let req = self
             .request(Method::POST, "/api/collections/guest/saved-list-intents", COLLECTIONS)
             .header(ANONYMOUS_SAVED_LIST_HEADER, guest)
             .json(intent);
-        Ok(self.write::<SavedListIntentBody>(req).await?.0.intent)
+        Ok(self.write::<SavedListIntentBody>(from_visitor(req, client)).await?.0.intent)
     }
 
     async fn saved_list_claim(&self, guest: &str, intent: &str) -> Result<SavedListClaim, ApiError> {
@@ -7012,6 +7022,10 @@ pub struct SellerListing {
     /// `channel-inbound-dark` or `quantity-sold` (the cap is then only its last number). `None` when
     /// no reason was recorded.
     pub pause_reason: Option<String>,
+    /// While that is `quantity-sold`: what keeps the listing off sale after a new quantity, `seller`,
+    /// `channel-inbound-dark` or `policy-input-missing`. `None` when nothing does. An API of an earlier
+    /// release does not say.
+    pub pause_reason_before_sold: Option<String>,
     /// `InventoryCapacityRecoveryBlock`: stock is back, and this keeps the listing paused.
     pub inventory_capacity_recovery_block: Option<String>,
     /// The stock it sells.
@@ -7536,6 +7550,8 @@ pub struct ListingRow {
     pub status: String,
     /// As on [`SellerListing`].
     pub pause_reason: Option<String>,
+    /// As on [`SellerListing`].
+    pub pause_reason_before_sold: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
     /// `null` when the catalog has no picture of the item, or none has reached Marketplace yet.
@@ -10241,6 +10257,23 @@ pub struct AccountPayment {
     pub refunded_amount: String,
     pub disputed_at: Option<String>,
     pub provider_events: Vec<ProviderEvent>,
+    /// What the provider waits for the buyer to do. Only a read that asked the provider has it.
+    pub buyer_action: Option<BuyerAction>,
+}
+
+/// What the provider waits for the buyer to do before it takes a payment (`BuyerPaymentAction`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct BuyerAction {
+    /// `confirm-bank-deposits`: the buyer typed a bank account in, and confirms it by the small
+    /// deposits the provider sent to it.
+    pub kind: String,
+    /// `amounts` (two deposits, told by their amounts) or `descriptor-code` (one, told by the code
+    /// in its description).
+    pub deposit_type: String,
+    pub arrives_at: Option<String>,
+    /// The provider's page that takes the answer.
+    pub url: String,
 }
 
 /// What the provider told Payments about a payment (`paymentsProviderEventSchema`).

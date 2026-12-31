@@ -22,6 +22,7 @@ loopback-receiver = ["native-postgres"]
 
 [dependencies]
 chase-sets-auth-revocation-recovery-runner = { path = "../../../../features/agent-grants/api/revocation-recovery-runner", optional = true }
+chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
 hmac = "0.13"
 http-body-util = { version = "0.1", optional = true }

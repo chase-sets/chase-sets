@@ -51,8 +51,8 @@ const PROMOTION_STOPS = [
 export const CATALOG_PICTURE_MAKER = "/usr/local/bin/chase-sets-catalog-picture-maker";
 export const CATALOG_PICTURE_LIBRARY = "/app/lib/libvips-cpp.so";
 
-/** The bucket Catalog keeps its cards' pictures in, and the address anyone reads them at. */
-export type NativeCatalogPictures = Readonly<{
+/** The bucket pictures are kept in, and the address anyone reads them at. */
+export type NativePictures = Readonly<{
   bucket: string;
   region: string;
   /** For another address than the region's own at AWS. */
@@ -74,8 +74,19 @@ export function nativeCatalogPictures(
   storage: PlatformCatalogAssetStorageConfig,
   environment: Readonly<Record<string, string | undefined>>,
   exists: (path: string) => boolean = existsSync,
-): NativeCatalogPictures | undefined {
-  if (storage.kind !== "s3" || loadCatalogProviderSendWindowEnabled(environment)) return undefined;
+): NativePictures | undefined {
+  return loadCatalogProviderSendWindowEnabled(environment) ? undefined : nativePictures(storage, exists);
+}
+
+/**
+ * Where the host is to make and keep pictures in this worker's place, or undefined when it could not do the same: they are
+ * not in a bucket whose credentials the worker was given, or this image has no program that makes them.
+ */
+export function nativePictures(
+  storage: PlatformCatalogAssetStorageConfig,
+  exists: (path: string) => boolean = existsSync,
+): NativePictures | undefined {
+  if (storage.kind !== "s3") return undefined;
   const { bucket, region, endpoint, accessKeyId, secretAccessKey, publicBaseUrl } = storage;
   if (!accessKeyId || !secretAccessKey) return undefined;
   if (![CATALOG_PICTURE_MAKER, CATALOG_PICTURE_LIBRARY].every(exists)) return undefined;
@@ -84,7 +95,7 @@ export function nativeCatalogPictures(
 }
 
 /** Whether the host takes these (`Studio::new`): its bucket, and an HTTP or HTTPS address without a query. */
-export function validNativeCatalogPictures(pictures: NativeCatalogPictures) {
+export function validNativePictures(pictures: NativePictures) {
   const url = URL.parse(pictures.publicBaseUrl);
   const readable = url !== null && ["https:", "http:"].includes(url.protocol) && !pictures.publicBaseUrl.includes("?");
   return readable && validNativeBucket(pictures);
@@ -96,21 +107,31 @@ export function validNativeCatalogPictures(pictures: NativeCatalogPictures) {
  * production, and where the pictures go.
  */
 export function nativeCatalogPromotionEnvironment(
-  pictures: NativeCatalogPictures,
+  pictures: NativePictures,
   environment: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string>> {
   const deployed = environment.DEPLOYMENT_ENVIRONMENT?.trim() || environment.NODE_ENV?.trim();
   return {
     ...Object.fromEntries(PROMOTION_STOPS.map((name) => [name, environment[name] ?? ""])),
     NATIVE_CATALOG_PRODUCTION: deployed?.toLowerCase() === "production" ? "on" : "off",
-    NATIVE_CATALOG_PICTURE_MAKER: CATALOG_PICTURE_MAKER,
-    NATIVE_CATALOG_PICTURE_LIBRARY: CATALOG_PICTURE_LIBRARY,
-    NATIVE_CATALOG_PICTURE_PUBLIC_URL: pictures.publicBaseUrl,
-    NATIVE_CATALOG_PICTURE_BUCKET: pictures.bucket,
-    NATIVE_CATALOG_PICTURE_REGION: pictures.region,
-    NATIVE_CATALOG_PICTURE_ACCESS_KEY_ID: pictures.accessKeyId,
-    NATIVE_CATALOG_PICTURE_SECRET_ACCESS_KEY: pictures.secretAccessKey,
-    NATIVE_CATALOG_PICTURE_PATH_STYLE: pictures.pathStyle ? "on" : "off",
-    ...(pictures.endpoint === undefined ? {} : { NATIVE_CATALOG_PICTURE_ENDPOINT: pictures.endpoint }),
+    ...pictureEnvironment("NATIVE_CATALOG_PICTURE", pictures),
+  };
+}
+
+/** The host's settings for where the photos of listings are made and kept. */
+export const nativeListingPictureEnvironment = (pictures: NativePictures) =>
+  pictureEnvironment("NATIVE_LISTING_PICTURE", pictures);
+
+function pictureEnvironment(prefix: string, pictures: NativePictures): Readonly<Record<string, string>> {
+  return {
+    [`${prefix}_MAKER`]: CATALOG_PICTURE_MAKER,
+    [`${prefix}_LIBRARY`]: CATALOG_PICTURE_LIBRARY,
+    [`${prefix}_PUBLIC_URL`]: pictures.publicBaseUrl,
+    [`${prefix}_BUCKET`]: pictures.bucket,
+    [`${prefix}_REGION`]: pictures.region,
+    [`${prefix}_ACCESS_KEY_ID`]: pictures.accessKeyId,
+    [`${prefix}_SECRET_ACCESS_KEY`]: pictures.secretAccessKey,
+    [`${prefix}_PATH_STYLE`]: pictures.pathStyle ? "on" : "off",
+    ...(pictures.endpoint === undefined ? {} : { [`${prefix}_ENDPOINT`]: pictures.endpoint }),
   };
 }

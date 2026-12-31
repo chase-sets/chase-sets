@@ -295,7 +295,9 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
           state,detail,cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET variation=EXCLUDED.variation,
          quantity=EXCLUDED.quantity,unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
-         cancelled=EXCLUDED.cancelled,checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END`,
+         cancelled=EXCLUDED.cancelled,
+         cancellation_untold=channels_ebay_order_lines.cancellation_untold OR (EXCLUDED.cancelled AND NOT channels_ebay_order_lines.cancelled),
+         checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END`,
         [
           ...identity,
           job.accountId,
@@ -337,6 +339,7 @@ export type EbayOrderSale = Readonly<{
   unitPriceAmount: string;
   soldAt: string;
   inventoryItemId: string | null;
+  listingId: string | null;
 }>;
 
 /**
@@ -349,7 +352,8 @@ export async function readUnrecordedEbaySales(
 ): Promise<readonly EbayOrderSale[]> {
   const { rows } = await db.query<Omit<EbayOrderSale, "soldAt"> & { soldAt: Date }>(
     `SELECT line.order_id AS "orderId",line.line_item_id AS "lineItemId",line.state,line.detail,line.quantity,
-       line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId"
+       line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId",
+       link.listing_id AS "listingId"
      FROM channels_ebay_order_lines line LEFT JOIN channels_ebay_sale_links link ON link.connection_id=line.connection_id
        AND link.external_listing_id=line.external_listing_id AND link.variation=line.variation
      LEFT JOIN channel_connections connection ON connection.connection_id=line.connection_id
@@ -362,6 +366,30 @@ export async function readUnrecordedEbaySales(
     [connectionId],
   );
   return rows.map((row) => ({ ...row, soldAt: row.soldAt.toISOString() }));
+}
+
+export type EbayOrderLineIdentity = Readonly<{ orderId: string; lineItemId: string }>;
+
+/** Recorded sales eBay cancelled that Inventory has not heard of. A line cancelled while its sale was recorded waits for it. */
+export async function readUntoldEbayCancellations(
+  db: PgQueryable,
+  connectionId: string,
+): Promise<readonly EbayOrderLineIdentity[]> {
+  const { rows } = await db.query<EbayOrderLineIdentity>(
+    `SELECT order_id AS "orderId",line_item_id AS "lineItemId" FROM channels_ebay_order_lines
+     WHERE connection_id=$1 AND cancellation_untold AND state='recorded' ORDER BY sold_at,order_id,line_item_id LIMIT 500`,
+    [connectionId],
+  );
+  return rows;
+}
+
+export async function settleCancelledEbaySale(db: PgQueryable, job: EbayOrderReadJob, line: EbayOrderLineIdentity) {
+  await holdEbayOrderRead(db, job);
+  await db.query(
+    `UPDATE channels_ebay_order_lines SET cancellation_untold=false
+     WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3`,
+    [job.connectionId, line.orderId, line.lineItemId],
+  );
 }
 
 /** False when the seller already answered the line, which ends Chase Sets' part in it. */

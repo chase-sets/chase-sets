@@ -244,21 +244,25 @@ describe("Catalog provider profile review", () => {
         store,
         providerKey: "tcgdex",
         profileVersion: "2026.06.04",
-        activeJobs: [
-          {
-            jobId: "job_import_tcgdex",
-            jobKind: "integration",
-            action: "import",
-            status: "running",
-            providerKey: "tcgdex",
-            profileVersion: "2026.06.03",
-          },
-        ],
+        activeJobs: {
+          count: 2,
+          jobs: [
+            {
+              jobId: "job_import_tcgdex",
+              jobKind: "integration",
+              action: "import",
+              status: "running",
+              providerKey: "tcgdex",
+              profileVersion: "2026.06.03",
+            },
+          ],
+        },
         fixtureCases: fixtureCasesForProfileVersion("tcgdex", "2026.06.04"),
         repositoryRoot: repositoryRoot(),
       }),
     ).rejects.toMatchObject({
       code: "profile_lifecycle_job_conflict",
+      blockingJobCount: 2,
       blockingJobs: [
         expect.objectContaining({
           jobId: "job_import_tcgdex",
@@ -278,19 +282,23 @@ describe("Catalog provider profile review", () => {
         providerKey: "tcgdex",
         profileVersion: "2026.06.04",
         patch: { lifecycle: "test" },
-        activeJobs: [
-          {
-            jobId: "job_promote_tcgdex",
-            jobKind: "bulk-review",
-            action: "promote",
-            status: "queued",
-            providerKey: "tcgdex",
-            profileVersion: null,
-          },
-        ],
+        activeJobs: {
+          count: 2,
+          jobs: [
+            {
+              jobId: "job_promote_tcgdex",
+              jobKind: "bulk-review",
+              action: "promote",
+              status: "queued",
+              providerKey: "tcgdex",
+              profileVersion: null,
+            },
+          ],
+        },
       }),
     ).rejects.toMatchObject({
       code: "profile_lifecycle_job_conflict",
+      blockingJobCount: 2,
       blockingJobs: [expect.objectContaining({ jobId: "job_promote_tcgdex", action: "promote" })],
     });
   });
@@ -862,9 +870,11 @@ describe("Catalog provider profile review", () => {
 function profileStore(
   versions: readonly CatalogProviderIntegrationProfileVersionRecord[] = catalogProviderIntegrationProfileVersions,
 ): CatalogProviderIntegrationProfileVersionStore {
-  return {
+  const store: CatalogProviderIntegrationProfileVersionStore = {
     seedProfileVersions: async () => versions,
     upsertProfileVersion: async (version) => version,
+    changeProfileVersion: async (providerKey, profileVersion, selector, change) =>
+      store.upsertProfileVersion(change(await store.getProfileVersion(providerKey, profileVersion, selector))),
     listProfileVersions: async (providerKey) =>
       versions.filter((version) => !providerKey || version.providerKey === providerKey),
     getProfileVersion: async (providerKey, profileVersion, selector) =>
@@ -907,6 +917,7 @@ function profileStore(
     },
     countProfileVersionReferences: async () => 0,
   };
+  return store;
 }
 
 async function storedSectionFingerprint(
@@ -966,7 +977,7 @@ function mutableProfileStore(
   referenceCount = 0,
 ): CatalogProviderIntegrationProfileVersionStore {
   let records = [...versions];
-  return {
+  const store: CatalogProviderIntegrationProfileVersionStore = {
     seedProfileVersions: async () => records,
     upsertProfileVersion: async (version, guard) => {
       guard?.(
@@ -1002,6 +1013,8 @@ function mutableProfileStore(
       records = [...records, version];
       return version;
     },
+    changeProfileVersion: async (providerKey, profileVersion, selector, change) =>
+      store.upsertProfileVersion(change(await store.getProfileVersion(providerKey, profileVersion, selector))),
     listProfileVersions: async (providerKey) =>
       records.filter((version) => !providerKey || version.providerKey === providerKey),
     getProfileVersion: async (providerKey, profileVersion, selector) =>
@@ -1076,6 +1089,7 @@ function mutableProfileStore(
     },
     countProfileVersionReferences: async () => referenceCount,
   };
+  return store;
 }
 
 function tcgdexVersion(

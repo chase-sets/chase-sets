@@ -14,6 +14,8 @@ describeParity(
     recovery: async () => (await import("./native-parity/collections-recovery")).recovery,
     "a crash and a caller who leaves": async () => (await import("./native-parity/collections-failures")).failures,
     "readers who leave": async () => (await import("./native-parity/collections-failures")).readersWhoLeave,
+    "callers without a connection": async () =>
+      (await import("./native-parity/collections-failures")).callersWithoutAConnection,
     "relayed requests": async () => (await import("./native-parity/collections-failures")).relayed,
     "everything stored": async () => (await import("./native-parity/collections-failures")).stored,
     "many at once": async () => (await import("./native-parity/collections-failures")).races,

@@ -13,6 +13,9 @@
 //! verb, and the idle check only `idle.check`. The schedule's socket has verbs of its
 //! own (see projections/schedule.rs). Readiness is local admission after
 //! startup verification, not projection freshness.
+// As in the library.
+#![recursion_limit = "256"]
+
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
@@ -669,7 +672,7 @@ fn retry_member(
 /// without NUL.
 fn stream_id(hex: &[u8]) -> Option<String> {
     if hex.is_empty()
-        || hex.len() % 2 != 0
+        || !hex.len().is_multiple_of(2)
         || hex.len() > 2 * STREAM_ID_LIMIT
         || !hex.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {
@@ -1292,6 +1295,7 @@ async fn host() -> Result<(), ()> {
     let google_shopping = config.google_shopping.take();
     let merchant = config.merchant.take();
     let ebay = config.ebay.take();
+    let listing_photos = config.listing_photos.take();
     let catalog_providers = config.catalog_providers.take();
     let catalog_reviews = config.catalog_reviews.take();
     let ses = config.ses.take();
@@ -1583,10 +1587,12 @@ async fn host() -> Result<(), ()> {
     if ebay.is_some_and(|custody| !chase_sets_channels_ebay::keep(custody)) {
         return Err(());
     }
-    if config
-        .listing_labels
-        .is_some_and(|on| !jobs::listing_labels(on))
-    {
+    for (asked, allowed) in jobs::ON_REQUEST.iter().zip(config.on_request) {
+        if allowed.is_some_and(|on| !(asked.enable)(on)) {
+            return Err(());
+        }
+    }
+    if listing_photos.is_some_and(|studio| !jobs::bring_photos(studio, None)) {
         return Err(());
     }
     if catalog_providers.is_some_and(|settings| {

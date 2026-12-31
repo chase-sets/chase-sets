@@ -73,6 +73,11 @@ type Seller = Readonly<{
 type Identify = (identity: ConnectorIdentity) => void;
 const ignoreIdentity: Identify = () => {};
 
+/** eBay is reached with the seller's eBay sign-in, so an extension has nothing to do on such a connection. */
+function takesConnector(state: ChannelConnectionState): boolean {
+  return state.providerKey !== "ebay" && (state.status === "active" || state.status === "paused");
+}
+
 export function createConnectorFeedRuntime(
   deps: Readonly<{
     db: PgTransactionalPool;
@@ -285,10 +290,7 @@ export function createConnectorFeedRuntime(
     return transact(input, async (db, state) => {
       identify({ connectionId: input.connectionId, pairingId: null });
       // Closure ends every pairing it finds. This refuses one asked for while the account's connection still ends.
-      if (
-        (state.status !== "active" && state.status !== "paused") ||
-        (await tcgplayerSellerAccountClosed(db, input.accountId))
-      )
+      if (!takesConnector(state) || (await tcgplayerSellerAccountClosed(db, input.accountId)))
         throw new ConnectorPairingError("authorization-refused");
       if (options.keepPaired && connectorGrantorActive(await readAuthorityLocked(db, input, state)) === true)
         throw new ConnectorPairingError("conflict");
@@ -367,8 +369,7 @@ export function createConnectorFeedRuntime(
       identify({ connectionId: target.connectionId, pairingId: pairing.pairing_id });
       if (new Date(pairing.code_expires_at).getTime() <= now().getTime())
         throw new ConnectorPairingError("pairing-expired");
-      if (state.status !== "active" && state.status !== "paused")
-        throw new ConnectorPairingError("authorization-refused");
+      if (!takesConnector(state)) throw new ConnectorPairingError("authorization-refused");
       await changeConnectorLivenessPairing(db, target.connectionId, pairing.pairing_id);
       const authorized = await oauth().authorize(
         {
@@ -419,8 +420,11 @@ export function createConnectorFeedRuntime(
   async function publishEvidenceWithdrawals(limit = 100): Promise<number> {
     return withPgTransaction(deps.db, (db) =>
       publishSellerMarketEvidenceWithdrawals(db, limit, now(), async (payload) => {
+        const streamId = `channels.seller-market-evidence-withdrawn-${payload.subject}`;
+        // A subject is withdrawn once. Queued again, it only leaves the queue, and the others still get their turn.
+        if ((await deps.eventStore.readStreamInTransaction(db, { streamId, limit: 1 })).length) return;
         await deps.eventStore.appendToStreamInTransaction(db, {
-          streamId: `channels.seller-market-evidence-withdrawn-${payload.subject}`,
+          streamId,
           expectedVersion: "no_stream",
           events: [{ eventType: "channels.seller-market-evidence.withdrawn", payload }],
           context: sellerMarketEvidenceEventContext,

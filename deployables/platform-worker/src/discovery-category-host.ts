@@ -7,15 +7,18 @@ import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
 import {
   nativeCatalogPromotionEnvironment,
+  nativeListingPictureEnvironment,
   nativeCatalogProviderEnvironment,
-  validNativeCatalogPictures,
-  type NativeCatalogPictures,
+  validNativePictures,
+  type NativePictures,
 } from "./native-catalog-jobs";
 import {
   isNativeJobName,
   isNativeJobReason,
   NATIVE_JOBS,
   nativeEbayEnvironment,
+  type NativeEbayListings,
+  nativeEbayListingVariables,
   nativeEmailEnvironment,
   nativeGoogleMerchantEnvironment,
   nativeEvidenceEnvironment,
@@ -27,15 +30,16 @@ import {
   nativeJobAsksStripe,
   nativeJobDeletesEvidence,
   nativeJobAsksVoyage,
+  nativeJobEbayListingSetting,
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
   nativeJobPromotesCatalog,
   nativeJobSends,
-  nativeJobReadsLabelsSetting,
   nativeJobReadsPrepaidSetting,
   nativeJobUsesEbay,
   nativeJobWarning,
   nativeJobVariable,
+  nativeJobDelivers,
   nativeJobRunsApart,
   nativeJobStandsAlone,
   nativeVoyageEnvironment,
@@ -73,6 +77,7 @@ import {
   sharedGroupIndexingVariable,
   sharedGroupAppends,
   sharedGroupAppliesInline,
+  sharedGroupAsksStripe,
   sharedGroupUnhandledEventTypes,
   sharedGroupCreatesZeroTaxOrders,
   sharedGroupReacts,
@@ -647,6 +652,15 @@ function hostDatabases(targets: HostTargets) {
   ) as HostDatabases;
 }
 
+/** Whether the host could not keep the photos this job brings: sellers may bring them, and it has no place for them. */
+function lacksListingPictures(
+  name: NativeJobName,
+  { ebayListings, listingPictures }: Readonly<{ ebayListings?: NativeEbayListings; listingPictures?: NativePictures }>,
+) {
+  const brings = nativeJobEbayListingSetting(name) === "photos" && ebayListings?.photos === true;
+  return brings && !(listingPictures && validNativePictures(listingPictures));
+}
+
 /**
  * Whether an append to this context's event store notifies the wake relay, as the
  * worker's own event stores decide it. A reaction's or a job's host appends by the same rule.
@@ -660,16 +674,18 @@ export type CommitWakes = (contextName: string) => boolean;
  * the worker's marketplace indexing decision for a group that reads it, and
  * whether an appending group's appends notify the wake relay, and each selected
  * job's socket with its interval and the same wake decision for every context it works
- * on), the Stripe, EasyPost or Voyage account a selected job asks, what one that queues
+ * on), the Stripe account a selected group or job asks, the EasyPost or Voyage account a
+ * selected job asks, what one that queues
  * work for Google queues, the merchant account of one that asks Google and how far it may
  * go, how one that sends notifications sends email, what the operator set about asking
  * Catalog's providers for the job that does, what stops the lane that promotes their records and
  * where it keeps their pictures, what allows one to delete evidence files and
  * the bucket they are in, the application at eBay and the keyring of one that works with
  * sellers' eBay accounts, whether this worker holds added funds as Prepaid Balance for the
- * job that settles wallet fundings, whether sellers may ask for custom labels for the job
- * that gives them, the idle check's socket and pooled bindings, the schedule's socket, owner,
- * apart jobs and pooled control plane, its bindings and the CA selectors, nothing else.
+ * job that settles wallet fundings, what sellers may do with their eBay listings for the jobs
+ * that work by it and where the photos of those go, the idle check's socket and pooled bindings,
+ * the schedule's socket, owner, apart jobs and pooled control plane, its bindings and the CA
+ * selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -691,10 +707,11 @@ export function categoryHostEnvironment(
   evidence?: NativeEvidence,
   ebay?: NativeEbay,
   prepaidBalance?: boolean,
-  ebayListingLabels?: boolean,
+  ebayListings?: NativeEbayListings,
   idle?: Readonly<{ socket: string; pools: HostPools }>,
   schedule?: Readonly<{ socket: string; ownerId: string; apart: readonly string[]; controlUrl: string }>,
-  catalogPictures?: NativeCatalogPictures,
+  catalogPictures?: NativePictures,
+  listingPictures?: NativePictures,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -727,8 +744,8 @@ export function categoryHostEnvironment(
     const contexts = [NATIVE_JOBS[name].targetContextName, ...nativeJobFurtherContexts(name)];
     env[nativeJobVariable(name, "WAKES")] = contexts.filter(commitWakes).join(",") || "off";
   }
-  // The host is given the account only with a job that asks Stripe, and refuses it otherwise.
-  if (jobs.some(({ name }) => nativeJobAsksStripe(name))) {
+  // The host is given the account only with a group or a job that asks Stripe, and refuses it otherwise.
+  if (groups.some(sharedGroupAsksStripe) || jobs.some(({ name }) => nativeJobAsksStripe(name))) {
     if (!stripe || !validNativeStripeAccount(stripe)) refused();
     env.NATIVE_STRIPE_SECRET_KEY = stripe.secretKey;
     if (stripe.apiBaseUrl !== undefined) env.NATIVE_STRIPE_API_BASE_URL = stripe.apiBaseUrl;
@@ -760,7 +777,7 @@ export function categoryHostEnvironment(
     Object.assign(env, nativeCatalogProviderEnvironment(inherited));
   // And what they set about promoting the providers' records, with where their pictures go.
   if (jobs.some(({ name }) => nativeJobPromotesCatalog(name))) {
-    if (!catalogPictures || !validNativeCatalogPictures(catalogPictures)) refused();
+    if (!catalogPictures || !validNativePictures(catalogPictures)) refused();
     Object.assign(env, nativeCatalogPromotionEnvironment(catalogPictures, inherited));
   }
   // And how to send email, with a job that sends notifications.
@@ -780,15 +797,21 @@ export function categoryHostEnvironment(
     Object.assign(env, nativeEbayEnvironment(ebay));
   }
   // Whether this worker holds added funds as Prepaid Balance, with the job that settles wallet
-  // fundings and the group that turns them into it.
+  // fundings, the group that turns them into it and the job that applies those it kept.
   if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || groups.some(sharedGroupReadsPrepaidSetting)) {
     if (prepaidBalance === undefined) refused();
     env.NATIVE_PREPAID_BALANCE = prepaidBalance ? "on" : "off";
   }
-  // Whether sellers may ask for custom labels on their eBay listings, with the job that gives them.
-  if (jobs.some(({ name }) => nativeJobReadsLabelsSetting(name))) {
-    if (ebayListingLabels === undefined) refused();
-    env.NATIVE_EBAY_LISTING_LABELS = ebayListingLabels ? "on" : "off";
+  // What sellers may do with the eBay listings they have, each with the job that works by it.
+  for (const { name } of jobs) {
+    const setting = nativeJobEbayListingSetting(name);
+    if (!setting) continue;
+    if (!ebayListings) refused();
+    env[nativeEbayListingVariables[setting]] = ebayListings[setting] ? "on" : "off";
+    // Photos also need a place, and only while sellers may bring them.
+    if (setting !== "photos" || !ebayListings.photos) continue;
+    if (!listingPictures || !validNativePictures(listingPictures)) refused();
+    Object.assign(env, nativeListingPictureEnvironment(listingPictures));
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -872,7 +895,7 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   indexing?: boolean;
   /** Which contexts' appends notify the wake relay; required when a selected group appends, or for any job. */
   commitWakes?: CommitWakes;
-  /** The account the worker moves money on; required when a selected job asks Stripe. */
+  /** The account the worker moves money on; required when a selected group or job asks Stripe. */
   stripe?: NativeStripeAccount;
   /** The account the worker buys labels on; required when a selected job asks EasyPost. */
   easyPost?: NativeEasyPostAccount;
@@ -885,15 +908,17 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   /** How the worker sends email; required when a selected job sends notifications. */
   email?: NativeEmail;
   /** Where the worker keeps Catalog's pictures; required when a selected job promotes the providers' records. */
-  catalogPictures?: NativeCatalogPictures;
+  catalogPictures?: NativePictures;
   /** What allows the worker to delete evidence files, and their bucket; required when a selected job deletes them. */
   evidence?: NativeEvidence;
   /** The worker's application at eBay and its keyring, as far as it has them; required when a selected job uses them. */
   ebay?: NativeEbay;
   /** Whether the worker holds added funds as Prepaid Balance; required when a selected job works by it. */
   prepaidBalance?: boolean;
-  /** Whether sellers may ask for custom labels on their eBay listings; required when a selected job gives them. */
-  ebayListingLabels?: boolean;
+  /** What sellers may do with the eBay listings they have; required when a selected job works by it. */
+  ebayListings?: NativeEbayListings;
+  /** Where the worker keeps the photos of listings; required when a selected job brings those of eBay listings and sellers may ask for them. */
+  listingPictures?: NativePictures;
   /** Also serve the idle check, which reads the projections' contexts through these pooled URLs. */
   idle?: DiscoveryCategoryHostUrls;
   /** Also serve the schedule of its own groups, which reads through the idle check's URLs. */
@@ -989,8 +1014,12 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
   const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay } = options;
-  const { prepaidBalance, ebayListingLabels, catalogPictures } = options;
-  if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
+  const { prepaidBalance, ebayListings, catalogPictures, listingPictures } = options;
+  if (
+    (shared.some(sharedGroupAsksStripe) || jobs.some(({ name }) => nativeJobAsksStripe(name))) &&
+    !(stripe && validNativeStripeAccount(stripe))
+  )
+    refused();
   if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
     refused();
   if (jobs.some(({ name }) => nativeJobAsksVoyage(name)) && !(voyage && validNativeVoyageAccount(voyage))) refused();
@@ -1007,7 +1036,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (jobs.some(({ name }) => nativeJobSends(name)) && !(email && validNativeEmail(email))) refused();
   if (
     jobs.some(({ name }) => nativeJobPromotesCatalog(name)) &&
-    !(catalogPictures && validNativeCatalogPictures(catalogPictures))
+    !(catalogPictures && validNativePictures(catalogPictures))
   )
     refused();
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
@@ -1018,7 +1047,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || shared.some(sharedGroupReadsPrepaidSetting))
   )
     refused();
-  if (ebayListingLabels === undefined && jobs.some(({ name }) => nativeJobReadsLabelsSetting(name))) refused();
+  if (!ebayListings && jobs.some(({ name }) => nativeJobEbayListingSetting(name))) refused();
+  if (jobs.some(({ name }) => lacksListingPictures(name, options))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -1056,10 +1086,11 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       evidence,
       ebay,
       prepaidBalance,
-      ebayListingLabels,
+      ebayListings,
       pools ? { socket: names.idleSocket, pools } : undefined,
       schedule ? { ...schedule, socket: names.scheduleSocket } : undefined,
       catalogPictures,
+      listingPictures,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -1716,14 +1747,26 @@ export type DiscoveryCategoryNative =
 export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE =
   "projection-host-admission:" + createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
 /**
- * Admits one pass at a time across the fleet of the jobs that can take a minute: those
- * that wait on a server outside our databases (the notification dispatchers on a mail
- * provider, the label jobs on EasyPost, the search embeddings on Voyage, the webhook
- * dispatcher on agents, the evidence cleanup on a bucket) and the long ones. They run
- * beside the host's other passes, so that they hold back no projection. The connection
- * budget counts it as a second holder.
+ * Admits one pass at a time across the fleet of the jobs that can take a minute, except
+ * those that deliver: the ones that wait on a server outside our databases (the label jobs
+ * on EasyPost, the search embeddings on Voyage, the evidence cleanup on a bucket) and the
+ * long ones. They run beside the host's other passes, so that they hold back no projection.
+ * The connection budget counts it as a second holder. It is named after the dispatchers,
+ * which had it first: a new name would let a new worker's pass run beside an old one's.
  */
 export const NOTIFICATION_DISPATCH_ADMISSION_LEASE = "projection-host-admission:notification-dispatch";
+/**
+ * Admits one pass at a time across the fleet of the jobs that deliver: the notification
+ * dispatchers, which wait on a mail provider, and the webhook dispatcher, which waits on
+ * agents. They run beside the long jobs too, and the connection budget counts a third holder.
+ */
+export const DELIVERY_ADMISSION_LEASE = "projection-host-admission:delivery";
+/**
+ * How often a delivery asks again while another worker's has that admission. The dispatch
+ * lane visits its runners one a second, so a dispatcher that was refused would come back
+ * only after all the others, perhaps to be refused again.
+ */
+export const DELIVERY_RETRY_MS = 250;
 /**
  * Outlasts the longest a host can hold sessions without this worker renewing:
  * one pass (the socket's 75 s envelope, a statement finishing and socket I/O)
@@ -1803,6 +1846,11 @@ export function createHostAdmission(
     startWaiting?: () => Promise<boolean>;
     /** The lease that is the admission; the host's own unless its passes run beside those. */
     leaseName?: string;
+    /**
+     * How often a pass asks again, for as long as it may wait for its turn, while another
+     * replica holds the admission. Without it that is reported as contention at once.
+     */
+    elsewhereRetryMs?: number;
     logger?: HostLogger;
   }> = {},
 ): HostAdmission {
@@ -1812,6 +1860,7 @@ export function createHostAdmission(
   const unansweredMs = options.unansweredMs ?? HOST_UNANSWERED_PASS_MS;
   const retryMs = options.retryMs ?? HOST_ADMISSION_RETRY_MS;
   const turnWaitMs = options.turnWaitMs ?? HOST_TURN_WAIT_MS;
+  const { elsewhereRetryMs } = options;
   const startWaiting = options.startWaiting ?? (async () => false);
   let lease: PlatformLease | null = null;
   let busy: "idle" | "pass" | "unanswered" | "starting" = "idle";
@@ -1893,7 +1942,10 @@ export function createHostAdmission(
           if (busy !== "idle") return false;
           // A probe that cannot answer does not hold passes back.
           if (await startWaiting().catch(() => false)) return false;
-          if (!(await acquire())) return false;
+          if (!(await acquire())) {
+            if (elsewhereRetryMs === undefined) return false;
+            return { after: new Promise((resolve) => setTimeout(resolve, elsewhereRetryMs).unref?.()) };
+          }
           busy = "pass";
           exitedDuringPass = false;
           // It has its turn: the next time it asks, it is the last to arrive.
@@ -2173,6 +2225,8 @@ export type DiscoveryCategoryStartup =
       admission: HostAdmission;
       /** The admission of the jobs that run apart, which no start waits for or holds. */
       dispatchAdmission: Pick<HostAdmission, "pass" | "exited">;
+      /** The admission of those among them that deliver, which waits for none of the others. */
+      deliveryAdmission: Pick<HostAdmission, "pass" | "exited">;
       /** Ends the startup hold; later holds (passes, restarts) are untouched. */
       end: () => Promise<void>;
     }>;
@@ -2232,7 +2286,12 @@ export async function admitDiscoveryCategoryStartup(
     leaseName: NOTIFICATION_DISPATCH_ADMISSION_LEASE,
     logger: input.logger,
   });
-  return { mode: "native", admission, dispatchAdmission, end };
+  const deliveryAdmission = createHostAdmission(leases, input.ownerId, {
+    leaseName: DELIVERY_ADMISSION_LEASE,
+    elsewhereRetryMs: DELIVERY_RETRY_MS,
+    logger: input.logger,
+  });
+  return { mode: "native", admission, dispatchAdmission, deliveryAdmission, end };
 }
 
 /**
@@ -2358,7 +2417,7 @@ export async function startDiscoveryCategoryNative(
     indexing?: boolean;
     /** Which contexts' appends notify the wake relay, for the host of a job or a group that appends. */
     commitWakes?: CommitWakes;
-    /** The Stripe account this worker moves money on, for the host of a job that asks Stripe; absent without one. */
+    /** The Stripe account this worker moves money on, for the host of a group or a job that asks Stripe; absent without one. */
     stripe?: NativeStripeAccount;
     /** The EasyPost account this worker buys labels on, for the host of a job that asks EasyPost; absent without one. */
     easyPost?: NativeEasyPostAccount;
@@ -2371,15 +2430,17 @@ export async function startDiscoveryCategoryNative(
     /** How this worker sends email, for the host of a job that sends notifications; absent when the host cannot do the same. */
     email?: NativeEmail;
     /** Where this worker keeps Catalog's pictures, for the host of the lane that promotes the providers' records; absent when the host cannot do the same. */
-    catalogPictures?: NativeCatalogPictures;
+    catalogPictures?: NativePictures;
     /** What allows this worker to delete evidence files, and their bucket, for the host of the job that does; absent when nothing does or the host cannot. */
     evidence?: NativeEvidence;
     /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
     ebay?: NativeEbay;
     /** Whether this worker holds added funds as Prepaid Balance, for the host of the job and the group that work by it. */
     prepaidBalance?: boolean;
-    /** Whether sellers may ask for custom labels on their eBay listings, for the host of the job that gives them. */
-    ebayListingLabels?: boolean;
+    /** What sellers may do with the eBay listings they have, for the host of the jobs that work by it. */
+    ebayListings?: NativeEbayListings;
+    /** Where this worker keeps the photos of listings, for the host of the job that brings those of eBay listings; absent when the host cannot do the same. */
+    listingPictures?: NativePictures;
     /**
      * Also let caught-up groups rest on the host's idle check, which reads their contexts
      * through these pooled URLs.
@@ -2408,7 +2469,7 @@ export async function startDiscoveryCategoryNative(
     await startup.end();
     return { state: "off" };
   }
-  const { admission, dispatchAdmission } = startup;
+  const { admission, dispatchAdmission, deliveryAdmission } = startup;
   // A deployed worker whose picker or shared group binding alone is refused
   // keeps category and search native, without that group; it stays on TypeScript.
   let picker = input.picker === true;
@@ -2459,6 +2520,15 @@ export async function startDiscoveryCategoryNative(
       });
     shared = shared.filter((name) => !sharedGroupCreatesZeroTaxOrders(name));
   }
+  // And one that asks Stripe, only beside an account the host takes.
+  if (!input.stripe || !validNativeStripeAccount(input.stripe)) {
+    for (const name of shared.filter(sharedGroupAsksStripe))
+      input.logger.error("Native group's Stripe account missing at boot; the TypeScript runner keeps the group.", {
+        type: `discovery-${name}-host.boot_refused`,
+        stage: "host",
+      });
+    shared = shared.filter((name) => !sharedGroupAsksStripe(name));
+  }
   const refuseJob = (job: NativeJobName, stage: "host" | "dispatcher", reason: string) =>
     input.logger.error(
       nativeJobStandsAlone(job)
@@ -2504,7 +2574,7 @@ export async function startDiscoveryCategoryNative(
     jobs = jobs.filter((job) => !nativeJobSends(job.name));
   }
   // The lane that promotes the providers' records, only where the host keeps their pictures as this worker does.
-  if (!input.catalogPictures || !validNativeCatalogPictures(input.catalogPictures)) {
+  if (!input.catalogPictures || !validNativePictures(input.catalogPictures)) {
     for (const { name } of jobs.filter((job) => nativeJobPromotesCatalog(job.name)))
       refuseJob(name, "host", "catalog-pictures");
     jobs = jobs.filter((job) => !nativeJobPromotesCatalog(job.name));
@@ -2520,18 +2590,22 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobUsesEbay(job.name))) refuseJob(name, "host", "ebay");
     jobs = jobs.filter((job) => !nativeJobUsesEbay(job.name));
   }
-  // And the one that works by whether this worker holds added funds, only once that is known.
+  // And those that work by whether this worker holds added funds, only once that is known.
   if (input.prepaidBalance === undefined) {
     for (const { name } of jobs.filter((job) => nativeJobReadsPrepaidSetting(job.name)))
       refuseJob(name, "host", "prepaid-balance");
     jobs = jobs.filter((job) => !nativeJobReadsPrepaidSetting(job.name));
   }
-  // Likewise the one that gives eBay listings custom labels, only once it is known whether sellers may ask for them.
-  if (input.ebayListingLabels === undefined) {
-    for (const { name } of jobs.filter((job) => nativeJobReadsLabelsSetting(job.name)))
-      refuseJob(name, "host", "listing-labels");
-    jobs = jobs.filter((job) => !nativeJobReadsLabelsSetting(job.name));
+  // Likewise those that work with the eBay listings a seller has, only once it is known what sellers may do with them.
+  if (!input.ebayListings) {
+    for (const { name } of jobs.filter((job) => nativeJobEbayListingSetting(job.name)))
+      refuseJob(name, "host", "ebay-listings");
+    jobs = jobs.filter((job) => !nativeJobEbayListingSetting(job.name));
   }
+  // And the one that brings their photos, only where the host keeps those as this worker does.
+  for (const { name } of jobs.filter((job) => lacksListingPictures(job.name, input)))
+    refuseJob(name, "host", "listing-pictures");
+  jobs = jobs.filter((job) => !lacksListingPictures(job.name, input));
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
       withPicker: boolean,
@@ -2642,7 +2716,8 @@ export async function startDiscoveryCategoryNative(
       ...(input.evidence ? { evidence: input.evidence } : {}),
       ...(input.ebay ? { ebay: input.ebay } : {}),
       ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }),
-      ...(input.ebayListingLabels === undefined ? {} : { ebayListingLabels: input.ebayListingLabels }),
+      ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}),
+      ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}),
       ...(idle ? { idle } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
@@ -2654,9 +2729,10 @@ export async function startDiscoveryCategoryNative(
         logger: input.logger,
         admission: {
           ...admission,
-          // An exited host holds no session of either admission's passes.
+          // An exited host holds no session of any admission's passes.
           exited: async () => {
-            if (!replacing) await Promise.all([admission.exited(), dispatchAdmission.exited()]);
+            if (!replacing)
+              await Promise.all([admission.exited(), dispatchAdmission.exited(), deliveryAdmission.exited()]);
           },
         },
       });
@@ -2789,15 +2865,20 @@ export async function startDiscoveryCategoryNative(
       stage = name;
       const served = host.jobs[name]!;
       const target = input.pools?.[NATIVE_JOBS[name].targetContextName];
+      const listingSetting = nativeJobEbayListingSetting(name);
       const job = createNativeJobDispatch(name, {
         host,
         ...(target ? { target } : {}),
         // A search text waits while it has no vector of the model this worker embeds with.
         ...(input.voyage && nativeJobAsksVoyage(name) ? { pendingParameters: [input.voyage.model] } : {}),
-        // While sellers may not ask for labels, only files and labels already sent are followed.
-        ...(nativeJobReadsLabelsSetting(name) ? { pendingParameters: [String(input.ebayListingLabels === true)] } : {}),
+        // While sellers may not ask for it, only what a job already began or has to forget is found.
+        ...(listingSetting ? { pendingParameters: [String(input.ebayListings?.[listingSetting] === true)] } : {}),
         control: input.control,
-        admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,
+        admission: nativeJobDelivers(name)
+          ? deliveryAdmission
+          : nativeJobRunsApart(name)
+            ? dispatchAdmission
+            : passing("category").admission,
         logger: input.logger,
       });
       const attested = await attestSharedGroup(

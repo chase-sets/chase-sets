@@ -1,4 +1,8 @@
-import { createPolicyBackedRateLimiter, type RateLimitRuleResolver } from "@chase-sets/http/rate-limit";
+import {
+  createPolicyBackedRateLimiter,
+  publicClientRequestKey,
+  type RateLimitRuleResolver,
+} from "@chase-sets/http/rate-limit";
 import { Hono } from "hono";
 import type { CollectionsApiEnv } from "../../../api";
 import type {
@@ -29,7 +33,7 @@ export function createGuestSavedListRoutes(
   resolveRateLimitRule?: RateLimitRuleResolver,
 ) {
   const app = new Hono<CollectionsApiEnv>();
-  const ownerCaptureRateLimiter = createPolicyBackedRateLimiter(
+  const addressCaptureRateLimiter = createPolicyBackedRateLimiter(
     CAPTURE_RATE_LIMIT_SURFACE,
     { max: CAPTURE_RATE_LIMIT_MAX, windowMs: CAPTURE_RATE_LIMIT_WINDOW_MS },
     resolveRateLimitRule ?? (async (_surface, defaults) => defaults),
@@ -55,8 +59,9 @@ export function createGuestSavedListRoutes(
         400,
       );
     }
-    const ownerRateLimit = await ownerCaptureRateLimiter.check(anonymousOwnerId);
-    if (ownerRateLimit.limited) return rateLimitedResponse(ownerRateLimit.retryAfterSeconds);
+    // A guest chooses its own id, so one address is limited before it can use up what all guests share.
+    const addressRateLimit = await addressCaptureRateLimiter.check(publicClientRequestKey(c.req.raw));
+    if (addressRateLimit.limited) return rateLimitedResponse(addressRateLimit.retryAfterSeconds);
     const surfaceRateLimit = await surfaceCaptureRateLimiter.check("all");
     if (surfaceRateLimit.limited) return rateLimitedResponse(surfaceRateLimit.retryAfterSeconds);
     try {

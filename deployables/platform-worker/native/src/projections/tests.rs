@@ -1225,6 +1225,15 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
         ])
     );
     assert_eq!(hold::SUPPORT.source, "platform-operations");
+    use chase_sets_settlement_support_hold_release_runner as release;
+    assert_eq!(
+        members("hold-release"),
+        expect(&[
+            (&release::PAYMENTS, release::PAYMENTS_ORDER),
+            (&release::SETTLEMENT, release::SETTLEMENT_ORDER),
+            (&release::SUPPORT, release::SUPPORT_ORDER),
+        ])
+    );
     use chase_sets_discovery_market_projection_runner as market;
     assert_eq!(
         members("market"),
@@ -1654,10 +1663,12 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "offer-accept",
             "offer-batch-end",
             "offer-work",
+            "channel-sold",
             "collision-case",
             "measure-publish",
             "instrument-check",
-            "account-closure"
+            "account-closure",
+            "dispute-submit"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1729,12 +1740,14 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_identity_founder_number_runner as numbers;
     use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
+    use chase_sets_marketplace_listing_quantity_runner as quantities;
     use chase_sets_marketplace_managed_offer_request_runner as offers;
     use chase_sets_marketplace_payment_instrument_runner as instruments;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
     use chase_sets_ordering_offer_acceptance_runner as accepted;
     use chase_sets_ordering_order_outcome_runner as orders;
+    use chase_sets_payments_dispute_submission_runner as disputes;
     use chase_sets_support_hold_collision_runner as collisions;
     const OPERATIONS: &str = "PLATFORM_OPERATIONS";
     for (name, source, target, replay) in [
@@ -1814,6 +1827,12 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
         ),
         ("offer-work", "PRICING", "marketplace", &offers::REPLAY),
         (
+            "channel-sold",
+            "INVENTORY",
+            "marketplace",
+            &quantities::REPLAY,
+        ),
+        (
             "collision-case",
             "INVENTORY",
             "platform-operations",
@@ -1827,6 +1846,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &instruments::CHECK_REPLAY,
         ),
         ("account-closure", "IDENTITY", "channels", &closures::REPLAY),
+        ("dispute-submit", "PAYMENTS", "payments", &disputes::REPLAY),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         let variable = |context: &str| context.to_ascii_uppercase().replace('-', "_");
@@ -1857,8 +1877,35 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     }
 }
 
+/// A group that asks Stripe comes with the worker's account, and no other does.
+#[test]
+fn a_group_that_asks_stripe_comes_with_its_account() {
+    let host = |name: &str, contexts: &[&str], key: Option<&str>| {
+        appending_config(name, contexts, Some("on"), key).map(|config| config.stripe.is_some())
+    };
+    assert_eq!(shared::PAID, ["dispute-submit"]);
+    let disputes = |key| host("dispute-submit", &["PAYMENTS"], key);
+    assert_eq!(disputes(Some("fixture-key")), Some(true));
+    for bad in [None, Some(""), Some("sk test")] {
+        assert_eq!(disputes(bad), None, "{bad:?}");
+    }
+    let other = |key| host("support-cancel", &["PLATFORM_OPERATIONS", "ORDERING"], key);
+    assert_eq!(other(None), Some(false));
+    assert_eq!(other(Some("fixture-key")), None);
+}
+
 /// A host with one group that appends on, given its contexts.
 fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Option<config::Config> {
+    let key = shared::PAID.contains(&name).then_some("fixture-key");
+    appending_config(name, contexts, wakes, key)
+}
+
+fn appending_config(
+    name: &str,
+    contexts: &[&str],
+    wakes: Option<&str>,
+    stripe: Option<&str>,
+) -> Option<config::Config> {
     let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
     config::Config::load(|s| {
         match s {
@@ -1866,6 +1913,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
             _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
             _ if s == decision => return wakes.map(String::from),
             jobs::PREPAID_BALANCE if name == jobs::FUNDING_GROUP => return Some("off".into()),
+            jobs::STRIPE_KEY => return stripe.map(String::from),
             _ => {}
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
@@ -2178,7 +2226,7 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
     for job in jobs::JOBS {
         let binding = bound(job.contexts().chain(["control"]).collect());
         let line = job_fingerprint(&build, &job.schedule, i32::MAX, &binding);
-        line.expect(job.name());
+        assert!(line.is_some(), "{}", job.name());
     }
     // The idle check names every context a hosted group reads or writes, and its pool.
     let members = shared::MULTI_GROUPS.iter().flat_map(|group| group.members);
@@ -2214,12 +2262,14 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
             "repricing-signal",
             "observe-retry",
             "listing-stock",
+            "sold-quantity",
+            "quantity-claims",
             "desired-state"
         ]
     );
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
-    assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
-    assert!(<runner::postgres::MarketPrices as Projection>::REACTION);
+    const { assert!(<runner::postgres::CompetingAsks as Projection>::REACTION) };
+    const { assert!(<runner::postgres::MarketPrices as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2277,8 +2327,8 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .iter()
         .find(|g| g.name == "observe-retry")
         .unwrap();
-    assert!(<retry::postgres::Sales as Projection>::REACTION);
-    assert!(<retry::postgres::Listings as Projection>::REACTION);
+    const { assert!(<retry::postgres::Sales as Projection>::REACTION) };
+    const { assert!(<retry::postgres::Listings as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2311,10 +2361,10 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .iter()
         .find(|g| g.name == "desired-state")
         .unwrap();
-    assert!(<desired::postgres::Marketplace as Projection>::REACTION);
-    assert!(<desired::postgres::Catalog as Projection>::REACTION);
-    assert!(<desired::postgres::Inventory as Projection>::REACTION);
-    assert!(<desired::postgres::Channels as Projection>::REACTION);
+    const { assert!(<desired::postgres::Marketplace as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Catalog as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Inventory as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Channels as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2369,12 +2419,15 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
         reading,
         [
             ("listing-stock", &["commercial-terms"][..]),
-            ("order-webhook", &["ordering", "fulfillment", "identity"][..]),
+            (
+                "order-webhook",
+                &["ordering", "fulfillment", "identity"][..]
+            ),
             ("seller-evidence", &["channels"][..])
         ]
     );
-    assert!(<stock::postgres::Stock as Projection>::REACTION);
-    assert!(<stock::postgres::Listings as Projection>::REACTION);
+    const { assert!(<stock::postgres::Stock as Projection>::REACTION) };
+    const { assert!(<stock::postgres::Listings as Projection>::REACTION) };
     assert_eq!(
         <stock::postgres::Stock as Projection>::READS,
         <stock::postgres::Listings as Projection>::READS
@@ -3096,8 +3149,11 @@ fn job_setting(s: &str) -> Option<String> {
     if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
         return Some(MERCHANT[i].into());
     }
-    if s == jobs::EBAY_ENVIRONMENT || s == jobs::LISTING_LABELS {
+    if s == jobs::EBAY_ENVIRONMENT || jobs::ON_REQUEST.iter().any(|asked| asked.variable == s) {
         return Some("off".into());
+    }
+    if s == jobs::BRINGS_PHOTOS {
+        return Some("on".into());
     }
     if s == jobs::EBAY_KEYRING {
         return Some(String::new());
@@ -3112,7 +3168,8 @@ fn job_setting(s: &str) -> Option<String> {
     if s == jobs::PROMOTES_IN_PRODUCTION {
         return Some("off".into());
     }
-    if let Some(i) = jobs::PICTURES.iter().position(|name| *name == s) {
+    let mut pictures = [jobs::PICTURES, jobs::PHOTOS].into_iter();
+    if let Some(i) = pictures.find_map(|names| names.iter().position(|name| *name == s)) {
         return Some(PICTURES[i].into());
     }
     if s == jobs::EMAIL_PROVIDER {
@@ -3242,7 +3299,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+    use chase_sets_channels_ebay_listing_comparison_runner::postgres as ebay_comparison;
     use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
+    use chase_sets_channels_ebay_listing_photos_runner::postgres as ebay_photos;
+    use chase_sets_channels_ebay_listing_stock_runner::postgres as ebay_stock;
     use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
@@ -3280,6 +3340,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::{job::Job, lane::Lane};
     use chase_sets_settlement_liability_runner::postgres as liability;
+    use chase_sets_settlement_payout_check_runner::postgres as payouts;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
@@ -3341,6 +3402,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <liability::LiabilityReconciliation as Job>::SCHEDULE.name,
                 "settlement.liability-reconciliation.run"
+            ),
+            (
+                payouts::PayoutReconciliation::SCHEDULE.name,
+                "settlement.payout-reconciliation.run"
+            ),
+            (
+                <payouts::RequestedPayouts as Lane>::SCHEDULE.name,
+                "job:settlement.payout-reconciliation-jobs.lane-1.run"
             ),
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,
@@ -3439,6 +3508,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "fulfillment.postage-label-void-reconciliation.run"
             ),
             (
+                postage::LabelPurchases::SCHEDULE.name,
+                "fulfillment.channel-label-purchase-reconciliation.run"
+            ),
+            (
                 postage::PostageOperations::SCHEDULE.name,
                 "fulfillment.postage-operation-reconciliation.run"
             ),
@@ -3517,6 +3590,18 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_labels::ListingLabels::SCHEDULE.name,
                 "job:channels.ebay-listing-labels.lane-1.run"
+            ),
+            (
+                ebay_stock::ListingStock::SCHEDULE.name,
+                "job:channels.ebay-listing-stock.lane-1.run"
+            ),
+            (
+                ebay_photos::ListingPhotos::SCHEDULE.name,
+                "job:channels.ebay-listing-photos.lane-1.run"
+            ),
+            (
+                ebay_comparison::ListingComparison::SCHEDULE.name,
+                "channels.ebay-listing-comparison.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
@@ -3783,7 +3868,7 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
     };
     for only in 0..jobs::PAID.len() {
         let mut others = jobs::PAID.to_vec();
-        let funding = others.remove(only) == jobs::FUNDING;
+        let funding = jobs::FUNDED.contains(&others.remove(only));
         let prepaid = (jobs::PREPAID_BALANCE, funding.then_some("off"));
         assert!(without(&others, &[prepaid]).unwrap().stripe.is_some());
     }
@@ -3795,7 +3880,7 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
 }
 
 #[test]
-fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_setting() {
+fn only_the_jobs_and_the_group_that_work_with_added_funds_come_with_the_prepaid_setting() {
     let said = |text| {
         let config = job_config(&[(jobs::PREPAID_BALANCE, text)])?;
         config.prepaid_balance
@@ -3810,8 +3895,15 @@ fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_
             "{bad:?}"
         );
     }
-    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::FUNDING, s));
-    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+    let settings = |job: &str| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
+    // It comes with either job, and not without both.
+    let off: Vec<String> = jobs::FUNDED.iter().flat_map(|job| settings(job)).collect();
+    for only in off.chunks(3) {
+        let others: Vec<_> = off.iter().filter(|name| !only.contains(name)).collect();
+        let others: Vec<_> = others.iter().map(|name| (name.as_str(), None)).collect();
+        assert_eq!(job_config(&others).unwrap().prepaid_balance, Some(false));
+    }
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
     let (socket, wakes) = (
         shared::socket_variable(jobs::FUNDING_GROUP),
@@ -3958,50 +4050,105 @@ fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring()
         let gone = names.iter().map(|name| (name.as_str(), None));
         job_config(&gone.chain(more.iter().copied()).collect::<Vec<_>>())
     };
-    let labels = (jobs::LISTING_LABELS, None);
+    let [labels, stock] = jobs::ON_REQUEST.map(|asked| (asked.variable, None));
     for (job, one) in jobs::SELLING.iter().zip(&off) {
-        let more = if *job == jobs::LABELLING {
-            &[labels][..]
-        } else {
-            &[]
-        };
-        assert!(without(one, more).unwrap().ebay.is_some());
+        let own = jobs::ON_REQUEST.iter().filter(|asked| asked.job == *job);
+        let mut more: Vec<_> = own.map(|asked| (asked.variable, None)).collect();
+        if *job == jobs::PHOTOGRAPHING {
+            more.extend(photo_settings());
+        }
+        assert!(without(one, &more).unwrap().ebay.is_some());
     }
     let all = off.concat();
+    let without = |left: &[(&'static str, Option<&'static str>)]| {
+        without(&all, &[left, &photo_settings()].concat())
+    };
     let (environment, ring) = ((jobs::EBAY_ENVIRONMENT, None), (jobs::EBAY_KEYRING, None));
     for left in [
-        &[labels][..],
-        &[labels, environment],
-        &[labels, ring],
+        &[labels, stock][..],
+        &[labels, stock, environment],
+        &[labels, stock, ring],
+        &[labels, environment, ring],
         &[environment, ring],
     ] {
-        assert!(without(&all, left).is_none());
+        assert!(without(left).is_none());
     }
-    let none = [labels, environment, ring];
-    assert!(without(&all, &none).unwrap().ebay.is_none());
+    let none = [labels, stock, environment, ring];
+    assert!(without(&none).unwrap().ebay.is_none());
     let one = (id, Some("fixture-client"));
-    assert!(without(&all, &[labels, environment, ring, one]).is_none());
+    assert!(without(&[labels, stock, environment, ring, one]).is_none());
+}
+
+/// Every setting of the job that brings photos, left out.
+fn photo_settings() -> Vec<(&'static str, Option<&'static str>)> {
+    let alone = [jobs::BRINGS_PHOTOS, jobs::PHOTOS_ENDPOINT];
+    let names = alone.into_iter().chain(jobs::PHOTOS);
+    names.map(|name| (name, None)).collect()
 }
 
 #[test]
-fn only_the_job_that_sends_labels_comes_with_whether_sellers_may_ask() {
-    assert!(jobs::SELLING.contains(&jobs::LABELLING));
-    let said = |text| job_config(&[(jobs::LISTING_LABELS, text)])?.listing_labels;
-    assert_eq!(
-        (said(Some("on")), said(Some("off"))),
-        (Some(true), Some(false))
-    );
-    for bad in [None, Some(""), Some("true"), Some("On")] {
+fn the_job_that_brings_photos_comes_with_where_they_go_while_sellers_may_ask_for_it() {
+    assert!(jobs::SELLING.contains(&jobs::PHOTOGRAPHING));
+    let read =
+        |edits: &[(&'static str, Option<&'static str>)]| Some(job_config(edits)?.listing_photos);
+    assert!(matches!(read(&[]), Some(Some(Some(_)))));
+    for name in jobs::PHOTOS {
+        for bad in [None, Some(""), Some("not this")] {
+            // Any words may be a key.
+            let is_key = name.ends_with("_KEY") || name.ends_with("_ID");
+            if !is_key || bad != Some("not this") {
+                assert!(read(&[(name, bad)]).is_none(), "{name} {bad:?}");
+            }
+        }
+    }
+    let endpoint = |text| read(&[(jobs::PHOTOS_ENDPOINT, Some(text))]);
+    assert!(endpoint("https://objects.example.test").is_some());
+    assert!(endpoint("http://objects.example.test").is_none());
+    for bad in [None, Some(""), Some("true")] {
+        assert!(read(&[(jobs::BRINGS_PHOTOS, bad)]).is_none(), "{bad:?}");
+    }
+
+    // None of it comes while sellers may not ask for it, nor without the job.
+    let brings = |value| (jobs::BRINGS_PHOTOS, value);
+    // The first of two edits of a setting counts.
+    let off = [&[brings(Some("off"))], &photo_settings()[..]].concat();
+    assert!(matches!(read(&off), Some(Some(None))));
+    let own = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::PHOTOGRAPHING, s));
+    let without = |more: &[(&'static str, Option<&'static str>)]| {
+        let gone = own.iter().map(|name| (name.as_str(), None));
+        let edits = more.iter().copied().chain(gone);
+        let edits: Vec<_> = edits.chain(photo_settings()).collect();
+        Some(job_config(&edits)?.listing_photos)
+    };
+    assert!(matches!(without(&[]), Some(None)));
+    assert!(without(&[brings(Some("off"))]).is_none());
+    for name in jobs::PHOTOS.into_iter().chain([jobs::PHOTOS_ENDPOINT]) {
+        assert!(without(&[(name, Some("on"))]).is_none(), "{name}");
         assert!(
-            job_config(&[(jobs::LISTING_LABELS, bad)]).is_none(),
-            "{bad:?}"
+            read(&[&[(name, Some("on"))], &off[..]].concat()).is_none(),
+            "{name}"
         );
     }
-    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LABELLING, s));
-    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
-    assert!(job_config(&edits).is_none());
-    edits.push((jobs::LISTING_LABELS, None));
-    assert_eq!(job_config(&edits).unwrap().listing_labels, None);
+}
+
+#[test]
+fn a_job_sellers_ask_for_comes_with_whether_they_may_and_no_other_does() {
+    for (n, asked) in jobs::ON_REQUEST.iter().enumerate() {
+        assert!(jobs::SELLING.contains(&asked.job));
+        let said = |text| job_config(&[(asked.variable, text)])?.on_request[n];
+        assert_eq!(
+            (said(Some("on")), said(Some("off"))),
+            (Some(true), Some(false))
+        );
+        for bad in [None, Some(""), Some("true"), Some("On")] {
+            assert!(job_config(&[(asked.variable, bad)]).is_none(), "{bad:?}");
+        }
+        let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(asked.job, s));
+        let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+        assert!(job_config(&edits).is_none());
+        edits.push((asked.variable, None));
+        assert_eq!(job_config(&edits).unwrap().on_request[n], None);
+    }
 }
 
 #[test]

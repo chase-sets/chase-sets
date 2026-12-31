@@ -16,7 +16,10 @@ use chase_sets_channels_drift_runner::postgres as channel_drift;
 use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
 use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
 use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+use chase_sets_channels_ebay_listing_comparison_runner::postgres as ebay_comparison;
 use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
+use chase_sets_channels_ebay_listing_photos_runner::postgres as ebay_photos;
+use chase_sets_channels_ebay_listing_stock_runner::postgres as ebay_stock;
 use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
@@ -59,6 +62,7 @@ use chase_sets_projection_runner::postgres::{
     sweeps::Done,
 };
 use chase_sets_settlement_liability_runner::postgres as liability;
+use chase_sets_settlement_payout_check_runner::postgres as payouts;
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
 use chase_sets_support_request_page_runner::postgres::deadlines as support;
@@ -129,6 +133,8 @@ jobs! {
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds, FURTHER;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
     "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
+    "settlement.payout-reconciliation" => payouts::run_payout_reconciliation, PayoutReconciliation, FURTHER;
+    "job:settlement.payout-reconciliation-jobs.lane-1" => payouts::run_requested_payouts, RequestedPayouts;
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
     "payments.refund-decisions" => refund_effects::run_refund_decisions, RefundDecisions;
     "payments.reconciliation" => payments::run_payment_reconciliation, PaymentReconciliation, FURTHER;
@@ -153,6 +159,7 @@ jobs! {
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
     "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
+    "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, FURTHER;
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
@@ -173,6 +180,9 @@ jobs! {
     "job:channels.outbound-operations.lane-1" => channel_outbound::run_outbound_operations, OutboundOperations, FURTHER;
     "job:channels.ebay-listing-checks.lane-1" => ebay_listings::run_listing_checks, ListingChecks, FURTHER;
     "job:channels.ebay-listing-labels.lane-1" => ebay_labels::run_listing_labels, ListingLabels, FURTHER;
+    "job:channels.ebay-listing-stock.lane-1" => ebay_stock::run_listing_stock, ListingStock;
+    "job:channels.ebay-listing-photos.lane-1" => ebay_photos::run_listing_photos, ListingPhotos, FURTHER;
+    "channels.ebay-listing-comparison" => ebay_comparison::run_listing_comparison, ListingComparison;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
@@ -210,6 +220,8 @@ pub use feedback::address_team;
 /// and, for another address than Stripe's own, `STRIPE_BASE`), before their first pass.
 pub const PAID: &[&str] = &[
     "settlement.liability-reconciliation",
+    "settlement.payout-reconciliation",
+    "job:settlement.payout-reconciliation-jobs.lane-1",
     "ordering.payment-deadline-sweep",
     "payments.reconciliation",
     "payments.wallet-funding-reconciliation",
@@ -217,14 +229,17 @@ pub const PAID: &[&str] = &[
 pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
 pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 
-/// The job that settles wallet fundings, and the group that turns them into added
-/// funds. The worker says with either whether Settlement holds added funds
-/// (`PREPAID_BALANCE`: `on` or `off`), before its first pass.
-pub const FUNDING: &str = "payments.wallet-funding-reconciliation";
+/// The job that settles wallet fundings, the group that turns them into added funds and
+/// the job that applies those the group kept. The worker says with any of them whether
+/// Settlement holds added funds (`PREPAID_BALANCE`: `on` or `off`), before its first pass.
+pub const FUNDED: &[&str] = &[
+    "settlement.payout-reconciliation",
+    "payments.wallet-funding-reconciliation",
+];
 pub const PREPAID_BALANCE: &str = "NATIVE_PREPAID_BALANCE";
 pub const FUNDING_GROUP: &str = "funding-source";
 
-/// Says it to both, once. Whether this was the first time.
+/// Says it to both runners, once. Whether this was the first time.
 pub fn prepaid_balance(on: bool) -> bool {
     wallet_fundings::prepaid_balance(on)
         && chase_sets_settlement_wallet_funding_source_runner::postgres::prepaid_balance(on)
@@ -238,6 +253,7 @@ pub const POSTAL: &[&str] = &[
     "fulfillment.return-label-purchase-reconciliation",
     "fulfillment.support-return-labels",
     "fulfillment.postage-label-void-reconciliation",
+    "fulfillment.channel-label-purchase-reconciliation",
     "fulfillment.postage-operation-reconciliation",
 ];
 pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";
@@ -311,7 +327,10 @@ pub const SELLING: &[&str] = &[
     "channels-ebay-orders",
     "job:channels.outbound-operations.lane-1",
     "job:channels.ebay-listing-checks.lane-1",
-    LABELLING,
+    "job:channels.ebay-listing-labels.lane-1",
+    "job:channels.ebay-listing-stock.lane-1",
+    "job:channels.ebay-listing-photos.lane-1",
+    "channels.ebay-listing-comparison",
 ];
 /// `sandbox` or `production`, or `off` for a worker without an application.
 pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";
@@ -323,12 +342,50 @@ pub const EBAY: [&str; 3] = [
 /// As the worker's own setting has it, or nothing for a worker without one.
 pub const EBAY_KEYRING: &str = "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON";
 
-/// The one of them that gives eBay listings custom labels. The worker also says with it
-/// whether sellers may ask for labels (`LISTING_LABELS`: `on` or `off`), before its first
-/// pass.
-pub const LABELLING: &str = "job:channels.ebay-listing-labels.lane-1";
-pub const LISTING_LABELS: &str = "NATIVE_EBAY_LISTING_LABELS";
-pub use ebay_labels::enable as listing_labels;
+/// One of them that works with the eBay listings a seller has only as far as sellers may ask
+/// for it. The worker also says with it whether they may (`variable`: `on` or `off`), and
+/// `enable` keeps that, before its first pass.
+pub struct OnRequest {
+    pub job: &'static str,
+    pub variable: &'static str,
+    pub enable: fn(bool) -> bool,
+}
+pub const ON_REQUEST: [OnRequest; 2] = [
+    OnRequest {
+        job: "job:channels.ebay-listing-labels.lane-1",
+        variable: "NATIVE_EBAY_LISTING_LABELS",
+        enable: ebay_labels::enable,
+    },
+    OnRequest {
+        job: "job:channels.ebay-listing-stock.lane-1",
+        variable: "NATIVE_EBAY_LISTING_STOCK",
+        enable: ebay_stock::enable,
+    },
+];
+
+/// The one that brings the photos of sellers' eBay listings. The worker says with it whether
+/// sellers may ask for that (`BRINGS_PHOTOS`: `on` or `off`) and, only while they may, where
+/// the photos of listings are made and kept (`PHOTOS` and, for another address than the
+/// region's own at AWS, `PHOTOS_ENDPOINT`), before its first pass.
+pub const PHOTOGRAPHING: &str = "job:channels.ebay-listing-photos.lane-1";
+pub const BRINGS_PHOTOS: &str = "NATIVE_EBAY_LISTING_PHOTOS";
+/// As `PICTURES`.
+pub const PHOTOS: [&str; 8] = [
+    "NATIVE_LISTING_PICTURE_MAKER",
+    "NATIVE_LISTING_PICTURE_LIBRARY",
+    "NATIVE_LISTING_PICTURE_PUBLIC_URL",
+    "NATIVE_LISTING_PICTURE_BUCKET",
+    "NATIVE_LISTING_PICTURE_REGION",
+    "NATIVE_LISTING_PICTURE_ACCESS_KEY_ID",
+    "NATIVE_LISTING_PICTURE_SECRET_ACCESS_KEY",
+    "NATIVE_LISTING_PICTURE_PATH_STYLE",
+];
+pub const PHOTOS_ENDPOINT: &str = "NATIVE_LISTING_PICTURE_ENDPOINT";
+pub use ebay_photos::{
+    BucketSettings as PhotoBucket, Studio as PhotoStudio, StudioSettings as PhotoSettings,
+    enable as bring_photos,
+};
+
 /// The job that asks the providers of Catalog's cards. The worker gives it, before its
 /// first pass, what an operator set about asking them, each setting by its own name.
 pub const LISTING: &str = "catalog.provider-scope-refresh";

@@ -1,5 +1,4 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { lockOpenEvidenceWindowSource, type EvidenceWindowSourceIdentity } from "./evidence-window-source-release";
 
 /**
  * Order Capacity enforcement (m127): plan-stage claims against the
@@ -155,7 +154,6 @@ export async function claimSellerOrderCapacity(
   db: PgTransactionalPool,
   groups: readonly SellerOrderCapacityGroup[],
   onClaimed?: (sellerAccountId: string) => Promise<void>,
-  governedSource?: EvidenceWindowSourceIdentity,
   lockSource?: (client: PgQueryable) => Promise<void>,
 ): Promise<SellerOrderCapacityClaimResult> {
   const rejected: string[] = [];
@@ -173,21 +171,15 @@ export async function claimSellerOrderCapacity(
       // entirely -- zero lock overhead, no rejection possible.
       const insertUnlimited = async (client: PgQueryable) => {
         await lockSource?.(client);
-        if (governedSource && !(await lockOpenEvidenceWindowSource(client, governedSource))) {
-          throw new Error("Evidence window source binding is missing.");
-        }
         await recordOpenOrders(client, group);
       };
-      if (governedSource || lockSource || group.offerSourceIds?.length) await withPgTransaction(db, insertUnlimited);
+      if (lockSource || group.offerSourceIds?.length) await withPgTransaction(db, insertUnlimited);
       else await insertUnlimited(db);
       continue;
     }
 
     const accepted = await withPgTransaction(db, async (client) => {
       await lockSource?.(client);
-      if (governedSource && !(await lockOpenEvidenceWindowSource(client, governedSource))) {
-        throw new Error("Evidence window source binding is missing.");
-      }
       const lockedCap = await seedAndLockCapacityRow(client, group.sellerAccountId);
       if (lockedCap === null) {
         // Cleared concurrently between the pre-check and the lock: allow.
@@ -255,14 +247,10 @@ export async function releaseSellerOrderCapacityClaim(
 export async function reconcileSellerOrderCapacity(
   db: PgTransactionalPool,
   sellerAccountId: string,
-  governedSource?: EvidenceWindowSourceIdentity,
   signal?: (result: SellerOrderCapacityReconcileResult, client: PgQueryable) => Promise<void>,
   transactionClient?: PgQueryable,
 ): Promise<SellerOrderCapacityReconcileResult> {
   const reconcile = async (client: PgQueryable) => {
-    if (governedSource && !(await lockOpenEvidenceWindowSource(client, governedSource))) {
-      throw new Error("Evidence window source binding is missing.");
-    }
     const cap = await seedAndLockCapacityRow(client, sellerAccountId);
     const result = { atCapacity: cap !== null && (await countOpenClaims(client, sellerAccountId)) >= cap };
     await signal?.(result, client);

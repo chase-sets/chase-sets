@@ -1,5 +1,6 @@
 use crate::{
-    CANCELLED, CAPTURED, Move, Payment, REFUNDED, REPLAY, Refund, Source, Step, Stop,
+    CANCELLED, CAPTURED, Dispute, Move, Payment, Payout, REFUNDED, REPLAY, Refund, Source, Step,
+    Stop,
     liability::{self, Allocation, Decision, Reservation},
     plan, sql,
 };
@@ -7,9 +8,10 @@ use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection, row::node_row},
     recovery::Reset,
+    time::input_may_follow,
 };
 use chase_sets_settlement_coverage_command_runner::{
-    Settle, postgres::command, stream as reserve_stream,
+    Settle, Stop as Refused, postgres::command, stream as reserve_stream,
 };
 pub use chase_sets_settlement_fulfillment_source_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -19,6 +21,7 @@ use chase_sets_settlement_fulfillment_source_runner::{
     Statement,
     postgres::{Loaded, first, load, run, stopped},
 };
+use serde_json::Value;
 use std::collections::HashMap;
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
@@ -112,7 +115,14 @@ async fn paid(handler: &mut Handler<'_>, payment: &Payment<'_>) -> Result<(), Er
         crate::DISPUTED => {
             let source = source(handler, payment).await?;
             write(handler, payment.row()).await?;
-            let moves = payment.disputed(&source).map_err(stopped)?;
+            let Some(mut dispute) = payment.dispute(&source).map_err(stopped)? else {
+                return Ok(());
+            };
+            let payouts = &source.payouts;
+            if dispute.is_released {
+                dispute.shares = wallets.given_back(handler, &dispute, payouts).await?;
+            }
+            let moves = payment.disputed(payouts, &dispute).map_err(stopped)?;
             wallets.settle(handler, moves).await
         }
         _ => {
@@ -146,13 +156,11 @@ async fn refunded(
     let by = Allocation::read(&row).map_err(stopped)?;
     let reservation = match by.named() {
         None => None,
-        Some(coverage) => first(handler, &keyed(sql::COVERAGE, coverage)).await?,
+        Some(coverage) => {
+            let recorded_at = &refund.payment.event.recorded_at;
+            reservation(handler, &by.currency, coverage, recorded_at).await?
+        }
     };
-    let reservation = reservation
-        .as_ref()
-        .map(Reservation::read)
-        .transpose()
-        .map_err(stopped)?;
     let (completed, currency) = refund.completed().map_err(stopped)?;
     let decided = liability::decide(id, &by, completed, currency, reservation.as_ref());
     let (seller, platform, settled) = match decided.map_err(stopped)? {
@@ -193,6 +201,36 @@ async fn refunded(
     write(handler, refund.reconciled(id, &by, debited, platform)).await
 }
 
+/// The reservation of the coverage a refund names, as the reserve's events tell it, or its
+/// row when they do not. A recent refund waits for one that is neither made nor refused.
+async fn reservation(
+    handler: &Handler<'_>,
+    currency: &str,
+    coverage: &str,
+    recorded_at: &str,
+) -> Result<Option<Reservation>, Error> {
+    let refused = |stop| match stop {
+        Refused::Poison => Error::Handler,
+        Refused::Data | Refused::Shape => Error::State,
+    };
+    let stream = reserve_stream(&Value::from(currency)).map_err(refused)?;
+    let mut events = keyed(sql::COVERAGE_EVENTS, &stream);
+    events.values.push(Some(coverage.to_owned()));
+    let mut told = Vec::new();
+    for row in run(handler, &events).await? {
+        let get = |_| Error::State;
+        told.push((row.try_get(0).map_err(get)?, row.try_get(1).map_err(get)?));
+    }
+    if let Some(reservation) = Reservation::told(coverage, &told).map_err(refused)? {
+        return Ok(reservation);
+    }
+    match first(handler, &keyed(sql::COVERAGE, coverage)).await? {
+        Some(row) => Reservation::read(&row).map(Some).map_err(stopped),
+        None if input_may_follow(recorded_at) => Err(Error::Source),
+        None => Ok(None),
+    }
+}
+
 async fn source(handler: &Handler<'_>, payment: &Payment<'_>) -> Result<Source, Error> {
     let row = first(handler, &payment.keyed(sql::SOURCE)).await?;
     Source::read(payment, row.as_ref()).map_err(stopped)
@@ -225,6 +263,23 @@ impl Wallets {
             self.0.insert(account.to_owned(), loaded);
         }
         self.0.get_mut(account).ok_or(Error::State)
+    }
+
+    /// The cents that each payout's seller gets back from a dispute, by what the events of
+    /// their wallet say it took. The ledger's own table can be behind those.
+    async fn given_back(
+        &mut self,
+        handler: &Handler<'_>,
+        dispute: &Dispute,
+        payouts: &[Payout],
+    ) -> Result<Vec<i64>, Error> {
+        let mut back = Vec::with_capacity(payouts.len());
+        for (payout, share) in payouts.iter().zip(&dispute.shares) {
+            let wallet = &self.of(handler, &payout.seller).await?.wallet;
+            let debit = wallet.moved(&dispute.debit(payout)).map_err(stopped)?;
+            back.push(dispute.given_back(*share, debit).map_err(stopped)?);
+        }
+        Ok(back)
     }
 
     /// Runs the commands in order. A posting and a capture open a wallet nobody
