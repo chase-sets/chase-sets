@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, acceptance, aliases, blueprints, categories, components, dimensions, fields, items,
-    jobs, mappings, observations, publishing, references, scopes, templates, uses,
+    jobs, mappings, observations, profiles, publishing, references, scopes, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -215,11 +215,8 @@ const OBSERVATION_REFUSALS: &str = include_str!(
 const EVIDENCE_WORDS: &str = include_str!(
     "../../../../features/source-observations/ui/localization/locales/en/workbench-operations.ts"
 );
-const EXTENSION_JOBS: &str = include_str!(
-    "../../../../features/source-observations/api/source-observation-set-name-requests.ts"
-);
-const IMPORT_JOBS: &str = include_str!(
-    "../../../../features/source-observations/api/source-observation-integration-job-runtime.ts"
+const PROFILE_BLOCKING: &str = include_str!(
+    "../../../../features/source-observations/read-model/profile-lifecycle-blocking-jobs.ts"
 );
 const PROFILE_CONTRACT: &str = include_str!(
     "../../../../features/source-observations/api/providers/provider-integration-mapping-contract.ts"
@@ -1597,10 +1594,22 @@ fn the_typescript_is_the_one_this_follows() {
             0x2bb1_608c_1c9d_47c7,
         ),
         (
+            PROFILE_BLOCKING,
+            "    [\n      input.providerKey",
+            "",
+            0x995d_3998_254b_1aa6,
+        ),
+        (
+            PROFILE_REVIEW,
+            "function assertNoActiveProfileLifecycleBlockingJobs(",
+            "\n}\n",
+            0xf61a_9491_dbcb_2b09,
+        ),
+        (
             PROFILE_ROUTES,
             "  app.onError(",
             "\n  });\n",
-            0x1d23_c132_887a_440f,
+            0xde71_1c3e_3191_9d1c,
         ),
         (
             PROFILE_ROUTES,
@@ -1612,19 +1621,19 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_ROUTES,
             "  app.post(\"/provider-profiles/:providerKey/:profileVersion/rollback\", ",
             "\n  });\n",
-            0xf9b5_9697_d58f_975b,
+            0x1eb1_a9aa_6234_b8c5,
         ),
         (
             PROFILE_ROUTES,
             "  app.post(\"/provider-profiles/:providerKey/:profileVersion/retire\", ",
             "\n  });\n",
-            0x4c51_df9d_4595_e23e,
+            0x6b6a_1f38_fd21_5cd4,
         ),
         (
             PROFILE_ROUTES,
             "  app.post(\"/provider-profiles/:providerKey/:profileVersion/deprecate\", ",
             "\n  });\n",
-            0xc037_3448_646d_f1a8,
+            0x5efd_64e0_4ca1_9942,
         ),
         (
             PROFILE_ROUTES,
@@ -1636,7 +1645,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_ROUTES,
             "function profileVersionSelectorFromRequest(",
             "// The section fingerprint travels",
-            0x096a_5b65_3f9b_58d0,
+            0x9551_0aeb_61f4_e56f,
         ),
         (
             OBSERVATION_BODIES,
@@ -1654,7 +1663,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_REVIEW,
             "export class CatalogProviderProfileLifecycleConsistencyError ",
             "\n}\n",
-            0xa0e9_8faf_c11e_2d0d,
+            0x4815_179b_3059_f1c2,
         ),
         (
             PROFILE_REVIEW,
@@ -1666,7 +1675,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_REVIEW,
             "export async function deprecateCatalogProviderProfileVersionForReview(",
             "\n}\n",
-            0xb79e_76d0_2e45_1a45,
+            0x2fa3_dd27_6b0b_87ee,
         ),
         (
             PROFILE_REVIEW,
@@ -1678,19 +1687,19 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_REVIEW,
             "export async function rollbackCatalogProviderProfileVersionForReview(",
             "\n}\n",
-            0xf53c_ff78_a9ae_73af,
+            0x30a4_22ea_17e5_61b0,
         ),
         (
             PROFILE_REVIEW,
             "export async function retireCatalogProviderProfileVersionForReview(",
             "\n}\n",
-            0x461a_c5d9_9113_8872,
+            0x307c_c772_6f13_c7df,
         ),
         (
             PROFILE_REVIEW,
             "function toProfileVersionReview(",
             "function blockedDryRun(",
-            0x0004_6315_ef36_f6c1,
+            0x413d_72dd_d0bd_fa7c,
         ),
         (
             PROFILE_STORE,
@@ -1848,30 +1857,6 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x93c8_af01_9819_afbb,
         ),
-        (
-            IMPORT_JOBS,
-            "  const visibleJobKinds = ",
-            "\n  const",
-            0xf33d_bbdf_3086_c08e,
-        ),
-        (
-            IMPORT_JOBS,
-            "    listActiveIntegrationJobSnapshot: async ",
-            "\n    listRecentIntegrationJobs:",
-            0x3106_3be3_b58a_8afa,
-        ),
-        (
-            EXTENSION_JOBS,
-            "export const setNameRequestJobKind = ",
-            "\n\n",
-            0x641f_e83e_0eb2_637f,
-        ),
-        (
-            JOB_STORE,
-            "    listActiveSnapshot: async (input = {}) => {",
-            "\n    listRecent:",
-            0xc5b3_009a_bbbe_74cf,
-        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -1931,6 +1916,16 @@ fn the_names_and_the_cards_of_a_set_are_read_as_the_typescript_reads_them() {
     );
     let counts = counts.replace("${supersededCatalogMergeCandidateSql(\"c\")}", &superseded);
     assert_eq!(flat(&counts), scopes::CARDS);
+}
+
+/// What a change of a version would race is counted by the TypeScript's own query, besides how it is
+/// laid out.
+#[test]
+fn the_jobs_a_change_of_a_version_would_race_are_counted_as_the_typescript_counts_them() {
+    let sql = PROFILE_BLOCKING.split('`').nth(1).unwrap();
+    let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(PROFILE_BLOCKING.contains("const ownJobLimit = 10;"));
+    assert_eq!(sql.replace("${ownJobLimit}", "10"), profiles::RACING);
 }
 
 const BASE: &str = "/api/catalog";
