@@ -902,19 +902,21 @@ impl Postage<'_> {
             return Ok(());
         }
         let buying = Buying::of(self, carrier, batch)?;
-        let packages = pending
-            .into_iter()
-            .take_while(|_| !buying.is_halted() && began.elapsed() <= BUDGET);
-        let bought = stream::iter(packages).for_each_concurrent(AT_ONCE, |package| {
+        let mut packages = Vec::with_capacity(pending.len());
+        for package in pending {
             let (buying, own) = (&buying, purchases.get(&package.record));
-            async move {
+            packages.push(async move {
+                if buying.is_halted() || began.elapsed() > BUDGET {
+                    return;
+                }
                 if let Err(why) = buying.package(package, own).await {
                     // Only the first one is told.
                     let _ = buying.wrong.set(why);
                 }
-            }
-        });
-        bought.await;
+            });
+        }
+        let bought = stream::iter(packages).buffer_unordered(AT_ONCE);
+        bought.collect::<()>().await;
         match buying.wrong.into_inner() {
             Some(why) => Err(why),
             None => self.follow_packages(batch).await,

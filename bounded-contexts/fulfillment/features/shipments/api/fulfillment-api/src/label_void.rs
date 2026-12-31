@@ -86,7 +86,9 @@ impl Labels<'_> {
         void: &Given<'_>,
         request: &Request,
     ) -> Result<(), DbError> {
-        let (at, others) = (now(), request.records.get(1..).unwrap_or_default());
+        let others = request.records.iter().skip(1);
+        let others: Vec<&str> = others.map(String::as_str).collect();
+        let (at, others) = (now(), others.as_slice());
         let of: [Param<'_>; 7] = [
             (&void.tenant, Type::TEXT),
             (&self.context.for_account_id, Type::TEXT),
