@@ -271,6 +271,65 @@ describeDb("a checkout's own holds on Postgres", () => {
     expect((await orders.createOrdersFromCheckout(checkout(), context)).orderIds).toHaveLength(1);
   });
 
+  it.each([
+    [
+      "a fee that takes the whole price",
+      "price_amount = 200, marketplace_sales_fee_unit_amount = 200, seller_net_unit_amount = 0",
+    ],
+    ["a fee above the price", "price_amount = 1, marketplace_sales_fee_unit_amount = 2"],
+  ])("refuses a listing with %s in words for the buyer, and keeps nothing", async (_, listing) => {
+    await stock(3);
+    await pools.ordering.query(
+      `UPDATE ordering_market_listing_inputs SET shipping_allowance_percentage_bps = 500, ${listing}`,
+    );
+    await expect(runtime().createOrdersFromCheckout(checkout(), context)).rejects.toMatchObject({
+      name: "OrderingDomainError",
+      message: "Nothing was ordered. This listing can't be bought right now. Choose another one, then try again.",
+    });
+    expect((await pools.ordering.query("SELECT 1 FROM ordering_order_source_claims")).rows).toEqual([]);
+    expect(await reservationRequests()).toEqual([]);
+  });
+
+  it("leaves out only the line whose listing has no address to ship from", async () => {
+    await stock(3, { listings: ["lst_card", "lst_nowhere"] });
+    await pools.ordering.query(
+      `UPDATE ordering_market_listing_inputs SET ship_from_address = '{"city": "Chicago"}', price_amount = 100
+       WHERE listing_id = 'lst_nowhere'`,
+    );
+    const orders = runtime();
+    const both = checkout([
+      { quantity: 1, locked: true },
+      { quantity: 1, locked: true, listingId: "lst_nowhere" },
+    ]);
+    expect(await orders.previewCheckoutFulfillment(both)).toMatchObject({
+      readyLineKeys: ["cli_0"],
+      unavailableLines: [{ lineKey: "cli_1", reason: "Locked listing is unavailable." }],
+    });
+
+    // A line that may take any listing takes the one that can be shipped, though the other is cheaper.
+    const preview = await orders.previewCheckoutFulfillment(checkout());
+    expect(preview.sellerGroups.flatMap((group) => group.lines.map((line) => line.listingId))).toEqual(["lst_card"]);
+    expect((await orders.createOrdersFromCheckout(checkout(), context)).orderIds).toHaveLength(1);
+
+    await pools.ordering.query("DELETE FROM ordering_market_listing_inputs WHERE listing_id = 'lst_card'");
+    expect(await orders.previewCheckoutFulfillment(checkout())).toMatchObject({
+      readyLineKeys: [],
+      unavailableLines: [{ lineKey: "cli_0", reason: "No active supply can fulfill this product." }],
+    });
+    const again = checkout(undefined, { checkoutSessionId: "chk_again" });
+    await expect(orders.createOrdersFromCheckout(again, context)).rejects.toThrow(nothingFulfillable);
+  });
+
+  it("refuses a destination that lacks a part, and names it", async () => {
+    await stock(3);
+    const nowhere = { ...checkout(), shippingAddress: { ...shippingAddress, city: " " } };
+    await expect(runtime().createOrdersFromCheckout(nowhere, context)).rejects.toMatchObject({
+      name: "OrderingDomainError",
+      message: "Shipping destination city is required.",
+    });
+    expect((await pools.ordering.query("SELECT 1 FROM ordering_order_source_claims")).rows).toEqual([]);
+  });
+
   it("creates a checkout's orders for the buyer Checkout recorded, and for nobody else", async () => {
     await stock(3);
     const orders = runtime(undefined, async (checkoutSessionId) => (checkoutSessionId === "chk_own" ? buyer : null));
