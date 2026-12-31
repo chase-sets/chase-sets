@@ -12,6 +12,9 @@ use chase_sets_inventory_order_reservation_runner::stock;
 use chase_sets_projection_runner::{js, time};
 use serde_json::{Map, Value, json};
 
+/// `connectorShadowCommitRefusal`: of a file that only shows how a connector's listings match.
+pub const EVIDENCE: &str = "This import was checked automatically from your TCGplayer listings to show how they match the Catalog. It is never applied.";
+
 /// A row that may not be committed as it is. Its seller reads the same of every
 /// reason there is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
