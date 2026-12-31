@@ -535,7 +535,10 @@ eBay's error numbers, never a listing, a price or a token:
 - `facts of a seller's eBay listings are missing`: the check went on. `listings` is how many live
   listings can't be managed because a fact is missing or unclear, `missing` names each fact with its
   count, and `search` says whether the listing search finished. The seller reads the reason beside the
-  listing.
+  listing. When a quantity is not known, `quantities` says for the offer and the item whether it was
+  absent or unreadable, and why the listing search's number was not used, again with a count.
+  `availabilityDistributions` or `allocationByFormat` is added when the item had one; Chase Sets reads
+  neither.
 - `a move to eBay's Inventory API could not be confirmed`: the part of eBay's answer that left the
   outcome open.
 - `a move eBay answered could not be recorded`: eBay answered, and saving that answer failed.
@@ -547,7 +550,14 @@ that as no offer, except for a listing that is already linked here: then it stop
 A listing made elsewhere and moved can come back from the Inventory API without some of its facts:
 
 - **Quantity.** eBay may leave it out of the offer when the item has one of its own. The check then
-  takes the item's, and the smaller one when both are there, as eBay does.
+  takes the item's, and the smaller one when both are there, as eBay does. eBay documents that a move
+  copies the quantity to both, but on 2026-12-31 one of three moved listings came back without a usable
+  one. When both are absent, the check takes the listing search's number for the same listing number and
+  custom label, only when it is exactly 1, the listing is active and, for a graded card, eBay says
+  that none has sold (`soldQuantity` 0; the log has `sold unknown` when eBay leaves it out). The first
+  change after the seller lets Chase Sets manage it then sets the quantity in both places. In every other case the listing stays on eBay unmanaged, the stored result has the reason
+  `quantity-missing` (both absent) or `quantity` (there, but unreadable), and the page doesn't send the
+  seller to Seller Hub, which already showed 1 for that listing.
 - **Condition, grader, grade and certificate number.** Where the item lacks them, the check takes them
   from its own listing search, for the same listing number and custom label. What the item does say
   always stands. If the two differ, or the search did not finish, the listing can't be linked.

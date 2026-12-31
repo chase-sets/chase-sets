@@ -498,7 +498,7 @@ async fn refresh_ids(
 /// The first pass makes the incumbent's checks over every item and finds the
 /// reference records whose aliases every item's identity sees; the second
 /// writes.
-async fn refresh(handler: &Handler<'_>, items: &[String]) -> Result<(), Error> {
+pub async fn refresh(handler: &Handler<'_>, items: &[String]) -> Result<(), Error> {
     let mut held: Vec<&String> = Vec::with_capacity(items.len());
     let mut direct: Vec<String> = Vec::new();
     for chunk in items.chunks(CHUNK) {
@@ -816,6 +816,15 @@ pub async fn resolve(source: &impl Rows, items: &[Item]) -> Result<Vec<Identity>
         .flat_map(|item| direct_references(&item.fields));
     let shared = Shared::load(source, &fields.collect::<Vec<_>>()).await?;
     identities(source, &shared, items).await
+}
+
+/// The display identity an item resolves to as its row is now. None without a row.
+pub async fn resolve_stored(source: &impl Rows, id: &str) -> Result<Option<Identity>, Error> {
+    let found = rows(source, ITEMS_SQL, &[Some(list(&[id]))]).await?;
+    let Some(row) = found.first() else {
+        return Ok(None);
+    };
+    Ok(resolve(source, &[item(row)?]).await?.pop())
 }
 
 /// `resolveCatalogItemDisplayIdentities`.

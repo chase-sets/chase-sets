@@ -1,17 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
-import { buildCreatePolicyDocumentCommand } from "@chase-sets/platform-policy/commands";
-import {
-  decidePolicyDocument,
-  initialPolicyDocumentState,
-  PlatformPolicyDomainError,
-} from "@chase-sets/platform-policy/domain";
-import {
-  findOverlappingActivePolicyDocument,
-  getPolicyDocument,
-  listActivePolicyDocuments,
-  listPolicyRegistry,
-} from "@chase-sets/platform-policy/queries";
+import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
+import { getPolicyDocument, listActivePolicyDocuments, listPolicyRegistry } from "@chase-sets/platform-policy/queries";
 import { pickEffectiveCandidate } from "@chase-sets/platform-policy/resolver";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { PlatformOperationsApiEnv } from "../../../api";
@@ -305,59 +295,6 @@ async function loadOverview(entry: PolicyConsoleEntry): Promise<PolicyConsoleOve
   };
 }
 
-/**
- * Orchestrates the "effective now or future timestamp" scheduling AC. The
- * shared machinery revises a document in place (same document id, same
- * row) -- scheduling a revision for later without leaving a gap where the
- * resolver would fall back to the compiled default therefore takes two
- * steps when a document is currently active and the request is future
- * dated: close the current document's window at the new effective-from
- * instant, then create a new document for the scheduled value. Both steps
- * reuse the owning context's own `PolicyRuntime`, so both go through its
- * bounds validation (`definition.decodeValue`) and its overlap check
- * (`assertNoActiveOverlap`) unchanged.
- *
- * The two steps are separate appends, so the scheduled document is checked
- * before the current window is closed: a refused revision must leave the
- * policy in effect as it was. If the create still fails after the close (a
- * concurrent write), the current window is restored before the error is
- * returned.
- */
-/**
- * Runs the scheduled document's create decision (bounds, window, status) and
- * its active-overlap check without writing. The current document is excluded
- * from the overlap check because its window is about to end where the
- * scheduled one starts.
- */
-async function assertScheduledRevisionAccepted(
-  entry: PolicyConsoleEntry,
-  scheduled: Readonly<{
-    value: CreatePolicyConsoleRevisionRequest["value"];
-    status: CreatePolicyConsoleRevisionRequest["status"];
-    effectiveFrom: string;
-    effectiveUntil: string | null;
-    actorUserId: string;
-  }>,
-  currentDocumentId: string,
-) {
-  decidePolicyDocument(
-    initialPolicyDocumentState,
-    buildCreatePolicyDocumentCommand(entry.definition, { ...scheduled, documentId: "pol_scheduled_check" }),
-  );
-  if (scheduled.status !== "active") return;
-  const overlap = await findOverlappingActivePolicyDocument(entry.db, {
-    policyKey: entry.definition.policyKey,
-    effectiveFrom: scheduled.effectiveFrom,
-    effectiveUntil: scheduled.effectiveUntil,
-    excludeDocumentId: currentDocumentId,
-  });
-  if (overlap) {
-    throw new PlatformPolicyDomainError(
-      `Active policy document ${overlap.document_id} already covers policy '${entry.definition.policyKey}' for that effective window.`,
-    );
-  }
-}
-
 /** The document in effect when its policy cannot read the value, so an operator can still store a right one over it. */
 async function findUnreadableDocumentInEffect(entry: PolicyConsoleEntry): Promise<string | null> {
   const active = await listActivePolicyDocuments(entry.db, entry.policyKey);
@@ -379,6 +316,11 @@ async function findUnreadableDocumentInEffect(entry: PolicyConsoleEntry): Promis
   }
 }
 
+/**
+ * Stores a revision that starts now or later. One that starts now revises the document in force in place. One that
+ * starts later is a new document, stored together with the end of the document in force, so the resolver never falls
+ * back to the compiled default in between and a refusal leaves the policy in force as it was.
+ */
 async function createScheduledOrImmediateRevision(
   entry: PolicyConsoleEntry,
   body: CreatePolicyConsoleRevisionRequest,
@@ -406,40 +348,12 @@ async function createScheduledOrImmediateRevision(
     return { id: revised.documentId, version: revised.version, scheduled: false };
   }
 
-  if (isFutureDated && resolved.source === "policy" && resolved.documentId && resolved.effectiveFrom) {
-    const scheduled = {
-      value: body.value,
-      status: body.status,
-      effectiveFrom: body.effectiveFrom,
-      effectiveUntil: body.effectiveUntil,
-      actorUserId,
-    };
-    await assertScheduledRevisionAccepted(entry, scheduled, resolved.documentId);
-    const currentWindow = (effectiveUntil: string | null) => ({
-      value: resolved.value,
-      status: "active" as const,
-      effectiveFrom: resolved.effectiveFrom as string,
-      effectiveUntil,
-      actorUserId,
-    });
-    await entry.write.revisePolicyDocument(
+  if (isFutureDated && resolved.source === "policy" && resolved.documentId) {
+    const created = await entry.write.replacePolicyDocument(
       entry.definition,
-      resolved.documentId,
-      currentWindow(body.effectiveFrom),
+      { ...body, actorUserId, replacesDocumentId: resolved.documentId },
       context,
     );
-    let created: Awaited<ReturnType<typeof entry.write.createPolicyDocument>>;
-    try {
-      created = await entry.write.createPolicyDocument(entry.definition, scheduled, context);
-    } catch (error) {
-      await entry.write.revisePolicyDocument(
-        entry.definition,
-        resolved.documentId,
-        currentWindow(resolved.effectiveUntil),
-        context,
-      );
-      throw error;
-    }
     return { id: created.documentId, version: created.version, scheduled: true };
   }
 

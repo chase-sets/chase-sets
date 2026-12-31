@@ -8,7 +8,7 @@
 use crate::{NAME, signals::Signal, snapshot::Snapshot};
 use chase_sets_api_mounts::Commits;
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Type,
+    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Stored, Type,
     append_all, column, fold_stream, now,
 };
 use chase_sets_projection_runner::{Fact, js};
@@ -323,6 +323,7 @@ fn said(text: Option<&str>) -> Option<&str> {
 }
 
 /// Takes in what Stripe reports.
+#[derive(Clone, Copy)]
 pub struct Books<'a> {
     pub db: &'a Pool,
     pub stripe: &'a Stripe,
@@ -334,6 +335,25 @@ pub struct Books<'a> {
 impl Books<'_> {
     /// Adds to streams in the transaction the session has open, and ends it.
     pub async fn commit(&self, db: &mut Session, writes: Vec<Write>) -> Result<(), Trouble> {
+        let stored = self.append(db, writes).await?;
+        db.commit().await?;
+        self.tell(&stored);
+        Ok(())
+    }
+
+    /// Lets later reads wait for what was stored, once it is.
+    pub fn tell(&self, stored: &[Vec<Stored>]) {
+        for stored in stored {
+            self.commits.record(NAME, stored);
+        }
+    }
+
+    /// Adds to streams in the transaction the session has open.
+    pub async fn append(
+        &self,
+        db: &mut Session,
+        writes: Vec<Write>,
+    ) -> Result<Vec<Vec<Stored>>, Trouble> {
         let writes: Vec<_> = writes
             .into_iter()
             .map(|write| {
@@ -358,12 +378,7 @@ impl Books<'_> {
                 events,
             })
             .collect();
-        let stored = append_all(db, &appends).await?;
-        db.commit().await?;
-        for stored in &stored {
-            self.commits.record(NAME, stored);
-        }
-        Ok(())
+        Ok(append_all(db, &appends).await?)
     }
 
     /// `getPayoutByProviderPayoutReference`, or by what it was asked for with, or by its own name.

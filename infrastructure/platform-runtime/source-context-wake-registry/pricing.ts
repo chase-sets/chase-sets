@@ -13,6 +13,7 @@ export const pricingWakeRegistryEntry = registryEntry({
     "collections:collections-saved-list-valuation-projection",
     "marketplace:marketplace-managed-offer-reaction",
     "notifications:notifications-source-facts-outbox-projection",
+    "pricing:platform-policy-document-projection",
     "pricing:pricing-economics-overrides-projection",
     "pricing:pricing-forecast-ledger-projection",
     "pricing:pricing-repricing-evaluation-projection",

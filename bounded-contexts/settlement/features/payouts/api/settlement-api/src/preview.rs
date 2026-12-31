@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 pub const COOLING: Reason = (
     "payout-destination-cooling-period",
-    "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
+    "Your payout destination changed recently. You can request a payout once the waiting period ends.",
 );
 const RELEASE: Reason = (
     "payout-release-hold-active",
@@ -224,7 +224,7 @@ impl Seller<'_> {
     /// `POST /payouts/preview`
     pub async fn preview(&self, asked: &Amount) -> Result<Value, Stop> {
         let at = now();
-        let (db, account) = (self.db, self.account);
+        let (db, account) = (self.books.db, self.account);
         let mut session = db.session().await?;
         let mut readiness = readiness::read(&mut session, account).await?;
         let funds = payouts::funds(&mut session, account).await?;
@@ -269,10 +269,14 @@ impl Seller<'_> {
 
     /// `readPlatformBalance`, in cents.
     pub async fn platform(&self) -> Result<i64, Stop> {
-        self.stripe.balance_shown("usd").await.map_err(|error| {
-            Signal::BalanceUnavailable.record(Some(self.account), Some(&category(error)));
-            refused(PLATFORM.1)
-        })
+        self.books
+            .stripe
+            .balance_shown("usd")
+            .await
+            .map_err(|error| {
+                Signal::BalanceUnavailable.record(Some(self.account), Some(&category(error)));
+                refused(PLATFORM.1)
+            })
     }
 }
 

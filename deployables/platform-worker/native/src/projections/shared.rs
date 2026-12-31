@@ -534,6 +534,9 @@ groups! {
     "policy-ops" => chase_sets_platform_policy_projection_runner,
         context: PlatformOperations,
         streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
+    "policy-pricing" => chase_sets_platform_policy_projection_runner,
+        context: Pricing,
+        streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
     "policy-presence" => chase_sets_platform_policy_projection_runner,
         context: PublicPresence,
         streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];

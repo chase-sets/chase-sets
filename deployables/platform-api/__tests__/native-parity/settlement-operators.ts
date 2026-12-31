@@ -8,6 +8,7 @@ import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
 import { expected } from "./payments-reads";
 import { failed, held as seeded, payout } from "./settlement-fixtures";
+import { joins, parts, whileUnknown } from "./settlement-members";
 import { hold } from "./settlement-reads";
 import { ago, day, hour, minute } from "./times";
 import { crowded, deaths, times, writesIn } from "./writes";
@@ -60,7 +61,6 @@ async function refused(bench: Bench, name: string, account: string, method: Verb
 const noReason = "Payout review hold reason must be 1\u2013500 characters.";
 const noReference = "Payout review hold sourceReference is invalid.";
 const noAccount = "Payout review hold stream requires an account id.";
-const another = "Payout review hold stream account does not match command.";
 
 /** What an operator decides, on what somebody else did before. */
 export async function decided(bench: Bench) {
@@ -123,7 +123,7 @@ export async function decided(bench: Bench) {
     "null",
     "Cannot read properties of null (reading 'reason')",
   );
-  await refused(bench, "another way to write a held account", `%20${id("acc", 200)}`, "POST", {}, another);
+  await refused(bench, "another way to write a held account", `%20${id("acc", 200)}`, "POST", {}, noReason);
 
   const words = {
     reason: ` ${"\u{1f409}".repeat(250)} `,
@@ -133,10 +133,50 @@ export async function decided(bench: Bench) {
   };
   await does(bench, "the longest reason", account, "POST", { outcome: "placed", version: 1 }, words);
   await does(bench, "what is no account id", "x", "POST", { outcome: "placed", version: 1 });
-  // It is stored without its spaces, and is another account from then on.
+  // Spaces around it are no part of an account.
   await does(bench, "an account with a space before it", "%20spaced", "POST", { outcome: "placed", version: 1 });
-  await refused(bench, "the same once more", "%20spaced", "DELETE", look, another);
+  await does(bench, "the same once more", "spaced%20", "POST", { outcome: "noop", version: 1 });
   await does(bench, "the same without the space", "spaced", "DELETE", { outcome: "released", version: 2 });
+  await does(bench, "the same with it", "%20spaced", "DELETE", { outcome: "noop", version: 2 });
+}
+
+/** Nobody decides about an account they belong to, nor while that is not known. */
+export async function ofTheirOwn(bench: Bench) {
+  const { compare } = bench;
+  const isRefused = async (name: string, status: number, code: string, account: string, body: unknown = look) => {
+    for (const method of ["POST", "DELETE"] as const) {
+      const before = await stored(bench);
+      const { native } = await compare.same(`${method}: ${name}`, status, decide(bench, account, method, body));
+      expected(bench, `${method}: ${name}`, native, () => native.json<{ error: Line }>().error.code, code);
+      compare.note(`${method}: ${name}`, (await stored(bench)) === before ? null : "stored something");
+    }
+  };
+  const own = "authorization_forbidden";
+  await isRefused("the account they are signed in to", 403, own, accounts.platform);
+  await isRefused("the same with a space before it", 403, own, `%20${accounts.platform}`);
+  await isRefused("no reason for their own", 403, own, accounts.platform, {});
+  await isRefused("null for their own", 400, "validation_failed", accounts.platform, "null");
+  const [undecided, left] = [id("acc", 212), id("acc", 213)];
+  const isHeld = id("acc", seeded.placed);
+  for (const account of [undecided, isHeld]) {
+    await joins(bench, 9, account);
+    await isRefused(`another account of theirs, ${account}`, 403, own, account);
+    await isRefused(`the same with spaces, ${account}`, 403, own, `%20${account}%20`);
+    await parts(bench, 9, account);
+  }
+  await joins(bench, 9, left, "revoked");
+  await does(bench, "an account they left", left, "POST", { outcome: "placed", version: 1 });
+  await whileUnknown(bench, 9, async (why, isKnown) => {
+    if (!isKnown) await isRefused(`an account ${why}`, 503, "operator_accounts_unavailable", undecided);
+    await isRefused(`the account they are signed in to ${why}`, 403, own, accounts.platform);
+  });
+  // They are signed in to an account, so an answer without it is not all of them.
+  await parts(bench, 9, accounts.platform);
+  await joins(bench, 9, undecided);
+  await isRefused("while their own is not among them", 503, "operator_accounts_unavailable", isHeld);
+  await parts(bench, 9, undecided);
+  await joins(bench, 9, accounts.platform);
+  await does(bench, "when all is known", undecided, "POST", { outcome: "placed", version: 1 });
 }
 
 /** Somebody else decides first, the database fails, or the host dies. */

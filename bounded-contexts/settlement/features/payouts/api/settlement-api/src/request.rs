@@ -65,13 +65,6 @@ const FREE: &str = "DELETE FROM settlement_payout_request_idempotency \
     WHERE account_id = $1 AND idempotency_key = $2 AND payout_id = $3 \
     AND NOT EXISTS (SELECT 1 FROM event_store_events AS appended WHERE appended.stream_id = $4)";
 
-/// Whether the seller sends a token that says it is them. Only the TypeScript API can have it verified, so nothing of
-/// such a request may be done here.
-pub fn is_confirmed(body: &Value) -> bool {
-    let token = body.get("sensitiveActionToken").and_then(Value::as_str);
-    token.is_some_and(|token| !js::trim(token).is_empty())
-}
-
 /// What a seller asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Asked {
@@ -362,7 +355,7 @@ impl Requester<'_> {
     }
 
     async fn requested(&self, asked: &Asked) -> Result<Snapshot, Stop> {
-        let (db, account) = (self.seller.db, self.seller.account);
+        let (db, account) = (self.books.db, self.seller.account);
         if let Some(key) = &asked.key
             && let Some((payout, reserved)) = self.known(key).await?
         {
@@ -430,13 +423,7 @@ impl Requester<'_> {
     /// The payout a key asked for before, and how much that was.
     async fn known(&self, key: &str) -> Result<Option<(String, String)>, DbError> {
         let params: [Param<'_>; 2] = [(&self.seller.account, Type::TEXT), (&key, Type::TEXT)];
-        let rows = self
-            .seller
-            .db
-            .session()
-            .await?
-            .query(KNOWN, &params)
-            .await?;
+        let rows = self.books.db.session().await?.query(KNOWN, &params).await?;
         let known = rows.first();
         known
             .map(|row| Ok((column(row, 0)?, column(row, 1)?)))
@@ -453,7 +440,7 @@ impl Requester<'_> {
             ));
         }
         for _ in 0..LOOKS {
-            let own = own(&mut self.seller.db.session().await?, payout).await?;
+            let own = own(&mut self.books.db.session().await?, payout).await?;
             if let Some(own) = own {
                 return Ok(own.shown);
             }
@@ -485,7 +472,6 @@ impl Requester<'_> {
             return blocked(&readiness, kind, why);
         }
         if readiness.is_cooling(today()?)? {
-            // Whoever sends a token to confirm it is not answered here (`is_confirmed`).
             Signal::PayoutTooSoon.record(account, None);
             return Err(
                 Answer::error(StatusCode::BAD_REQUEST, "step_up_required", COOLING.1).into(),
@@ -512,7 +498,7 @@ impl Requester<'_> {
             (&at, Type::TEXT),
         ];
         let rows = self
-            .seller
+            .books
             .db
             .session()
             .await?
@@ -527,7 +513,7 @@ impl Requester<'_> {
     async fn store(&self, request: &Request<'_>) -> Result<Stored, Stop> {
         let mut tried = 1;
         loop {
-            let mut db = self.seller.db.session().await?;
+            let mut db = self.books.db.session().await?;
             let (stored, writes) = match self.plan(&mut db, request).await {
                 Ok(planned) => planned,
                 Err(why) => {
@@ -598,7 +584,7 @@ impl Requester<'_> {
             (&id, Type::TEXT),
             (&stream, Type::TEXT),
         ];
-        self.seller
+        self.books
             .db
             .session()
             .await?
@@ -918,25 +904,6 @@ mod tests {
             "Idempotency key is too long."
         );
         assert!(Asked::read(&json!({}), Some(&"k".repeat(255))).is_ok());
-    }
-
-    #[test]
-    fn only_a_token_with_something_in_it_confirms_who_asks() {
-        for (token, is_one) in [
-            (json!("yes"), true),
-            (json!(" a "), true),
-            (json!(""), false),
-            (json!(" \u{feff}\n"), false),
-            (json!(null), false),
-            (json!(5), false),
-            (json!(["yes"]), false),
-        ] {
-            let body = json!({ "amount": "10.00", "sensitiveActionToken": token });
-            assert_eq!(is_confirmed(&body), is_one, "{body}");
-        }
-        for body in [json!({}), json!(null), json!([]), json!("yes")] {
-            assert!(!is_confirmed(&body), "{body}");
-        }
     }
 
     #[test]
