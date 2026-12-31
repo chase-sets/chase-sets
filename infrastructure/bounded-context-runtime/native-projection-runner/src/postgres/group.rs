@@ -11,7 +11,11 @@ use super::{
     source::Source,
     target::Target,
 };
-use crate::{Replay, pass::pass, recovery::Reset};
+use crate::{
+    Replay,
+    pass::{Left, pass},
+    recovery::Reset,
+};
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use std::time::{Duration, Instant};
 
@@ -29,13 +33,16 @@ pub struct MemberPass {
     pub blocked: i64,
 }
 
-/// The members that ran, in order. A member after a blocked order is absent,
-/// and so is one the pass budget deferred to the next pass.
+/// The members that ran, in order. A member after a blocked order is absent, unless
+/// the group's sources are independent, and so is one the pass budget deferred to the
+/// next pass. When an event of one of them waits for another projection (`waits`), the
+/// group is not caught up, whatever the members after it applied.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GroupApplied {
     pub owner_id: String,
     pub fencing_token: i64,
     pub members: Vec<MemberPass>,
+    pub waits: bool,
 }
 
 /// The sessions and lease of one group pass.
@@ -61,12 +68,13 @@ pub(super) struct GroupRebuild<'a> {
 }
 
 /// One recovery round: each member's replay pass in manifest order, and
-/// whether every one of them found its subscription caught up. One whose time
-/// ran out holds the members before that and no session.
+/// whether every one of them found its subscription caught up, or any of them
+/// waits. One whose time ran out holds the members before that and no session.
 pub(super) struct GroupRound {
     pub(super) session: Option<Session>,
     pub(super) members: Vec<MemberPass>,
     pub(super) idle: bool,
+    pub(super) waits: bool,
 }
 
 /// The sessions and lease of one member's blocked-stream retry.
@@ -90,6 +98,8 @@ pub trait Members: sealed::Sealed {
     const ORDERS: &'static [u32];
     /// Each member's `Projection::RESET`; a group recovers only when all agree.
     const RESETS: &'static [Option<Reset>];
+    /// Each member's `Projection::INDEPENDENT`; a group runs only when all agree.
+    const INDEPENDENT: &'static [bool];
     /// The members in manifest order, without their types.
     #[doc(hidden)]
     fn members(&self) -> Vec<Member<'_>>;
@@ -120,6 +130,11 @@ pub(crate) fn valid(replays: &[Replay], orders: &[u32]) -> bool {
         && orders.windows(2).all(|w| w[0] <= w[1])
 }
 
+/// Whether the group is `valid` and its members agree on whether they are independent.
+pub(super) fn declared<M: Members>() -> bool {
+    valid(M::REPLAYS, M::ORDERS) && M::INDEPENDENT.windows(2).all(|w| w[0] == w[1])
+}
+
 /// One fenced pass of every member under the group lease, each reading its
 /// own source (`sources` in member order) and writing through one target
 /// session. None means contention. As with `run_fenced`, the result is
@@ -131,7 +146,7 @@ pub async fn run_group_fenced<M: Members>(
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<Option<GroupApplied>, Error> {
-    if !valid(M::REPLAYS, M::ORDERS) || sources.len() != M::REPLAYS.len() {
+    if !declared::<M>() || sources.len() != M::REPLAYS.len() {
         return Err(Error::Identity);
     }
     let members = members.members();
@@ -173,10 +188,11 @@ fn run<'a>(
             .await
             {
                 Ok((result, true)) => {
-                    WorkerLeaseWork::Drained(result.map(|members| GroupApplied {
+                    WorkerLeaseWork::Drained(result.map(|(members, waits)| GroupApplied {
                         owner_id: owner_id.to_owned(),
                         fencing_token: token,
                         members,
+                        waits,
                     }))
                 }
                 _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
@@ -185,16 +201,18 @@ fn run<'a>(
     ))
 }
 
-/// Each member's pass in manifest order: a blocked order stops every later one,
-/// and the pass budget defers the rest. A member whose time runs out ends the pass
-/// as its failure; what the members before it did stands. `false` means the drain
-/// is unconfirmed.
+/// Each member's pass in manifest order, one after the other: a blocked order stops
+/// every later one, and the pass budget defers the rest. In a group whose sources are
+/// independent neither a blocked stream nor an event that waits holds back the members
+/// after it. Any other failure ends the pass, as does a member whose time runs out; what
+/// the members before it did stands. The first `bool` is whether a member waits; a
+/// `false` at the end means the drain is unconfirmed.
 async fn run_members(
     members: &[Member<'_>],
     orders: &[u32],
     timeout: Duration,
     pass: GroupPass<'_>,
-) -> (Result<Vec<MemberPass>, Error>, bool) {
+) -> (Result<(Vec<MemberPass>, bool), Error>, bool) {
     let GroupPass {
         sources,
         mut session,
@@ -205,24 +223,26 @@ async fn run_members(
     } = pass;
     let mut longest = Duration::ZERO;
     let mut passes: Vec<MemberPass> = Vec::new();
+    let mut waits = false;
     for (index, (member, source)) in members.iter().zip(sources).enumerate() {
         if index > 0 && deferred(clock.elapsed(), longest, timeout) {
             break;
         }
-        if halted(orders, &passes, index) {
+        if !member.independent && halted(orders, &passes, index) {
             continue;
         }
         let began = Instant::now();
         match step(source, session, active, *member, owner, token, clock).await {
-            (Ok((done, next)), _) => {
+            (Ok((done, left, next)), _) => {
                 longest = longest.max(began.elapsed());
+                waits |= left == Left::Waits;
                 passes.push(done);
                 session = next;
             }
             (Err(e), drained) => return (Err(e), drained),
         }
     }
-    (Ok(passes), true)
+    (Ok((passes, waits)), true)
 }
 
 /// Each member's replay pass into the rebuilding generation, in manifest order.
@@ -242,14 +262,16 @@ pub(super) async fn replay_round(
     } = rebuild;
     let mut passes: Vec<MemberPass> = Vec::new();
     let mut idle = true;
+    let mut waits = false;
     for (member, source) in members.iter().zip(sources) {
         match rebuild_step(
             source, session, active, *member, owner, token, generation, started_at, clock,
         )
         .await
         {
-            (Ok((done, caught_up, next)), _) => {
-                idle &= caught_up;
+            (Ok((done, left, next)), _) => {
+                idle &= left == Left::Idle;
+                waits |= left == Left::Waits;
                 passes.push(done);
                 session = next;
             }
@@ -258,6 +280,7 @@ pub(super) async fn replay_round(
                     session: None,
                     members: passes,
                     idle: false,
+                    waits,
                 };
                 return (Ok(round), true);
             }
@@ -268,6 +291,7 @@ pub(super) async fn replay_round(
         session: Some(session),
         members: passes,
         idle,
+        waits,
     };
     (Ok(round), true)
 }
@@ -322,8 +346,12 @@ pub(super) async fn retry_member(
     }
 }
 
-/// One member's pass on the shared target session. The session comes back
-/// only from a drained target; `false` means the drain is unconfirmed.
+/// What one member's pass did, how it left its subscription, and the target session
+/// for the next member. The session comes back only from a drained target; `false`
+/// means the drain is unconfirmed.
+type Stepped = (Result<(MemberPass, Left, Session), Error>, bool);
+
+/// One member's pass on the shared target session.
 async fn step(
     source: &Source,
     session: Session,
@@ -332,50 +360,15 @@ async fn step(
     owner: &str,
     token: i64,
     clock: &Clock,
-) -> (Result<(MemberPass, Session), Error>, bool) {
-    let mut target = match Target::new(session, active, member, clock).await {
-        Ok(t) => t.with_source(source),
-        Err(e) => return (Err(e), true),
-    };
-    let r = pass(source, &mut target, owner, token, active).await;
-    if !target.drained() {
-        return (Err(Error::Drain), false);
-    }
-    let (checkpoint, processed) = match r {
-        Ok((
-            Receipt::Applied {
-                checkpoint,
-                processed,
-            },
-            _,
-        )) => (checkpoint, processed),
-        Ok((Receipt::Contended, _)) => return (Err(Error::State), true),
-        Err(e) => return (Err(e), true),
-    };
-    let blocked = match target.blocked().await {
-        Ok(n) => n,
-        Err(e) => return (Err(target.ended(e)), true),
-    };
-    match target.into_session() {
-        Ok(session) => (
-            Ok((
-                MemberPass {
-                    checkpoint_key: member.replay.checkpoint,
-                    checkpoint,
-                    processed,
-                    blocked,
-                },
-                session,
-            )),
-            true,
-        ),
-        Err(e) => (Err(e), false),
+) -> Stepped {
+    match Target::new(session, active, member, clock).await {
+        Ok(target) => through(source, target, active, owner, token).await,
+        Err(e) => (Err(e), true),
     }
 }
 
 /// One member's replay pass into the rebuilding generation on the shared
-/// target session: its pass, whether it found the subscription caught up, and
-/// the session back. `false` means the drain is unconfirmed.
+/// target session.
 #[allow(clippy::too_many_arguments)]
 async fn rebuild_step(
     source: &Source,
@@ -387,32 +380,34 @@ async fn rebuild_step(
     generation: i64,
     started_at: &str,
     clock: &Clock,
-) -> (Result<(MemberPass, bool, Session), Error>, bool) {
-    let mut target = match Target::rebuilding(
-        session,
-        active,
-        member,
-        generation,
-        started_at.to_owned(),
-        clock,
-    )
-    .await
-    {
-        Ok(t) => t.with_source(source),
-        Err(e) => return (Err(e), true),
-    };
+) -> Stepped {
+    let started_at = started_at.to_owned();
+    match Target::rebuilding(session, active, member, generation, started_at, clock).await {
+        Ok(target) => through(source, target, active, owner, token).await,
+        Err(e) => (Err(e), true),
+    }
+}
+
+async fn through(
+    source: &Source,
+    target: Target<'_>,
+    active: &dyn Fn() -> bool,
+    owner: &str,
+    token: i64,
+) -> Stepped {
+    let mut target = target.with_source(source);
     let r = pass(source, &mut target, owner, token, active).await;
     if !target.drained() {
         return (Err(Error::Drain), false);
     }
-    let (checkpoint, processed, idle) = match r {
+    let (checkpoint, processed, left) = match r {
         Ok((
             Receipt::Applied {
                 checkpoint,
                 processed,
             },
-            idle,
-        )) => (checkpoint, processed, idle),
+            left,
+        )) => (checkpoint, processed, left),
         Ok((Receipt::Contended, _)) => return (Err(Error::State), true),
         Err(e) => return (Err(e), true),
     };
@@ -420,16 +415,17 @@ async fn rebuild_step(
         Ok(n) => n,
         Err(e) => return (Err(target.ended(e)), true),
     };
+    let checkpoint_key = target.member().replay.checkpoint;
     match target.into_session() {
         Ok(session) => (
             Ok((
                 MemberPass {
-                    checkpoint_key: member.replay.checkpoint,
+                    checkpoint_key,
                     checkpoint,
                     processed,
                     blocked,
                 },
-                idle,
+                left,
                 session,
             )),
             true,
@@ -463,8 +459,9 @@ macro_rules! members {
             const REPLAYS: &'static [Replay] = &[$($member::REPLAY),+];
             const ORDERS: &'static [u32] = &[$($member::ORDER),+];
             const RESETS: &'static [Option<Reset>] = &[$($member::RESET),+];
+            const INDEPENDENT: &'static [bool] = &[$($member::INDEPENDENT),+];
             fn members(&self) -> Vec<Member<'_>> {
-                vec![$(Member::of(&self.$index)),+]
+                vec![$(Member::of_group(&self.$index)),+]
             }
         }
     };

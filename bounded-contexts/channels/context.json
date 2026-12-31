@@ -721,6 +721,7 @@
       "sourceContextNames": ["marketplace", "catalog", "inventory", "channels"],
       "ownedTables": [],
       "sideEffectOnly": true,
+      "independentSources": true,
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },

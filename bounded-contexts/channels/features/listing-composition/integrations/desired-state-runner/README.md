@@ -28,10 +28,11 @@ hold, an allocation, a connection or its publication settings is acted on only a
 the group that writes it down has applied it, as the incumbent's `facts-gate.ts` has
 it: `channel-marketplace-publication-facts`, `channel-catalog-publication-facts`,
 `channel-inventory-publication-facts` or `channel-owned-publication-state`. While that
-group is behind, the pass ends at the change and records nothing, and the subscriptions
-after it wait with it. When that group has stopped on the change's stream, the stream is
-quarantined here too and the others go on: retry it there first, then here. This group's
-own events and the two eBay listing facts wait for nothing.
+group is behind, the change and those after it from the same source wait, and the other
+sources go on, one after the other (`Projection::INDEPENDENT`). When that group has
+stopped on the change's stream, the stream is quarantined here too and the others go on:
+retry it there first, then here. This group's own events and the two eBay listing facts
+wait for nothing.
 
 Both registered composition profiles (eBay and TCGplayer) keep the channel's own
 title, description, category, condition and attributes, so no mapping is read.
@@ -143,9 +144,11 @@ quarantine and the counts of every other table through:
 - runs of more than two pages, restarted runs and a run whose count is off
 - a facts group of each source that is behind, one that has stopped on the stream, one
   that stopped only after the change, and this group's own events meanwhile
+- the other sources' changes applied while one source waits or has a blocked stream, with
+  a handback and a takeover in between
 - handback in both directions, the stalling payload, a replay, a refused fact of
-  each source with its retry, and a reset with a blocked stream that leaves both
-  rebuilds unfinished
+  each source with its retry, a reset with a blocked stream that leaves both rebuilds
+  unfinished, and a reset with a source that waits, which completes once it no longer does
 
 The functions a calling job uses are proven by that job's own parity spec:
 `live-export-snapshots-native-runner-parity.db.test.ts` for all four. Commit wakes are
