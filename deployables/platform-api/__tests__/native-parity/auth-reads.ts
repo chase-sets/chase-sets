@@ -4,6 +4,8 @@ import { accounts, id, insert, type CallerName } from "./callers";
 import { sides } from "./databases";
 
 export const all = "/sessions";
+export const current = "/session";
+export const currentStaff = "/admin/session";
 export const passkeys = "/passkeys";
 export const password = "/password";
 export const providers = "/social/providers";

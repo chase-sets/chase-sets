@@ -1123,6 +1123,8 @@ describe("Stripe payment processor gateway", () => {
       usage: "off_session",
       "allowed_payment_method_types[0]": "card",
       "allowed_payment_method_types[1]": "us_bank_account",
+      // A typed-in account would wait days for small deposits while the page says it takes seconds.
+      "payment_method_options[us_bank_account][verification_method]": "instant",
       "metadata[account_id]": "acc_buyer",
       "metadata[saved_payment_consent_id]": "consent_1",
       "metadata[saved_payment_consent_text]": "Save for future checkout.",
