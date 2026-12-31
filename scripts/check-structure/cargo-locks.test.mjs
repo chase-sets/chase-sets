@@ -83,4 +83,38 @@ describe("Cargo.lock files and the manifests of the crates they hold", () => {
       "pilot/Cargo.lock: web lacks corten-kit",
     ]);
   });
+
+  it("turns on the feature of a dependency's name along with a feature of that dependency", () => {
+    const files = {
+      "runner/Cargo.toml": manifest(
+        "runner",
+        '[dependencies]\nreports = { path = "../reports", features = ["postgres"], default-features = false }\n',
+      ),
+      "runner/Cargo.lock": locked("runner", ["reports"]) + locked("reports", ["driver", "log"]),
+      "reports/Cargo.toml": manifest(
+        "reports",
+        '[features]\npostgres = ["driver/tls"]\ndriver = ["dep:driver", "dep:log"]\n[dependencies]\ndriver = { version = "1", optional = true }\nlog = { version = "1", optional = true }\n',
+      ),
+    };
+    expect(stale(files)).toEqual([]);
+  });
+
+  it("names the file it cannot read and still judges the others", () => {
+    const files = {
+      ...host,
+      "runner/Cargo.toml": manifest("runner"),
+      "odd/Cargo.toml": manifest("odd", 'description = """\nlong"""\n'),
+      "odd/Cargo.lock": locked("odd"),
+      "alone/Cargo.lock": locked("alone"),
+    };
+    const read = (file) => {
+      if (files[file] === undefined) throw Object.assign(new Error("absent"), { code: "ENOENT" });
+      return files[file];
+    };
+    expect(staleCargoLocks({ files: Object.keys(files), read })).toEqual([
+      expect.stringMatching(/^host\/Cargo\.lock: runner still has serde; write it again with /),
+      expect.stringMatching(/^odd\/Cargo\.lock cannot be judged: odd\/Cargo\.toml:\d+: /),
+      "alone/Cargo.lock cannot be judged: alone/Cargo.toml is not there",
+    ]);
+  });
 });

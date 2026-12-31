@@ -2,11 +2,16 @@
 // for. A crate's lock file also holds the dependencies of every crate it reaches by path, so a new
 // dependency makes the lock files of all crates above it stale, and `cargo --locked` then refuses to
 // build them. This works that out from the manifests alone: it needs neither cargo nor the registry.
-// It does not judge versions of registry or git packages, or what those depend on.
+// It does not judge versions, or what registry and git packages depend on. Three things cargo knows
+// and no manifest here uses are not read: members of a workspace that are not listed by name, crates
+// of one workspace that another reaches by path and that inherit from it, and two crates of one name.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { parseCargoToml } from "./cargo-toml.mjs";
+import { parseCargoToml, TomlError } from "./cargo-toml.mjs";
+
+// A manifest or lock file that says nothing about its lock file, because it is absent or not understood.
+class Unreadable extends Error {}
 
 const kinds = ["dependencies", "build-dependencies", "dev-dependencies"];
 
@@ -26,7 +31,10 @@ function dependenciesOf(manifest, directory, workspace, withTests) {
           crate: target === undefined ? undefined : path.posix.join(at, target),
           optional: own.optional === true,
           features: [...(from.features ?? []), ...(own.features ?? [])],
-          defaults: (from["default-features"] ?? own["default-features"]) !== false,
+          // A crate can turn on what its workspace left off, not the other way round.
+          defaults: shared
+            ? from["default-features"] !== false || own["default-features"] === true
+            : own["default-features"] !== false,
         });
       }
     }
@@ -77,7 +85,10 @@ function expectedOf(lockDirectory, manifestAt) {
     const [crate, feature] = pending.pop();
     if (crate.asked.has(feature)) continue;
     crate.asked.add(feature);
-    const [, key, , inner] = /^(?:dep:)?([^/?]+)(\?)?(?:\/(.+))?$/.exec(feature);
+    const [, key, weak, inner] = /^(?:dep:)?([^/?]+)(\?)?(?:\/(.+))?$/.exec(feature);
+    // Asking for a feature of an optional dependency also asks for the feature of that dependency's name.
+    const isOptional = crate.dependencies.some((each) => each.key === key && each.optional);
+    if (inner !== undefined && !weak && isOptional && crate.manifest.features?.[key]) pending.push([crate, key]);
     const further = crate.manifest.features?.[feature];
     if (further) {
       for (const each of further) pending.push([crate, each]);
@@ -96,17 +107,25 @@ function expectedOf(lockDirectory, manifestAt) {
 
 export function staleCargoLocks({ files, read }) {
   const manifests = new Map();
+  const parse = (file) => {
+    try {
+      return parseCargoToml(read(file)).root;
+    } catch (error) {
+      if (error instanceof TomlError) throw new Unreadable(`${file}:${error.line}: ${error.message}`);
+      if (error.code === "ENOENT") throw new Unreadable(`${file} is not there`);
+      throw error;
+    }
+  };
   const manifestAt = (directory) => {
     if (!manifests.has(directory)) {
-      manifests.set(directory, parseCargoToml(read(path.posix.join(directory, "Cargo.toml"))).root);
+      manifests.set(directory, parse(path.posix.join(directory, "Cargo.toml")));
     }
     return manifests.get(directory);
   };
-  const stale = [];
-  for (const file of files.filter((each) => path.posix.basename(each) === "Cargo.lock")) {
+  const complaintOf = (file) => {
     const expected = expectedOf(path.posix.dirname(file), manifestAt);
     const locked = new Map();
-    for (const entry of parseCargoToml(read(file)).root.package ?? []) {
+    for (const entry of parse(file).package ?? []) {
       if (entry.source !== undefined) continue;
       locked.set(entry.name, new Set((entry.dependencies ?? []).map((each) => each.split(" ")[0])));
     }
@@ -121,11 +140,19 @@ export function staleCargoLocks({ files, read }) {
       for (const each of uses)
         if (expected.has(name) && !expected.get(name).has(each)) missing.push(`${name} still has ${each}`);
     }
-    if (missing.length === 0) continue;
+    if (missing.length === 0) return [];
     const command = `cargo metadata --format-version 1 --manifest-path ${path.posix.dirname(file)}/Cargo.toml`;
-    stale.push(`${file}: ${missing.join(", ")}; write it again with \`${command}\``);
-  }
-  return stale;
+    return [`${file}: ${missing.join(", ")}; write it again with \`${command}\` and discard what that prints`];
+  };
+  const locks = files.filter((each) => path.posix.basename(each) === "Cargo.lock");
+  return locks.flatMap((file) => {
+    try {
+      return complaintOf(file);
+    } catch (error) {
+      if (error instanceof Unreadable) return [`${file} cannot be judged: ${error.message}`];
+      throw error;
+    }
+  });
 }
 
 export function trackedCargoFiles(root) {
