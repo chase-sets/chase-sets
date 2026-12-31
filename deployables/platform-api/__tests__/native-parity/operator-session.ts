@@ -444,7 +444,7 @@ export async function limits(bench: Bench) {
   const grants = await make(bench, "a grant that cannot be ended");
   const undo = await Promise.all(sides.map((side) => trap(databases.on(side, "catalog"), true, ending)));
   for (let n = 1; n <= 6; n += 1) await compare.same(`its end, time ${n}`, 503, (side) => unpair(grants[side]));
-  await compare.alone("its end, time 7", "native", unpair(grants.native), "front", 429);
+  await compare.same("its end, time 7", 429, (side) => unpair(grants[side]));
   for (const drop of undo) await drop();
   await compare.same("another request", 200, status(bench));
 

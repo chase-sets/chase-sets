@@ -75,7 +75,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(GRANTS, "    async execute(action", "\n    },\n"),
-            0xee5b_a708_892e_3031,
+            0x1ac2_bf0c_51bd_2d5d,
         ),
         (
             part(
