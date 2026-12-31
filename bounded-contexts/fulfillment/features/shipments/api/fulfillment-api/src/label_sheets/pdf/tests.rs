@@ -45,10 +45,10 @@ fn bytes(objects: &[&[u8]], end: &str) -> Vec<u8> {
     file
 }
 
-fn sheet_of(size: Size, documents: &[&[u8]]) -> Result<Vec<u8>, Unreadable> {
+fn sheet_of(size: Size, documents: &[&[u8]]) -> Result<Vec<u8>, Missed> {
     let mut sheet = Sheet::new(size);
     for document in documents {
-        let kind = Kind::of(document).ok_or(Unreadable)?;
+        let kind = Kind::of(document).ok_or(Missed::Damaged)?;
         let before = sheet.len();
         sheet.add(kind, document)?;
         assert!(sheet.len() - before <= kind.cost(document), "it costs more");
@@ -377,6 +377,38 @@ fn unpacked(packed: &[u8]) -> Vec<u8> {
     all
 }
 
+fn chunk(name: &[u8], said: &[u8]) -> Vec<u8> {
+    let named = [name, said].concat();
+    let mut crc = flate2::Crc::new();
+    crc.update(&named);
+    let length = u32::try_from(said.len()).unwrap();
+    [
+        &length.to_be_bytes()[..],
+        &named[..],
+        &crc.sum().to_be_bytes(),
+    ]
+    .concat()
+}
+
+/// A PNG of this many points across and down, of this depth, kind and way of passes.
+fn png_of(sides: [u32; 2], [depth, kind, passes]: [u8; 3], chunks: &[&[u8]]) -> Vec<u8> {
+    let [width, height] = sides.map(u32::to_be_bytes);
+    let header = [&width[..], &height, &[depth, kind, 0, 0, passes]].concat();
+    let start = b"\x89PNG\r\n\x1a\n";
+    [
+        &start[..],
+        &chunk(b"IHDR", &header),
+        &chunks.concat(),
+        &chunk(b"IEND", b""),
+    ]
+    .concat()
+}
+
+#[track_caller]
+fn is_damaged(file: &[u8]) {
+    assert_eq!(images::png(file).err(), Some(Missed::Damaged));
+}
+
 #[test]
 fn an_image_is_drawn_with_what_is_seen_of_it() {
     use png::{BitDepth::*, ColorType::*};
@@ -443,33 +475,146 @@ fn an_image_is_drawn_with_what_is_seen_of_it() {
     assert!(text(&sheet).contains("/SMask"));
     // One that ends early would be printed with half of its bars.
     for cut in [30, file.len() / 2, file.len() - 14] {
-        assert!(images::png(&file[..cut]).is_none(), "{cut}");
+        is_damaged(&file[..cut]);
     }
 }
 
 #[test]
-fn an_image_larger_than_any_label_is_none() {
-    let mut file = image(
-        png::ColorType::Grayscale,
-        png::BitDepth::Eight,
-        [2, 2],
-        &[0; 4],
-    );
-    file[16..24].copy_from_slice(&[0, 0, 0x40, 0, 0, 0, 0x40, 0]);
-    assert!(images::png(&file).is_none());
-    file[16..24].fill(0xff);
-    assert!(images::png(&file).is_none());
-    assert!(images::png_cost(&file) > 1 << 30);
-    // A label of 4 by 6 inches at 300 to the inch costs little, for it is read by rows.
-    file[16..24].copy_from_slice(&[0, 0, 0x04, 0xb0, 0, 0, 0x07, 0x08]);
-    assert!(images::png_cost(&file) < 3 << 20);
+fn every_kind_of_png_is_as_long_as_it_says() {
+    let palette = chunk(b"PLTE", &[0; 6]);
+    // What five points by three unpack to: a byte for the filter and the points, for each row or each of a pass.
+    let kinds: [([u8; 3], usize, &[u8]); 7] = [
+        ([1, 0, 0], 3 * 2, &[]),
+        ([16, 0, 0], 3 * 11, &[]),
+        ([8, 2, 0], 3 * 16, &[]),
+        ([1, 3, 0], 3 * 2, &palette),
+        ([8, 4, 0], 3 * 11, &[]),
+        ([8, 6, 0], 3 * 21, &[]),
+        ([8, 0, 1], 2 + 2 + 2 + 4 + 2 * 3 + 6, &[]),
+    ];
+    for (shape, length, others) in kinds {
+        let of = |length: usize| {
+            let points = chunk(b"IDAT", &packed(&vec![0; length]));
+            png_of([5, 3], shape, &[others, &points])
+        };
+        let shown = images::png(&of(length)).unwrap();
+        assert_eq!((shown.width, shown.height), (5, 3), "{shape:?}");
+        is_damaged(&of(length - 1));
+        is_damaged(&of(length + 1));
+    }
 }
+
+/// The rows of a gray label of 60 points by 90 that do not pack well, each with the byte of its filter.
+fn rows() -> Vec<u8> {
+    let point = |at: usize| ((at % 61 * at * 7919) >> 4) as u8;
+    let is_filter = |at: usize| at.is_multiple_of(61);
+    let all = (0..61 * 90).map(|at| if is_filter(at) { 0 } else { point(at) });
+    all.collect()
+}
+
+#[test]
+fn a_png_that_is_cut_off_or_changed_is_damaged() {
+    let points = packed(&rows());
+    let gray = |chunks: &[&[u8]]| png_of([60, 90], [8, 0, 0], chunks);
+    let whole = gray(&[&chunk(b"IDAT", &points)]);
+    let shown = images::png(&whole).unwrap();
+    let right: Vec<u8> = rows()
+        .chunks(61)
+        .flat_map(|row| &row[1..])
+        .copied()
+        .collect();
+    assert_eq!(unpacked(&shown.content), right);
+    for cut in 0..whole.len() {
+        is_damaged(&whole[..cut]);
+    }
+    let mut changed = whole.clone();
+    changed[100] ^= 1;
+    is_damaged(&changed);
+    // Each chunk is right here, and the picture in them is not.
+    is_damaged(&gray(&[&chunk(b"IDAT", &points[..points.len() / 2])]));
+    is_damaged(&gray(&[&chunk(b"IDAT", &points[..points.len() - 1])]));
+    let mut summed = points.clone();
+    *summed.last_mut().unwrap() ^= 1;
+    is_damaged(&gray(&[&chunk(b"IDAT", &summed)]));
+    is_damaged(&gray(&[]));
+
+    // In however many pieces, and with whatever notes: those are not looked into.
+    let pieces: Vec<u8> = points
+        .chunks(7)
+        .flat_map(|piece| chunk(b"IDAT", piece))
+        .collect();
+    let mut note = chunk(b"iTXt", b"a note that never ends");
+    *note.last_mut().unwrap() ^= 1;
+    let still = chunk(b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]);
+    let mut noted = gray(&[&note, &still, &pieces]);
+    noted.extend_from_slice(b"and more behind its end");
+    assert_eq!(images::png(&noted).unwrap().content, shown.content);
+    for frames in [&[0, 0, 0, 2, 0, 0, 0, 0][..], &[0, 0, 0]] {
+        is_damaged(&gray(&[&chunk(b"acTL", frames), &chunk(b"IDAT", &points)]));
+    }
+    is_damaged(&gray(&[
+        &chunk(b"IHDR", &whole[16..29]),
+        &chunk(b"IDAT", &points),
+    ]));
+}
+
+#[test]
+fn a_png_says_what_it_is() {
+    let points = chunk(b"IDAT", &packed(&rows()));
+    for (sides, shape) in [
+        ([0, 90], [8, 0, 0]),
+        ([60, 0], [8, 0, 0]),
+        ([60, 90], [3, 0, 0]),
+        ([60, 90], [8, 5, 0]),
+        // It has no palette.
+        ([60, 90], [8, 3, 0]),
+        ([60, 90], [8, 0, 2]),
+        ([40_000, 1_001], [8, 0, 0]),
+        ([u32::MAX, u32::MAX], [16, 6, 0]),
+    ] {
+        let file = png_of(sides, shape, &[&points]);
+        is_damaged(&file);
+        assert!(
+            images::png_cost(&file) < 4 << 20,
+            "nothing of it is decoded"
+        );
+    }
+}
+
+#[test]
+fn a_png_counts_for_what_is_kept_of_it() {
+    // A label of 4 by 6 inches at 300 to the inch costs little, for it is read by rows.
+    let label = png_of([1200, 1800], [8, 0, 0], &[]);
+    assert!(images::png_cost(&label) < 4 << 20);
+    // One that is stored in passes is held whole, wherever it says so.
+    let passes = png_of([1200, 1800], [8, 0, 1], &[]);
+    assert!(images::png_cost(&passes) > 1200 * 1800 * 8);
+    let noted = [&passes[..8], &chunk(b"tEXt", b"first"), &passes[8..]].concat();
+    assert!(images::png_cost(&noted) > 1200 * 1800 * 8);
+    // Rows that rise by the same steps pack to little in a PNG, and to much without its filters.
+    let steps = (0..3_999).scan(7_u32, |last, _| {
+        *last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        Some((*last >> 24) as u8)
+    });
+    let steps: Vec<u8> = steps.collect();
+    let steep: Vec<u8> = (0..1_000_u32)
+        .flat_map(|row| [&[1, row as u8][..], &steps].concat())
+        .collect();
+    let file = png_of(
+        [4_000, 1_000],
+        [8, 0, 0],
+        &[&chunk(b"IDAT", &packed(&steep))],
+    );
+    assert_eq!(images::png(&file).err(), Some(Missed::Unread));
+}
+
+const SCAN: [u8; 15] = [0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 1, 2, 3, 0xff, 0xd9];
 
 #[test]
 fn a_jpeg_goes_on_a_sheet_as_it_is() {
     let jpeg = |inks: u8| {
         let start = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc0, 0, 11, 8];
-        [&start[..], &[0, 6, 0, 4, inks, 0xff, 0xd9]].concat()
+        [&start[..], &[0, 6, 0, 4, inks, 1, 17, 0], &SCAN].concat()
     };
     for (inks, color) in [
         (1, "/DeviceGray"),
@@ -482,9 +627,29 @@ fn a_jpeg_goes_on_a_sheet_as_it_is() {
         assert!(shown.color.starts_with(color));
         assert_eq!(shown.content, file);
     }
-    assert!(images::jpeg(&jpeg(2)).is_none());
-    assert!(images::jpeg(&jpeg(3)[..15]).is_none());
-    assert!(images::jpeg(&[0xff, 0xd8, 0xff, 0xe0, 0, 0]).is_none());
-    let sheet = sheet_of(Size::Parcel, &[&jpeg(3)]).unwrap();
+    let is_damaged = |file: &[u8]| {
+        assert_eq!(images::jpeg(file).err(), Some(Missed::Damaged), "{file:?}");
+    };
+    is_damaged(&jpeg(2));
+    // A reader looks no further than the frame, so one without its end would print the top of a label.
+    let whole = jpeg(3);
+    for cut in 0..whole.len() {
+        is_damaged(&whole[..cut]);
+    }
+    // No height, another depth, more points than any label, no frame, and a frame too short to be one.
+    let changes: [(usize, &[u8]); 6] = [
+        (13, &[0, 0]),
+        (12, &[12]),
+        (13, &[0xff, 0xff, 0xff, 0xff]),
+        (9, &[0xc4]),
+        (9, &[0x01]),
+        (10, &[0, 7]),
+    ];
+    for (at, said) in changes {
+        let mut file = whole.clone();
+        file[at..at + said.len()].copy_from_slice(said);
+        is_damaged(&file);
+    }
+    let sheet = sheet_of(Size::Parcel, &[&whole]).unwrap();
     assert_eq!(drawn(&sheet)[0].1, "q 288 0 0 432 0 0 cm /L Do Q");
 }

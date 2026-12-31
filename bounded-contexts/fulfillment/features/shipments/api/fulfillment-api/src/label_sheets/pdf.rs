@@ -52,9 +52,30 @@ impl Size {
     }
 }
 
-/// A label that is not put on a sheet here. No sheet leaves one out.
+/// Why a label is not on a sheet. No sheet leaves one out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Missed {
+    /// It cannot be printed, or not on this sheet.
+    Damaged,
+    /// It is not read here. The TypeScript reads more kinds.
+    Unread,
+}
+
+/// A PDF that is not read here, whole or not.
 #[derive(Debug)]
 pub struct Unreadable;
+
+impl From<Unreadable> for Missed {
+    fn from(_: Unreadable) -> Self {
+        Self::Unread
+    }
+}
+
+impl From<io::Error> for Missed {
+    fn from(_: io::Error) -> Self {
+        Self::Unread
+    }
+}
 
 impl From<io::Error> for Unreadable {
     fn from(_: io::Error) -> Self {
@@ -156,11 +177,11 @@ impl Sheet {
     }
 
     /// Puts every page of a document on one of its own. After an error the sheet is of no use.
-    pub fn add(&mut self, kind: Kind, bytes: &[u8]) -> Result<(), Unreadable> {
+    pub fn add(&mut self, kind: Kind, bytes: &[u8]) -> Result<(), Missed> {
         match kind {
-            Kind::Pdf => self.document(bytes),
-            Kind::Png => self.image(images::png(bytes).ok_or(Unreadable)?),
-            Kind::Jpeg => self.image(images::jpeg(bytes).ok_or(Unreadable)?),
+            Kind::Pdf => Ok(self.document(bytes)?),
+            Kind::Png => self.image(images::png(bytes)?),
+            Kind::Jpeg => self.image(images::jpeg(bytes)?),
         }
     }
 
@@ -184,9 +205,9 @@ impl Sheet {
         copies.finish(self)
     }
 
-    fn image(&mut self, image: Image) -> Result<(), Unreadable> {
+    fn image(&mut self, image: Image) -> Result<(), Missed> {
         if self.pages.len() >= MOST_PAGES {
-            return Err(Unreadable);
+            return Err(Missed::Damaged);
         }
         let Image {
             width,
@@ -211,7 +232,7 @@ impl Sheet {
         }
         let number = self.number();
         self.stream(number, said.as_bytes(), &content);
-        self.place(number, [width, height].map(f64::from), true)
+        Ok(self.place(number, [width, height].map(f64::from), true)?)
     }
 
     /// Turned a quarter when it lies the other way than the page, scaled to fit without distortion and

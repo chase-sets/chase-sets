@@ -4,6 +4,7 @@
 mod document;
 mod images;
 mod pdf;
+mod whole;
 
 use crate::{
     channel_labels::Purchase,
@@ -19,7 +20,7 @@ use chase_sets_easypost::{EasyPost, document::LARGEST};
 use chase_sets_event_store::room;
 use futures_util::{StreamExt, stream};
 use http::{HeaderName, HeaderValue, StatusCode, header};
-use pdf::{Kind, Sheet, Size};
+use pdf::{Kind, Missed, Sheet, Size};
 use serde_json::Value;
 use tokio::{sync::Mutex, task::spawn_blocking};
 
@@ -83,7 +84,7 @@ impl<'a> Asked<'a> {
 enum Stop {
     /// A label could not be had from the carrier, or is an image that is damaged. None is left out.
     Unavailable,
-    /// A PDF that is not read here, whole or not. The TypeScript reads more kinds of them.
+    /// One that is not read here, whole or not. The TypeScript reads more kinds.
     Unread,
     Failed(Failed),
 }
@@ -151,12 +152,11 @@ async fn sheet(easypost: &EasyPost, size: Size, urls: &[&str]) -> Result<Vec<u8>
         let drawn = drawn.await;
         let (grown, drawn) =
             drawn.map_err(|error| Stop::Failed(Failed(format!("a sheet ended: {error}"))))?;
-        if drawn.is_err() {
-            tracing::warn!(?kind, "A label's document is not read here.");
-            // Every kind of image is read here, so nobody else has to try one that is not.
-            return Err(match kind {
-                Kind::Pdf => Stop::Unread,
-                Kind::Png | Kind::Jpeg => Stop::Unavailable,
+        if let Err(missed) = drawn {
+            tracing::warn!(?kind, ?missed, "A label's document is not put on a sheet.");
+            return Err(match missed {
+                Missed::Damaged => Stop::Unavailable,
+                Missed::Unread => Stop::Unread,
             });
         }
         sheet = grown;
