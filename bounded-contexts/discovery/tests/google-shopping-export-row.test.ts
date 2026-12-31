@@ -382,7 +382,7 @@ describe("google shopping export rows", () => {
         currencyCode: "USD",
         productMeasureReady: true,
       },
-      { ready: true, policyUrl: "https://not-staging.chasesets.com/refunds-and-returns" },
+      { ready: true, policyUrl: "https://staging.chasesets.com.example.org/refunds-and-returns" },
     );
 
     expect(policy.exclusionReasons).not.toContain("missing-returns-policy");

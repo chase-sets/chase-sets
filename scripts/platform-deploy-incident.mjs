@@ -157,16 +157,26 @@ function isSensitiveEnvName(name) {
 }
 
 function redactEnvironmentAssignments(value) {
-  return value.replace(/\b[A-Z][A-Z0-9_]*\s*=\s*[^\s,;]+/g, (match) => {
-    const equals = match.indexOf("=");
-    const name = match.slice(0, equals).trim();
-    return isSensitiveEnvName(name) ? `${match.slice(0, equals + 1)}[REDACTED]` : match;
-  });
+  const assignment = /\b([A-Z][A-Z0-9_]*)\s*=\s*/g;
+  let cursor = 0;
+  let output = "";
+  let match;
+  while ((match = assignment.exec(value)) !== null) {
+    output += value.slice(cursor, match.index) + match[0];
+    cursor = assignment.lastIndex;
+    if (isSensitiveEnvName(match[1])) {
+      while (assignment.lastIndex < value.length && !/[\s,;]/.test(value[assignment.lastIndex])) {
+        assignment.lastIndex += 1;
+      }
+      output += "[REDACTED]";
+      cursor = assignment.lastIndex;
+    }
+  }
+  return output + value.slice(cursor);
 }
 
 export function redactDeployDiagnosticText(value) {
-  const environmentRedacted = redactEnvironmentAssignments(String(value ?? ""));
-  return environmentRedacted
+  let redacted = String(value ?? "")
     .replace(/(^|\r?\n)(\s*(?:cookie|set-cookie)\s*:\s*)([^\r\n]*)/gim, (_match, lineStart, prefix, headerValue) => {
       const redactedValue = headerValue.replace(/(^|;\s*)([^=;\s]+)(\s*=\s*)[^;]*/g, "$1$2$3[REDACTED]");
       return `${lineStart}${prefix}${redactedValue}`;
@@ -178,13 +188,15 @@ export function redactDeployDiagnosticText(value) {
       /((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps):\/\/)[^\s"']+/gi,
       "$1[REDACTED]",
     )
-    .replace(/\b(?:gho_|ghp_|ghs_|github_pat_|dop_v1_|sk_(?:live|test)_)[A-Za-z0-9_-]+/gi, "[REDACTED_TOKEN]")
+    .replace(/\b(?:gho_|ghp_|ghs_|github_pat_|dop_v1_|sk_(?:live|test)_)[A-Za-z0-9_-]+/gi, "[REDACTED_TOKEN]");
+  redacted = redactEnvironmentAssignments(redacted)
     .replace(
       /((?:\\?["'])?(?:password|pwd|secret|token|api[_-]?key|cookie|set-cookie|database[_-]?url|connection[_-]?string)(?:\\?["'])?\s*[=:]\s*(?:\\?["'])?)([^\s,;}'"\\]+)/gi,
       "$1[REDACTED]",
     )
     .replace(/((?:x-api-key|x-auth-token|proxy-authorization)\s*:\s*)\S+/gi, "$1[REDACTED]")
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]");
+  return redacted;
 }
 
 // Deploy Staging steps that verify a release already running on staging. A failure here says the

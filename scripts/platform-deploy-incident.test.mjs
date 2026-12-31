@@ -332,6 +332,25 @@ describe("deployment root-cause taxonomy", () => {
     expect(redactDeployDiagnosticText(diagnostic)).not.toContain("environment-secret");
   });
 
+  it("preserves the established diagnostic redaction outputs", () => {
+    const cases = [
+      ["FOO=DB_PASSWORD_MAIN=secret", "FOO=DB_PASSWORD_MAIN=[REDACTED]"],
+      ['DATABASE_URL = "quoted value"', 'DATABASE_URL = [REDACTED] value"'],
+      ["PASSWORD = spaced-secret", "PASSWORD = [REDACTED]"],
+      ["A_TOKEN=one B_SAFE=two C_SECRET=three", "A_TOKEN=[REDACTED] B_SAFE=two C_SECRET=[REDACTED]"],
+      ["PASSWORD=one,SECRET=two;TOKEN=three", "PASSWORD=[REDACTED],SECRET=[REDACTED];TOKEN=[REDACTED]"],
+      [
+        "PASSWORDLESS=keep SECRET_SUFFIX=hide PRESECRET=hide",
+        "PASSWORDLESS=keep SECRET_SUFFIX=[REDACTED] PRESECRET=[REDACTED]",
+      ],
+      ["A=one\nDATABASE_URL_MAIN=url-secret", "A=one\nDATABASE_URL_MAIN=[REDACTED]"],
+      ["DATABASE_URL=https://user:pass@example.test/path", "DATABASE_URL=[REDACTED]"],
+      ["Cookie: session=one; refresh=two", "Cookie: [REDACTED]; refresh=[REDACTED]"],
+      ["Missing DATABASE_URL_MARKETPLACE", "Missing DATABASE_URL_MARKETPLACE"],
+    ];
+    for (const [input, expected] of cases) expect(redactDeployDiagnosticText(input)).toBe(expected);
+  });
+
   it("reads raw Terraform stderr diagnostics and lets text evidence outrank a production phase", () => {
     const directory = mkdtempSync(join(tmpdir(), "platform-deploy-diagnostics-"));
     const diagnosticsPath = join(directory, "terraform-stderr.txt");
