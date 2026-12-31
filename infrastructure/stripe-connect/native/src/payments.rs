@@ -1,7 +1,7 @@
 //! What `createStripePaymentProcessorGateway` asks Stripe about a payment and a saved
 //! payment method, and how it has Stripe end one. Nothing is asked twice: what came of a
 //! request whose answer did not come is the caller's to look up.
-use super::{Error, LIMIT, Stripe, creation::is_intent, refunds::request_id, whole};
+use super::{Error, LIMIT, Stripe, creation::is_intent, refunds::request_id, trim, whole};
 use reqwest::{RequestBuilder, Url, header::CONTENT_TYPE};
 use serde_json::Value;
 use std::{fmt, time::Instant};
@@ -588,7 +588,7 @@ fn attached(method: &Value) -> Result<bool, Error> {
 pub(crate) fn text<'a>(of: &'a Value, field: &str) -> Result<Option<&'a str>, Error> {
     match &of[field] {
         Value::Null => Ok(None),
-        Value::String(text) => Ok(Some(text.trim()).filter(|text| !text.is_empty())),
+        Value::String(text) => Ok(Some(trim(text)).filter(|text| !text.is_empty())),
         _ => Err(Error::Unreadable),
     }
 }
