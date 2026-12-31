@@ -1,6 +1,6 @@
 # Payments API
 
-Thirteen reads of what an account pays, [the start of a payment](#starting-a-payment), five changes of its saved methods
+Thirteen reads of what an account pays, one of [how the platform is set up with Stripe](#how-stripe-is-set-up), [the start of a payment](#starting-a-payment), five changes of its saved methods
 and three of [the money it adds by card](#money-added-by-card), under `/api/marketplace/account`,
 [a refund that was set aside](#a-refund-that-was-set-aside) and what [Stripe reports](#what-stripe-reports) of
 payments, for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
@@ -24,6 +24,7 @@ that has a key for it.
 | `GET /account/wallet-fundings`                                                     | `funding.rs`      |
 | `GET /account/wallet-fundings/availability`                                        | `availability.rs` |
 | `GET /account/wallet-fundings/{fundingId}`                                         | `funding.rs`      |
+| `GET /payment-provider-mode`                                                       | `mode.rs`         |
 | `POST /account/payments`                                                           | `starts.rs`       |
 | `POST /account/checkout/recover`                                                   | `starts.rs`       |
 | `POST /account/wallet-fundings`                                                    | `funding/till.rs` |
@@ -63,6 +64,14 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
     `GET /account/checkout/preview-status` over HTTP. Checkout's native route calls `for_checkout.rs` instead,
     which is the same work for the same callers. It reads the fee policy in Commercial Terms and nothing else,
     and does so even where the environment does not name `payments`.
+
+## How Stripe is set up
+
+Anybody may read `GET /payment-provider-mode`, without signing in: whether the key is for tests or live, whether
+payments and payouts go to Stripe, the deployment environment, and the time of the answer. It tells of the settings of
+the process that answers, and Stripe is not asked. So this host answers only when it does all of that work itself: it
+has the key, the secrets of both webhooks and a deployment environment the TypeScript API knows. Otherwise the
+TypeScript API answers.
 
 ## Starting a payment
 

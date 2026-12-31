@@ -181,6 +181,12 @@ export function composeTypeScriptApi(
       evidenceWindowCorrelation,
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
+      providerModeObservation: {
+        mode: stripe ? "test" : "unconfigured",
+        paymentProcessorKind: stripe ? "stripe" : "fake",
+        moneyMovementKind: stripe ? "stripe" : "fake",
+        deploymentEnvironment: "test",
+      },
       moneyMovementGateway: stripe
         ? createStripeConnectMoneyMovementGateway({
             evidenceWindowCorrelation,

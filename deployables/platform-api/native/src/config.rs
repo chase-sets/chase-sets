@@ -397,6 +397,9 @@ impl Config {
         if stripe.as_ref().and_then(Stripe::payments).is_none() {
             ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
         }
+        if !chase_sets_payments_api::is_told_here(stripe.as_ref(), environment.as_deref()) {
+            ownership.hand_back(&Method::GET, chase_sets_payments_api::MODE);
+        }
 
         // The connector still refuses every server but the preview's own.
         let is_preview = environment.as_deref() == Some("preview");

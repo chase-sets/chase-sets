@@ -9,7 +9,7 @@ use crate::{
     chosen, fees,
     funding::{self, till::Till},
     methods::{self, View},
-    orders, payments, refreshed, removed, resumed,
+    mode, orders, payments, refreshed, removed, resumed,
     setups::Desk,
     starts::{self, Starter},
     webhook::{self, Ear},
@@ -81,6 +81,10 @@ pub const ASKED_OF_STRIPE: Relayed = Relayed {
 /// Where Stripe reports payments and saved payment methods. The host leaves it to the TypeScript API unless it was
 /// also told how those reports are signed ([`Stripe::hearing_payments`]).
 pub const WEBHOOK: &str = "/api/payments/provider/webhooks";
+
+/// How the platform is set up with Stripe. The host leaves it to the TypeScript API unless it does all of that itself
+/// ([`mode::is_told_here`]).
+pub const MODE: &str = "/api/marketplace/payment-provider-mode";
 
 /// Whether an account can add to its balance now.
 const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
@@ -203,6 +207,13 @@ pub static CONTEXT: Context = Context {
             of_fundings(FUNDINGS),
             of_fundings(AVAILABILITY),
             of_fundings(FUNDING),
+            Rule {
+                method: Method::GET,
+                path: MODE,
+                access: Access::Open,
+                refusals: UNTOLD,
+                waits: Waits::All,
+            },
             change_of_fundings(FUNDINGS),
             change_of_fundings(CHECK),
             change_of_fundings(REFUNDS),
@@ -289,6 +300,7 @@ struct Routes {
     funding: Rules,
     photos: Option<Base>,
     publishable_key: Option<String>,
+    environment: Option<String>,
     declines: Limit,
     /// How often payments may be started for one account, and from one address.
     starts: [(&'static str, Limiter); 2],
@@ -307,6 +319,7 @@ impl Routes {
             funding: Rules::of(|name| hosted.setting(name), ENVIRONMENT),
             photos: Base::configured(|name| hosted.setting(name)),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
+            environment: hosted.setting(ENVIRONMENT).map(str::to_owned),
             declines: webhook::declines::USUAL
                 .configured(webhook::declines::KEY, |name| hosted.setting(name)),
             starts: starts::LIMITS.map(|(surface, key, usual)| {
@@ -342,6 +355,10 @@ impl Answers for Routes {
                 FUNDINGS if rule.method == Method::POST => self.fund(rule, call, acting).await,
                 PAYMENTS | RECOVER => self.start(rule, call, acting).await,
                 WEBHOOK => self.hear(call).await,
+                MODE => Ok(mode::told(
+                    chase_sets_stripe::kept(),
+                    self.environment.as_deref(),
+                )),
                 _ => self.handle(rule, call).await,
             }
         })

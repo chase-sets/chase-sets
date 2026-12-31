@@ -285,6 +285,29 @@ export async function byBankAccount(bench: Bench) {
   );
 }
 
+const mode = "/payment-provider-mode";
+
+/** Anybody may ask how the platform is set up with Stripe, and Stripe is not asked for it. */
+export async function setUp(bench: Bench) {
+  const { compare, at, fixture } = bench;
+  const stripe = stripeOf(bench);
+  for (const name of Object.keys(fixture.callers) as CallerName[]) {
+    const { native } = await compare.same(`by ${name}`, 200, at(mode, name));
+    const { observedAt, ...told } = native.json<Row>();
+    const all = { mode: "test", paymentProcessorKind: "stripe", moneyMovementKind: "stripe" };
+    const is = JSON.stringify(told) === JSON.stringify({ ...all, deploymentEnvironment: "test" });
+    compare.note(`by ${name}`, is && typeof observedAt === "string" ? null : `is ${native.text}`);
+  }
+  const { path } = at(mode, "owner");
+  await compare.same("by nobody", 200, { path });
+  await compare.same("its head", 200, { path, method: "HEAD" });
+  await compare.same("with a question", 200, { path: `${path}?mode=live` });
+  await compare.same("with a session of nobody", 200, { path, headers: { cookie: "session=parity" } });
+  await compare.same("of an account", 404, at(`/account${mode}`, "owner"), { relayed: true });
+  await compare.same("a change of it", 404, at(mode, "owner", { method: "POST", body: {} }), { relayed: true });
+  compare.note("how it is set up", stripe.difference(0));
+}
+
 /** Without an account of its own the native host leaves only these reads to the TypeScript API. */
 export async function handedBack(bench: Bench) {
   const { compare, at } = bench;
@@ -297,5 +320,15 @@ export async function handedBack(bench: Bench) {
   await compare.same("without an account", 200, at(asked(pages.sent), "owner"), { relayed: true });
   compare.note("without an account", stripe.difference(1));
   await compare.same("not asked", 200, at(asked(pages.sent).replace(/\?.*/u, ""), "owner"));
+  // How it is set up is told by the host that does all of it.
+  for (const [name, settings] of [
+    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }],
+    ["no secret for payments", { STRIPE_WEBHOOK_SECRET: "" }],
+    ["no secret for payouts", { STRIPE_CONNECT_WEBHOOK_SECRET: "" }],
+    ["no name of where it is", { DEPLOYMENT_ENVIRONMENT: "" }],
+  ] as const) {
+    await bench.restart(settings);
+    await compare.same(name, 200, at(mode, "owner"), { relayed: true });
+  }
   await bench.restart();
 }
