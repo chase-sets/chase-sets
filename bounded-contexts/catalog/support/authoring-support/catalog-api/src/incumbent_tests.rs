@@ -3,8 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, blueprints, categories, components, dimensions, fields, items,
-    jobs, mappings, publishing, references, scopes, templates, uses,
+    CONTEXT, acceptance, aliases, attention, batches, blueprints, categories, components, coverage,
+    dimensions, fields, impact, import_changes, imports, items, jobs, mappings, observations,
+    profiles, publishing, references, scopes, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -12,6 +13,7 @@ use serde_json::Value;
 
 const API: &str = include_str!("../../api.ts");
 const RESPONSE: &str = include_str!("../../api-command-response.ts");
+const SERVICES: &str = include_str!("../../services.ts");
 const DRAFTS: &str = include_str!("../../draft-archive.ts");
 const DIMENSIONS: &str = include_str!("../../../../features/dimensions/domain/domain.ts");
 const DIMENSION_ROUTES: &str = include_str!("../../../../features/dimensions/api/route.ts");
@@ -132,6 +134,15 @@ const MAPPING_REVIEW: &str = include_str!(
 const MAPPING_QUERIES: &str = include_str!(
     "../../../../features/provider-scope-mapping/read-model/scope-coverage-queries.ts"
 );
+const MAPPING_ROWS: &str =
+    include_str!("../../../../features/provider-scope-mapping/read-model/queries.ts");
+const MAPPING_RUNTIME: &str =
+    include_str!("../../../../features/provider-scope-mapping/api/runtime.ts");
+const SYNC_PLANNER: &str = include_str!(
+    "../../../../features/source-observations/api/providers/catalog-sync-scope-planner.ts"
+);
+const SET_NAMES: &str =
+    include_str!("../../../../features/operator-session/domain/extension/set-names/contract.ts");
 const DISCOVERY_ROUTES: &str =
     include_str!("../../../../features/provider-scope-discovery/api/route.ts");
 const DISCOVERY_STORE: &str =
@@ -156,8 +167,174 @@ const DISCOVERY_WORDS: &str =
 const JOBS: &str = include_str!("../../bulk-authoring-jobs.ts");
 const JOB_STORE: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const JOB_UNITS: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const OWN_WORDS: &str = include_str!("../../localization/locales/en.ts");
+const ATTENTION: &str = include_str!("../../../../features/attention-queue/domain/dismissal.ts");
+const ATTENTION_ROUTES: &str = include_str!("../../../../features/attention-queue/api/route.ts");
+const ATTENTION_ITEMS: &str =
+    include_str!("../../../../features/attention-queue/read-model/attention-item.ts");
+const ATTENTION_WORDS: &str =
+    include_str!("../../../../features/attention-queue/ui/localization/locales/en.ts");
+const OBSERVATION_ROUTES: &str =
+    include_str!("../../../../features/source-observations/api/route.ts");
+const OBSERVATION_REVIEW_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/source-observation-review-routes.ts"
+);
+const CANDIDATE_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/catalog-merge-candidate-routes.ts"
+);
+const BULK_JOB_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/bulk-review-job-routes.ts"
+);
+const OPTION_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/provider-options-routes.ts"
+);
+const PROFILE_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/provider-profile-routes.ts"
+);
+const PROMOTION_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/promotion-review-routes.ts"
+);
+const IMPORT_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/integration-job-routes.ts"
+);
+const TELEMETRY_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/control-plane-telemetry-routes.ts"
+);
+const WORKBENCH_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/primary-workbench-surface-routes.ts"
+);
+const OBSERVATION_ACCESS: &str =
+    include_str!("../../../../features/source-observations/api/admin/admin-control-plane-rbac.ts");
+const EVIDENCE: &str = include_str!(
+    "../../../../features/source-observations/api/admin/source-observation-evidence-read.ts"
+);
+const EVIDENCE_SHEET: &str = include_str!(
+    "../../../../features/source-observations/ui/primary-workbench-source-observation-review.ts"
+);
+const OBSERVATION_JOBS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-bulk-review-job-runtime.ts"
+);
+const CANDIDATE_JOBS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-merge-candidate-bulk-job-runtime.ts"
+);
+const JOB_SHAPES: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-job-serialization.ts"
+);
+const JOB_MODES: &str = include_str!(
+    "../../../../features/source-observations/api/governance/catalog-integration-control-plane-readiness.ts"
+);
+const OBSERVATION_REFUSALS: &str = include_str!(
+    "../../../../features/source-observations/ui/localization/locales/en/api-detail-mapping.ts"
+);
+const EVIDENCE_WORDS: &str = include_str!(
+    "../../../../features/source-observations/ui/localization/locales/en/workbench-operations.ts"
+);
+const EXTENSION_JOBS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-set-name-requests.ts"
+);
+const IMPORT_JOBS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-integration-job-runtime.ts"
+);
+const PROFILE_BLOCKING: &str = include_str!(
+    "../../../../features/source-observations/read-model/profile-lifecycle-blocking-jobs.ts"
+);
+const JOB_CONTRACTS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-runtime-contracts.ts"
+);
+const JOB_STREAMS: &str =
+    include_str!("../../../../features/source-observations/api/route-modules/route-helpers.ts");
+const SYNC_RUNS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-catalog-sync-run-runtime.ts"
+);
+const EXTENSION_ANSWERS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-sealed-request-answer.ts"
+);
+const BATCH_ROUTES: &str = include_str!("../../../../features/scope-sync-batches/api/route.ts");
+const BATCH_RUNTIME: &str = include_str!("../../../../features/scope-sync-batches/api/runtime.ts");
+const BATCH_CREDITS: &str =
+    include_str!("../../../../features/scope-sync-batches/domain/import-credits.ts");
+const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
+const BATCH_WORDS: &str =
+    include_str!("../../../../features/scope-sync-batches/ui/localization/locales/en.ts");
+const SCOPE_PLANS: &str = include_str!(
+    "../../../../features/source-observations/api/providers/catalog-sync-scope-planner.ts"
+);
+const IMPACTS: &str = include_str!(
+    "../../../../features/source-observations/api/governance/catalog-integration-impact-analysis.ts"
+);
+const PREVIEWS: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-integration-engine-runtime.ts"
+);
+const SCOPE_STATES: &str = include_str!("../../../../features/scope-sync-state/domain/state.ts");
+const SCOPE_STATE_ROWS: &str =
+    include_str!("../../../../features/scope-sync-state/read-model/queries.ts");
+const PROFILE_CONTRACT: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-integration-mapping-contract.ts"
+);
+const PROFILE_FIXTURES: &str = include_str!(
+    "../../../../features/source-observations/api/governance/catalog-integration-fixture-lifecycle.ts"
+);
+const PROFILE_FORMS: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-section-registry.ts"
+);
+const PROFILE_EDIT: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-section-edit.ts"
+);
+const NORMALIZER: &str = include_str!(
+    "../../../../features/source-observations/api/promotion/provider-source-observation-normalizer.ts"
+);
+const PROFILE_REVIEW: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-review.ts"
+);
+const PROFILE_REVISIONS: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-section-fingerprint.ts"
+);
+const PROFILE_RULES: &str =
+    include_str!("../../../../features/source-observations/api/providers/registry.ts");
+const PROFILE_SECTIONS: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-sections.ts"
+);
+const PROFILE_STORE: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-integration-profile-store.ts"
+);
+const PROFILE_TABLES: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-section-projection.ts"
+);
+const MEASURES: &str = include_str!("../../../../features/product-measures/domain/profile.ts");
+const MEASURE_ROUTES: &str = include_str!("../../../../features/product-measures/api/route.ts");
+const MEASURE_BODIES: &str =
+    include_str!("../../../../features/product-measures/api/profile-input.ts");
+const MEASURE_COMMANDS: &str =
+    include_str!("../../../../features/product-measures/api/profiles.ts");
+const MEASURE_IMPACT: &str =
+    include_str!("../../../../features/product-measures/read-model/profile-impact.ts");
+const MEASURE_ROWS: &str =
+    include_str!("../../../../features/product-measures/read-model/profile-rows.ts");
+const MEASURE_QUERIES: &str =
+    include_str!("../../../../features/product-measures/read-model/queries.ts");
+const MEASURE_MATCHES: &str = include_str!("../../../../features/product-measures/api/runtime.ts");
+const UNITS: &str =
+    include_str!("../../../../features/source-observations/api/governance/integration-unit.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../context.json");
+const OBSERVATIONS: &str =
+    include_str!("../../../../features/source-observations/domain/domain.ts");
+const MERGING: &str =
+    include_str!("../../../../features/source-observations/domain/catalog-merge-candidate.ts");
+const MERGE_RUNTIME: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-merge-candidate-runtime.ts"
+);
+const SPLITTING: &str = include_str!(
+    "../../../../features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.ts"
+);
+const REVIEW_RUNTIME: &str = include_str!(
+    "../../../../features/source-observations/api/source-observation-promotion-reapply-runtime.ts"
+);
+const OBSERVATION_RUNTIME: &str =
+    include_str!("../../../../features/source-observations/api/runtime.ts");
+const OBSERVATION_BODIES: &str =
+    include_str!("../../../../features/source-observations/api/route-modules/route-helpers.ts");
 const WORKERS: &str = include_str!("../../../../tests/worker-graph.contract.json");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
@@ -487,6 +664,12 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x523a_8f2e_da1f_6910,
         ),
+        (
+            SERVICES,
+            "export function createCatalogAuthoringPersistence(",
+            "\n}\n",
+            0x0c1a_63d9_bf40_435f,
+        ),
         (DRAFTS, "const publishedUses", "", 0x7938_db34_6e98_0127),
         (
             RESPONSE,
@@ -786,6 +969,78 @@ fn the_typescript_is_the_one_this_follows() {
             0x4900_0a5b_2230_86c2,
         ),
         (
+            MAPPING_ROUTES,
+            "  app.get(\"/coverage/:scopeRecordId\"",
+            "\n  });",
+            0x4640_554b_c9b5_6dd9,
+        ),
+        (
+            MAPPING_REVIEW,
+            "export const scopeCoverageStates =",
+            "\nfunction readLanguageCoordinates(",
+            0x2f86_c1ad_982a_bd96,
+        ),
+        (
+            MAPPING_QUERIES,
+            "export async function getScopeRecordSummary(",
+            "\nfunction normalizePositiveInt(",
+            0xdc97_ca94_9503_495d,
+        ),
+        (
+            MAPPING_ROWS,
+            "export async function listProviderScopeMappingsByScopeRecord(",
+            "\n}\n",
+            0xbb04_867a_f7cc_177e,
+        ),
+        (
+            MAPPING_RUNTIME,
+            "    getScopeCoverageMatrix: async (scopeRecordId) => {",
+            "\n    projectors: [",
+            0x326a_56ef_023e_daf1,
+        ),
+        (
+            MAPPING_RUNTIME,
+            "async function coverageRequiredProviderUnits(",
+            "",
+            0xdc6a_76d5_db05_ccc1,
+        ),
+        (
+            SYNC_PLANNER,
+            "export function catalogSyncProviderProfileUnits(",
+            "\nexport type CatalogSyncScopeReferenceKind =",
+            0xf2be_f41d_54e1_d739,
+        ),
+        (
+            SYNC_PLANNER,
+            "function isActiveProviderProfileVersion(",
+            "\n}\n",
+            0x35cb_2303_742d_0329,
+        ),
+        (
+            SYNC_PLANNER,
+            "function unitMatchesCatalogSyncScope(",
+            "\nfunction unitExplanation(",
+            0x0321_beef_1577_a6cf,
+        ),
+        (
+            SYNC_PLANNER,
+            "function unitSupportsReferenceScope(",
+            "\n}\n",
+            0x31be_3d29_8355_d49e,
+        ),
+        (
+            SYNC_PLANNER,
+            "function unitMatchesProductDomain(",
+            "\n}\n",
+            0x566d_b773_9fad_c8d0,
+        ),
+        (
+            SET_NAMES,
+            "export const tcgplayerSetNameUnits:",
+            "\n]);",
+            0x7675_89fd_e8d7_ba28,
+        ),
+        (
             MAPPING_REVIEW,
             "function readLanguageCoordinates(",
             "",
@@ -802,6 +1057,42 @@ fn the_typescript_is_the_one_this_follows() {
             "function normalizePositiveInt(",
             "",
             0xbedc_117b_a12e_d0be,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "  app.get(\"/refresh-schedule\"",
+            "\n  app.post(\"/refresh-schedule/:providerKey/run\"",
+            0xcc0f_1535_30bc_d836,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "function providerNotFound(",
+            "\n}\n",
+            0xb123_5caf_3d57_ebfc,
+        ),
+        (
+            DISCOVERY_ROUTES,
+            "async function optionalJsonBody(",
+            "\n}\n",
+            0xa142_05a9_e756_8d61,
+        ),
+        (
+            DISCOVERY_RUNTIME,
+            "    listRefreshSchedules: async () => {",
+            "\n    listScopeObservations:",
+            0x7867_835a_98c8_ab5b,
+        ),
+        (
+            DISCOVERY_STORE,
+            "export async function reconcileProviderRefreshSchedules(",
+            "\n// Atomically claim",
+            0x70a4_8ca8_c8ed_6030,
+        ),
+        (
+            DISCOVERY_STORE,
+            "function toScheduleRecord(",
+            "",
+            0x622c_291b_7e6f_38e0,
         ),
         (
             DISCOVERY_ROUTES,
@@ -954,6 +1245,60 @@ fn the_typescript_is_the_one_this_follows() {
             0xf8d8_b4ed_bb88_7daa,
         ),
         (
+            BULK,
+            "    resolveSelection: async (selection) => ({",
+            "\n    execute,",
+            0xdbd6_a529_6938_711e,
+        ),
+        (
+            JOBS,
+            "const CATALOG_AUTHORING_WORK_UNIT_KINDS:",
+            "\n];",
+            0x7f2a_9b0c_1c0a_b067,
+        ),
+        (
+            JOBS,
+            "    enqueue: async (input) => {",
+            "\n    get: async (jobId, context) =>",
+            0xdf01_1d8d_2da4_8b4f,
+        ),
+        (
+            JOBS,
+            "function selectedTotal(",
+            "\nfunction requireSelection(",
+            0xa29c_3d7f_1c44_dba7,
+        ),
+        (
+            JOBS,
+            "function progress(",
+            "\nfunction catalogAuthoringProgressOptions(",
+            0xed12_d3ff_6967_9879,
+        ),
+        (
+            JOBS,
+            "function uniqueStrings(",
+            "\nfunction readJsonValue<",
+            0x458f_ce11_3829_18fe,
+        ),
+        (
+            JOB_STORE,
+            "  async function appendEvent(",
+            "\n    claimNext: async (input) =>",
+            0xb6b5_5e5f_55f4_b618,
+        ),
+        (
+            JOB_STORE,
+            "export async function emitDurableJobWorkSignal(",
+            "\n}\n",
+            0x2c11_2d8a_9573_7616,
+        ),
+        (
+            JOB_UNITS,
+            "    enqueue: async (input) => {",
+            "\n    claimNext: async (input) =>",
+            0xb5a1_c543_6c5b_8e25,
+        ),
+        (
             API,
             "function catalogAuthoringStreamLimitKey(",
             "\n}\n",
@@ -994,6 +1339,1094 @@ fn the_typescript_is_the_one_this_follows() {
             "function readJson<",
             "\nfunction sqlIdentifier(",
             0x30f1_0e1d_f259_328c,
+        ),
+        (
+            OBSERVATION_REVIEW_ROUTES,
+            "export function sourceObservationListParamsFromRecord(",
+            "  app.post(\"/:id/promote\"",
+            0x435b_4bf5_69ae_0cc8,
+        ),
+        (
+            CANDIDATE_ROUTES,
+            "export function catalogMergeCandidateListParamsFromQuery(",
+            "  app.post(\"/merge-candidates/generate\"",
+            0x2370_b120_c4fd_06ef,
+        ),
+        (
+            CANDIDATE_ROUTES,
+            "function positiveIntegerQuery(",
+            "function isRecord(",
+            0x5391_aa81_ea11_1a33,
+        ),
+        (
+            BULK_JOB_ROUTES,
+            "  app.get(\"/merge-candidate-bulk-jobs/failed\"",
+            "  app.get(\"/bulk-jobs/:jobId/events\"",
+            0xdcae_8ee4_721a_2b2a,
+        ),
+        (
+            BULK_JOB_ROUTES,
+            "function mergeCandidateBulkJobListFilter(",
+            "\n}\n",
+            0x1f9f_263f_e675_413e,
+        ),
+        (
+            OBSERVATION_ACCESS,
+            "export const catalogIntegrationControlPlaneActionPolicies =",
+            "",
+            0x6934_356f_caae_a621,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "const sourceObservationListColumns =",
+            "\nexport type ",
+            0xb802_7e31_6c1b_86d5,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "export async function listSourceObservations(",
+            "// The columns an attention-queue",
+            0xcd9f_2ee3_8aa7_0176,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "export async function getSourceObservationDetail(",
+            "\nasync function countSourceObservations(",
+            0x25d0_5fa8_5acc_c456,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "function buildCatalogMergeCandidateObservationScopeCondition(",
+            "\n}\n",
+            0x13b3_73a3_f9e4_0bda,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "function buildSourceObservationFilter(",
+            "\n}\n",
+            0x6515_658c_4af0_6750,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "function buildCatalogMergeCandidateFilter(",
+            "\n}\n",
+            0xee34_3992_ad72_2139,
+        ),
+        (
+            EVIDENCE,
+            "export function productContentsEvidenceConfigFor(",
+            "",
+            0x2a28_3109_e04d_9b83,
+        ),
+        (
+            EVIDENCE_SHEET,
+            "export function sourceObservationEvidenceDetailFor(",
+            "export function promotionPreviewFor(",
+            0x5f72_402c_6a31_987e,
+        ),
+        (
+            EVIDENCE_SHEET,
+            "function promotionDispositionFor(",
+            "function reviewFiltersFor(",
+            0x878e_4bc2_dbee_0bf8,
+        ),
+        (
+            EVIDENCE_SHEET,
+            "function normalizedFactSummariesFor(",
+            "function rowActionsFor(",
+            0x61a1_0e2b_f3bf_0088,
+        ),
+        (
+            EVIDENCE_SHEET,
+            "function auditTrailFor(",
+            "",
+            0xc5b9_4ffd_21d3_b268,
+        ),
+        (
+            ALIAS_SOURCES,
+            "export function redactCatalogIntegrationProviderData(",
+            "\n}\n",
+            0x4d5a_c29d_73a4_6d6e,
+        ),
+        (
+            ALIAS_SOURCES,
+            "function redactValue(",
+            "function stripProviderControlledCommerceFields(",
+            0xad46_413a_68ab_8be6,
+        ),
+        (
+            OBSERVATION_JOBS,
+            "  async function readPromotionOutcome(",
+            "    enqueueBulkReviewJob,",
+            0xb93a_a13f_7b66_e336,
+        ),
+        (
+            OBSERVATION_JOBS,
+            "    listActiveBulkReviewJobs: async ({ context }) =>",
+            "    processNextBulkReviewJob,",
+            0xc123_c00a_bdd9_0653,
+        ),
+        (
+            CANDIDATE_JOBS,
+            "  async function getCatalogMergeCandidateBulkJob(",
+            "  const services: CatalogMergeCandidateBulkJobServices",
+            0x7576_34d0_147f_d3a0,
+        ),
+        (
+            CANDIDATE_JOBS,
+            "export function toCatalogMergeCandidateBulkJob(",
+            "\n/**",
+            0xb0eb_346d_bbf0_0ad4,
+        ),
+        (
+            JOB_SHAPES,
+            "export function toSourceObservationBulkJob(",
+            "\nexport function ",
+            0xe02c_cdbc_baa8_0c59,
+        ),
+        (
+            JOB_SHAPES,
+            "export function promotionOutcomeFromLastEvent(",
+            "\nexport function jobMatchesContext(",
+            0x33c1_1e5f_81ca_d8b6,
+        ),
+        (
+            JOB_SHAPES,
+            "export function jobMatchesContext(",
+            "\n}\n",
+            0x93c8_af01_9819_afbb,
+        ),
+        (
+            JOB_SHAPES,
+            "export function normalizeBulkJobScope(",
+            "\n}\n",
+            0x0528_61e4_4ae0_e08c,
+        ),
+        (
+            JOB_MODES,
+            "export function normalizeReapplyProfileMode(",
+            "\n}\n",
+            0xbe80_0538_8236_43f7,
+        ),
+        (
+            CANDIDATE_JOBS,
+            "function encodeCompletedJobCursor(",
+            "",
+            0xed86_abdc_acb5_9b42,
+        ),
+        (
+            OBSERVATIONS,
+            "    case \"RejectSourceObservation\":",
+            "    case \"DeferSourceObservation\":",
+            0x5ee7_6c05_14ce_b599,
+        ),
+        (
+            REVIEW_RUNTIME,
+            "    rejectObservation: async (",
+            "\n    },\n",
+            0xfbab_1b28_0d28_6531,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "type AttentionCommandIntent = ",
+            "export function catalogAttentionQueueRoutes(",
+            0xdf45_3d71_01cc_c9ea,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "  app.post(\"/commands\"",
+            "",
+            0xbc61_6649_baed_69ec,
+        ),
+        (
+            BATCH_ROUTES,
+            "  app.use(\"*\", async (c, next) => {",
+            "  // Every capture outcome",
+            0x4b1f_ed41_bfbe_6cf8,
+        ),
+        (
+            BATCH_ROUTES,
+            "  app.get(\"/:batchId\", async (c) => {",
+            "\n  return app;\n",
+            0x8110_c83d_6f09_3c53,
+        ),
+        (
+            BATCH_RUNTIME,
+            "  async function cancel(input: {",
+            "\n  return {\n",
+            0xec0d_17b9_9c43_2ce3,
+        ),
+        (
+            BATCHES,
+            "  async function get(batchId: string",
+            "  async function findCompletedByFingerprint(",
+            0xa8a1_7e83_46fe_c5d1,
+        ),
+        (
+            BATCHES,
+            "  async function listUnits(",
+            "  async function requireBatch(",
+            0x407e_9ff4_3b0b_c352,
+        ),
+        (
+            BATCHES,
+            "  async function cancel(batchId: string",
+            "  async function markBatchRunning(",
+            0xdd95_3141_f6b9_5506,
+        ),
+        (
+            BATCHES,
+            "function unitSnapshot(row: UnitRow)",
+            "",
+            0xbc85_9eba_787f_bb17,
+        ),
+        (
+            BATCH_CREDITS,
+            "const costUnknown =",
+            "",
+            0x097f_fae0_8c4c_7d9e,
+        ),
+        (
+            ATTENTION,
+            "export const decideCatalogAttentionDismissal: ",
+            "",
+            0xd692_244a_9385_1bca,
+        ),
+        (
+            ATTENTION_ITEMS,
+            "export const CATALOG_ATTENTION_ITEM_KINDS = ",
+            "// A record with one entry",
+            0x35a4_2111_7fa0_b0ed,
+        ),
+        (
+            OBSERVATION_REVIEW_ROUTES,
+            "  app.post(\"/:id/reject\"",
+            "",
+            0x3b60_a094_6d21_69ba,
+        ),
+        (
+            MERGING,
+            "    case \"CreateCatalogMergeCandidate\": {",
+            "    case \"RefreshCatalogMergeCandidate\": {",
+            0x5d14_0e81_11d3_e438,
+        ),
+        (
+            MERGING,
+            "    case \"PromoteCatalogMergeCandidate\": {",
+            "    case \"PlanCatalogMergeCandidatePromotion\": {",
+            0xf0da_fa1e_08a4_43f7,
+        ),
+        (
+            MERGING,
+            "export const evolveCatalogMergeCandidate:",
+            "\nfunction requireApprovedForApplication(",
+            0x9b96_5365_b297_dd4d,
+        ),
+        (
+            MERGING,
+            "function requireRefreshable(",
+            "\nexport function snapshotWithConflictResolutions(",
+            0xc049_0655_d7f1_ff36,
+        ),
+        (
+            MERGING,
+            "function normalizeReviewSnapshot(",
+            "",
+            0x4c49_63d0_3d4c_4234,
+        ),
+        (
+            MERGE_RUNTIME,
+            "  async function dispatchCatalogMergeCandidateCommand(",
+            "  async function applyCatalogMergeCandidateReviewAtVersion(",
+            0x9fac_c776_2a24_ce13,
+        ),
+        (
+            MERGE_RUNTIME,
+            "    promoteCatalogMergeCandidate: async (",
+            "\n  };\n",
+            0x36da_b976_0435_8f6d,
+        ),
+        (
+            MERGE_RUNTIME,
+            "function actionResult(",
+            "const MATCHER_IDENTITY_FINGERPRINT =",
+            0xf2b9_2501_6216_7292,
+        ),
+        (
+            MERGE_RUNTIME,
+            "function uniqueTrimmedIds(",
+            "",
+            0x4ddd_b04f_d1ec_e0d1,
+        ),
+        (
+            SPLITTING,
+            "export function planCatalogMergeCandidateSplit(",
+            "\nfunction previewSplitCommand(",
+            0x5c29_526d_d7be_ca02,
+        ),
+        (
+            SPLITTING,
+            "function splitSnapshotForMembers(",
+            "\nfunction actionableBlockers(",
+            0x1147_3a37_8693_702d,
+        ),
+        (
+            SPLITTING,
+            "function safeIdentifier(",
+            "\n}\n",
+            0xf80b_c6b2_a9d8_a25c,
+        ),
+        (
+            CANDIDATE_ROUTES,
+            "  app.post(\"/admin/merge-candidates/:candidateId/promote\"",
+            "\n  return app;",
+            0xe95a_8a75_a5d2_05b4,
+        ),
+        (
+            CANDIDATE_ROUTES,
+            "function isRecord(",
+            "",
+            0xf931_db2a_7007_a6c2,
+        ),
+        (
+            BULK_JOB_ROUTES,
+            "  app.post(\"/bulk-defer/jobs\"",
+            "  app.post(\"/bulk-promote/jobs\"",
+            0xf416_57b7_42b2_db96,
+        ),
+        (
+            BULK_JOB_ROUTES,
+            "  app.post(\"/bulk-reject\"",
+            "  app.get(\"/merge-candidate-bulk-jobs/failed\"",
+            0x67d3_b2b2_1a03_72ce,
+        ),
+        (
+            BULK_JOB_ROUTES,
+            "function hasExplicitBulkReviewScope(",
+            "\n}\n",
+            0x2c8e_8fda_5472_d438,
+        ),
+        (
+            OBSERVATION_BODIES,
+            "export function parsePromotionScope(",
+            "\n}\n",
+            0xa269_6d44_55a8_cb4b,
+        ),
+        (
+            OBSERVATION_BODIES,
+            "export async function readJsonObject(",
+            "\nfunction stringArrayField(",
+            0x764c_0d56_16d5_6c2f,
+        ),
+        (
+            OBSERVATION_BODIES,
+            "export function parseObservationIds(",
+            "\n}\n",
+            0xc2f0_b719_866b_4396,
+        ),
+        (
+            OBSERVATION_JOBS,
+            "  async function enqueueBulkReviewJobIn(",
+            "  async function snapshotSelectedReapplyProfiles(",
+            0xea57_2b3d_d9ae_6cad,
+        ),
+        (
+            OBSERVATION_JOBS,
+            "  async function listSourceObservationIdsForBulkAction(",
+            "  async function bulkReviewParentUpdateAfterWorkUnit(",
+            0x198f_5f52_e29d_17d5,
+        ),
+        (
+            CANDIDATE_JOBS,
+            "const enumeratedStatuses:",
+            "export class CatalogMergeCandidateBulkJobCursorError",
+            0xae9e_d39a_9ce8_0254,
+        ),
+        (
+            CANDIDATE_JOBS,
+            "  async function enqueueCatalogMergeCandidateBulkJob(",
+            "  async function processNextCatalogMergeCandidateBulkJob(",
+            0x93e1_a303_d8b0_cc53,
+        ),
+        (
+            CANDIDATE_JOBS,
+            "  async function cancelCatalogMergeCandidateBulkJob(",
+            "  async function reviewCandidate(",
+            0x021b_e482_4e12_da45,
+        ),
+        (
+            CANDIDATE_JOBS,
+            "  async function parentUpdateFromWorkUnits(",
+            "  async function getCatalogMergeCandidateBulkJob(",
+            0xa941_88d3_5372_349d,
+        ),
+        (
+            JOB_SHAPES,
+            "export function isExplicitBulkJobScope(",
+            "\n}\n",
+            0x0ceb_6244_b7bc_5525,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "export async function listCatalogMergeCandidateIdsForScope(",
+            "\n}\n",
+            0xf06d_b4b9_9161_7fc1,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "export async function listSourceObservationIdsForPromotion(",
+            "\n}\n",
+            0x5bc5_cdd6_4bfe_0095,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "function reviewableStatusesForScope(",
+            "\n}\n",
+            0x2283_3dca_4301_9f43,
+        ),
+        (
+            OBSERVATION_RUNTIME,
+            "  const bulkReviewJobStore = createPostgresDurableJobStore<",
+            "\n  );\n",
+            0xd7e1_ef50_c627_5af3,
+        ),
+        (
+            OBSERVATION_RUNTIME,
+            "  const mergeCandidateBulkWorkUnitStore = createPostgresDurableJobWorkUnitStore<",
+            "\n  );\n",
+            0x553e_912f_a749_5e3e,
+        ),
+        (
+            JOB_STORE,
+            "    cancel: async (input) => {",
+            "\n    waitForEvents:",
+            0x6581_8115_5f33_ddf9,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.get(\"/provider-profiles\", ",
+            "\n  });\n",
+            0x2bb1_608c_1c9d_47c7,
+        ),
+        (
+            PROFILE_BLOCKING,
+            "    [\n      input.providerKey",
+            "",
+            0x995d_3998_254b_1aa6,
+        ),
+        (
+            PROFILE_REVIEW,
+            "function assertNoActiveProfileLifecycleBlockingJobs(",
+            "\n}\n",
+            0xf61a_9491_dbcb_2b09,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.onError(",
+            "\n  });\n",
+            0xde71_1c3e_3191_9d1c,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/clone\", ",
+            "\n  });\n",
+            0x271a_3319_6472_ff91,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/rollback\", ",
+            "\n  });\n",
+            0x1eb1_a9aa_6234_b8c5,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/retire\", ",
+            "\n  });\n",
+            0x6b6a_1f38_fd21_5cd4,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/deprecate\", ",
+            "\n  });\n",
+            0x5efd_64e0_4ca1_9942,
+        ),
+        (
+            PROFILE_ROUTES,
+            "async function requireLifecycleConfirmation(",
+            "\n}\n",
+            0x4541_6459_23bd_d703,
+        ),
+        (
+            PROFILE_ROUTES,
+            "function profileVersionSelectorFromRequest(",
+            "// The section fingerprint travels",
+            0x9551_0aeb_61f4_e56f,
+        ),
+        (
+            OBSERVATION_BODIES,
+            "export function authoringAuditFromContext(",
+            "\n}\n",
+            0xaced_811b_cc78_0e2e,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export class CatalogProviderProfileVersionNotFoundError ",
+            "export class CatalogProviderProfileActivationValidationError ",
+            0x8b0b_04d7_9c56_070d,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export class CatalogProviderProfileLifecycleConsistencyError ",
+            "\n}\n",
+            0x4815_179b_3059_f1c2,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function listCatalogProviderProfileVersionReviews(",
+            "\n}\n",
+            0x6ee5_463f_1673_79c8,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function deprecateCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0x55e5_b5b2_85f9_436a,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function cloneCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0x7e1a_6605_0cf8_a9d3,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function rollbackCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0x5e4e_6b10_5410_9e4c,
+        ),
+        (
+            PROFILE_REVIEW,
+            "export async function retireCatalogProviderProfileVersionForReview(",
+            "\n}\n",
+            0x307c_c772_6f13_c7df,
+        ),
+        (
+            PROFILE_REVIEW,
+            "function toProfileVersionReview(",
+            "function blockedDryRun(",
+            0x413d_72dd_d0bd_fa7c,
+        ),
+        (
+            PROFILE_STORE,
+            "async function upsertProfileVersion(",
+            "async function assertSeededActiveProfileVersions(",
+            0xbce4_9e1e_45ce_96a2,
+        ),
+        (
+            PROFILE_STORE,
+            "async function listProfileVersions(",
+            "async function getActiveProfileVersion(",
+            0x6981_dc8c_5ea5_416b,
+        ),
+        (
+            PROFILE_STORE,
+            "async function activateProfileVersion(",
+            "class CatalogProviderProfileVersionWriteConflictError ",
+            0xd776_b293_07ba_8605,
+        ),
+        (
+            PROFILE_RULES,
+            "export function getCatalogProviderIntegrationProfileVersion(",
+            "\n}\n",
+            0x8543_bcf0_cf51_dbcf,
+        ),
+        (
+            PROFILE_RULES,
+            "export function validateCatalogProviderIntegrationProfileVersion(",
+            "export function rollbackCatalogProviderIntegrationProfileVersion(",
+            0x4a4b_efa7_2450_2bd2,
+        ),
+        (
+            PROFILE_RULES,
+            "export function catalogProviderProfileVersionIngestionUnitKey(",
+            "export function selectActiveCatalogProviderProfileVersion(",
+            0x98c5_3eec_d411_da2e,
+        ),
+        (
+            PROFILE_RULES,
+            "export class CatalogProviderProfileVersionAmbiguousError ",
+            "function inferCatalogProviderIngestionUnitKey(",
+            0xb7a8_e084_a4b0_7340,
+        ),
+        (
+            PROFILE_CONTRACT,
+            "export const catalogProviderRequiredFixtureFlows = ",
+            "] as const",
+            0x48c5_7be3_658f_8a73,
+        ),
+        (
+            PROFILE_CONTRACT,
+            "export function validateCatalogProviderExecutableMappingContract(",
+            "",
+            0x9f00_126c_bacd_bf1f,
+        ),
+        (
+            PROFILE_SECTIONS,
+            "export function assembleCatalogProviderIngestionUnitProfileSections(",
+            "export function catalogProviderProfileActivationReadinessInput(",
+            0x8963_bb45_54a7_ebe9,
+        ),
+        (
+            PROFILE_SECTIONS,
+            "function inferCatalogProviderIngestionUnitProfileIdentity(",
+            "function hasMigrationEvidence(",
+            0x31d3_06e2_f2ac_4c41,
+        ),
+        (
+            PROFILE_FORMS,
+            "export const catalogProviderProfileEditableSectionKeys = ",
+            "] as const",
+            0xc9e4_83b1_6852_85d4,
+        ),
+        (
+            PROFILE_FORMS,
+            "export const catalogProviderProfileSectionRegistry = ",
+            "export const catalogProviderProfileEditableSectionDefinitions ",
+            0xacf8_ee8c_c44d_19f4,
+        ),
+        (
+            PROFILE_REVISIONS,
+            "export function catalogProviderProfileEditableSectionFingerprint(",
+            "export function assertCatalogProviderProfileEditableSectionFingerprint(",
+            0x7568_3197_b785_1dea,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.patch(\"/provider-profiles/:providerKey/:profileVersion/sections/:section\", ",
+            "\n  });\n",
+            0xaabc_1a9b_86fe_2e9f,
+        ),
+        (
+            PROFILE_ROUTES,
+            "function sectionFingerprintFromIfMatch(",
+            "\n}\n",
+            0xbe66_e02c_0062_3703,
+        ),
+        (
+            PROFILE_EDIT,
+            "const defaultPromotionPlanKind = ",
+            "",
+            0xf604_92bc_f2fa_fd8d,
+        ),
+        (
+            PROFILE_REVIEW,
+            "function patchedProfileVersion(",
+            "export async function rollbackCatalogProviderProfileVersionForReview(",
+            0xbc4e_26aa_9d1d_a306,
+        ),
+        (
+            PROFILE_REVIEW,
+            "function isSourceObservationContract(",
+            "function promotionCommandNames(",
+            0xe1f1_f845_5632_563f,
+        ),
+        (
+            PROFILE_FORMS,
+            "export function getCatalogProviderProfileSectionDefinition(",
+            "",
+            0x32f5_9598_985b_35f2,
+        ),
+        (
+            PROFILE_REVISIONS,
+            "export function assertCatalogProviderProfileEditableSectionFingerprint(",
+            "",
+            0xc6eb_61f0_6db9_9a55,
+        ),
+        (NORMALIZER, "function hashJson(", "", 0x7e3e_399a_3916_99ac),
+        (
+            OBSERVATIONS,
+            "export const catalogNaturalKeyNormalizationContract = ",
+            "} as const",
+            0x0916_c579_a192_c9da,
+        ),
+        (
+            PROFILE_TABLES,
+            "export function projectCatalogProviderProfileVersionSections(",
+            "export async function listCatalogProviderProfileVersionSectionProjections(",
+            0xf0f3_1e91_c739_1555,
+        ),
+        (
+            PROFILE_TABLES,
+            "export function catalogProviderProfileSectionFingerprint(",
+            "function sectionProjectionFromRows(",
+            0x056f_9f8a_6038_6467,
+        ),
+        (
+            PROFILE_TABLES,
+            "function lastEditedMetadata(",
+            "function parseJsonField<",
+            0xd6a8_dc76_5d7e_2f74,
+        ),
+        (
+            PROFILE_FIXTURES,
+            "function evaluateFixtureContract(",
+            "\n}\n",
+            0xe98f_87d2_2bff_6168,
+        ),
+        (
+            UNITS,
+            "const integrationUnitSegmentPattern = ",
+            "\n",
+            0x95ad_402e_2fc1_635c,
+        ),
+        (
+            UNITS,
+            "export function parseCatalogIntegrationUnitKey(",
+            "",
+            0x7069_68ec_00e3_a7a8,
+        ),
+        (
+            ALIAS_SOURCES,
+            "export const catalogAliasSourceGovernancePolicies = ",
+            "] as const",
+            0x140e_ee54_fcac_2344,
+        ),
+        (
+            ALIAS_SOURCES,
+            "export function decideCatalogAliasAcceptance(",
+            "\n}\n",
+            0x94d6_beb8_0cd2_5fb0,
+        ),
+        (
+            ALIAS_SOURCES,
+            "export function isRejectedNonEnglishLanguageCode(",
+            "\n}\n",
+            0x1326_caca_6925_9ab8,
+        ),
+        (
+            JOB_SHAPES,
+            "export function normalizeIntegrationJobScope(",
+            "\n}\n",
+            0x5313_8a31_5c3b_df2f,
+        ),
+        (
+            JOB_SHAPES,
+            "export function stableJsonStringify(",
+            "\n}\n",
+            0xbd4a_55f0_1cc4_9ec7,
+        ),
+        (
+            JOB_SHAPES,
+            "export function jobMatchesContext(",
+            "\n}\n",
+            0x93c8_af01_9819_afbb,
+        ),
+        (
+            IMPORT_JOBS,
+            "  const visibleJobKinds = ",
+            "\n  const",
+            0xf33d_bbdf_3086_c08e,
+        ),
+        (
+            IMPORT_JOBS,
+            "    listActiveIntegrationJobSnapshot: async ",
+            "\n    listRecentIntegrationJobs:",
+            0x3106_3be3_b58a_8afa,
+        ),
+        (
+            EXTENSION_JOBS,
+            "export const setNameRequestJobKind = ",
+            "\n\n",
+            0x641f_e83e_0eb2_637f,
+        ),
+        (
+            JOB_STORE,
+            "    listActiveSnapshot: async (input = {}) => {",
+            "\n    listRecent:",
+            0xc5b3_009a_bbbe_74cf,
+        ),
+        (
+            IMPORT_ROUTES,
+            "  app.get(\"/catalog-sync-scope/runs/:syncRunId\"",
+            "\n  return app;",
+            0x349b_8a62_d2d7_f607,
+        ),
+        (
+            IMPORT_ROUTES,
+            "function integrationJobLifecycleCommandErrorResponse(",
+            "",
+            0xd998_669b_2c73_afb8,
+        ),
+        (
+            BULK_JOB_ROUTES,
+            "  app.get(\"/bulk-jobs/:jobId/events\"",
+            "\n  return app;",
+            0x0d2e_635a_bd4a_c054,
+        ),
+        (
+            JOB_STREAMS,
+            "export function streamBulkJobEvents(",
+            "",
+            0x3a57_cfa7_ac31_8dd4,
+        ),
+        (
+            IMPORT_JOBS,
+            "function assertProviderTransportNotRetired(",
+            "\n}\n",
+            0x6248_23d9_7728_b008,
+        ),
+        (
+            IMPORT_JOBS,
+            "  async function retryIntegrationJob(",
+            "\n  // Every turn is a claim",
+            0x245a_ee8d_556c_7770,
+        ),
+        (
+            IMPORT_JOBS,
+            "    getIntegrationJob: async ",
+            "    listActiveIntegrationJobSnapshot: async ",
+            0xcfe0_a506_410a_9e02,
+        ),
+        (
+            JOB_SHAPES,
+            "export function toSourceObservationIntegrationJob(",
+            "export function toCatalogSyncRunFanoutEventSnapshot(",
+            0x5432_abce_f64f_d11d,
+        ),
+        (
+            JOB_SHAPES,
+            "export function catalogSyncRunChildStatus(",
+            "\n}\n",
+            0x1bbf_7103_a60e_f0f2,
+        ),
+        (
+            JOB_SHAPES,
+            "export function compactStringRecord(",
+            "export function recordFromUnknownStringRecord(",
+            0xb8d1_e9a1_658f_4eba,
+        ),
+        (
+            JOB_SHAPES,
+            "export function childExecutionScopesMatch(",
+            "export function toClaimedSourceObservationIntegrationJob(",
+            0x359a_cd0f_eaaf_2ab2,
+        ),
+        (
+            JOB_SHAPES,
+            "export function summarizeIntegrationJobOutcomes(",
+            "\n}\n",
+            0xe77b_567a_ea15_d30a,
+        ),
+        (
+            SYNC_RUNS,
+            "  async function recordCatalogScopeSyncStateForChildJob(",
+            "  async function getCatalogScopeSyncState(",
+            0x030a_12ab_9df5_daa8,
+        ),
+        (
+            SYNC_RUNS,
+            "  async function getCatalogSyncRun(",
+            "  async function findReusableCatalogSyncRun(",
+            0xc04a_99c7_bdd6_5779,
+        ),
+        (
+            SYNC_RUNS,
+            "  async function toCatalogSyncRun(",
+            "\n  const services: ",
+            0xdf2c_383b_e2b8_9afd,
+        ),
+        (
+            SCOPE_STATES,
+            "export function deriveCatalogScopeSyncUnitState(",
+            "\n}\n",
+            0x7b33_9be3_279c_1068,
+        ),
+        (
+            SCOPE_STATES,
+            "export function computeCatalogSyncScopeKey(",
+            "",
+            0xf804_cab4_4c5e_7bb7,
+        ),
+        (
+            SCOPE_STATE_ROWS,
+            "export async function upsertCatalogScopeSyncUnitState(",
+            "export async function failCatalogScopeSyncUnitsLinkedToJob(",
+            0xf32a_b981_da3b_88a0,
+        ),
+        (
+            JOB_STORE,
+            "    requeue: async (input) => {",
+            "    waitForEvents: async (input) => {",
+            0x417c_2bb4_1d60_0c7a,
+        ),
+        (
+            EXTENSION_JOBS,
+            "  const lockExecution = ",
+            "  async function assertLiveGrant(",
+            0xeb01_ba57_7d81_c0e1,
+        ),
+        (
+            EXTENSION_JOBS,
+            "    cancel: (jobId: string) =>",
+            "\n  };\n}\n",
+            0xb3ea_74ce_4d03_de21,
+        ),
+        (
+            EXTENSION_ANSWERS,
+            "export async function discardSealedRequestPayloads(",
+            "\n}\n",
+            0x36d5_8da5_924f_8e50,
+        ),
+        (
+            MEASURES,
+            "export const productPhysicalFlags = ",
+            "",
+            0x521a_1545_f54b_3673,
+        ),
+        (
+            MEASURE_ROUTES,
+            "export function productMeasureProfileRoutes(",
+            "",
+            0x09a9_5a17_8cee_fd95,
+        ),
+        (MEASURE_BODIES, "const id = ", "", 0x6d5f_11f6_549c_7437),
+        (
+            MEASURE_COMMANDS,
+            "const streamPrefix = ",
+            "\n    seedProfiles: (profiles, context) =>",
+            0x6df3_3dd9_fdce_08ce,
+        ),
+        (
+            MEASURE_COMMANDS,
+            "function profileCommands(",
+            "",
+            0xfe2d_b230_744d_1a9e,
+        ),
+        (
+            MEASURE_IMPACT,
+            "/** What a change to one profile does",
+            "",
+            0x2aa4_a793_6b30_78dc,
+        ),
+        (
+            MEASURE_ROWS,
+            "export const activeByFieldStatus = ",
+            "",
+            0x49d4_665c_dfbe_f8b0,
+        ),
+        (
+            MEASURE_QUERIES,
+            "export const optionApplicabilitySql = ",
+            "\nexport async function listResolved",
+            0xb289_e5ec_5b21_7986,
+        ),
+        (
+            MEASURE_QUERIES,
+            "export function fieldValuesFromUnknown(",
+            "",
+            0xaba7_c995_4580_1bf1,
+        ),
+        (
+            MEASURE_MATCHES,
+            "function enumerateProducts(",
+            "",
+            0xc4eb_9ea1_0857_e0da,
+        ),
+        (
+            IMPORT_ROUTES,
+            "  app.post(\"/catalog-sync-scope/state\"",
+            "  app.post(\"/catalog-sync-scope/runs\"",
+            0x8d58_808d_04ae_5465,
+        ),
+        (
+            JOB_STREAMS,
+            "export function parseCatalogSyncScope(",
+            "\n}\n",
+            0xbe43_ba9d_c3c2_8002,
+        ),
+        (
+            JOB_STREAMS,
+            "function parseCatalogSyncScopeReferenceKind(value",
+            "\n}\n",
+            0x0683_2cc3_fe23_8b47,
+        ),
+        (
+            SCOPE_PLANS,
+            "export function normalizeCatalogSyncScope(",
+            "\n}\n",
+            0x6134_b75a_c925_e1cc,
+        ),
+        (
+            JOB_SHAPES,
+            "export function catalogScopeSyncStateDescriptor(",
+            "\n}\n",
+            0xd1cf_3584_35b1_433e,
+        ),
+        (
+            SYNC_RUNS,
+            "  async function getCatalogScopeSyncState(",
+            "  async function getCatalogSyncRun(",
+            0xddfb_606c_da89_5b41,
+        ),
+        (
+            SCOPE_STATE_ROWS,
+            "export async function listCatalogScopeSyncState(",
+            "\n}\n",
+            0xbda2_d75e_e5d5_8c5a,
+        ),
+        (
+            PROFILE_ROUTES,
+            "  app.get(\"/provider-profiles/:providerKey/:profileVersion/lifecycle-impact\"",
+            "  app.post(\"/provider-profiles/:providerKey/:profileVersion/activate\"",
+            0xdbe5_b759_96ac_fa5b,
+        ),
+        (
+            PROFILE_ROUTES,
+            "function parseLifecycleImpactOperation(value",
+            "\n}\n",
+            0xce19_3f28_f724_f93d,
+        ),
+        (
+            PROMOTION_ROUTES,
+            "  app.post(\"/reapply/preview\"",
+            "\n  return app;\n",
+            0x808d_a8cc_d6f9_59cc,
+        ),
+        (
+            PREVIEWS,
+            "  async function previewReplayReapplyImpact(",
+            "  const services: ",
+            0xb162_8902_b170_2954,
+        ),
+        (
+            IMPACTS,
+            "export function toCatalogAdminProfileVersionPointer(",
+            "",
+            0x9875_be25_3a5c_9094,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "export async function previewSourceObservationReapplyScope(",
+            "export async function listSourceObservationIdsForReapply(",
+            0xa4f1_e505_1326_73c2,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "async function countSourceObservations(",
+            "\n}\n",
+            0xc58d_a0e9_a077_0152,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "async function listImpactedCatalogItemIds(",
+            "function buildCatalogMergeCandidateObservationScopeCondition(",
+            0x49ee_cc60_cde0_5404,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "function reapplyStatusesForScope(scope: SourceObservationFilterScope): ",
+            "\n}\n",
+            0xbbe5_893d_8fb8_efd0,
         ),
     ];
     let changed: Vec<String> = pins
@@ -1056,102 +2489,124 @@ fn the_names_and_the_cards_of_a_set_are_read_as_the_typescript_reads_them() {
     assert_eq!(flat(&counts), scopes::CARDS);
 }
 
+/// What a change of a version would race is counted by the TypeScript's own query, besides how it is
+/// laid out.
+#[test]
+fn the_jobs_a_change_of_a_version_would_race_are_counted_as_the_typescript_counts_them() {
+    let sql = PROFILE_BLOCKING.split('`').nth(1).unwrap();
+    let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(PROFILE_BLOCKING.contains("const ownJobLimit = 10;"));
+    assert_eq!(sql.replace("${ownJobLimit}", "10"), profiles::RACING);
+}
+
 const BASE: &str = "/api/catalog";
 
-/// The features whose routes are here: where they are mounted, the function that registers them, the
-/// file that has it, and what of theirs many records can be changed of at once.
-const FEATURES: [(&str, &str, &str, &[&str]); 13] = [
-    (
-        "/dimensions",
-        "dimensionRoutes",
-        DIMENSION_ROUTES,
-        &["/dimensions"],
-    ),
-    ("/fields", "fieldRoutes", FIELD_ROUTES, &["/fields"]),
-    (
-        "/components",
-        "componentRoutes",
-        COMPONENT_ROUTES,
-        &["/components"],
-    ),
-    (
-        "/blueprints",
-        "blueprintRoutes",
-        BLUEPRINT_ROUTES,
-        &["/blueprints"],
-    ),
-    (
-        "/categories",
-        "categoryRoutes",
-        CATEGORY_ROUTES,
-        &["/categories"],
-    ),
-    ("/items", "catalogItemRoutes", ITEM_ROUTES, &["/items"]),
-    (
-        "/product-contents",
-        "productContentRoutes",
-        CONTENT_ROUTES,
-        &[],
-    ),
+/// The features whose routes are here: where they are mounted, the function that registers them, and
+/// the file that has it.
+const FEATURES: [(&str, &str, &str); 17] = [
+    ("/dimensions", "dimensionRoutes", DIMENSION_ROUTES),
+    ("/fields", "fieldRoutes", FIELD_ROUTES),
+    ("/components", "componentRoutes", COMPONENT_ROUTES),
+    ("/blueprints", "blueprintRoutes", BLUEPRINT_ROUTES),
+    ("/categories", "categoryRoutes", CATEGORY_ROUTES),
+    ("/items", "catalogItemRoutes", ITEM_ROUTES),
+    ("/product-contents", "productContentRoutes", CONTENT_ROUTES),
     (
         "/display-templates",
         "displayTemplateRoutes",
         TEMPLATE_ROUTES,
-        &[],
     ),
+    ("/", "referenceDataRoutes", REFERENCE_ROUTES),
+    ("/alias-review", "catalogAliasRoutes", ALIAS_ROUTES),
     (
-        "/",
-        "referenceDataRoutes",
-        REFERENCE_ROUTES,
-        &["/reference-types", "/reference-records"],
+        "/attention-queue",
+        "catalogAttentionQueueRoutes",
+        ATTENTION_ROUTES,
     ),
-    ("/alias-review", "catalogAliasRoutes", ALIAS_ROUTES, &[]),
     (
         "/provider-scope-mappings",
         "providerScopeMappingRoutes",
         MAPPING_ROUTES,
-        &[],
     ),
-    (
-        "/scope-records",
-        "catalogScopeRegistryRoutes",
-        SCOPE_ROUTES,
-        &[],
-    ),
+    ("/scope-records", "catalogScopeRegistryRoutes", SCOPE_ROUTES),
     (
         "/provider-scope-discovery",
         "providerScopeDiscoveryRoutes",
         DISCOVERY_ROUTES,
-        &[],
+    ),
+    (
+        "/source-observations",
+        "sourceObservationRoutes",
+        OBSERVATION_ROUTES,
+    ),
+    (
+        "/product-measure-profiles",
+        "productMeasureProfileRoutes",
+        MEASURE_ROUTES,
+    ),
+    ("/scope-sync-batches", "scopeSyncBatchRoutes", BATCH_ROUTES),
+];
+
+/// What the routes of source observations are put together from.
+const OBSERVATION_PARTS: [(&str, &str); 9] = [
+    ("providerOptionRoutes", OPTION_ROUTES),
+    ("providerProfileRoutes", PROFILE_ROUTES),
+    ("promotionReviewRoutes", PROMOTION_ROUTES),
+    ("bulkReviewJobRoutes", BULK_JOB_ROUTES),
+    ("integrationJobRoutes", IMPORT_ROUTES),
+    ("catalogMergeCandidateRoutes", CANDIDATE_ROUTES),
+    ("controlPlaneTelemetryRoutes", TELEMETRY_ROUTES),
+    ("primaryWorkbenchSurfaceRoutes", WORKBENCH_ROUTES),
+    (
+        "sourceObservationReadReviewRoutes",
+        OBSERVATION_REVIEW_ROUTES,
     ),
 ];
 
-/// What the TypeScript API still answers of these features, besides the jobs of a lifecycle.
-const LEFT: [(&str, &str); 12] = [
-    ("POST", "/api/catalog/items/bulk-edit/confirm"),
-    ("POST", "/api/catalog/items/bulk-publish/confirm"),
-    ("POST", "/api/catalog/items/bulk-remove-drafts/confirm"),
-    ("DELETE", "/api/catalog/items/{id}/categories/{categoryId}"),
-    ("POST", "/api/catalog/items/{id}/categories/{categoryId}"),
+/// The reads of source observations that are left: what asks a provider or a setting of the API, and
+/// the pages made of all of it.
+const OBSERVATION_READS_LEFT: [&str; 9] = [
+    "/integration-scopes",
+    "/integration-options",
+    "/integration-control-plane/readiness",
+    "/provider-profiles/{providerKey}/{profileVersion}/authoring",
+    "/workbench-surfaces/daily/import-preview",
+    "/workbench-surfaces/daily/source-options",
+    "/workbench-surfaces/{surface}",
+    "/integration-control-plane/rollout-evidence",
+    "/integration-control-plane/overview",
+];
+
+/// What else of source observations is left: promotions, imports and what they are set up with.
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 14] = [
+    ("POST", "/{id}/promote"),
+    ("POST", "/bulk-promote"),
+    ("POST", "/bulk-promote/jobs"),
+    ("POST", "/bulk-promote/preview"),
+    ("POST", "/catalog-sync-scope/preview"),
+    ("POST", "/catalog-sync-scope/runs"),
+    ("POST", "/control-plane-events"),
+    ("POST", "/integration-jobs"),
+    ("POST", "/integration-jobs/preview"),
+    ("POST", "/merge-candidates/generate"),
+    ("POST", "/provider-profiles"),
+    (
+        "POST",
+        "/provider-profiles/{providerKey}/{profileVersion}/activate",
+    ),
+    (
+        "POST",
+        "/provider-profiles/{providerKey}/{profileVersion}/dry-run",
+    ),
+    ("POST", "/reapply"),
+];
+
+/// What the TypeScript API still answers of these features.
+const LEFT: [(&str, &str); 4] = [
+    ("GET", "/api/catalog/attention-queue"),
     (
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",
-    ),
-    (
-        "GET",
-        "/api/catalog/provider-scope-mappings/coverage/{scopeRecordId}",
-    ),
-    (
-        "GET",
-        "/api/catalog/provider-scope-discovery/refresh-schedule",
-    ),
-    (
-        "POST",
-        "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/pause",
-    ),
-    (
-        "POST",
-        "/api/catalog/provider-scope-discovery/refresh-schedule/{providerKey}/resume",
     ),
     (
         "POST",
@@ -1163,8 +2618,32 @@ const LEFT: [(&str, &str); 12] = [
     ),
 ];
 
+/// What is left of the batches of sets: whatever plans one or counts what it would cost.
+const BATCHES_LEFT: [(&str, &str); 16] = [
+    ("POST", "/count-capture/baseline"),
+    ("POST", "/count-capture/initial-notice"),
+    ("POST", "/count-capture/usage"),
+    ("POST", "/count-capture/quote-readback"),
+    ("POST", "/count-capture/final-notice"),
+    ("POST", "/count-capture/freeze"),
+    ("POST", "/count-capture/complete"),
+    ("POST", "/count-capture/pre-confirm"),
+    ("POST", "/counts/quote"),
+    ("POST", "/counts/acquire"),
+    ("GET", "/counts/spend"),
+    ("GET", "/counts/quote/{quoteId}"),
+    ("POST", "/resolve-held-sets"),
+    ("POST", "/preview"),
+    ("POST", "/diagnostics/no-provider-send"),
+    ("POST", "/confirm"),
+];
+
 /// Whether a rule takes the requests of a route.
 fn is_taken(method: &str, path: &str) -> bool {
+    let mut relayed = CONTEXT.mount.relayed.iter();
+    if relayed.any(|one| one.asked.is_none() && one.method == method && one.path == path) {
+        return false;
+    }
     CONTEXT.mount.rules.iter().any(|rule| {
         let (wanted, given) = (rule.path.split('/'), path.split('/'));
         rule.method == method
@@ -1186,9 +2665,15 @@ fn offered(mount: &str, function: &str, source: &str) -> Vec<(String, String)> {
 /// The routes a function registers itself.
 fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)> {
     let code = part(source, &format!("export function {function}("), "\n}\n");
+    // A long registration has its path on the next line.
+    let code = code.replace("(\n    \"/", "(\"/");
     let registered = code.split("\n  app.").skip(1);
     registered
-        .filter(|rest| !rest.starts_with("route("))
+        .filter(|rest| {
+            !["route(", "onError(", "use("]
+                .iter()
+                .any(|one| rest.starts_with(one))
+        })
         .map(|rest| {
             let (method, rest) = rest.split_once("(\"").unwrap();
             let (path, _) = rest.split_once('"').unwrap();
@@ -1206,32 +2691,46 @@ fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)
         .collect()
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose. A confirmed change
-/// of many records is a job the TypeScript API queues.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
 fn every_route_is_here_but_the_ones_that_are_left() {
     let mut expected = registered("", "buildCatalogAuthoringApi", API);
-    for (mount, function, source, many) in FEATURES {
-        let mut routes = offered(mount, function, source);
-        for many in many {
-            let job = format!("{BASE}{many}/bulk-lifecycle/confirm");
-            let count = routes.len();
-            routes.retain(|(method, path)| method != "POST" || *path != job);
-            assert_eq!(routes.len(), count - 1, "{many}");
-            assert!(!is_taken("POST", &job), "{many}");
-        }
-        expected.extend(routes);
+    for (mount, function, source) in FEATURES {
+        expected.extend(offered(mount, function, source));
     }
-    for (method, path) in LEFT {
+    for (function, source) in OBSERVATION_PARTS {
+        let named = format!("app.route(\"/\",{function}(");
+        let routes: String = OBSERVATION_ROUTES.split_whitespace().collect();
+        assert_eq!(routes.matches(&named).count(), 1, "{function}");
+        expected.extend(registered("/source-observations", function, source));
+    }
+    let mut left = Vec::new();
+    expected.retain(|(method, path)| {
+        let Some(rest) = path.strip_prefix(observations::ALL) else {
+            return true;
+        };
+        let reads = OBSERVATION_READS_LEFT.map(|path| ("GET", path));
+        let mut all = reads.iter().chain(&OBSERVATION_CHANGES_LEFT);
+        let is_left = all.any(|one| *one == (method.as_str(), rest));
+        assert_eq!(is_taken(method, path), !is_left, "{method} {path}");
+        if is_left {
+            left.push(format!("{method} {rest}"));
+        }
+        !is_left
+    });
+    let all = OBSERVATION_READS_LEFT.len() + OBSERVATION_CHANGES_LEFT.len();
+    assert_eq!(left.len(), all, "{left:#?}");
+    let batches =
+        BATCHES_LEFT.map(|(method, path)| (method, format!("{BASE}/scope-sync-batches{path}")));
+    let of_batches = batches
+        .iter()
+        .map(|(method, path)| (*method, path.as_str()));
+    for (method, path) in LEFT.into_iter().chain(of_batches) {
         let count = expected.len();
         expected.retain(|(a, b)| (a.as_str(), b.as_str()) != (method, path));
         assert_eq!(expected.len(), count - 1, "{method} {path}");
         assert!(!is_taken(method, path), "{method} {path}");
     }
-    let queued = expected
-        .iter()
-        .filter(|(_, path)| path.ends_with("/confirm"));
-    assert_eq!(queued.count(), 0);
     let rules = CONTEXT.mount.rules.iter();
     let mut here: Vec<(String, String)> = rules
         .map(|rule| (rule.method.to_string(), rule.path.to_owned()))
@@ -1436,12 +2935,136 @@ fn a_caller_reads_the_same_words() {
         ),
     );
     said(
+        MAPPING_WORDS,
+        &format!(
+            "\"catalog.features.providerScopeMapping.api.route.scope.record.not.found\": \"{}\"",
+            coverage::NOT_FOUND
+        ),
+    );
+    said(
         OWN_WORDS,
         &format!(
             "\"catalog.support.authoringSupport.api.bulk.authoring.job.not.found\": \"{}\"",
             jobs::NOT_FOUND
         ),
     );
+    let told = import_changes::CANCELLED;
+    said(
+        JOB_CONTRACTS,
+        &format!("INTEGRATION_IMPORT_MESSAGE = \"{told}\";"),
+    );
+    let words = ATTENTION_WORDS.replace('\r', "").replace(":\n    ", ": ");
+    for (one, [_, told]) in [
+        ("invalidIntent", attention::UNKNOWN),
+        ("itemRequired", attention::NO_ITEM),
+        ("kindRequired", attention::NO_KIND),
+        ("reasonRequired", attention::NO_REASON),
+        ("deferTimeRequired", attention::NO_TIME),
+    ] {
+        let line = format!("\"catalog.features.attentionQueue.api.route.{one}\": \"{told}\",");
+        said(&words, &line);
+    }
+    said(
+        BATCH_WORDS,
+        &format!(
+            "\"catalog.features.scopeSyncBatches.api.route.not.found\": \"{}\",",
+            batches::NOT_FOUND
+        ),
+    );
+    let words = OBSERVATION_REFUSALS
+        .replace("\r", "")
+        .replace(":\n    ", ": ");
+    for (key, told) in [
+        ("source.observation.not.found", observations::NOT_FOUND),
+        ("bulk.job.not.found", observations::JOB_NOT_FOUND),
+        ("catalog.sync.run.not.found", imports::RUN_NOT_FOUND),
+        (
+            "profile.section.fingerprint.required",
+            crate::profiles::UNREAD,
+        ),
+        ("profile.section.changed", crate::profiles::CHANGED),
+        ("integration.job.not.found", imports::NOT_FOUND),
+        (
+            "integration.job.lifecycle.unsupported",
+            import_changes::UNSUPPORTED,
+        ),
+        ("bulk.job.invalid.filter", observations::FILTER),
+        ("bulk.job.invalid.cursor", observations::CURSOR),
+        (
+            "merge.candidate.bulk.job.failed.scope.required",
+            observations::SCOPE,
+        ),
+    ] {
+        let key = format!("catalog.features.sourceObservations.api.route.{key}");
+        said(&words, &format!("\"{key}\": \"{told}\""));
+    }
+    for (key, told) in [
+        (
+            "route.impact.lifecycle.operation.invalid",
+            impact::OPERATION,
+        ),
+        ("route.impact.profile.version.required", impact::NO_VERSION),
+        (
+            "catalogIntegrationImpactAnalysis.reapply.ineligible",
+            impact::INELIGIBLE,
+        ),
+        (
+            "catalogIntegrationImpactAnalysis.reapply.jobs",
+            impact::OVERLAPS,
+        ),
+        (
+            "catalogIntegrationImpactAnalysis.lifecycle.jobs",
+            impact::HOLDS,
+        ),
+        (
+            "catalogIntegrationImpactAnalysis.lifecycle.retirement.references",
+            impact::REFERENCED,
+        ),
+    ] {
+        let key = format!("catalog.features.sourceObservations.api.{key}");
+        said(&words, &format!("\"{key}\": \"{told}\""));
+    }
+    // What the tests of the routes and of a split read in an answer.
+    for told in [
+        "Rejection requires a reason.",
+        "Bulk deferral requires selected observations or an explicit review scope.",
+        "Bulk rejection requires a reason.",
+        "Bulk rejection requires selected observations or an explicit review scope.",
+        "Expected a JSON object request body.",
+        "Expected a valid JSON object request body.",
+        "Submit a JSON object with a supported candidate job kind and a scope record ID.",
+        "This job already ended, so there was nothing to cancel.",
+        "Promotion requires a reason.",
+        "Split requires a reason.",
+        "Update requires a reason.",
+        "Ignore requires a reason.",
+        "Deferral requires a reason.",
+        "Promote, update and split require expectedVersion: the candidate version the page read.",
+        "Split requires splitObservationIds: the Source Observations to split off.",
+        "Update requires an edit: promotionIntent, catalogItemId, productIds, factOverrides or dropped reference indexes.",
+        "The candidate changed after this page read it. Read it again before acting on it.",
+        crate::revised::NOT_EDITABLE.1,
+        crate::revised::NOT_MEMBERS.1,
+        crate::revised::NONE_LEFT.1,
+        crate::revised::NO_REFERENCE.1,
+    ] {
+        said(&words, &format!(": \"{told}\""));
+    }
+    let words = EVIDENCE_WORDS.replace("\r", "").replace(":\n    ", ": ");
+    for (key, told) in observations::WORDS {
+        said(
+            &words,
+            &format!("\"{}{key}\": \"{told}\"", observations::WORDS_OF),
+        );
+    }
+    said(
+        &words,
+        &format!(
+            "command.feedback.confirmation.required\": \"{}\"",
+            crate::profiles::UNCONFIRMED
+        ),
+    );
+    said(DISCOVERY_WORDS, crate::schedule::NOT_FOUND);
     for (code, told) in acceptance::tests::reasons() {
         said(DISCOVERY_WORDS, told);
         assert!(ACCEPTANCE.contains(&format!("\"{code}\"")), "{code}");

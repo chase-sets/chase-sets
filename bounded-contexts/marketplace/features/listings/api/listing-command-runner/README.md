@@ -45,6 +45,10 @@ Marketplace's own job for unlisted stock sends, in transactions of its own:
 Their answer is `Done`, `Refused` with the code of Marketplace's reason, or `Failed`,
 which says nothing about the item.
 
+The native API asks for the same decisions of a price, a pause and a certificate's number, for
+whether a listing follows its stock, and for the names and hashes of attempts. It reads and
+appends by itself.
+
 This is a library. It has no lease, schedule or checkpoint. The lane that uses it
 names `postgres::TARGET` as its `Lane::TERMINALS`. Each command is one
 transaction of Marketplace's database under the claim of the job that sends it,
@@ -92,9 +96,9 @@ runtime and domain, whose text the unit tests pin.
   but in a batch, where it is refused in the sentence for terms that give no fee.
 - A listing or an item of a shape no command writes is unknown. So is one whose id no
   attempt can name, but in a batch, where it is refused and not recorded.
-- Terms that give the price no fee refuse the command in one sentence, whatever is
-  wrong with them: a closed account, none or several in force, or a fee above the
-  price.
+- A price that is less than its own fee is refused in a sentence of its own. Terms that
+  give the price no fee refuse the command in another, whatever is wrong with them: a
+  closed account, or none or several in force.
 - No aggregate snapshot is read or stored. A snapshot is a cache.
 - The incumbent compares a round's listing before it sends the command and then
   sends the version it read. Here both are one transaction. A listing that changes

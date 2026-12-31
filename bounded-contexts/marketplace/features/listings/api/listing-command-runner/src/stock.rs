@@ -36,7 +36,7 @@ pub(crate) const TAKEN: Outcome = Outcome::Failed("attempt-conflict");
 
 /// `followsStock`: whether a listing offers all there is of its item, until its seller
 /// caps it.
-pub(crate) fn follows(history: &[Fact]) -> bool {
+pub fn follows(history: &[Fact]) -> bool {
     let says = |event: &Fact| event.payload["followsStock"].as_bool();
     let sets = [create::CREATED, price::CAPPED];
     let mut events = history.iter().rev();
@@ -56,14 +56,14 @@ impl From<Decision> for Outcome {
             Decision::Refused(words) => words,
         };
         match words.as_str() {
-            price::TERMS => Self::Failed("sales-fee"),
+            price::TERMS | price::BELOW_FEE => Self::Failed("sales-fee"),
             engine::UNPRICED | engine::UNMEASURED => Self::Failed("precondition"),
             price::NOT_FOUND => Self::Refused("listing-not-found"),
             create::NO_ITEM => Self::Refused("inventory-item-not-found"),
             create::UNMEASURED => Self::Refused("shipping-measure-missing"),
             engine::SOLD_OUT => Self::Refused("quantity-sold"),
             engine::UNCERTIFIED => Self::Refused("certification-number-required"),
-            create::CONTROL => Self::Refused("certification-number-invalid"),
+            create::CONTROL | create::UNNUMBERED => Self::Refused("certification-number-invalid"),
             other if other.contains(create::DIGITS) => {
                 Self::Refused("certification-number-invalid")
             }

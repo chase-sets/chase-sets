@@ -1572,7 +1572,7 @@
     "isTruncated": false,
     "isRequired": false,
     "sources": ["pricing"],
-    "tables": [],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
     "subscriptions": [
       {
         "key": "platform-policy-document-projection:pricing:v1",
@@ -3599,6 +3599,25 @@
     ]
   },
   {
+    "context": "fulfillment",
+    "name": "fulfillment-payment-dispute-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["fulfillment_payment_dispute_holds"],
+    "subscriptions": [
+      {
+        "key": "fulfillment-payment-dispute-source-projection:payments:v1",
+        "name": "fulfillment.payment-dispute-source-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
     "context": "discovery",
     "name": "discovery-listing-photo-projection",
     "kind": "projection",
@@ -4557,6 +4576,25 @@
     ]
   },
   {
+    "context": "ordering",
+    "name": "ordering-order-payment-dispute-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["ordering_order_payment_disputes"],
+    "subscriptions": [
+      {
+        "key": "ordering-order-payment-dispute-projection:payments:v1",
+        "name": "ordering.order-payment-dispute-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
     "context": "platform-operations",
     "name": "support-shipment-source-projection",
     "kind": "projection",
@@ -4940,11 +4978,11 @@
     "tables": [],
     "subscriptions": [
       {
-        "key": "marketplace-channel-sale-quantity-reaction:inventory:v1",
+        "key": "marketplace-channel-sale-quantity-reaction:inventory:v2",
         "name": "marketplace.channel-sale-quantity-reaction",
         "kind": "reaction",
         "source": "inventory",
-        "version": 1
+        "version": 2
       }
     ]
   },
@@ -5020,6 +5058,25 @@
         "name": "marketplace.offer-payment-authorization-reconcile",
         "kind": "reaction",
         "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "notifications",
+    "name": "notifications-payment-dispute-outbox-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "notifications-payment-dispute-outbox-projection:payments:v1",
+        "name": "notifications.payment-dispute-outbox-projection",
+        "kind": "projection",
+        "source": "payments",
         "version": 1
       }
     ]

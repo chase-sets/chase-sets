@@ -212,9 +212,9 @@ export function requestText({ about, headers, body }: EbayAsked) {
 /** When each pass of one side began and ended. */
 export type Pass = readonly [start: number, end: number];
 /** How far from a pass a time lies that it writes, however long after it began. A fixture moves some back as far. */
-export const distances = [0, 10, 20, 40, 60, 80, 120, 160, 180, 240, 320, 600, 3600, 7200, 14400, 21600, 86400].map(
-  (seconds) => seconds * second,
-);
+export const distances = [
+  0, 10, 20, 40, 60, 80, 120, 160, 180, 240, 300, 320, 600, 900, 1200, 3600, 7200, 14400, 18000, 20700, 21600, 86400,
+].map((seconds) => seconds * second);
 const instants = /\d{4}-\d\d-\d\dT\d\d(?::|%3A)\d\d(?::|%3A)\d\d(?:\.\d{1,6})?(?:Z|\+00:00)/gu;
 /** A text without the times in it, which keep their form where a runtime wrote them, and those times. */
 function parted(text: string) {
@@ -261,7 +261,7 @@ export function dueIn([start, end]: Pass, at: unknown) {
 }
 
 /**
- * Everything a Channels database holds, with what each runtime makes for itself named by what it is. `decided` names the
+ * Everything a context's database holds, with what each runtime makes for itself named by what it is. `decided` names the
  * columns that a store or chance decides; every other column of every table is compared, as `plain` leaves its text.
  */
 export async function everyRow(
@@ -274,9 +274,13 @@ export async function everyRow(
     text
       .replace(/\bevt_[0-9A-HJKMNP-TV-Z]{26}\b/gu, (id) => named.get(id) ?? id)
       .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gu, (id) => named.get(id) ?? id);
+  const [reserved] = await all(db, "SELECT to_regclass('channels_ebay_listing_census_reservations') AS is");
+  // Channels alone has these.
   for (const { id, name } of await all(
     db,
-    `SELECT reservation_id::text AS id,'budget '||row_number() OVER (PARTITION BY binding_id ORDER BY reserved_at)||' of '||binding_id AS name
+    !reserved!.is
+      ? "SELECT WHERE false"
+      : `SELECT reservation_id::text AS id,'budget '||row_number() OVER (PARTITION BY binding_id ORDER BY reserved_at)||' of '||binding_id AS name
         FROM channels_ebay_listing_census_reservations`,
   ))
     named.set(String(id), String(name));

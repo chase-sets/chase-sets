@@ -29,6 +29,7 @@ export const usableMethods = "/account/checkout/saved-instruments";
 export const feePolicy = "/account/marketplace-checkout-fee-policy";
 export const methods = "/account/payment-methods";
 export const walletFundings = "/account/wallet-fundings";
+export const canFund = `${walletFundings}/availability`;
 export const oneFunding = (n: number) => `${walletFundings}/${id("wfp", n)}`;
 
 /** What was expected of an answer that is the same on both sides. */
@@ -88,6 +89,21 @@ export async function details(bench: Bench) {
       ];
     };
     expected(bench, title, native, shown, [confirms, confirms, redirects, events]);
+  }
+
+  for (const [title, ...right] of [
+    ["disputed, from its page", "lost", "2026-12-01T10:12:00.000Z"],
+    ["disputed, from its stream alone", "open", null],
+    ["won, from its stream alone", "won", "2026-12-01T10:05:00.000Z"],
+    ["lost, from its stream alone", "lost", "2026-12-01T10:04:00.000Z"],
+    ["captured, from its page", null, null],
+  ] as const) {
+    const { native } = told.get(title)!;
+    const standing = () => {
+      const one = native.json<Payment>();
+      return [one.dispute_state, one.dispute_ended_at];
+    };
+    expected(bench, `the dispute of ${title}`, native, standing, right);
   }
 
   for (const [name, path, caller] of [
@@ -381,6 +397,7 @@ export async function callers(bench: Bench) {
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const [path, found] of [
       [walletFundings, 200],
+      [canFund, 200],
       [oneFunding(funded.captured), others.has(name) ? 404 : 200],
     ] as const) {
       const status = refusal(caller, "orders.view") ?? found;

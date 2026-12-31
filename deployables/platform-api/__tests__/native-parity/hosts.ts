@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { serve, type ServerType } from "@hono/node-server";
 import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase-sets/auth/server";
 import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
@@ -20,11 +21,15 @@ import {
   UCP_MCP_CART_REVIEW_RESOURCE_URI,
   UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
 } from "@chase-sets/platform-runtime/ucp-contracts";
-import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
+import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
+import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
+import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { keys } from "./stripe";
+import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 
 /** The name both hosts are called by. */
 export const publicHost = "api.test";
@@ -63,19 +68,22 @@ const widgets = [
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
 /**
- * Items are compared by what is stored of their meaning only where a provider is set. Only a search
- * for words would ask it, and no spec may send one.
- */
-const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
-
-/**
  * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
- * is the context in whose database the control tables are, for a test that has them.
+ * is the context in whose database the control tables are, for a test that has them. `stripe` is where a
+ * stand-in for Stripe listens, which it then asks as it would Stripe. `accountsApi` is which of Stripe's interfaces
+ * payout accounts are kept with.
  */
-export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiContextName) {
+export function composeTypeScriptApi(
+  urls: ContextUrls,
+  control?: PlatformApiContextName,
+  embeddingKey?: string,
+  stripe?: string,
+  accountsApi?: StripeConnectAccountsApi,
+) {
   const pools = createPlatformApiPools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
+    ...(urls.control ? { controlDatabaseUrl: urls.control } : {}),
     contextDatabaseUrls: urls,
     port: 6182,
   });
@@ -83,7 +91,14 @@ export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiCon
   const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   const workSignalStore = controlPool && createPostgresWorkSignalStore(controlPool);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
-  const processorGateway = createFakePaymentProcessorGateway();
+  const processorGateway = stripe
+    ? createStripePaymentProcessorGateway({
+        secretKey: keys.secret,
+        publishableKey: keys.publishable,
+        webhookSecret: keys.webhook,
+        apiBaseUrl: stripe,
+      })
+    : createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
   const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
@@ -95,11 +110,23 @@ export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiCon
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
-      moneyMovementGateway: createFakeMoneyMovementGateway(),
+      moneyMovementGateway: stripe
+        ? createStripeConnectMoneyMovementGateway({
+            secretKey: keys.secret,
+            webhookSecret: keys.webhook,
+            previousWebhookSecrets: [keys.webhookBefore],
+            apiBaseUrl: stripe,
+            accountsApi,
+          })
+        : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
-      searchEmbeddingConfig,
+      ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
+      offerLifecycleAdmission: createOfferLifecycleAdmission({
+        open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
+        ...(urls.control ? { db: pools.control } : {}),
+      }),
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -130,10 +157,16 @@ export async function startTypeScriptApi(
   projectionInlineApplyEnabled = false,
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
+  embeddingKey?: string,
+  stripe?: string,
+  accountsApi?: StripeConnectAccountsApi,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
+    embeddingKey,
+    stripe,
+    accountsApi,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
@@ -238,6 +271,7 @@ export async function nativeHosts(
   databases: Databases,
   upstreamPort: number,
   contexts: string,
+  voyage: Voyage,
   /** As for the TypeScript API. */
   control?: PlatformApiContextName,
 ): Promise<NativeHosts> {
@@ -249,8 +283,11 @@ export async function nativeHosts(
   for (const { file, html } of widgets) await writeFile(join(built, file), html);
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+  // A host that is told it is in production trusts no CA of a development stack, only one where a CI runner has it.
+  const ca = join(dir, "digitalocean-managed-postgres-ca.pem");
+  await copyFile(certificates.caA, ca);
   const collector = await startCollector();
-  const addresses = databases.nativeUrls(proxy.port, certificates.caA);
+  const addresses = databases.nativeUrls(proxy.port, ca);
   const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
   const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
     const port = await freePort();
@@ -266,7 +303,9 @@ export async function nativeHosts(
         RUST_LOG: "info",
         DEPLOYMENT_ENVIRONMENT: "test",
         OTEL_EXPORTER_OTLP_ENDPOINT: collector.url,
-        CHASE_SETS_DEV_POSTGRES_CA: certificates.caA,
+        CHASE_SETS_DEV_POSTGRES_CA: ca,
+        GITHUB_ACTIONS: "true",
+        RUNNER_TEMP: dir,
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
@@ -278,6 +317,9 @@ export async function nativeHosts(
         // It has to be told this. Others go by what the TypeScript API was told: nothing.
         ...(contexts.split(",").includes("realtime") ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" } : {}),
         UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
+        DISCOVERY_QUERY_EMBEDDING_STAND_IN: voyage.address,
+        DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS: String(embeddingWaitMs),
+        VOYAGE_API_KEY: voyageKey,
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...addresses,

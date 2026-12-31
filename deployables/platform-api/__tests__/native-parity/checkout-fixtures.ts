@@ -252,8 +252,8 @@ const summary = (n: number, change: Row = {}) => ({
   ...change,
 });
 const summaryRows: readonly Row[] = [
-  summary(summaries.pending),
-  summary(summaries.captured, { status: "captured", amount: words }),
+  summary(summaries.pending, { marketplace_checkout_fee_amount: "0.62" }),
+  summary(summaries.captured, { status: "captured", amount: words, marketplace_checkout_fee_amount: "0.00" }),
   summary(summaries.withoutSecret, { processor_client_secret: null }),
   summary(summaries.withEmptySecret, { processor_client_secret: "" }),
   summary(summaries.ofStranger, { buyer_account_id: accounts.stranger }),

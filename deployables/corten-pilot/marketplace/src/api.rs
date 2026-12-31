@@ -4627,6 +4627,8 @@ pub struct OrderCard {
     pub payment_deadline_at: Option<String>,
     /// As [`OrderDetail::cancellation_unavailable_reason`].
     pub cancellation_unavailable_reason: Option<String>,
+    /// As [`OrderDetail::payment_dispute_state`].
+    pub payment_dispute_state: Option<String>,
 }
 
 /// An order as its page shows it (`PurchaseDetail` or `SaleDetail`, the fields shown). Each
@@ -4667,6 +4669,11 @@ pub struct OrderDetail {
     /// `payment-pending`, `payment-unresolved`, `fulfillment-pending`, `fulfillment-started`,
     /// `shipment-cancelled` or `already-cancelled`.
     pub cancellation_unavailable_reason: Option<String>,
+    /// The bank's dispute of the order's payment: `inquiry` (it only asked), `open`, `won` (or
+    /// withdrawn, or its question closed) or `lost`. None when it was never disputed.
+    pub payment_dispute_state: Option<String>,
+    pub payment_dispute_opened_at: Option<String>,
+    pub payment_dispute_ended_at: Option<String>,
     pub lines: Vec<OrderLine>,
     pub inventory_holds: Vec<OrderHold>,
     pub money_timeline: Option<MoneyTimeline>,
@@ -10255,8 +10262,29 @@ pub struct AccountPayment {
     pub cancelled_at: Option<String>,
     pub refunded_at: Option<String>,
     pub refunded_amount: String,
+    /// The dispute's last report, its end included: not when it opened.
     pub disputed_at: Option<String>,
+    /// `open` (a bank's question too), `won` or `lost`.
+    pub dispute_state: Option<String>,
+    pub dispute_ended_at: Option<String>,
     pub provider_events: Vec<ProviderEvent>,
+    /// What the provider waits for the buyer to do. Only a read that asked the provider has it.
+    pub buyer_action: Option<BuyerAction>,
+}
+
+/// What the provider waits for the buyer to do before it takes a payment (`BuyerPaymentAction`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct BuyerAction {
+    /// `confirm-bank-deposits`: the buyer typed a bank account in, and confirms it by the small
+    /// deposits the provider sent to it.
+    pub kind: String,
+    /// `amounts` (two deposits, told by their amounts) or `descriptor-code` (one, told by the code
+    /// in its description).
+    pub deposit_type: String,
+    pub arrives_at: Option<String>,
+    /// The provider's page that takes the answer.
+    pub url: String,
 }
 
 /// What the provider told Payments about a payment (`paymentsProviderEventSchema`).

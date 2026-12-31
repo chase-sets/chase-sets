@@ -19,6 +19,9 @@ pub const CAPACITY: &str = "inventory-capacity";
 /// keeps the last number, which is nothing for sale.
 pub const SOLD: &str = "quantity-sold";
 
+/// The reason of a pause its seller asked for.
+pub const SELLER: &str = "seller";
+
 /// What a stored value is refused as when no command writes it.
 fn stalled<T>(value: Option<T>) -> Result<T, Stop> {
     value.ok_or(Stop::Stall)
@@ -193,7 +196,8 @@ impl Listing {
                 "paused" => {
                     listing.settle(Status::Paused);
                     let member = |key: &str| data.get(key).filter(|v| !v.is_null()).cloned();
-                    listing.reason = member("reason");
+                    // One without a reason is its seller's.
+                    listing.reason = Some(member("reason").unwrap_or_else(|| SELLER.into()));
                     listing.before_sold = member("reasonBeforeSold");
                     if listing.capacity_paused() {
                         listing.block = member("inventoryCapacityRecoveryBlock");

@@ -4,6 +4,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { maximumPhotoCards, type BroughtPhoto, type MissedPhoto, type PhotoFailure } from "../domain/listing-photos";
+import type { SlabDraft } from "./slab-drafts";
 
 /**
  * One row per eBay listing whose photos a seller asked for. It waits until the listing's card is in inventory, and
@@ -28,6 +29,11 @@ export const ebayListingPhotoMigrations: readonly BcSchemaMigration[] = [
   ON channels_ebay_listing_photos(due_at) WHERE due_at IS NOT NULL`,
     ],
   },
+  {
+    migrationId: "20261231_channels_ebay_listing_photo_drafts",
+    description: "Name the draft of a card that was added to inventory without the list of a seller's eBay slabs.",
+    statements: ["ALTER TABLE channels_ebay_listing_photos ADD COLUMN IF NOT EXISTS draft_id text"],
+  },
 ];
 
 type Target = Readonly<{ connectionId: string; accountId: string }>;
@@ -48,16 +54,27 @@ export async function requestPhotos(
   db: PgQueryable,
   target: Target,
   listingIds: readonly string[],
+  matched: readonly SlabDraft[],
   context: EventStoreContext,
 ): Promise<boolean> {
   const { rows } = await db.query<{ known: number }>(
     `WITH card AS (SELECT listing_id FROM channels_ebay_listing_stock
        WHERE connection_id=$1 AND account_id=$2 AND status='added' AND listing_id=ANY($3::text[])),
-     asked AS (INSERT INTO channels_ebay_listing_photos AS photos(connection_id,listing_id,account_id,authority,status,due_at)
-       SELECT $1,listing_id,$2,$4,'waiting',now() FROM card
-       ON CONFLICT(connection_id,listing_id) DO UPDATE SET ${waiting} WHERE photos.status<>'waiting')
-     SELECT count(*)::integer AS known FROM card`,
-    [target.connectionId, target.accountId, listingIds, JSON.stringify(authorityOf(context))],
+     wanted AS (SELECT listing_id,NULL::text AS draft_id FROM card
+       UNION ALL SELECT "listingId","draftId" FROM jsonb_to_recordset($5::jsonb) AS matched("listingId" text,"draftId" text)
+         WHERE "listingId"=ANY($3::text[]) AND "listingId" NOT IN (SELECT listing_id FROM card)),
+     asked AS (INSERT INTO channels_ebay_listing_photos AS photos(connection_id,listing_id,account_id,authority,status,due_at,draft_id)
+       SELECT $1,listing_id,$2,$4,'waiting',now(),draft_id FROM wanted
+       ON CONFLICT(connection_id,listing_id) DO UPDATE SET ${waiting},draft_id=EXCLUDED.draft_id
+         WHERE photos.status<>'waiting' OR photos.draft_id IS DISTINCT FROM EXCLUDED.draft_id)
+     SELECT count(*)::integer AS known FROM wanted`,
+    [
+      target.connectionId,
+      target.accountId,
+      listingIds,
+      JSON.stringify(authorityOf(context)),
+      JSON.stringify(matched.map(({ listingId, draftId }) => ({ listingId, draftId }))),
+    ],
   );
   return rows[0]!.known === listingIds.length;
 }
@@ -111,6 +128,8 @@ export type PhotoClaim = Target &
   Readonly<{
     listingId: string;
     draftId: string;
+    /** The draft was found by the slab's certificate, so that must still hold when photos come in. */
+    matched: boolean;
     authority: Authority;
     brought: readonly BroughtPhoto[];
     attempts: number;
@@ -124,21 +143,23 @@ export async function claimPhotos(
   leaseSeconds: number,
 ): Promise<readonly PhotoClaim[]> {
   const due = `channels_ebay_listing_photos photos
-     JOIN channels_ebay_listing_stock stock ON stock.connection_id=photos.connection_id
+     LEFT JOIN channels_ebay_listing_stock stock ON stock.connection_id=photos.connection_id
        AND stock.listing_id=photos.listing_id AND stock.account_id=photos.account_id AND stock.status='added'`;
+  const known = "coalesce(stock.draft_id,photos.draft_id) IS NOT NULL";
   const { rows } = await db.query<PhotoClaim>(
     `WITH seller AS (SELECT photos.connection_id FROM ${due}
        JOIN channels_connection_facts connection ON connection.connection_id=photos.connection_id
          AND connection.environment=$2 AND connection.status='active'
-       WHERE photos.due_at<=now() ORDER BY photos.due_at,photos.connection_id LIMIT 1),
-     next AS (SELECT photos.connection_id,photos.listing_id,stock.draft_id FROM ${due}
+       WHERE photos.due_at<=now() AND ${known} ORDER BY photos.due_at,photos.connection_id LIMIT 1),
+     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(stock.draft_id,photos.draft_id) AS draft_id,
+         stock.draft_id IS NULL AS matched FROM ${due}
        JOIN seller ON seller.connection_id=photos.connection_id
-       WHERE photos.due_at<=now() ORDER BY photos.due_at,photos.listing_id LIMIT $4 FOR UPDATE OF photos SKIP LOCKED)
+       WHERE photos.due_at<=now() AND ${known} ORDER BY photos.due_at,photos.listing_id LIMIT $4 FOR UPDATE OF photos SKIP LOCKED)
      UPDATE channels_ebay_listing_photos photos
        SET lease_id=$1,attempts=photos.attempts+1,due_at=now()+make_interval(secs=>$3)
      FROM next WHERE photos.connection_id=next.connection_id AND photos.listing_id=next.listing_id
      RETURNING photos.connection_id AS "connectionId",photos.account_id AS "accountId",photos.listing_id AS "listingId",
-       next.draft_id AS "draftId",photos.authority,photos.brought,photos.attempts,photos.lease_id AS lease`,
+       next.draft_id AS "draftId",next.matched,photos.authority,photos.brought,photos.attempts,photos.lease_id AS lease`,
     [randomUUID(), environment, leaseSeconds, maximumPhotoCards],
   );
   return rows;
@@ -175,13 +196,16 @@ export const failPhotos = (db: PgQueryable, claim: PhotoClaim, reason: PhotoFail
 export const postponePhotos = (db: PgQueryable, claim: PhotoClaim, seconds: number) =>
   change(db, claim, "lease_id=NULL,due_at=now()+make_interval(secs=>$4)", [seconds]);
 
+/** What a seller asked for this long ago is no longer kept. */
+export const oldPhotosSql = "photos.asked_at<now()-interval '90 days'";
+
 /** Removes what belongs to a connection that has ended or a card nobody kept, and old results. */
 export async function forgetPhotos(db: PgQueryable) {
   await db.query(
-    `DELETE FROM channels_ebay_listing_photos photos WHERE photos.asked_at<now()-interval '90 days'
+    `DELETE FROM channels_ebay_listing_photos photos WHERE ${oldPhotosSql}
      OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
        WHERE binding.current_connection_id=photos.connection_id)
-     OR NOT EXISTS (SELECT 1 FROM channels_ebay_listing_stock stock
-       WHERE stock.connection_id=photos.connection_id AND stock.listing_id=photos.listing_id)`,
+     OR (photos.draft_id IS NULL AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_stock stock
+       WHERE stock.connection_id=photos.connection_id AND stock.listing_id=photos.listing_id))`,
   );
 }

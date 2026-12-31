@@ -63,6 +63,9 @@ pub enum Stop {
     Data,
     /// The incumbent's handler throws, which quarantines the stream.
     Poison,
+    /// `ProductMeasurePublicationTooLargeError`, with the Product no event can hold,
+    /// or without one when it is the completion. It quarantines the stream too.
+    TooLarge(Option<String>),
     /// A stored value this port does not evaluate: an id that is a list or an
     /// object, or a profile snapshot that is neither an object nor null.
     Shape,
@@ -117,12 +120,12 @@ pub struct Decision {
 }
 
 /// One selected Option, `(dimensionId, optionId)`.
-type Selected = (String, String);
+pub type Selected = (String, String);
 
 #[derive(Debug, PartialEq)]
-struct Product {
-    id: String,
-    selected: Vec<Selected>,
+pub struct Product {
+    pub id: String,
+    pub selected: Vec<Selected>,
 }
 
 /// Every item, or why there is none. The incumbent coerces what this port does
@@ -247,7 +250,7 @@ impl Dimension {
 
 /// `enumerateProducts`: every Product the Blueprint's rules allow whose Options
 /// all apply, the ones that leave an optional Dimension out included.
-fn products(item: &Item) -> Result<Vec<Product>, Stop> {
+pub fn products(item: &Item) -> Result<Vec<Product>, Stop> {
     let restricted = item.applicability.as_array().map_or(&[][..], Vec::as_slice);
     let restricted = each(restricted.iter().map(|option| {
         let clauses = clauses(option)?;
@@ -482,14 +485,24 @@ fn bytes(value: &Value) -> usize {
     js::stringify(value).len()
 }
 
+/// `productMeasuresAreCurrent`: whether `history`, or its last publication's events,
+/// ends in these measures.
+pub fn is_current(item: &str, history: &[Fact], products: &[Value]) -> bool {
+    published(history, &publication_stream(item), item)
+        .is_some_and(|current| same(&current, &payload(item, products)))
+}
+
+fn payload(item: &str, products: &[Value]) -> Value {
+    json!({ "catalogItemId": item, "products": products })
+}
+
 /// `publishProductMeasures`: the events that publish these measures over the
 /// stream's `history`, none when its latest publication already says the same.
 pub fn publish(item: &str, history: &[Fact], products: Vec<Value>) -> Result<Vec<Decision>, Stop> {
-    let payload = json!({ "catalogItemId": item, "products": products });
-    let current = published(history, &publication_stream(item), item);
-    if current.is_some_and(|current| same(&current, &payload)) {
+    if is_current(item, history, &products) {
         return Ok(Vec::new());
     }
+    let payload = payload(item, &products);
     if bytes(&payload) <= BUDGET {
         let kind = RESOLVED;
         return Ok(vec![Decision { kind, payload }]);
@@ -499,7 +512,7 @@ pub fn publish(item: &str, history: &[Fact], products: Vec<Value>) -> Result<Vec
 
 /// `publicationEvents` past the budget: parts in Product order, then the
 /// completion that counts and digests them. A Product or a completion no event
-/// can hold is `ProductMeasurePublicationTooLargeError`.
+/// can hold is `Stop::TooLarge`.
 fn split(item: &str, products: Vec<Value>) -> Result<Vec<Decision>, Stop> {
     let part = |index: usize, products: Vec<Value>| json!({ "catalogItemId": item, "partIndex": index, "products": products });
     let recorded = |payload| Decision {
@@ -519,7 +532,8 @@ fn split(item: &str, products: Vec<Value>) -> Result<Vec<Decision>, Stop> {
         }
         size += own + usize::from(!held.is_empty());
         if size > BUDGET {
-            return Err(Stop::Poison);
+            let product = product.get("productId").and_then(Value::as_str);
+            return Err(Stop::TooLarge(product.map(str::to_owned)));
         }
         held.push(product);
     }
@@ -533,7 +547,7 @@ fn split(item: &str, products: Vec<Value>) -> Result<Vec<Decision>, Stop> {
         "productsDigest": digest,
     });
     if bytes(&payload) > BUDGET || events.is_empty() {
-        return Err(Stop::Poison);
+        return Err(Stop::TooLarge(None));
     }
     events.push(Decision {
         kind: COMPLETED,

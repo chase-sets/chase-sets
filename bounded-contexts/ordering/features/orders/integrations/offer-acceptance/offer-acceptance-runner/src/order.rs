@@ -1,8 +1,8 @@
-//! Priced offers become orders: one per seller and origin, and one per offer
+//! Priced lines become orders: one per seller and origin, and one per offer
 //! without stock, for each buyer and destination, with the two events
 //! `CreateOrder` decides over an empty stream.
 use crate::{
-    SOURCE_TYPE, Stop,
+    Stop,
     money::Cents,
     plan::{Priced, optional, required},
     rates::Rates,
@@ -13,7 +13,6 @@ use std::collections::HashMap;
 
 /// `ORDER_PROTECTION_PERCENTAGE_BPS`.
 const PROTECTION_BPS: i64 = 100;
-const OPTION: &str = "standard";
 
 /// The orders of one buyer to one destination, which the incumbent creates
 /// together.
@@ -28,8 +27,8 @@ pub struct Group {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     pub seller: String,
-    origin: Value,
-    in_stock: bool,
+    pub origin: Value,
+    pub in_stock: bool,
     pub lines: Vec<Priced>,
 }
 
@@ -69,11 +68,30 @@ pub fn groups(offers: Vec<Priced>) -> Vec<Group> {
     groups
 }
 
-/// The ids minted for an order, and for each line and its reservation.
+/// The ids minted for an order and each of its lines, and what it reserves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ids {
     pub order: String,
-    pub parts: Vec<(String, String)>,
+    pub lines: Vec<String>,
+    pub reservations: Vec<Reservation>,
+}
+
+/// Units of one item that an order asks Inventory for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reservation {
+    pub id: String,
+    pub item: String,
+    pub quantity: i64,
+    /// The hold these units are on already.
+    pub hold: Option<String>,
+}
+
+/// The fee a buyer pays to have an order's cards checked, and what the order
+/// records of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Authenticity {
+    pub fee: Cents,
+    pub snapshot: Value,
 }
 
 /// The units one order takes of one listing.
@@ -83,6 +101,20 @@ pub struct Units {
     pub seller: String,
     pub listing: String,
     pub count: i64,
+}
+
+impl Units {
+    /// Its row for the statement that stores such claims.
+    pub fn row(&self, source: &str) -> Value {
+        json!({
+            "attempt_id": self.order,
+            "claim_id": self.order,
+            "listing_id": self.listing,
+            "source_id": source,
+            "seller_account_id": self.seller,
+            "units": self.count,
+        })
+    }
 }
 
 /// The units of every order in the group, those of one listing added up, as
@@ -109,11 +141,14 @@ pub fn units(group: &Group, minted: &[Ids]) -> Result<Vec<Units>, Stop> {
     Ok(all)
 }
 
-/// What every order of one fact shares.
+/// What every order of one source shares.
 #[derive(Clone, Debug)]
 pub struct Terms {
-    /// The offer, or the batch it came in.
+    pub source_type: &'static str,
+    /// The offer, the batch it came in, or the checkout.
     pub source: String,
+    pub option: &'static str,
+    pub authenticity: Option<Authenticity>,
     pub policy: Policy,
     pub rates: Rates,
     pub now: String,
@@ -123,13 +158,52 @@ pub struct Terms {
 
 /// `calculateOrderFulfillmentEconomics`: the allowance pays the protection
 /// first, then the postage. The buyer pays what is over it.
-struct Economics {
-    allowance: Cents,
-    overage: Cents,
-    protection: Cents,
-    protection_allowance: Cents,
-    protection_overage: Cents,
-    charge: Cents,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Economics {
+    pub allowance: Cents,
+    pub overage: Cents,
+    pub protection: Cents,
+    pub protection_allowance: Cents,
+    pub protection_overage: Cents,
+    pub charge: Cents,
+}
+
+/// What one order's items cost, and to ship them in a package of their own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quote {
+    pub subtotal: Cents,
+    pub package: Value,
+    pub postage: Cents,
+    pub economics: Economics,
+    /// Without an authenticity check.
+    pub total: Cents,
+}
+
+impl Quote {
+    /// A product without a measure throws.
+    pub fn of(
+        subtotal: Cents,
+        allowance_bps: i64,
+        lines: &[Line],
+        option: &str,
+        policy: &Policy,
+        rates: &Rates,
+    ) -> Result<Self, Stop> {
+        if lines.iter().any(|line| line.measure.is_none()) {
+            return Err(Stop::Poison);
+        }
+        let declared = package_plan::money(&subtotal.to_string());
+        let package = package_plan::build(&json!(option), declared, policy, lines);
+        let postage = rates.quote(option, &package)?;
+        let economics = Economics::of(subtotal, postage, allowance_bps)?;
+        Ok(Self {
+            subtotal,
+            package,
+            postage,
+            economics,
+            total: subtotal.plus(economics.charge)?,
+        })
+    }
 }
 
 impl Economics {
@@ -165,7 +239,7 @@ fn shared(lines: &[Priced], of: fn(&Priced) -> Option<&str>) -> Option<&str> {
 /// `ordering.order.line-item-amounts-published`.
 pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<[Value; 2], Stop> {
     let lines = &draft.lines;
-    if ids.parts.len() != lines.len() {
+    if ids.lines.len() != lines.len() {
         return Err(Stop::Shape);
     }
     let seller = required(&draft.seller)?;
@@ -174,27 +248,38 @@ pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<
     }
     let sum = |of: fn(&Priced) -> Cents| Cents::sum(lines.iter().map(of));
     let subtotal = sum(|line| line.total)?;
-    let package = package(lines, subtotal, terms)?;
-    let postage = terms.rates.quote(&package)?;
     let allowance_bps = lines.iter().map(|line| line.allowance_bps).min();
     let allowance_bps = allowance_bps.ok_or(Stop::Shape)?;
-    let economics = Economics::of(subtotal, postage, allowance_bps)?;
+    let shipped: Vec<_> = lines.iter().map(shipped).collect();
+    let quote = Quote::of(
+        subtotal,
+        allowance_bps,
+        &shipped,
+        terms.option,
+        &terms.policy,
+        &terms.rates,
+    )?;
+    let economics = &quote.economics;
+    let authenticity = terms.authenticity.as_ref();
+    let total = quote
+        .total
+        .plus(authenticity.map(|check| check.fee).unwrap_or_default())?;
     let (fee, net) = (sum(|line| line.fee_total)?, sum(|line| line.net_total)?);
     let payout = net
         .plus(economics.overage)?
         .less(economics.protection_allowance)?;
-    let numbered = || lines.iter().zip(&ids.parts);
+    let numbered = || lines.iter().zip(&ids.lines);
     let resolved_at = shared(lines, |line| line.resolved_at.as_deref()).unwrap_or(&terms.now);
     let upper = |name: &str| optional(group.destination[name].as_str()).map(str::to_uppercase);
     let created = json!({
         "orderId": ids.order,
-        "sourceType": SOURCE_TYPE,
+        "sourceType": terms.source_type,
         "sourceReferenceId": optional(Some(&terms.source)),
         "buyerAccountId": group.buyer,
         "sellerAccountId": seller,
-        "shippingOption": OPTION,
+        "shippingOption": terms.option,
         "itemSubtotalAmount": subtotal,
-        "shippingBaseAmount": postage,
+        "shippingBaseAmount": quote.postage,
         "shippingDiscountAmount": economics.allowance,
         "shippingAllowanceAmount": economics.allowance,
         "shippingOverageAmount": economics.overage,
@@ -202,10 +287,10 @@ pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<
         "protectionAllowanceAmount": economics.protection_allowance,
         "protectionOverageAmount": economics.protection_overage,
         "shippingChargeAmount": economics.charge,
-        "shippingPlanSnapshot": package,
+        "shippingPlanSnapshot": quote.package,
         "salesTaxAmount": Cents::default(),
-        "totalAmount": subtotal.plus(economics.charge)?,
-        // `zeroTaxQuoteResolver`, the only one the worker is given.
+        "totalAmount": total,
+        // `zeroTaxQuoteResolver`, the only one there is.
         "taxSnapshot": {
             "taxableAmount": Cents::default(),
             "salesTaxAmount": Cents::default(),
@@ -219,7 +304,7 @@ pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<
         "commercialTermsSnapshot": {
             "marketplaceSalesFeeAmount": fee,
             "marketplaceSalesFeeLines": numbered()
-                .map(|(line, (id, _))| fee_line(line, id))
+                .map(|(line, id)| fee_line(line, id))
                 .collect::<Vec<_>>(),
             "sellerNetAmount": net,
             "sellerItemNetAmount": net,
@@ -235,11 +320,11 @@ pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<
             "termsAgreementId": optional(shared(lines, |line| line.agreement.as_deref())),
             "termsResolvedAt": required(resolved_at)?,
         },
-        "authenticityPlanSnapshot": null,
+        "authenticityPlanSnapshot": authenticity.map(|check| &check.snapshot),
         "shippingDestinationSnapshot": group.destination,
         "shippingOriginSnapshot": draft.origin,
         "lines": numbered()
-            .map(|(line, (id, _))| {
+            .map(|(line, id)| {
                 let mut line = order_line(line, id);
                 if let Some(catalog) = line.get("catalogItemId").and_then(Value::as_str)
                     && let Some(variant) = terms.card_variants.get(catalog)
@@ -249,45 +334,31 @@ pub fn events(group: &Group, draft: &Draft, ids: &Ids, terms: &Terms) -> Result<
                 line
             })
             .collect::<Vec<_>>(),
-        "reservationRequests": numbered()
-            .map(|(line, (_, reservation))| json!({
-                "reservationRequestId": reservation,
-                "inventoryItemId": line.item,
+        "reservationRequests": ids.reservations.iter()
+            .map(|reservation| json!({
+                "reservationRequestId": reservation.id,
+                "inventoryItemId": reservation.item,
                 "sellerAccountId": seller,
-                "quantity": line.quantity,
-                "holdId": null,
+                "quantity": reservation.quantity,
+                "holdId": reservation.hold,
             }))
             .collect::<Vec<_>>(),
     });
     let amounts = json!({
         "orderId": ids.order,
         "lineItems": numbered()
-            .map(|(line, (id, _))| json!({"lineId": id, "amount": line.total}))
+            .map(|(line, id)| json!({"lineId": id, "amount": line.total}))
             .collect::<Vec<_>>(),
     });
     Ok([created, amounts])
 }
 
-/// The measured package the order ships in. A product without a measure throws.
-fn package(lines: &[Priced], subtotal: Cents, terms: &Terms) -> Result<Value, Stop> {
-    if lines.iter().any(|line| line.measure.is_none()) {
-        return Err(Stop::Poison);
+fn shipped(line: &Priced) -> Line {
+    Line {
+        product: line.product.clone(),
+        quantity: line.quantity as f64,
+        measure: line.measure.clone(),
     }
-    let lines: Vec<_> = lines
-        .iter()
-        .map(|line| Line {
-            product: line.product.clone(),
-            quantity: line.quantity as f64,
-            measure: line.measure.clone(),
-        })
-        .collect();
-    let subtotal = package_plan::money(&subtotal.to_string());
-    Ok(package_plan::build(
-        &json!(OPTION),
-        subtotal,
-        &terms.policy,
-        &lines,
-    ))
 }
 
 /// The members a line and its fee record share.

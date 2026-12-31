@@ -2,23 +2,27 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
+    NAME, Stop, acceptance, aliases, attention, authored, batches, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, discoveries, fields, items, jobs, mappings, publishing,
+    components, contents, coverage, dimensions, discoveries, fields, impact, import_changes,
+    imports, items, jobs, mappings, measures, observation, observations, profiles, publishing,
+    queue,
     references::{self, ReferenceRecord, ReferenceType},
-    reviews, scopes, sent,
+    review_jobs, reviewing, reviews, schedule, scope_states, scopes, sent,
     table::Table,
     templates::{self, Template},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Context, Failed, Mount, Projection, Refusals,
-    Rule, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Mount, Params,
+    Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
-use chase_sets_event_store::{self as store, Pool};
+use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use http::{Method, StatusCode};
 use serde_json::Value;
 use std::sync::Arc;
+
+const MARKETPLACE: &str = "marketplace";
 
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -70,6 +74,23 @@ const fn read_after(path: &'static str, waits: Waits) -> Rule {
     }
 }
 
+const fn relayed(path: &'static str) -> Relayed {
+    Relayed {
+        method: Method::GET,
+        path,
+        asked: None,
+    }
+}
+
+/// A request that belongs to a recorded count.
+const fn counting(method: Method, path: &'static str) -> Relayed {
+    Relayed {
+        method,
+        path,
+        asked: Some(Asked::Header(batches::MARKER)),
+    }
+}
+
 /// A preview changes nothing, and is still only for those who may change something.
 const fn manage(method: Method, path: &'static str) -> Rule {
     Rule {
@@ -87,6 +108,10 @@ const fn post(path: &'static str) -> Rule {
 
 const fn put(path: &'static str) -> Rule {
     manage(Method::PUT, path)
+}
+
+const fn patch(path: &'static str) -> Rule {
+    manage(Method::PATCH, path)
 }
 
 const fn delete(path: &'static str) -> Rule {
@@ -114,6 +139,7 @@ pub static CONTEXT: Context = Context {
             read(dimensions::ALL),
             post(dimensions::ALL),
             post(dimensions::PREVIEW),
+            post(dimensions::CONFIRM),
             read(dimensions::ONE),
             put(dimensions::ONE),
             post(dimensions::OPTIONS),
@@ -127,6 +153,7 @@ pub static CONTEXT: Context = Context {
             read(fields::ALL),
             post(fields::ALL),
             post(fields::PREVIEW),
+            post(fields::CONFIRM),
             read(fields::ONE),
             put(fields::ONE),
             post(fields::ACTIVATE),
@@ -135,6 +162,7 @@ pub static CONTEXT: Context = Context {
             read(components::ALL),
             post(components::ALL),
             post(components::PREVIEW),
+            post(components::CONFIRM),
             read(components::ONE),
             put(components::ONE),
             post(components::FIELD_RULES),
@@ -147,6 +175,7 @@ pub static CONTEXT: Context = Context {
             read(blueprints::ALL),
             post(blueprints::ALL),
             post(blueprints::PREVIEW),
+            post(blueprints::CONFIRM),
             read(blueprints::ONE),
             put(blueprints::ONE),
             post(blueprints::COMPONENT),
@@ -160,6 +189,7 @@ pub static CONTEXT: Context = Context {
             read(categories::ALL),
             post(categories::ALL),
             post(categories::PREVIEW),
+            post(categories::CONFIRM),
             read(categories::ONE),
             put(categories::ONE),
             post(categories::PUBLISH),
@@ -168,15 +198,21 @@ pub static CONTEXT: Context = Context {
             read_items(items::ALL),
             post(items::ALL),
             post(items::PREVIEW),
+            post(items::CONFIRM),
             post(items::EDIT_PREVIEW),
+            post(items::EDIT_CONFIRM),
             post(items::REMOVAL_PREVIEW),
+            post(items::REMOVAL_CONFIRM),
             post(items::PUBLISH_PREVIEW),
+            post(items::PUBLISH_CONFIRM),
             read(items::BY_GTIN),
             read_item(items::ONE),
             delete(items::ONE),
             post(items::BLUEPRINT),
             put(items::FIELD),
             delete(items::FIELD),
+            post(items::CATEGORY),
+            delete(items::CATEGORY),
             put(items::METADATA),
             put(items::TAGS),
             put(items::IMAGE_URLS),
@@ -207,6 +243,7 @@ pub static CONTEXT: Context = Context {
             read(references::types::ALL),
             post(references::types::ALL),
             post(references::types::PREVIEW),
+            post(references::types::CONFIRM),
             read(references::types::ONE),
             put(references::types::ONE),
             post(references::types::PUBLISH),
@@ -215,6 +252,7 @@ pub static CONTEXT: Context = Context {
             read(references::records::ALL),
             post(references::records::ALL),
             post(references::records::PREVIEW),
+            post(references::records::CONFIRM),
             read(references::records::ONE),
             put(references::records::ONE),
             post(references::records::PUBLISH),
@@ -226,16 +264,79 @@ pub static CONTEXT: Context = Context {
             read(aliases::REVIEW),
             post(reviews::ALIASES),
             read(mappings::INBOX),
+            read(coverage::ONE),
             post(reviews::MAPPINGS),
             post(reviews::PROPOSE),
+            read(schedule::ALL),
+            post(schedule::PAUSE),
+            post(schedule::RESUME),
             read(discoveries::OBSERVATIONS),
             read(discoveries::PROPOSALS),
             post(acceptance::ACCEPT),
+            post(attention::COMMANDS),
             read(jobs::ACTIVE),
             read(jobs::ONE),
             read(jobs::EVENTS),
+            // The first of those that fit a path answers it, and an observation can have any id.
+            post(review_jobs::DEFER),
+            post(review_jobs::REJECT),
+            post(review_jobs::REJECT_JOBS),
+            post(review_jobs::CANDIDATES),
+            post(review_jobs::CANCEL),
+            post(reviewing::PROMOTE),
+            post(reviewing::SPLIT),
+            post(reviewing::UPDATE),
+            post(reviewing::IGNORE),
+            post(reviewing::DEFER),
+            post(observation::REJECT),
+            read(batches::ONE),
+            post(batches::CANCEL),
+            post(batches::RESUME),
+            post(batches::RETRY),
+            read(measures::ALL),
+            post(measures::ALL),
+            post(measures::PREVIEW),
+            put(measures::ONE),
+            post(measures::ARCHIVE),
+            read(profiles::ALL),
+            post(profiles::CLONE),
+            post(profiles::ROLLBACK),
+            post(profiles::RETIRE),
+            post(profiles::DEPRECATE),
+            patch(profiles::PART),
+            read(impact::LIFECYCLE),
+            post(impact::REAPPLY),
+            post(impact::PREVIEW),
+            post(scope_states::STATE),
+            read(observations::ALL),
+            read(observations::CANDIDATES),
+            read(observations::FAILED_JOBS),
+            read(observations::JOBS),
+            read(observations::OUTCOME),
+            // Before the evidence: a job can be called that, an observation cannot be called `bulk-jobs`
+            // or `integration-jobs`.
+            read(observations::JOB),
+            read(observations::JOB_EVENTS),
+            read(imports::ACTIVE),
+            read(imports::ONE),
+            read(imports::EVENTS),
+            read(imports::RUN),
+            post(import_changes::CANCEL),
+            post(import_changes::RETRY),
+            post(import_changes::RESUME),
+            read(observations::ONE),
+            read(observations::EVIDENCE),
         ],
-        relayed: &[],
+        // An observation's id could stand there.
+        relayed: &[
+            relayed(observations::SCOPES),
+            relayed(observations::OPTIONS),
+            relayed(observations::SURFACE),
+            counting(Method::GET, batches::ONE),
+            counting(Method::POST, batches::CANCEL),
+            counting(Method::POST, batches::RESUME),
+            counting(Method::POST, batches::RETRY),
+        ],
         projections: projections! {
             "catalog-dimension-projection" "v1"
             "catalog-display-template-projection" "v1"
@@ -259,17 +360,20 @@ pub static CONTEXT: Context = Context {
             "catalog-product-measure-resolution" "v2"
         },
     },
-    reads: &[],
+    // Where the requests are that rest on what an item is in.
+    reads: &[MARKETPLACE],
     settings: &[],
     answers: |hosted| {
         Arc::new(Routes {
             catalog: hosted.database(NAME),
+            marketplace: hosted.database(MARKETPLACE),
         })
     },
 };
 
 struct Routes {
     catalog: Pool,
+    marketplace: Pool,
 }
 
 impl Answers for Routes {
@@ -290,6 +394,12 @@ impl Routes {
         let rule = (rule.method.as_str(), rule.path);
         if rule.0 == "GET"
             && let Some(answer) = contents::read(db, rule.1, &call.params, &call.query).await?
+        {
+            return Ok(answer);
+        }
+        if rule.0 == "GET"
+            && let Some(answer) =
+                observations::read(db, rule.1, &call.params, &call.query, call.signed_in()?).await?
         {
             return Ok(answer);
         }
@@ -332,6 +442,29 @@ impl Routes {
             ("GET", scopes::JOURNEY) => found(scopes::journey(db, id).await?, scopes::NOT_FOUND),
             ("GET", aliases::REVIEW) => Answer::ok(aliases::review(db, &call.query).await?),
             ("GET", mappings::INBOX) => Answer::ok(mappings::inbox(db, &call.query).await?),
+            ("GET", coverage::ONE) => {
+                let set = call.params.get("scopeRecordId");
+                found(coverage::one(db, set).await?, coverage::NOT_FOUND)
+            }
+            ("GET", measures::ALL) => Answer::ok(measures::list(db).await?),
+            ("GET", profiles::ALL) => Answer::ok(profiles::all(db).await?),
+            ("GET", impact::LIFECYCLE) => {
+                let caller = call.signed_in()?;
+                impact::lifecycle(db, caller, &call.params, &call.query).await?
+            }
+            ("POST", impact::REAPPLY) => {
+                let caller = call.signed_in()?.clone();
+                impact::reapply(db, &caller, call.body).await?
+            }
+            ("POST", impact::PREVIEW) => impact::preview(db, call.body).await?,
+            ("POST", scope_states::STATE) => scope_states::list(db, call.body).await?,
+            ("GET", schedule::ALL) => Answer::ok(schedule::list(db).await?),
+            ("POST", path @ (schedule::PAUSE | schedule::RESUME)) => {
+                let (provider, caller) =
+                    (call.params.get("providerKey"), call.signed_in()?.clone());
+                let body = (path == schedule::PAUSE).then_some(call.body);
+                schedule::set(db, provider, &caller, body).await?
+            }
             ("GET", discoveries::OBSERVATIONS) => {
                 Answer::ok(discoveries::observations(db, &call.query).await?)
             }
@@ -340,10 +473,45 @@ impl Routes {
             }
             ("GET", jobs::ACTIVE) => Answer::ok(jobs::active(db, call.signed_in()?).await?),
             ("GET", jobs::ONE) => {
-                let job = jobs::one(db, call.params.get("jobId"), call.signed_in()?).await?;
+                let id = call.params.get("jobId").to_owned();
+                let job = jobs::one(db.clone(), id, call.signed_in()?.clone()).await?;
                 found(job, jobs::NOT_FOUND)
             }
             ("GET", jobs::EVENTS) => jobs::watched(db, call).await?,
+            ("GET", observations::JOB_EVENTS) => observations::watched(db, call).await?,
+            ("GET", imports::ACTIVE) => Answer::ok(imports::active(db, call.signed_in()?).await?),
+            ("GET", imports::ONE) => {
+                let id = call.params.get("jobId").to_owned();
+                let job = imports::one(db.clone(), id, call.signed_in()?.clone()).await?;
+                found(job, imports::NOT_FOUND)
+            }
+            ("GET", imports::EVENTS) => imports::watched(db, call).await?,
+            ("GET", imports::RUN) => {
+                let id = call.params.get("syncRunId");
+                let run = imports::run(db, id, call.signed_in()?).await?;
+                found(run, imports::RUN_NOT_FOUND)
+            }
+            (
+                "POST",
+                path @ (import_changes::CANCEL | import_changes::RETRY | import_changes::RESUME),
+            ) => {
+                let id = call.params.get("jobId");
+                changes_only_databases();
+                import_changes::command(db, path, id, call.signed_in()?).await?
+            }
+            ("GET", batches::ONE) => {
+                batches::one(db, call.params.get("batchId"), call.signed_in()?).await?
+            }
+            ("POST", path @ (batches::CANCEL | batches::RESUME)) => {
+                let id = call.params.get("batchId");
+                changes_only_databases();
+                batches::command(db, path, (id, ""), call.signed_in()?).await?
+            }
+            ("POST", batches::RETRY) => {
+                let (id, set) = (call.params.get("batchId"), call.params.get("scopeRecordId"));
+                changes_only_databases();
+                batches::command(db, batches::RETRY, (id, set), call.signed_in()?).await?
+            }
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
             ("POST", dimensions::PREVIEW) => preview(db, &dimensions::TABLE, call.body).await?,
@@ -364,14 +532,53 @@ impl Routes {
             ("POST", items::PUBLISH_PREVIEW) => {
                 Answer::ok(publishing::preview(db, &sent::json(call.body).await?).await?)
             }
+            ("POST", path) if path.ends_with("/confirm") => return self.confirm(path, call).await,
             _ => return self.command(rule, call).await,
         })
     }
 
+    /// Leaves a change of many records to the workers.
+    async fn confirm(&self, path: &str, call: Call) -> Result<Answer, Stop> {
+        use bulk::confirmed;
+        use references::{records, types};
+        let db = &self.catalog;
+        let caller = call.signed_in()?.clone();
+        let work = if path == items::PUBLISH_CONFIRM {
+            publishing::confirmed(&sent::json(call.body).await?)?
+        } else {
+            let sent = &said(call.body).await?;
+            match path {
+                dimensions::CONFIRM => {
+                    confirmed(db, &dimensions::TABLE, "dimensions", sent).await?
+                }
+                fields::CONFIRM => confirmed(db, &fields::TABLE, "fields", sent).await?,
+                components::CONFIRM => {
+                    confirmed(db, &components::TABLE, "components", sent).await?
+                }
+                blueprints::CONFIRM => {
+                    confirmed(db, &blueprints::TABLE, "blueprints", sent).await?
+                }
+                categories::CONFIRM => {
+                    confirmed(db, &categories::TABLE, "categories", sent).await?
+                }
+                types::CONFIRM => confirmed(db, &types::TABLE, "reference-types", sent).await?,
+                records::CONFIRM => {
+                    confirmed(db, &records::TABLE, "reference-records", sent).await?
+                }
+                items::CONFIRM => confirmed(db, &items::TABLE, "items", sent).await?,
+                items::EDIT_CONFIRM => items::edit_confirmed(db, sent).await?,
+                items::REMOVAL_CONFIRM => items::removal_confirmed(db, sent).await?,
+                _ => return Err(unhandled().into()),
+            }
+        };
+        queue::add(db, &caller, call.trace.as_ref(), &work).await
+    }
+
     async fn command(&self, rule: (&str, &str), call: Call) -> Result<Answer, Stop> {
-        let caller = call.signed_in()?;
+        let caller = call.signed_in()?.clone();
         let commands = Commands {
             db: &self.catalog,
+            requests: &self.marketplace,
             context: store::Context {
                 tenant_id: caller.tenant_id.clone(),
                 performed_by_user_id: caller.user_id.clone(),
@@ -380,9 +587,21 @@ impl Routes {
             },
             commits: &call.commits,
         };
+        let if_match = call.header("if-match");
         let (params, body) = (&call.params, call.body);
+        if rule.1.starts_with(profiles::ALL) {
+            let asked = (params, &call.query, if_match.as_deref());
+            let answer = profiles::command((commands.db, &caller), rule.1, asked, body).await?;
+            return answer.ok_or_else(|| unhandled().into());
+        }
         if rule == ("POST", items::PUBLISH) {
             return publishing::publish(&commands, params, body).await;
+        }
+        if rule.1 == attention::COMMANDS {
+            return attention::command(&commands, body).await;
+        }
+        if rule.1.starts_with(observations::ALL) {
+            return reviewed(&commands, &caller, rule.1, params, body).await;
         }
         let is_about = |all| rule.1.starts_with(all);
         let answer = if is_about(dimensions::ALL) {
@@ -405,6 +624,8 @@ impl Routes {
             authored::command::<ReferenceType>(&commands, rule, params, body).await?
         } else if is_about(aliases::REVIEW) || is_about(mappings::ALL) {
             reviews::command(&commands, rule.1, body).await?
+        } else if is_about(measures::ALL) {
+            measures::command(&commands, rule, params, body).await?
         } else if is_about(discoveries::PROPOSALS) {
             acceptance::command(&commands, rule.1, params.get("proposalId"), body).await?
         } else {
@@ -412,6 +633,30 @@ impl Routes {
         };
         answer.ok_or_else(|| unhandled().into())
     }
+}
+
+/// What is decided about what providers say.
+async fn reviewed(
+    commands: &Commands<'_>,
+    caller: &Caller,
+    path: &str,
+    params: &Params,
+    body: Body,
+) -> Result<Answer, Stop> {
+    if path == observation::REJECT {
+        return observation::rejected(commands, params.get("id"), body).await;
+    }
+    let answer = if path.starts_with(reviewing::ALL) {
+        reviewing::command(commands, path, params.get("candidateId"), body).await?
+    } else {
+        let asked = review_jobs::Asked {
+            db: commands.db,
+            caller,
+            trace: commands.context.trace.as_ref(),
+        };
+        review_jobs::command(&asked, path, params, body).await?
+    };
+    answer.ok_or_else(|| unhandled().into())
 }
 
 fn unhandled() -> Failed {
@@ -439,7 +684,7 @@ async fn said(body: Body) -> Result<Value, Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Caller, Commits, Hosted, Limits, Query};
+    use chase_sets_api_mounts::{Commits, Hosted, Limits, Query};
     use http::HeaderMap;
     use serde_json::json;
     use std::{collections::HashMap, time::Duration};
@@ -458,7 +703,7 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = HashMap::from([(NAME, pool.clone())]);
+        let databases = HashMap::from([NAME, MARKETPLACE].map(|name| (name, pool.clone())));
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));
         let call = Call {
             caller: Some(Caller {
@@ -468,8 +713,8 @@ mod tests {
                 permissions: vec!["catalog.view", "catalog.manage"],
             }),
             params: rule.params(path),
-            query: Query::default(),
-            headers: HeaderMap::new(),
+            query: Query::parse(Some("scopeRecordId=csr_1&operation=retire")),
+            headers: HeaderMap::from_iter([(http::header::IF_MATCH, "a".parse().unwrap())]),
             body: Body::new(async { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -478,7 +723,7 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 15] = [
+    const KINDS: [(&str, &str, &str); 19] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
@@ -494,6 +739,10 @@ mod tests {
         (mappings::ALL, "", ""),
         ("/api/catalog/provider-scope-discovery", "", ""),
         ("/api/catalog/bulk-authoring-jobs", "", ""),
+        (observations::ALL, "obs_1", ""),
+        (measures::ALL, "pmp_1", ""),
+        (attention::COMMANDS, "", ""),
+        ("/api/catalog/scope-sync-batches", "", ""),
     ];
 
     /// The path of a rule about one record of its kind, and a body it can read.
@@ -507,20 +756,34 @@ mod tests {
             ("{fieldId}", "fld_1"),
             ("{dimensionId}", "dim_1"),
             ("{componentId}", "cmp_1"),
+            ("{categoryId}", "ctg_1"),
             ("{providerKey}", "a"),
             ("{externalKey}", "b"),
             ("{gtin}", "73513537"),
             ("{jobId}", "job_1"),
+            ("{batchId}", "job_1"),
+            ("{scopeRecordId}", "csr_1"),
             ("{proposalId}", "a"),
+            ("{candidateId}", "a"),
+            ("{profileVersion}", "v1"),
+            ("{section}", "fixtures"),
         ] {
             path = path.replace(name, id);
         }
-        // It takes nothing it does not know.
-        let body = if rule.path == acceptance::ACCEPT {
-            r#"{ "bind": { "scopeRecordId": "csr_1" } }"#
-        } else {
-            BODY
+        // These take nothing they do not know.
+        let body = match rule.path {
+            acceptance::ACCEPT => r#"{ "bind": { "scopeRecordId": "csr_1" } }"#,
+            attention::COMMANDS => r#"{ "intent": "restore", "itemKey": "a" }"#,
+            impact::REAPPLY => r#"{ "providerKey": "a", "profileVersion": "v1" }"#,
+            scope_states::STATE => SCOPE,
+            measures::ALL => MEASURED,
+            measures::PREVIEW => r#"{ "action": "archive", "profileId": "pmp_1" }"#,
+            path if path.starts_with(measures::ALL) => "",
+            _ => BODY,
         };
+        let last = rule.path.rsplit('/').next().unwrap();
+        let confirmed = format!("confirm:provider-profile.{last}:a:v1");
+        let body = body.replace("confirmed", &confirmed);
         (path, body.replace("begin", begin))
     }
 
@@ -537,8 +800,22 @@ mod tests {
         "itemId": "cat_1", "title": "A", "value": 1, "tags": [], "imageUrls": [],
         "url": "a", "alt": "a", "operation": { "action": "clearTags" },
         "selection": { "ids": ["dim_1"] }, "intent": "accept", "aliasHashes": "a",
-        "mappingIds": ["a"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
-        "coordinates": { "setId": "a" }
+        "mappingIds": ["a"], "itemIds": ["cat_1"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
+        "coordinates": { "setId": "a" }, "reason": "a", "kind": "merge-candidate-defer",
+        "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {},
+        "fields": {}, "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
+    }"#;
+
+    /// A set, as a page asks how far it is.
+    const SCOPE: &str = r#"{
+        "scope": { "productDomain": "a", "reference": { "kind": "set", "scopeRecordId": "csr_1" } }
+    }"#;
+
+    /// A whole Product Measure Profile.
+    const MEASURED: &str = r#"{
+        "profileId": "pmp_1", "key": "a", "name": "A", "matchBlueprintId": "bpr_1",
+        "unitLengthInches": 1, "unitWidthInches": 1, "unitHeightInches": 1, "unitWeightOunces": 1,
+        "physicalFlags": [], "stackBehavior": "non-stackable", "confidence": "measured"
     }"#;
 
     #[tokio::test]
@@ -797,6 +1074,20 @@ mod tests {
                 "requiredFieldIds[0] must start with fld_.",
             ),
             (
+                "POST",
+                items::CATEGORY,
+                "/api/catalog/items/cat_1/categories/fld_1",
+                "",
+                "categoryId must start with ctg_.",
+            ),
+            (
+                "DELETE",
+                items::CATEGORY,
+                "/api/catalog/items/bpr_1/categories/fld_1",
+                "",
+                "itemId must start with cat_.",
+            ),
+            (
                 "PUT",
                 items::TAGS,
                 "/api/catalog/items/cat_1/tags",
@@ -847,6 +1138,56 @@ mod tests {
                 "",
                 "Choose at least one Catalog Item to remove.",
             ),
+            // Whether there is such an action is for the job to find out.
+            (
+                "POST",
+                d::CONFIRM,
+                d::CONFIRM,
+                r#"{"action":"none"}"#,
+                "Choose at least one record.",
+            ),
+            (
+                "POST",
+                d::CONFIRM,
+                d::CONFIRM,
+                r#"{"action":{"toString":1},"selection":{"ids":["dim_1"]}}"#,
+                "action must be text.",
+            ),
+            (
+                "POST",
+                items::EDIT_CONFIRM,
+                items::EDIT_CONFIRM,
+                "{",
+                "Unknown Catalog Item bulk edit action.",
+            ),
+            (
+                "POST",
+                items::EDIT_CONFIRM,
+                items::EDIT_CONFIRM,
+                r#"{"operation":{"action":"setTags"}}"#,
+                "Choose at least one record.",
+            ),
+            (
+                "POST",
+                items::REMOVAL_CONFIRM,
+                items::REMOVAL_CONFIRM,
+                "",
+                "Choose at least one Catalog Item to remove.",
+            ),
+            (
+                "POST",
+                items::PUBLISH_CONFIRM,
+                items::PUBLISH_CONFIRM,
+                "",
+                json,
+            ),
+            (
+                "POST",
+                items::PUBLISH_CONFIRM,
+                items::PUBLISH_CONFIRM,
+                "null",
+                "Choose at least one draft Catalog Item to publish.",
+            ),
             // Reference data is published, and nothing of it is activated.
             (
                 "POST",
@@ -862,6 +1203,140 @@ mod tests {
             assert_eq!(
                 (&error["code"], &error["message"]),
                 (&json!("validation_failed"), &json!(told)),
+                "{path} {body}"
+            );
+        }
+    }
+
+    /// The code and the words of what is refused before a candidate or an observation is looked at.
+    #[tokio::test]
+    async fn a_review_that_says_too_little_is_refused_without_the_database() {
+        use review_jobs as many;
+        let observation = "Rejection requires a reason.";
+        let unselected = |work| {
+            format!("Bulk {work} requires selected observations or an explicit review scope.")
+        };
+        let (deferral, rejection) = (unselected("deferral"), unselected("rejection"));
+        let version = "Promote, update and split require expectedVersion: the candidate version the page read.";
+        let ids = "Split requires splitObservationIds: the Source Observations to split off.";
+        let edit = "Update requires an edit: promotionIntent, catalogItemId, productIds, factOverrides or dropped reference indexes.";
+        let job = "Submit a JSON object with a supported candidate job kind and a scope record ID.";
+        let unreasoned = "Bulk rejection requires a reason.";
+        for (path, body, code, told) in [
+            (observation::REJECT, "{", "reason_required", observation),
+            (
+                observation::REJECT,
+                r#"{"reason":" "}"#,
+                "reason_required",
+                observation,
+            ),
+            (
+                reviewing::PROMOTE,
+                "",
+                "reason_required",
+                "Promotion requires a reason.",
+            ),
+            (
+                reviewing::SPLIT,
+                "[]",
+                "reason_required",
+                "Split requires a reason.",
+            ),
+            (
+                reviewing::UPDATE,
+                r#"{"reason":1}"#,
+                "reason_required",
+                "Update requires a reason.",
+            ),
+            (
+                reviewing::IGNORE,
+                "null",
+                "reason_required",
+                "Ignore requires a reason.",
+            ),
+            (
+                reviewing::DEFER,
+                "{}",
+                "reason_required",
+                "Deferral requires a reason.",
+            ),
+            (
+                reviewing::PROMOTE,
+                r#"{"reason":"a"}"#,
+                "expected_version_required",
+                version,
+            ),
+            (
+                reviewing::SPLIT,
+                r#"{"reason":"a","expectedVersion":-1}"#,
+                "expected_version_required",
+                version,
+            ),
+            (
+                reviewing::UPDATE,
+                r#"{"reason":"a","expectedVersion":"1"}"#,
+                "expected_version_required",
+                version,
+            ),
+            (
+                reviewing::SPLIT,
+                r#"{"reason":"a","expectedVersion":1,"splitObservationIds":[" "]}"#,
+                "split_observations_required",
+                ids,
+            ),
+            (
+                reviewing::UPDATE,
+                r#"{"reason":"a","expectedVersion":1,"edit":{"productIds":[1]}}"#,
+                "edit_required",
+                edit,
+            ),
+            (many::DEFER, "", "selection_required", &deferral),
+            (
+                many::DEFER,
+                r#"{"scope":{"status":1}}"#,
+                "selection_required",
+                &deferral,
+            ),
+            (
+                many::REJECT,
+                "{",
+                "invalid_json_body",
+                "Expected a valid JSON object request body.",
+            ),
+            (
+                many::REJECT,
+                "[]",
+                "invalid_json_body",
+                "Expected a JSON object request body.",
+            ),
+            (many::REJECT_JOBS, "{}", "reason_required", unreasoned),
+            (
+                many::REJECT_JOBS,
+                r#"{"reason":"a"}"#,
+                "selection_required",
+                &rejection,
+            ),
+            (many::CANDIDATES, "", "invalid_bulk_job_request", job),
+            (
+                many::CANDIDATES,
+                r#"{"kind":"merge-candidate-promote"}"#,
+                "invalid_bulk_job_request",
+                job,
+            ),
+            (
+                many::CANDIDATES,
+                r#"{"kind":"merge-candidate-ignore","scopeRecordId":"csr_1"}"#,
+                "invalid_bulk_job_request",
+                job,
+            ),
+        ] {
+            let given = path.replace("{candidateId}", "a").replace("{id}", "obs_1");
+            let refused = answered(rule("POST", path), &given, body).await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path} {body}");
+            let error = &refused.body["error"];
+            assert_eq!(
+                (&error["code"], &error["message"]),
+                (&json!(code), &json!(told)),
                 "{path} {body}"
             );
         }

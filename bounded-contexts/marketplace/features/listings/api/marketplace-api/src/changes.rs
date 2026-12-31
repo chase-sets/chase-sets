@@ -8,13 +8,14 @@ use chase_sets_event_store::{
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// Another writer changed the stream since it was read.
 pub const BEHIND: &str = "Expected stream version does not match current version.";
 /// What a seller is told of a change nobody can make: `command-rejected` of `listingErrorContract`.
 pub const REJECTED: &str =
     "This listing change is not available. Check the listing details and try again.";
+const TOO_LARGE: &str = "The request says more than can be kept.";
 pub const UNREADABLE: &str =
     "We couldn't read this request, so nothing was changed. Check it and try again.";
 const LIMITED: &str = "Too many requests. Please retry after the rate-limit window.";
@@ -31,15 +32,24 @@ pub enum Stop {
     Attempt(Trouble),
     /// This account reported it before.
     Reported,
+    /// The caller is told this.
+    Told(Box<Answer>),
     /// Another writer was first.
     Overtaken,
     Failed(Failed),
+}
+
+impl Stop {
+    pub fn told(status: StatusCode, code: &str, words: &str) -> Self {
+        Self::Told(Box::new(Answer::error(status, code, words)))
+    }
 }
 
 impl From<StoreError> for Stop {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::Conflict => Self::Overtaken,
+            StoreError::PayloadTooLarge => too_large(),
             error => Self::Failed(error.into()),
         }
     }
@@ -49,6 +59,11 @@ impl From<Failed> for Stop {
     fn from(failed: Failed) -> Self {
         Self::Failed(failed)
     }
+}
+
+/// An event that is larger than one can be.
+pub fn too_large() -> Stop {
+    Stop::told(StatusCode::BAD_REQUEST, "validation_failed", TOO_LARGE)
 }
 
 /// A stream that holds what no command writes.
@@ -144,9 +159,34 @@ pub fn text_of<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
     body.get(name).and_then(Value::as_str)
 }
 
+/// `value.first ?? value.second`
+pub fn either<'a>(value: &'a Value, first: &str, second: &str) -> Option<&'a Value> {
+    let of = |name: &str| value.get(name).filter(|value| !value.is_null());
+    of(first).or_else(|| of(second))
+}
+
+/// `assertClosedObject`: whether an object has no field but those. What is no object has none.
+pub fn is_closed(value: &Value, known: &[&str]) -> bool {
+    let mut names = value.as_object().into_iter().flat_map(Map::keys);
+    names.all(|name| known.contains(&name.as_str()))
+}
+
+/// `assertPriceCurrencyInput`: the code a price is in, in capitals.
+pub fn currency(given: Option<&Value>) -> Option<String> {
+    let code = js::trim(given?.as_str()?).to_ascii_uppercase();
+    let is_one = code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_uppercase());
+    is_one.then_some(code)
+}
+
 /// `String(value ?? "")`. The TypeScript fails where a value has no text.
 pub fn text(body: &Value, name: &str) -> Result<String, Stop> {
     coerce::text(body.get(name)).ok_or(Stop::Refused(UNREADABLE))
+}
+
+/// `Number(value ?? 0)`
+pub fn number(body: &Value, name: &str) -> Result<f64, Stop> {
+    let number = body.get(name).map_or(Some(0.0), coerce::number);
+    number.ok_or(Stop::Refused(UNREADABLE))
 }
 
 /// `rateLimitExceededJsonResponse`

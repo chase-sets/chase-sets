@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 
 paths!("/api/catalog/categories");
 pub const PREVIEW: &str = "/api/catalog/categories/bulk-lifecycle/preview";
+pub const CONFIRM: &str = "/api/catalog/categories/bulk-lifecycle/confirm";
 pub const NOT_FOUND: &str = "Category not found.";
 /// What a Category says about marketplaces, such as eBay's name for its game.
 const FACTS: &str = "marketplaceFacts";

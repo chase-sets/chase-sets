@@ -78,7 +78,8 @@ only a write that has to wait may take some of those. A small answer therefore d
    one; both waits end after `DATABASE_POOL_CONNECTION_TIMEOUT_MS`. Without room a write ends, and what it
    had not committed is rolled back. It is left to the TypeScript API, with its body (one its handler never read only up to 1 MiB), only if its handler says that it changes nothing but its databases
    (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
-   outside a transaction nothing but `SELECT`. Any other write fails with 500. Collections'
+   outside a transaction nothing but `SELECT`. Any other write fails with 500, and
+   `platform-api.native.failed` is logged with the step `room`. Collections'
    `POST /api/collections/account/list-additions` says so, and so do Inventory's changes that go through a
    whole file: the three of `/import-batches` and the two of `/switching-tools`. Collections' claim of a guest's addition
    does not, because it stores a step before it reads the list, and neither do its recovery operations,
@@ -91,7 +92,7 @@ only a write that has to wait may take some of those. A small answer therefore d
 5. The same 503 answers a request that found every connection of a pool in use and had none within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The
    TypeScript API answers 500 there. `platform-api.native.no-connection` is logged. Before a handler begins,
-   while the host looks up who asks or waits for a projection, the answer is 500 here too.
+   while the host looks up who asks or waits for a projection, that goes for any request.
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
    objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
    or at once if 24 MiB were not enough for it, the answer is 503 `unavailable` and it was not parsed. One of
@@ -103,7 +104,8 @@ only a write that has to wait may take some of those. A small answer therefore d
 7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
    A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
    sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
-   one large row of many holds it for a moment without room.
+   one large row of many holds it for a moment without room. What a context keeps from one request to the next is
+   not counted either: Discovery keeps up to 200 filter counts and what 1,000 searches mean.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
@@ -176,7 +178,8 @@ misspelled hand-back cannot pass for one.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
-   in its place. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
+   in its place, and so has a context that reads the platform's own database, `control`. Every connection
+   is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for
@@ -192,6 +195,8 @@ misspelled hand-back cannot pass for one.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
+   `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` likewise: unless it is `false` or unset, the four routes that
+   queue a review of many Source Observations or merge candidates stay with the TypeScript API.
 8. `PLATFORM_CONTROL_DATABASE_URL`, `REALTIME_STREAM_LIMITER`, `REALTIME_MAX_ACTIVE_STREAMS`,
    `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
    `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
@@ -209,8 +214,25 @@ misspelled hand-back cannot pass for one.
 11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database or a setting of
    its own ("What agents find" below). It finds the built widgets in the `build` directory of
    `deployables/agent-apps`, from where the process is started, as the TypeScript API does.
-12. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+12. `NATIVE_STRIPE_SECRET_KEY`: a secret key of the platform's account at Stripe. Without it every route that asks
+   Stripe stays with the TypeScript API. As there, the host does not start with a text that is no such key, with one
+   whose mode is not that of `STRIPE_PUBLISHABLE_KEY`, with a live key where `DEPLOYMENT_ENVIRONMENT` is not
+   `production`, or with a test or a restricted key where it is. `NATIVE_STRIPE_API_BASE_URL`: another address than
+   Stripe's own, over HTTPS or on this machine. `STRIPE_CONNECT_ACCOUNTS_API`: which of Stripe's interfaces payout
+   accounts are kept with, `v1` or `v2`, and `v2` unless it is set. It has to be what the TypeScript API is told.
+   `STRIPE_CONNECT_WEBHOOK_SECRET`: what Stripe signs its reports of payouts and payout accounts with. Without it
+   they stay with the TypeScript API. `STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS`: the secrets before it, with commas
+   between them, for as long as Stripe still signs with one of them.
+13. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
+    `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
+    names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
+    turned off and there is no key, or a number that cannot be read. The TypeScript API without a key only
+    compares words.
+14. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
+
+A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
+start, `platform-api.native.handed-back`, with the reason. No log line holds the value of a setting.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
 stream holds two. When told to stop it closes its port, and requests already accepted have 30 seconds.

@@ -53,6 +53,7 @@ static LISTS: Context = Context {
             rule(Method::GET, "/api/lists/{listId}/left", Access::Open),
             rule(Method::POST, "/api/lists/{listId}/left", Access::Open),
             rule(Method::GET, "/api/lists/{listId}/file", Access::Open),
+            rule(Method::POST, "/api/lists/{listId}/told", Access::Open),
             rule(Method::GET, "/api/lists/{listId}/large", Access::Open),
             rule(Method::POST, "/api/lists/{listId}/large", Access::Open),
         ],
@@ -157,6 +158,10 @@ impl Answers for Lists {
                     let file = File::in_chunks("text/csv", name, (id, 0), chunk).await?;
                     Ok(Answer::file(file))
                 }
+                (_, "/api/lists/{listId}/told") => Ok(match call.params.get("listId") {
+                    "nothing" => Answer::no_content(),
+                    _ => Answer::text(StatusCode::BAD_REQUEST, "Not a list."),
+                }),
                 (_, "/api/lists/{listId}/left") => {
                     if call.params.get("listId") == "stored" {
                         call.commits.record("lists", &stored);
@@ -194,7 +199,10 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
-        "STRIPE_PUBLISHABLE_KEY" => Some("pk_test".into()),
+        "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
+        "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
+        "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
+        "VOYAGE_API_KEY" => Some("fixture-voyage-key".into()),
         "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
         "CHASE_SETS_CHECKOUT_CLOSED" => Some("false".into()),
         _ => None,
@@ -487,6 +495,26 @@ async fn an_answer_is_sent_uncompressed_to_a_caller_that_would_take_it_compresse
     let (status, headers, body) = ask(host, get, &["content-encoding"]).await;
     assert_eq!((status, headers.len()), (200, 0), "{headers:?}");
     assert_eq!(body, format!(r#"{{"listId":"{id}"}}"#));
+}
+
+/// A refusal in plain text stays one, though Corten makes a shape of its own of such answers.
+#[tokio::test]
+async fn an_answer_may_be_a_text_or_nothing() {
+    let host = host().await;
+    let named = &["content-type", "content-length"];
+    let text = request("POST /api/lists/none/told", &[], "");
+    let (status, headers, body) = ask(host, text, named).await;
+    assert_eq!((status, body.as_str()), (400, "Not a list."));
+    assert_eq!(
+        headers,
+        [
+            "content-length: 11",
+            "content-type: text/plain; charset=UTF-8"
+        ]
+    );
+    let nothing = request("POST /api/lists/nothing/told", &[], "");
+    let (status, headers, body) = ask(host, nothing, named).await;
+    assert_eq!((status, headers.len(), body.as_str()), (204, 0, ""));
 }
 
 #[tokio::test]

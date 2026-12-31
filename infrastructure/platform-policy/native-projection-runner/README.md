@@ -6,8 +6,8 @@ target are the context itself, subscription version 1, revision 1,
 checkpoint `platform-policy-document-projection:<context>:v1`). The same
 handler set is registered as the same replay-only group in Channels,
 Customer Feedback, Discovery, Identity, Marketplace, Ordering, Payments,
-Platform Operations, Public Presence and Settlement; each is a marker type
-whose settings are checked against that context's worker-graph contract.
+Platform Operations, Pricing, Public Presence and Settlement; each is a marker
+type whose settings are checked against that context's worker-graph contract.
 Commercial Terms is not one: its policy group also applies agreement and
 schedule facts, so it has
 [a runner of its own](../../../bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner/README.md)

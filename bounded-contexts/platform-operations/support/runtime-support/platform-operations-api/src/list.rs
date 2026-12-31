@@ -5,7 +5,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
-use http::StatusCode;
+use http::{HeaderValue, StatusCode, header};
 use serde_json::{Map, Value, json};
 
 pub type Row = Map<String, Value>;
@@ -87,6 +87,13 @@ pub fn counted(row: Option<&Row>, column: &str) -> Result<i64, Failed> {
     let count = row.and_then(|row| row.get(column)).and_then(Value::as_str);
     let count = count.and_then(|count| count.parse().ok());
     count.ok_or_else(rows::unread)
+}
+
+/// An answer nobody on the way may keep.
+pub fn kept_private(mut answer: Answer) -> Answer {
+    let private = HeaderValue::from_static("private, no-store");
+    answer.headers.push((header::CACHE_CONTROL, private));
+    answer
 }
 
 pub fn not_found(message: &str) -> Answer {

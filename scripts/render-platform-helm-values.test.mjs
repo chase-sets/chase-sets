@@ -903,7 +903,7 @@ describe("render platform Helm values", () => {
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish",
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales,item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence,wallets,cart-picture,listing-picture,policy-terms,seller-evidence,channel-catalog,channel-stock,channel-listing,channel-state,support-return,order-email,payout-email,payment-email,refund-email,shipment-email,support-email,waitlist-email,alert-notify,hold-reaction,scoring-reaction,moderate-review,moderate-listing,moderate-profile,founder-number,founders-window,payout-hold,order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture,review-orders,review-ships,review-support,review-notice,case-opening,hold-facts,evidence-erasure,ebay-setup,order-source,fraud-hold,group-admission,shipment-source,returned-stock,recovered-intake,channel-order,channel-shipped,shipped-outcome,balance-pause,buyer-instrument,instrument-check,offer-work,measure-publish,inventory-supply,repricing-signal,card-variant,listing-stock,observe-retry,order-webhook,account-closure",
       },
       { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
       { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
@@ -934,17 +934,21 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with one of its own among them and eight after them.
+    // Staging lists production's groups in the same order, with one of its own among them and nineteen after them.
     const own = [
       "collision-case",
-      "inventory-supply",
-      "repricing-signal",
-      "card-variant",
-      "listing-stock",
-      "observe-retry",
-      "order-webhook",
-      "account-closure",
       "magic-link-email",
+      "refund-basis",
+      "cancel-refund",
+      "support-refund",
+      "hold-release",
+      "payment-source",
+      "funding-source",
+      "coverage-reserve",
+      "coverage-recover",
+      "sold-quantity",
+      "quantity-claims",
+      "desired-state",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
@@ -1023,7 +1027,7 @@ describe("render platform Helm values", () => {
       { name: "MALLOC_ARENA_MAX", value: "2" },
     ]);
     // Staging and production hand the host scheduled jobs. Production's ask no provider and send nothing
-    // themselves; one queues review reminders for the notification dispatcher, which staging hands over too.
+    // themselves; two queue email for the notification dispatcher, which staging hands over too.
     expect(doksProductionNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
@@ -1035,10 +1039,6 @@ describe("render platform Helm values", () => {
       "settlement.seller-funds-release",
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
-    ]);
-    expect(doksStagingNativeJobs).toEqual([
-      ...doksProductionNativeJobs,
-      "job:pricing.repricing-dry-run-jobs.lane-1",
       "marketplace.managed-offer-work",
       "marketplace.managed-offer-recovery",
       "payments.refund-decisions",
@@ -1059,6 +1059,13 @@ describe("render platform Helm values", () => {
       "pricing.evaluated-decision-recovery",
       "durable-jobs.retention",
       "work-signals.cleanup",
+    ]);
+    expect(new Set(doksProductionNativeJobs).size).toBe(30);
+    // Staging's own lane keeps its place, after the ten that production took first.
+    expect(doksStagingNativeJobs).toEqual([
+      ...doksProductionNativeJobs.slice(0, 10),
+      "job:pricing.repricing-dry-run-jobs.lane-1",
+      ...doksProductionNativeJobs.slice(10),
       "auth.notification-dispatcher",
       "discovery.notification-dispatcher",
       "fulfillment.notification-dispatcher",
@@ -1069,8 +1076,17 @@ describe("render platform Helm values", () => {
       "platform-operations.notification-dispatcher",
       "public-presence.notification-dispatcher",
       "settlement.notification-dispatcher",
+      "job:pricing.recommendation-jobs.lane-1",
+      "job:pricing.repricing-evaluation-jobs.lane-1",
+      "job:pricing.bulk-reprice-jobs.lane-1",
+      "job:catalog.authoring-bulk-jobs.lane-1",
+      "marketplace.unlisted-stock-work",
+      "channels-drift-reconciliation",
+      "job:inventory.import-batch-jobs.lane-1",
+      "channels-live-export-snapshots",
+      "retention-sweeps",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(41);
+    expect(new Set(doksStagingNativeJobs).size).toBe(50);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1092,9 +1108,9 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    // Only the dispatchers open a database no group does, Notifications', so handing back any other job leaves the
-    // groups' host as it was.
-    const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher"));
+    // Only the dispatchers and the retention sweeps open a database no group does, Notifications', so handing back any
+    // other job leaves the groups' host as it was.
+    const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher") && name !== "retention-sweeps");
     expect(hostContexts(picker, groups, others)).toEqual(hostContexts(picker, groups));
     const added = hostContexts(picker, groups, jobs).filter((name) => !hostContexts(picker, groups).includes(name));
     expect(added).toEqual(others.length < jobs.length ? ["notifications"] : []);

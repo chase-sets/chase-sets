@@ -2,8 +2,11 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, affordances, checkout, chosen, fees, fold, orders, payments, routes};
+use crate::{
+    CONTEXT, affordances, availability, checkout, chosen, fees, fold, orders, payments, routes,
+};
 use chase_sets_api_mounts::{Asked, Waits};
+use chase_sets_policy_documents::reads::Policy;
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -12,8 +15,11 @@ const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const TRANSACTION: &str = include_str!("../../webhook-transaction.ts");
+const DEFERRED: &str = include_str!("../../../domain/deferred-checkout-payment.ts");
+const STRIPE: &str = include_str!("../../../../../../../infrastructure/stripe-payments/index.ts");
 const FEES: &str = include_str!("../../marketplace-checkout-fee-policy.ts");
 const AFFORDANCES: &str = include_str!("../../checkout-affordances.ts");
+const DISPUTES: &str = include_str!("../../payment-dispute-read.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const ORDER_QUERIES: &str =
@@ -23,6 +29,18 @@ const FUNDING_VIEW: &str = include_str!("../../../../wallet-funding/api/account-
 const FUNDING_RUNTIME: &str = include_str!("../../../../wallet-funding/api/runtime.ts");
 const FUNDING_REFUNDS: &str = include_str!("../../../../wallet-funding/domain/refund-operation.ts");
 const FUNDING_QUERIES: &str = include_str!("../../../../wallet-funding/read-model/queries.ts");
+const FUNDING_LIMITS: &str = include_str!("../../../../wallet-funding/api/limits-policy.ts");
+const FUNDING_ACCOUNTS: &str =
+    include_str!("../../../../../../identity/features/accounts/api/wallet-funding-eligibility.ts");
+const PREPAID_SETTING: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/prepaid-balance-setting.ts");
+const TERMS_ACCEPTANCE: &str =
+    include_str!("../../../../../../identity/features/consents/read-model/terms-acceptance.ts");
+const CONSENT_POLICIES: &str =
+    include_str!("../../../../../../identity/features/consents/domain/terms-of-service-policy.ts");
+const PAYMENTS_TERMS: &str = include_str!(
+    "../../../../../../../contracts/public-docs/generated/payments-terms-publication.ts"
+);
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../../commercial-terms/server.ts");
 const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
@@ -68,6 +86,36 @@ fn the_typescript_is_the_one_this_follows() {
             "function paymentAccessDecision(",
             "\n}\n",
             0x81b5_5331_0b38_1c5b,
+        ),
+        (
+            DEFERRED,
+            "export function isDeferredCheckoutPayment(",
+            "",
+            0xe566_607e_47ed_df16,
+        ),
+        (
+            STRIPE,
+            "    async retrievePaymentResult(",
+            "\n    },\n",
+            0x9bf2_5dd0_fc17_84c3,
+        ),
+        (
+            STRIPE,
+            "function bankDepositAction(",
+            "\n}\n",
+            0x7c29_ddf1_1053_6371,
+        ),
+        (
+            STRIPE,
+            "  async function retrieveChargeFactsForIntent(",
+            "\n  }\n",
+            0x613d_d4a2_38a5_64c1,
+        ),
+        (
+            STRIPE,
+            "function mapPaymentIntentReconciliationResult(",
+            "\n}\n",
+            0xc6f1_6509_c38c_007e,
         ),
         (
             ROUTES,
@@ -121,7 +169,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "const sellerPaymentFields",
             "\n/** A payment as its start",
-            0x36b6_1356_aa6c_55b7,
+            0x9e64_e9f2_c6a9_adfa,
         ),
         (
             RUNTIME,
@@ -151,7 +199,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async getAccountPayment(paymentId, accountId, readProcessorStatus) {",
             "\n    },\n",
-            0x7302_b51d_7b73_57c2,
+            0x76d3_3a59_d237_822e,
         ),
         (
             RUNTIME,
@@ -260,6 +308,24 @@ fn the_typescript_is_the_one_this_follows() {
             "function mergeRefundedOrderAmounts(",
             "\n}\n",
             0xe67c_560a_5670_08fb,
+        ),
+        (
+            DOMAIN,
+            "function disputeLifecycleStateFromProviderStatus(",
+            "\n}\n",
+            0xbe53_2866_8708_4a23,
+        ),
+        (
+            DOMAIN,
+            "const disputeIsDecided",
+            "\n/** The code of a refund that has to wait",
+            0xd53d_5b87_a7c1_8dc6,
+        ),
+        (
+            DISPUTES,
+            "export function paymentDisputeAnswer(",
+            "\n}\n",
+            0x2538_33d1_73cf_d0c2,
         ),
         (
             DOMAIN,
@@ -561,6 +627,54 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }\n",
             0xd821_53e4_859b_a81f,
         ),
+        (
+            FUNDING_ROUTES,
+            "app.get(\"/wallet-fundings/availability\"",
+            "\n  );\n",
+            0x4d36_709d_a510_5dbe,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  const currentLimits = async () =>",
+            "\n  async function eligible(",
+            0x4cba_76a7_7a53_992a,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async availability(accountId: AccountId)",
+            "\n    },\n",
+            0x0326_051e_d7dc_93b0,
+        ),
+        (
+            FUNDING_QUERIES,
+            "export async function walletFundingRemainingAmount(",
+            "\n}\n",
+            0xa7b1_e1dc_e0b2_905d,
+        ),
+        (
+            FUNDING_LIMITS,
+            "export const defaultWalletFundingLimits:",
+            "",
+            0x4dc7_a661_67d0_d480,
+        ),
+        (
+            FUNDING_ACCOUNTS,
+            "export function createIdentityWalletFundingEligibilityResolver(",
+            "\n}\n",
+            0x928c_4514_4590_d970,
+        ),
+        (
+            PREPAID_SETTING,
+            "export function isPrepaidBalanceEnabled(",
+            "\n}\n",
+            0xfbce_6b5d_51e6_3602,
+        ),
+        (
+            TERMS_ACCEPTANCE,
+            "export async function resolvePaymentsTermsAcceptanceStatus(",
+            "\n}\n",
+            0xbb5e_f4bf_112e_7639,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -667,6 +781,50 @@ fn nobody_can_have_agreed_to_the_terms_of_service() {
     ));
 }
 
+/// `availability.rs` refuses every account while the Payments Terms are in force, because nobody can have agreed to
+/// those that are published. Once they can be agreed to, read whether the account did, as
+/// `resolvePaymentsTermsAcceptanceStatus` does.
+#[test]
+fn nobody_can_have_agreed_to_the_payments_terms() {
+    let unpublished = "consentActivatable: false";
+    assert_eq!(PAYMENTS_TERMS.matches(unpublished).count(), 1);
+    let corpus = "\"payments-terms\": publicPolicyPublicationRecords[\"payments-terms\"]";
+    assert_eq!(CONSENTS.matches(corpus).count(), 1);
+    let policy = part(
+        CONSENT_POLICIES,
+        "export const identityPaymentsTermsActiveVersionPolicy",
+        ";\n",
+    );
+    assert!(policy.contains(&format!("policyKey: \"{}\"", availability::TERMS)));
+    let known = "\"payments-terms\": identityPaymentsTermsActiveVersionPolicy";
+    assert_eq!(CONSENT_POLICIES.matches(known).count(), 1);
+}
+
+#[test]
+fn what_opens_a_funding_has_the_same_names() {
+    let policy = availability::Limits.definition();
+    for line in [
+        format!("  policyKey: \"{}\",\n", policy.key),
+        format!("  contextName: \"{}\",\n", policy.context),
+        format!("    \"{}\",\n", policy.schema),
+    ] {
+        assert_eq!(FUNDING_LIMITS.replace('\r', "").matches(&line).count(), 1);
+    }
+    let named = format!(
+        "export const PREPAID_BALANCE_SETTING = \"{}\";",
+        availability::PREPAID
+    );
+    assert!(PREPAID_SETTING.contains(&named));
+    for name in [
+        availability::APPROVED,
+        availability::REFERENCE,
+        availability::ACCOUNTS,
+        availability::RUNTIME,
+    ] {
+        assert!(FUNDING_RUNTIME.contains(&format!("env.{name}")), "{name}");
+    }
+}
+
 #[test]
 fn a_checkout_is_refused_in_the_same_words() {
     for (code, message) in [checkout::NOTHING_TO_PAY, checkout::TERMS_NOT_ACCEPTED] {
@@ -743,15 +901,15 @@ fn every_read_of_an_account_is_here_or_left_on_purpose() {
     let rules = CONTEXT.mount.rules.iter();
     let here = rules.filter(|rule| rule.method == Method::GET);
     let here = here.map(|rule| rule.path);
-    let mut here: Vec<&str> = here.chain([routes::AVAILABILITY]).collect();
+    let mut here: Vec<&str> = here.collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
 
-/// The host asks no provider, so a read that does is left to the TypeScript.
+/// The host answers a read that asks the provider only with an account there. Without one it is left to the TypeScript.
 #[test]
-fn a_read_that_asks_the_provider_is_relayed() {
-    let Asked::Query(name, value) = routes::ASKS_PROVIDER else {
+fn a_read_that_asks_the_provider_is_set_apart() {
+    let Some(Asked::Query(name, value)) = routes::ASKED_OF_STRIPE.asked else {
         panic!("the query says so");
     };
     let asks = format!("c.req.query(\"{name}\") === \"{value}\"");
@@ -759,11 +917,7 @@ fn a_read_that_asks_the_provider_is_relayed() {
     let relayed = CONTEXT.mount.relayed.iter();
     let relayed: Vec<_> = relayed.map(|one| (one.path, one.asked)).collect();
     let payment = "/api/marketplace/account/payments/{id}";
-    let right = [
-        (payment, Some(routes::ASKS_PROVIDER)),
-        (routes::AVAILABILITY, None),
-    ];
-    assert_eq!(relayed, right);
+    assert_eq!(relayed, [(payment, routes::ASKED_OF_STRIPE.asked)]);
 }
 
 fn json(text: &str) -> Value {

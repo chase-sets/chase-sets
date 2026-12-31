@@ -1,0 +1,44 @@
+[package]
+name = "chase-sets-channels-ebay-listing-photos-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-ebay/native-postgres",
+  "chase-sets-channels-ebay-listing-check-runner/native-postgres",
+  "chase-sets-channels-ebay-listing-label-runner/native-postgres",
+  "chase-sets-marketplace-listing-photos/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:reqwest",
+  "dep:tokio",
+  "dep:tokio-postgres",
+]
+
+[dependencies]
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client" }
+# What a seller has on eBay.
+chase-sets-channels-ebay-listing-check-runner = { path = "../../../ebay-connection/api/listing-check-runner" }
+# What reading it takes, which that job does the same way.
+chase-sets-channels-ebay-listing-label-runner = { path = "../../../ebay-listing-labels/api/listing-label-runner" }
+# The drafts the photos go into, and how one is made and kept.
+chase-sets-marketplace-listing-photos = { path = "../../../../../marketplace/features/listings/api/native-listing-photos" }
+chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"], optional = true }
+serde = { version = "1", features = ["derive"] }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["net", "time"], optional = true }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"], optional = true }
+url = "2"
+
+[dev-dependencies]
+chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+
+[[example]]
+name = "channels_ebay_photos_parity"
+required-features = ["native-postgres"]

@@ -1,9 +1,11 @@
 # Catalog API
 
-The 123 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
-display templates, reference data and what a sealed product holds with, read what waits for them in,
-and decide about other names, mappings and proposed sets with, under `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
-stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
+The 187 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+display templates, reference data and what a sealed product holds with, read what waits for them and
+what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
+and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
+read with, under `/api/catalog`, for the
+[native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
 | Route | Handler |
@@ -38,12 +40,13 @@ so requests may be split between them.
 | `GET /items/{id}` and `POST /items/{id}/publish` | `publishing.rs` |
 | `POST /items/{id}/blueprint` and `/archive` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/fields/{fieldId}` and `/image-fallback` | `items.rs` |
+| `POST` and `DELETE /items/{id}/categories/{categoryId}` | `items.rs` |
 | `PUT /items/{id}/metadata`, `/tags` and `/image-urls` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/external-product-references/{providerKey}/{externalKey}` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/external-catalog-item-references/{providerKey}/{externalKey}` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/gtins/{gtin}` | `items.rs` |
-| `POST /items/bulk-edit/preview` and `/bulk-remove-drafts/preview` | `items.rs` |
-| `POST /items/bulk-publish/preview` | `publishing.rs` |
+| `POST /items/bulk-edit/preview` and `/confirm`, `/items/bulk-remove-drafts/preview` and `/confirm` | `items.rs` |
+| `POST /items/bulk-publish/preview` and `/confirm` | `publishing.rs` |
 | `GET /product-contents/content-types` and `/inclusion-policies` | `contents.rs` |
 | `GET`, `PUT` and `DELETE /product-contents/containers/{id}` | `contents.rs` |
 | `GET /product-contents/containers/{id}/authoring` | `contents.rs` |
@@ -55,22 +58,50 @@ so requests may be split between them.
 | `GET` and `PUT /reference-types/{id}`, `/reference-records/{id}` | `references.rs` |
 | `POST /reference-types/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
 | `POST /reference-records/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
-| `POST /{kind}/bulk-lifecycle/preview`, for each kind but display templates | `bulk.rs` |
+| `POST /{kind}/bulk-lifecycle/preview` and `/confirm`, for each kind but display templates | `bulk.rs` |
 | `GET /scope-records`, `/scope-records/{id}` and `/scope-records/{id}/journey` | `scopes.rs` |
+| `GET /provider-scope-discovery/refresh-schedule` | `schedule.rs` |
+| `POST /provider-scope-discovery/refresh-schedule/{providerKey}/pause` and `/resume` | `schedule.rs` |
 | `GET /alias-review` | `aliases.rs` |
 | `POST /alias-review/commands` | `reviews.rs` |
 | `GET /provider-scope-mappings/inbox` | `mappings.rs` |
+| `GET /provider-scope-mappings/coverage/{scopeRecordId}` | `coverage.rs` |
 | `POST /provider-scope-mappings/commands` and `/propose` | `reviews.rs` |
 | `GET /provider-scope-discovery/scope-observations` | `discoveries.rs` |
 | `GET /provider-scope-discovery/canonical-scope-record-proposals` | `discoveries.rs` |
 | `POST /provider-scope-discovery/canonical-scope-record-proposals/{proposalId}/accept` | `acceptance.rs`, `repointing.rs` |
 | `GET /bulk-authoring-jobs/active` and `/bulk-authoring-jobs/{jobId}` | `jobs.rs` |
+| `GET /source-observations`, `/source-observations/{id}` and `/source-observations/{id}/evidence` | `observations.rs` |
+| `GET /source-observations/merge-candidates` | `observations.rs` |
+| `GET /source-observations/merge-candidate-bulk-jobs/failed` | `observations.rs` |
+| `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}`, `/bulk-jobs/{jobId}/events` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
+| `GET /source-observations/integration-jobs/active`, `/integration-jobs/{jobId}` and `/integration-jobs/{jobId}/events` | `imports.rs` |
+| `GET /source-observations/catalog-sync-scope/runs/{syncRunId}` | `imports.rs` |
+| `POST /source-observations/integration-jobs/{jobId}/cancel`, `/retry` and `/resume` | `import_changes.rs`, `import_unit.rs` |
+| `POST /source-observations/{id}/reject` | `observation.rs` |
+| `POST /source-observations/admin/merge-candidates/{candidateId}/promote`, `/split`, `/update`, `/ignore` and `/defer` | `reviewing.rs`, `candidate.rs`, `revised.rs` |
+| `POST /source-observations/bulk-defer/jobs`, `/bulk-reject` and `/bulk-reject/jobs` | `review_jobs.rs` |
+| `POST /source-observations/merge-candidate-bulk-jobs` and `/merge-candidate-bulk-jobs/{jobId}/cancel` | `review_jobs.rs` |
+| `GET` and `POST /product-measure-profiles`, `POST /product-measure-profiles/preview` | `measures.rs` |
+| `PUT /product-measure-profiles/{id}` and `POST /product-measure-profiles/{id}/archive` | `measures.rs` |
+| `GET /source-observations/provider-profiles` | `profiles.rs` |
+| `POST /source-observations/provider-profiles/{providerKey}/{profileVersion}/clone`, `/rollback`, `/retire` and `/deprecate` | `profiles.rs` |
+| `PATCH /source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}` | `profiles.rs`, `profile_edit.rs` |
+| `GET /source-observations/provider-profiles/{providerKey}/{profileVersion}/lifecycle-impact` | `impact.rs` |
+| `POST /source-observations/reapply/preview` and `/reapply/impact` | `impact.rs` |
+| `POST /source-observations/catalog-sync-scope/state` | `scope_states.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
+| `POST /attention-queue/commands` | `attention.rs` |
+| `GET /scope-sync-batches/{batchId}`, `POST /scope-sync-batches/{batchId}/cancel` and `/resume`, and `POST /scope-sync-batches/{batchId}/units/{scopeRecordId}/retry` | `batches.rs` |
 
-The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
-job for the workers, and of an item its Categories and `/detach-promotion-target-references`. It also
-includes the creation of many proposed sets at once, how a set is covered, when providers are read,
-the attention queue, source observations and the synchronization of sets.
+The host relays everything else under `/api/catalog`. That includes, of an item,
+`/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
+how a set is covered, a provider that is read at once, the attention queue itself, which tells how
+ready each provider is, and whatever plans, starts or counts a batch of sets.
+Of source observations it includes promotions of one or many, a new reading of what was promoted, the
+start of an import or of a sync and what either would do, the generation of merge candidates, the
+options of providers and the pages of the workbench. Of a profile version it includes making one from
+nothing, the page it is edited on, trying it out and activating it.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -116,32 +147,88 @@ is proposed for the record before the old one is retired. Asking again answers t
 what an earlier request did not. When someone else writes to one of the streams meanwhile, all of it is
 looked at once more before the answer is 409 `conflict`.
 
+A change of many records that is confirmed is a job for the workers (`queue.rs`). The job, its first
+event and, where each item is a unit of work of its own, its units are stored in one transaction, which
+also tells whoever listens on `durable_job_events`.
+[The runner](../bulk-authoring-jobs-runner/README.md) or the TypeScript worker carries it out.
+
+What providers said is read with two crates that have the statements and the shapes of the answers:
+[one for observations and what they were joined to](../../../features/source-observations/read-model/source-observation-list-native/src/lib.rs),
+and [one for the jobs about many of them](../../../features/source-observations/read-model/bulk-review-status-native/src/lib.rs).
+`observations.rs` gives them a connection, the caller and the English texts.
+
+What an operator decides about one merge candidate is one event of its stream too (`reviewing.rs`), and
+a promotion only approves it: the workers apply it. A split appends one event to the candidate and
+creates the other one, in one transaction. The review of many observations, or of what a set has, is a
+job (`review_jobs.rs`) in the tables of
+[the runner](../../../features/source-observations/api/bulk-review-jobs-runner/README.md) that carries
+it out, stored with its first event and its units in one transaction. That runner reads streams and
+counts units with the code of this crate.
+
+An import is a job as well, and the sync of a set is one that has an import for each of its providers.
+Both are read with [the crate that says how such a sync stands](../../../features/source-observations/read-model/sync-run-status-native/src/lib.rs)
+(`imports.rs`). What its operator does about an import (`import_changes.rs`) is one transaction that
+holds the job: the job, the event that tells its followers, what the sync state of the set says of it
+(`import_unit.rs`) and, for what the browser extension is asked for, the request.
+[The runner](../../../features/source-observations/api/integration-jobs-runner/README.md) or the
+TypeScript worker finds its claim gone and ends its turn.
+
+How a provider is read is a profile version (`profile.rs`), a row and no stream. It is told with what it
+lacks (`profile_rules.rs`) and with a fingerprint of each section an operator may edit
+(`profile_sections.rs`). A command reads the versions of the provider, decides and writes in one
+transaction, under the advisory lock the TypeScript store takes. With the version it writes the rows of
+its sections and of what they lack.
+
+A size, and which products have it, is a Product Measure Profile (`measures.rs`). A change of one appends
+to its stream and writes the row every reader of a size uses, in one transaction under the advisory lock
+the TypeScript command takes, so there is no projection to wait for. The answer says what the change does
+to the active items (`measure_impact.rs`): which Products a Blueprint allows is worked out by
+[the reaction that gives them their sizes](../../../features/product-measures/read-model/measure-resolution-runner/README.md).
+What a request says is read in the words of the TypeScript schema (`measure_sent.rs`). The workers'
+`catalog.product-measure-sweep` job publishes a new size.
+
 ## Database access
 
-The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its login needs:
+The host reads `DATABASE_URL_CATALOG` and `DATABASE_URL_MARKETPLACE`, besides what every context needs.
+The login of the first needs:
 
 1. `SELECT` on `catalog_dimensions`, `catalog_dimension_options`, `catalog_fields`,
    `catalog_components`, `catalog_admin_component_detail_pages`, `catalog_blueprints`,
-   `catalog_admin_blueprint_detail_pages`, `catalog_admin_category_list_pages`,
-   `catalog_admin_category_detail_pages`, `catalog_display_templates`, `catalog_reference_types`,
-   `catalog_reference_records`, `catalog_items`, `catalog_item_gtins`,
+   `catalog_admin_blueprint_detail_pages`, `catalog_categories`,
+   `catalog_admin_category_list_pages`, `catalog_admin_category_detail_pages`,
+   `catalog_display_templates`, `catalog_reference_types`, `catalog_reference_records`, `catalog_items`, `catalog_item_gtins`,
    `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
    `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
-   `catalog_product_content_inclusion_policies`, `catalog_product_measure_profiles`,
+   `catalog_product_content_inclusion_policies`,
    `catalog_scope_records`, `catalog_source_observation_alias_candidates`,
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
-   `catalog_provider_scope_observations`, `catalog_provider_integration_profile_versions`,
-   `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events`,
-   `event_projection_blocked_streams`,
+   `catalog_provider_scope_observations`,
+   `catalog_source_observation_integration_scope_summaries`, `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
-2. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`.
-3. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
-   `catalog_sync_fanout_leases`.
-4. `SELECT, INSERT, UPDATE` on `event_store_streams`.
-5. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
+2. `SELECT, INSERT` on `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events`,
+   `catalog_authoring_bulk_work_units`, `catalog_source_observation_bulk_review_job_events`,
+   `catalog_source_observation_bulk_review_work_units` and
+   `catalog_source_observation_integration_job_events`, and `SELECT, INSERT, UPDATE` on
+   `catalog_source_observation_bulk_review_jobs`.
+3. `SELECT, UPDATE` on `catalog_item_display_identities`, `catalog_scope_record_proposals`,
+   `catalog_source_observation_integration_durable_jobs`, `catalog_sealed_request_parts`,
+   `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`, and
+   `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule`,
+   `catalog_provider_integration_profile_versions`, `catalog_product_measure_profiles`,
+   `catalog_set_name_requests` and `catalog_scope_sync_state`.
+4. `SELECT, INSERT, DELETE` on `catalog_provider_profile_version_sections` and
+   `catalog_provider_profile_version_section_diagnostics`, and `SELECT, INSERT, UPDATE, DELETE` on
+   `catalog_resolved_product_contents` and `catalog_sync_fanout_leases`.
+5. `SELECT, INSERT, UPDATE` on `event_store_streams`.
+6. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
+7. `SELECT, INSERT, UPDATE` on `event_owner_stream_invalidations`, and `SELECT, UPDATE` on
+   `event_owner_stream_reservations`.
+
+The login of the second needs `SELECT` on `event_configuration_store_identity`, and `SELECT, UPDATE` on
+`event_request_terminals`.
 
 ## What it refuses and what it keeps
 
@@ -305,6 +392,183 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     that were decided about before and stay where they are. When several sets of a provider were seen for
     one proposal, the one with its name counts. A mapping that cannot be carried over is 400, and the
     acceptance stays.
+43. A list of observations has 1 to 500 rows, 50 unless asked, and starts at row 10,000 at most, the
+    newest first. `source` stands for `provider`, and `setId` for `expansionId`, where that one is
+    left out. A set is found by its id or its name, for `tcgdex` in small or capital letters alike.
+    `status=eligible` is what was observed or has changed. A search looks for whole words.
+44. What a provider sent is told without what is secret or a price, by the names of its members
+    (`<redacted>`). `picture_url` is the first picture at an address known for the provider, or null.
+45. The evidence of an observation says whether the caller can promote it. That needs `catalog.manage`.
+    What was promoted or rejected cannot be, nor what is linked to an item already. Kinds of contents
+    have their English name, or that of their default language, or else their key. When the names cannot
+    be read, their ids are told.
+46. What sayings were joined to is listed like 43, but `limit` and `offset` are read as far as they are
+    digits, and a search looks for a part of a text, in small or capital letters.
+47. A job about many of these is told as in 30. `active` looks through the 50 oldest that have not
+    ended. With a `scopeRecordId`, a `kind`, a `status` or a `cursor` it lists the caller's jobs
+    about joined sayings instead, 50 at a time. `status` can only be `completed`, and only that list has
+    a `cursor`. Anything else is 400 `invalid_filter` or `invalid_cursor`. The list of failed ones needs
+    a `scopeRecordId`.
+48. A job that an operator cancelled has the status `cancelled`, and `cancellation` says how many were
+    `done` and how many were `left`. A job whose result does not add up is 500.
+49. The outcome of a promotion is read from the last event of its job. Until that says how the job ended,
+    the answer is 202 with a null `outcome`.
+50. The evidence of an observation is 500 when it cannot be read as the Catalog stores one: without a
+    `kind` or a `name`, with references that are no list or that lack a provider or a key, or with
+    contents that do not add up. So is a job whose payload is no object. The TypeScript API answers some
+    of these without what is missing, or with it left out of a text.
+51. A confirmed change of many is 202 with the job, once it is stored. Its records are those that are
+    named, or those a list holds just then, each once. It needs at least one. A record that is not there,
+    or cannot be changed so, is for the job to tell, and so are an action there is none of and an edit
+    without its id or its tags. Only an edit whose `action` is unknown is 400.
+52. Confirming the same again queues it again. When the answer is 500 because the outcome of storing the
+    job is unknown, `active` tells whether there is one.
+53. Publishing names its items in `itemIds`, and only texts count. Without one it is 400, and so is a
+    body for it that is no JSON. An `action` that JavaScript cannot write as text, a text with the
+    character NUL and a body that is null are 400 for every change of many. The TypeScript API answers 500.
+54. When providers are read is a policy in the code. Each answer about it first stores that policy, and
+    keeps what an operator paused and when a provider was read. A pause may have a `reason`, which is
+    none unless it is a text with something in it. A key is looked for without the blanks around it and
+    in small letters, and one the Catalog does not know is 404 `provider_refresh_schedule_not_found`.
+    A key or a pause's body with the character NUL is 400. Storing the policy locks every provider's
+    row. If PostgreSQL ends it because a run is claiming several of them just then, the answer is 500,
+    nothing is stored, and asking again is safe.
+55. Only an observation that is observed can be rejected, and it needs a `reason`. A decision about a
+    merge candidate needs one too. One that was promoted or ignored cannot be decided about again.
+56. A promotion, a split and an update say in `expectedVersion` which version of the candidate their
+    caller saw. On any other version, or when someone else decides just then, they are 409
+    `stale_merge_candidate`. To ignore or to defer needs none.
+57. A promotion needs a resolution in `conflictResolutions` for each conflict that blocks, and a
+    candidate that is not stale. Each resolution names its conflict, its reason and its observations.
+    Anything else is 400.
+58. An update changes what its `edit` names and keeps the rest. Of the facts it corrects only those that
+    are text, each with `manual` provenance. An edit with a member of the wrong shape is 400
+    `edit_required`. A split leaves each side an observation and a reference of its own. Its new
+    candidate gets its id from the observations it takes.
+59. A review of many names its observations in `observationIds`, each counted once, or else has a `scope`
+    that narrows them down. With neither it is 400 `selection_required`. A scope finds what is observed or
+    has changed, unless its `status` asks for one of them or for what was promoted. Any other `status`
+    finds nothing, and the job is empty. A rejection needs a reason.
+60. A review of a set's candidates takes all that can still need it just then. Its `kind` is
+    `merge-candidate-promote` or `merge-candidate-defer`. Whether a candidate can take it is for the job
+    to tell.
+61. A cancelled job begins no other candidate, and the one in progress is finished. Cancelling it again
+    counts what ended since. A job that already ended is 409 `bulk_job_already_ended`, and one of another
+    user, or about observations, is 404.
+62. A body that is null, a decision about a candidate nobody created, a resolution of the wrong shape and
+    a text with the character NUL are 400 for these routes too. So are an update of a candidate without a
+    member, as one is that another replaced, and a split whose new candidate exists already. The
+    TypeScript API answers 500 to most of them.
+63. The host leaves the four routes that queue a review of many (`/bulk-defer/jobs`, `/bulk-reject`,
+    `/bulk-reject/jobs` and `/merge-candidate-bulk-jobs`) to the TypeScript API unless
+    `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. That API binds such a job to the window in
+    which its workers may ask the providers, and this crate does not. A host that answers Catalog has to
+    be given the setting.
+64. A profile version is found by the provider, without the blanks around it and in small letters, and the
+    version, without the blanks around it. When several profiles of the provider have that version, the
+    query says which one is meant in `profileKey` or `ingestionUnitKey` (or `unitKey`); without them it
+    is 409 `profile_version_ambiguous`. A version nobody made is 404 `profile_version_not_found`.
+65. A rollback, a retirement and a deprecation have to be confirmed: `lifecycleConfirmation` is
+    `confirm:provider-profile.{action}:{providerKey}:{profileVersion}`, as the address writes the last
+    two. Anything else is 400. While an import, a reapply or a promotion of many is queued or running for the
+    provider, or for one it does not name, each of them is 409 `profile_lifecycle_job_conflict`, whoever
+    queued it. `blockingJobCount` counts them all, and `blockingJobs` names up to ten of the caller's own.
+    Rejecting and deferring many hold nothing up.
+66. A copy is a draft, or a version for tests when `lifecycle` is `test`. It replaces a draft or a version
+    for tests of the same name, and any other one makes it 409 `profile_version_immutable`. It is made by
+    the caller at the time of the copy.
+67. A rollback makes the version the active one of its unit and deprecates the one that was. It needs a
+    version that lacks nothing. A version that is active, or that observations were read with, cannot be
+    retired. Each of these is 400 `validation_failed` with the reason, as is a copy whose profile names
+    another provider.
+68. The TypeScript API answers 500 to what rule 67 refuses, to a rollback or a deprecation of a missing
+    version, and to a name with the character NUL or one that cannot be read as text.
+69. A stored version with a unit that cannot be read, or in which a member the rules read is of the wrong
+    kind or, as the key of a dimension, is missing, is 500. The TypeScript API tells some of these. A
+    command that would leave such a version stores nothing.
+70. Every version is told whole in the list. When all of them need more memory than the host gives one
+    answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
+    A command reads all versions of its provider and is left to TypeScript at the same size of those.
+71. A Product Measure Profile keeps its id and its key. It names a Blueprint, a Category, a Field value or
+    an Option, and matches the Products that have everything it names. A new size, weight, flag or way of
+    stacking needs `confidence` with it, and counts up the version that Orders and Listings name.
+72. What a change names for the first time has to be there and not be archived. Another profile's key, also
+    that of an archived one, is refused.
+73. Of the profiles that match a Product, the one with the lowest `precedence`, then `key`, gives its size.
+    A change that moves items between two profiles is 400 with both, unless `acceptedProfileIds` names the
+    other one. A preview tells the same moves and stores nothing.
+74. A profile is compared by its values. Creating it again as it is, or revising it to what it already
+    says, stores no event and answers with the profile as it is.
+75. The body of these routes may be something else than JSON, which then says nothing. An archived profile
+    cannot be revised or created again, and archiving it again changes nothing.
+76. An import and the sync of a set are told as in 30. `active` has the caller's 50 oldest imports that
+    have not ended, and says in `completeness` whether there are more. An import whose worker is lost is
+    told as `stale` in `operatorStatus`, and a sync tells nothing of an import someone else asked for.
+    One that is stored in another shape than the Catalog writes is 500.
+77. Cancelling, repeating and resuming answer 202 with the import. One that already is what is asked for
+    is told as it is, so sending the same again changes nothing more. An import of another caller, or none,
+    is 404. A reapplication, a sync, and an import from TCGplayer that no browser does, are 409
+    `unsupported_action`, though such an import can still be cancelled. What has ended cannot be
+    cancelled, what ended without a failure cannot be repeated, and only what has not ended can be
+    resumed: 409 `unsupported_state`. The body is not read.
+78. A repeated import keeps the outcomes that did not fail. One whose worker is lost goes on where it was,
+    whether it is repeated or resumed.
+79. What the browser extension is asked for has a request beside its job. Cancelling closes the request,
+    and an answer that comes later is refused. Repeating makes a new one, unless the same is being asked
+    for another job: 409 `unsupported_state`.
+80. An item of the attention queue is put aside for good, until a time, or taken back. An item that is
+    already as asked stores no event and answers with its version. `itemKey` can be any text, and no one
+    looks whether such an item waits.
+81. `deferredUntil` is a time in ISO 8601. The seconds may be left out, the zone too, which is UTC then,
+    or all but the day. Without one, `deferHours` counts from now. A time written in another way is 400
+    `attention_queue_defer_time_required`, where TypeScript reads some of them, and so is one after the
+    year 9999.
+82. A batch of sets that are imported together is told to the user who started it, for the account it was
+    started for, with how far each set is. Another one is 404. `circuitOpenProviders` names the providers
+    that failed for as many of its sets as its budget allows. A set that was not imported for want of a
+    provider's credits does not count.
+83. Cancelling a batch first cancels the imports of its sets that are under way, each as in 77, and then
+    the sets that have not ended and the batch, in one transaction. An import that cannot be cancelled does
+    not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that
+    failed or was cancelled. A batch or a set that is in another state is told as it is. The body is not
+    read.
+84. Planning, confirming and counting stay with TypeScript, and so does every request about a batch with
+    the header `x-catalog-count-capture`. `counts` and `count-capture` are the ids of no batch, so they are
+    404 here.
+85. What providers have of a set is told by provider. One it is to be read from is there even when nothing
+    of it was ever proposed: one whose active profile imports sayings, promotes them to items and serves
+    the set's game and kind, unless an operator said for that unit that the provider has no such set. A
+    provider is as far as its accepted name for the set, or else as its first name. What it was read and
+    published of is counted by the cards that wait for the set, or by what was imported under its accepted
+    names where that is more. Only the versions that are active are read. Another set is 404.
+86. A price may have been decided on what an item is in. Before an item is put into a category or taken out
+    of one, the requests that rest on it are ended, and what is stored closes it to them in the same
+    transaction. When nobody can say the end of such a request, the change is 409 `conflict` and nothing
+    is stored but that no other request may rest on it until a change is made.
+87. A profile version is edited one part at a time, by the fields of that part's form. A field that is
+    left out or blank keeps what is stored, but for a box, which a form leaves out when it is not ticked,
+    and the repository and the commit of a source, which a blank takes away. A field of another part, one
+    that is no text and another value for one that is fixed are 400 `invalid_profile_section_command`, as
+    is a part that would write how records are read for a version that reads none.
+88. `If-Match` has to name the part as it was read, by its entry in `sectionFingerprints`. Without one it
+    is 428 `profile_section_fingerprint_required`. When the part has changed since, it is 409
+    `profile_section_changed`. Changes of other parts do not count and are kept: the version is read and
+    written while nobody else can change it. Jobs under way hold an edit up as in 65, and only a draft or
+    a version for tests can be edited, as in 66.
+89. Evidence for a change of how records are read is stamped with who gave it, when, and what tells apart
+    how the active version and this one read theirs. A field named as something every JavaScript object
+    has, such as `constructor`, is refused in other words than the TypeScript API's.
+90. What an activation, a rollback, a deprecation or a retirement of a version would touch is counted from
+    the observations that name it, and what a new reading would touch from the provider's observations that
+    its scope lets through. Each lists the first of what it counts. Jobs under way are counted as in 65,
+    and a new reading names up to ten of the caller's own.
+91. A version nobody stored is 404 `profile_version_not_found` in rule 90, and one that several profiles have
+    is 409. A preview of a change can tell them apart with `profileKey` or the unit, a new reading cannot.
+    For a new reading the TypeScript API answers 500 to both.
+92. A new reading is only of what was promoted. With another `status` in its scope nothing is eligible.
+93. How far a set is says what each provider's last import left behind, and is empty for a set nobody asked
+    for. Its scope needs a `reference` with a `kind` and a `scopeRecordId`, and a `productDomain`.
+94. In rules 90 and 93 a body of `null` is one that names nothing, where the TypeScript API answers 500.
 
 ## Proof
 

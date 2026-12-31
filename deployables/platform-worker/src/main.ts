@@ -18,7 +18,11 @@ import {
 } from "@chase-sets/marketplace/server";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
+import {
+  createChannelsWorkerExternalChannelSaleCanceller,
+  createChannelsWorkerExternalChannelSaleRecorder,
+  isChannelsServices,
+} from "@chase-sets/channels/server";
 import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
   collectNotificationOutboxContextNames,
@@ -180,7 +184,7 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeCatalogPictures } from "./native-catalog-jobs";
+import { nativeCatalogPictures, nativePictures } from "./native-catalog-jobs";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import { readsFirst } from "./native-group-order";
 import {
@@ -456,7 +460,10 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       // Closing an account here ends its TCGplayer extension's grant in Auth.
       connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
-        ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
+        ? {
+            channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace),
+            channelSaleCanceller: createChannelsWorkerExternalChannelSaleCanceller(pools.inventory, pools.marketplace),
+          }
         : {}),
       // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied,
       // and the SKUs it lists are linked once the seller's connector can read them.
@@ -539,6 +546,7 @@ const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
 const nativeJobGoogleShopping = nativeGoogleShopping(config);
 const nativeJobGoogleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
 const nativeJobCatalogPictures = nativeCatalogPictures(config.catalogAssetStorage, process.env);
+const nativeJobListingPictures = nativePictures(config.supportEvidenceStorage);
 const nativeJobEvidence = nativeEvidence(
   supportEvidenceCleanupHostPort.supportEvidenceCleanup,
   config.supportEvidenceStorage,
@@ -700,7 +708,14 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
   // What sellers may do with the eBay listings they have, as this worker's own Channels is told;
   // the host is told each only with the job that works by it.
-  ebayListings: { labels: config.ebayListingLabelsEnabled, stock: config.ebayListingStockEnabled },
+  ebayListings: {
+    labels: config.ebayListingLabelsEnabled,
+    stock: config.ebayListingStockEnabled,
+    photos: config.ebayListingPhotosEnabled,
+  },
+  // The bucket this worker keeps the photos of listings in; the host is told only with the job that
+  // brings those of eBay listings, while sellers may ask for them. Without it that job stays here.
+  ...(nativeJobListingPictures ? { listingPictures: nativeJobListingPictures } : {}),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,

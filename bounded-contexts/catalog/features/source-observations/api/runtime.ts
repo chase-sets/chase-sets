@@ -607,8 +607,6 @@ export function createSourceObservationRuntime(
     rolloutControlPolicy,
     providerAdapterRegistry,
     dryRunProofRegistry,
-    bulkReviewJobStore,
-    integrationJobStore,
     providerImport,
   });
 

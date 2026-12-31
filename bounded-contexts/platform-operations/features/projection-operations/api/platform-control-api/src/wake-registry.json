@@ -431,9 +431,12 @@
           "auth:auth-agent-order-webhook-projection",
           "checkout:checkout.payment-affordance-projection",
           "checkout:checkout.payment-summary-projection",
+          "fulfillment:fulfillment-payment-dispute-source-projection",
           "fulfillment:fulfillment-payment-fraud-source-projection",
           "marketplace:marketplace.buyer-payment-instrument-projection",
+          "notifications:notifications-payment-dispute-outbox-projection",
           "ordering:ordering-order-money-timeline-projection",
+          "ordering:ordering-order-payment-dispute-projection",
           "ordering:ordering-payment-capture",
           "payments:payments-account-risk-source-projection",
           "payments:payments-dispute-evidence-submission",
@@ -506,6 +509,7 @@
           "collections:collections-saved-list-valuation-projection",
           "marketplace:marketplace-managed-offer-reaction",
           "notifications:notifications-source-facts-outbox-projection",
+          "pricing:platform-policy-document-projection",
           "pricing:pricing-economics-overrides-projection",
           "pricing:pricing-forecast-ledger-projection",
           "pricing:pricing-repricing-evaluation-projection",
@@ -562,10 +566,10 @@
   },
   "migration": {
     "summary": {
-      "projectionCount": 215,
+      "projectionCount": 219,
       "statusCounts": [
-        { "status": "push-enabled", "count": 161 },
-        { "status": "push-eligible", "count": 54 },
+        { "status": "push-enabled", "count": 164 },
+        { "status": "push-eligible", "count": 55 },
         { "status": "disabled", "count": 0 },
         { "status": "opted-out", "count": 0 }
       ],
@@ -1576,6 +1580,19 @@
         "optOutReviewBy": null
       },
       {
+        "projectionKey": "fulfillment:fulfillment-payment-dispute-source-projection",
+        "targetContextName": "fulfillment",
+        "projectionName": "fulfillment-payment-dispute-source-projection",
+        "owner": "Fulfillment",
+        "status": "push-enabled",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 1,
+        "sourceContextNames": ["payments"],
+        "consumesDurableWakeIntents": true,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
         "projectionKey": "fulfillment:fulfillment-payment-fraud-source-projection",
         "targetContextName": "fulfillment",
         "projectionName": "fulfillment-payment-fraud-source-projection",
@@ -2408,6 +2425,19 @@
         "optOutReviewBy": null
       },
       {
+        "projectionKey": "notifications:notifications-payment-dispute-outbox-projection",
+        "targetContextName": "notifications",
+        "projectionName": "notifications-payment-dispute-outbox-projection",
+        "owner": "Notifications",
+        "status": "push-enabled",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 1,
+        "sourceContextNames": ["payments"],
+        "consumesDurableWakeIntents": true,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
         "projectionKey": "notifications:notifications-source-facts-outbox-projection",
         "targetContextName": "notifications",
         "projectionName": "notifications-source-facts-outbox-projection",
@@ -2542,6 +2572,19 @@
         "sourceContextCount": 3,
         "enabledSourceContextCount": 3,
         "sourceContextNames": ["payments", "platform-operations", "settlement"],
+        "consumesDurableWakeIntents": true,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
+        "projectionKey": "ordering:ordering-order-payment-dispute-projection",
+        "targetContextName": "ordering",
+        "projectionName": "ordering-order-payment-dispute-projection",
+        "owner": "Ordering",
+        "status": "push-enabled",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 1,
+        "sourceContextNames": ["payments"],
         "consumesDurableWakeIntents": true,
         "optOutReason": null,
         "optOutReviewBy": null
@@ -2971,6 +3014,19 @@
         "sourceContextCount": 1,
         "enabledSourceContextCount": 0,
         "sourceContextNames": ["fulfillment"],
+        "consumesDurableWakeIntents": false,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
+        "projectionKey": "pricing:platform-policy-document-projection",
+        "targetContextName": "pricing",
+        "projectionName": "platform-policy-document-projection",
+        "owner": "Pricing",
+        "status": "push-eligible",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 0,
+        "sourceContextNames": ["pricing"],
         "consumesDurableWakeIntents": false,
         "optOutReason": null,
         "optOutReviewBy": null

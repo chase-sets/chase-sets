@@ -58,7 +58,7 @@ use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{AccountPayment, OrderDetail, Orders as _, PaymentCalls as _, PaymentOrder, Side},
+    api::{AccountPayment, BuyerAction, OrderDetail, Orders as _, PaymentCalls as _, PaymentOrder, Side},
     app::{Shared, read_failed, url},
     auth::{PaymentBuyer, Session, Viewer},
     clock::Clock,
@@ -148,6 +148,8 @@ pub struct PaymentScreen {
     pub orders: Vec<PaymentOrder>,
     /// When the first of the orders is cancelled unpaid, while the payment waits for the buyer.
     pub deadline: Option<String>,
+    /// When the payment's dispute opened.
+    pub dispute_opened_at: Option<String>,
     pub support_details: bool,
     pub defaults: Option<Defaults>,
     /// A guest checkout's payment (`isGuestCheckoutPayment`).
@@ -209,9 +211,20 @@ impl PaymentScreen {
         WatchRoute::new(&self.payment.payment_id, Watch::default(), self.guest).href()
     }
 
-    /// Waiting for the buyer: the secure payment step is on the page.
+    /// Waiting for the buyer: the secure payment step is on the page, or the deposits to confirm.
     pub fn awaits_buyer(&self) -> bool {
         awaits_buyer(&self.payment)
+    }
+
+    /// The small bank deposits the buyer has to confirm before the money is taken. The buyer has
+    /// given Stripe the bank account by then, so the page asks for these and not for the payment
+    /// details again. Payments refuses another payment for the same orders while this one waits.
+    pub fn deposits(&self) -> Option<&BuyerAction> {
+        self.payment.buyer_action.as_ref().filter(|action| {
+            self.payment.status == "pending-confirmation"
+                && action.kind == "confirm-bank-deposits"
+                && action.url.starts_with("https://")
+        })
     }
 }
 
@@ -339,6 +352,21 @@ async fn deadline(config: &Shared, headers: &HeaderMap, payment: &AccountPayment
     }
 }
 
+/// When the payment's dispute opened. Only its orders keep that, each of them the same time: the
+/// payment's own `disputed_at` moves with every report. None also when the read is slow or fails.
+async fn dispute_opened_at(config: &Shared, headers: &HeaderMap, payment: &AccountPayment) -> Option<String> {
+    payment.disputed_at.as_ref()?;
+    let caller = config.platform.caller(headers, config.proto, None);
+    let order = tokio::time::timeout(DEADLINE_WAIT, caller.order(Side::Buyer, payment.order_ids.first()?)).await;
+    match order.ok()? {
+        Ok(order) => order.payment_dispute_opened_at,
+        Err(error) => {
+            tracing::warn!("when a payment's dispute opened could not be read: {error}");
+            None
+        }
+    }
+}
+
 /// What the page needs, read after `receipt`: the screen, or the page to answer instead.
 #[allow(clippy::too_many_arguments)]
 async fn read(
@@ -364,7 +392,11 @@ async fn read(
         Err(error) => return Err(Box::new(read_failed(req, Some(viewer), error, None))),
     };
     let caller = config.platform.caller(headers, config.proto, None);
-    let (orders, deadline) = tokio::join!(caller.payment_orders(&payment.order_ids), deadline(config, headers, &payment));
+    let (orders, deadline, dispute_opened_at) = tokio::join!(
+        caller.payment_orders(&payment.order_ids),
+        deadline(config, headers, &payment),
+        dispute_opened_at(config, headers, &payment),
+    );
     let orders = match orders {
         Ok(orders) => orders,
         Err(error) if guest && refused_access(&error) => return Err(Box::new(expired(req, Some(viewer)))),
@@ -392,6 +424,7 @@ async fn read(
         payment,
         orders,
         deadline,
+        dispute_opened_at,
         watch,
     })
 }

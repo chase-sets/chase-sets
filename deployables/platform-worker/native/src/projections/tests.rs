@@ -3152,6 +3152,9 @@ fn job_setting(s: &str) -> Option<String> {
     if s == jobs::EBAY_ENVIRONMENT || jobs::ON_REQUEST.iter().any(|asked| asked.variable == s) {
         return Some("off".into());
     }
+    if s == jobs::BRINGS_PHOTOS {
+        return Some("on".into());
+    }
     if s == jobs::EBAY_KEYRING {
         return Some(String::new());
     }
@@ -3165,7 +3168,8 @@ fn job_setting(s: &str) -> Option<String> {
     if s == jobs::PROMOTES_IN_PRODUCTION {
         return Some("off".into());
     }
-    if let Some(i) = jobs::PICTURES.iter().position(|name| *name == s) {
+    let mut pictures = [jobs::PICTURES, jobs::PHOTOS].into_iter();
+    if let Some(i) = pictures.find_map(|names| names.iter().position(|name| *name == s)) {
         return Some(PICTURES[i].into());
     }
     if s == jobs::EMAIL_PROVIDER {
@@ -3285,16 +3289,20 @@ fn job_socket(index: usize) -> String {
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
+    use chase_sets_auth_session_closure_recovery_runner::postgres as session_closures;
     use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
     use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
     use chase_sets_catalog_bulk_review_jobs_runner::postgres as catalog_reviews;
     use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
+    use chase_sets_catalog_recompute_jobs_runner::postgres as catalog_recomputes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_drift_runner::postgres as channel_drift;
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+    use chase_sets_channels_ebay_listing_comparison_runner::postgres as ebay_comparison;
     use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
+    use chase_sets_channels_ebay_listing_photos_runner::postgres as ebay_photos;
     use chase_sets_channels_ebay_listing_stock_runner::postgres as ebay_stock;
     use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
@@ -3308,9 +3316,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_discovery_google_shopping_sync_runner::postgres::{
         self as google_shopping, lanes as google_lanes,
     };
+    use chase_sets_fulfillment_carrier_event_retry_runner::postgres as carrier_events;
     use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
     use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
     use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
+    use chase_sets_inventory_checkout_hold_expiry_runner::postgres as checkout_holds;
     use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -3509,6 +3519,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "fulfillment.postage-operation-reconciliation.run"
             ),
             (
+                carrier_events::CarrierEventRetry::SCHEDULE.name,
+                "fulfillment.carrier-event-retry.run"
+            ),
+            (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
                 "channels.connector-liveness-sweep.run"
             ),
@@ -3589,8 +3603,20 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "job:channels.ebay-listing-stock.lane-1.run"
             ),
             (
+                ebay_photos::ListingPhotos::SCHEDULE.name,
+                "job:channels.ebay-listing-photos.lane-1.run"
+            ),
+            (
+                ebay_comparison::ListingComparison::SCHEDULE.name,
+                "channels.ebay-listing-comparison.run"
+            ),
+            (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
                 "inventory.channel-sku-rematch.run"
+            ),
+            (
+                checkout_holds::CheckoutHoldExpiry::SCHEDULE.name,
+                "inventory.checkout-hold-expiry.run"
             ),
             (
                 import_batches::ImportBatches::SCHEDULE.name,
@@ -3599,6 +3625,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 provider_scopes::ScopeRefresh::SCHEDULE.name,
                 "catalog.provider-scope-refresh.run"
+            ),
+            (
+                catalog_recomputes::ProductMeasureSweep::SCHEDULE.name,
+                "catalog.product-measure-sweep.run"
+            ),
+            (
+                catalog_recomputes::DisplayIdentityRecompute::SCHEDULE.name,
+                "catalog.display-identity-recompute.run"
             ),
             (
                 <catalog_authoring::Authoring as Lane>::SCHEDULE.name,
@@ -3647,6 +3681,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 webhooks::WebhookDispatch::SCHEDULE.name,
                 "auth.agent-webhook-dispatcher.run"
+            ),
+            (
+                session_closures::ClosureRecovery::SCHEDULE.name,
+                "auth.session-closure-recovery.run"
             ),
             (
                 dispatchers::Auth::SCHEDULE.name,
@@ -4034,10 +4072,16 @@ fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring()
     let [labels, stock] = jobs::ON_REQUEST.map(|asked| (asked.variable, None));
     for (job, one) in jobs::SELLING.iter().zip(&off) {
         let own = jobs::ON_REQUEST.iter().filter(|asked| asked.job == *job);
-        let more: Vec<_> = own.map(|asked| (asked.variable, None)).collect();
+        let mut more: Vec<_> = own.map(|asked| (asked.variable, None)).collect();
+        if *job == jobs::PHOTOGRAPHING {
+            more.extend(photo_settings());
+        }
         assert!(without(one, &more).unwrap().ebay.is_some());
     }
     let all = off.concat();
+    let without = |left: &[(&'static str, Option<&'static str>)]| {
+        without(&all, &[left, &photo_settings()].concat())
+    };
     let (environment, ring) = ((jobs::EBAY_ENVIRONMENT, None), (jobs::EBAY_KEYRING, None));
     for left in [
         &[labels, stock][..],
@@ -4046,12 +4090,64 @@ fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring()
         &[labels, environment, ring],
         &[environment, ring],
     ] {
-        assert!(without(&all, left).is_none());
+        assert!(without(left).is_none());
     }
     let none = [labels, stock, environment, ring];
-    assert!(without(&all, &none).unwrap().ebay.is_none());
+    assert!(without(&none).unwrap().ebay.is_none());
     let one = (id, Some("fixture-client"));
-    assert!(without(&all, &[labels, stock, environment, ring, one]).is_none());
+    assert!(without(&[labels, stock, environment, ring, one]).is_none());
+}
+
+/// Every setting of the job that brings photos, left out.
+fn photo_settings() -> Vec<(&'static str, Option<&'static str>)> {
+    let alone = [jobs::BRINGS_PHOTOS, jobs::PHOTOS_ENDPOINT];
+    let names = alone.into_iter().chain(jobs::PHOTOS);
+    names.map(|name| (name, None)).collect()
+}
+
+#[test]
+fn the_job_that_brings_photos_comes_with_where_they_go_while_sellers_may_ask_for_it() {
+    assert!(jobs::SELLING.contains(&jobs::PHOTOGRAPHING));
+    let read =
+        |edits: &[(&'static str, Option<&'static str>)]| Some(job_config(edits)?.listing_photos);
+    assert!(matches!(read(&[]), Some(Some(Some(_)))));
+    for name in jobs::PHOTOS {
+        for bad in [None, Some(""), Some("not this")] {
+            // Any words may be a key.
+            let is_key = name.ends_with("_KEY") || name.ends_with("_ID");
+            if !is_key || bad != Some("not this") {
+                assert!(read(&[(name, bad)]).is_none(), "{name} {bad:?}");
+            }
+        }
+    }
+    let endpoint = |text| read(&[(jobs::PHOTOS_ENDPOINT, Some(text))]);
+    assert!(endpoint("https://objects.example.test").is_some());
+    assert!(endpoint("http://objects.example.test").is_none());
+    for bad in [None, Some(""), Some("true")] {
+        assert!(read(&[(jobs::BRINGS_PHOTOS, bad)]).is_none(), "{bad:?}");
+    }
+
+    // None of it comes while sellers may not ask for it, nor without the job.
+    let brings = |value| (jobs::BRINGS_PHOTOS, value);
+    // The first of two edits of a setting counts.
+    let off = [&[brings(Some("off"))], &photo_settings()[..]].concat();
+    assert!(matches!(read(&off), Some(Some(None))));
+    let own = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::PHOTOGRAPHING, s));
+    let without = |more: &[(&'static str, Option<&'static str>)]| {
+        let gone = own.iter().map(|name| (name.as_str(), None));
+        let edits = more.iter().copied().chain(gone);
+        let edits: Vec<_> = edits.chain(photo_settings()).collect();
+        Some(job_config(&edits)?.listing_photos)
+    };
+    assert!(matches!(without(&[]), Some(None)));
+    assert!(without(&[brings(Some("off"))]).is_none());
+    for name in jobs::PHOTOS.into_iter().chain([jobs::PHOTOS_ENDPOINT]) {
+        assert!(without(&[(name, Some("on"))]).is_none(), "{name}");
+        assert!(
+            read(&[&[(name, Some("on"))], &off[..]].concat()).is_none(),
+            "{name}"
+        );
+    }
 }
 
 #[test]

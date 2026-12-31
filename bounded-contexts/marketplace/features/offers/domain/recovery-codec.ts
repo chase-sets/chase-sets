@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { DomainEventCodec } from "@chase-sets/event-core/codec";
-import type { MarketplaceOfferEvent } from "./domain";
+import { MAX_OFFER_TEXT_LENGTH, type MarketplaceOfferEvent } from "./domain";
 import { offerEvidenceSnapshotSchema } from "./evidence-snapshot-schema";
 
-const id = z.string().min(1).max(1024);
+const id = z.string().min(1).max(MAX_OFFER_TEXT_LENGTH);
 const version = z.number().int().positive().safe();
 const currency = z
   .string()

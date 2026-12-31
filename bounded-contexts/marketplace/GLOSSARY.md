@@ -222,7 +222,7 @@ A Listing **offers everything in stock** (`followsStock`) when its seller sets n
 
 ## Sold-Out Quantity
 
-A **Sold-Out Quantity** is a quantity the seller set that Orders and channel sales have used up. Its Listing is paused with the reason `quantity-sold`, offers nothing even while Inventory still has stock, and keeps its last quantity cap only as a record. It goes back on sale when a cancelled Order gives units back or the seller sets a new quantity, unless something else keeps it off sale. It isn't an [Inventory-Capacity Pause](#inventory-capacity-pause): stock coming back doesn't end it.
+A **Sold-Out Quantity** is a quantity the seller set that Orders and channel sales have used up. Its Listing is paused with the reason `quantity-sold`, offers nothing even while Inventory still has stock, and keeps its last quantity cap only as a record. It goes back on sale when a cancelled Order or a cancelled channel sale gives units back or the seller sets a new quantity, unless something else keeps it off sale. It isn't an [Inventory-Capacity Pause](#inventory-capacity-pause): stock coming back doesn't end it.
 
 ## Unlisted Stock Review
 
@@ -238,7 +238,7 @@ A **Fee Lock** is the immutable Commercial Terms formula snapshot bound to a Lis
 
 ## Fee-Lock Tranche
 
-A **Fee-Lock Tranche** is a contiguous quantity of units on one Listing that shares one Fee Lock. Listing creation makes the first tranche. Increasing quantity adds a tranche at current Commercial Terms without changing earlier tranches. Quantity reductions retire the most recently added units first, and retired capacity never regains its former lock. Units an Order or a channel sale takes from a quantity the seller set also leave the newest tranche first; if an Order is cancelled before it ships, they return with the terms they had.
+A **Fee-Lock Tranche** is a contiguous quantity of units on one Listing that shares one Fee Lock. Listing creation makes the first tranche. Increasing quantity adds a tranche at current Commercial Terms without changing earlier tranches. Quantity reductions retire the most recently added units first, and retired capacity never regains its former lock. Units an Order or a channel sale takes from a quantity the seller set also leave the newest tranche first; if an Order is cancelled before it ships, or the channel cancels its whole order, they return with the terms they had.
 
 ## Lock-Preserving Mutation
 

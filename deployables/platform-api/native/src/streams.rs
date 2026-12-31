@@ -34,8 +34,11 @@ use tokio::{
 
 /// The routes that answer with a stream. Without the platform's own database they stay with the
 /// TypeScript API.
-pub const ROUTES: [&str; 8] = [
+pub const ROUTES: [&str; 11] = [
     "/api/catalog/bulk-authoring-jobs/{jobId}/events",
+    "/api/catalog/source-observations/bulk-jobs/{jobId}/events",
+    "/api/catalog/source-observations/integration-jobs/{jobId}/events",
+    "/api/inventory/import-batches/jobs/{jobId}/events",
     "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
     "/api/marketplace/account/recommendation-jobs/{jobId}/events",
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
@@ -361,6 +364,7 @@ pub fn known(actor: Actor) -> (Caller, Acting) {
         membership_id: actor.membership_id,
         role_key: actor.role_key,
         session_id: (actor.provenance == Provenance::Session).then_some(actor.session_id),
+        withheld: actor.withheld,
         grant_id: actor.agent_grant_id,
         signed_in_at: actor.signed_in_at,
         scopes: actor.agent_scopes,
