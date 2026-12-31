@@ -107,12 +107,12 @@ fn an_order_becomes_the_incumbents_rows() {
         ]
     };
     assert_eq!(
-        message.enqueues(&row, NOW),
+        message.enqueues(&row, PROJECTION, NOW),
         [expected("email", 1, email), expected("web", 2, &web)]
     );
     let mut untraced = row;
     untraced.trace_id = None;
-    assert_eq!(message.enqueues(&untraced, NOW)[0][5], "evt_1");
+    assert_eq!(message.enqueues(&untraced, PROJECTION, NOW)[0][5], "evt_1");
 }
 
 #[test]

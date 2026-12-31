@@ -182,6 +182,11 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "No candidates match the current page filters. Scope actions still apply across the scope.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.bulk.jumpToConflicts": "Jump to conflicts",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.bulk.promoteAll": "Promote all ready",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.bulk.promotionQueued":
+    "A promotion of this scope is already queued.",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.bulk.promotionRunning":
+    "A promotion of this scope is already running.",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.bulk.promotionLink": "Show how far it is",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.bulk.promoteAll.skip":
     "{count} on this page need review. Promotion skips candidates that are not ready.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.mergeCandidates.bulk.summary.conflict":
