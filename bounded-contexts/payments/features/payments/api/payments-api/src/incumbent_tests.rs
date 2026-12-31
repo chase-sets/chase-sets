@@ -14,6 +14,7 @@ const RUNTIME: &str = include_str!("../../runtime.ts");
 const TRANSACTION: &str = include_str!("../../webhook-transaction.ts");
 const FEES: &str = include_str!("../../marketplace-checkout-fee-policy.ts");
 const AFFORDANCES: &str = include_str!("../../checkout-affordances.ts");
+const DISPUTES: &str = include_str!("../../payment-dispute-read.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const ORDER_QUERIES: &str =
@@ -121,7 +122,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "const sellerPaymentFields",
             "\n/** A payment as its start",
-            0x36b6_1356_aa6c_55b7,
+            0x9e64_e9f2_c6a9_adfa,
         ),
         (
             RUNTIME,
@@ -151,7 +152,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async getAccountPayment(paymentId, accountId, readProcessorStatus) {",
             "\n    },\n",
-            0x7302_b51d_7b73_57c2,
+            0x76d3_3a59_d237_822e,
         ),
         (
             RUNTIME,
@@ -260,6 +261,24 @@ fn the_typescript_is_the_one_this_follows() {
             "function mergeRefundedOrderAmounts(",
             "\n}\n",
             0xe67c_560a_5670_08fb,
+        ),
+        (
+            DOMAIN,
+            "function disputeLifecycleStateFromProviderStatus(",
+            "\n}\n",
+            0xbe53_2866_8708_4a23,
+        ),
+        (
+            DOMAIN,
+            "const disputeIsDecided",
+            "\n/** The code of a refund that has to wait",
+            0xd53d_5b87_a7c1_8dc6,
+        ),
+        (
+            DISPUTES,
+            "export function paymentDisputeAnswer(",
+            "\n}\n",
+            0x2538_33d1_73cf_d0c2,
         ),
         (
             DOMAIN,

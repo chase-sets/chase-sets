@@ -22,10 +22,18 @@ impl Cents {
         }
     }
 
+    pub fn cents(self) -> i128 {
+        self.0
+    }
+
     /// `normalizeMoneyAmount` with `allowZero`. A value that is not text has
     /// no `trim`.
     pub fn parse(value: Option<&Value>) -> Result<Self, Stop> {
-        let text = value.and_then(Value::as_str).ok_or(Stop::Poison)?;
+        Self::read(value.and_then(Value::as_str).ok_or(Stop::Poison)?)
+    }
+
+    /// `moneyToCents`
+    pub fn read(text: &str) -> Result<Self, Stop> {
         let text = js::trim(text);
         let (whole, fraction) = text.split_once('.').unwrap_or((text, "00"));
         let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
