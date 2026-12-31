@@ -1,12 +1,12 @@
 //! Whether a seller's TCGplayer sales are recorded by themselves, and the orders the seller has to look
-//! at: `tcgplayer-orders/read-model/absorption.ts` and `orders-to-check.ts`.
+//! at: `tcgplayer-orders/read-model/absorption.ts` and `orders-to-check.ts`. What changes them is in
+//! `sale_changes.rs`.
 
-use crate::{Row, coded, column, count, iso, joined, millis, refused, text, told, unkept, whole};
-use chase_sets_api_mounts::{
-    Answer, Caller, Failed,
-    rows::{self, Bind},
+use crate::{
+    Row, coded, column, count, iso, joined, millis, read_on, refused, text, told, unkept, whole,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_api_mounts::{Answer, Caller, Failed, rows};
+use chase_sets_event_store::{Param, Pool, Session, Type};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -80,19 +80,20 @@ pub async fn status(db: &Pool, caller: &Caller, id: &str) -> Result<Answer, Fail
     if !caller.may("orders.view") {
         return Ok(refused(StatusCode::FORBIDDEN, "authorization_forbidden"));
     }
-    let told = read(db, &caller.account_id, id).await?;
+    let told = read(&mut db.session().await?, &caller.account_id, id).await?;
     let missing = || coded(StatusCode::NOT_FOUND, "connection-not-found");
     Ok(unkept(told.map_or_else(missing, Answer::ok), "no-store"))
 }
 
-async fn read(db: &Pool, account: &str, id: &str) -> Result<Option<Value>, Failed> {
-    let binds = [Bind::Text(id), Bind::Text(account)];
-    let reading = rows::all(db, READING, &binds).await?;
+/// `readAutomaticSalesStatus`, on one connection, which may be in the transaction that changed it.
+pub async fn read(session: &mut Session, account: &str, id: &str) -> Result<Option<Value>, Failed> {
+    let binds: [Param<'_>; 2] = [(&id, Type::TEXT), (&account, Type::TEXT)];
+    let reading = read_on(session, READING, &binds).await?;
     let Some(reading) = reading.first() else {
         return Ok(None);
     };
-    let cutoff = rows::all(db, CUTOFF, &[Bind::Text(id)]).await?;
-    let to_check = to_check(db, account, id).await?;
+    let cutoff = read_on(session, CUTOFF, &binds[..1]).await?;
+    let to_check = to_check(session, account, id).await?;
     told_of(reading, cutoff.first(), to_check).map(Some)
 }
 
@@ -259,14 +260,14 @@ impl Name {
 }
 
 /// `readOrdersToCheck`
-async fn to_check(db: &Pool, account: &str, id: &str) -> Result<Value, Failed> {
-    let binds = [
-        Bind::Text(account),
-        Bind::Text(id),
-        Bind::Text(PULL),
-        Bind::Whole(ORDERS),
+async fn to_check(session: &mut Session, account: &str, id: &str) -> Result<Value, Failed> {
+    let binds: [Param<'_>; 4] = [
+        (&account, Type::TEXT),
+        (&id, Type::TEXT),
+        (&PULL, Type::TEXT),
+        (&ORDERS, Type::INT8),
     ];
-    let found = rows::all(db, CHECK, &binds).await?;
+    let found = read_on(session, CHECK, &binds).await?;
     let orders: Vec<Order<'_>> = found.iter().map(Order::of).collect::<Result<_, _>>()?;
     let mut skus: Vec<&str> = Vec::new();
     for sku in orders
@@ -280,8 +281,12 @@ async fn to_check(db: &Pool, account: &str, id: &str) -> Result<Value, Failed> {
     }
     let mut names = HashMap::new();
     if !skus.is_empty() {
-        let binds = [Bind::Text(id), Bind::Texts(&skus), Bind::Whole(SNAPSHOTS)];
-        for row in rows::all(db, NAMES, &binds).await? {
+        let binds: [Param<'_>; 3] = [
+            (&id, Type::TEXT),
+            (&skus, Type::TEXT_ARRAY),
+            (&SNAPSHOTS, Type::INT8),
+        ];
+        for row in read_on(session, NAMES, &binds).await? {
             names.insert(text(&row, "sku_id")?.to_owned(), Name::of(&row)?);
         }
     }

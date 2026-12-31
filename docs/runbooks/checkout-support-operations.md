@@ -242,6 +242,14 @@ open. Resume the recorded refund instead (step 4).
 1. Read the refund effect row for the order
    (`payments_order_cancellation_refund_effects` or
    `payments_support_refund_effects`):
+   - `processing` with `attempts` at zero means the refund is reserved and the
+     processor has not been asked for it yet. Where the native host decides
+     refunds, the next Payment reconciliation pass asks: they are 5 minutes
+     apart, longer while a release replaces the worker. Nothing needs doing in
+     the first 15 minutes. After that, look at the latest row of kind
+     `payments` in `payments_reconciliation_runs`. When it is older than 15
+     minutes the job is not running, so look at the worker. When it is newer,
+     read its attention items, and escalate if none of them names the refund.
    - `processing` with `attempts` above zero means the processor has not
      confirmed the refund yet. Payment reconciliation submits it again, a
      little later each time (5 minutes at first, an hour at most).

@@ -9,6 +9,9 @@ export const customerFeedback: Subject = {
     "customer-feedback": [
       `SELECT ON customer_feedback_csat_invitations, customer_feedback_csat_analytics_facts,
         customer_feedback_feedback_cases, customer_feedback_case_attention, customer_feedback_attention_digest_runs`,
+      "SELECT ON platform_policy_documents",
+      "SELECT, INSERT, UPDATE ON customer_feedback_csat_export_audits",
+      "SELECT, INSERT ON customer_feedback_csat_export_artifacts",
       "SELECT, INSERT ON event_store_events",
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
