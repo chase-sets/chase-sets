@@ -13210,7 +13210,7 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
         ("open", "Your bank decides how the dispute ends.", "don’t ship it yet."),
         ("won", "Your bank closed it without returning the money.", "you can now."),
         ("lost", "returned the disputed amount.", "don’t ship it."),
-        ("inquiry_done", "If we refund only part of this payment", "A refund of only part of the payment waits"),
+        ("inquiry_done", "If you paid for several orders together, this refund waits", "A refund of only part of the payment waits"),
         ("open_done", "Any refund from us waits until then.", "Any refund to the buyer waits until the bank has decided."),
         ("won_done", "Your bank closed it without returning the money.", "without returning the money to the buyer."),
         ("lost_done", "returned the disputed amount.", "The bank returned the money to the buyer. "),

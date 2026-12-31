@@ -1268,7 +1268,7 @@
       "ended_on": "Ended {day}.",
       "inquiry_title": "Your bank asked about this payment",
       "inquiry": "Your order goes on as usual. If we refund only part of this payment, that waits until your bank has closed its question.",
-      "inquiry_done": "If we refund only part of this payment, that waits until your bank has closed its question.",
+      "inquiry_done": "If you paid for several orders together, this refund waits until your bank has closed its question.",
       "open_title": "This payment is disputed",
       "open": "Your bank decides how the dispute ends. Any refund from us waits until then.",
       "ended_title": "The dispute has ended",
