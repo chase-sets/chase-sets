@@ -41,5 +41,6 @@ export function pokemonCardEnglishName(card: unknown): PokemonCardEnglishName | 
   if (!species || !printed.startsWith(species.japanese)) return null;
   const suffix = printed.slice(species.japanese.length).trimStart();
   if (suffix === "") return { text: species.english, dexId: number as number, suffix: null };
-  return nameSuffixes.has(suffix) ? { text: `${species.english} ${suffix}`, dexId: number as number, suffix } : null;
+  if (!nameSuffixes.has(suffix)) return null;
+  return { text: [species.english, suffix].join(" "), dexId: number as number, suffix };
 }
