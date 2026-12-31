@@ -72,7 +72,7 @@ const home = {
   email: "marlow@example.test",
 };
 /** The buyer has seen whatever changed, and names a fee nobody told them. */
-const usual = {
+export const usual = {
   shippingAddress: home,
   acknowledgedMaterialChanges: true,
   paymentMethodCategory: "card",
@@ -80,17 +80,17 @@ const usual = {
 };
 const buyers = ["owner", "stranger", "checkout guest"] as const;
 const writes = ["checkout", "inventory", "ordering", "marketplace", "payments"] as const;
-const required = "payment_quote_required";
+export const required = "payment_quote_required";
 const stale = "fulfillment_preview_stale";
 
 const route = (opened: string) => `${sessions}/${opened}/confirm`;
-const confirm = (bench: Bench, opened: string, body: unknown = usual, caller: CallerName = "owner") =>
+export const confirm = (bench: Bench, opened: string, body: unknown = usual, caller: CallerName = "owner") =>
   post(bench, route(opened), body, caller);
-const says = ({ carriers }: Bench, script: Script = {}) => {
+export const says = ({ carriers }: Bench, script: Script = {}) => {
   for (const side of sides) carriers![side].says(script);
 };
 /** Gives the next event the same position on both sides, wherever a confirmation stores one. */
-const level = async (bench: Bench) => {
+export const level = async (bench: Bench) => {
   for (const context of writes) await align(bench, context);
 };
 /** What the workers have to hear of before an order can be paid. */
@@ -159,13 +159,13 @@ const payments = (bench: Bench) =>
       ({ method, path }) => method === "POST" && /^\/v1\/(?:checkout\/sessions|payment_intents)$/u.test(path),
     );
 const ofSession = (opened: string) => `stream_id = 'checkout.session-${opened}'`;
-const kindsOf = async (bench: Bench, context: DatabaseName, type: string) => {
+export const kindsOf = async (bench: Bench, context: DatabaseName, type: string) => {
   const sql = "SELECT count(*)::int AS count FROM event_store_events WHERE event_type = $1";
   return (await bench.databases.on("native", context).query<{ count: number }>(sql, [type])).rows[0]!.count;
 };
 
 /** Whoever is refused is told so. */
-async function refused(
+export async function refused(
   bench: Bench,
   name: string,
   status: number,
@@ -178,7 +178,7 @@ async function refused(
   await same(bench, name);
   return answers;
 }
-const feeOf = (answers: Answers) =>
+export const feeOf = (answers: Answers) =>
   answers.typescript.json<Fee>().marketplace_checkout_fee?.quote_fingerprint ?? "no fee was told";
 
 /** Every kind of caller, of a checkout nobody has. */
@@ -280,7 +280,7 @@ async function pays(bench: Bench, name: string, opened: string, caller: CallerNa
   return right;
 }
 /** Confirmed at the right fee, and again at either host, with one payment for all of it. */
-async function paid(bench: Bench, name: string, opened: string, caller: CallerName, body: Row) {
+export async function paid(bench: Bench, name: string, opened: string, caller: CallerName, body: Row) {
   const { compare, at } = bench;
   stripeOf(bench).answers([], makes());
   const ask = confirm(bench, opened, body, caller);

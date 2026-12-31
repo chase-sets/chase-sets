@@ -1,0 +1,13 @@
+import { describeParity } from "./native-parity/spec";
+
+const large = () => import("./native-parity/checkout-large");
+
+describeParity(
+  "the native host confirms a checkout of 250 cards",
+  async () => (await import("./native-parity/checkout-large")).checkoutLarge,
+  {
+    "from one seller": async () => (await large()).from(1),
+    "from 25 sellers": async () => (await large()).from(25),
+    "from 250 sellers": async () => (await large()).from(250),
+  },
+);
