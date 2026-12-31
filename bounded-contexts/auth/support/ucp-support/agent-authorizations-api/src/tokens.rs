@@ -12,7 +12,7 @@ use crate::{
 use chase_sets_api_mounts::{Answer, Call, Failed, rows};
 use chase_sets_event_store::{Param, Session, Type, column as at, room};
 use chase_sets_identity_api::for_auth::{close, delegation, drive};
-use chase_sets_owner_writes::Failure;
+use chase_sets_owner_writes::{Failure, Status};
 use chase_sets_projection_runner::{
     postgres::row::node_row,
     time::{self, Parsed},
@@ -101,19 +101,35 @@ async fn rotate(session: &mut Session, by: &Rotation, id: &str) -> Result<Option
     row.map_err(|_| rows::unread())
 }
 
+/// Another store still has to close the grant. It is asked again with the next try.
+fn waits(why: &str) -> Answer {
+    let why = format!("Configuration epoch: Identity delegation writer {why}");
+    Answer::error(StatusCode::CONFLICT, "conflict", &why)
+}
+
 /// Two tries at the most, and between them the other stores are asked to close the key.
-async fn rotated(of: &AgentAuthorizations, by: &Rotation) -> Result<Option<Fields>, Failed> {
+async fn rotated(
+    of: &AgentAuthorizations,
+    by: &Rotation,
+) -> Result<Result<Option<Fields>, Answer>, Failed> {
     let key = match try_once(of, by).await? {
-        Tried::Done(grant) => return Ok(grant),
+        Tried::Done(grant) => return Ok(Ok(grant)),
         Tried::Closing(key) => key,
     };
     let closure = drive(&of.identity, &of.marketplace, &key).await;
-    if closure.map_err(failed)?.pending.is_empty()
-        && let Tried::Done(grant) = try_once(of, by).await?
-    {
-        return Ok(grant);
+    let closure = closure.map_err(failed)?;
+    if !closure.pending.is_empty() {
+        let status = match closure.status {
+            Status::Open => "OPEN",
+            Status::Pending => "PENDING",
+            Status::Blocked => "BLOCKED",
+        };
+        return Ok(Err(waits(&format!("{status}: {key}; retry after closure"))));
     }
-    Err(Failed("another store still has to close a grant".into()))
+    Ok(match try_once(of, by).await? {
+        Tried::Done(grant) => Ok(grant),
+        Tried::Closing(_) => Err(waits("PENDING: closure changed during retry")),
+    })
 }
 
 pub async fn token(of: &AgentAuthorizations, call: Call) -> Result<Answer, Failed> {
@@ -156,8 +172,10 @@ pub async fn token(of: &AgentAuthorizations, call: Call) -> Result<Answer, Faile
         refresh_ends: after(lifetimes.refresh_ms)?,
         now: after(0)?,
     };
-    let Some(grant) = rotated(of, &by).await? else {
-        return invalid("invalid_grant", "Refresh token is invalid or expired.");
+    let grant = match rotated(of, &by).await? {
+        Ok(Some(grant)) => grant,
+        Ok(None) => return invalid("invalid_grant", "Refresh token is invalid or expired."),
+        Err(waits) => return Ok(waits),
     };
     let scopes = grants::scopes(&grant["scopes"]);
     if scopes.is_empty() {

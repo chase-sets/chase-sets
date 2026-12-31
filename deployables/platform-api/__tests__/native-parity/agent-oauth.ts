@@ -4,7 +4,7 @@ import { minted } from "./agent-authorizations";
 import { asking, callback, renewed, renewing, type Renewed } from "./agent-authorizations-subject";
 import type { Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
-import { strike } from "./collections-failures";
+import { strike, type Caught } from "./collections-failures";
 import { readable, type Answer, type Answers, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { relied, without } from "./identity-memberships";
@@ -522,7 +522,7 @@ export async function renewals(bench: Bench) {
   await relied(bench, `delegation/${renewed.relied}`);
   await without(bench, "event_configuration_guard_history", async () => {
     for (const door of ["front", "back"] as const)
-      await compare.same(`a renewal Marketplace cannot confirm, ${door}`, 500, renew(renewing.relied)(bench), { door });
+      await compare.same(`a renewal Marketplace cannot confirm, ${door}`, 409, renew(renewing.relied)(bench), { door });
   });
   const after = await good("a renewal Marketplace confirms", renew(renewing.relied)(bench));
   await good("a renewal of that one", renew(after)(bench));
@@ -547,7 +547,12 @@ export async function renewals(bench: Bench) {
   };
   const struck = renew(renewing.struck)(bench)("native");
   await strike(bench, "identity", "a renewal that is not stored", struck, renewing_, false);
-  await strike(bench, "identity", "a renewal that is stored", struck, renewing_, true);
+  const committing: Caught = {
+    ...renewing_,
+    kind: "CONSTRAINT",
+    on: `AFTER UPDATE ON ${grants_} DEFERRABLE INITIALLY DEFERRED`,
+  };
+  await strike(bench, "identity", "a renewal that is stored", struck, committing, true);
   const lost = await compare.alone("a renewal", "typescript", struck, "front", 200);
   const { access_token, refresh_token } = lost.json<Tokens>();
   minted.push(access_token, refresh_token);

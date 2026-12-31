@@ -41,7 +41,7 @@ pub const KEEP_CODE: &str = "INSERT INTO identity_ucp_oauth_authorization_codes 
          state, code_challenge, code_challenge_method, expires_at
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12::timestamptz)";
 pub const ENDED: &str = "SELECT 1 FROM auth_first_contact_proofs
-     WHERE user_id = $1 AND ended_earlier AND ($2::timestamptz IS NULL OR proven_at >= $2)";
+     WHERE user_id = $1 AND ended_earlier AND ($2::timestamptz IS NULL OR proven_at >= $2::timestamptz)";
 
 const MINUTE_MS: i64 = 60 * 1000;
 /// How long a person has to decide.

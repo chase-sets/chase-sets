@@ -117,7 +117,7 @@ async function seedGrants(auth: NonNullable<Pools["auth"]>, identity: NonNullabl
       client_id: client.local,
       client_name: "",
       client_uri: "",
-      webhook_callback_url: "http://127.0.0.1:9000/orders",
+      webhook_callback_url: "https://10.0.0.8/orders",
       webhook_signing_secret: "short",
       webhook_signing_secret_created_at: null,
     },

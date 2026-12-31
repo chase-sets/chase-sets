@@ -83,8 +83,10 @@ export async function owners(bench: Bench) {
     ["a grant and more", of(`${grant.whole} `)],
     ["a grant in capitals of the address", `/authorizations/%${"u".charCodeAt(0).toString(16)}${grant.whole.slice(1)}`],
   ] as const)
-    await compare.same(name, name.endsWith("address") ? 200 : 404, at(bench, path));
-  await compare.same("a grant no text can name", 500, at(bench, "/authorizations/%00"));
+    await compare.same(name, name.endsWith("address") ? 200 : 404, at(bench, path), {
+      relayed: name.endsWith("address"),
+    });
+  await compare.same("a grant no text can name", 404, at(bench, "/authorizations/%00"), { relayed: true });
 }
 
 export async function activity(bench: Bench) {

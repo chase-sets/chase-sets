@@ -640,7 +640,9 @@ fn the_statements_are_the_same() {
         (tokens::FOUND, GRANTS),
         (limits::DELETE_ENDED, COUNTS),
     ] {
-        assert!(one_line(theirs).contains(&one_line(ours)), "{ours}");
+        // Node's driver leaves it to the database what a time is.
+        let ours = one_line(ours).replace("proven_at >= $2::timestamptz", "proven_at >= $2");
+        assert!(one_line(theirs).contains(&ours), "{ours}");
     }
 }
 

@@ -49,10 +49,9 @@ pub async fn told(
 }
 
 fn one(call: &Fields) -> Value {
-    let outcome = match call["outcome"].as_str() {
-        Some(known @ ("allowed" | "denied")) => known,
-        _ => "failed",
-    };
+    let outcome = call["outcome"].as_str();
+    let outcome = outcome.filter(|it| ["allowed", "denied"].contains(it));
+    let outcome = outcome.unwrap_or("failed");
     json!({
         "id": call["id"],
         "occurred_at": call["occurred_at"],

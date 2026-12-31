@@ -54,7 +54,7 @@ though the TypeScript API takes one. Of several addresses a name stands for each
 11. An agent may operate the platform only for an operator who signed in within the last ten minutes. Their membership
     is read from its history each time.
 12. New tokens end the old ones in one statement, so of several requests with one token one gets new ones. Marketplace is
-    asked first to stop what rests on the grant. While it does not answer, that is 500 and the old token stays good. A
+    asked first to stop what rests on the grant. While it does not answer, that is 409 and the old token stays good. A
     platform that did not get its answer has to be linked anew, as with the TypeScript API.
 13. Tokens, codes and the consent's own token are stored as their SHA-256 only.
 14. No answer to `POST /token` may be kept: each has `Cache-Control: no-store` and `Pragma: no-cache`, a failure too.

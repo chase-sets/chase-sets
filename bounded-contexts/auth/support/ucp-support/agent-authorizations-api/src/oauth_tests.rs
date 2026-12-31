@@ -193,7 +193,7 @@ async fn only_so_many_documents_are_read_at_once() {
     let began = Instant::now();
     assert!(clients::place(&places).await.is_none());
     assert!(began.elapsed() >= clients::DOCUMENT_LIMIT);
-    let (next, _) = tokio::join!(clients::place(&places), async { taken.pop() });
+    let (next, _) = tokio::join!(clients::place(&places), async { drop(taken.pop()) });
     assert!(next.is_some());
 
     let told = clients::busy();
