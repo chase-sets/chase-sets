@@ -109,8 +109,7 @@ export async function invitedAgreeing(bench: Bench) {
   ] as const satisfies readonly Brought[]) {
     const one = await invite(bench);
     const attempt = by(one, password(), { registrationConsent });
-    for (const door of doors)
-      await refused(bench, `${name}, invited, ${door}`, 400, old, accept(bench, attempt), door);
+    for (const door of doors) await refused(bench, `${name}, invited, ${door}`, 400, old, accept(bench, attempt), door);
     await went(bench, `${name}, invited`, attempt, 0);
     await codes.made(bench, `${name}, invited`, one.email, 0);
     const again = { ...attempt, body: () => ({ ...attempt.body("native"), registrationConsent: undefined }) };
@@ -124,8 +123,7 @@ export async function invitedAgreeing(bench: Bench) {
   ] as const satisfies readonly (readonly [...Brought, string])[]) {
     const one = await invite(bench);
     const attempt = by(one, password(), { registrationConsent });
-    for (const door of doors)
-      await refused(bench, `${name}, invited, ${door}`, 400, why, accept(bench, attempt), door);
+    for (const door of doors) await refused(bench, `${name}, invited, ${door}`, 400, why, accept(bench, attempt), door);
     await went(bench, `${name}, invited`, attempt, 2);
     await codes.made(bench, `${name}, invited`, one.email, 0);
     const right = { resolution: signed(), affirmed: true };
