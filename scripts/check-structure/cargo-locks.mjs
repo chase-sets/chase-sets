@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { gitListingOptions } from "../lib/git-listing.mjs";
 import { parseCargoToml, TomlError } from "./cargo-toml.mjs";
 
 // A manifest or lock file that says nothing about its lock file, because it is absent or not understood.
@@ -156,9 +157,10 @@ export function staleCargoLocks({ files, read }) {
 }
 
 export function trackedCargoFiles(root) {
-  const files = execFileSync("git", ["ls-files", "-z", "--", "*Cargo.toml", "*Cargo.lock"], {
-    cwd: root,
-    encoding: "utf8",
-  });
+  const files = execFileSync(
+    "git",
+    ["ls-files", "-z", "--", "*Cargo.toml", "*Cargo.lock"],
+    gitListingOptions({ cwd: root, encoding: "utf8" }),
+  );
   return { files: files.split("\0").filter(Boolean), read: (file) => readFileSync(path.join(root, file), "utf8") };
 }
