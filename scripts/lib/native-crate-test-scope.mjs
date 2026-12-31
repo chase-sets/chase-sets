@@ -371,9 +371,9 @@ const slowCrateSeconds = {
   "deployables/platform-worker/native": 81,
 };
 
-// The crates one job tests: all of them ("1/1"), or one of two halves ("1/2", "2/2") that take about equally long. The
-// selection is sorted, so cutting it once keeps most of a context's crates together, and only the packages both halves
-// use are compiled twice.
+// The crates one job tests: all of them ("1/1"), or one of two halves ("1/2", "2/2"). The selection is sorted, so cutting
+// it once keeps most of a context's crates together. For 312 crates the first half is 140 seconds longer by the median
+// times, which is about what the second half needs to compile the packages both use once more.
 export function nativeCratesOfPart(crates, part) {
   if (part === "1/1") return crates;
   if (part !== "1/2" && part !== "2/2") throw new Error("Native Crate Tests has no part '" + part + "'.");
