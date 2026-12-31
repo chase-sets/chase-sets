@@ -1,6 +1,7 @@
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { Bench, Fixture } from "./bench";
 import { accounts, id, insert } from "./callers";
+import { carts } from "./checkout-cart-fixtures";
 import { seedCheckout, sessionId } from "./checkout-fixtures";
 import { sides, type ContextUrls } from "./databases";
 import { composeTypeScriptApi } from "./hosts";
@@ -110,6 +111,8 @@ export async function seedCheckoutEntry(urls: ContextUrls): Promise<Fixture> {
   const api = composeTypeScriptApi(urls);
   try {
     const { checkout, ordering, inventory } = api.pools;
+    // What the stranger had before they signed in is of cards that only Checkout knows.
+    await checkout.query("DELETE FROM checkout_cart_line_pages WHERE buyer_account_id = $1", [carts.ofStranger]);
     for (const [n, by] of Object.values(seller).entries())
       await insert(checkout, "checkout_seller_accounts", {
         account_id: by,
