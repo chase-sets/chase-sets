@@ -123,6 +123,17 @@ impl Order {
     }
 }
 
+/// The USPS rate of a shipment for a service by any of its names.
+pub(crate) fn rate_for<'a>(shipment: &'a Value, asked: &str) -> Option<&'a Value> {
+    let service = service(asked);
+    let is = |rate: &Value, field: &str, name: &str| {
+        let text = rate.get(field).and_then(Value::as_str);
+        text.is_some_and(|text| text.to_lowercase() == name)
+    };
+    let mut rates = shipment.get("rates")?.as_array()?.iter();
+    rates.find(|rate| is(rate, "carrier", "usps") && is(rate, "service", &service))
+}
+
 /// `isInsuredAsAsked`
 pub(crate) fn insured(asked: &str, shipment: &Value) -> bool {
     covers(asked, shipment.get("insurance").and_then(Value::as_str))

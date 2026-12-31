@@ -6,8 +6,10 @@ use serde_json::{Value, json};
 use std::{sync::OnceLock, time::Duration};
 
 pub use order::Order;
+pub use reviewed::{Declined, Missed, Reviewed};
 
 mod order;
+mod reviewed;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +25,9 @@ pub const BUY_LIMIT: Duration = Duration::from_secs(30);
 
 /// The longest a `purchase` may take: the shipment and its rates, then the label.
 pub const PURCHASE_LIMIT: Duration = LIMIT.saturating_add(BUY_LIMIT);
+
+/// The longest a `buy_reviewed` may take: its shipment, the label, and its shipment again.
+pub const REVIEWED_LIMIT: Duration = PURCHASE_LIMIT.saturating_add(LIMIT);
 
 /// The most requests one `refund` makes: how it stands, the refund, how it stands.
 pub const REFUND_REQUESTS: u32 = 3;
