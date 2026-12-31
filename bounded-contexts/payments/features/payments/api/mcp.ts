@@ -240,8 +240,9 @@ export function createPaymentMcpHandlers(
       };
     }
 
-    // Expose only display-safe facts. The provider payment-method reference and fingerprint are
-    // never returned — a PM reference must not appear in tool results unredacted.
+    // Expose only display-safe facts. The fingerprint and the provider's reference as a field of its own stay out.
+    // The instrument id is made from that reference (sci_pm_...): it is no secret, and nothing can be charged with it
+    // without our provider key.
     return {
       accountId: scopedActor.accountId,
       setupReferenceId: readRequiredString(args, "setupReferenceId"),
