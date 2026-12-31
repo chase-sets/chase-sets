@@ -33,7 +33,17 @@ describe("serializeCookie", () => {
   it("is the only serializeCookie definition", () => {
     const result = spawnSync(
       "git",
-      ["grep", "--no-color", "-E", "function serializeCookie\\b", "--", "bounded-contexts", "contracts", ":!*.test.*"],
+      [
+        "grep",
+        "--no-color",
+        "-E",
+        "function serializeCookie\\b",
+        "--",
+        "bounded-contexts",
+        "contracts",
+        ":!*.test.*",
+        ":!*.rs",
+      ],
       { cwd: repoRoot, encoding: "utf8" },
     );
     expect(result.status, result.stderr).toBe(0);

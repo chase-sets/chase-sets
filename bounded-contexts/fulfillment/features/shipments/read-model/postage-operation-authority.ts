@@ -777,7 +777,16 @@ export async function startChannelLabelVoid(
   if (!purchase) return null;
   // Read only after the lock is held, so a shipment that committed first is seen.
   if (await channelLabelShipped(db, purchase)) return null;
-  const operation = await reserveChannelLabelVoid(db, purchase, input);
+  // Read before it is opened. Recording the carrier's answer changes the void first and then the
+  // purchase, so an insert that met the void here would wait for it while it waits for this lock.
+  const operation =
+    (await findPostageOperationByDigest(db, {
+      tenantId: purchase.tenant_id,
+      sellerAccountId: purchase.seller_account_id,
+      subjectKind: purchase.subject_kind,
+      subjectId: purchase.subject_id,
+      keyDigest: channelLabelVoidDigest(purchase.operation_id),
+    })) ?? (await reserveChannelLabelVoid(db, purchase, input));
   if (operation.status === "failed-safe" && givesUpRefusedLabel(operation.provider_mode, input.request))
     await closeGivenUpLabel(db, { voided: operation, request: input.request, now: input.now });
   return operation;

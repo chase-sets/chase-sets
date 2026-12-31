@@ -803,7 +803,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_RUNTIME,
             "  async function reviewItem(",
             "\n  return {\n",
-            0x474c_7943_d0ff_261f,
+            0x0f9b_cdbf_fe0d_6567,
         ),
         (
             SKU_RUNTIME,
@@ -839,7 +839,7 @@ fn the_typescript_is_the_one_this_follows() {
             SKU_STORE,
             "export async function countChannelSkuLinks(",
             "\n/**",
-            0xc54d_c600_4fd5_3d30,
+            0xf0c4_a198_d47c_64a3,
         ),
         (SKU_ROUTES, "function body(", "\n}\n", 0x1e94_2c82_093d_84f0),
         (
@@ -1910,6 +1910,17 @@ fn a_kind_is_named_in_the_same_words() {
         (
             INTAKE,
             "export const MAX_STOCK_INTAKE_LINES = 100;".to_owned(),
+        ),
+        (
+            SKU_COPY,
+            "export const channelSkuTriesBeforeHeld = 8;".to_owned(),
+        ),
+        (
+            SKU_STORE,
+            format!(
+                "const unreadSql = `{}`;",
+                channel_skus::UNREAD.replace('8', "${channelSkuTriesBeforeHeld}")
+            ),
         ),
     ] {
         assert_eq!(source.matches(&line).count(), 1, "{line}");

@@ -37,18 +37,14 @@ impl Table {
 pub trait Ids {
     type Error: From<Refusal>;
 
-    /// The id of what is in use under a key.
-    async fn id(&mut self, table: Table, key: &str) -> Result<Option<String>, Self::Error>;
+    /// The id of what is in use under each of these keys, in their order.
+    async fn active(&mut self, keys: &[(Table, &str)]) -> Result<Vec<Option<String>>, Self::Error>;
 }
 
 impl Mapping {
     pub async fn load<R: Ids>(profile: &Value, reads: &mut R) -> Result<Self, R::Error> {
         let of = &profile["catalogFieldMapping"];
         let blueprint_key = of.get("blueprintKey").cloned().unwrap_or_default();
-        let blueprint = required(profile, Table::Blueprints, text(of, "blueprintKey"), reads);
-        let blueprint = blueprint.await?;
-        let category = required(profile, Table::Categories, text(of, "categoryKey"), reads);
-        let category = category.await?;
         let kind = text(&profile["normalizedObservationMapping"], "kind").unwrap_or_default();
         let own = |name: &'static str| (name, text(&of["fieldKeys"], name));
         let mut wanted = [
@@ -74,10 +70,26 @@ impl Mapping {
                     .map(|key| (name, Some(key))),
             );
         }
+        let mut asked = vec![
+            (Table::Blueprints, text(of, "blueprintKey")),
+            (Table::Categories, text(of, "categoryKey")),
+        ];
+        asked.extend(wanted.iter().map(|(_, key)| (Table::Fields, *key)));
+        let asked = asked.into_iter();
+        let asked = asked.map(|(table, key)| (table, key.unwrap_or("undefined")));
+        let asked: Vec<_> = asked.collect();
+        let found = reads.active(&asked).await?;
+        // The first that is missing is the one told of.
+        let mut ids = Vec::new();
+        for (at, asked) in asked.into_iter().enumerate() {
+            ids.push(required(profile, asked, found.get(at).cloned().flatten())?);
+        }
+        let mut ids = ids.into_iter();
+        let mut next = || ids.next().unwrap_or_default();
+        let (blueprint, category) = (next(), next());
         let mut fields = Map::new();
-        for (name, key) in wanted {
-            let id = required(profile, Table::Fields, key, reads).await?;
-            fields.insert(name.into(), id.into());
+        for (name, _) in wanted {
+            fields.insert(name.into(), next().into());
         }
         Ok(Self {
             blueprint,
@@ -169,14 +181,12 @@ impl Mapping {
 }
 
 /// `requireCatalogIdByKey`
-async fn required<R: Ids>(
+fn required(
     profile: &Value,
-    table: Table,
-    key: Option<&str>,
-    reads: &mut R,
-) -> Result<String, R::Error> {
-    let key = key.unwrap_or("undefined");
-    if let Some(id) = reads.id(table, key).await?.filter(|id| !id.is_empty()) {
+    (table, key): (Table, &str),
+    found: Option<String>,
+) -> Result<String, Refusal> {
+    if let Some(id) = found.filter(|id| !id.is_empty()) {
         return Ok(id);
     }
     let name = text(profile, "displayName").unwrap_or_default();
@@ -184,7 +194,7 @@ async fn required<R: Ids>(
     let words = format!(
         "{name} promotion requires active Catalog {table} key '{key}'. Run the Catalog integration bootstrap first."
     );
-    Err(Refusal::plain(words).into())
+    Err(Refusal::plain(words))
 }
 
 /// `promotionReferenceFieldKey`
@@ -214,9 +224,11 @@ mod tests {
     impl Ids for Known {
         type Error = Refusal;
 
-        async fn id(&mut self, table: Table, key: &str) -> Result<Option<String>, Refusal> {
-            let id = format!("{}:{key}", &table.name()[8..9]);
-            Ok((key != self.0).then_some(id))
+        async fn active(&mut self, keys: &[(Table, &str)]) -> Result<Vec<Option<String>>, Refusal> {
+            let id = |(table, key): &(Table, &str)| {
+                (*key != self.0).then(|| format!("{}:{key}", &table.name()[8..9]))
+            };
+            Ok(keys.iter().map(id).collect())
         }
     }
 

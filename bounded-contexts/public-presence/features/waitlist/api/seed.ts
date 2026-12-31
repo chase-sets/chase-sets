@@ -1,6 +1,7 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createPolicyDocumentUnlessStored } from "@chase-sets/platform-policy/replacement";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { BETA_WAVE_LAUNCH_POLICY_VALUE, betaWavePolicy } from "../domain/wave-policy";
 
@@ -23,7 +24,8 @@ export async function seedBetaWavePolicyIfMissing(services: Readonly<{ db: PgQue
     // Fresh bootstrap: the policy projection table may not exist until this pass.
   }
 
-  await services.policies.createPolicyDocument(
+  await createPolicyDocumentUnlessStored(
+    services.policies,
     betaWavePolicy,
     {
       value: BETA_WAVE_LAUNCH_POLICY_VALUE,

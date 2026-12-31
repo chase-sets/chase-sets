@@ -96,13 +96,16 @@ describe("DB duration completion bounds", () => {
     },
   );
 
-  it.each(["api", "other-1", "other-2", "other-3"])("bounds a run whose only DB job is %s", async (group) => {
-    const only = run();
-    const row = node(only, [check(only, 1001, `DB Profile Tests (${group})`, end)]);
-    expect(await collect([only], async () => ({ data: { nodes: [row] } }))).toEqual(
-      new Map([[only.id, Date.parse(end)]]),
-    );
-  });
+  it.each(["api", "api-1", "api-2", "other-1", "other-2", "other-3"])(
+    "bounds a run whose only DB job is %s",
+    async (group) => {
+      const only = run();
+      const row = node(only, [check(only, 1001, `DB Profile Tests (${group})`, end)]);
+      expect(await collect([only], async () => ({ data: { nodes: [row] } }))).toEqual(
+        new Map([[only.id, Date.parse(end)]]),
+      );
+    },
+  );
 
   it.each([
     ["node", (row) => (row.id = "different")],

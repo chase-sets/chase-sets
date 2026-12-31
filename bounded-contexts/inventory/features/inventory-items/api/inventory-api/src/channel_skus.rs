@@ -22,7 +22,7 @@ pub const CURSOR_REFUSED: &str = "Channel SKU review cursor is invalid.";
 pub const REFUSED: &str = "channel_sku_refused";
 
 /// `ChannelSkuHeldReason`, each of which a screen has words for.
-pub const REASONS: [&str; 15] = [
+pub const REASONS: [&str; 16] = [
     "confirm-raw-listings",
     "choose-form",
     "choose-condition",
@@ -37,8 +37,13 @@ pub const REASONS: [&str; 15] = [
     "not-found-on-channel",
     "ignored",
     "matching",
+    "not-read",
     "linked-elsewhere",
 ];
+
+/// `isUnreadChannelSku`: a listing TCGplayer was asked about eight times without saying what it is. It is asked
+/// about again as before.
+pub(crate) const UNREAD: &str = "(state = 'matching' AND facts IS NULL AND attempts >= 8)";
 
 /// `cardWordsSql`
 fn words(value: &str) -> String {
@@ -94,13 +99,13 @@ static READABLE: LazyLock<String> = LazyLock::new(|| {
 static COUNTS: LazyLock<String> = LazyLock::new(|| {
     format!(
         "WITH link AS MATERIALIZED (SELECT state, reason, ignored, \
-                (state <> 'matching' OR facts IS NOT NULL OR {}) AS readable \
+                (state <> 'matching' OR facts IS NOT NULL OR {}) AS readable, {UNREAD} AS unread \
             FROM inventory_channel_sku_links WHERE account_id = $1) \
         SELECT count(*) FILTER (WHERE state = 'matched' AND NOT ignored) AS matched, \
             count(*) FILTER (WHERE state = 'needs-you' AND reason <> 'confirm-raw-listings' AND NOT ignored) AS needs_you, \
             count(*) FILTER (WHERE state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored) AS awaiting_form, \
-            count(*) FILTER (WHERE state = 'excluded' OR ignored OR NOT readable) AS excluded, \
-            count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable) AS matching \
+            count(*) FILTER (WHERE state = 'excluded' OR ignored OR NOT readable OR unread) AS excluded, \
+            count(*) FILTER (WHERE state = 'matching' AND NOT ignored AND readable AND NOT unread) AS matching \
         FROM link",
         *READABLE
     )
@@ -128,15 +133,17 @@ fn listed(group: Group) -> String {
             "state = 'needs-you' AND reason = 'confirm-raw-listings' AND NOT ignored"
         }
         Group::Excluded => &format!(
-            "(state = 'excluded' OR ignored OR (state = 'matching' AND facts IS NULL AND NOT {}))",
+            "(state = 'excluded' OR ignored OR {UNREAD} OR (state = 'matching' AND facts IS NULL AND NOT {}))",
             *READABLE
         ),
     };
     format!(
-        "SELECT sku_id, listing, state, reason, facts, catalog_item_id, dimension_id, question_options, ignored, revision \
+        "SELECT sku_id, listing, state, reason, facts, catalog_item_id, dimension_id, question_options, ignored, revision, \
+            ({UNREAD} AND {}) AS unread \
          FROM inventory_channel_sku_links WHERE account_id = $1 AND {is_in} \
             AND ($2::text = '' OR (length(sku_id), sku_id) > (length($2::text), $2::text)) \
-         ORDER BY length(sku_id), sku_id LIMIT $3"
+         ORDER BY length(sku_id), sku_id LIMIT $3",
+        *READABLE
     )
 }
 
@@ -337,6 +344,8 @@ fn item(link: &Row, cards: &HashMap<String, Row>) -> Result<Value, Failed> {
             }
             _ => ("not-in-catalog".into(), ignore()),
         }
+    } else if link["unread"] == true {
+        ("not-read".into(), ignore())
     } else {
         (reason(link, "not-in-catalog"), ignore())
     };
@@ -367,6 +376,7 @@ mod tests {
             "sku_id": "77", "listing": { "productName": "Weedle" }, "state": "needs-you", "reason": "choose-condition",
             "facts": { "printing": "Holofoil" }, "catalog_item_id": "cat_1", "dimension_id": "condition",
             "question_options": ["nm"], "ignored": false, "revision": "3",
+            "unread": false,
         });
         for (name, value) in change.as_object().unwrap() {
             link[name] = value.clone();
@@ -425,6 +435,16 @@ mod tests {
                 json!({ "state": "matching", "reason": null }),
                 "not-in-catalog",
                 ignore,
+            ),
+            (
+                json!({ "state": "matching", "reason": null, "unread": true }),
+                "not-read",
+                ignore,
+            ),
+            (
+                json!({ "state": "matching", "unread": true, "ignored": true }),
+                "ignored",
+                r#"{"kind":"include-again"}"#,
             ),
             (
                 json!({ "reason": "choose-printing", "dimension_id": PRINTING, "question_options": ["printing:holofoil"] }),
