@@ -1036,6 +1036,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     existing: readonly CatalogItemEvent[] | null = null,
     templates?: SyntheticDisplayIdentityFixture["templates"],
     snapshotOverrides: Partial<CatalogMergeCandidateReviewSnapshot> = {},
+    storedPrints: { own?: JsonObject; english?: readonly JsonObject[] } = {},
   ) {
     const candidateId = "cand_synthetic_picture";
     const candidateStream = catalogMergeCandidateStreamId(candidateId);
@@ -1186,7 +1187,11 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
             ? [{ id: values[0] }]
             : sql.includes("SELECT product_asset_sets FROM catalog_items")
               ? [{ product_asset_sets: item.productAssetSets }]
-              : [];
+              : sql.includes('AS "officialCount"')
+                ? sql.includes("language_code = 'en'")
+                  ? (storedPrints.english ?? [])
+                  : [storedPrints.own].filter(Boolean)
+                : [];
           return { rows: result as T[], rowCount: result.length };
         },
       },
@@ -1714,6 +1719,17 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     await expect(fixture.apply()).rejects.toMatchObject({ code: "promotion-plan-blocked:asset-provenance-ambiguous" });
     expect(fixture.fetcher).not.toHaveBeenCalled();
     expect(fixture.plan()).toBeNull();
+  });
+
+  it.each([[null], ["No rarity mark"]])("promotes a Pokemon card as a draft with the rarity %s", async (rarity) => {
+    const proposedCatalogItemFacts = { name: "Fury Sliver", ...(rarity ? { rarity } : {}) };
+    const fixture = await arrange([member("tcgdex", "pokemon-card", "", { rarity })], null, undefined, {
+      proposedCatalogItemFacts,
+    });
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+    const item = fixture.item();
+    expect(item.status).toBe("draft");
+    expect(item.fieldValues.find(({ fieldId }) => String(fieldId) === "rarity")?.value ?? null).toBe(rarity);
   });
 
   describe("a card whose picture is on a host Catalog does not know", () => {
@@ -2539,6 +2555,173 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       status: "skipped-not-eligible",
     });
     expect(fixture.itemEvents()).toHaveLength(before + 1);
+  });
+
+  describe("a Japanese art rare TCGdex gives no rarity for", () => {
+    const gothorita = {
+      category: "Pokemon",
+      illustrator: "SIE NANAHARA",
+      hp: 90,
+      retreat: 1,
+      attacks: [
+        { cost: ["Colorless"], damage: 20 },
+        { cost: ["Psychic", "Colorless"], damage: 40 },
+      ],
+    };
+    const japanese = (rarity: string | null = null) => {
+      const card = member("tcgdex", "pokemon-card", "", { languageCode: "ja", expansionId: "SV2P", rarity });
+      return { ...card, observation: { ...card.observation, externalKey: "SV2P-078", languageCode: "ja" } };
+    };
+    const english = {
+      ...gothorita,
+      observationId: "obs_english_gothorita",
+      externalKey: "sv02-213",
+      sourceRecordHash: "sha256:english",
+      cardId: "sv02-213",
+      setId: "sv02",
+      localId: "213",
+      officialCount: 193,
+      totalCount: 1,
+      rarity: "Illustration rare",
+    };
+    const stored: { own: JsonObject; english: JsonObject[] } = {
+      own: {
+        ...gothorita,
+        cardId: "SV2P-078",
+        setId: "SV2P",
+        localId: "078",
+        officialCount: 71,
+        totalCount: 99,
+        rarity: null,
+      },
+      english: [],
+    };
+    const promoted = (
+      prints: { own: JsonObject; english: JsonObject[] },
+      overrides: Partial<CatalogMergeCandidateReviewSnapshot> = {},
+      card = japanese(),
+    ) =>
+      arrange(
+        [card],
+        null,
+        undefined,
+        { identity: { ...reviewSnapshot().identity, languageCode: "ja" }, ...overrides },
+        prints,
+      );
+    type Fixture = Awaited<ReturnType<typeof promoted>>;
+    const rarity = (fixture: Fixture) =>
+      fixture.item().fieldValues.find(({ fieldId }) => String(fieldId) === "rarity")?.value;
+    const restated = (value: string | null, hash: string) => ({
+      ...japanese(value).observation,
+      sourceRecordHash: hash,
+    });
+    const filled = expect.objectContaining({
+      type: "catalog.catalog-item.field-value-set",
+      data: { fieldId: "rarity", value: "Illustration rare" },
+      metadata: {
+        correctedByCandidateId: "cand_synthetic_picture",
+        rarityFromEnglishObservationId: "obs_english_gothorita",
+        rarityFromEnglishExternalKey: "sv02-213",
+        rarityFromEnglishRecordHash: "sha256:english",
+      },
+    });
+
+    it("takes the rarity of the English print and names it", async () => {
+      const fixture = await promoted({ ...stored, english: [english] });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.itemEvents().at(-1)).toEqual(filled);
+      const before = fixture.itemEvents().length;
+
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      await expect(fixture.apply("job_synthetic_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.itemEvents()).toHaveLength(before);
+    });
+
+    it("fills an existing draft once the English set is stored", async () => {
+      const prints = { ...stored, english: [] as JsonObject[] };
+      const fixture = await promoted(prints);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(rarity(fixture)).toBeUndefined();
+      await expect(fixture.apply("job_synthetic_early")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+
+      prints.english.push(english);
+      const before = fixture.itemEvents().length;
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.itemEvents().slice(before)).toEqual([filled]);
+    });
+
+    it("finishes the fill when the same unit runs again after it stopped", async () => {
+      const prints = { ...stored, english: [] as JsonObject[] };
+      const fixture = await promoted(prints);
+      await fixture.apply();
+      prints.english.push(english);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(rarity(fixture)).toBe("Illustration rare");
+    });
+
+    it("keeps the draft without a rarity when English prints disagree", async () => {
+      const other = { ...english, cardId: "sv02-250", externalKey: "sv02-250", localId: "250", rarity: "Ultra Rare" };
+      const fixture = await promoted({ ...stored, english: [english, other] });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(rarity(fixture)).toBeUndefined();
+      expect(fixture.item().status).toBe("draft");
+    });
+
+    it("prefers the card's own rarity, also when TCGdex adds or corrects it later", async () => {
+      const fixture = await promoted({ ...stored, english: [english] });
+      await fixture.apply();
+      for (const own of ["Special illustration rare", "Hyper rare"]) {
+        fixture.recordObservation(restated(own, `sha256:${own}`));
+        const before = fixture.itemEvents().length;
+        await expect(fixture.apply(`job_${own}`)).resolves.toMatchObject({ status: "promoted" });
+        expect(fixture.itemEvents().slice(before)).toEqual([
+          expect.objectContaining({
+            data: { fieldId: "rarity", value: own },
+            metadata: { correctedByCandidateId: "cand_synthetic_picture" },
+          }),
+        ]);
+      }
+      // TCGdex drops it again: the English print does not replace what the card itself said.
+      fixture.recordObservation(restated(null, "sha256:withdrawn"));
+      await expect(fixture.apply("job_withdrawn")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(rarity(fixture)).toBe("Hyper rare");
+    });
+
+    it.each([
+      ["set", { type: "SetCatalogItemFieldValue", fieldId: "rarity" as FieldId, value: "Character Rare" }],
+      ["cleared", { type: "ClearCatalogItemFieldValue", fieldId: "rarity" as FieldId, requiredFieldIds: [] }],
+    ] as const)("leaves a rarity an operator %s", async (_case, command) => {
+      const prints = { ...stored, english: [english] };
+      const fixture = await promoted(prints);
+      await fixture.apply();
+      fixture.recordItem(decideCatalogItem(fixture.item(), command));
+      prints.english = [{ ...english, rarity: "Ultra Rare" }];
+      const before = fixture.itemEvents().length;
+      await expect(fixture.apply("job_synthetic_operator")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.itemEvents()).toHaveLength(before);
+    });
+
+    it("leaves a rarity a reviewer decided on", async () => {
+      const fixture = await promoted(
+        { ...stored, english: [english] },
+        {
+          fieldProvenance: [
+            {
+              fieldPath: "catalogItem.rarity",
+              value: null,
+              observationId: japanese().observation.observationId,
+              providerKey: "tcgdex",
+              sourceProfileKey: japanese().observation.sourceProfileKey,
+              sourceProfileVersion: japanese().observation.sourceProfileVersion,
+              confidence: "manual",
+              evidence: {},
+            },
+          ],
+        },
+      );
+      await fixture.apply();
+      expect(rarity(fixture)).toBeUndefined();
+    });
   });
 
   const lorcanaPrint = (cardVariantLabel?: string) =>

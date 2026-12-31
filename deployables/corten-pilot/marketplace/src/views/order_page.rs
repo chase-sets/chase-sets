@@ -617,14 +617,27 @@ fn OrderView<'a>(
     }
 }
 
+/// How far an order is on its way, which decides what a dispute of its payment does to it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sending {
+    /// Paid and not packed yet, so a dispute holds it.
+    Waiting,
+    /// Past packing. Ordering does not say whether it left, and only one that did not is held.
+    Unknown,
+    /// It arrived, or it won't be sent at all.
+    Over,
+}
+
 /// The bank's dispute of the order's payment, in the reader's words: what it means for them now.
 struct Dispute {
     title: &'static str,
-    text: &'static str,
+    text: String,
     /// When it opened or ended.
     when: Option<String>,
-    /// The seller is told not to ship a paid order: the money may not come back, or did not.
+    /// The seller can't ship a paid order: the money may not come back, or did not.
     stop: bool,
+    /// The order can't be packed, so the dispute is what the page opens with.
+    leads: bool,
     over: bool,
 }
 
@@ -634,6 +647,24 @@ impl Dispute {
         let state = o.payment_dispute_state.as_deref()?;
         // Nothing is left to send for these, so shipping is not mentioned.
         let done = matches!(facts.state, State::Cancelled | State::Unshipped);
+        let sending = match facts.state {
+            State::Paid | State::Preparing => Sending::Waiting,
+            State::Started | State::PartDelivered => Sending::Unknown,
+            _ => Sending::Over,
+        };
+        let then = |waiting: &'static str, unknown: &'static str| match sending {
+            Sending::Waiting => Some(waiting),
+            Sending::Unknown => Some(unknown),
+            Sending::Over => None,
+        };
+        let then = match (facts.side, state) {
+            (Side::Buyer, "open") => then(p.order_dispute_open_held(), p.order_dispute_open_maybe()),
+            (Side::Buyer, "lost") => then(p.order_dispute_lost_held(), p.order_dispute_lost_maybe()),
+            (Side::Seller, "open") => then(p.order_dispute_sale_open_held(), p.order_dispute_sale_open_maybe()),
+            (Side::Seller, "won") => then(p.order_dispute_sale_won_held(), p.order_dispute_sale_won_maybe()),
+            (Side::Seller, "lost") => then(p.order_dispute_sale_lost_held(), p.order_dispute_sale_lost_maybe()),
+            _ => None,
+        };
         let (title, text) = match (facts.side, state) {
             (Side::Buyer, "inquiry") => {
                 (p.order_dispute_inquiry_title(), if done { p.order_dispute_inquiry_done() } else { p.order_dispute_inquiry() })
@@ -663,8 +694,10 @@ impl Dispute {
         } else {
             o.payment_dispute_opened_at.as_deref().map(|at| p.order_dispute_opened_on(clock.day(at)).to_string())
         };
-        let stop = facts.side == Side::Seller && !done && matches!(state, "open" | "lost");
-        Some(Self { title, text, when, stop, over })
+        let text = then.map_or_else(|| text.to_owned(), |then| format!("{text} {then}"));
+        let held = matches!(state, "open" | "lost");
+        let stop = facts.side == Side::Seller && !done && held;
+        Some(Self { title, text, when, stop, leads: held && sending == Sending::Waiting, over })
     }
 }
 
@@ -754,12 +787,12 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
     let order = facts.order;
     let kind = facts.kind(t);
     let dispute = Dispute::of(clock, p, facts);
-    // A paid sale says to pack it. While its payment is disputed, or once that is lost, the dispute
-    // takes that place.
+    // A paid order says it is packed next. While its payment is disputed, or once that is lost, it
+    // can't be, so the dispute takes that place.
     let stopped = dispute.as_ref().is_some_and(|d| d.stop);
-    let leads = stopped && matches!(facts.state, State::Paid | State::Preparing);
+    let leads = dispute.as_ref().is_some_and(|d| d.leads);
     let (headline, sentence) = match &dispute {
-        Some(dispute) if leads => (dispute.title.to_owned(), Some(dispute.text.to_owned())),
+        Some(dispute) if leads => (dispute.title.to_owned(), Some(dispute.text.clone())),
         _ => said(clock, t, p, facts),
     };
     // Pay now needs orders.manage, as Payments' start does; a buyer without it is told why
@@ -827,7 +860,7 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
                         emphasis={AlertEmphasis::Soft}
                     >
                         <strong>{dispute.title}</strong>
-                        <p>{dispute.text}</p>
+                        <p>{&dispute.text}</p>
                         if let Some(when) = &dispute.when {
                             <p>{when}</p>
                         }
@@ -892,9 +925,19 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
 #[component(css = OrderPage)]
 fn Cancel<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     let label = t.detail_cancel_projection(facts.kind(t)).to_string();
-    let (title, description, keep) = match facts.side {
-        Side::Buyer => (p.order_cancel_title(), p.order_cancel_text(), p.order_cancel_keep()),
-        Side::Seller => (t.detail_cancel_sale_confirm_title(), p.order_cancel_sale_text(), t.detail_cancel_sale_confirm_cancel()),
+    // A disputed payment is not refunded before the bank has decided, nor what it returned itself; and
+    // a seller who can't ship is not blamed for cancelling.
+    let description = match (facts.side, facts.order.payment_dispute_state.as_deref()) {
+        (Side::Buyer, Some("open")) => p.order_cancel_open_text(),
+        (Side::Buyer, Some("lost")) => p.order_cancel_lost_text(),
+        (Side::Buyer, _) => p.order_cancel_text(),
+        (Side::Seller, Some("open")) => p.order_cancel_sale_open_text(),
+        (Side::Seller, Some("lost")) => p.order_cancel_sale_lost_text(),
+        (Side::Seller, _) => p.order_cancel_sale_text(),
+    };
+    let (title, keep) = match facts.side {
+        Side::Buyer => (p.order_cancel_title(), p.order_cancel_keep()),
+        Side::Seller => (t.detail_cancel_sale_confirm_title(), t.detail_cancel_sale_confirm_cancel()),
     };
     html! {
         <button type="button" class={ghost()} command="show-modal" commandfor={CancelDialogId}>{&label}</button>

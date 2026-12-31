@@ -18,6 +18,7 @@ import {
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { endOtherSignIns } from "./other-sign-ins";
+import { readMethodAddition } from "./switched-off-methods";
 import { passwordWeakness, type PasswordWeakness } from "../domain/password-strength";
 import { enqueueSignInMethodChanged } from "./sign-in-method-notice";
 
@@ -56,7 +57,7 @@ type PasswordChangeInput = Readonly<{
   /** Where the Security page is, for the email that tells them. */
   pageOrigin: string;
   context: EventStoreContext;
-  identity: Pick<IdentityAuthMutationClient, "enablePasswordCredential">;
+  identity: Pick<IdentityAuthMutationClient, "enablePasswordCredential" | "readContactProof">;
 }>;
 
 /**
@@ -95,12 +96,13 @@ export async function changePassword(
   }
 
   const credentialId = stored?.credential_id ?? createId("crd");
-  let secretHash: string | null = null;
   if (!alreadyChanged) {
     const weakness = passwordWeakness(input.newPassword);
     if (weakness) return refused(weakness);
-    secretHash = await services.auth.hashPassword(input.newPassword);
   }
+  const addition = await readMethodAddition(services, input.identity, { userId, sessionId, method: "password" });
+  if (addition === "refused") return refused("recent_sign_in_required");
+  const secretHash = alreadyChanged ? null : await services.auth.hashPassword(input.newPassword);
   const verifiedHash = stored?.secret_hash ?? null;
   const replaced = await withPgTransaction(
     services.pool,
@@ -122,7 +124,11 @@ export async function changePassword(
   if (!replaced) return refused("password_change_conflict");
 
   const endedSessionCount = await endOtherSignIns(services, { userId, sessionId, context: input.context });
-  const credential = await input.identity.enablePasswordCredential({ userId, credentialId });
+  const credential = await input.identity.enablePasswordCredential({
+    userId,
+    credentialId,
+    ...(addition === "turns-on" ? { addedWhileSignedIn: true } : {}),
+  });
   return { kind: "changed", endedSessionCount, credential };
 }
 

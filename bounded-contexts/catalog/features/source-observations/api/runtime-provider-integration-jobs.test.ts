@@ -588,6 +588,32 @@ describe("source observation runtime: provider integration jobs", () => {
     expect(harness.activeLookupValues[0]).toEqual(["import"]);
   });
 
+  it("reuses an active reapply job that goes by the original profiles", async () => {
+    const reapply = { action: "reapply", reapplyProfileMode: "original-source-profile" } as const;
+    const harness = createIntegrationJobDedupeHarness({
+      existingJob: integrationJobRow({
+        ...reapply,
+        jobId: "job_existing",
+        scope: { provider: "tcgdex", language: "en" },
+        eventContext: context,
+      }),
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      createActiveTcgplayerProfileVersions({ profileKey: "mtg-single-card-product-sku" }),
+    );
+
+    const job = await services.enqueueIntegrationJob({
+      ...reapply,
+      scope: { provider: "tcgdex", language: "en" },
+      context,
+    });
+
+    expect(job.jobId).toBe("job_existing");
+    expect(harness.insertedJobs).toEqual([]);
+  });
   it("does not reuse a stale active provider integration job for a fresh import command", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-05-28T00:20:00.000Z"));

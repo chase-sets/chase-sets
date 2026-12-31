@@ -110,18 +110,17 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
     createGuestAccount: (params) => postJson("guest-accounts", params),
     createUser: (params) => postJson("users", params),
     createPersonalIdentity: (params) => postJson("personal-identities", params),
-    enablePasswordCredential: ({ userId, credentialId }) =>
-      postJson(`users/${userId}/password-credential`, { credentialId }),
-    registerPasskeyCredential: ({ userId, credentialId }) =>
-      postJson(`users/${userId}/passkey-credential`, { credentialId }),
+    enablePasswordCredential: ({ userId, ...params }) => postJson(`users/${userId}/password-credential`, params),
+    registerPasskeyCredential: ({ userId, ...params }) => postJson(`users/${userId}/passkey-credential`, params),
     disablePasskeySignIn: ({ userId }) => postJson(`users/${userId}/passkey-credential/disable`, {}),
     enableSmsCode: ({ userId }) => postJson(`users/${userId}/sms-code`, {}),
-    linkSocialLogin: ({ userId, providerName, providerSubject, email, linkedAt }) =>
+    linkSocialLogin: ({ userId, providerName, providerSubject, email, linkedAt, addedWhileSignedIn }) =>
       postJson(`users/${userId}/social-login-link`, {
         providerName,
         providerSubject,
         email,
         linkedAt,
+        ...(addedWhileSignedIn ? { addedWhileSignedIn } : {}),
       }),
     resolveSocialLoginSubject: (params) => postJson("social-login-subjects/resolve", params),
     claimGuestAccount: ({ accountId, userId, roleKey }) =>

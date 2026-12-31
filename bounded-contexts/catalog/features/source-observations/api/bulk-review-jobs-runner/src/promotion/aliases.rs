@@ -11,6 +11,7 @@ use super::{
     session::Write,
     text,
 };
+use chase_sets_catalog_admin_item_runner::{Collation, identity};
 use chase_sets_projection_runner::js;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value, json};
@@ -25,15 +26,19 @@ const ACCEPTED: &str = "catalog.alias.accepted";
 const REVOKED: &str = "catalog.alias.revoked";
 const ACTOR: &str = "system";
 /// `CATALOG_ALIAS_SOURCE_GOVERNANCE_POLICY_VERSION`
-const POLICY: &str = "alias-source-governance-v1";
+pub(crate) const POLICY: &str = "alias-source-governance-v1";
 const ACCEPT: &str = "Accepted alias promoted from reviewed Source Observation evidence.";
 /// `catalogAliasOfficialEnglishPrecedenceOrder`: whose English name counts, the strongest first.
-const OFFICIAL: [&str; 3] = [
+const OFFICIAL: [&str; 4] = [
     "official-english-source",
     "curated-operator-mapping",
     "provider-same-id-localized-endpoint",
+    SPECIES_NAME,
 ];
-const EQUIVALENT: &str = "official-equivalent";
+/// Where a name is from that a card's own facts settle.
+pub(crate) const SPECIES_NAME: &str = "species-card-name";
+const UNSETTLED: &str = "The provider's record no longer settles this name.";
+pub(crate) const EQUIVALENT: &str = "official-equivalent";
 const TYPES: [&str; 6] = [
     EQUIVALENT,
     "provider-localized-name",
@@ -55,11 +60,23 @@ pub trait Rows: Reads {
     /// The hashes of what an Item or a record is called now.
     async fn published(&mut self, kind: &str, id: &str) -> Result<Vec<String>, Self::Error>;
 
+    /// `listPublishableCatalogItemAliases`
+    async fn names(&mut self, item: &str) -> Result<Vec<Name>, Self::Error>;
+
     /// The target the same alias of its observation was found to be of before.
     async fn target(&mut self, alias: &Alias) -> Result<Option<String>, Self::Error>;
 
     /// Keeps a candidate in place of the one with the other hash, which had no target yet.
     async fn keep(&mut self, alias: &Alias, before: &str, now: &str) -> Result<(), Self::Error>;
+}
+
+/// A name an Item is known by, as its row has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Name {
+    pub hash: String,
+    pub category: String,
+    pub review: String,
+    pub alias: identity::Alias,
 }
 
 /// `CatalogAliasCandidate`
@@ -183,6 +200,16 @@ impl Alias {
             "sourceCategory": self.category,
         });
         keys::sha256(&js::stringify(&identity))
+    }
+
+    fn shown(&self) -> identity::Alias {
+        identity::Alias {
+            text: self.text.clone(),
+            normalized: self.normalized.clone(),
+            language: self.language.clone(),
+            kind: self.of.clone(),
+            confidence: self.confidence.clone(),
+        }
     }
 
     fn proposed(&self, review: &str) -> Written {
@@ -431,8 +458,73 @@ pub async fn promote<S: Store>(
     Ok(())
 }
 
+/// What `settle` comes to.
+pub struct Settled {
+    /// The alias to show.
+    pub shown: Option<identity::Alias>,
+    /// The name if it becomes a fact with these writes. Its candidate is to be kept with them.
+    pub proposed: Option<Alias>,
+    pub writes: Vec<Write>,
+}
+
+/// `settleDisplayAlias`: what an Item is to be called once this name is a fact and no other one from
+/// where it is from. The rows can be behind the streams. A name somebody revoked stays revoked.
+pub async fn settle<S: Store>(
+    store: &mut S,
+    item: &str,
+    name: Option<Alias>,
+) -> Result<Settled, <S as Store>::Fault> {
+    let mut called = Vec::new();
+    let mut writes = Vec::new();
+    for other in store.names(item).await? {
+        if name.as_ref().is_some_and(|name| name.hash == other.hash) {
+            continue;
+        }
+        if other.category != SPECIES_NAME || other.review != "auto-accepted" {
+            called.push(other.alias);
+            continue;
+        }
+        let stream = format!("{STREAM}{}", other.hash);
+        let history = store.stream(&stream).await?;
+        let state = State::fold(&history)?;
+        if is_published(&state.review) {
+            let events = state.revoke(UNSETTLED)?.into_iter().collect();
+            writes.push(Write {
+                stream,
+                expected: history.len(),
+                events,
+            });
+        }
+    }
+    let mut proposed = None;
+    if let Some(name) = name {
+        let stream = format!("{STREAM}{}", name.hash);
+        let history = store.stream(&stream).await?;
+        let state = State::fold(&history)?;
+        let is_new = history.is_empty();
+        if is_published(if is_new { &name.review } else { &state.review }) {
+            called.insert(0, name.shown());
+        }
+        if is_new {
+            writes.push(Write {
+                stream,
+                expected: 0,
+                events: state.propose(&name).into_iter().collect(),
+            });
+            proposed = Some(name);
+        }
+    }
+    let collation = Collation::new();
+    let collation = collation.map_err(|_| Refusal::plain("Names cannot be put in order."))?;
+    Ok(Settled {
+        shown: identity::select_alias(called, collation),
+        proposed,
+        writes,
+    })
+}
+
 /// `upsertSourceObservationAliasCandidates` of one.
-async fn reconcile<S: Store>(
+pub async fn reconcile<S: Store>(
     store: &mut S,
     mut alias: Alias,
     now: &str,

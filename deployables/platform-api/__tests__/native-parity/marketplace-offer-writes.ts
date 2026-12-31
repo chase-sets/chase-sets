@@ -664,6 +664,22 @@ export async function admissions(bench: Bench) {
     await both(name, status);
   }
   await workers(bench, "1 hour", [able]);
+  // What all of these say of themselves is far more than one request may hold.
+  const all = [...reading, ...Array.from({ length: 400 }, (_, n) => `another-context.another-thing.changed-${n}`)];
+  for (const [when, started, beat] of [
+    ["before the stop", "3 days", "2 days"],
+    ["since the stop", "50 minutes", "40 minutes"],
+  ] as const) {
+    for (const side of sides)
+      await bench.databases.on(side, "control").query(
+        `INSERT INTO platform_worker_heartbeats (worker_id, worker_kind, metadata, started_at, heartbeat_at)
+          SELECT $1 || n, 'platform-worker', $2::jsonb, now() - $3::interval, now() - $4::interval
+          FROM generate_series(1, 500) n`,
+        [`many ${when} `, JSON.stringify({ consumedEventTypes: all }), started, beat],
+      );
+    await both(`hundreds of workers from ${when}`, 200);
+  }
+  await workers(bench, "1 hour", [able]);
   // What is asked for is judged first, and whether it may be done after that.
   await bench.restart({ CHASE_SETS_OFFER_LIFECYCLE_OPEN: "false" });
   for (const [name, ask, status] of [

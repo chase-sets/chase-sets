@@ -13,9 +13,12 @@ pub mod bound;
 pub mod claims;
 pub mod exports;
 pub mod held;
+#[cfg(feature = "native-postgres")]
 pub mod pass;
+#[cfg(feature = "native-postgres")]
 pub mod publication;
 pub mod recovery;
+pub mod reserve;
 pub mod settles;
 pub mod time;
 pub mod writers;

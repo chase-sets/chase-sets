@@ -9,13 +9,13 @@ use crate::{
     connections::{self, Changing},
     coverage, differences, drift,
     earnings::{self, Books},
-    history, holds, made_by, operations, publication, sale_changes, sales,
+    history, holds, made_by, manual, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Setting, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Call, Commits, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Context as By, Pool};
 use http::Method;
 use std::sync::Arc;
 
@@ -34,6 +34,18 @@ const OPERATIONS: &str = "/api/channels/connections/{connectionId}/outbound-oper
 const COVERAGE: &str = "/api/channels/connections/{id}/market-coverage";
 const SALES: &str = "/api/channels/connections/{connectionId}/automatic-sales";
 const TO_CHECK: &str = "/api/channels/connections/{connectionId}/orders-to-check";
+const PANEL: &str = "/api/channels/connections/{connectionId}/manual-sync";
+const LISTINGS: &str = "/api/channels/connections/{connectionId}/manual-sync/resume-listings";
+const COMPOSE: &str = "/api/channels/connections/{connectionId}/manual-sync/compose";
+const INGEST: &str = "/api/channels/connections/{connectionId}/manual-sync/ingest";
+const ATTEMPT: &str =
+    "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt";
+const DOWNLOAD: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download";
+const RETRY: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp";
+const RELEASE: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release";
+const CANCEL: &str =
+    "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled";
+const VERIFY: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify";
 const HISTORY: &str = "/api/channels/order-history";
 const PUBLICATIONS: &str = "/api/channels/publication";
 const PUBLICATION: &str = "/api/channels/publication/{connectionId}";
@@ -44,6 +56,8 @@ const MAPPING: &str =
 const EARNINGS: &str = "/api/channels/sale-earnings";
 const STAMP: &str = "/api/channels/sale-earnings/stamp-cost";
 
+/// Who gives a seller's extension its access.
+const AUTH: &str = "auth";
 /// Whose data a sale's earnings are made of, besides its own.
 const FULFILLMENT: &str = "fulfillment";
 const INVENTORY: &str = "inventory";
@@ -120,6 +134,10 @@ pub static CONTEXT: Context = Context {
             read(PUBLICATIONS, Waits::All),
             read(PUBLICATION, Waits::On(&["channel-owned-publication-state"])),
             read(EARNINGS, Waits::All),
+            read(
+                PANEL,
+                Waits::On(&["channel-connection-projection", "tcgplayer-csv-projection"]),
+            ),
             change(Method::POST, CONNECTIONS),
             change(Method::POST, PAUSE),
             change(Method::POST, RESUME),
@@ -134,13 +152,29 @@ pub static CONTEXT: Context = Context {
             change(Method::PUT, MESSAGE),
             change(Method::POST, MAPPING),
             change(Method::PUT, STAMP),
+            change(Method::POST, COMPOSE),
+            change(Method::POST, INGEST),
+            change(Method::POST, ATTEMPT),
+            change(Method::POST, DOWNLOAD),
+            change(Method::POST, RETRY),
+            change(Method::POST, RELEASE),
+            change(Method::POST, CANCEL),
+            change(Method::POST, VERIFY),
+            change(Method::POST, LISTINGS),
         ],
         // `/connections/{id}` would take it for a connection.
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: "/api/channels/connections/providers",
-            asked: None,
-        }],
+        relayed: &[
+            Relayed {
+                method: Method::GET,
+                path: "/api/channels/connections/providers",
+                asked: None,
+            },
+            Relayed {
+                method: Method::POST,
+                path: INGEST,
+                asked: Some(Asked::Larger(manual::LARGEST)),
+            },
+        ],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "channel-connection-projection": "channels" "v1";
@@ -160,13 +194,21 @@ pub static CONTEXT: Context = Context {
             "channel-account-closure": "identity" "v1";
         },
     },
-    reads: &[FULFILLMENT, INVENTORY, MARKETPLACE, ORDERING, SETTLEMENT],
+    reads: &[
+        AUTH,
+        FULFILLMENT,
+        INVENTORY,
+        MARKETPLACE,
+        ORDERING,
+        SETTLEMENT,
+    ],
     settings: &[setting(DEPLOYMENT), setting(NODE)],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    auth: Pool,
     /// Who holds the grants that rest on a connection.
     marketplace: Pool,
     environment: Option<&'static str>,
@@ -177,6 +219,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            auth: hosted.database(AUTH),
             marketplace: hosted.database(MARKETPLACE),
             environment: connections::environment(hosted.setting(DEPLOYMENT), hosted.setting(NODE)),
             books: Books {
@@ -197,6 +240,24 @@ impl Answers for Routes {
 }
 
 impl Routes {
+    /// The syncs by hand of a connection, for who asks.
+    fn shown<'a>(
+        &'a self,
+        which: Which<'a>,
+        context: &'a By,
+        commits: &'a Commits,
+    ) -> manual::Shown<'a> {
+        manual::Shown {
+            db: &self.db,
+            auth: &self.auth,
+            marketplace: &self.marketplace,
+            inventory: &self.books.inventory,
+            which,
+            context,
+            commits,
+        }
+    }
+
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, caller, body) = (&self.db, call.signed_in()?.clone(), call.body);
         // As in the TypeScript, only a paused connection tells a caller what to wait for.
@@ -239,6 +300,33 @@ impl Routes {
             MESSAGE => configuration::message(db, which, body, context).await,
             MAPPING => configuration::mapping(db, which, &call.params, body, context).await,
             STAMP => earnings::stamp::save(db, &caller, body, context).await,
+            INGEST => manual::ingest(db, which, &call.query, &call.headers, body).await,
+            ATTEMPT => manual::attempted(db, which, call.params.get("runId"), body, context).await,
+            LISTINGS | COMPOSE | DOWNLOAD | RETRY => {
+                let shown = self.shown(which, context, &call.commits);
+                let run = call.params.get("runId");
+                match rule.path {
+                    DOWNLOAD => shown.download(run, &call.query, body).await,
+                    RETRY => shown.retry(run, &call.query, body).await,
+                    COMPOSE => shown.compose(body).await,
+                    _ => shown.resume(body).await,
+                }
+            }
+            RELEASE | CANCEL | VERIFY => {
+                let theirs = manual::Theirs {
+                    db,
+                    marketplace: &self.marketplace,
+                    which,
+                    run: call.params.get("runId"),
+                    context,
+                    commits: &call.commits,
+                };
+                match rule.path {
+                    RELEASE => theirs.release(&call.query, body).await,
+                    CANCEL => theirs.cancel(&call.query, body).await,
+                    _ => theirs.verify(body).await,
+                }
+            }
             _ => Err(unhandled()),
         }
     }
@@ -264,6 +352,12 @@ impl Routes {
             PUBLICATIONS => publication::list(db, account).await,
             PUBLICATION => publication::single(db, account, named("connectionId"), query).await,
             EARNINGS => earnings::told_of(&self.books, caller, query).await,
+            PANEL => {
+                let id = named("connectionId");
+                let context = made_by(caller, None);
+                let shown = self.shown(Which { account, id }, &context, &call.commits);
+                shown.read().await
+            }
             _ => Err(unhandled()),
         }
     }
@@ -302,7 +396,9 @@ mod tests {
     ) -> Result<Answer, Failed> {
         let body = match rule.path {
             _ if rule.method == Method::GET => json!(null),
-            PAUSE | RESUME => return asked(rule, id, query, permissions, String::new()).await,
+            PAUSE | RESUME | LISTINGS | COMPOSE => {
+                return asked(rule, id, query, permissions, String::new()).await;
+            }
             CONNECTIONS => json!({ "providerKey": "tcgplayer" }),
             RESOLVE => json!({
                 "reasonCode": "drift",
@@ -337,6 +433,27 @@ mod tests {
                 "targetKey": null,
             }),
             STAMP => json!({ "amount": "0.78" }),
+            INGEST => {
+                return asked(rule, id, "surface=live", permissions, "a,b".into()).await;
+            }
+            ATTEMPT => json!({
+                "expectedRevision": 1,
+                "uploadAttemptedAt": "2026-07-01T10:00:00Z",
+                "fileName": "import.csv",
+            }),
+            DOWNLOAD | RETRY | RELEASE | CANCEL => {
+                return asked(rule, id, "expectedRevision=1", permissions, String::new()).await;
+            }
+            VERIFY => json!({
+                "expectedRevision": 1,
+                "verificationSnapshotId": "cis_1",
+                "importSummary": {
+                    "fileName": "import.csv",
+                    "dateImportedText": "July 1",
+                    "numberOfProducts": 1,
+                    "recordedAt": "2026-07-01T10:00:00Z",
+                },
+            }),
             path => panic!("nothing is said of {path}"),
         };
         asked(rule, id, query, permissions, body.to_string()).await
@@ -360,6 +477,7 @@ mod tests {
             HashMap::from(
                 [
                     NAME,
+                    AUTH,
                     FULFILLMENT,
                     INVENTORY,
                     MARKETPLACE,
@@ -385,17 +503,17 @@ mod tests {
             }),
             params: rule.params(&path.collect::<Vec<_>>().join("/")),
             query: Query::parse(Some(query)),
-            headers: if rule.path == HISTORY {
-                HeaderMap::from_iter([
-                    (header::CONTENT_TYPE, HeaderValue::from_static("text/csv")),
-                    (
-                        HeaderName::from_static("idempotency-key"),
-                        HeaderValue::from_static("0aa1b2c3-d4e5-4f60-ab12-0123456789ab"),
-                    ),
-                ])
-            } else {
-                HeaderMap::new()
-            },
+            headers: HeaderMap::from_iter([
+                (header::CONTENT_TYPE, HeaderValue::from_static("text/csv")),
+                (
+                    HeaderName::from_static("idempotency-key"),
+                    HeaderValue::from_static("0aa1b2c3-d4e5-4f60-ab12-0123456789ab"),
+                ),
+                (
+                    HeaderName::from_static("x-channel-export-file-name"),
+                    HeaderValue::from_static("list.csv"),
+                ),
+            ]),
             body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -475,7 +593,9 @@ mod tests {
         let mut changes = 0;
         for rule in CONTEXT.mount.rules {
             // These are what says nothing.
-            if rule.method == Method::GET || matches!(rule.path, PAUSE | RESUME) {
+            if rule.method == Method::GET
+                || matches!(rule.path, PAUSE | RESUME | LISTINGS | COMPOSE)
+            {
                 continue;
             }
             changes += 1;
@@ -499,7 +619,7 @@ mod tests {
                 assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
             }
         }
-        assert_eq!(changes, 12);
+        assert_eq!(changes, 19);
     }
 
     #[tokio::test]
@@ -517,6 +637,12 @@ mod tests {
             for (id, body, status) in cases {
                 let told = asked(rule(path), id, "", &ALL, body.into()).await.unwrap();
                 assert_eq!(told.status, status, "{path} {id} {body:?}");
+            }
+        }
+        for body in [" ", "{}", "\u{feff}\u{feff}"] {
+            for path in [LISTINGS, COMPOSE] {
+                let told = asked(rule(path), "chn_1", "", &ALL, body.into()).await;
+                assert_eq!(told.unwrap().status, StatusCode::BAD_REQUEST, "{body:?}");
             }
         }
     }

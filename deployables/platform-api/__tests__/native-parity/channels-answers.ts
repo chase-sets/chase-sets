@@ -55,14 +55,19 @@ const odd = {
 const nobodys = 2_900;
 
 const observed = (n: number) => print(`observed ${n}`);
-const wanted = (n: number) => print(`wanted ${n}`);
-const later = (n: number) => print(`wanted later ${n}`);
+export const wanted = (n: number) => print(`wanted ${n}`);
+export const later = (n: number) => print(`wanted later ${n}`);
 type Seen = Readonly<{ observed?: string; wanted?: string }>;
 const keyOf = (n: number, revision: number | string = 0, change: Seen = {}) =>
   `${revision}.${change.observed ?? observed(n)}.${change.wanted ?? wanted(n)}.${onChannel(n)}`;
 
 /** What Chase Sets wants of a listing, as its event says it. */
-const desired = (connection: number, n: number, hash: string, isOver = false): Readonly<Record<string, JsonValue>> => ({
+export const desired = (
+  connection: number,
+  n: number,
+  hash: string,
+  isOver = false,
+): Readonly<Record<string, JsonValue>> => ({
   connectionId: named(connection),
   channelListingId: onChannel(n),
   listingId: listing(n),

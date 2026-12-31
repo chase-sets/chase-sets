@@ -27,7 +27,7 @@ export const identity: Subject = {
       ...closing,
     ],
     marketplace: closing,
-    settlement: ["SELECT ON event_store_events, settlement_wallet_funding_kept_facts"],
+    settlement: ["SELECT ON event_store_events, settlement_payout_pages, settlement_wallet_funding_kept_facts"],
   },
   seed: seedIdentity,
 };

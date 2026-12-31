@@ -3073,6 +3073,7 @@ describe("settlement payout runtime", () => {
     });
     const jobContext = {
       signal: new AbortController().signal,
+      claimTtlMs: 120_000,
       throwIfCancelled: vi.fn(),
       renew: vi.fn(async () => {
         throw new Error("Payout reconciliation job claim was lost.");
@@ -3639,6 +3640,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     const checkpoints: unknown[] = [];
     const jobContext = {
       signal: new AbortController().signal,
+      claimTtlMs: 120_000,
       throwIfCancelled: vi.fn(),
       renew: vi.fn(async () => undefined),
       checkpointProgress: vi.fn(async (progress: unknown, result?: unknown) => {
@@ -6997,6 +6999,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     expect(processed).toBe(1);
     expect(effects).toEqual([
       "tx1 BEGIN",
+      "tx1 SELECT settlement_payout_reconciliation_work_units",
       "tx1 WITH workflow_budget",
       "tx1 INSERT settlement_payout_reconciliation_job_events",
       "tx1 SELECT",
@@ -7053,6 +7056,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     expect(processed).toBe(0);
     expect(effects).toEqual([
       "tx1 BEGIN",
+      "tx1 SELECT settlement_payout_reconciliation_work_units",
       "tx1 WITH workflow_budget",
       "tx1 INSERT settlement_payout_reconciliation_job_events",
       "tx1 SELECT",

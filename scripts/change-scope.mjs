@@ -254,7 +254,11 @@ const contextMetadataRoutePatterns = [
 
 const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
 const terraformPatterns = [/^infrastructure\/digitalocean\//, /^scripts\/terraform-offline-plan\.sh$/];
-const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//, /^scripts\/terraform-offline-plan\.sh$/];
+// A preview deploys neither the clusters nor the shared monitoring host.
+const planOnlyTerraformPatterns = [
+  /^infrastructure\/digitalocean\/(?:doks|observability)\//,
+  /^scripts\/terraform-offline-plan\.sh$/,
+];
 const helmPatterns = [/^infrastructure\/helm\//];
 const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // The root Dockerfile compiles the native hosts from Rust crates under these two roots, beside the

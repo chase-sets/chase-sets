@@ -34,7 +34,7 @@ Activating a profile version validates fixture coverage, profile identity, inges
 
 Active profile selection is unit-aware. A provider may have more than one active profile version when those versions represent different ingestion units, such as separate card, set/reference-data, or image-evidence units. Activating a new version deactivates only competing active versions for the same provider profile key or ingestion-unit key; unrelated active units for the same provider remain active. Provider-only active lookup is compatibility sugar: it returns the single active unit, returns `null` when none exists, and fails closed with a selector-required diagnostic when multiple active units exist.
 
-Admin activation is guarded by the fixture harness and migration evidence. The activation request returns structured diagnostics when fixture coverage, mapping identity, redaction, or migration evidence is incomplete. Activation must not make live provider calls; fixtures and committed profile data are the only allowed evidence for this gate.
+Admin activation is guarded by the fixture harness and migration evidence. A version without fixture cases of its own, such as a clone, is checked against those of the same provider and profile key. The activation request returns structured diagnostics when fixture coverage, mapping identity, redaction, or migration evidence is incomplete. Activation must not make live provider calls; fixtures and committed profile data are the only allowed evidence for this gate.
 
 Rollback means activating a prior validated profile version and deprecating the currently active version. It does not edit or delete historical profile rows. Source Observations should continue to record the profile version that produced their normalized data so replay can use the same version by default and operator-initiated reapply can explicitly choose the current active version.
 
@@ -120,6 +120,13 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
 
 The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
 
+TCGdex writes the rarity `None` both for a card printed without a rarity symbol and for a card whose rarity it does not know. The word itself is never stored as a rarity:
+
+- A card numbered within the set's printed count gets `No rarity mark`.
+- Any other card gets no rarity: one numbered above the count, one whose number is not a plain number, and one in a set without a printed count. Its item stays a draft that lacks a required field until someone enters the rarity.
+- ACE SPEC cards of `SV7`, `SV7a`, `SV8` and `SV8a` get no rarity either. They are numbered within the count but carry the ACE SPEC mark.
+- Black Star Promos keep `Promo`.
+
 TCGdex also marks a finish when only a special copy of the card has it: a World Championship deck's copy of a holo without foil, stamped with the player's name, or a prize pack's foil copy of a common. Such a finish creates no observation (`specialCopyFinishes`), so the copy is not imported until Catalog can name it. A finish is left out when all of this holds:
 
 - Every version TCGdex details of that finish carries a stamp other than `1st-edition`. Jumbo versions do not count.
@@ -128,6 +135,8 @@ TCGdex also marks a finish when only a special copy of the card has it: a World 
 - It is not a reverse foil stamped with the set's logo, which is how EX Team Rocket Returns to EX Unseen Forces (`ex7` to `ex10`) print their reverse foils.
 
 The rule reads the stamp only as "special", not by name, because the players' names are open-ended. When it leaves out `Standard Set`, no other variant takes the card's own external key: that key may already belong to an Item made for the special copy. It reads TCGdex's English words, which TCGdex also sends for Japanese and Chinese cards. German, French, Spanish, Italian and Portuguese cards have translated words, so the rule leaves them alone.
+
+TCGdex marks a card as reverse foil when its only reverse foils are Poke Ball or Master Ball patterns, as in the Japanese sets `SV2a`, `S11a` and `S9a`. Those patterns are variants of their own, so the mark creates no plain reverse foil beside them. The plain reverse foil stays when TCGdex details none, when it also lists one that is plain or has another pattern, and when TCGplayer's prices name one.
 
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport

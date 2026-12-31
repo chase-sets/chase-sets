@@ -204,6 +204,20 @@ export async function getActiveMembershipForUserAccount(db: PgQueryable, userId:
   return result.rows[0] ?? null;
 }
 
+/** Whether this User is a platform admin in any account, suspended or not. */
+export async function isPlatformAdminUser(db: PgQueryable, userId: string) {
+  const result = await db.query(
+    `SELECT 1
+     FROM identity_memberships
+     WHERE user_id = $1
+       AND role_key = 'platform-admin'
+       AND status = 'active'
+     LIMIT 1`,
+    [userId],
+  );
+  return result.rows.length > 0;
+}
+
 export async function countActiveOwnersForAccount(db: PgQueryable, accountId: string) {
   const result = await db.query<{ count: string | number }>(
     `SELECT COUNT(*) AS count

@@ -11,6 +11,7 @@ use crate::{
     reached,
     sites::Site,
     starting::{Lifetimes, Proven},
+    switched_off::{self, Added},
     webauthn::{self, Asked, Unfit},
     webauthn_new::{self, New},
 };
@@ -180,6 +181,15 @@ async fn add(
     if named.is_some_and(|user| user != asker.user) {
         return Ok(told(StatusCode::FORBIDDEN, NOT_YOURS));
     }
+    let own = (asker.user, asker.session);
+    let added = switched_off::added(changes, identity, own, "passkey").await?;
+    let sign_in_again = || {
+        let (code, why) = ("recent_sign_in_required", RECENT_REQUIRED);
+        Answer::error(StatusCode::FORBIDDEN, code, why)
+    };
+    if added == Added::Refused {
+        return Ok(sign_in_again());
+    }
     let evidence = Evidence {
         user: asker.user,
         since: asker.signed_in_at,
@@ -189,13 +199,11 @@ async fn add(
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
     let identity = ForAuth::new(identity, changes.marketplace, trace, &theirs);
     let id = create_id("crd");
-    identity.attach_passkey(asker.user, &id).await?;
+    let turns_on = added == Added::TurnsOn;
+    identity.attach_passkey(asker.user, &id, turns_on).await?;
     match keep(changes, evidence, (&id, label, new), Some((asker, pages))).await {
         // They proved an address or a number elsewhere since this sign-in, which ended it.
-        Err(Ended::Over) => {
-            let (code, why) = ("recent_sign_in_required", RECENT_REQUIRED);
-            return Ok(Answer::error(StatusCode::FORBIDDEN, code, why));
-        }
+        Err(Ended::Over) => return Ok(sign_in_again()),
         kept => kept?,
     }
     changes.commits.put_first(&theirs);
@@ -243,7 +251,9 @@ async fn begin(
         selection: None,
     };
     let id = create_id("crd");
-    identity.attach_passkey(&registered.user, &id).await?;
+    identity
+        .attach_passkey(&registered.user, &id, false)
+        .await?;
     keep(changes, evidence, (&id, label, new), None).await?;
     let memberships = [reached::owner_of(&registered)];
     let proven = Proven {
@@ -267,7 +277,7 @@ pub async fn keep_first(
     body: &Value,
 ) -> Result<(), Ended> {
     let id = create_id("crd");
-    identity.attach_passkey(evidence.user, &id).await?;
+    identity.attach_passkey(evidence.user, &id, false).await?;
     let label = match &body["label"] {
         Value::Null => UNNAMED,
         _ => label,
