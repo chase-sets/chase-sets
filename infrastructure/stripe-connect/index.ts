@@ -1353,7 +1353,13 @@ type StripeListedPayout = Readonly<{
 
 type StripeListedAccount = Readonly<{ id?: string; metadata?: Readonly<Record<string, string>> | null }>;
 
-/** How many pages of the platform's accounts a lookup reads before it gives up and nothing is created. */
+/**
+ * How long the lookup of an owner's account may take. The seller's page waits 10 seconds for payout setup, which asks
+ * Stripe several more questions after this one.
+ */
+const ACCOUNT_LOOKUP_TIME_LIMIT_MS = 6_000;
+
+/** A list that Stripe never ends must not go on for as long as its answers are quick. */
 const ACCOUNT_LOOKUP_PAGE_LIMIT = 100;
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -1378,11 +1384,10 @@ async function ensureOneAccount(
   request: <T>(path: string, init: RequestInit) => Promise<T>,
 ): Promise<ProviderPayoutReadiness> {
   const ownerSince = typedUlidTime(input.accountId);
-  const read = async (reference: string) => mapAccountReadiness(await strategy.retrieveAccount(reference));
+  const find = () => findOwnersAccount(input.accountId, ownerSince, strategy, request);
 
   if (ownerSince === null || Math.abs(Date.now() - ownerSince) >= CREATION_KEY_KEPT_MS[accountsApi]) {
-    const existing = await findOwnersAccount(input.accountId, ownerSince, accountsApi, request);
-    return existing ? read(existing) : strategy.ensurePayoutAccount(input);
+    return (await find()) ?? strategy.ensurePayoutAccount(input);
   }
 
   try {
@@ -1392,60 +1397,86 @@ async function ensureOneAccount(
     if (!(error instanceof ProviderAdapterError) || error.providerStatus === undefined) {
       throw error;
     }
-    const existing = await findOwnersAccount(input.accountId, ownerSince, accountsApi, request).catch(() => null);
+    const existing = await find().catch((lookupError: unknown) => {
+      // An unclear owner is for staff to settle. A lookup that Stripe did not answer says nothing new.
+      throw lookupError instanceof ProviderAccountOwnerError ? lookupError : error;
+    });
     if (!existing) {
       throw error;
     }
-    return read(existing);
+    return existing;
   }
 }
 
-/** The Stripe account created for this owner, or null when there is none. Refuses when Stripe's list does not settle it. */
+/** The Stripe account created for this owner, or null when there is none. Refuses when Stripe does not settle it in time. */
 async function findOwnersAccount(
   accountId: string,
   ownerSince: number | null,
-  accountsApi: StripeConnectAccountsApi,
+  strategy: StripeConnectAccountApiStrategy,
   request: <T>(path: string, init: RequestInit) => Promise<T>,
-): Promise<string | null> {
+): Promise<ProviderPayoutReadiness | null> {
+  const references = await listOwnersAccounts(accountId, ownerSince, request);
+  // A closed (v2) or deleted (v1) account can't be paid, so it is not the owner's account.
+  const accounts: readonly (StripeAccountResponse & Readonly<{ closed?: boolean | null; deleted?: boolean }>)[] =
+    await Promise.all(references.map((reference) => strategy.retrieveAccount(reference)));
+  const [account, ...others] = accounts.filter(({ closed, deleted }) => closed !== true && deleted !== true);
+  if (others.length > 0) {
+    throw new ProviderAccountOwnerError("provider_account_owner_unclear");
+  }
+  return account ? mapAccountReadiness(account) : null;
+}
+
+/**
+ * The references of the Stripe accounts that name this owner, from the v1 list whichever Accounts API is in use. Its
+ * pages hold 100 accounts and can start at a date; those of the v2 list hold 20 and can't. That the v1 list has the
+ * accounts made through v2, with their metadata, was observed in Stripe's test mode (API version 2026-10-28.endive,
+ * December 2026). Stripe does not document it.
+ */
+async function listOwnersAccounts(
+  accountId: string,
+  ownerSince: number | null,
+  request: <T>(path: string, init: RequestInit) => Promise<T>,
+): Promise<readonly string[]> {
   const unclear = () => new ProviderAccountOwnerError("provider_account_owner_unclear");
-  const query =
-    accountsApi === "v1"
-      ? new URLSearchParams({
-          limit: "100",
-          // A day earlier, in case the clocks differ.
-          ...(ownerSince === null ? {} : { "created[gte]": String(Math.floor((ownerSince - 24 * HOUR_MS) / 1000)) }),
-        })
-      : // Stripe names no largest page for v2 accounts. 20 is the smallest largest page it names for any v2 list.
-        new URLSearchParams({ limit: "20" });
-  const matches: StripeListedAccount[] = [];
-
-  for (let page = 1; ; page += 1) {
-    const listed = await request<
-      Readonly<{ data?: readonly StripeListedAccount[]; has_more?: boolean; next_page_url?: string | null }>
-    >(`${accountsApi === "v1" ? "/v1/accounts" : "/v2/core/accounts"}?${query}`, { method: "GET" });
-    if (!Array.isArray(listed?.data)) {
-      throw unclear();
-    }
-    matches.push(...listed.data.filter((account) => account.metadata?.[OWNER_METADATA_KEY]?.trim() === accountId));
-
-    if (accountsApi === "v1" ? listed.has_more === false : listed.next_page_url === null) {
-      break;
-    }
-    const next =
-      accountsApi === "v1"
-        ? listed.has_more === true && listed.data.at(-1)?.id
-        : listed.next_page_url && new URLSearchParams(listed.next_page_url.split("?")[1]).get("page");
-    if (!next || page === ACCOUNT_LOOKUP_PAGE_LIMIT) {
-      throw unclear();
-    }
-    query.set(accountsApi === "v1" ? "starting_after" : "page", next);
+  const query = new URLSearchParams({ limit: "100" });
+  if (ownerSince !== null) {
+    // A day earlier, in case the clocks differ. There is no upper bound: v1 and v2 may date one account differently.
+    query.set("created[gte]", String(Math.floor((ownerSince - 24 * HOUR_MS) / 1000)));
   }
-
-  const reference = matches[0]?.id?.trim();
-  if (matches.length > 1 || (matches.length === 1 && !reference)) {
-    throw unclear();
+  const references: string[] = [];
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), ACCOUNT_LOOKUP_TIME_LIMIT_MS);
+  try {
+    for (let page = 1; ; page += 1) {
+      const listed: StripeListResponse<StripeListedAccount> | null = await request<
+        StripeListResponse<StripeListedAccount>
+      >(`/v1/accounts?${query}`, { method: "GET", signal: limit.signal });
+      if (!Array.isArray(listed?.data) || typeof listed.has_more !== "boolean") {
+        throw unclear();
+      }
+      for (const account of listed.data as readonly StripeListedAccount[]) {
+        if (account.metadata?.[OWNER_METADATA_KEY]?.trim() === accountId) {
+          const reference = account.id?.trim();
+          if (!reference) {
+            throw unclear();
+          }
+          references.push(reference);
+        }
+      }
+      if (!listed.has_more) {
+        return references;
+      }
+      const last = listed.data.at(-1)?.id?.trim();
+      if (!last || page === ACCOUNT_LOOKUP_PAGE_LIMIT) {
+        throw unclear();
+      }
+      query.set("starting_after", last);
+    }
+  } catch (error) {
+    throw limit.signal.aborted ? unclear() : error;
+  } finally {
+    clearTimeout(timer);
   }
-  return reference ?? null;
 }
 
 /** The amount and currency of a payout as Stripe reports it. Null where it does not say. */
