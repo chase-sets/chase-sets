@@ -6,7 +6,7 @@ import {
   ensureMultiContextTestDatabases,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createIsolatedPostgresTestSchema } from "@chase-sets/event-core-postgres/postgres-db-test-support";
-import { notificationsSchemaSql } from "../../../../support/runtime-support/schema";
+import { module as notificationsModule } from "../../../../index";
 import { createNotificationsServices } from "../../api/services";
 import { buildNotificationsPaymentDisputeProjectionHandlers } from "./payment-dispute-notifications";
 
@@ -29,7 +29,7 @@ it("queues no news of a dispute that its own later news has overtaken, also when
     await ensureMultiContextTestDatabases(databaseUrl, databaseUrls);
     schema = await createIsolatedPostgresTestSchema(databaseUrls.notifications, "dispute_notifications");
     const { pool } = schema;
-    await pool.query(notificationsSchemaSql);
+    await pool.query(notificationsModule.schemaSql);
     const services = createNotificationsServices(pool);
     const handlers = buildNotificationsPaymentDisputeProjectionHandlers(
       services.notificationOutbox,
