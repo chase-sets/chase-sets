@@ -87,6 +87,14 @@ ended 5 seconds after its time, nobody knows whether its transaction committed: 
 
 Jobs and lanes keep their own limits, and one that overruns still ends as `Error::Drain`.
 
+## How much a page holds
+
+A pass reads at most 100 events, and none after the one with which the page's payloads
+come to 16 MiB (`PAGE_BYTES`). A page has at least one event, whatever its size. The
+database leaves the others out, so they never reach the host. Such a page is not the end
+of the source: the checkpoint stops at its last event, and the next pass goes on from
+there. TypeScript reads 100 events whatever they weigh; the two leave the same rows.
+
 ## Statements a page repeats
 
 `Handler::prepare` prepares a text once in each transaction and keeps the statement for the
@@ -103,7 +111,11 @@ what it needs for each fact and holds nothing itself.
   The page rolls back and its events run again, each with statements of its own. No event is
   quarantined for it.
 
-A job prepares its statements each time.
+A job that calls `Handler::prepare` prepares each time. `Handler::rows` and `Handler::run` prepare a
+text of the program once in the process, to learn what its parameters are, and then send it with them
+in one round trip. It goes unnamed, so nothing of it stays on a session behind a pooler. If a migration
+changed what the statement needs, the work ends as `Error::Database` once in each process, which
+counts as an attempt like any other, and the statement is prepared anew the next time.
 
 ## Work a fact leaves to its stream's next one
 
@@ -195,7 +207,8 @@ lanes use.
   reservations are settled on the same attempt, that work an error stopped is tried again
   after its wait and fails once it was tried too often, that parked claims go on or are
   given back, that units and whole jobs are claimed in the order the lane names, that jobs
-  no unit is left to end are ended, and that nothing is written for a
+  no unit is left to end are ended, that a statement whose parameter a migration changed is
+  refused once and then goes through, and that nothing is written for a
   claim another lane took or a job an operator ended. Where the TypeScript job stores have the
   same operation, it compares the rows, events and notifications of both.
 - `../../platform-runtime/pass-deadline-native-runner-parity.db.test.ts` runs two small groups
