@@ -35960,7 +35960,11 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(
             Json(json!({
                 "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
-                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
+                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows,
+                "legacy":{"census":"complete","adoptable":0,"rows":[
+                    {"title":"Unmoved two","quantity":2,"priceUsd":"8.00","certificate":"888","items":1,"match":"matched","matches":1,"blocker":"quantity","adoptKey":null},
+                    {"title":"Unmoved unsaid","quantity":null,"priceUsd":"8.00","certificate":"889","items":1,"match":"matched","matches":1,"blocker":"quantity","adoptKey":null}
+                ]}
             }))
             .into_response(),
         );
@@ -38442,7 +38446,7 @@ async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
 }
 
 /// Why Channels says that a listing it read can't be managed, and what the seller reads for it.
-const UNMANAGED: [(&str, &str); 16] = [
+const UNMANAGED: [(&str, &str); 17] = [
     ("format", "Chase Sets can only manage fixed-price listings."),
     ("marketplace", "Listed on another eBay site."),
     ("on-hold", "eBay is reviewing this listing."),
@@ -38450,7 +38454,8 @@ const UNMANAGED: [(&str, &str); 16] = [
     ("ended", "This listing isn’t active on eBay."),
     ("inactive", "This listing isn’t active on eBay."),
     ("price", "Give it a fixed price in US dollars"),
-    ("quantity", "Set the quantity available in Seller Hub"),
+    ("quantity", "eBay hasn’t told us how many are left. Check again in a few minutes. If this stays, contact support."),
+    ("quantity-missing", "eBay hasn’t told us how many are left."),
     ("copies", "Set the quantity available in Seller Hub"),
     ("sold-out", "Set the quantity available in Seller Hub"),
     ("grader", "Add the grader, grade and certificate number"),
@@ -38476,6 +38481,11 @@ async fn an_ebay_listing_that_cannot_be_managed_says_why() {
         assert!(words[from..at].contains(said), "{why}: {}", &words[from..at]);
         from = at + title.len();
     }
+    // One still outside the Inventory API can be corrected in Seller Hub, unless eBay gives no number for it either.
+    let (two, unsaid) = words[from..].split_once("Unmoved unsaid").unwrap_or_else(|| panic!("{words}"));
+    let (_, two) = two.split_once("Unmoved two").unwrap_or_else(|| panic!("{words}"));
+    assert!(two.contains("Set the quantity available in Seller Hub"), "{two}");
+    assert!(unsaid.contains("eBay hasn’t told us how many are left.") && !unsaid.contains("Set the quantity"), "{unsaid}");
 }
 
 #[tokio::test]
