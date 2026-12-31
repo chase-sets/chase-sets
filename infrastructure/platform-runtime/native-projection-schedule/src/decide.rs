@@ -57,6 +57,7 @@ pub struct Stored {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StoredMember {
+    /// None until a pass has saved it: the subscription is new, or its version was raised.
     pub position: Option<i64>,
     pub marker: Option<i64>,
     pub owner: Option<String>,
@@ -76,10 +77,15 @@ impl StoredMember {
                 .is_some_and(|at| at > 0 && self.marker.is_none_or(|marker| marker < at))
     }
 
-    /// A checkpoint still at 0 without its marker. When no event was applied nothing is
-    /// lost, but freshness reads join the marker and need it back.
+    /// A checkpoint absent or still at 0, without its marker. When no event was applied
+    /// nothing is lost, but freshness reads join the marker and need it back.
     pub fn zero_marker_missing(&self) -> bool {
-        self.position == Some(0) && self.marker.is_none() && !self.emptied
+        self.from() == 0 && self.marker.is_none() && !self.emptied
+    }
+
+    /// Where the next pass goes on. Without a checkpoint it starts at the first event.
+    fn from(&self) -> i64 {
+        self.position.unwrap_or(0)
     }
 
     /// Whether a crash or a blocked stream leaves nothing to see to before it moves on.
@@ -90,8 +96,9 @@ impl StoredMember {
             && self.poison == 0
     }
 
+    /// A marker past an absent checkpoint shows that the checkpoint was there and is lost.
     fn current(&self) -> bool {
-        self.position.is_some() && (self.marker == self.position || self.zero_marker_missing())
+        self.marker == Some(self.from()) || self.zero_marker_missing()
     }
 }
 
@@ -196,9 +203,7 @@ impl Stored {
     }
 
     fn positions(&self) -> impl Iterator<Item = i64> {
-        self.members
-            .iter()
-            .map(|member| member.position.unwrap_or(0))
+        self.members.iter().map(StoredMember::from)
     }
 
     fn blocked(&self) -> i64 {
@@ -320,9 +325,10 @@ impl Seen {
         let mut processed = 0;
         for (i, member) in group.members.iter().enumerate() {
             let (was, now) = (&before.members[i], &after.members[i]);
-            let (Some(from), Some(to)) = (was.position, now.position) else {
+            if was.position.is_some() && now.position.is_none() {
                 return Confirmed::Refused;
-            };
+            }
+            let (from, to) = (was.from(), now.from());
             // Another worker's pass that ended between the read and this one's lease.
             let theirs = now.token.is_some_and(|token| {
                 token < ran.token && was.token.is_none_or(|before| token > before)

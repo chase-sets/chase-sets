@@ -118,6 +118,8 @@ Buy Cart to checkout:
 
 An offer's checkout session (`sourceType` `offer-intent`) always ships standard: starting it with another shipping option, or selecting one in step 3 or step 5, is refused.
 
+When the orders already have another active payment, step 5 answers `400 active_payment_exists_for_order_set` and starts no other. The answer does not name that payment. Sending step 5 again with another payment method is refused in the same way while it stays active.
+
 Cancel checkout: before step 5 creates orders, the session owner can `POST /api/marketplace/account/checkout-sessions/{sessionId}/cancel` to release every held item; a repeat answers `already-cancelled` and releases nothing. After orders exist the route answers `409 checkout_session_not_cancellable`, and the holds are released by cancelling the purchase.
 
 Offer Match to Sell List review:

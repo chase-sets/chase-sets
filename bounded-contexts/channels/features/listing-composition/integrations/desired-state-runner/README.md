@@ -34,6 +34,22 @@ stopped on the change's stream, the stream is quarantined here too and the other
 retry it there first, then here. This group's own events and the two eBay listing facts
 wait for nothing.
 
+A change of a Catalog Item no listing sells is done at once, because nothing is composed
+from it. A listing created meanwhile waits for it instead: before
+`marketplace.listing.created` composes, the group's own ledger is asked for the last
+change of the listing's item, and the facts must have it. Where the ledger no longer
+reaches back to what the facts have written down, a listing of an item without any
+category or reference waits too. This holds because the four subscriptions run one after
+the other, never at once.
+
+Until a listing's creation is applied here, whatever else composes the listing (a run,
+`link_existing` or `record_outcome`) only takes it down. No channel gets it for the first
+time. A channel that has it still gets an end that does not follow from the card's
+category, and a quantity lower than what it was last sent or, for a TCGplayer row the
+seller already had, than the newest Live export shows. The rest of what it is sent then
+stays as it was. A higher quantity or another price waits for the creation, which composes
+the listing with everything.
+
 Both registered composition profiles (eBay and TCGplayer) keep the channel's own
 title, description, category, condition and attributes, so no mapping is read.
 
@@ -68,7 +84,8 @@ event context it gives them:
     `channels_catalog_item_category_facts`,
     `channels_external_catalog_item_reference_facts`,
     `channels_external_product_reference_facts`,
-    `channels_channel_listing_links` and `platform_policy_documents`.
+    `channels_channel_listing_links`, `channel_inventory_snapshots`,
+    `channel_inventory_snapshot_rows` and `platform_policy_documents`.
   - SELECT on the four facts groups' rows of the checkpoint, marker, ledger and
     blocked stream tables, where a role is limited to rows.
   - SELECT on three columns of `channels_ebay_seller_bindings` (`binding_id`,
@@ -81,6 +98,9 @@ event context it gives them:
     `channel_outbound_lanes` and `channel_outbound_operations`.
   - For `record_outcome` alone, SELECT and INSERT on
     `channels_channel_publication_operations`.
+  - A job that calls `record_outcome` or `link_existing` needs SELECT on
+    `event_subscription_applications`, `event_subscription_checkpoints` and
+    `event_projection_blocked_streams` too.
   - For `wanted` alone, SELECT on `channel_connections`.
   - The event store's append grants, and the group's lease, checkpoint, ledger,
     quarantine, generation and marker tables.
@@ -146,6 +166,9 @@ quarantine and the counts of every other table through:
   that stopped only after the change, and this group's own events meanwhile
 - the other sources' changes applied while one source waits or has a blocked stream, with
   a handback and a takeover in between
+- a listing created after its item's changes were passed over: waiting, stopped with the
+  facts, of an item whose facts are still there, and where the ledger was trimmed; and
+  what a channel that has it is sent meanwhile, by what it was last sent or shown
 - handback in both directions, the stalling payload, a replay, a refused fact of
   each source with its retry, a reset with a blocked stream that leaves both rebuilds
   unfinished, and a reset with a source that waits, which completes once it no longer does

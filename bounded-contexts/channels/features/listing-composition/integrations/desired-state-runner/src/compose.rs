@@ -48,7 +48,7 @@ pub const REASONS: [&str; 32] = [
 pub const LISTING_REASONS: &[&str] = REASONS.split_at(8).1;
 
 pub const EBAY: &str = "ebay";
-const TCGPLAYER: &str = "tcgplayer";
+pub(crate) const TCGPLAYER: &str = "tcgplayer";
 /// Why a seller left a listing off a channel themselves.
 const LEFT_OUT: [&str; 2] = ["listing-excluded", "category-not-allowed"];
 /// Both profiles' only currency and largest quantity.
@@ -136,6 +136,20 @@ pub enum Composed {
         content: Value,
         hash: String,
     },
+}
+
+impl Composed {
+    /// Why the channel should not show the listing.
+    pub fn reasons(&self) -> Vec<&str> {
+        match self {
+            Self::Blocked(reasons) => reasons.clone(),
+            Self::Desired { content, .. } => {
+                let listed = content.get("delistReasons").and_then(Value::as_array);
+                let listed = listed.into_iter().flatten();
+                listed.filter_map(Value::as_str).collect()
+            }
+        }
+    }
 }
 
 /// `deriveChannelListingId`.
@@ -234,7 +248,8 @@ pub fn compose(facts: &Facts<'_>) -> Result<Composed, Stop> {
     Ok(desired(intent, "draft", draft))
 }
 
-fn desired(intent: &'static str, name: &str, content: Value) -> Composed {
+/// What a listing should show, with the hash of it.
+pub(crate) fn desired(intent: &'static str, name: &str, content: Value) -> Composed {
     let hash = sha256(&canonical(&json!({ "intent": intent, name: content })));
     Composed::Desired {
         intent,
