@@ -635,7 +635,7 @@ export async function disputed(bench: Bench) {
     }
     askedFor(bench, `a label for an order that is ${state}`, []);
     // What is wrong with the request itself is told first.
-    await compare.same(`a sender without a reason for an order that is ${state}`, 400, buy(bench, n, addressed("sender")));
+    await compare.same(`another sender for an order that is ${state}`, 400, buy(bench, n, addressed("sender")));
     await ends(n);
     await compare.same(`a label for an order that was ${state} and won`, 200, request);
     askedFor(bench, `a label for an order that was ${state} and won`, all);
