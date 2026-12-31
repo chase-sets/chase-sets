@@ -4,6 +4,7 @@ use crate::support::{CASE_SQL, RECORD_CASE_SQL};
 use serde_json::{Value, json};
 
 mod behaviour;
+mod disputes;
 
 /// Byte length and FNV-1a of each pinned incumbent source.
 const PINS: [(&str, usize, u64); 18] = [

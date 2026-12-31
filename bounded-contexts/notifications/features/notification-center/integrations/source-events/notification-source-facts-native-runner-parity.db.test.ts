@@ -33,7 +33,6 @@ import { module as notifications } from "../../../../index";
 
 const name = "notification_source_facts_runner_parity";
 const projection = "notifications-source-facts-outbox-projection";
-const leaseName = "projection-group:notifications." + projection;
 // The group's members in the order it runs them, each with its own source
 // schema and reader.
 const members = [
@@ -48,10 +47,14 @@ const members = [
 ] as const;
 type Source = (typeof members)[number];
 const keys = members.map((source) => `${projection}:${source}:v${source === "fulfillment" ? 2 : 1}`);
-const field = (source: Source) => source.replaceAll("-", "_");
-const readers = members.map((source) => `facts_${field(source)}_reader`);
+// The group that tells of payment disputes: one subscription, under a lease of its own.
+const disputes = "notifications-payment-dispute-outbox-projection";
+const sourced = [...members, "payments"] as const;
+type Sourced = (typeof sourced)[number];
+const field = (source: Sourced) => source.replaceAll("-", "_");
+const readers = sourced.map((source) => `facts_${field(source)}_reader`);
 const roles = [...readers, "facts_target_writer", "facts_lease_writer"];
-const events = members.map((source) => `facts_${field(source)}_events`);
+const events = sourced.map((source) => `facts_${field(source)}_events`);
 const schemas = [...events, "facts_native", "facts_control", "facts_incumbent", "incumbent_control"];
 // The CA file the managed-PostgreSQL client reads under RUNNER_TEMP in CI mode.
 const fixtureCaPath = (directory: string) => join(directory, "digitalocean-managed-postgres-ca.pem");
@@ -108,7 +111,7 @@ function schemaPool(raw: PgTransactionalPool, schema: string): PgTransactionalPo
   };
 }
 
-type Sources = Record<Source, PgTransactionalPool>;
+type Sources = Record<Sourced, PgTransactionalPool>;
 
 async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
@@ -133,8 +136,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     }
   });
   const pool = (schema: string) => schemaPool(raw, schema);
-  const sources = Object.fromEntries(members.map((source, i) => [source, pool(events[i]!)])) as Sources;
-  for (const [i, source] of members.entries()) {
+  const sources = Object.fromEntries(sourced.map((source, i) => [source, pool(events[i]!)])) as Sources;
+  for (const [i, source] of sourced.entries()) {
     await sources[source].query(composeModuleSchemaSql({ schemaSql: "" }));
     // Each source's positions start in their own thousand, so a checkpoint names the source its member read.
     await sources[source].query(
@@ -167,11 +170,11 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
 }
 
 // The worker builds the subscriptions and the group from Notifications' manifest.
-function incumbent(target: PgTransactionalPool, sources: Sources) {
+function incumbent(target: PgTransactionalPool, sources: Sources, named = projection) {
   const services = notifications.createServices(createProjectionAwarePool(target), {});
   const runners = notifications.buildSubscriptions!(services)
-    .filter((s) => s.projectionName === projection)
-    .map((s) => createSubscriptionRunner("notifications", target, sources[s.sourceContextName as Source], s));
+    .filter((s) => s.projectionName === named)
+    .map((s) => createSubscriptionRunner("notifications", target, sources[s.sourceContextName as Sourced], s));
   const resolved = resolveModuleProjectionGroups(
     [
       {
@@ -181,23 +184,33 @@ function incumbent(target: PgTransactionalPool, sources: Sources) {
         projectionHandlerSets: [],
         module: {
           ...notifications,
-          eventSubscriptions: notifications.eventSubscriptions?.filter((s) => s.projectionName === projection),
-          projectionGroups: notifications.projectionGroups?.filter((g) => g.projectionName === projection),
+          eventSubscriptions: notifications.eventSubscriptions?.filter((s) => s.projectionName === named),
+          projectionGroups: notifications.projectionGroups?.filter((g) => g.projectionName === named),
         },
       },
     ],
     runners,
   );
-  const group = resolved.find((g) => g.projectionName === projection);
-  expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(keys);
-  expect(group).toMatchObject({ resetStrategy: "append-only-no-reset", projectionRevision: 1 });
+  const group = resolved.find((g) => g.projectionName === named);
+  expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(
+    named === disputes ? [disputes + ":payments:v1"] : keys,
+  );
+  expect(group).toMatchObject({
+    resetStrategy: named === disputes ? "replay-only" : "append-only-no-reset",
+    projectionRevision: 1,
+  });
   return group!;
 }
 
-async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  named = projection,
+) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
-    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    { leaseName: "projection-group:notifications." + named, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
     work,
   );
   if (!result.acquired) throw new Error("incumbent could not acquire the notification source facts lease");
@@ -255,16 +268,16 @@ async function quarantine(db: PgQueryable) {
   };
 }
 
-async function generation(db: PgQueryable) {
+async function generation(db: PgQueryable, named = projection) {
   return (
     await db.query(
       "SELECT g.state,g.rebuilding_generation IS NOT NULL AS rebuilding,r.projection_revision FROM event_projection_group_generations g LEFT JOIN event_projection_group_revisions r USING(target_context_name,projection_name) WHERE projection_name=$1",
-      [projection],
+      [named],
     )
   ).rows[0];
 }
 
-type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
+type ProbeInput = { group?: "disputes"; step?: "recover" | "rebuild"; retry?: string; checkpoint?: string };
 type Probe = (input?: ProbeInput) => Promise<string>;
 
 async function withProbe(
@@ -277,7 +290,7 @@ async function withProbe(
     const cert = await createCertificates(dir);
     const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
     try {
-      const names = [...members.map(field), "target", "control"];
+      const names = [...sourced.map(field), "target", "control"];
       const logins = Object.fromEntries(
         roles.map((role, i) => {
           const u = new URL(config.url);
@@ -757,11 +770,11 @@ it.skipIf(!config)(
         audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
       } as EventStoreContext;
       const stores = Object.fromEntries(
-        members.map((source) => [source, createPostgresEventStore({ pool: sources[source] })]),
-      ) as Record<Source, ReturnType<typeof createPostgresEventStore>>;
+        sourced.map((source) => [source, createPostgresEventStore({ pool: sources[source] })]),
+      ) as Record<Sourced, ReturnType<typeof createPostgresEventStore>>;
       let streams = 0;
       // Appends a fact, to its own stream unless it names one.
-      async function append(source: Source, [eventType, payload, streamId, traceId]: Fact) {
+      async function append(source: Sourced, [eventType, payload, streamId, traceId]: Fact) {
         const [fact] = await stores[source].appendToStream({
           streamId: streamId ?? `${source}.notified-${++streams}`,
           expectedVersion: "any",
@@ -974,6 +987,125 @@ it.skipIf(!config)(
         await parity();
         console.info("r: retries match");
 
+        // Payments' reports of a dispute, told to the seller of each of its orders by a group of their own.
+        const group = "disputes" as const;
+        const tsDisputes = <T>(
+          work: (group: ReturnType<typeof incumbent>, context: ProjectionRunContext) => Promise<T>,
+          db = inc,
+          c = otherControl,
+        ) => leased(c, "facts-incumbent", (ctx) => work(incumbent(db, sources, disputes), ctx), disputes);
+        const applied = (db = inc, c = otherControl) =>
+          tsDisputes(
+            async (g, ctx) =>
+              (await g.subscriptionRunners[0]!.runOnce({ ...ctx, settleIdleCheckpoints: true })).processed,
+            db,
+            c,
+          );
+        await tsDisputes((g, ctx) => rebuildProjectionGroup(g, ctx));
+        await tsDisputes((g, ctx) => rebuildProjectionGroup(g, ctx), native, control);
+        const disputed = (id: string, message: string | null, payload: Record<string, unknown> = {}, trace?: string) =>
+          append("payments", [
+            "payments.payment-disputed",
+            {
+              paymentId: "pay_" + id,
+              providerDisputeId: "dp_" + id,
+              disputeMessage: message,
+              sellerPayouts: [{ orderId: "ord_" + id, sellerAccountId: "acc_s" }],
+              ...payload,
+            },
+            "payments.payment-pay_" + id,
+            trace,
+          ]);
+        const both = async (label: string) => {
+          note(label, await probe({ group }));
+          note(label + "-incumbent", String(await applied()));
+          await parity();
+        };
+        const told = async (label: string) => {
+          const { rows: all } = await native.query<{ key: string }>(
+            `SELECT replace(idempotency_key,'notifications:payments:dispute_','') AS key FROM notification_outbox
+              WHERE projection_name=$1 ORDER BY source_global_position,delivery_id`,
+            [disputes],
+          );
+          note(label, all.map(({ key }) => key).join(" "));
+        };
+        await disputed("asked", "warning_needs_response", { fundsWithdrawn: false }, "trc é");
+        await disputed("asked", "warning_closed", { disputeLifecycleState: "won" });
+        await disputed("open", "needs_response", {
+          sellerPayouts: [
+            { orderId: order, sellerAccountId: "acc_s1" },
+            { orderId: "ord:a&b", sellerAccountId: "acc_é" },
+            { orderId: "ord_unsold" },
+          ],
+        });
+        await disputed("open", "under_review", { sellerPayouts: [{ orderId: order, sellerAccountId: "acc_s1" }] });
+        await disputed("won", "under_review", { disputeLifecycleState: "won" });
+        await disputed("lost", null, { disputeLifecycleState: "lost", providerDisputeId: null });
+        // News that comes after later news of the same dispute and order is told to nobody; other orders still hear it.
+        await disputed("won", "needs_response", {
+          sellerPayouts: [
+            { orderId: "ord_won", sellerAccountId: "acc_s" },
+            { orderId: "ord_other", sellerAccountId: "acc_s" },
+          ],
+        });
+        await disputed("lost", "warning_under_review", { providerDisputeId: null });
+        await disputed("nobody", "needs_response", { sellerPayouts: null });
+        await disputed("nobody", "needs_response", { sellerPayouts: undefined });
+        await append("payments", ["payments.payment-captured", { paymentId: "pay_won" }, "payments.payment-pay_won"]);
+        await both("p");
+        await told("p-told");
+
+        await disputed("handed", "needs_response");
+        note("p-handed-before", String(await applied(native, control)));
+        await disputed("handed", "won");
+        await both("p-handed");
+
+        // A replay keeps what was sent, and tells again only what no later news has overtaken.
+        for (const db of [native, inc]) {
+          await db.query("UPDATE notification_outbox SET status='sent',attempt_count=1,sent_at='2026-12-09T00:00:00Z' WHERE idempotency_key LIKE '%:dp_handed:%'");
+          await db.query("DELETE FROM notification_outbox WHERE idempotency_key LIKE '%dispute_inquiry:dp_asked:%'");
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [
+            disputes + ":payments:v1",
+          ]);
+        }
+        const steps: string[] = [];
+        while (steps.length < 6 && !["completed", "current"].includes(steps.at(-1) ?? ""))
+          steps.push(await probe({ group, step: "recover" }));
+        note("p-recovered", steps.join());
+        await tsDisputes((g, ctx) => syncProjectionGroup(g, ctx));
+        await parity();
+        await told("p-recovered-told");
+        note("p-rebuild", await probe({ group, step: "rebuild" }));
+        note("p-rebuilt", await probe({ group, step: "recover" }));
+        await tsDisputes((g, ctx) => rebuildProjectionGroup(g, ctx));
+        await parity();
+        expect(await generation(native, disputes)).toEqual(await generation(inc, disputes));
+
+        // An order that no page can link to holds its dispute's reports back, after the orders before it.
+        await disputed("refused", "needs_response", {
+          sellerPayouts: [
+            { orderId: "ord_1", sellerAccountId: "acc_s" },
+            { orderId: "a/b", sellerAccountId: "acc_s" },
+          ],
+        });
+        await disputed("refused", "won");
+        await disputed("other", "lost");
+        await both("p-refused");
+        const refused = "payments.payment-pay_refused";
+        note("p-retry", await probe({ group, retry: refused }));
+        note(
+          "p-retry-incumbent",
+          (await tsDisputes((g, ctx) => g.subscriptionRunners[0]!.retryBlockedStream(refused, ctx))).state,
+        );
+        await parity();
+
+        // A seller that is no text is one the native runner does not tell of, and the incumbent does.
+        await disputed("stalled", "needs_response", { sellerPayouts: [{ orderId: "ord_1", sellerAccountId: ["acc_s"] }] });
+        note("p-stalled", await probe({ group }));
+        note("p-stalled-incumbent", String(await applied(native, control)));
+        await both("p-after");
+        console.info("p: payment disputes told to their sellers");
+
         // A lost marker with blocked streams in the history: neither side
         // completes its rebuild.
         for (const db of [native, inc])
@@ -1072,6 +1204,24 @@ it.skipIf(!config)(
         "r-sup_01JABCDEFGHJKMNPQRSTVWXYZ2=resolved",
         "r-incumbent-sup_01JABCDEFGHJKMNPQRSTVWXYZ2=resolved",
         "r-foreign=retry refused",
+        "p=applied",
+        "p-incumbent=10",
+        "p-told=inquiry:dp_asked:ord_asked inquiryClosed:dp_asked:ord_asked opened:dp_open:ord:a&b opened:dp_open:ord_unsold opened:dp_open:ord_01JABCDEFGHJKMNPQRSTVWXYZ0 won:dp_won:ord_won lost:pay_lost-dispute:ord_lost opened:dp_won:ord_other",
+        "p-handed-before=1",
+        "p-handed=applied",
+        "p-handed-incumbent=2",
+        "p-recovered=reset,completed",
+        "p-recovered-told=inquiryClosed:dp_asked:ord_asked opened:dp_open:ord:a&b opened:dp_open:ord_unsold opened:dp_open:ord_01JABCDEFGHJKMNPQRSTVWXYZ0 won:dp_won:ord_won lost:pay_lost-dispute:ord_lost opened:dp_won:ord_other opened:dp_handed:ord_handed won:dp_handed:ord_handed",
+        "p-rebuild=reset",
+        "p-rebuilt=completed",
+        "p-refused=applied",
+        "p-refused-incumbent=3",
+        "p-retry=still blocked",
+        "p-retry-incumbent=still-blocked",
+        "p-stalled=page refused",
+        "p-stalled-incumbent=1",
+        "p-after=applied",
+        "p-after-incumbent=1",
         "h-steps=reset,recovery database error",
         "h-incumbent=Projection group 'notifications.notifications-source-facts-outbox-projection' cannot complete rebuild with blocked streams.",
         'h-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

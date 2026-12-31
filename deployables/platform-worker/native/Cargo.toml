@@ -206,6 +206,7 @@ discovery-projections = [
     "dep:chase-sets-ordering-postage-policy-runner",
     "dep:chase-sets-ordering-review-opportunity-runner",
     "dep:chase-sets-ordering-support-cancellation-runner",
+    "dep:chase-sets-payment-dispute-report-runner",
     "dep:chase-sets-payments-account-risk-runner",
     "dep:chase-sets-payments-dispute-evidence-runner",
     "dep:chase-sets-payments-dispute-submission-runner",
@@ -508,6 +509,7 @@ chase-sets-ordering-postage-policy-runner = { path = "../../../bounded-contexts/
 chase-sets-ordering-review-opportunity-runner = { path = "../../../bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner", features = ["native-postgres"], optional = true }
 chase-sets-ordering-support-cancellation-runner = { path = "../../../bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner", features = ["native-postgres"], optional = true }
 chase-sets-payments-account-risk-runner = { path = "../../../bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner", features = ["native-postgres"], optional = true }
+chase-sets-payment-dispute-report-runner = { path = "../../../bounded-contexts/payments/features/payments/integrations/dispute-reports/dispute-report-runner", features = ["native-postgres"], optional = true }
 chase-sets-payments-dispute-evidence-runner = { path = "../../../bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner", features = ["native-postgres"], optional = true }
 chase-sets-payments-dispute-submission-runner = { path = "../../../bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-submission-runner", features = ["native-postgres"], optional = true }
 chase-sets-payments-order-input-runner = { path = "../../../bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner", features = ["native-postgres"], optional = true }

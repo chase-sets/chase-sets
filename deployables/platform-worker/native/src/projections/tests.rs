@@ -578,12 +578,23 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
     // The seller metrics runner selects its group by value: each registered
     // name carries that group's own replay contract.
     use chase_sets_marketplace_seller_metrics_runner as metrics;
+    // So does the runner of Payments' dispute reports. Notifications' own is a contract
+    // beside its source facts group's.
+    use chase_sets_payment_dispute_report_runner as disputes;
     // The registry attests the replay its selected group runs, so a name bound
     // to the wrong group fails here.
     for (name, replay) in [
         ("metrics-orders", &metrics::ORDER_REPLAY),
         ("metrics-ships", &metrics::SHIPMENT_REPLAY),
         ("metrics-support", &metrics::SUPPORT_REPLAY),
+        ("metrics-disputes", &metrics::DISPUTE_REPLAY),
+        ("dispute-holds", &disputes::FULFILLMENT_REPLAY),
+        ("dispute-orders", &disputes::ORDERING_REPLAY),
+        ("dispute-support", &disputes::SUPPORT_REPLAY),
+        (
+            "notice-disputes",
+            &chase_sets_notification_source_facts_runner::REPLAY,
+        ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, replay.subscription, "{name}");
