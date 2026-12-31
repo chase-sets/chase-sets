@@ -12,18 +12,21 @@ use catalog_scope_sync_count_quote::{
     UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock, hold_credits,
     read_import_credits, recent_allocations,
 };
-use chase_sets_catalog_integration_jobs_runner::postgres::Reads;
+use chase_sets_catalog_integration_jobs_runner::postgres::{Reads, texts};
 use chase_sets_catalog_sync_scope_planner::{
     profile::Profile,
     scrydex::{Count, Counts, Kind, PROVIDER, counts},
 };
-use chase_sets_projection_runner::postgres::{Error, Handler};
+use chase_sets_projection_runner::postgres::Error;
 use serde_json::{Value, json, value::RawValue};
 use std::{
     sync::LazyLock,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio_postgres::{Row, types::Type};
+use tokio_postgres::{
+    Row,
+    types::{ToSql, Type},
+};
 
 /// Catalog's one revision of the account, `countAccountRevision`.
 const REVISION: &str = "runtime";
@@ -260,19 +263,20 @@ pub(super) struct Purse<'a> {
 /// Why an import of `unit`, as the scope is planned now, may not be asked for, if so. Until this
 /// transaction ends nobody else starts one or counts a set.
 pub(super) async fn refusal(
-    handler: &Handler<'_>,
+    db: &impl Reads,
     settings: &Settings,
     purse: &Purse<'_>,
     unit: &Value,
 ) -> Result<Option<String>, Error> {
     let slot = slot(&settings.environment);
-    handler
-        .rows(COUNT_LEDGER_LOCK_SQL, &[&count_ledger_lock(&slot)])
+    db.read(COUNT_LEDGER_LOCK_SQL, &texts([&count_ledger_lock(&slot)]))
         .await?;
-    let credits = read_import_credits(&mut Books(handler), &slot, millis()).await;
+    let credits = read_import_credits(&mut Books(db), &slot, millis()).await;
     let credits = credits.map_err(|_| Error::Database)?;
     let since = credits.map(|credits| credits.since_ms);
-    let rows = handler.rows(IMPORTS, &[&purse.batch, &since]).await?;
+    let binds: [(&(dyn ToSql + Sync), Type); 2] =
+        [(&purse.batch, Type::TEXT), (&since, Type::INT8)];
+    let rows = db.read(IMPORTS, &binds).await?;
     let row = rows.first().ok_or(Error::State)?;
     let [own, open, own_unknown, open_unknown] =
         [at(row, 0)?, at(row, 1)?, at(row, 2)?, at(row, 3)?];
@@ -304,7 +308,7 @@ fn millis() -> i64 {
 }
 
 /// Catalog's ledger of counts and usage.
-struct Books<'a, 'b>(&'a Handler<'b>);
+struct Books<'a, D>(&'a D);
 
 fn raw(row: &Row, column: usize) -> Result<Box<RawValue>, Error> {
     RawValue::from_string(at(row, column)?).map_err(|_| Error::State)
@@ -369,7 +373,7 @@ async fn allocations(
     query: &PreparationAllocationsQuery<'_>,
 ) -> Result<Vec<AllocationRow>, Error> {
     let (slot, quote, since) = query.bindings();
-    let binds: [(&(dyn tokio_postgres::types::ToSql + Sync), Type); 3] = [
+    let binds: [(&(dyn ToSql + Sync), Type); 3] = [
         (&slot, Type::TEXT),
         (&quote, Type::TEXT),
         (&since, Type::INT8),
@@ -387,13 +391,13 @@ async fn allocations(
     rows.iter().map(read).collect()
 }
 
-impl UsageAuthorityReads<Error> for Books<'_, '_> {
+impl<D: Reads> UsageAuthorityReads<Error> for Books<'_, D> {
     async fn usage_authority_row(
         &mut self,
         query: UsageAuthorityQuery<'_>,
     ) -> Result<Option<UsageAuthorityRow>, Error> {
         let [slot] = query.bindings();
-        let rows = self.0.rows(&SQL.usage, &[&slot]).await?;
+        let rows = self.0.read(&SQL.usage, &texts([&slot])).await?;
         let read = |row: &Row| {
             Ok(UsageAuthorityRow {
                 payload: raw(row, 0)?,
@@ -409,7 +413,8 @@ impl UsageAuthorityReads<Error> for Books<'_, '_> {
     ) -> Result<Vec<UsageHistoryRow>, Error> {
         let [slot, after] = query.bindings();
         let after: i64 = after.parse().map_err(|_| Error::State)?;
-        let rows = self.0.rows(&SQL.history, &[&slot, &after]).await?;
+        let binds: [(&(dyn ToSql + Sync), Type); 2] = [(&slot, Type::TEXT), (&after, Type::INT8)];
+        let rows = self.0.read(&SQL.history, &binds).await?;
         let read = |row: &Row| {
             Ok(UsageHistoryRow {
                 history_position: at(row, 0)?,
@@ -421,13 +426,14 @@ impl UsageAuthorityReads<Error> for Books<'_, '_> {
     }
 }
 
-impl ImportCreditReads<Error> for Books<'_, '_> {
+impl<D: Reads> ImportCreditReads<Error> for Books<'_, D> {
     async fn import_usage_totals(
         &mut self,
         query: UsageTotalsQuery<'_>,
     ) -> Result<Option<UsageTotals>, Error> {
         let (slot, since) = query.bindings();
-        let rows = self.0.rows(&SQL.totals, &[&slot, &since]).await?;
+        let binds: [(&(dyn ToSql + Sync), Type); 2] = [(&slot, Type::TEXT), (&since, Type::INT8)];
+        let rows = self.0.read(&SQL.totals, &binds).await?;
         let read = |row: &Row| {
             Ok(UsageTotals {
                 debits: number(row, 0)?,
@@ -449,8 +455,13 @@ impl ImportCreditReads<Error> for Books<'_, '_> {
         key: CountPeriodCreditsKey<'_>,
     ) -> Result<Option<CountPeriodCredits>, Error> {
         let (run, since, slot, starts) = key.bindings();
-        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&run, &since, &slot, &starts];
-        let rows = self.0.rows(&SQL.period, &binds).await?;
+        let binds: [(&(dyn ToSql + Sync), Type); 4] = [
+            (&run, Type::TEXT),
+            (&since, Type::INT8),
+            (&slot, Type::TEXT),
+            (&starts, Type::TEXT),
+        ];
+        let rows = self.0.read(&SQL.period, &binds).await?;
         let read = |row: &Row| {
             Ok(CountPeriodCredits {
                 credits: number(row, 0)?,
