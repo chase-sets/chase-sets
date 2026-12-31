@@ -231,6 +231,7 @@ one records nothing twice and writes what is still missing.
 - A `rarity` of `true` is refused by name.
 - Text with half of a surrogate pair or a NUL character is refused.
 - A job of several sets tells its readers of its progress once more between them.
+- While it works on a set, a job tells its readers the name of the set, not that of the card it is at.
 - A sync run's unit without one of the facts that a scope's state requires leaves the state as it is.
 - A `reapply` job without units is given them and works each as such, where the incumbent works such
   a job a few observations at a time without units.

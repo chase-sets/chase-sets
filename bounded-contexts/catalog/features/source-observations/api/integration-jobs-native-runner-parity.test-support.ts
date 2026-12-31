@@ -52,14 +52,22 @@ export type Settings = Readonly<Record<string, string>>;
 
 /**
  * What a job's readers were told, in order. A turn says again that its job runs whenever it renews the claim, which
- * goes by the clock. So what is said of a running job twice in a row counts once.
+ * goes by the clock. So what is said of a running job twice in a row counts once. The incumbent then also names the
+ * card of a set it is at, where the lane names the set, so that is left out.
  */
 export async function heard(db: PgQueryable) {
   const said = await told(db, JOBS, JOB_EVENTS);
   for (const row of said) expect(Object.values(row)).not.toContain(false);
-  const isRunning = (row: (typeof said)[number]) =>
-    (JSON.parse(String(row.snapshot)) as { status?: unknown }).status === "running";
-  return said.filter((row, i) => !(isRunning(row) && isDeepStrictEqual(row, said[i - 1])));
+  const running = (row: (typeof said)[number]) => {
+    const { status, progress } = JSON.parse(String(row.snapshot)) as {
+      status?: unknown;
+      progress?: { currentName?: unknown } | null;
+    };
+    return status === "running" ? { name: String(progress?.currentName) } : undefined;
+  };
+  return said
+    .filter((row) => !running(row)?.name.startsWith("Card "))
+    .filter((row, i, kept) => !(running(row) && isDeepStrictEqual(row, kept[i - 1])));
 }
 
 export function configuration() {
