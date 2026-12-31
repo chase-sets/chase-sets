@@ -30,6 +30,7 @@ import {
   type NativeHosts,
   type TypeScriptApi,
 } from "./hosts";
+import { startPictures, type Pictures } from "./pictures";
 import { startStripe, type StripeStandIns } from "./stripe";
 import { startVoyage, voyageKey, voyageKeyBehind, type Voyage } from "./voyage";
 
@@ -122,6 +123,8 @@ export type Bench = Readonly<{
   stripe: StripeStandIns | undefined;
   /** What stands in for the provider of embeddings, for every host. */
   voyage: Voyage;
+  /** What stands in for the bucket with a facility's pictures, for every host. */
+  pictures: Pictures;
   /** Where each side is asked now. */
   ports: () => Ports;
   /** The native host that is in front now. */
@@ -214,6 +217,8 @@ export async function openBench(
     const { callers, secrets } = fixture!;
     const voyage = await startVoyage();
     opened.push(voyage.close);
+    const pictures = await startPictures();
+    opened.push(pictures.close);
     const keys = { typescript: voyageKey, native: voyageKeyBehind } as const;
     const incumbent = (
       side: Side,
@@ -274,6 +279,7 @@ export async function openBench(
       hosts,
       stripe,
       voyage,
+      pictures,
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {
