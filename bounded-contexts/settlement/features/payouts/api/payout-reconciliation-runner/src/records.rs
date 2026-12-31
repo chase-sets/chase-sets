@@ -157,6 +157,11 @@ impl Named {
         self.payout.as_deref().or(self.transfer.as_deref())
     }
 
+    /// Whether it was sent from another account than `connected`.
+    pub fn elsewhere(&self, connected: &str) -> bool {
+        self.payout.as_deref().is_some_and(|sent| sent != connected)
+    }
+
     /// Where the next of these for it is made.
     pub fn next(&self, transfer: bool) -> Option<&str> {
         let own = self.transfer.as_deref();
@@ -165,6 +170,37 @@ impl Named {
         }
         own.or(self.payout.as_deref())
     }
+}
+
+/// What a payout's own records contradict each other in, if they do.
+pub fn contradiction(payout: &Payout, made: &[Operation]) -> Option<Refused> {
+    if Named::by(made).differ() {
+        return Some(TWO_ACCOUNTS);
+    }
+    other_request(payout, made, false).then_some(OTHER_REQUEST)
+}
+
+/// Whether Stripe was asked for something else before than for this payout
+/// (`recordedRequestDiffers`): in its transfer or payout, or in what `returns` the transfer.
+fn other_request(payout: &Payout, made: &[Operation], returns: bool) -> bool {
+    let own = [
+        ("payoutId", &*payout.id),
+        ("accountId", &*payout.account),
+        ("amount", &*payout.net),
+        ("currencyCode", USD),
+    ];
+    let mut kin = made.iter().filter(|before| match &*before.kind {
+        TRANSFER | PAYOUT => !returns,
+        RETURN => returns,
+        _ => false,
+    });
+    kin.any(|before| {
+        own.iter().any(|(field, own)| {
+            before.request[*field]
+                .as_str()
+                .is_some_and(|was| was != *own)
+        })
+    })
 }
 
 pub const TRANSFER: &str = "platform-transfer-create";
@@ -208,22 +244,7 @@ impl Order {
         made: &[Operation],
     ) -> Result<Self, Refused> {
         let (name, part) = kind.names();
-        let returns = name == RETURN;
-        let differs = |field: &str, own: &str| {
-            let mut kin = made.iter().filter(|before| match &*before.kind {
-                TRANSFER | PAYOUT => !returns,
-                RETURN => returns,
-                _ => false,
-            });
-            kin.any(|before| before.request[field].as_str().is_some_and(|was| was != own))
-        };
-        let same = [
-            ("payoutId", &*payout.id),
-            ("accountId", &*payout.account),
-            ("amount", &*payout.net),
-            ("currencyCode", USD),
-        ];
-        if same.into_iter().any(|(field, own)| differs(field, own)) {
+        if other_request(payout, made, name == RETURN) {
             return Err(OTHER_REQUEST);
         }
         let before = made.iter().find(|operation| operation.kind == name);

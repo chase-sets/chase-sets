@@ -2,8 +2,8 @@
 //! replay-only recovery and the operator's blocked-stream retry. An order uses up
 //! the quantity its seller typed when Inventory reserves its units, and gives it
 //! back when Inventory releases them because the order was cancelled. A channel's
-//! sale uses it up when its units leave stock. See the README for what it does
-//! not cover.
+//! sale uses it up when its units leave stock, and gives it back when the channel
+//! cancels the sale. See the README for what it does not cover.
 pub use chase_sets_marketplace_inventory_supply_runner::Stop;
 use chase_sets_marketplace_inventory_supply_runner::truthy;
 use chase_sets_projection_runner::{Cascades, Fact, Replay};
@@ -40,9 +40,11 @@ pub const OWNED_TABLES: &[&str] = &[
 ];
 
 pub const ADJUSTED: &str = "inventory.item.adjusted";
-pub const SALE_EVENT_TYPES: [&str; 1] = [ADJUSTED];
+pub const CANCELLED: &str = "inventory.external-channel-sale.cancelled";
+pub const SALE_EVENT_TYPES: [&str; 2] = [ADJUSTED, CANCELLED];
 
 const fn replay(
+    version: i32,
     subscription: &'static str,
     projection: &'static str,
     lease: &'static str,
@@ -55,7 +57,7 @@ const fn replay(
         projection,
         source,
         target: "marketplace",
-        version: 1,
+        version,
         revision: 1,
         checkpoint,
         lease,
@@ -73,6 +75,7 @@ const fn replay(
 }
 
 pub const ORDERING: Replay = replay(
+    1,
     SUBSCRIPTION,
     PROJECTION,
     LEASE,
@@ -81,6 +84,7 @@ pub const ORDERING: Replay = replay(
     &ORDERING_EVENT_TYPES,
 );
 pub const INVENTORY: Replay = replay(
+    1,
     SUBSCRIPTION,
     PROJECTION,
     LEASE,
@@ -90,13 +94,14 @@ pub const INVENTORY: Replay = replay(
 );
 
 /// The other reaction: what TCGplayer and eBay sell. It reads stock changes under
-/// a name of its own.
+/// a name of its own, and cancellations since its second version.
 pub const REPLAY: Replay = replay(
+    2,
     "marketplace.channel-sale-quantity-reaction",
     "marketplace-channel-sale-quantity-reaction",
     "projection-group:marketplace.marketplace-channel-sale-quantity-reaction",
     "inventory",
-    "marketplace-channel-sale-quantity-reaction:inventory:v1",
+    "marketplace-channel-sale-quantity-reaction:inventory:v2",
     &SALE_EVENT_TYPES,
 );
 /// Its manifest `order`.
@@ -156,13 +161,41 @@ pub fn sale(row: &Fact) -> Result<Option<Sale<'_>>, Stop> {
     if units >= 0.0 {
         return Ok(None);
     }
-    let named = |value| text(value)?.ok_or(Stop::Stall);
     Ok(Some(Sale {
         item: named(&data["itemId"])?,
         listing: named(&sale["listingId"])?,
         id: named(&sale["saleId"])?,
         units: number(-units),
         at: text(&sale["soldAt"])?.unwrap_or(&row.recorded_at),
+    }))
+}
+
+/// A channel's cancellation of a sale that took units out of stock.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Cancellation<'a> {
+    /// The sale's id, as the stock change names it.
+    pub sale: &'a str,
+    pub item: &'a str,
+    pub listing: &'a str,
+    /// The stock change that took the units, on the item's stream.
+    pub change: &'a str,
+    pub position: i64,
+}
+
+/// The cancellation a fact tells of. `None` for any other type.
+pub fn cancellation(row: &Fact) -> Result<Option<Cancellation<'_>>, Stop> {
+    let data = object(row)?;
+    if row.kind != CANCELLED {
+        return Ok(None);
+    }
+    let change = &data["stockChange"];
+    let position = named(&change["globalPosition"])?;
+    Ok(Some(Cancellation {
+        sale: named(&data["saleId"])?,
+        item: named(&data["inventoryItemId"])?,
+        listing: named(&data["listingId"])?,
+        change: named(&change["eventId"])?,
+        position: position.parse().map_err(|_| Stop::Stall)?,
     }))
 }
 
@@ -179,6 +212,11 @@ pub fn text(value: &Value) -> Result<Option<&str>, Stop> {
         Value::Null => Ok(None),
         value => value.as_str().map(Some).ok_or(Stop::Stall),
     }
+}
+
+/// A text every command stores.
+fn named(value: &Value) -> Result<&str, Stop> {
+    text(value)?.ok_or(Stop::Stall)
 }
 
 /// A member of `value`, which JavaScript reads of anything but null.

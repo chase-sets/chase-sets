@@ -7,6 +7,7 @@ mod attempts;
 mod changes;
 mod checkout;
 mod chosen;
+mod disputes;
 mod fees;
 mod fold;
 mod funding;

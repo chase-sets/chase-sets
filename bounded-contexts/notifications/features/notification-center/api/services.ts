@@ -23,6 +23,7 @@ import type {
   SupportCaseDirectory,
   SupportCaseRouting,
 } from "../integrations/source-events/support-dispute-notifications";
+import type { QueuedNotifications } from "../integrations/source-events/payment-dispute-notifications";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 
 export {
@@ -53,6 +54,7 @@ export type NotificationsServices = Readonly<{
   notificationDeliveryOutcomeReporter: NotificationDeliveryOutcomeReporter;
   notificationPreferenceResolver: NotificationPreferenceResolver;
   preferences: NotificationPreferenceStore;
+  queuedNotifications: QueuedNotifications;
   supportCaseDirectory: SupportCaseDirectory;
 }>;
 
@@ -90,7 +92,21 @@ export function createNotificationsServices(
     notificationDeliveryOutcomeReporter: createCustomerFeedbackNotificationDeliveryOutcomeReporter(eventStore),
     notificationPreferenceResolver: createNotificationPreferenceResolver(preferences),
     preferences,
+    queuedNotifications: createPostgresQueuedNotifications(db),
     supportCaseDirectory: createPostgresSupportCaseDirectory(db),
+  };
+}
+
+/** Reads the outbox, which keeps a finished delivery for 30 days. */
+function createPostgresQueuedNotifications(db: PgQueryable): QueuedNotifications {
+  return {
+    async anyQueued(idempotencyKeys) {
+      const result = await db.query<{ queued: boolean }>(
+        "SELECT EXISTS (SELECT 1 FROM notification_outbox WHERE idempotency_key = ANY($1::text[])) AS queued",
+        [idempotencyKeys],
+      );
+      return result.rows[0]!.queued;
+    },
   };
 }
 

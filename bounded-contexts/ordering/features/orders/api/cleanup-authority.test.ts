@@ -5,7 +5,6 @@ import {
   ORDER_CLEANUP_AUTHORITY_SCHEMA_VERSION,
   isStrictUtcInstant,
   observeBuyerOrderCleanupAuthority,
-  observeEvidenceWindowSourceCleanupAuthority,
   observeOrderCleanupAuthority,
   type OrderCleanupAuthorityObservation,
   type OrderCleanupAuthorityReport,
@@ -252,39 +251,6 @@ describe("cleanup-authority-single-fold", () => {
     expect(port.lookupCalls).toEqual([ORDER_ID]);
     expect(port.reservationCalls).toEqual(["rsv_1"]);
     expect(port.holdCalls).toEqual(["hld_1"]);
-  });
-
-  it("routes both adapters through one fold rather than a second implementation", async () => {
-    const reader = createRecordingStreamReader({
-      [ORDER_STREAM_ID]: buildStoredEvents(ORDER_STREAM_ID, CANCELLED_WITH_CONFIRMATION),
-    });
-    const port = createStubInventoryAuthority(RELEASED_HOLD_AUTHORITY);
-    const deps = { eventStore: reader, inventory: port };
-
-    const buyer = expectObserved(
-      await observeBuyerOrderCleanupAuthority(deps, {
-        orderId: ORDER_ID,
-        windowOpenedAt: WINDOW_OPENED_AT,
-        buyerAccountId: BUYER_ACCOUNT_ID,
-        tenantId: TEST_TENANT_ID,
-      }),
-    );
-
-    const source = await observeEvidenceWindowSourceCleanupAuthority(deps, {
-      source: { sourceType: "cart-checkout", sourceReferenceId: "chk_1" },
-      buyerAccountId: BUYER_ACCOUNT_ID,
-      windowOpenedAt: WINDOW_OPENED_AT,
-      orderIds: [ORDER_ID],
-      tenantId: TEST_TENANT_ID,
-    });
-
-    expect(source.outcome).toBe("observed");
-    if (source.outcome !== "observed") {
-      throw new Error("expected observations");
-    }
-    expect(expectObserved(source.observations[0]!.observation)).toEqual(buyer);
-    // One Order stream read per observation -- never two folds of one history.
-    expect(reader.streamIds().filter((streamId) => streamId === ORDER_STREAM_ID)).toHaveLength(2);
   });
 
   it("never reports the Option-A-only cleanup-indeterminate state", async () => {
@@ -1376,7 +1342,6 @@ describe("cleanup-authority-concurrent-append", () => {
         orderId: ORDER_ID,
         windowOpenedAt: WINDOW_OPENED_AT,
         expectedBuyerAccountId: BUYER_ACCOUNT_ID,
-        expectedSource: null,
         tenantId: TEST_TENANT_ID,
       },
     );
@@ -1394,118 +1359,6 @@ describe("cleanup-authority-concurrent-append", () => {
   });
 });
 
-describe("cleanup-authority-source-membership", () => {
-  const deps = () => {
-    const reader = createRecordingStreamReader({
-      [ORDER_STREAM_ID]: buildStoredEvents(ORDER_STREAM_ID, CANCELLED_WITH_CONFIRMATION),
-    });
-    return { eventStore: reader, inventory: createStubInventoryAuthority(RELEASED_HOLD_AUTHORITY) };
-  };
-
-  const source = { sourceType: "cart-checkout", sourceReferenceId: "chk_1" } as const;
-
-  it("rejects empty membership rather than reporting success", async () => {
-    expect(
-      await observeEvidenceWindowSourceCleanupAuthority(deps(), {
-        source,
-        buyerAccountId: BUYER_ACCOUNT_ID,
-        windowOpenedAt: WINDOW_OPENED_AT,
-        orderIds: [],
-        tenantId: TEST_TENANT_ID,
-      }),
-    ).toEqual({ outcome: "invalid-request", reason: "source-membership-empty" });
-  });
-
-  it("rejects duplicate, malformed, and over-bound membership", async () => {
-    expect(
-      await observeEvidenceWindowSourceCleanupAuthority(deps(), {
-        source,
-        buyerAccountId: BUYER_ACCOUNT_ID,
-        windowOpenedAt: WINDOW_OPENED_AT,
-        orderIds: [ORDER_ID, ORDER_ID],
-        tenantId: TEST_TENANT_ID,
-      }),
-    ).toEqual({ outcome: "invalid-request", reason: "source-membership-duplicate" });
-
-    expect(
-      await observeEvidenceWindowSourceCleanupAuthority(deps(), {
-        source,
-        buyerAccountId: BUYER_ACCOUNT_ID,
-        windowOpenedAt: WINDOW_OPENED_AT,
-        orderIds: [" "],
-        tenantId: TEST_TENANT_ID,
-      }),
-    ).toEqual({ outcome: "invalid-request", reason: "source-membership-malformed" });
-
-    expect(
-      await observeEvidenceWindowSourceCleanupAuthority(deps(), {
-        source,
-        buyerAccountId: BUYER_ACCOUNT_ID,
-        windowOpenedAt: WINDOW_OPENED_AT,
-        orderIds: Array.from({ length: 65 }, (_unused, index) => `ord_${index}`),
-        tenantId: TEST_TENANT_ID,
-      }),
-    ).toEqual({ outcome: "invalid-request", reason: "source-membership-over-bound" });
-  });
-
-  it("verifies the source identity on every creation event and preserves claim order", async () => {
-    const mismatched = await observeEvidenceWindowSourceCleanupAuthority(deps(), {
-      source: { sourceType: "offer-acceptance", sourceReferenceId: "off_1" },
-      buyerAccountId: BUYER_ACCOUNT_ID,
-      windowOpenedAt: WINDOW_OPENED_AT,
-      orderIds: [ORDER_ID],
-      tenantId: TEST_TENANT_ID,
-    });
-    expect(mismatched.outcome).toBe("observed");
-    if (mismatched.outcome !== "observed") {
-      throw new Error("expected observations");
-    }
-    expect(mismatched.observations[0]!.observation).toEqual({
-      outcome: "conflict",
-      reason: "order-source-identity-mismatch",
-    });
-
-    const missingStream = await observeEvidenceWindowSourceCleanupAuthority(deps(), {
-      source,
-      buyerAccountId: BUYER_ACCOUNT_ID,
-      windowOpenedAt: WINDOW_OPENED_AT,
-      orderIds: ["ord_missing", ORDER_ID],
-      tenantId: TEST_TENANT_ID,
-    });
-    expect(missingStream.outcome).toBe("observed");
-    if (missingStream.outcome !== "observed") {
-      throw new Error("expected observations");
-    }
-    // Membership order is the durable source claim's order, and a missing
-    // Order is a 404-shaped observation -- never a discharge.
-    expect(missingStream.observations.map((entry) => entry.orderId)).toEqual(["ord_missing", ORDER_ID]);
-    expect(missingStream.observations[0]!.observation).toEqual({ outcome: "not-found" });
-    expect(expectObserved(missingStream.observations[1]!.observation).state).toBe("cleanup-complete");
-  });
-
-  it("rejects an invalid source identity or buyer", async () => {
-    expect(
-      await observeEvidenceWindowSourceCleanupAuthority(deps(), {
-        source: { sourceType: "cart-checkout", sourceReferenceId: "  " },
-        buyerAccountId: BUYER_ACCOUNT_ID,
-        windowOpenedAt: WINDOW_OPENED_AT,
-        orderIds: [ORDER_ID],
-        tenantId: TEST_TENANT_ID,
-      }),
-    ).toEqual({ outcome: "invalid-request", reason: "source-identity-invalid" });
-
-    expect(
-      await observeEvidenceWindowSourceCleanupAuthority(deps(), {
-        source,
-        buyerAccountId: "",
-        windowOpenedAt: WINDOW_OPENED_AT,
-        orderIds: [ORDER_ID],
-        tenantId: TEST_TENANT_ID,
-      }),
-    ).toEqual({ outcome: "invalid-request", reason: "source-buyer-required" });
-  });
-});
-
 describe("cleanup-authority request validation", () => {
   it("rejects a missing Order id, buyer, or tenant before any read", async () => {
     const reader = createRecordingStreamReader({});
@@ -1515,7 +1368,6 @@ describe("cleanup-authority request validation", () => {
       orderId: ORDER_ID,
       windowOpenedAt: WINDOW_OPENED_AT,
       expectedBuyerAccountId: BUYER_ACCOUNT_ID,
-      expectedSource: null,
       tenantId: TEST_TENANT_ID,
     };
 
