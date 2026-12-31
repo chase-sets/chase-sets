@@ -1,6 +1,7 @@
 import {
   createOrderingLostDisputeRunners,
   createOrderingPaymentDeadlineSweepRunners,
+  createOrderingRefundedOrderRunners,
 } from "./support/runtime-support/worker-jobs";
 import { defineBcProjectionGroupReset, type BcProjectionGroup } from "@chase-sets/bounded-context-module";
 import { createCheckpointKey } from "@chase-sets/bounded-context-runtime";
@@ -535,5 +536,9 @@ const contextModule = {
 
 export const module = {
   ...contextModule,
-  workerJobFactories: { createOrderingPaymentDeadlineSweepRunners, createOrderingLostDisputeRunners },
+  workerJobFactories: {
+    createOrderingPaymentDeadlineSweepRunners,
+    createOrderingLostDisputeRunners,
+    createOrderingRefundedOrderRunners,
+  },
 };

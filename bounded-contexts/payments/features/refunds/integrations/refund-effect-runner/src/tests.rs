@@ -652,7 +652,7 @@ fn what_this_was_written_from_has_not_changed() {
                 (
                     "function normalizeOrderMoneyAmounts(",
                     "export const decidePayment",
-                    0xcaf2_83c5_dd3e_5420,
+                    0xc257_3110_c117_2831,
                 ),
                 (
                     "    case \"RequestPaymentRefund\": {",

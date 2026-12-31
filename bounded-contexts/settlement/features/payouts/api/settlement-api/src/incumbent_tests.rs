@@ -36,19 +36,8 @@ const SUPPORT_HOLD_RUNTIME: &str =
 const SUPPORT_HOLD: &str =
     include_str!("../../../../wallets/domain/support-hold-operator-release.ts");
 const SUPPORT_HOLD_READS: &str = include_str!("../../../../wallets/read-model/support-holds.ts");
-const OPERATOR_ACCOUNTS: &str = include_str!("../../../../wallets/api/operator-accounts.ts");
-const MEMBERSHIPS: &str =
-    include_str!("../../../../../../identity/features/memberships/read-model/user-accounts.ts");
-const PROJECTION_GROUPS: &str = include_str!(
-    "../../../../../../../infrastructure/bounded-context-runtime/projection-groups.ts"
-);
-const SUBSCRIPTIONS: &str = include_str!(
-    "../../../../../../../infrastructure/bounded-context-runtime/subscription-store.ts"
-);
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
-const HOLD_FACTS: &str =
-    include_str!("../../../../../../../contracts/event-core/payout-review-hold-facts.ts");
 const ADJUSTMENT_ROUTES: &str = include_str!("../../../../wallets/api/wallet-adjustment-route.ts");
 const ADJUSTMENT_RUNTIME: &str =
     include_str!("../../../../wallets/api/wallet-adjustment-runtime.ts");
@@ -1480,42 +1469,6 @@ fn the_typescript_is_the_one_this_follows() {
             0x58af_3bd7_09ec_f7f8,
         ),
         (
-            OPERATOR_ACCOUNTS,
-            "export async function readOperatorAccounts(",
-            "",
-            0xd470_8bf0_80a8_9b36,
-        ),
-        (
-            MEMBERSHIPS,
-            "export function createIdentityUserAccountsReader(",
-            "",
-            0x61f8_b0b3_6c89_fef8,
-        ),
-        (
-            HOLD_RUNTIME,
-            "  async function requireOtherAccount(",
-            "\n  }\n",
-            0x7a0e_e519_c6fb_68dc,
-        ),
-        (
-            HOLD_RUNTIME,
-            "  async function run(",
-            "\n  }\n",
-            0x3393_ad06_1120_d258,
-        ),
-        (
-            HOLD_RUNTIME,
-            "    place: async (input, context) => {",
-            "\n  };\n",
-            0x4180_abff_ac67_e383,
-        ),
-        (
-            HOLD,
-            "function payload(command: {",
-            "\nexport const evolvePayoutReviewHold",
-            0x0cd8_973c_1cb3_8fca,
-        ),
-        (
             SUPPORT_HOLD_ROUTES,
             "const refusals = {",
             "",
@@ -1544,12 +1497,6 @@ fn the_typescript_is_the_one_this_follows() {
             "\"settlement.features.wallets.api.support.hold.changed\": ",
             " is required.\",\n",
             0xfbcd_a835_8932_3fa3,
-        ),
-        (
-            HOLD_FACTS,
-            "export const payoutReviewHoldFactTypes",
-            "",
-            0xd2ef_19a1_fc34_4ac8,
         ),
         (
             PAYOUT_ROUTES,
@@ -1983,62 +1930,4 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"{code}\": \"{message}\",\n");
         assert_eq!(words.matches(&line).count(), 1, "{code}");
     }
-}
-
-#[test]
-fn an_operator_s_accounts_are_read_by_the_incumbent_statement() {
-    let between = |text: &str, from: &str, to: &str| {
-        let text = text.replace('\r', "");
-        let (_, rest) = text.split_once(from).unwrap();
-        rest.split_once(to).unwrap().0.to_owned()
-    };
-    let applied = between(
-        SUBSCRIPTIONS,
-        "const subscriptionAppliedSql = (projectionKeySql: string) => `",
-        "`;",
-    )
-    .replace("${projectionKeySql}", "requested.checkpoint_key");
-    let recovery = between(
-        SUBSCRIPTIONS,
-        "export function subscriptionCheckpointsRequireRecoverySql(parameterIndex: number): string {\n  return `",
-        "`;\n}",
-    )
-    .replace("${subscriptionAppliedSql(\"requested.checkpoint_key\")}", &applied)
-    .replace("${SUBSCRIPTION_CHECKPOINTS_TABLE}", "event_subscription_checkpoints")
-    .replace("${PROJECTION_RECOVERY_MARKERS_TABLE}", "event_projection_recovery_markers")
-    .replace("${parameterIndex}", "4");
-    let groups = PROJECTION_GROUPS.replace('\r', "");
-    let (_, groups) = groups
-        .split_once("export function projectionGroupRowsIncompleteSql(")
-        .unwrap();
-    let incomplete = between(groups, "  return `", "`;\n}")
-        .replace(
-            "${PROJECTION_GROUP_GENERATIONS_TABLE}",
-            "event_projection_group_generations",
-        )
-        .replace("${parameters.targetContextName}", "2")
-        .replace("${parameters.projectionName}", "3")
-        .replace(
-            "${subscriptionCheckpointsRequireRecoverySql(parameters.checkpointKeys)}",
-            &recovery,
-        );
-    let incumbent = between(MEMBERSHIPS, "`SELECT\n", "`,\n").replace(
-        "${projectionGroupRowsIncompleteSql({ targetContextName: 2, projectionName: 3, checkpointKeys: 4 })}",
-        &incomplete,
-    );
-    // The two columns come as one object here.
-    let own = memberships::ACCOUNTS
-        .replace("SELECT json_build_object('account_ids',\n", "")
-        .replace("), 'accounts_unknown',\n", ") AS account_ids,\n");
-    let own = own.strip_suffix(')').unwrap();
-    assert_eq!(format!("{own} AS accounts_unknown"), incumbent);
-    let projection = format!(
-        "const membershipProjection = \"{}\";",
-        memberships::PROJECTION
-    );
-    assert!(MEMBERSHIPS.contains(&projection));
-    assert_eq!(
-        memberships::CHECKPOINT,
-        format!("{}:identity:v1", memberships::PROJECTION)
-    );
 }

@@ -192,6 +192,7 @@ discovery-projections = [
     "dep:chase-sets-notification-dispatch-runner",
     "dep:chase-sets-notification-source-facts-runner",
     "dep:chase-sets-object-storage",
+    "dep:chase-sets-observability",
     "dep:chase-sets-ordering-account-runner",
     "dep:chase-sets-ordering-card-variant-runner",
     "dep:chase-sets-ordering-inventory-supply-runner",
@@ -283,6 +284,7 @@ discovery-projections = [
     "dep:getrandom",
     "dep:libc",
     "dep:tokio",
+    "dep:tracing",
     "dep:url",
     "dep:windows-sys",
 ]
@@ -294,6 +296,10 @@ required-features = ["discovery-projections"]
 # An offline, read-only census tool (deployables/platform-worker/src/native-group-census.ts); never in an image.
 [[bin]]
 name = "native-group-census"
+required-features = ["discovery-projections"]
+
+[[test]]
+name = "host_telemetry"
 required-features = ["discovery-projections"]
 
 [[example]]
@@ -575,6 +581,7 @@ chase-sets-support-shipment-source-runner = { path = "../../../bounded-contexts/
 getrandom = { version = "0.4", optional = true }
 libc = { version = "0.2", optional = true }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"], optional = true }
+tracing = { version = "0.1", optional = true }
 url = { version = "2", optional = true }
 chase-sets-bounded-context-runtime = { path = "../../../infrastructure/bounded-context-runtime/native" }
 chase-sets-identity-founders-cohort-worker = { path = "../../../bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker" }
@@ -585,6 +592,7 @@ chase-sets-settlement-wallet-runner = { path = "../../../bounded-contexts/settle
 chase-sets-easypost = { path = "../../../infrastructure/easypost-postage/native", optional = true }
 chase-sets-google-merchant = { path = "../../../infrastructure/google-merchant/native", optional = true }
 chase-sets-object-storage = { path = "../../../infrastructure/object-storage/native", optional = true }
+chase-sets-observability = { path = "../../../infrastructure/observability/native", optional = true }
 chase-sets-ses-email = { path = "../../../infrastructure/ses-email/native", optional = true }
 chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native", optional = true }
 serde_json = "1"
