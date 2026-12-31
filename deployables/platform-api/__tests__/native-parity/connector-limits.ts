@@ -6,6 +6,7 @@ import { named } from "./channels-words";
 import { align, context, dies, doors } from "./channels-writes";
 import { trap } from "./collections-failures";
 import type { Ask, AskOf } from "./compare";
+import * as fresh from "./freshness";
 import * as held from "./connector-pairing";
 import {
   alike,
@@ -432,4 +433,28 @@ export async function logs({ compare, fixture, hosts }: Bench) {
       compare.note(name, text.includes(one) ? "hold a secret" : null);
   }
   compare.note("the secrets that were made", held.minted.length > 200 ? null : `${held.minted.length}`);
+}
+
+/**
+ * A look that names a change waits in Channels' database for what Channels makes of it. Only the TypeScript API notes
+ * one that waited in vain in the audit, so nothing stored is compared after this.
+ */
+export async function readAfter(bench: Bench) {
+  const { compare } = bench;
+  const connection = await connected(bench);
+  const looks = (position: number, caller: CallerName = "owner") =>
+    fresh.after(bench, held.of(connection), { fulfillment: position }, caller);
+  const followed = (position: number) =>
+    fresh.applied(bench, context, "fulfillment", position, [["channel-tracking-writeback", 1]]);
+  await compare.same("a change nothing was made of", 503, looks(5));
+  await followed(4);
+  await compare.same("one that is behind", 503, looks(5));
+  await compare.same("the change before it", 200, looks(4));
+  await followed(5);
+  await compare.same("one that is reached", 200, looks(5));
+  await compare.same(
+    "a change of Payments, which Channels does not follow",
+    200,
+    fresh.after(bench, held.of(connection), { payments: 1_000_000 }),
+  );
 }

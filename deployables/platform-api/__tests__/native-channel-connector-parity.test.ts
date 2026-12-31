@@ -24,6 +24,7 @@ describeParity(
     "a host that dies": async () => (await limits()).failures,
     "many at once": async () => (await limits()).races,
     "what is left to the TypeScript API": async () => (await limits()).relayed,
+    "a look after a change": async () => (await limits()).readAfter,
     logs: async () => (await limits()).logs,
   },
 );
