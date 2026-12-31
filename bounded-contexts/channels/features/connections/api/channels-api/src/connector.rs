@@ -270,7 +270,11 @@ impl Connector {
         let mut identity = Identity::default();
         let acting = acting.as_ref();
         let told = match rule.path {
-            AUTHORIZE => self.authorized(&call, acting, &mut identity).await,
+            AUTHORIZE => {
+                let caller = call.caller.as_ref();
+                self.authorized(call.query.raw(), caller, acting, &mut identity)
+                    .await
+            }
             PAIRING | CODE | UNPAIR => {
                 // As the rest of the channels' API refuses, before what a person may do here is looked at.
                 let asks = match rule.method == Method::GET {
@@ -348,13 +352,14 @@ impl Connector {
     /// with why there is none. One that is not known to be ours is sent nowhere.
     async fn authorized(
         &self,
-        call: &Call,
+        query: &str,
+        caller: Option<&Caller>,
         acting: Option<&Acting>,
         identity: &mut Identity,
     ) -> Result<Told, Refusal> {
-        let asked = said::asked(call.query.raw())?;
+        let asked = said::asked(query)?;
         grants::validate(&self.auth, &asked).await?;
-        let code = match Seller::of(call.caller.as_ref(), acting) {
+        let code = match Seller::of(caller, acting) {
             Ok(seller) => self.authorize(&asked, &seller, identity).await,
             Err(refusal) => Err(refusal),
         };

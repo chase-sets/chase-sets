@@ -436,12 +436,12 @@ impl Connector {
             id: &found.connection,
         };
         let mut held = self.hold(which).await?;
-        let done = self.authorized(&mut held, asked, seller, &found, identity);
+        let done = self.granted(&mut held, asked, seller, &found, identity);
         let done = done.await;
         finish(held.db, done).await
     }
 
-    async fn authorized(
+    async fn granted(
         &self,
         held: &mut Held,
         asked: &Asked,
@@ -651,8 +651,8 @@ async fn publish(
     revision: i64,
     grant: Option<&str>,
 ) -> Result<(), Refusal> {
-    let opening = db.query(OPENING, &[(&stream(of.connection), Type::TEXT)]);
-    let opening = opening.await?;
+    let connection = stream(of.connection);
+    let opening = db.query(OPENING, &[(&connection, Type::TEXT)]).await?;
     let opening = opening.first().ok_or(Refusal::NotFound)?;
     let context = Context {
         tenant_id: column(opening, 0)?,
