@@ -335,7 +335,8 @@ and tests before runtime import can enable it.
 A One Piece sealed product's form comes from its printed name, by the rules
 TCGplayer sealed products use: a booster box or booster display is `booster-box`,
 a booster pack `booster-pack` and a starter deck `starter-deck`. A case, a bundle, a
-blister, several packs or decks sold together (`[Set of 3]`, `3x Booster Packs`), or
+blister, several packs or decks sold together (`[Set of 3]`, `3x Booster Packs`,
+`Booster Pack 10-Count`), a collector booster box, which holds fewer packs, or
 a name that says none of these stays `sealed-product`. The form is what gives a product its
 shipping measure, so an unclear name gets none instead of a wrong size.
 
@@ -387,7 +388,8 @@ milestone.
 Version `2026.11.15` of that TCGplayer unit promotes operator-extension Source
 Observations to draft `lorcana-sealed-product` Catalog Items in
 `lorcana-sealed-products`, retaining the TCGplayer `product:` reference. The
-shared sealed mapper maps Lorcana bundles to `sealed-product`, not a new form.
+shared sealed mapper maps Lorcana bundles to `sealed-product`, not a new form. The
+inactive Scrydex unit reads the form from the printed name by the same rules.
 Version `2026.06.23` is deprecated and remains readable for replay, without
 promotion capability. This does not enrol either version in Scope Sync or
 restore server transport.

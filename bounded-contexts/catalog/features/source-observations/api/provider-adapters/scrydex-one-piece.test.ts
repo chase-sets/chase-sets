@@ -1,6 +1,8 @@
+import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import { describe, expect, it } from "vitest";
 
 import { scrydexOnePieceSealedProductSourceObservationMappingContract } from "../scrydex-one-piece-executable-mapping-contract";
+import { scrydexLorcanaSealedProductSourceObservationMappingContract } from "../scrydex-lorcana-executable-mapping-contract";
 import { normalizeCatalogProviderSourceObservation } from "../promotion/provider-source-observation-normalizer";
 import type { ProviderPayloadEnvelope } from "./provider-adapter";
 import {
@@ -704,6 +706,7 @@ describe("Scrydex One Piece provider adapter", () => {
         payload: {
           kind: "lorcana-sealed-product",
           sealedProduct: scrydexLorcanaSealedProduct,
+          sealedProductForm: "booster-box",
           sourceUrl: resolvedIdSealedUrl,
         },
       }),
@@ -875,6 +878,47 @@ describe("Scrydex One Piece provider adapter", () => {
     expect(after?.normalized).toMatchObject({ sealedProductForm: "booster-pack" });
     expect(after?.observationId).toBe(before?.observationId);
     expect(after?.sourceRecordHash).not.toBe(before?.sourceRecordHash);
+  });
+
+  it.each([
+    ["The First Chapter Booster Pack", "booster-pack"],
+    ["The First Chapter Starter Deck (Amber & Amethyst)", "starter-deck"],
+    ["The First Chapter Illumineer's Trove", "trove"],
+    ["The First Chapter Gift Set", "gift-set"],
+    ["The First Chapter Starter Deck Displays", "sealed-product"],
+    ["The First Chapter Bundle", "sealed-product"],
+  ])("reads the form of a Lorcana sealed product named %s as %s", async (name, form) => {
+    const adapter = createScrydexOnePieceProviderAdapter({
+      credentials: fixtureCredentials,
+      baseUrl: fixtureBaseUrl,
+      fetch: async (input) =>
+        Response.json(
+          String(input).endsWith("/usage")
+            ? scrydexUsageResponse
+            : { data: { ...scrydexLorcanaSealedProduct, id: "tfc-s1", name } },
+        ),
+      now: () => fixtureNow,
+    });
+    const plan = await adapter.planImport({
+      unitKey: SCRYDEX_LORCANA_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+      scopeKey: "single-sealed-product",
+      values: { sealedProductId: "tfc-s1" },
+    });
+    const [envelope] = await collectPayloads(adapter.fetchPayloads(plan));
+    if (!envelope) throw new Error("No payload was fetched.");
+
+    const normalize = (payload: JsonValue) =>
+      normalizeCatalogProviderSourceObservation({
+        contract: scrydexLorcanaSealedProductSourceObservationMappingContract,
+        payload,
+        observedAt: fixtureNow.toISOString(),
+      }).observation;
+    const { sealedProductForm: _form, ...recordedBefore } = envelope.payload as JsonObject;
+    const [before, after] = [normalize(recordedBefore), normalize(envelope.payload)];
+    expect(after?.normalized).toMatchObject({ kind: "lorcana-sealed-product", name, sealedProductForm: form });
+    expect(before?.normalized).toMatchObject({ sealedProductForm: "sealed-product" });
+    expect(after?.observationId).toBe(before?.observationId);
+    expect(after?.sourceRecordHash === before?.sourceRecordHash).toBe(form === "sealed-product");
   });
 
   it("completes an OP-code sealed import with no payloads when Scrydex has the expansion but no sealed child page", async () => {
