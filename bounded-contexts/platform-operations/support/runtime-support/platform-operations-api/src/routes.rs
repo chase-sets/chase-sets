@@ -2,7 +2,9 @@
 //! route files it mounts.
 
 use crate::{
-    NAME, alerts, attention, comparisons, feedback,
+    NAME, alerts, attention, comparisons,
+    doc_reviews::{self, Cited},
+    feedback,
     moderation::{self, Target},
     operators,
     participants::{self, Act, Attempt},
@@ -41,6 +43,9 @@ const NOTE: &str = "/api/experience/platform-feedback/{id}/notes";
 const REVIEW: &str = "/api/experience/platform-feedback/{id}/review";
 const ARCHIVE: &str = "/api/experience/platform-feedback/{id}/archive";
 const TERMS: &str = "/api/platform/commercial-terms-attention";
+const DOC_REVIEWS: &str = "/api/platform/public-doc-reviews";
+const DOC_REVIEWED: &str =
+    "/api/platform/public-doc-reviews/{locale}/{articleSlug}/{policyKey}/confirm";
 const RECONCILIATION: &str = "/api/platform/insights/ops/reconciliation-runs";
 const LIMITS: &str = "/api/platform/rate-limit-policy";
 const LIMIT: &str = "/api/platform/rate-limit-policy/{id}";
@@ -134,6 +139,14 @@ const fn change(path: &'static str, access: Access) -> Rule {
     post(path, access, EXPERIENCE)
 }
 
+/// The TypeScript has no words for these either. About the help pages it sends no body at all.
+const UNSAID: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
+};
+const POLICIES_VIEW: Access = Access::Permission("platform-policy.view");
+const POLICIES_MANAGE: Access = Access::Permission("platform-policy.manage");
+
 const LIMITS_MANAGE: Access = Access::Permission("security.platform.manage");
 const OF_LIMITS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -205,15 +218,9 @@ pub static CONTEXT: Context = Context {
             change(NOTE, FEEDBACK_MANAGE),
             change(REVIEW, FEEDBACK_MANAGE),
             change(ARCHIVE, FEEDBACK_MANAGE),
-            read(
-                TERMS,
-                Access::Permission("platform-policy.view"),
-                Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
-                Waits::All,
-            ),
+            read(TERMS, POLICIES_VIEW, UNSAID, Waits::All),
+            read(DOC_REVIEWS, POLICIES_VIEW, UNSAID, Waits::All),
+            post(DOC_REVIEWED, POLICIES_MANAGE, UNSAID),
             read(
                 RECONCILIATION,
                 Access::Permission("insights-dashboards.view"),
@@ -279,7 +286,7 @@ const fn from(source: &'static str, checkpoint: &'static str) -> Subscription {
 }
 
 /// In the order the TypeScript API runs them, which is how it names those that are behind.
-const PROJECTIONS: &[Projection] = &[
+pub const PROJECTIONS: &[Projection] = &[
     projection(
         "experience-platform-feedback-projection",
         &[from(
@@ -480,6 +487,7 @@ impl Routes {
             FEEDBACK_EXPORT => feedback::export(db, query).await,
             FEEDBACK_ONE => feedback::detail(db, named("id")).await,
             TERMS => attention::read(db).await,
+            DOC_REVIEWS => doc_reviews::pending(db).await,
             RECONCILIATION => comparisons::runs(db, query).await,
             LIMITS => reads::current(db, Policy::Limits).await,
             LIMIT => of_policy(Policy::Limits).await,
@@ -541,6 +549,14 @@ impl Routes {
             }
             RETURN => return remedies::release_return(db, id, &maker).await,
             TAKE => return moderation::acknowledge(db, target, &maker).await,
+            DOC_REVIEWED => {
+                let cited = Cited {
+                    locale: call.params.get("locale"),
+                    article: call.params.get("articleSlug"),
+                    policy: call.params.get("policyKey"),
+                };
+                return doc_reviews::confirm(db, cited, &maker).await;
+            }
             REVIEW => return saying::step(db, Step::Review, id, &maker).await,
             ARCHIVE => return saying::step(db, Step::Archive, id, &maker).await,
             _ => {}
@@ -763,7 +779,10 @@ mod tests {
     async fn a_body_nobody_can_read_changes_nothing() {
         for rule in CONTEXT.mount.rules {
             if rule.method == Method::GET
-                || matches!(rule.path, REVIEW | ARCHIVE | TAKE | OPS_CLOSE | RETURN)
+                || matches!(
+                    rule.path,
+                    REVIEW | ARCHIVE | TAKE | DOC_REVIEWED | OPS_CLOSE | RETURN
+                )
             {
                 continue;
             }

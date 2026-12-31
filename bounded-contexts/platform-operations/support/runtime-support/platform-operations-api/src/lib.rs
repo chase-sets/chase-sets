@@ -7,6 +7,7 @@ mod attention;
 mod cases;
 mod comparisons;
 mod decisions;
+mod doc_reviews;
 mod endings;
 mod feedback;
 mod flows;
@@ -28,7 +29,11 @@ mod routes;
 mod saying;
 mod steps;
 
-pub use routes::CONTEXT;
+/// What the attention queue, which `platform-control` answers, tells of the work here.
+pub use feedback::list as platform_feedback;
+pub use queue::waiting as waiting_cases;
+pub use reported::list as reported_content;
+pub use routes::{CONTEXT, PROJECTIONS};
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "platform-operations";

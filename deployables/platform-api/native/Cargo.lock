@@ -1103,6 +1103,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-platform-operations-api",
  "chase-sets-projection-runner",
  "getrandom 0.4.4",
  "http",

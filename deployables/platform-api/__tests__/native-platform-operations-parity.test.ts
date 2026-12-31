@@ -7,6 +7,7 @@ const setting = () => import("./native-parity/platform-operations-policy-changes
 const cases = () => import("./native-parity/platform-operations-cases");
 const feedback = () => import("./native-parity/platform-operations-feedback");
 const reports = () => import("./native-parity/platform-operations-reports");
+const docs = () => import("./native-parity/platform-operations-doc-reviews");
 const steps = () => import("./native-parity/platform-operations-support-steps");
 const decisions = () => import("./native-parity/platform-operations-support-decisions");
 const remedies = () => import("./native-parity/platform-operations-support-remedies");
@@ -21,6 +22,7 @@ describeParity(
     "the file of what people say": async () => (await changes()).exported,
     "whether to ask someone now": async () => (await reads()).prompts,
     "fees that change soon": async () => (await reads()).terms,
+    "help pages to look at again": async () => (await docs()).pending,
     "sales beside bookings": async () => (await reads()).reconciliation,
     "the policies as they are set": async () => (await policies()).told,
     "the support requests an operator works through": async () => (await cases()).queue,
@@ -52,6 +54,10 @@ describeParity(
     "who looks at a report": async () => (await reports()).taken,
     "actions that somebody holds up": async () => (await reports()).heldUp,
     "actions of hosts that die and callers who leave": async () => (await reports()).failures,
+    "every caller on the help pages": async () => (await docs()).callers,
+    "help pages that somebody looked at": async () => (await docs()).confirmed,
+    "a help page that somebody holds up": async () => (await docs()).heldUp,
+    "help pages of hosts that die and callers who leave": async () => (await docs()).failures,
     "steps of a buyer or a seller that cannot be done": async () => (await steps()).refusals,
     "every caller on the steps of a support request": async () => (await steps()).writers,
     "what a buyer or a seller did at the other host": async () => (await steps()).across,
@@ -86,6 +92,7 @@ describeParity(
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await feedback()).races,
     "many who act at once": async () => (await reports()).races,
+    "many who look at one help page": async () => (await docs()).races,
     "many who set at once": async () => (await setting()).races,
     "many who take a step at once": async () => (await steps()).races,
     "many who decide at once": async () => (await decisions()).races,
