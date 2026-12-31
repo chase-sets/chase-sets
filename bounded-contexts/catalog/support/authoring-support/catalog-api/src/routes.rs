@@ -2,21 +2,22 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
+    NAME, Stop, acceptance, aliases, attention, authored, batches, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, discoveries, fields, items, jobs, mappings, observation,
-    observations, profiles, publishing, queue,
+    components, contents, coverage, dimensions, discoveries, fields, impact, import_changes,
+    imports, items, jobs, mappings, measures, observation, observations, profiles, publishing,
+    queue,
     references::{self, ReferenceRecord, ReferenceType},
-    review_jobs, reviewing, reviews, schedule, scopes, sent,
+    review_jobs, reviewing, reviews, schedule, scope_states, scopes, sent,
     table::Table,
     templates::{self, Template},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Mount, Params,
+    Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Mount, Params,
     Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
-use chase_sets_event_store::{self as store, Pool};
+use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use http::{Method, StatusCode};
 use serde_json::Value;
 use std::sync::Arc;
@@ -81,6 +82,15 @@ const fn relayed(path: &'static str) -> Relayed {
     }
 }
 
+/// A request that belongs to a recorded count.
+const fn counting(method: Method, path: &'static str) -> Relayed {
+    Relayed {
+        method,
+        path,
+        asked: Some(Asked::Header(batches::MARKER)),
+    }
+}
+
 /// A preview changes nothing, and is still only for those who may change something.
 const fn manage(method: Method, path: &'static str) -> Rule {
     Rule {
@@ -98,6 +108,10 @@ const fn post(path: &'static str) -> Rule {
 
 const fn put(path: &'static str) -> Rule {
     manage(Method::PUT, path)
+}
+
+const fn patch(path: &'static str) -> Rule {
+    manage(Method::PATCH, path)
 }
 
 const fn delete(path: &'static str) -> Rule {
@@ -250,6 +264,7 @@ pub static CONTEXT: Context = Context {
             read(aliases::REVIEW),
             post(reviews::ALIASES),
             read(mappings::INBOX),
+            read(coverage::ONE),
             post(reviews::MAPPINGS),
             post(reviews::PROPOSE),
             read(schedule::ALL),
@@ -258,6 +273,7 @@ pub static CONTEXT: Context = Context {
             read(discoveries::OBSERVATIONS),
             read(discoveries::PROPOSALS),
             post(acceptance::ACCEPT),
+            post(attention::COMMANDS),
             read(jobs::ACTIVE),
             read(jobs::ONE),
             read(jobs::EVENTS),
@@ -273,18 +289,41 @@ pub static CONTEXT: Context = Context {
             post(reviewing::IGNORE),
             post(reviewing::DEFER),
             post(observation::REJECT),
+            read(batches::ONE),
+            post(batches::CANCEL),
+            post(batches::RESUME),
+            post(batches::RETRY),
+            read(measures::ALL),
+            post(measures::ALL),
+            post(measures::PREVIEW),
+            put(measures::ONE),
+            post(measures::ARCHIVE),
             read(profiles::ALL),
             post(profiles::CLONE),
             post(profiles::ROLLBACK),
             post(profiles::RETIRE),
             post(profiles::DEPRECATE),
+            patch(profiles::PART),
+            read(impact::LIFECYCLE),
+            post(impact::REAPPLY),
+            post(impact::PREVIEW),
+            post(scope_states::STATE),
             read(observations::ALL),
             read(observations::CANDIDATES),
             read(observations::FAILED_JOBS),
             read(observations::JOBS),
             read(observations::OUTCOME),
-            // Before the evidence: a job can be called that, an observation cannot be called `bulk-jobs`.
+            // Before the evidence: a job can be called that, an observation cannot be called `bulk-jobs`
+            // or `integration-jobs`.
             read(observations::JOB),
+            read(observations::JOB_EVENTS),
+            read(imports::ACTIVE),
+            read(imports::ONE),
+            read(imports::EVENTS),
+            read(imports::RUN),
+            post(import_changes::CANCEL),
+            post(import_changes::RETRY),
+            post(import_changes::RESUME),
             read(observations::ONE),
             read(observations::EVIDENCE),
         ],
@@ -292,8 +331,11 @@ pub static CONTEXT: Context = Context {
         relayed: &[
             relayed(observations::SCOPES),
             relayed(observations::OPTIONS),
-            relayed(observations::IMPORT),
             relayed(observations::SURFACE),
+            counting(Method::GET, batches::ONE),
+            counting(Method::POST, batches::CANCEL),
+            counting(Method::POST, batches::RESUME),
+            counting(Method::POST, batches::RETRY),
         ],
         projections: projections! {
             "catalog-dimension-projection" "v1"
@@ -400,7 +442,22 @@ impl Routes {
             ("GET", scopes::JOURNEY) => found(scopes::journey(db, id).await?, scopes::NOT_FOUND),
             ("GET", aliases::REVIEW) => Answer::ok(aliases::review(db, &call.query).await?),
             ("GET", mappings::INBOX) => Answer::ok(mappings::inbox(db, &call.query).await?),
+            ("GET", coverage::ONE) => {
+                let set = call.params.get("scopeRecordId");
+                found(coverage::one(db, set).await?, coverage::NOT_FOUND)
+            }
+            ("GET", measures::ALL) => Answer::ok(measures::list(db).await?),
             ("GET", profiles::ALL) => Answer::ok(profiles::all(db).await?),
+            ("GET", impact::LIFECYCLE) => {
+                let caller = call.signed_in()?;
+                impact::lifecycle(db, caller, &call.params, &call.query).await?
+            }
+            ("POST", impact::REAPPLY) => {
+                let caller = call.signed_in()?.clone();
+                impact::reapply(db, &caller, call.body).await?
+            }
+            ("POST", impact::PREVIEW) => impact::preview(db, call.body).await?,
+            ("POST", scope_states::STATE) => scope_states::list(db, call.body).await?,
             ("GET", schedule::ALL) => Answer::ok(schedule::list(db).await?),
             ("POST", path @ (schedule::PAUSE | schedule::RESUME)) => {
                 let (provider, caller) =
@@ -416,10 +473,45 @@ impl Routes {
             }
             ("GET", jobs::ACTIVE) => Answer::ok(jobs::active(db, call.signed_in()?).await?),
             ("GET", jobs::ONE) => {
-                let job = jobs::one(db, call.params.get("jobId"), call.signed_in()?).await?;
+                let id = call.params.get("jobId").to_owned();
+                let job = jobs::one(db.clone(), id, call.signed_in()?.clone()).await?;
                 found(job, jobs::NOT_FOUND)
             }
             ("GET", jobs::EVENTS) => jobs::watched(db, call).await?,
+            ("GET", observations::JOB_EVENTS) => observations::watched(db, call).await?,
+            ("GET", imports::ACTIVE) => Answer::ok(imports::active(db, call.signed_in()?).await?),
+            ("GET", imports::ONE) => {
+                let id = call.params.get("jobId").to_owned();
+                let job = imports::one(db.clone(), id, call.signed_in()?.clone()).await?;
+                found(job, imports::NOT_FOUND)
+            }
+            ("GET", imports::EVENTS) => imports::watched(db, call).await?,
+            ("GET", imports::RUN) => {
+                let id = call.params.get("syncRunId");
+                let run = imports::run(db, id, call.signed_in()?).await?;
+                found(run, imports::RUN_NOT_FOUND)
+            }
+            (
+                "POST",
+                path @ (import_changes::CANCEL | import_changes::RETRY | import_changes::RESUME),
+            ) => {
+                let id = call.params.get("jobId");
+                changes_only_databases();
+                import_changes::command(db, path, id, call.signed_in()?).await?
+            }
+            ("GET", batches::ONE) => {
+                batches::one(db, call.params.get("batchId"), call.signed_in()?).await?
+            }
+            ("POST", path @ (batches::CANCEL | batches::RESUME)) => {
+                let id = call.params.get("batchId");
+                changes_only_databases();
+                batches::command(db, path, (id, ""), call.signed_in()?).await?
+            }
+            ("POST", batches::RETRY) => {
+                let (id, set) = (call.params.get("batchId"), call.params.get("scopeRecordId"));
+                changes_only_databases();
+                batches::command(db, batches::RETRY, (id, set), call.signed_in()?).await?
+            }
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
             ("POST", dimensions::PREVIEW) => preview(db, &dimensions::TABLE, call.body).await?,
@@ -495,14 +587,18 @@ impl Routes {
             },
             commits: &call.commits,
         };
+        let if_match = call.header("if-match");
         let (params, body) = (&call.params, call.body);
         if rule.1.starts_with(profiles::ALL) {
-            let asked = (params, &call.query);
+            let asked = (params, &call.query, if_match.as_deref());
             let answer = profiles::command((commands.db, &caller), rule.1, asked, body).await?;
             return answer.ok_or_else(|| unhandled().into());
         }
         if rule == ("POST", items::PUBLISH) {
             return publishing::publish(&commands, params, body).await;
+        }
+        if rule.1 == attention::COMMANDS {
+            return attention::command(&commands, body).await;
         }
         if rule.1.starts_with(observations::ALL) {
             return reviewed(&commands, &caller, rule.1, params, body).await;
@@ -528,6 +624,8 @@ impl Routes {
             authored::command::<ReferenceType>(&commands, rule, params, body).await?
         } else if is_about(aliases::REVIEW) || is_about(mappings::ALL) {
             reviews::command(&commands, rule.1, body).await?
+        } else if is_about(measures::ALL) {
+            measures::command(&commands, rule, params, body).await?
         } else if is_about(discoveries::PROPOSALS) {
             acceptance::command(&commands, rule.1, params.get("proposalId"), body).await?
         } else {
@@ -615,8 +713,8 @@ mod tests {
                 permissions: vec!["catalog.view", "catalog.manage"],
             }),
             params: rule.params(path),
-            query: Query::parse(Some("scopeRecordId=csr_1")),
-            headers: HeaderMap::new(),
+            query: Query::parse(Some("scopeRecordId=csr_1&operation=retire")),
+            headers: HeaderMap::from_iter([(http::header::IF_MATCH, "a".parse().unwrap())]),
             body: Body::new(async { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -625,7 +723,7 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 16] = [
+    const KINDS: [(&str, &str, &str); 19] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
@@ -642,6 +740,9 @@ mod tests {
         ("/api/catalog/provider-scope-discovery", "", ""),
         ("/api/catalog/bulk-authoring-jobs", "", ""),
         (observations::ALL, "obs_1", ""),
+        (measures::ALL, "pmp_1", ""),
+        (attention::COMMANDS, "", ""),
+        ("/api/catalog/scope-sync-batches", "", ""),
     ];
 
     /// The path of a rule about one record of its kind, and a body it can read.
@@ -660,17 +761,25 @@ mod tests {
             ("{externalKey}", "b"),
             ("{gtin}", "73513537"),
             ("{jobId}", "job_1"),
+            ("{batchId}", "job_1"),
+            ("{scopeRecordId}", "csr_1"),
             ("{proposalId}", "a"),
             ("{candidateId}", "a"),
             ("{profileVersion}", "v1"),
+            ("{section}", "fixtures"),
         ] {
             path = path.replace(name, id);
         }
-        // It takes nothing it does not know.
-        let body = if rule.path == acceptance::ACCEPT {
-            r#"{ "bind": { "scopeRecordId": "csr_1" } }"#
-        } else {
-            BODY
+        // These take nothing they do not know.
+        let body = match rule.path {
+            acceptance::ACCEPT => r#"{ "bind": { "scopeRecordId": "csr_1" } }"#,
+            attention::COMMANDS => r#"{ "intent": "restore", "itemKey": "a" }"#,
+            impact::REAPPLY => r#"{ "providerKey": "a", "profileVersion": "v1" }"#,
+            scope_states::STATE => SCOPE,
+            measures::ALL => MEASURED,
+            measures::PREVIEW => r#"{ "action": "archive", "profileId": "pmp_1" }"#,
+            path if path.starts_with(measures::ALL) => "",
+            _ => BODY,
         };
         let last = rule.path.rsplit('/').next().unwrap();
         let confirmed = format!("confirm:provider-profile.{last}:a:v1");
@@ -694,7 +803,19 @@ mod tests {
         "mappingIds": ["a"], "itemIds": ["cat_1"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
         "coordinates": { "setId": "a" }, "reason": "a", "kind": "merge-candidate-defer",
         "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {},
-        "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
+        "fields": {}, "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
+    }"#;
+
+    /// A set, as a page asks how far it is.
+    const SCOPE: &str = r#"{
+        "scope": { "productDomain": "a", "reference": { "kind": "set", "scopeRecordId": "csr_1" } }
+    }"#;
+
+    /// A whole Product Measure Profile.
+    const MEASURED: &str = r#"{
+        "profileId": "pmp_1", "key": "a", "name": "A", "matchBlueprintId": "bpr_1",
+        "unitLengthInches": 1, "unitWidthInches": 1, "unitHeightInches": 1, "unitWeightOunces": 1,
+        "physicalFlags": [], "stackBehavior": "non-stackable", "confidence": "measured"
     }"#;
 
     #[tokio::test]
