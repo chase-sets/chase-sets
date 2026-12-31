@@ -1,6 +1,4 @@
-import { countCaptureSearchFrom } from "../bounded-contexts/catalog/features/scope-sync-batches/domain/count-lifecycle-receipt.ts";
-import { readCountCaptureDeploymentLog } from "./catalog-count-capture-deployment.mjs";
-import { countCaptureGitHubLimits, createCountCaptureGitHubReader } from "./catalog-count-capture-github.mjs";
+import { createStagingGitHubReader, stagingGitHubLimits } from "./staging-github-reader.mjs";
 
 // Selects the staging deploy generation: the newest Deploy Staging job of the
 // Platform Deploy workflow that provably applied its release, bound to the commit
@@ -26,6 +24,9 @@ const perPage = 100;
 // Filtered listings return at most 1,000 results; larger run windows are split.
 const filteredResultCap = 1000;
 const maxAgeBound = 604_800;
+// GitHub cancels a workflow run 35 days after creation, so a run that executed in
+// the window was created at most this long before it.
+const runLifetimeMs = 35 * 24 * 60 * 60 * 1000;
 const rejectionReasons = new Set(["job-not-success", "deploy-not-applied", "superseded"]);
 const deploymentKeys = [
   "workflowFile",
@@ -368,6 +369,51 @@ function isDeployment(deployment) {
 // missing or duplicate key at any level, and any value outside its rule.
 // `deployGeneration` is the projection consumers bind: five fields, each equal to
 // deployment's.
+const logLine = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z ?(.*)$/;
+
+// Binds the one platform-kubernetes-deployment/v1 block in the job log to the
+// selected step: every block line must be timestamped inside that step's
+// executed interval (GitHub reports step times to the second).
+function readDeploymentLog(log, step) {
+  if (typeof log !== "string" || log.length > 8_388_608) throw stop("deploy-log-unbound");
+  const lines = log.split(/\r?\n/).map((line) => {
+    const match = logLine.exec(line);
+    return match ? { second: Date.parse(`${match[1]}Z`), text: match[2] } : { second: Number.NaN, text: line };
+  });
+  const markers = lines.flatMap((line, index) =>
+    line.text.trim() === '"schemaVersion": "platform-kubernetes-deployment/v1",' ? [index] : [],
+  );
+  if (markers.length !== 1 || lines[markers[0] - 1]?.text.trim() !== "{") throw stop("deploy-log-unbound");
+  const open = markers[0] - 1;
+  for (let close = open + 1; close < Math.min(lines.length, open + 101); close++) {
+    if (lines[close].text.trim() !== "}") continue;
+    let block;
+    try {
+      block = JSON.parse(
+        lines
+          .slice(open, close + 1)
+          .map((line) => line.text)
+          .join("\n"),
+      );
+    } catch {
+      continue;
+    }
+    const from = Date.parse(step.started_at);
+    const to = Date.parse(step.completed_at);
+    const image = /^[\x21-\x7e]+:([a-f0-9]{40})@(sha256:[a-f0-9]{64})$/.exec(block?.image ?? "");
+    if (
+      !lines.slice(open, close + 1).every((line) => line.second >= from && line.second <= to) ||
+      block.action !== "deploy" ||
+      block.namespace !== "chase-sets-platform" ||
+      block.result !== "success" ||
+      !image
+    )
+      throw stop("deploy-log-unbound");
+    return { sha: image[1], digest: image[2] };
+  }
+  throw stop("deploy-log-unbound");
+}
+
 export function readStagingDeployGeneration(text) {
   const refused = () => new Error("closed-schema-shallow-validation");
   if (typeof text !== "string") throw refused();
@@ -415,11 +461,11 @@ export async function selectStagingDeployGeneration({
     throw new TypeError("staging-deploy-generation-input-invalid");
   const nowMs = Date.parse(now);
   const windowStartMs = ageBounded ? nowMs - maxAgeSeconds * 1000 : Date.parse(windowStart);
-  const reader = createCountCaptureGitHubReader({
+  const reader = createStagingGitHubReader({
     repository,
     token,
     transport,
-    limits: { ...countCaptureGitHubLimits, deadlineMs: requestTimeoutMs },
+    limits: { ...stagingGitHubLimits, deadlineMs: requestTimeoutMs },
   });
   const read = async (phase, operation) => {
     try {
@@ -431,7 +477,7 @@ export async function selectStagingDeployGeneration({
 
   try {
     const inventory = {
-      createdFrom: countCaptureSearchFrom(new Date(windowStartMs).toISOString()),
+      createdFrom: toSecond(windowStartMs - runLifetimeMs),
       createdTo: toSecond(nowMs),
       runsTotalCount: 0,
       runsCollected: 0,
@@ -467,7 +513,7 @@ export async function selectStagingDeployGeneration({
     const log = await read("deploy-job-log", (reader) => reader.jobLog(String(job.id)));
     let bound;
     try {
-      bound = readCountCaptureDeploymentLog(log, deployStep);
+      bound = readDeploymentLog(log, deployStep);
     } catch {
       throw stop("deploy-log-unbound");
     }

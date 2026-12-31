@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { countCaptureGitHubLimits, createCountCaptureGitHubReader } from "./catalog-count-capture-github.mjs";
+import { createStagingGitHubReader, stagingGitHubLimits } from "./staging-github-reader.mjs";
 
-const refusal = "count-capture-deployment-unknown";
-const runsPath = "/actions/runs?per_page=100&page=1&created=2026-09-08T05:11:30Z..2026-10-13T08:02:00Z";
+const refusal = "staging-github-read-refused";
+const runsPath =
+  "/actions/workflows/platform-production.yml/runs?per_page=100&page=1&created=2026-09-08T05:11:30Z..2026-10-13T08:02:00Z";
 const jobsPath = "/actions/runs/38349636491/attempts/1/jobs?per_page=100&page=1";
 const attemptPath = "/actions/runs/38349636491/attempts/1";
 function reader(transport, limits) {
-  return createCountCaptureGitHubReader({
+  return createStagingGitHubReader({
     repository: "synthetic/repository",
     token: "synthetic-private-token",
     transport,
-    limits: limits ?? countCaptureGitHubLimits,
+    limits: limits ?? stagingGitHubLimits,
   });
 }
 // A JSON document of exactly the requested byte length.
@@ -19,7 +20,7 @@ function jsonOfBytes(bytes) {
   return JSON.stringify({ total_count: 0, workflow_runs: [], pad: "x".repeat(bytes - shell.length) });
 }
 
-describe("bounded capture GitHub transport", () => {
+describe("bounded staging GitHub transport", () => {
   it("reads only exact allowlisted paths with the token, manual redirects and no retry", async () => {
     const transport = vi.fn(async () => Response.json({ total_count: 0, workflow_runs: [] }));
     const client = reader(transport);
@@ -36,6 +37,7 @@ describe("bounded capture GitHub transport", () => {
     for (const path of [
       "https://example.com",
       "/actions/runs?per_page=100&page=1",
+      "/actions/runs?per_page=100&page=1&created=2026-09-08T05:11:30Z..2026-10-13T08:02:00Z",
       "/actions/runs?per_page=100&page=1&created=2026-09-08..2026-10-13",
       "/actions/runs?head_sha=abc",
       "/actions/runs/../secrets",
@@ -63,7 +65,7 @@ describe("bounded capture GitHub transport", () => {
         }),
       )
       .mockResolvedValueOnce(new Response("synthetic log"));
-    const client = createCountCaptureGitHubReader({ repository: "synthetic/repository", token: planted, transport });
+    const client = createStagingGitHubReader({ repository: "synthetic/repository", token: planted, transport });
     expect(await client.json(listing)).toEqual({ total_count: 0, workflow_runs: [] });
     expect(transport).toHaveBeenCalledWith(
       `https://api.github.com/repos/synthetic/repository${listing}`,
@@ -92,25 +94,6 @@ describe("bounded capture GitHub transport", () => {
     ])
       await expect(client.json(path)).rejects.toThrow(refusal);
     expect(transport).toHaveBeenCalledTimes(3);
-  });
-
-  it("reads a head-bound workflow definition raw at an exact commit only", async () => {
-    const transport = vi.fn(async () => new Response("name: synthetic\n"));
-    const client = reader(transport);
-    expect(await client.workflow(".github/workflows/platform-production.yml", "a".repeat(40))).toBe(
-      "name: synthetic\n",
-    );
-    expect(transport).toHaveBeenCalledWith(
-      `https://api.github.com/repos/synthetic/repository/contents/.github/workflows/platform-production.yml?ref=${"a".repeat(40)}`,
-      expect.objectContaining({ headers: expect.objectContaining({ accept: "application/vnd.github.raw+json" }) }),
-    );
-    for (const [path, ref] of [
-      ["dynamic/dependabot/dependabot-updates", "a".repeat(40)],
-      [".github/workflows/../../secrets.yml", "a".repeat(40)],
-      [".github/workflows/platform-production.yml", "main"],
-    ])
-      await expect(client.workflow(path, ref)).rejects.toThrow(refusal);
-    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it("does not forward the token to GitHub's single signed log download", async () => {
@@ -153,14 +136,8 @@ describe("bounded capture GitHub transport", () => {
   });
 
   it.each([
-    ["json page", (client) => client.json(runsPath), countCaptureGitHubLimits.jsonBytes, jsonOfBytes],
-    [
-      "workflow definition",
-      (client) => client.workflow(".github/workflows/platform-production.yml", "a".repeat(40)),
-      countCaptureGitHubLimits.workflowBytes,
-      (bytes) => "#".repeat(bytes),
-    ],
-    ["job log", (client) => client.jobLog("123"), countCaptureGitHubLimits.logBytes, (bytes) => "l".repeat(bytes)],
+    ["json page", (client) => client.json(runsPath), stagingGitHubLimits.jsonBytes, jsonOfBytes],
+    ["job log", (client) => client.jobLog("123"), stagingGitHubLimits.logBytes, (bytes) => "l".repeat(bytes)],
   ])(
     "accepts the largest valid %s and refuses one byte more, with or without Content-Length",
     async (_kind, read, cap, body) => {
@@ -177,7 +154,7 @@ describe("bounded capture GitHub transport", () => {
   it("fails an endless body and hung headers within the same active deadline", async () => {
     vi.useFakeTimers();
     try {
-      const limits = { ...countCaptureGitHubLimits, deadlineMs: 150 };
+      const limits = { ...stagingGitHubLimits, deadlineMs: 150 };
       const endless = () => {
         let cancelled = false;
         return new Response(
