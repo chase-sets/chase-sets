@@ -198,10 +198,10 @@ fn is_long(answer: &Response) -> bool {
 }
 
 /// A body that keeps something until it has been taken, or its caller has gone.
-struct Holding<T> {
-    body: Body,
+pub(crate) struct Holding<T> {
+    pub body: Body,
     #[expect(dead_code, reason = "held for its drop")]
-    held: T,
+    pub held: T,
 }
 
 impl<T: Unpin> http_body::Body for Holding<T> {

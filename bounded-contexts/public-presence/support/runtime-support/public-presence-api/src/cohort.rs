@@ -62,8 +62,13 @@ impl Said {
     }
 }
 
+/// What somebody sells who says it as they sign up. None as in [`Said::of`].
+pub fn sold(body: &Value) -> Option<Sells> {
+    Some(Said::of(body)?.and(&Sells::default()))
+}
+
 /// `Boolean(value)`
-fn is_true(value: &Value) -> bool {
+pub fn is_true(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(value) => *value,

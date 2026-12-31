@@ -1,6 +1,6 @@
 use super::*;
 use crate::follower::Follower;
-use crate::terms::{Account, Cents, Policy, requote, tranche};
+use crate::terms::{Account, Cents, Policy, Unquoted, requote, tranche};
 use serde_json::json;
 
 const AT: &str = "2026-12-24T08:00:00.000Z";
@@ -292,7 +292,8 @@ fn added_units_lock_the_schedule_in_force() {
     assert_eq!(fee("10.01"), "1.26");
     assert_eq!(fee("260.00"), "25.00");
     // A fee above the price leaves the seller less than nothing.
-    assert_eq!(quote("0.10"), Err(Stop::Poison));
+    assert_eq!(quote("0.10"), Err(Unquoted::Fee));
+    assert_eq!(Stop::from(Unquoted::Fee), Stop::Poison);
 }
 
 #[test]
@@ -326,7 +327,8 @@ fn terms_nobody_can_sell_at_are_refused() {
         tranche(1, "10.00", account, schedule, None, AT)
     };
     let sch = schedule();
-    assert_eq!(of(&seller(), None), Err(Stop::Poison));
+    let refused = Err(Unquoted::Stopped(Stop::Poison));
+    assert_eq!(of(&seller(), None), refused);
     for (kind, status) in [
         (None, "active"),
         (Some("guest"), "active"),
@@ -337,7 +339,7 @@ fn terms_nobody_can_sell_at_are_refused() {
             status: Some(status.into()),
             ..seller()
         };
-        assert_eq!(of(&account, Some(&sch)), Err(Stop::Poison));
+        assert_eq!(of(&account, Some(&sch)), refused);
     }
     for odd in [
         Policy {
@@ -357,7 +359,7 @@ fn terms_nobody_can_sell_at_are_refused() {
             ..schedule()
         },
     ] {
-        assert_eq!(of(&seller(), Some(&odd)), Err(Stop::Poison), "{odd:?}");
+        assert_eq!(of(&seller(), Some(&odd)), refused, "{odd:?}");
     }
 }
 
@@ -409,7 +411,8 @@ fn a_stored_lock_is_quoted_again_by_its_own_terms() {
     let agreed = |price| tranche(1, price, &seller(), None, Some(&agreed), AT).unwrap();
     assert_eq!(requoted(&agreed("10.00"), "1000"), Ok(agreed("1000.00")));
     // A fee above the price leaves the seller less than nothing.
-    assert_eq!(requoted(&at("10.00"), "0.10"), Err(Stop::Poison));
+    assert_eq!(requoted(&at("10.00"), "0.10"), Err(Unquoted::Fee));
+    let refused = Err(Unquoted::Stopped(Stop::Poison));
 
     let terms = "/terms/marketplaceSalesFeePercentageBps";
     for (member, odd) in [
@@ -424,12 +427,12 @@ fn a_stored_lock_is_quoted_again_by_its_own_terms() {
     ] {
         let mut lock = at("10.00");
         *lock.pointer_mut(member).unwrap() = odd;
-        assert_eq!(requoted(&lock, "10.00"), Err(Stop::Poison), "{member}");
+        assert_eq!(requoted(&lock, "10.00"), refused, "{member}");
     }
     let mut uncapped = at("10.00");
     let terms = uncapped["terms"].as_object_mut().unwrap();
     terms.remove("marketplaceSalesFeeCapAmount");
-    assert_eq!(requoted(&uncapped, "10.00"), Err(Stop::Poison));
+    assert_eq!(requoted(&uncapped, "10.00"), refused);
 }
 
 #[test]

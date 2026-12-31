@@ -21,6 +21,7 @@ import {
   resolveRecentAuthenticationStatus,
   type AgentOAuthScope,
 } from "@chase-sets/auth-context";
+import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { RevokeAgentGrantPaymentInstruments } from "../../features/agent-grants/api/payment-instrument-revocation";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
@@ -36,6 +37,7 @@ import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
 import { DEFAULT_AUTH_SECURITY_LIFETIMES_MS } from "../../features/sessions/domain/auth-flow";
 import { evidenceOf, isEndedByFirstProof, readSignInClock } from "../auth-support/store";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
+import { createAuthRateLimit } from "../../features/sign-in/api/rate-limits";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { UcpOAuthAuthServices } from "./oauth-services";
 import {
@@ -78,6 +80,45 @@ export const authUcpOAuthConsentSchemaMigrations: readonly BcSchemaMigration[] =
     statements: consentSchemaStatements,
   },
 ];
+
+const ucpOAuthRegistrationIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.register.ip", {
+  max: 120,
+  windowMs: 60 * 60 * 1000,
+});
+const ucpOAuthAuthorizeIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.authorize.ip", {
+  max: 60,
+  windowMs: 60 * 1000,
+});
+const ucpOAuthConsentUserRateLimiter = createAuthRateLimit("auth.ucp-oauth.consent.user", {
+  max: 30,
+  windowMs: 60 * 1000,
+});
+
+function oauthRateLimitResponse(response: Response): Response {
+  if (response.status !== 429) return response;
+  return new Response(
+    JSON.stringify({
+      error: "temporarily_unavailable",
+      error_description: "Too many OAuth requests. Please retry after the rate-limit window.",
+    }),
+    {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": response.headers.get("Retry-After") ?? "60",
+      },
+    },
+  );
+}
+
+async function checkOAuthRateLimit(
+  limiter: ReturnType<typeof createAuthRateLimit>,
+  db: UcpOAuthAuthServices["db"],
+  key: string,
+) {
+  const response = await limiter.check(db, key);
+  return response ? oauthRateLimitResponse(response) : null;
+}
 
 export const authUcpOAuthSchemaSql = `
 CREATE TABLE IF NOT EXISTS identity_ucp_oauth_clients (
@@ -319,6 +360,12 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   }
 
   app.post("/register", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthRegistrationIpRateLimiter,
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const contentType = c.req.raw.headers.get("content-type") ?? "";
     if (!contentType.includes("application/json")) {
       return c.json(
@@ -410,6 +457,12 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   });
 
   app.get("/authorize", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthAuthorizeIpRateLimiter,
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const url = new URL(c.req.url);
     const redirectUri = url.searchParams.get("redirect_uri")?.trim() ?? "";
     const clientId = url.searchParams.get("client_id")?.trim() ?? "";
@@ -518,6 +571,12 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     c.header("Referrer-Policy", "no-referrer");
     const actor = await options.resolveActor(c.req.raw);
     if (!isInteractiveSessionActor(actor)) return c.json({ error: "login_required" }, 401);
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthConsentUserRateLimiter,
+      options.auth.db,
+      `user:${actor.userId}`,
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     const consent = await readConsentRequest(options.auth, c.req.query("consent_token") ?? "", actor);
     if (!consent) return c.json({ error: "invalid_request" }, 400);
     const client = await resolveConsentClient(options, consent);
@@ -558,6 +617,12 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   });
 
   app.post("/authorize", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(
+      ucpOAuthAuthorizeIpRateLimiter,
+      options.auth.db,
+      publicClientRequestKey(c.req.raw),
+    );
+    if (rateLimitResponse) return rateLimitResponse;
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
     if (

@@ -203,15 +203,15 @@ export async function fetched(bench: Bench) {
       }
 }
 
-/** A 401 whose text the TypeScript route sends without saying of what kind it is. */
-export async function untold({ compare }: Bench, title: string, ask: Ask) {
-  const [typescript, native] = await Promise.all(sides.map((side) => compare.alone(title, side, ask, "front", 401)));
+/** A refusal whose text the TypeScript route sends without saying of what kind it is. */
+export async function untold({ compare }: Bench, title: string, ask: Ask, status: 401 | 403 = 401) {
+  const [typescript, native] = await Promise.all(sides.map((side) => compare.alone(title, side, ask, "front", status)));
   compare.note(title, typescript!.text === native!.text ? null : `${typescript!.text} is ${native!.text}`);
   const told = [typescript!, native!].map(({ headers }) => headers["content-type"]).join(" and ");
   compare.note(title, told === "text/plain; charset=UTF-8 and application/json" ? null : `is ${told}`);
 }
 
-const terms = {
+export const terms = {
   responseContentDays: 365,
   directIdentifiersDays: 365,
   invitationDiagnosticsDays: 90,
@@ -221,7 +221,7 @@ const terms = {
   structuralAuditDays: 2_555,
 } as const;
 /** Longer than the TypeScript API remembers a policy. */
-const forgotten = () => new Promise((resolve) => setTimeout(resolve, 1_100));
+export const forgotten = () => new Promise((resolve) => setTimeout(resolve, 1_100));
 
 /** A policy says for how long a file is kept. */
 export async function policies(bench: Bench) {
