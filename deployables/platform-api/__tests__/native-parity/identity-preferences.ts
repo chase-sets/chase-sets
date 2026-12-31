@@ -248,11 +248,9 @@ export async function crowds(bench: Bench) {
   const added = (await stored(bench)) - before;
   const isRight = other === 0 && done.updated > 0 && added === 2 * done.updated + done.unchanged;
   compare.note("many changes", isRight ? null : `${JSON.stringify(done)} stored ${added}`);
-  const { rows } = await databases
-    .on("native", "identity")
-    .query<{
-      count: number;
-    }>("SELECT count(*)::int AS count FROM event_store_events WHERE stream_id = $1 AND metadata->>'preferenceWriteKeyHash' IS NULL", [own]);
+  const { rows } = await databases.on("native", "identity").query<{
+    count: number;
+  }>("SELECT count(*)::int AS count FROM event_store_events WHERE stream_id = $1 AND metadata->>'preferenceWriteKeyHash' IS NULL", [own]);
   compare.note("many changes", rows[0]!.count === 0 ? null : "are of no request");
 }
 
