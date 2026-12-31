@@ -495,7 +495,7 @@ impl Routes {
         let body = coerce::parse(&body)
             .ok_or_else(|| Failed("a body is no request for a payout".into()))?;
         if request::is_confirmed(&body) {
-            return Ok(Answer::relayed());
+            return Ok(left());
         }
         let asked = request::Asked::read(&body, key.as_deref())?;
         let (db, stripe) = (&self.settlement, stripe()?);

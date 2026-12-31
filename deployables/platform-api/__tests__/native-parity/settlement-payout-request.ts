@@ -109,11 +109,14 @@ export async function has(bench: Bench, known: Known = {}) {
 /** Both sides have stored the same of the seller, but for the words of a request that failed. */
 export async function same(bench: Bench, name: string, events?: number) {
   const rows = (what: string, sql: string) => bench.compare.rows(`${name}: ${what}`, (side) => on(bench, side), sql);
-  // A payout is named in its wallet by a reference made of its id.
+  // A payout is named in its wallet by a reference made of its id, and its entries there by the id itself. Why a
+  // wallet cannot be read is told in each side's own words.
   const are = await rows(
     "events",
-    `SELECT regexp_replace((to_jsonb(row) - 'global_position')::text,
-        '"(Payout|Payout fee for) [A-Z]+-[0-9A-Z-]+"', '"\\1 it"') AS row
+    `SELECT regexp_replace(regexp_replace(regexp_replace((to_jsonb(row) - 'global_position')::text,
+        '"(Payout|Payout fee for) [A-Z]+-[0-9A-Z-]+"', '"\\1 it"'),
+        '"(led_[a-z_]+)_(pyo_[0-9A-Z]+)"', '"\\1 \\2"'),
+        '"Unhandled variant: [^"]*"', '"The wallet could not be read."') AS row
       FROM event_store_events row
       WHERE stream_id IN ('${wallet.stream}', '${setup}') OR stream_id LIKE 'settlement.payout-month-${account}-%'
         OR stream_id IN ${ofPayouts}
@@ -306,7 +309,9 @@ export async function refused(bench: Bench) {
     { body: { ...theirs, metadata: { chase_sets_account_id: "acc_else" } } },
   ]);
   await no("a look that finds it unfinished", old, [{ body: { ...theirs, payouts_enabled: false } }]);
-  await has(bench, old);
+  await no("a look that finds another bank account", old, [{ body: theirs }]);
+  const same = "ba_1:bank_account:US:usd:6789:new";
+  await has(bench, { readiness: { ...old.readiness, payout_destination_fingerprint: same } });
   await does(bench, "a look that finds all well", 201, pays(bench), [{ body: theirs }, ...allWell], "in-transit");
 
   // Fees by a policy that costs more for the first payout of a month.
@@ -320,7 +325,7 @@ export async function refused(bench: Bench) {
       label: "Fee",
       percentageBps: 25,
       fixedAmount: "0.25",
-      firstPayoutOfMonthFixedAmount: "6.00",
+      firstPayoutOfMonthFixedAmount: "5.00",
     }),
     effective_from: ago(hour),
     created_at: ago(hour),
@@ -329,10 +334,10 @@ export async function refused(bench: Bench) {
   // Long enough for both servers to go by what was just written.
   const known = () => new Promise((resolve) => setTimeout(resolve, 1_100));
   await known();
-  await no("less than the fee", {}, [], { amount: "6.26" });
+  await no("less than the fee", {}, [], { amount: "5.27" });
   await has(bench);
-  await does(bench, "the first of a month", 201, pays(bench, { amount: "6.50" }), allWell, "in-transit");
-  await does(bench, "the second of a month", 201, pays(bench, { amount: "6.26" }), allWell, "in-transit");
+  await does(bench, "the first of a month", 201, pays(bench, { amount: "5.50" }), allWell, "in-transit");
+  await does(bench, "the second of a month", 201, pays(bench, { amount: "5.27" }), allWell, "in-transit");
   await everywhere(bench, "DELETE FROM platform_policy_documents WHERE document_id = 'costly'");
   await known();
 }
@@ -483,7 +488,7 @@ export async function unsent(bench: Bench) {
     }
     for (const [name, reply] of unheard) {
       // What is said of how it pays out is not read.
-      const after = at === 2 && name !== "half an answer" && name !== "a page" ? [paying] : [];
+      const after = at === 2 ? [paying] : [];
       await has(bench);
       const stands = after.length > 0 ? "in-transit" : "requested";
       await does(bench, `${name} to ${what}`, 201, pays(bench), [...before, reply, ...after], stands);

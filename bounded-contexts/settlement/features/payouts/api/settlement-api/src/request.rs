@@ -72,7 +72,8 @@ pub fn is_confirmed(body: &Value) -> bool {
     token.is_some_and(|token| !js::trim(token).is_empty())
 }
 
-/// What a seller asks for.#[derive(Debug, PartialEq, Eq)]
+/// What a seller asks for.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Asked {
     amount: String,
     destination: Option<String>,
@@ -587,6 +588,8 @@ impl Requester<'_> {
         };
         Ok((Stored { own, fee }, vec![month, payout]))
     }
+
+    /// Gives a key back whose payout was never stored.
     async fn free(&self, key: &str, id: &str) -> Result<(), DbError> {
         let stream = payout_stream(id);
         let params: [Param<'_>; 4] = [
