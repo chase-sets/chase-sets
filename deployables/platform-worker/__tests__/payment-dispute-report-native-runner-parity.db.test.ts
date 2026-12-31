@@ -531,7 +531,46 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each pass receipt is checkpoint and processed count.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0 0",
+        "a-fulfillment=applied 11 10",
+        "a-ordering=applied 11 10",
+        "a-support=applied 11 10",
+        "a-states=dp_asked inquiry, dp_closed won, dp_lost lost, dp_nobody open, dp_won won, pay_unnamed-dispute open",
+        "c-fulfillment=applied 22 11",
+        "c-ordering=applied 22 11",
+        "c-support=applied 22 11",
+        "c-states=dp_again open, dp_asked open, dp_closed won, dp_lost lost, dp_nobody open, dp_tied lost, dp_won won, pay_unnamed-dispute open",
+        "b-fulfillment-incumbent=1",
+        "b-fulfillment=applied 24 1",
+        "b-ordering-incumbent=3",
+        "b-ordering=applied 26 1",
+        "b-support-incumbent=5",
+        "b-support=applied 28 1",
+        "b-all-fulfillment=applied 28 4",
+        "b-all-ordering=applied 28 2",
+        "b-all-support=applied 28 0",
+        "f-fulfillment=reset,completed",
+        "f-fulfillment-current=current",
+        "g-fulfillment=reset,completed",
+        "f-ordering=reset,completed",
+        "f-ordering-current=current",
+        "g-ordering=reset,completed",
+        "f-support=reset,completed",
+        "f-support-current=current",
+        "g-support=reset,completed",
+        "d-fulfillment=applied 32 4",
+        "d-ordering=applied 32 4",
+        "d-support=applied 32 4",
+        'd-blocked=[["fulfillment-payment-dispute-source-projection:payments:v1","payments.payment-pay_timeless",0],["fulfillment-payment-dispute-source-projection:payments:v1","payments.payment-pay_untimed",1],["ordering-order-payment-dispute-projection:payments:v1","payments.payment-pay_timeless",0],["ordering-order-payment-dispute-projection:payments:v1","payments.payment-pay_untimed",1],["support-payment-dispute-source-projection:payments:v1","payments.payment-pay_timeless",0],["support-payment-dispute-source-projection:payments:v1","payments.payment-pay_untimed",1]]',
+        "d-retry-fulfillment=still blocked",
+        "d-retry-fulfillment-incumbent=still-blocked",
+        "d-retry-ordering=still blocked",
+        "d-retry-ordering-incumbent=still-blocked",
+        "d-retry-support=still blocked",
+        "d-retry-support-incumbent=still-blocked",
+        "d-retry-none=already resolved",
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
