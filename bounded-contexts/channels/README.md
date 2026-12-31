@@ -160,8 +160,14 @@ the answer is only `paired`, `failed` with the typed pairing failure,
 cookie or connection ID. One attempt runs at a time, a repeat for the same
 connection shares its answer, and at most five start in five minutes. An
 extension with a working pairing does nothing: it answers `paired` for that
-connection's page and `paired-elsewhere` for any other. The page cannot pause,
-resume or unpair.
+connection's page and `paired-elsewhere` for any other. A page's message cannot
+pause, resume or unpair the extension. A seller moves it to another browser from the
+connection page, which ends the pairing it shows on the server
+(`connector-pairing/unpair`); the old browser is refused at its next request.
+Unpairing settles no work. What that browser had claimed keeps its lease and ends
+with it, once, as if the browser had closed, and its provider window stays shut until
+then for the next browser too. Tracking updates are not given out while it is, since
+one whose lease ends counts as possibly sent.
 Pair never replaces a pairing by itself. A pairing whose last claim or report
 the platform refused (the grantor has left the account) is the one case Pair
 looks at again: for that connection's page or the platform build's popup, the
