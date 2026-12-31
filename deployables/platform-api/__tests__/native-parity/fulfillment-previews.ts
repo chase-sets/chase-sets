@@ -12,7 +12,7 @@ import { did, places, recordOf } from "./fulfillment-picked";
 import { batchOf, confirmed, pays, target, works } from "./fulfillment-postage";
 import { basisOf, connected, fixed, market, reads, unaddressed } from "./fulfillment-ship-to";
 import { walletOf } from "./settlement-wallets";
-import { ago, day, hour, minute } from "./times";
+import { ago, day, minute } from "./times";
 import { crowded } from "./writes";
 
 const context = "fulfillment";
