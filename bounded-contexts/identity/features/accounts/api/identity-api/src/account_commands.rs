@@ -44,6 +44,9 @@ const USUAL: &str = "operator-other";
 
 pub const UNMADE: &str = "Account must be created first.";
 pub const UNSUPPORTED: &str = "Account badge is not supported.";
+/// What an agent is told who asks for the badge a review of payouts once was.
+pub const A_HOLD: &str = "Manual payout review is now a Settlement payout review hold.";
+const REVIEW: &str = "manual-payout-review";
 pub const NOT_AN_ID: &str =
     "Expected an 'acc_' id followed by 1 to 128 letters, digits, underscores and hyphens.";
 
@@ -205,11 +208,18 @@ fn referred(reference: &Value) -> Result<Value, Ended> {
 
 /// `POST /accounts/:id/badges`. Whoever asks is staff.
 pub async fn assign(commands: &Commands<'_>, id: &str, body: &Value) -> Result<Answer, Ended> {
-    let badge = badge(body["badgeKey"].as_str())?;
+    give(commands, id, badge(body["badgeKey"].as_str())?).await
+}
+
+/// `AssignAccountBadge`, of one of `accountBadgeKeys`.
+pub async fn give(commands: &Commands<'_>, id: &str, badge: &str) -> Result<Answer, Ended> {
     let done = commands.carry_out(id, |account: &Account| {
         let status = account.status.ok_or_else(|| refused(UNMADE))?;
         if status == "closed" {
             return Err(refused("Closed accounts cannot receive badges."));
+        }
+        if badge == REVIEW {
+            return Err(refused(A_HOLD));
         }
         if badge == FOUNDING {
             // Only a claim gives one, with its number.
@@ -224,9 +234,16 @@ pub async fn assign(commands: &Commands<'_>, id: &str, body: &Value) -> Result<A
 
 /// `DELETE /accounts/:id/badges/:badgeKey`
 pub async fn remove(commands: &Commands<'_>, id: &str, key: &str) -> Result<Answer, Ended> {
-    let badge = badge(Some(key))?;
+    take(commands, id, badge(Some(key))?).await
+}
+
+/// `RemoveAccountBadge`, of one of `accountBadgeKeys`.
+pub async fn take(commands: &Commands<'_>, id: &str, badge: &str) -> Result<Answer, Ended> {
     let done = commands.carry_out(id, |account: &Account| {
         account.status.ok_or_else(|| refused(UNMADE))?;
+        if badge == REVIEW {
+            return Err(refused(A_HOLD));
+        }
         if badge == FOUNDING {
             return Err(refused("Founding Account badges are permanent."));
         }

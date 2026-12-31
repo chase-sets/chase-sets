@@ -1,5 +1,8 @@
 //! What agents call of Identity at `/mcp`: the `mcp.ts` of its features. Each tool tells what a route tells,
 //! and the handler of that route finds it. All but the account of the caller are for who operates the platform.
+//! What those change is in [`changes`].
+
+pub mod changes;
 
 use crate::{
     NAME, accounts, api_keys, hub, invitations, memberships,
@@ -128,13 +131,20 @@ fn told(words: &str) -> Stopped {
     Stopped::Told(words.to_owned())
 }
 
-/// What a route answers, for an agent. A refusal has the same words.
+/// What a route answers, for an agent.
 fn result(answer: Answer) -> Result<Value, Stopped> {
     if answer.status.is_success() {
-        return Ok(answer.body);
+        Ok(answer.body)
+    } else {
+        Err(refusal(&answer))
     }
-    let words = answer.body["error"]["message"].as_str();
-    Err(words.map_or_else(|| Failed("a refusal has no words".into()).into(), told))
+}
+
+/// A refusal has the words of its route, and where that has none, its code.
+fn refusal(answer: &Answer) -> Stopped {
+    let error = &answer.body["error"];
+    let words = error["message"].as_str().or_else(|| error["code"].as_str());
+    words.map_or_else(|| Failed("a refusal has no words".into()).into(), told)
 }
 
 /// `ensureMcpActorAccount`. The host has seen that an account that is named is the caller's.

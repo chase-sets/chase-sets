@@ -64,7 +64,7 @@ const found = ({ compare }: Bench, name: string, is: unknown, wanted: unknown) =
   compare.note(name, is === wanted ? null : `is ${String(is)}, not ${String(wanted)}`);
 
 /** What stands under each key is the same on both sides, and is then thrown away. */
-async function sameKeys(bench: Bench, name: string, least = 1) {
+export async function sameKeys(bench: Bench, name: string, least = 1) {
   const { compare, databases } = bench;
   const control = databases.control();
   const on = (side: Side) =>
@@ -84,7 +84,7 @@ async function sameKeys(bench: Bench, name: string, least = 1) {
   await forget(bench);
 }
 
-async function forget({ databases }: Bench) {
+export async function forget({ databases }: Bench) {
   for (const side of sides) await databases.control().query(`DELETE FROM ${keysOf(side)}`);
 }
 
