@@ -629,6 +629,14 @@ export const NATIVE_JOBS = Object.freeze({
     usesEbay: true,
     ebayListingSetting: "stock",
   }),
+  // Channels: compares the eBay listings Chase Sets manages with what sellers have here, and keeps what someone changed
+  // on eBay for the seller to answer. It only reads eBay.
+  "channels.ebay-listing-comparison": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 60_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
     targetContextName: "inventory",
