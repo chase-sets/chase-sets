@@ -911,4 +911,28 @@ it.skipIf(!config)(
 
 // What the native job listed, was done with and cancelled, and why each other order stays; and the cancellations it
 // recorded, with the time since when a package was packed.
-const RECEIPTS: readonly string[] = [];
+const RECEIPTS: readonly string[] = [
+  "a-contended=contended",
+  "a-since-a-day=fixture refused",
+  "a-empty=ran 0 0 0 | ",
+  "a-again=not due | ",
+  "b-first=ran 18 10 9 ahead=record-refused changed=outcome-unclear damaged=record-refused further=outcome-unclear part=kept-for-staff partrefunded=kept-for-staff stranger=outcome-unclear unknown=outcome-unclear | free labelled@2026-12-02T03:04:05.678Z packed@2026-12-03T04:05:06.789Z paira pairb prepared@2026-12-02T03:04:05.678Z refunded twice won",
+  "b-limits-free=3 7 released",
+  "b-limits-packed=3 7 released",
+  "b-limits-gone=3 7 released",
+  "b-second=ran 8 0 0 ahead=record-refused changed=outcome-unclear damaged=record-refused further=outcome-unclear part=kept-for-staff partrefunded=kept-for-staff stranger=outcome-unclear unknown=outcome-unclear | ",
+  "c-many=ran 100 99 99 many000=kept-for-staff / ran 2 2 2 / ran 100 99 0 many000=kept-for-staff | 101 cancelled",
+  "d-meanwhile=ran 3 3 1 | begun@2026-12-02T03:04:05.678Z",
+  "e-killed=no receipt |  | 5 9 claimed",
+  "e-again=ran 1 1 1 | killed",
+  "e-again-limits=3 7 released",
+  "e-lost-lease=lease lost | ",
+  "e-two-workers=contended / ran 1 1 1 | stolen",
+  "e-locked=ran 2 1 1 locked=record-unavailable | unlocked",
+  "e-let-go=ran 2 2 1 | unlocked locked",
+  "e-unnamed=ran 1 0 0 unnamed=record-unavailable | ",
+  "e-named=ran 1 1 1 | unnamed",
+  "f-native=ran 1 1 1 | handed",
+  "f-native-waits=not due",
+  "f-native-again=ran 1 1 0 | handed",
+];
