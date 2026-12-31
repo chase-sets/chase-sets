@@ -68,6 +68,7 @@ const withApi = (values, change) => ({
 
 const crates = {
   auth: "bounded-contexts/auth/support/runtime-support/auth-api",
+  catalog: "bounded-contexts/catalog/support/authoring-support/catalog-api",
   channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
@@ -91,6 +92,18 @@ const crates = {
  * TypeScript API, so giving it both is what turns its streams on.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
+/**
+ * What the host asks Stripe with. It asks nothing without a secret key of its own, which no environment gives it, and
+ * then reads none of these for that, so giving it the key is what turns those requests on.
+ */
+const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
+const stripe = [
+  "STRIPE_PUBLISHABLE_KEY",
+  "STRIPE_CONNECT_ACCOUNTS_API",
+  "STRIPE_CONNECT_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -201,7 +214,7 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
-    const changed = ["collections", "notifications"];
+    const changed = ["channels", "collections", "notifications"];
     const others = Object.keys(nativeApiStagingContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
@@ -304,10 +317,27 @@ describe("the platform API's native host in its pod", () => {
       ]),
     );
     expect(shared).toEqual(expect.arrayContaining(streams));
-    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !streams.includes(name))));
-    expect(native.filter((name) => streams.includes(name))).toEqual([]);
+    // Some contexts tell a browser the publishable key whether or not Stripe is asked.
+    const withheld = [...streams, ...stripe.filter((name) => !some.includes(name))];
+    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !withheld.includes(name))));
+    expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
   });
 
+  // The host hands Catalog's reviews of many back while its workers need a send window. The test above
+  // refuses an environment that names Catalog without this setting.
+  it.each(["true", "false", undefined])("tells both containers of the provider send window: %s", (value) => {
+    const source = readFileSync(`${crates.catalog}/src/review_jobs.rs`, "utf8");
+    const [, setting] = /pub const SEND_WINDOW: &str = "(\w+)";/.exec(source);
+    const { nativeHost } = nativeApiStagingHost;
+    const componentEnv = [...nativeHost.componentEnv, setting];
+    const values = withApi(buildPlatformHelmStagingValues(), { nativeHost: { ...nativeHost, componentEnv } });
+    // As a release switches it.
+    const envOverrides = { ...values.global?.envOverrides, ...(value ? { [setting]: value } : {}) };
+    const all = documents(render({ ...values, global: { ...values.global, envOverrides } }));
+    const { containers } = workload(all).spec.template.spec;
+    const told = { value: value ?? "false" };
+    expect(containers.map((container) => settings(container)[setting])).toEqual([told, told]);
+  });
   it("refuses a setting its component does not have", () => {
     const nativeHost = { ...nativeApiStagingHost.nativeHost, componentEnv: ["DATABASE_URL_NOWHERE"] };
     const refused = render(withApi(buildPlatformHelmStagingValues(), { nativeHost }));

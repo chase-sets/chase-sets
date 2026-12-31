@@ -6,6 +6,7 @@ use chase_sets_api_mounts::{Answer, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, append, read_stream,
 };
+use chase_sets_owner_writes::{Failure, Finished, OwnerWrite};
 use http::StatusCode;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -38,6 +39,8 @@ pub fn read<T: DeserializeOwned>(payload: &Value) -> Option<T> {
 /// Carries out the commands of one request.
 pub struct Commands<'a> {
     pub db: &'a Pool,
+    /// Where the requests are that rest on what an item is in: `pricingPredicateConsumerPool`.
+    pub requests: &'a Pool,
     pub context: Context,
     pub commits: &'a Commits,
 }
@@ -99,6 +102,35 @@ impl Commands<'_> {
         self.changed(id, seen, &stored)
     }
 
+    /// [`Self::change`] for an event that others may have decided on. What `key` names is closed to them
+    /// in the same transaction, once the requests that rest on it have come to an end. One that nobody
+    /// can say the end of is a conflict, and nothing is stored.
+    pub async fn change_closing<R: Record>(
+        &self,
+        stream: &str,
+        id: &str,
+        seen: Seen<R>,
+        event: Event,
+        key: String,
+    ) -> Result<Value, Stop> {
+        let keys = [key];
+        let mut writes = OwnerWrite::new(self.db, Some(self.requests));
+        loop {
+            let mut write = writes.begin().await?;
+            let done = match write.enroll(&keys).await {
+                Ok(()) => {
+                    let events = [event.clone()];
+                    self.append_on(&mut write.session, stream, seen.version, events)
+                        .await
+                }
+                Err(failure) => Err(failure.into()),
+            };
+            if let Finished::Done(stored) = writes.finish(write, done).await? {
+                return self.changed(id, seen, &stored);
+            }
+        }
+    }
+
     /// The record after what was stored of it, which the answer's headers name.
     pub fn changed<R: Record>(
         &self,
@@ -157,6 +189,15 @@ pub fn not_stored(error: StoreError) -> Stop {
             "Expected stream version does not match current version.",
         )),
         error => error.into(),
+    }
+}
+
+impl From<Failure> for Stop {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Db(error) => error.into(),
+            failure => Self::Told(conflict(&failure.to_string())),
+        }
     }
 }
 

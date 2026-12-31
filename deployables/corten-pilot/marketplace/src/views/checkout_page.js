@@ -17,6 +17,14 @@ import { loadStripe, wallets } from "./stripe.js";
 const DEADLINE_MS = 15_000;
 
 /**
+ * The ways to pay the form offers: the ones Payments takes for a new payment here. Stripe refuses
+ * a payment whose list differs from its form's, and Payments sends the list the token names, so
+ * the form and its token must both have it.
+ */
+const FORM_METHODS = ["card"];
+const FORM_METHODS_METADATA = { allowed_payment_method_types: FORM_METHODS.join(",") };
+
+/**
  * The card entry's parts the script shows and fills.
  * @typedef {object} Parts
  * @property {HTMLDivElement} fields
@@ -156,8 +164,11 @@ export async function mount(target, parts, scope, card, couldNotLoad, couldNotCo
       amount: card.amount,
       currency: card.currency,
       captureMethod: "automatic",
+      allowedPaymentMethodTypes: FORM_METHODS,
     });
     const element = elements.create("payment", {
+      // With one way to pay, its fields are open from the start instead of behind a row to press.
+      layout: { type: "accordion", defaultCollapsed: false },
       ...(card.defaults ? { defaultValues: card.defaults } : {}),
       wallets: wallets(),
     });
@@ -236,7 +247,10 @@ export async function pay(event, token) {
     }
     const submitted = await elements.submit();
     if (submitted?.error) return refused(submitted.error.message);
-    const result = await state.stripe.createConfirmationToken({ elements });
+    const result = await state.stripe.createConfirmationToken({
+      elements,
+      params: { metadata: FORM_METHODS_METADATA },
+    });
     if (result?.error) return refused(result.error.message);
     if (state.elements !== elements) return refused();
     state.token = token.value = result.confirmationToken.id;
