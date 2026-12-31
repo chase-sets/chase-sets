@@ -588,13 +588,13 @@ fn the_typescript_is_the_one_this_follows() {
             ANALYTICS,
             "app.post(\"/analytics/waitlist\", async (c) => {",
             ROUTE,
-            0x77bb_4064_07ad_8c1e,
+            0x726b_712d_fdc1_cdee,
         ),
         (
             ANALYTICS,
             "export function parseWaitlistAnalyticsPayload(",
             "",
-            0x5eb7_6845_f951_31bc,
+            0x3dc2_fe3e_4749_e2d4,
         ),
         (
             METRICS,
