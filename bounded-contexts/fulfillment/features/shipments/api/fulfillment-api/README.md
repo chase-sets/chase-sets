@@ -1,13 +1,14 @@
 # Fulfillment API
 
 Fifteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and twenty-one changes: ten of a
-shipment, two of the lists a seller picks from, three of the packages of a label batch, three of how one
-ships, what an operator lets a seller do, and two of what a facility took in, under `/api/marketplace`, for the
+comes back to a facility, and of what an operator asks about a seller, and twenty-four changes: ten of a
+shipment, two of the lists a seller picks from, three of a seller's label batches, three of the packages of one,
+three of how one ships, what an operator lets a seller do, and two of what a facility took in, under
+`/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all twenty-one changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all twenty-four changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Two changes ask EasyPost: a shipment's label is bought or voided. Nothing here sends a file, prices postage,
@@ -55,6 +56,9 @@ The other changes are these.
 | --- | --- | --- |
 | `POST /account/sales/channel-picks/preview` | What a list of these orders would be. It stores nothing | `pick_session.rs`, `pick_list.rs` |
 | `POST /account/sales/channel-picks/session` | A list is opened where it was left, or what was counted of it is saved | `pick_session.rs`, `pick_list.rs` |
+| `POST /account/sales/channel-postage/ready` | The orders to choose from for labels, and the batches that are not finished. It ends a purchase that waited for its package | `postage.rs`, `pick_queue.rs`, `channel_labels.rs` |
+| `POST /account/sales/channel-postage/batch` | How a batch stands. It stores nothing | `postage.rs`, `label_words.rs` |
+| `POST /account/sales/channel-postage/drop` | Another label for an order is given up before it is bought | `postage.rs`, `channel_labels.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/pack` | A package with a label is packed: all of it, or its lines by `counts` | `packages.rs`, `package.rs` |
 | `POST` to `/ship` below `/account/sales/channel-postage/packages` | These packages left | `packages.rs`, `package.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry` | A channel that refused what it was told of a parcel is told again | `packages.rs`, `package.rs` |
@@ -150,7 +154,8 @@ stored it.
    reason, who asked and when. What the plan's postage policy does not allow is refused before the carrier is
    asked.
 10. A label is voided with the account it was bought with. One of another account or mode is refused.
-11. What the seller pays for postage is not decided here. Nothing here reads or changes a balance.
+11. What the seller pays for a shipment's label is not decided here. Its purchase and its void read and change no
+    balance.
 
 ## What a seller picks
 
@@ -167,6 +172,28 @@ stored it.
 5. Orders that are in another saved list leave it only for a picker who was told: `replacesSaved` in the answer,
    and `replace` in the request. Otherwise it is 409 `selection_in_use`.
 6. How somebody last sorted is theirs alone. Opening a list with another `sort` stores it.
+
+## How a seller's label batches are told
+
+1. A batch is what a seller confirmed once, named by its `attempt`. Confirming and buying it stay with the
+   TypeScript. How each package stands is read from its purchase in `fulfillment_postage_label_operations`, so
+   a batch is told the same whichever host or worker bought it.
+2. A batch is read only by the seller who confirmed it, and only while each of its orders is still theirs.
+   `ready` and `batch` need `fulfillment.view`, and `drop` needs `fulfillment.manage` too. None of them asks
+   EasyPost for anything, but all are left to the TypeScript API while the host has no account there: which
+   labels count is a matter of the account's mode.
+3. `ready` tells the orders to pick without those that have a label or one that is being bought, and up to five
+   batches with something to buy, to check or to send, the newest first. An order whose label is bought for
+   another order's package has a purchase of its own that waits for that one. `ready` ends it once the other
+   was bought or was not.
+4. Only another label for an order that had one is dropped, and only while its purchase did not begin. When
+   nobody recorded the purchase yet, it is recorded first and then closed, so that a confirmation that arrives later
+   finds it dropped. A purchase that begins takes the same claim, so it is either bought or dropped.
+5. A purchase that is dropped is closed in three steps: why it closes, then the money held for it in the
+   seller's wallet is returned, then its end. When a step does not happen, the next request or the reconciliation
+   goes on from there, and the money is returned once. A test account holds none.
+6. A label that was confirmed more than 15 minutes ago and has no purchase is never bought. Dropping it stores
+   nothing.
 
 ## How a package is packed and sent
 
@@ -210,8 +237,8 @@ stored it.
 ## Database access
 
 The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_CATALOG`, `DATABASE_URL_CHANNELS`,
-`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY` and `DATABASE_URL_ORDERING`, besides what every context
-needs. Its login needs `SELECT` in the databases of the others on:
+`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`,
+besides what every context needs. Its login needs `SELECT` in the databases of the others on:
 
 1. Ordering: `ordering_postage_policy_pages`.
 2. Identity: `event_store_events`.
@@ -222,6 +249,9 @@ needs. Its login needs `SELECT` in the databases of the others on:
    `catalog_dimension_options`, `catalog_external_product_references`,
    `catalog_external_catalog_item_references`, `catalog_source_observations`, `catalog_reference_records` and
    `catalog_reference_record_aliases`.
+6. Settlement: `event_store_events` and `event_store_streams`. To return the money held for a label it needs
+   `INSERT` on both, `UPDATE` on the second, and `USAGE` on the sequence
+   `event_store_events_global_position_seq`.
 
 In Fulfillment's it needs `SELECT` on:
 
@@ -344,7 +374,12 @@ Of the others:
 8. What is asked of packages and cannot be read is 400 `validation_failed`. What a package does not allow is 409,
    and the words for it are its `code`. A database that fails, or something stored that cannot be read, is 500.
    The TypeScript answers 409 to those too, except when packages are sent.
-9. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
+9. What is asked of label batches and cannot be read is 400 `validation_failed`. A batch that is not the seller's
+   is 404 `not_found`. A cursor after an order that is not ready any more, and a drop of a batch that is no
+   other label, are 409 `selection_unavailable`. A drop that comes too late is 200 with the notice
+   `drop-refused` and the batch as it stands. A caller without a session is sent on for `ready`, as for the
+   orders to pick. A confirmation that misses a part is 500, and is left out of `ready`.
+10. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
    come.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
@@ -354,6 +389,8 @@ host's README says. One that finds no connection is told what its handler makes 
 
 `deployables/platform-api/__tests__/native-fulfillment-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+compares the status, headers and body of each answer. `native-fulfillment-labels-parity.test.ts` does it for a
+shipment's label, and `native-fulfillment-postage-parity.test.ts` for label batches, each side with a stand-in for
+EasyPost of its own. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.
