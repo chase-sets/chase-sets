@@ -1173,7 +1173,9 @@ async function backfillAppliedCandidateItem(
     return null;
 
   const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
-  const refinished = finishFieldId ? await refinishedMembers(ports, unit, snapshot, members) : [];
+  const refinished = finishFieldId
+    ? await refinishedMembers(ports, unit, snapshot, members, isCorrectedBy(history, finishFieldId, unit.candidateId))
+    : [];
   // A record its provider has since given to another product says nothing about this Item.
   const describing = members.filter(
     (member) =>
@@ -1311,7 +1313,11 @@ async function backfillAppliedCandidateItem(
     const others = [...cardVariantCommands, ...correctionCommands];
     correctionCommands.push(...(await renameCommands(ports.deps, target, baseline, name, others)));
   }
-  const correctionEvents = correctionCommands.flatMap((command) => decideCatalogItem(target, command));
+  const finish = accepted.find(({ fieldId }) => fieldId === finishFieldId);
+  const correctionEvents = [
+    ...correctionCommands.flatMap((command) => decideCatalogItem(target, command)),
+    ...(finish ? finishReferenceEvents(target, members, finish.value) : []),
+  ];
   if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
   // Both projections advance from one fenced Item append. If another writer
   // changes the Item before this append, that version wins and this unit retries.
@@ -1497,7 +1503,7 @@ type CorrectableField = Readonly<{ factKey: (typeof correctableFactKeys)[number]
 type FieldCorrection = Readonly<{ fieldId: string; value: JsonValue }>;
 
 /** Marks a value this backfill wrote, so a later correction can tell it from an operator's edit. */
-const correctionMetadataKey = "correctedByCandidateId";
+export const correctionMetadataKey = "correctedByCandidateId";
 
 /** The correctable facts this plan wrote from provider evidence alone. A reviewer's own value is never replaced. */
 function correctableFields(
@@ -1549,13 +1555,14 @@ function correctableFinishFieldId(
  * The members whose card TCGdex now records in another finish than the approved one and that still
  * describe this Item: the card has no print in the approved finish any more, and no other candidate
  * holds the new one. A finish nobody knows says nothing of the Item's own, but the card's other facts
- * still count.
+ * still count. An Item whose finish was corrected before can also go back to the approved one.
  */
 async function refinishedMembers(
   ports: CatalogMergeCandidateApplicationPorts,
   unit: ApplicationUnit,
   snapshot: CatalogMergeCandidateReviewSnapshot,
   members: readonly MemberRevisions[],
+  correctedBefore: boolean,
 ): Promise<readonly MemberRevisions[]> {
   const refinished: MemberRevisions[] = [];
   for (const member of members) {
@@ -1564,7 +1571,14 @@ async function refinishedMembers(
     if (
       !sameKey(member.current.providerKey, "tcgdex") ||
       approved?.kind !== "pokemon-card" ||
-      current?.kind !== "pokemon-card" ||
+      current?.kind !== "pokemon-card"
+    )
+      continue;
+    if (correctedBefore && identifiesSameProduct(approved, current)) {
+      refinished.push(member);
+      continue;
+    }
+    if (
       !restatesFinish(candidateIdentityFor(approved, ""), current) ||
       (approved.cardVariantSourceKey !== null && toJsonObject(current.variants)[approved.cardVariantSourceKey] === true)
     )
@@ -1591,6 +1605,37 @@ async function refinishedMembers(
 function correctedFinish(fieldId: string | null, authors: readonly ItemAuthor[]): readonly FieldCorrection[] {
   const [value, ...others] = new Set(authors.flatMap((author) => cardVariantLabel(author) ?? []));
   return fieldId && value && others.length === 0 ? [{ fieldId, value }] : [];
+}
+
+type ItemReference = CatalogItemState["externalCatalogItemReferences"][number];
+
+const itemReferenceKey = ({ providerKey, externalKey }: Readonly<{ providerKey: string; externalKey: string }>) =>
+  JSON.stringify([providerKey.trim().toLowerCase(), externalKey.trim().toLowerCase()]);
+
+/**
+ * A marketplace product is sold in one finish, so a corrected Item gives up the products TCGdex named for
+ * another finish of this card. The next import links those of the finish it has now: only an import can
+ * tell a product that several cards share.
+ */
+function finishReferenceEvents(
+  item: CatalogItemState,
+  members: readonly MemberRevisions[],
+  finish: JsonValue,
+): readonly CatalogItemEvent[] {
+  const cards = members.filter(({ current }) => sameKey(current.providerKey, "tcgdex"));
+  const labelOf = ({ normalized }: SourceObservationState) =>
+    normalized?.kind === "pokemon-card" ? normalized.cardVariantLabel.trim() : null;
+  const keysOf = ({ normalized }: SourceObservationState) =>
+    (normalized?.externalCatalogItemReferences ?? []).map(itemReferenceKey);
+  const current = new Set(cards.flatMap((card) => keysOf(card.current)));
+  const otherFinish = new Set(
+    cards.flatMap(({ recorded }) => recorded.filter((revision) => labelOf(revision) !== finish).flatMap(keysOf)),
+  );
+  const isStale = (reference: ItemReference) =>
+    otherFinish.has(itemReferenceKey(reference)) && !current.has(itemReferenceKey(reference));
+  return item.externalCatalogItemReferences
+    .filter(isStale)
+    .flatMap((reference) => decideCatalogItem(item, { type: "UnlinkExternalCatalogItemReference", ...reference }));
 }
 
 function isReviewed(
@@ -1816,17 +1861,25 @@ function acceptsCorrection(
 ): boolean {
   const held = item.fieldValues.find((entry) => entry.fieldId === fieldId);
   if (!acceptsBackfill(item) || !held || isDeepStrictEqual(held.value, value)) return false;
-  const index = history
+  const index = lastSetIndex(history, fieldId);
+  const plannedEnd = verifyBoundTargetHistory(history, plan, "applied-prefix");
+  return (
+    (index >= plan.targetBaseline.streamVersion && index < plannedEnd) || isCorrectedBy(history, fieldId, candidateId)
+  );
+}
+
+function lastSetIndex(history: readonly StoredEvent[], fieldId: string): number {
+  return history
     .map(
       ({ eventType, payload }) =>
         eventType === "catalog.catalog-item.field-value-set" && toJsonObject(payload).fieldId === fieldId,
     )
     .lastIndexOf(true);
-  const plannedEnd = verifyBoundTargetHistory(history, plan, "applied-prefix");
-  return (
-    (index >= plan.targetBaseline.streamVersion && index < plannedEnd) ||
-    history[index]?.metadata[correctionMetadataKey] === candidateId
-  );
+}
+
+/** Whether a correction of this candidate wrote the field last. */
+function isCorrectedBy(history: readonly StoredEvent[], fieldId: string, candidateId: string): boolean {
+  return history[lastSetIndex(history, fieldId)]?.metadata[correctionMetadataKey] === candidateId;
 }
 
 function isCandidateAssetReplayRefusal(error: unknown): boolean {
@@ -2171,7 +2224,11 @@ function candidateTargetKeys(snapshot: CatalogMergeCandidateReviewSnapshot): rea
 }
 
 /** A member exactly as reviewed, and as last observed. The later revision never substitutes for the approved one. */
-type MemberRevisions = Readonly<{ approved: SourceObservationState; current: SourceObservationState }>;
+type MemberRevisions = Readonly<{
+  approved: SourceObservationState;
+  current: SourceObservationState;
+  recorded: readonly SourceObservationState[];
+}>;
 
 async function resolveMemberRevisions(
   eventStore: EventStore,
@@ -2218,7 +2275,11 @@ async function resolveMemberRevisions(
     };
     const currentIndex = folded.revisions.length - 1;
     const approved = await revisionAt(approvedIndex);
-    revisions.push({ approved, current: currentIndex === approvedIndex ? approved : await revisionAt(currentIndex) });
+    revisions.push({
+      approved,
+      current: currentIndex === approvedIndex ? approved : await revisionAt(currentIndex),
+      recorded: folded.revisions,
+    });
   }
   return revisions;
 }

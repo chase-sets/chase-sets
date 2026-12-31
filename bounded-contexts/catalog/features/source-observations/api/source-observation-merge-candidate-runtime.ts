@@ -8,6 +8,7 @@ import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { evolveCatalogItem, initialCatalogItemState, type CatalogItemEvent } from "../../catalog-items/domain/domain";
 import {
   catalogMergeCandidateEditableFactKeys,
   decideCatalogMergeCandidate,
@@ -39,6 +40,7 @@ import {
 } from "./promotion/catalog-merge-candidate-matcher";
 import { listPlacingProviderScopeMappings } from "./providers/tcgplayer/placing-scope-mappings";
 import { mapBounded } from "./bounded-concurrency";
+import { correctionMetadataKey } from "./promotion/catalog-merge-candidate-application";
 import { planCatalogMergeCandidatePromotionCommands } from "./promotion/catalog-merge-candidate-promotion-planner";
 import { foldPromotionTargetSource } from "./promotion/promotion-target-discovery";
 import { unitKeyForCatalogProviderProfileVersion } from "./governance/catalog-integration-impact-analysis";
@@ -89,6 +91,8 @@ export type ReviewedCatalogItemReferenceRefresh = Readonly<{
   candidateId: string;
   catalogItemId: string;
   references: readonly Readonly<{ providerKey: string; externalKey: string }>[];
+  /** The Item version the references were checked at, when they depend on what the Item states. */
+  expectedVersion?: number;
 }>;
 
 export type SourceObservationMergeCandidateRuntimeDeps = Readonly<{
@@ -311,17 +315,10 @@ export function createSourceObservationMergeCandidateRuntime({
     const preservedIds = new Set<string>();
     const reviewedEvidenceChangedCandidateIds: string[] = [];
     const reviewedCatalogItemReferenceRefreshes: ReviewedCatalogItemReferenceRefresh[] = [];
+    const recheckReferences = new Map<string, () => Promise<ItemReferences>>();
     let reviewedCatalogItemReferenceRefreshesPendingApplication = 0;
     if (options.preserveTerminalProviderReplays) {
       const holdsFinish = new Set([...heldFinishes.values()].map((held) => held.candidateId));
-      // Such a card is still printed in the held finish, so its record's products are of the other one.
-      const reprintedNumbers = new Set(
-        completeGenerated.exclusions.flatMap(({ code, observationId }) =>
-          code === "finish-held-by-review"
-            ? [allRows.get(observationId)?.normalized.mergeIdentity?.collectorNumber]
-            : [],
-        ),
-      );
       const reviewedState = (candidateId: string) => {
         const state = loaded.get(candidateId)?.state;
         return state?.snapshot &&
@@ -339,14 +336,22 @@ export function createSourceObservationMergeCandidateRuntime({
           if (!state?.snapshot) return null;
           const readEvidence = reviewedEvidenceReader(deps.eventStore);
           const replay = await terminalProviderReplay(readEvidence, state.snapshot, candidate.snapshot, allRows);
-          const references =
-            replay === "changed-evidence" &&
-            !(
-              holdsFinish.has(candidate.candidateId) &&
-              reprintedNumbers.has(candidate.snapshot.identity.collectorNumber ?? undefined)
-            )
-              ? await additiveExternalCatalogItemReferences(readEvidence, state.snapshot, candidate.snapshot)
-              : [];
+          const reviewed = { snapshot: state.snapshot, changed: replay === "changed-evidence" };
+          const readReferences = async (): Promise<ItemReferences> =>
+            replay === null
+              ? { references: [] }
+              : referencesInItemFinish({
+                  eventStore: deps.eventStore,
+                  state,
+                  incoming: candidate.snapshot,
+                  rows: allRows,
+                  holdsFinish: holdsFinish.has(candidate.candidateId),
+                  additive: reviewed.changed
+                    ? await additiveExternalCatalogItemReferences(readEvidence, reviewed.snapshot, candidate.snapshot)
+                    : [],
+                });
+          const { references } = await readReferences();
+          if (references.length > 0) recheckReferences.set(candidate.candidateId, readReferences);
           compared += 1;
           await options.onProgress?.({ stage: "comparing-reviewed-candidates", completed: compared, total });
           return { replay, references };
@@ -366,16 +371,16 @@ export function createSourceObservationMergeCandidateRuntime({
           preservedIds.add(candidate.candidateId);
           if (replay === "changed-evidence") {
             reviewedEvidenceChangedCandidateIds.push(candidate.candidateId);
-            const catalogItemId = state.promotionApplication?.catalogItemId ?? null;
-            if (catalogItemId && references.length > 0) {
-              reviewedCatalogItemReferenceRefreshes.push({
-                candidateId: candidate.candidateId,
-                catalogItemId,
-                references,
-              });
-            } else if (references.length > 0) {
-              reviewedCatalogItemReferenceRefreshesPendingApplication += references.length;
-            }
+          }
+          const catalogItemId = state.promotionApplication?.catalogItemId ?? null;
+          if (catalogItemId && references.length > 0) {
+            reviewedCatalogItemReferenceRefreshes.push({
+              candidateId: candidate.candidateId,
+              catalogItemId,
+              references,
+            });
+          } else if (references.length > 0) {
+            reviewedCatalogItemReferenceRefreshesPendingApplication += references.length;
           }
           candidates.push({ ...candidate, snapshot: state.snapshot });
         } else {
@@ -536,13 +541,27 @@ export function createSourceObservationMergeCandidateRuntime({
         refresh,
       ]);
     }
+    // The Item can change after its candidate was compared, so its finish is read again right before each
+    // write, and the write is refused if it changes in between.
+    const linkAtCheckedVersion = async (refresh: ReviewedCatalogItemReferenceRefresh) => {
+      for (let attempt = 1; ; attempt += 1) {
+        const checked = (await recheckReferences.get(refresh.candidateId)?.()) ?? { references: refresh.references };
+        if (checked.references.length === 0) return;
+        try {
+          await options.onReviewedCatalogItemReferenceRefresh?.({ ...refresh, ...checked });
+          return;
+        } catch (error) {
+          if (attempt === 5 || checked.expectedVersion === undefined || !isConcurrencyConflict(error)) throw error;
+        }
+      }
+    };
     let refreshed = 0;
     await mapBounded(
       [...refreshesByCatalogItem.values()],
       async (refreshes) => {
         for (const refresh of refreshes) {
           signal?.throwIfAborted();
-          await options.onReviewedCatalogItemReferenceRefresh?.(refresh);
+          await linkAtCheckedVersion(refresh);
           refreshed += 1;
           await options.onProgress?.({
             stage: "linking-catalog-items",
@@ -1587,6 +1606,79 @@ async function terminalProviderReplay(
     }
   }
   return changed ? "changed-evidence" : "unchanged";
+}
+
+type ItemReferences = Pick<ReviewedCatalogItemReferenceRefresh, "references" | "expectedVersion">;
+
+/**
+ * A TCGdex card's marketplace products belong to the finish its record states. The Item can have another
+ * one: until it is promoted again, or for good when a person chose it. Then the products are not its own.
+ *
+ * Correcting an Item's finish unlinks the products of the old one, so once the Item was corrected every
+ * product of its card counts, not only those the reviewer never saw. One that a person unlinked stays off.
+ */
+async function referencesInItemFinish(
+  input: Readonly<{
+    eventStore: CompleteStreamReader;
+    state: CatalogMergeCandidateState;
+    incoming: CatalogMergeCandidateReviewSnapshot;
+    rows: ReadonlyMap<string, SourceObservationListRow>;
+    holdsFinish: boolean;
+    additive: ItemReferences["references"];
+  }>,
+): Promise<ItemReferences> {
+  const { state, incoming, holdsFinish, additive } = input;
+  const cards = incoming.membership.flatMap(({ observationId, providerKey }) => {
+    const normalized = input.rows.get(observationId)?.normalized;
+    return providerKey === "tcgdex" && normalized?.kind === "pokemon-card" ? [normalized] : [];
+  });
+  if (cards.length === 0) return { references: additive };
+  if (incoming.proposedExternalCatalogItemReferences.length === 0) return { references: [] };
+  const catalogItemId = state.promotionApplication?.catalogItemId ?? null;
+  if (!catalogItemId) return { references: holdsFinish ? [] : additive };
+
+  const history = await readCompleteStream(input.eventStore, { streamId: `catalog.item-${catalogItemId}` });
+  const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
+  const item = history.map(codec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
+  const planned = state.promotionPlan?.catalogMapping.fields;
+  const fieldId = (Array.isArray(planned) ? (planned as readonly JsonObject[]) : []).find(
+    ({ fieldPath }) => fieldPath === "catalogItem.cardVariant",
+  )?.fieldId;
+  // An older plan does not name the field, but no other field holds a finish.
+  const agreeing = cards.filter(({ cardVariantLabel }) =>
+    item.fieldValues.some(
+      (held) => (fieldId === undefined || held.fieldId === fieldId) && held.value === cardVariantLabel.trim(),
+    ),
+  );
+  const isOurs = ({ metadata }: StoredEvent) => metadata[correctionMetadataKey] === state.id;
+  const corrected = history.some(
+    (event) =>
+      event.eventType === "catalog.catalog-item.field-value-set" &&
+      (event.payload as JsonObject).fieldId === fieldId &&
+      isOurs(event),
+  );
+  const key = ({ providerKey, externalKey }: Readonly<{ providerKey: string; externalKey: string }>) =>
+    JSON.stringify([providerKey.trim().toLowerCase(), externalKey.trim().toLowerCase()]);
+  const settled = new Set(item.externalCatalogItemReferences.map(key));
+  for (const event of history) {
+    if (event.eventType !== "catalog.catalog-item.external-catalog-item-reference-unlinked") continue;
+    const unlinked = key(event.payload as Parameters<typeof key>[0]);
+    if (item.externalCatalogItemReferences.some((reference) => key(reference) === unlinked)) continue;
+    if (isOurs(event)) settled.delete(unlinked);
+    else settled.add(unlinked);
+  }
+  const candidates =
+    holdsFinish || corrected
+      ? incoming.proposedExternalCatalogItemReferences.filter((reference) => !settled.has(key(reference)))
+      : additive;
+  // Another provider's record of a held card is still of the reviewed finish, so only the card's own count.
+  const own = new Set(agreeing.flatMap((card) => (card.externalCatalogItemReferences ?? []).map(key)));
+  const references = holdsFinish
+    ? candidates.filter((reference) => own.has(key(reference)))
+    : agreeing.length === cards.length
+      ? candidates
+      : [];
+  return { references, expectedVersion: history.at(-1)?.streamVersion ?? 0 };
 }
 
 async function additiveExternalCatalogItemReferences(

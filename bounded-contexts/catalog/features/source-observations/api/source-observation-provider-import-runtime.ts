@@ -105,6 +105,7 @@ export async function linkReviewedCatalogItemReferences(input: {
   let linked = 0;
   let alreadyLinked = 0;
   let refused = 0;
+  let expectedVersion = input.refresh.expectedVersion;
   for (const reference of input.refresh.references) {
     input.signal?.throwIfAborted();
     try {
@@ -116,7 +117,9 @@ export async function linkReviewedCatalogItemReferences(input: {
           externalKey: reference.externalKey,
         },
         context: input.context,
+        ...(expectedVersion === undefined ? {} : { expectedVersion }),
       });
+      if (expectedVersion !== undefined) expectedVersion = result.version;
       if (result.newEvents.length > 0) linked += 1;
       else alreadyLinked += 1;
     } catch (error) {
