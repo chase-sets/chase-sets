@@ -1339,7 +1339,9 @@ describe("listing channel activation real composition", () => {
       appendProbe.beforeCommit = () => new Promise<void>(() => {});
       await expect(send()).rejects.toMatchObject({ name: "ListingRequestIndeterminateError" });
       expect(appendProbe.beforeCommit).toBeUndefined();
-      expect(await send()).toMatchObject({ version: f.accept.expectedListingVersion + (kind === "activation" ? 2 : 1) });
+      expect(await send()).toMatchObject({
+        version: f.accept.expectedListingVersion + (kind === "activation" ? 2 : 1),
+      });
     },
     30_000,
   );

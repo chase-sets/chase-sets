@@ -585,8 +585,7 @@ export async function releaseSettledReservations(
         terminal = await withPgTransaction(config.consumerPool, (client) =>
           transitionTerminal(client, row.binding, "ABORTED"),
         );
-      if (terminal.status !== "OPEN")
-        settled[terminal.status].push(...owned.map(({ reservationId }) => reservationId));
+      if (terminal.status !== "OPEN") settled[terminal.status].push(...owned.map(({ reservationId }) => reservationId));
     } catch {
       // This request's outcome stays unknown and keeps what it reserved. The others are still settled.
       continue;

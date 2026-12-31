@@ -186,10 +186,17 @@ describeDb("owner-stream reservations across separate real owner and consumer da
     await s.abortRequestTerminal(await place("other-purpose", { purpose: "another" }));
     await s.abortRequestTerminal(await place("other-resource", { resourceKey: "stock-2" }));
     // Its terminal is final but names another reservation.
-    await s.abortRequestTerminal({ ...binding(reservation("someone", { consumer: { ...consumer, requestId: "foreign" } })) });
+    await s.abortRequestTerminal({
+      ...binding(reservation("someone", { consumer: { ...consumer, requestId: "foreign" } })),
+    });
     await place("foreign");
 
-    const input = { resourceKey: "stock-1", purpose: "activation", consumerStoreId: "consumer", exceptRequestId: "own" };
+    const input = {
+      resourceKey: "stock-1",
+      purpose: "activation",
+      consumerStoreId: "consumer",
+      exceptRequestId: "own",
+    };
     for (let pass = 0; pass < 2; pass += 1) {
       await releaseSettledReservations({ ownerPool, consumerPool }, input);
       expect(
@@ -211,15 +218,21 @@ describeDb("owner-stream reservations across separate real owner and consumer da
       ]);
     }
     expect(
-      (await consumerPool.query("SELECT status FROM event_request_terminals WHERE request_id IN ('overdue', 'own') ORDER BY request_id"))
-        .rows,
+      (
+        await consumerPool.query(
+          "SELECT status FROM event_request_terminals WHERE request_id IN ('overdue', 'own') ORDER BY request_id",
+        )
+      ).rows,
     ).toEqual([{ status: "ABORTED" }, { status: "OPEN" }]);
   });
 
   it("keeps what is reserved when the requests' store cannot be asked", async () => {
     const s = store();
     await s.abortRequestTerminal(await prepare(s));
-    const down = { ...consumerPool, connect: async () => Promise.reject(new Error("down")) } as PgTransactionalPool;
+    const down: PgTransactionalPool = {
+      query: consumerPool.query.bind(consumerPool),
+      connect: async () => Promise.reject(new Error("down")),
+    };
     await expect(
       releaseSettledReservations(
         { ownerPool, consumerPool: down },
@@ -243,13 +256,16 @@ describeDb("owner-stream reservations across separate real owner and consumer da
       }));
     let stream = 0;
     const appendWith = (error: unknown) =>
-      createPostgresEventStore({ pool: failing(error) })
-        .appendToStreams!([{ ...append(undefined, `test.commit-${(stream += 1)}`), events: [] }])
-        .then(
-          () => undefined,
-          (thrown: unknown) => thrown,
-        );
-    for (const lost of [new Error("Connection terminated unexpectedly"), Object.assign(new Error("reset"), { code: "ECONNRESET" })]) {
+      createPostgresEventStore({ pool: failing(error) }).appendToStreams!([
+        { ...append(undefined, `test.commit-${(stream += 1)}`), events: [] },
+      ]).then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+    for (const lost of [
+      new Error("Connection terminated unexpectedly"),
+      Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+    ]) {
       const thrown = await appendWith(lost);
       expect(thrown).toMatchObject({ code: "concurrency_conflict" });
       expect(isPgCommitOutcomeUnknown(thrown)).toBe(true);
@@ -257,9 +273,9 @@ describeDb("owner-stream reservations across separate real owner and consumer da
     const refused = await appendWith(Object.assign(new Error("deferred check"), { code: "23505" }));
     expect(refused).toMatchObject({ code: "concurrency_conflict" });
     expect(isPgCommitOutcomeUnknown(refused)).toBe(false);
-    const stale = await createPostgresEventStore({ pool: consumerPool })
-      .appendToStreams!([{ ...append(), expectedVersion: 3 }])
-      .catch((thrown: unknown) => thrown);
+    const stale = await createPostgresEventStore({ pool: consumerPool }).appendToStreams!([
+      { ...append(), expectedVersion: 3 },
+    ]).catch((thrown: unknown) => thrown);
     expect(stale).toMatchObject({ code: "concurrency_conflict" });
     expect(isPgCommitOutcomeUnknown(stale)).toBe(false);
   });
