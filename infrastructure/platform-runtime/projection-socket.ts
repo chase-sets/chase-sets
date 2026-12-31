@@ -5,9 +5,10 @@ import { createProjectionGroupRunnerLeaseName } from "./worker-lease";
 /**
  * Another holder has the group's lease, or the pass did not finish. `overran` when its
  * time ran out: the host released the lease and serves its other groups, and what the
- * pass had finished stands.
+ * pass had finished stands. `waits` when all that was left was an event that waits for
+ * another projection to apply it first.
  */
-export type HostRefusal = Readonly<{ kind: "contended" }> | Readonly<{ kind: "failed"; overran?: true }>;
+export type HostRefusal = Readonly<{ kind: "contended" }> | Readonly<{ kind: "failed"; overran?: true; waits?: true }>;
 
 export type ProjectionReply =
   | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; checkpoint: bigint; processed: number }>
@@ -57,10 +58,17 @@ export type MemberReceipt = Readonly<{ checkpoint: bigint; processed: number }>;
 /**
  * One pass of a multi-source group: each member that ran, in member order. A
  * member after one that left a stream blocked, or one the pass deferred, is
- * absent.
+ * absent. `waits` when an event of one of them waits for another projection: the
+ * members after it ran all the same, and the group is not caught up.
  */
 export type GroupProjectionReply =
-  | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; members: readonly MemberReceipt[] }>
+  | Readonly<{
+      kind: "applied";
+      ownerId: string;
+      fencingToken: bigint;
+      members: readonly MemberReceipt[];
+      waits?: true;
+    }>
   | HostRefusal;
 
 /**
@@ -510,6 +518,7 @@ function refusal(frame: string): HostRefusal | undefined {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
   if (frame === "overrun\n") return { kind: "failed", overran: true };
+  if (frame === "waiting\n") return { kind: "failed", waits: true };
   return undefined;
 }
 
@@ -613,11 +622,12 @@ function parseRetry(frame: string, projection: HostProjection): RetryReply {
 }
 
 // A multi-source group's pass names how many members ran (at most MEMBER_LIMIT),
-// then each one's checkpoint and events applied.
+// then each one's checkpoint and events applied. It begins with `waiting` when an
+// event of one of them waits for another projection.
 const GROUP_APPLIED = (projection: HostProjection) =>
   ownerPattern(
     projection,
-    String.raw`applied OWNER ([1-9]\d{0,18}) ([1-9])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,2}))+)`,
+    String.raw`(?:applied|waiting) OWNER ([1-9]\d{0,18}) ([1-9])((?: (?:0|[1-9]\d{0,18}) (?:0|[1-9]\d{0,2}))+)`,
   );
 const GROUP_RECOVERY = (projection: HostProjection) =>
   ownerPattern(
@@ -653,7 +663,13 @@ function parseGroupReply(
     if (processed! > BigInt(PAGE_LIMIT) + budget || processed! > checkpoint! + budget) throw unavailable();
     return Object.freeze({ checkpoint: checkpoint!, processed: Number(processed) });
   });
-  return { kind: "applied", ownerId: match[1]!, fencingToken, members: Object.freeze(ran) };
+  return {
+    kind: "applied",
+    ownerId: match[1]!,
+    fencingToken,
+    members: Object.freeze(ran),
+    ...(frame.startsWith("waiting ") ? { waits: true as const } : {}),
+  };
 }
 
 function parseGroupRecovery(frame: string, projection: HostProjection, members: number): GroupRecoveryReply {

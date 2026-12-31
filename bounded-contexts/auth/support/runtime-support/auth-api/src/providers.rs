@@ -1,7 +1,7 @@
 //! The other companies' logins that people sign in with here: `GET /social/providers` of
 //! `support/api-support/social-login-routes.ts`.
 
-use chase_sets_api_mounts::{Answer, Failed, Hosted, Setting, rows};
+use chase_sets_api_mounts::{Answer, Failed, Hosted, rows};
 use serde_json::{Value, json};
 
 /// In the order an answer names them, each with the setting that turns it on: its client id, which
@@ -10,15 +10,6 @@ pub const KNOWN: [(&str, &str); 2] = [
     ("google", "GOOGLE_SOCIAL_LOGIN_CLIENT_ID"),
     ("facebook", "FACEBOOK_SOCIAL_LOGIN_CLIENT_ID"),
 ];
-
-pub const SETTINGS: &[Setting] = &[optional(KNOWN[0].1), optional(KNOWN[1].1)];
-
-const fn optional(name: &'static str) -> Setting {
-    Setting {
-        name,
-        is_needed: false,
-    }
-}
 
 /// Those that are on.
 pub struct Providers(Vec<&'static str>);
@@ -34,10 +25,14 @@ impl Providers {
         Answer::ok(json!({ "providers": named.collect::<Vec<_>>() }))
     }
 
-    /// The providers that are on of the linked logins that sign a person in, in the order of the
-    /// links. What cannot be gone through as a list of logins is a failure, not a person without one.
+    /// The linked logins that sign a person in, of the providers that are on, in the order of the
+    /// links: each with what the provider calls it. What cannot be gone through as a list of logins is a failure, not a person without one.
     /// `proven` is when they first proved an address or a number, if that ended what came before.
-    pub fn linked(&self, links: &Value, proven: Option<&str>) -> Result<Vec<&'static str>, Failed> {
+    pub fn linked(
+        &self,
+        links: &Value,
+        proven: Option<&str>,
+    ) -> Result<Vec<(&'static str, Value)>, Failed> {
         let links = match links {
             // The letters of a text are no logins either.
             Value::Null | Value::String(_) => return Ok(vec![]),
@@ -46,15 +41,21 @@ impl Providers {
         if !self.0.is_empty() && links.contains(&Value::Null) {
             return Err(rows::unread());
         }
-        let on = |link: &Value| self.0.iter().find(|name| link["providerName"] == **name);
+        let on = |link: &Value| {
+            let name = self.0.iter().find(|name| link["providerName"] == **name)?;
+            Some((*name, link["providerSubject"].clone()))
+        };
         let counts = |link: &&Value| proven.is_none_or(|proven| is_after(links, link, proven));
-        Ok(links
-            .iter()
-            .filter(counts)
-            .filter_map(on)
-            .copied()
-            .collect())
+        Ok(links.iter().filter(counts).filter_map(on).collect())
     }
+}
+
+/// `isEndedSocialLogin`, of the logins linked to somebody who has proved an address or a number: whether this one is
+/// from before that, and lets them in no more.
+pub fn is_ended(links: &Value, provider: &str, subject: &str, proven: &str) -> bool {
+    let login = json!({ "providerName": provider, "providerSubject": subject });
+    let links = links.as_array().map_or(&[][..], Vec::as_slice);
+    !is_after(links, &login, proven)
 }
 
 /// Whether a login was linked after a moment, by the first link to it. Both times are written as
@@ -86,6 +87,11 @@ mod tests {
 
     #[test]
     fn a_login_counts_while_its_provider_is_on() {
+        let named = |on: &Providers, links: &Value| {
+            let linked = on.linked(links, None).ok()?;
+            assert!(linked.iter().all(|(_, subject)| subject == "1"));
+            Some(linked.into_iter().map(|(name, _)| name).collect::<Vec<_>>())
+        };
         let google = Providers(vec!["google"]);
         let link = |name: &str| json!({ "providerName": name, "providerSubject": "1" });
         for (links, found) in [
@@ -104,19 +110,14 @@ mod tests {
             (json!("google"), Some(vec![])),
             (json!(false), None),
         ] {
-            assert_eq!(google.linked(&links, None).ok(), found, "{links}");
+            assert_eq!(named(&google, &links), found, "{links}");
         }
         let none = Providers(vec![]);
-        assert_eq!(
-            none.linked(&json!([null, link("google")]), None),
-            Ok(vec![])
-        );
+        assert_eq!(named(&none, &json!([null, link("google")])), Some(vec![]));
         let both = Providers(vec!["google", "facebook"]);
         let links = json!([link("facebook"), link("google"), link("facebook")]);
-        assert_eq!(
-            both.linked(&links, None),
-            Ok(vec!["facebook", "google", "facebook"])
-        );
+        let found = Some(vec!["facebook", "google", "facebook"]);
+        assert_eq!(named(&both, &links), found);
     }
 
     #[test]
@@ -153,6 +154,21 @@ mod tests {
                 links.as_array().unwrap().len()
             );
         }
+    }
+
+    #[test]
+    fn a_login_nobody_linked_since_is_ended() {
+        let proven = "2026-12-02T00:00:00.500Z";
+        let link = |at: &str| json!([{ "providerName": "google", "providerSubject": "1", "linkedAt": at }]);
+        let ended = |links: Value| is_ended(&links, "google", "1", proven);
+        assert!(!ended(link("2026-12-02T00:00:00.501Z")));
+        for links in [link(proven), json!([]), json!(null), json!({})] {
+            assert!(ended(links));
+        }
+        let later = link("2026-12-03T00:00:00.000Z");
+        assert!(
+            is_ended(&later, "facebook", "1", proven) && is_ended(&later, "google", "2", proven)
+        );
     }
 
     #[test]

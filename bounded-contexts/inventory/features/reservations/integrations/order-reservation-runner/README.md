@@ -28,6 +28,11 @@ registers the group as `order-reserve`, off unless a worker selects it.
   reservation is released. Stock whose hold was consumed
   has left, so the cancellation opens a restock decision
   (`inventory.restock-decision.pending`) for the seller instead.
+- An order that ended because its payment was lost in a dispute (`reason`
+  `payment-dispute-lost`) after packing had begun (`packingStartedAt`) keeps its
+  units off sale: they lie in a parcel. The active hold is consumed as a shipped
+  order's is, with the reason `Order ended while packed`, and the seller gets the
+  restock decision.
 - Each request writes the two receipts of the incumbent's mutation runtime to
   `inventory_mutation_attempts`: one for the request and one for its reservation
   or its hold. A repeated fact finds them and changes nothing.
@@ -141,6 +146,9 @@ time it as `CANDIDATES` before cutover.
   request whose id then names no reservation. So is a `reservationRequests` that
   is text with characters in it, which the incumbent reads one at a time.
   Ordering writes none of these.
+- An order lost to a dispute while it was packed is quarantined if its reservation
+  names a hold that still belongs to a checkout. The incumbent consumes that hold.
+  A confirmed reservation names no such hold.
 - A stored hold's time that names a day its month does not have stalls the group
   when that hold's item is ordered. The incumbent reads it as a day of the next
   month. Handing the group back applies the order.
@@ -171,6 +179,7 @@ through:
   missed payment, one told twice, ones the order recorded no confirmation for or
   recorded wrongly, and ones whose hold had already been released or belongs to
   another seller, all with no row in `inventory_holds`
+- orders lost to a dispute, before and after their seller had begun to pack them
 - a lost recovery marker, with and without the stored receipts, and an operator's
   rebuild
 - repricing requests that are open, committed or without an outcome, on each kind

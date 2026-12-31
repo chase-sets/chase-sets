@@ -63,6 +63,21 @@ describe("projection group ownership/reset schema", () => {
     ).toEqual([]);
   });
 
+  it("accepts independent sources only as a boolean", () => {
+    const group = {
+      projectionName: "channel-listing-desired-state-reaction",
+      handlerKind: "reaction",
+      sourceContextNames: ["marketplace", "inventory"],
+      ownedTables: [],
+      sideEffectOnly: true,
+      resetStrategy: "replay-only",
+    };
+    expect(validate({ ...group, independentSources: true })).toEqual([]);
+    expect(validate({ ...group, independentSources: "yes" })).toEqual([
+      "bounded-contexts/inventory/context.json projectionGroups[0]: independentSources must be a boolean when provided",
+    ]);
+  });
+
   it("rejects reaction groups with destructive reset semantics", () => {
     expect(
       validate({

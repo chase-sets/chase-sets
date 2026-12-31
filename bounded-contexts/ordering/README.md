@@ -25,7 +25,8 @@ If an item uses a `condition` dimension, that condition is represented inside th
 - State-by-state tax nexus threshold tracking and collection-provider dependency posture (`features/tax-nexus`)
 - Tax readiness language for production marketplace promotion
 - Customer-facing purchase and sale money timelines projected from Payments refund, Support case, and Settlement reconciliation facts
-- Whether the bank disputes an order's payment, and how that ended, on every order read. The read tells people; it holds nothing
+- Whether the bank disputes an order's payment, and how that ended, on every order read. Fulfillment holds the shipment
+- Cancelling an unshipped order whose whole payment was lost in a dispute, once an operator switches that on
 
 ## Does Not Own
 

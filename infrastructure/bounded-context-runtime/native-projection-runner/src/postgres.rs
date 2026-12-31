@@ -64,6 +64,11 @@ pub trait Projection {
     /// (`contexts::keep`) and attests. None of them is the source, the target or the
     /// control plane.
     const READS: &'static [&'static str] = &[];
+    /// The incumbent's `independentSources`: the sources of its group of several do not
+    /// build on each other, so one that cannot go on, because an event waits for another
+    /// projection (`Error::Waiting`) or has blocked its stream, does not hold back the
+    /// ones after it. Every member of the group says the same.
+    const INDEPENDENT: bool = false;
     fn apply(
         &self,
         handler: &mut Handler<'_>,
@@ -194,6 +199,10 @@ pub enum Error {
     Overrun,
     /// A write's owner predicate still waits on an open reservation.
     Unsettled,
+    /// A handler waits for another projection to apply the fact first, as the
+    /// incumbent's dependency wait does. Only a group with `Projection::INDEPENDENT`
+    /// sources tells it from any other passing failure.
+    Waiting,
     Database,
     Cursor,
     Drain,

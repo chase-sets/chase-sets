@@ -429,7 +429,7 @@
   },
   "channels": {
     "channel-account-closure:identity:v1": null,
-    "channel-catalog-publication-facts:catalog:v1": {
+    "channel-catalog-publication-facts:catalog:v2": {
       "projectionRevision": 1,
       "eventTypes": [
         "catalog.catalog-item.category-assigned",
@@ -437,7 +437,9 @@
         "catalog.catalog-item.external-catalog-item-reference-linked",
         "catalog.catalog-item.external-catalog-item-reference-unlinked",
         "catalog.catalog-item.external-product-reference-linked",
-        "catalog.catalog-item.external-product-reference-unlinked"
+        "catalog.catalog-item.external-product-reference-unlinked",
+        "catalog.category.created",
+        "catalog.category.revised"
       ],
       "streamPrefixes": null
     },
@@ -1896,6 +1898,11 @@
       ],
       "streamPrefixes": null
     },
+    "marketplace-seller-metrics-payment-dispute-source-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": null
+    },
     "marketplace-seller-metrics-shipment-source-projection:fulfillment:v1": {
       "projectionRevision": 1,
       "eventTypes": ["fulfillment.shipment.created", "fulfillment.shipment.dispatched"],
@@ -2457,6 +2464,11 @@
         "ordering.order.created",
         "ordering.order.ready-for-fulfillment-recorded"
       ],
+      "streamPrefixes": null
+    },
+    "support-payment-dispute-source-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-disputed"],
       "streamPrefixes": null
     },
     "support-request-projection:platform-operations:v1": {
