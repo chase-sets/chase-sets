@@ -98,7 +98,7 @@ The host relays everything else under `/api/catalog`. That includes, of an item,
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, a provider that is read at once, the attention queue itself, which tells how
 ready each provider is, and whatever plans, starts or counts a batch of sets.
-Of source observations it includes promotions of one or many, a new reading of what was promoted, the
+Of source observations it includes promotions of one or many, how far the promotion of a set is, a new reading of what was promoted, the
 start of an import or of a sync and what either would do, the generation of merge candidates, the
 options of providers and the pages of the workbench. Of a profile version it includes making one from
 nothing and activating it.
