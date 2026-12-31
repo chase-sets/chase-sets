@@ -886,9 +886,9 @@ export async function keeps({ compare, databases, hosts, carriers, fixture }: Be
   const quotes = `${events} || CASE WHEN event_type = 'fulfillment.channel-postage-review.quoted' THEN jsonb_build_object('payload',
     payload || jsonb_build_object('quotes', (SELECT jsonb_agg(one ORDER BY one->>'key') FROM jsonb_array_elements(payload->'quotes') one)))
     ELSE '{}'::jsonb END`;
-  // Of many requests at once one confirms the purchase, and another may be the one that pays for it.
-  const money = `${events} || CASE WHEN stream_version > (SELECT max(crowd.stream_version) FROM event_store_events crowd
-      WHERE crowd.stream_id = row.stream_id AND crowd.payload::text ~ 'led_[a-z_]*crowds')
+  // Where a host died, or of many requests at once, one confirms the purchase and another may be the one that pays.
+  const money = `${events} || CASE WHEN stream_version > (SELECT min(paid.stream_version) FROM event_store_events paid
+      WHERE paid.stream_id = row.stream_id AND paid.payload::text ~ '"led_(cuts|crowds|returned_once)"')
     THEN '{"trace_id":null,"span_id":null,"parent_span_id":null}'::jsonb ELSE '{}'::jsonb END`;
   // The keys of a void are made of its purchase's id, which each side draws on its own.
   const voids = `encode(sha256(convert_to(E'channel-postage-void/v1\\n' || (request_json->>'purchaseOperationId'), 'UTF8')), 'hex')`;

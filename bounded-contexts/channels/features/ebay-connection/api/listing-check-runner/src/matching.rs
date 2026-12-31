@@ -387,6 +387,8 @@ struct Work<'a> {
     scope: &'a Scope,
     action: &'a Action,
     snapshot: String,
+    /// What the listing search calls each listing, which is only ever shown.
+    titles: HashMap<&'a str, &'a Option<String>>,
     dismissed_before: HashSet<&'a str>,
     /// In how many offers an item is available.
     reach: HashMap<&'a str, usize>,
@@ -453,8 +455,10 @@ impl<'a> Work<'a> {
 
     fn offer(&mut self, row: &Compared<'a>) -> Result<Row, Refusal> {
         let offer = &row.observed.offer;
+        let searched = || self.titles.get(offer.listing_id.as_str()).copied().cloned();
+        let title = offer.title.clone().or_else(|| searched().flatten());
         let shown = |status| Row {
-            title: offer.title.clone(),
+            title: title.clone(),
             quantity: offer.quantity,
             price_usd: offer.price_usd.clone(),
             certificate: offer.certificate.clone(),
@@ -953,6 +957,11 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
         scope,
         action,
         snapshot,
+        titles: census
+            .listings()
+            .iter()
+            .map(|it| (it.listing_id.as_str(), &it.title))
+            .collect(),
         dismissed_before: dismissed.iter().map(String::as_str).collect(),
         reach,
         chosen: chosen.iter().map(String::as_str).collect(),

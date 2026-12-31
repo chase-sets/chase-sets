@@ -276,6 +276,32 @@ fn what_the_inventory_api_shows_is_not_outside_it() {
 }
 
 #[test]
+fn a_title_the_inventory_api_does_not_give_is_the_searchs() {
+    let stock = [of("mine", "567")];
+    let called = |title: Option<&str>| listing("123", |it| it.title = title.map(str::to_owned));
+    let shown = |own: Option<&str>, census: &Census| {
+        let offers = [offer(|it| it.title = own.map(str::to_owned))];
+        let found = check(&offers, &stock, census, None).scan();
+        (found.screen.rows[0].title.clone(), found.scan.proof)
+    };
+    let complete = |listing: Listing| Census::Complete(vec![listing]);
+    let there = complete(called(Some("Dragonite 4/102")));
+    for (own, census, title) in [
+        (None, &there, Some("Dragonite 4/102")),
+        (Some("Dragonite"), &there, Some("Dragonite")),
+        (None, &complete(called(None)), None),
+        (None, &complete(plain("124")), None),
+        (None, &Census::Unreadable, None),
+        (None, &Census::NeedsAccess, None),
+    ] {
+        assert_eq!(shown(own, census).0.as_deref(), title, "{own:?} {census:?}");
+    }
+    // What the seller reviewed does not depend on it.
+    let renamed = complete(called(Some("Another")));
+    assert_eq!(shown(None, &there).1, shown(None, &renamed).1);
+}
+
+#[test]
 fn only_what_the_seller_chose_from_what_they_saw_moves() {
     let listings = [
         plain("ok"),
