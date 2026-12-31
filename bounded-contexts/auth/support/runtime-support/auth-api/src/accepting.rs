@@ -957,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn identity_and_auth_agree_on_what_signs_them_in() {
+    fn both_contexts_agree_on_what_signs_them_in() {
         let person = |way: &str| Person {
             id: "usr_1".into(),
             ways: [way.to_owned()].into(),
