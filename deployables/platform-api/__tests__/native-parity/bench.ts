@@ -6,6 +6,7 @@ import {
   createDurableJobStreamLimiterFromRealtime,
 } from "@chase-sets/platform-runtime/durable-job-events";
 import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
+import type { StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { companies } from "./companies";
@@ -21,6 +22,7 @@ import {
   type NativeHosts,
   type TypeScriptApi,
 } from "./hosts";
+import { startStripe, type StripeStandIns } from "./stripe";
 import { startVoyage, voyageKey, voyageKeyBehind, type Voyage } from "./voyage";
 
 export type { Admission };
@@ -53,6 +55,8 @@ export type Subject = Readonly<{
   seed: (urls: ContextUrls) => Promise<Fixture>;
   /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
   hasStreams?: boolean;
+  /** Whether both hosts have an account at a stand-in for Stripe. Without one the TypeScript API asks a fake. */
+  asksStripe?: boolean;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -106,6 +110,8 @@ export type Bench = Readonly<{
   fixture: Fixture;
   databases: Databases;
   hosts: NativeHosts;
+  /** What stands in for Stripe, where the subject asks it. */
+  stripe: StripeStandIns | undefined;
   /** What stands in for the provider of embeddings, for every host. */
   voyage: Voyage;
   /** Where each side is asked now. */
@@ -116,6 +122,8 @@ export type Bench = Readonly<{
   restart: (settings?: Readonly<Record<string, string>>) => Promise<void>;
   /** Puts both hosts in front anew, with or without the wait for handled events alone. */
   waitForHandledEvents: (only: boolean) => Promise<void>;
+  /** Puts both hosts in front anew, with payout accounts kept with one of Stripe's two interfaces. */
+  keepAccountsWith: (api: StripeConnectAccountsApi) => Promise<void>;
   /**
    * Puts both hosts in front anew, and what is behind the native one, which ask this of whoever registers and take
    * these logins.
@@ -142,7 +150,7 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const { native: owned = control ?? mount, hasStreams = false } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, asksStripe = false } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -151,7 +159,13 @@ export async function openBench(
   try {
     let fixture: Fixture | undefined;
     const { handledEvents } = config;
-    const setting = (only: boolean) => ({ ...shared, READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
+    const stripe = asksStripe ? await startStripe() : undefined;
+    if (stripe) opened.push(stripe.close);
+    const setting = (only: boolean) => ({
+      ...shared,
+      ...stripe?.settings,
+      READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
+    });
     const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
     const needed = neededFor(grants);
     const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
@@ -182,7 +196,13 @@ export async function openBench(
     const voyage = await startVoyage();
     opened.push(voyage.close);
     const keys = { typescript: voyageKey, native: voyageKeyBehind } as const;
-    const incumbent = (side: Side, only: boolean, admission?: Admission, logins?: Logins) =>
+    const incumbent = (
+      side: Side,
+      only: boolean,
+      accounts?: StripeConnectAccountsApi,
+      admission?: Admission,
+      logins?: Logins,
+    ) =>
       startTypeScriptApi(
         databases.urls[side],
         only,
@@ -192,6 +212,8 @@ export async function openBench(
         false,
         places,
         keys[side],
+        stripe?.urls[side],
+        accounts,
         admission,
         logins,
       );
@@ -208,10 +230,11 @@ export async function openBench(
       const upstream = { PLATFORM_API_UPSTREAM: `http://127.0.0.1:${behind.port}` };
       native = await hosts.start({ ...setting(handledEvents), ...upstream, ...settings });
     };
-    const replace = async (next: TypeScriptApi) => {
+    const replace = async (next: TypeScriptApi, settings: Readonly<Record<string, string>>) => {
       const last = alone;
       alone = next;
       await last.close();
+      await restart(settings);
     };
     const ports = (): Ports => ({
       typescript: { front: alone.port, back: alone.port },
@@ -228,19 +251,23 @@ export async function openBench(
       fixture: { callers, secrets: [...secrets, voyageKey] },
       databases,
       hosts,
+      stripe,
       voyage,
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {
-        await replace(await incumbent("typescript", only));
-        await restart(setting(only));
+        await replace(await incumbent("typescript", only), setting(only));
+      },
+      keepAccountsWith: async (api) => {
+        const next = await incumbent("typescript", handledEvents, api);
+        await replace(next, { STRIPE_CONNECT_ACCOUNTS_API: api });
       },
       admit: async (admission, logins = {}) => {
-        await replace(await incumbent("typescript", handledEvents, admission, logins));
+        const next = await incumbent("typescript", handledEvents, undefined, admission, logins);
         const last = behind;
-        behind = await incumbent("native", handledEvents, admission, logins);
+        behind = await incumbent("native", handledEvents, undefined, admission, logins);
         const { mode = "invitation", disposableEmailMode = "log-only", disposableEmailDomains = [] } = admission ?? {};
-        await restart({
+        await replace(next, {
           REGISTRATION_ADMISSION_MODE: mode,
           REGISTRATION_DISPOSABLE_EMAIL_MODE: disposableEmailMode,
           REGISTRATION_DISPOSABLE_EMAIL_DOMAINS: disposableEmailDomains.join(" , "),

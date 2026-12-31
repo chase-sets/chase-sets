@@ -707,7 +707,7 @@ fn redirect(to: &str) -> Result<Answer, Failed> {
         false => coerce::encode_uri_component(letter.encode_utf8(&mut [0; 4])),
     };
     let to: String = to.chars().map(escaped).collect();
-    let mut answer = Answer::empty(StatusCode::FOUND);
+    let mut answer = Answer::text(StatusCode::FOUND, "");
     answer.headers.push((header::LOCATION, text(&to)?));
     let name = HeaderName::from_static("x-remix-reload-document");
     let reloads = HeaderValue::from_static("true");
@@ -773,11 +773,12 @@ mod tests {
             (Journey::of(Some("registration")), "/register"),
             (Journey::Admin, "/access/sign-in"),
         ] {
-            let answer = came(journey, None).refuse("provider_failed").unwrap();
+            let mut answer = came(journey, None).refuse("provider_failed").unwrap();
             let to = format!("{page}?socialLoginError=provider_failed");
             assert_eq!(header_of(&answer, "location"), [to]);
             assert_eq!(answer.status, StatusCode::FOUND);
-            assert!(answer.is_empty() && header_of(&answer, "cache-control").is_empty());
+            assert_eq!(answer.take_plain().as_deref(), Some(""));
+            assert!(header_of(&answer, "cache-control").is_empty());
         }
         let first = came(Journey::SignIn, None);
         let first = first.sign_in_first("verified_email_required").unwrap();

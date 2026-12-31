@@ -3,15 +3,20 @@
 //! key, the address or anything Stripe wrote.
 use reqwest::{Client, RequestBuilder, Response, Url, redirect::Policy};
 use serde_json::Value;
-use std::{sync::OnceLock, time::Duration};
+use std::{fmt, sync::OnceLock, time::Duration};
 
+pub mod accounts;
 pub mod creation;
 pub mod disputes;
+mod keys;
 pub mod payments;
 pub mod payouts;
 pub mod refunds;
 #[cfg(test)]
 mod tests;
+pub mod webhooks;
+
+pub use keys::{KeyKind, is_live_publishable, key_kind};
 
 /// `STRIPE_API_VERSION` of infrastructure/stripe-config.
 pub const VERSION: &str = "2026-10-28.endive";
@@ -75,6 +80,17 @@ impl Fault {
     }
 }
 
+/// In words for the record, and none of them Stripe's own.
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.error {
+            Error::Refused(status) => write!(f, "Stripe request failed with status {status}."),
+            Error::Unreachable => f.write_str("Stripe could not be reached."),
+            Error::Unreadable => f.write_str("Stripe's answer could not be read."),
+        }
+    }
+}
+
 impl From<reqwest::Error> for Fault {
     fn from(error: reqwest::Error) -> Self {
         if error.is_timeout() {
@@ -121,6 +137,15 @@ pub struct Stripe {
     client: Client,
     base: Url,
     key: String,
+    accounts: accounts::AccountsApi,
+    connect: Option<webhooks::Secrets>,
+}
+
+impl fmt::Debug for Stripe {
+    /// Without the key.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Stripe").finish_non_exhaustive()
+    }
 }
 
 impl Stripe {
@@ -141,13 +166,34 @@ impl Stripe {
             client,
             base: origin(base.unwrap_or(LIVE))?,
             key: key.to_owned(),
+            accounts: accounts::AccountsApi::default(),
+            connect: None,
         })
+    }
+
+    /// The same account, with what its deliveries about payouts and payout accounts are signed with.
+    pub fn hearing(self, connect: webhooks::Secrets) -> Self {
+        Self {
+            connect: Some(connect),
+            ..self
+        }
+    }
+
+    /// What checks a delivery about payouts and payout accounts, if that is known here.
+    pub fn connect(&self) -> Option<&webhooks::Secrets> {
+        self.connect.as_ref()
     }
 
     /// What the platform's own balance has available in `currency`, in its minor
     /// units. A balance that names no such currency has none of it.
     pub async fn available_balance(&self, currency: &str) -> Result<i64, Error> {
         available(&self.get("/v1/balance").await?, currency).ok_or(Error::Unreadable)
+    }
+
+    /// The same for a request that shows the balance, as `retrievePlatformBalance` reads it: a balance
+    /// without the list, or an entry without an amount, has nothing.
+    pub async fn balance_shown(&self, currency: &str) -> Result<i64, Error> {
+        shown(&self.get("/v1/balance").await?, currency).ok_or(Error::Unreadable)
     }
 
     async fn get(&self, path: &str) -> Result<Value, Error> {
@@ -222,6 +268,29 @@ fn available(balance: &Value, currency: &str) -> Option<i64> {
         .try_fold(0, |sum: i64, entry| {
             sum.checked_add(entry.get("amount")?.as_i64()?)
         })
+}
+
+/// The same sum for a balance as it is shown. None for no balance at all, for a list that is none, and
+/// for a null entry or one in that currency whose amount is not whole.
+fn shown(balance: &Value, currency: &str) -> Option<i64> {
+    if balance.is_null() {
+        return None;
+    }
+    let entries = match &balance["available"] {
+        Value::Null => return Some(0),
+        entries => entries.as_array()?,
+    };
+    entries.iter().try_fold(0, |sum: i64, entry| {
+        if entry.is_null() {
+            return None;
+        }
+        match &entry["amount"] {
+            amount if entry["currency"] == currency && !amount.is_null() => {
+                sum.checked_add(amount.as_i64()?)
+            }
+            _ => Some(sum),
+        }
+    })
 }
 
 static KEPT: OnceLock<Stripe> = OnceLock::new();
