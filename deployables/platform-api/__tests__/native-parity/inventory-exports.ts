@@ -107,7 +107,7 @@ async function anItemThatGoes({ at, databases, native }: Bench) {
   // Far more than the buffers between the host and a caller who doesn't read take.
   const place = "'loc_' || repeat('x', 3000)";
   await db.query(`UPDATE inventory_items SET catalog_catalog_item_id = ${place} WHERE item_id LIKE 'itm_many_%'`);
-  const { path, headers } = at(stock, "recovery")("native");
+  const { path, headers } = at(stock, "recovery");
   const ended = await new Promise<Readonly<{ isWhole: boolean; bytes: number }>>((resolve, reject) => {
     const asked = httpRequest(
       { host: "127.0.0.1", port: native().port, agent: false, path, headers: { ...headers, host: publicHost } },
