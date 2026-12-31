@@ -70,6 +70,30 @@ export function assertPgCommitted(answer: Pick<PgQueryResult<unknown>, "command"
   if (answer?.command !== undefined && answer.command !== "COMMIT") throw new PgTransactionRolledBackError();
 }
 
+const unknownCommitOutcomes = new WeakSet<object>();
+
+/**
+ * Whether this error ended a transaction whose COMMIT was sent and never answered. The transaction may still be stored,
+ * even a moment later, so the caller may not say that nothing was written.
+ */
+export function isPgCommitOutcomeUnknown(error: unknown): boolean {
+  return typeof error === "object" && error !== null && unknownCommitOutcomes.has(error);
+}
+
+/** Keeps that knowledge when an error is replaced by another. */
+export function carryPgCommitOutcome<T extends object>(from: unknown, to: T): T {
+  if (isPgCommitOutcomeUnknown(from)) unknownCommitOutcomes.add(to);
+  return to;
+}
+
+/** PostgreSQL refused the COMMIT itself only when the error has its SQLSTATE and the connection lived to bring it. */
+function noteCommitFailure(error: unknown): void {
+  if (typeof error !== "object" || error === null) return;
+  const { code } = error as Readonly<{ code?: unknown }>;
+  const refused = typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && !isPgConnectionLevelError(error);
+  if (!refused) unknownCommitOutcomes.add(error);
+}
+
 const transactionBegin = {
   "read committed": "BEGIN ISOLATION LEVEL READ COMMITTED",
   "repeatable read": "BEGIN ISOLATION LEVEL REPEATABLE READ",
@@ -102,7 +126,10 @@ export async function withPgTransaction<T>(
     const result = samePoolReentryGuardActive
       ? await runInGuardedTransaction(client, () => work(client))
       : await work(client);
-    const commit = await client.query("COMMIT");
+    const commit = await client.query("COMMIT").catch((error: unknown) => {
+      noteCommitFailure(error);
+      throw error;
+    });
     ended = true;
     assertPgCommitted(commit);
     await options.afterCommit?.(client, result);

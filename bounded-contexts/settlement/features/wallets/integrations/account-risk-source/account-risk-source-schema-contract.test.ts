@@ -70,6 +70,8 @@ const migrationIds = [
 // store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted index
 // build; no Settlement statement or its order changes.
 // An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
+// The shared bootstrap exports the migrations every context begins with and how it names a concurrent index, for the
+// export of the schema; no statement, order or boot step changes.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
   "bounded-contexts/settlement/index.ts": "14c9124e2f42d587e0154b20e236cc4a2742f1accb44a30bf1c9a6198841a246",
@@ -108,7 +110,7 @@ const composedSources = {
   "infrastructure/platform-runtime/durable-job-work-units.ts":
     "2735c6c4fcb0a25624aab21cbdac8569872f7543194faa5f1e57de21893324c1",
   "infrastructure/bounded-context-runtime/schema.ts":
-    "3df982437c40b60fe57d0c8dfd86dbd74daff35aa5e7a24dd6e976927eab3eb2",
+    "d343759f58e016fb3c0f541379bff4aef5aa43a2255e4674004177f0a54cd881",
 } as const;
 
 function declarations(text: string) {

@@ -324,7 +324,7 @@ impl Wallet {
     /// `drawPrepaidPortions` for a spend of `amount`: what its hold reserved, even
     /// in a lot a dispute has closed since, and then up to `fresh` that nothing
     /// set aside in an open lot. The oldest lot is first in both.
-    fn draw(&self, amount: i64, reserved: &[Portion], fresh: i64) -> Vec<Portion> {
+    pub(super) fn draw(&self, amount: i64, reserved: &[Portion], fresh: i64) -> Vec<Portion> {
         let mut need = amount;
         let mut drawn: Vec<_> = self.added.lots.iter().map(|lot| (lot, 0)).collect();
         for portion in reserved {
