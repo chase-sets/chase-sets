@@ -162,10 +162,10 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO seller_metrics_source_reader",
   );
   // A pass upserts and updates the sources and summaries and reads the
-  // policy documents; replay-only recovery truncates nothing. The reset
+  // policy documents and the payment disputes; replay-only recovery truncates nothing. The reset
   // clears the subscription's ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON ${tables.join(",")} TO seller_metrics_target_writer;
-        GRANT SELECT ON platform_policy_documents TO seller_metrics_target_writer;
+        GRANT SELECT ON platform_policy_documents,marketplace_seller_metrics_payment_disputes TO seller_metrics_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO seller_metrics_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO seller_metrics_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO seller_metrics_target_writer`);
@@ -570,6 +570,44 @@ it.skipIf(!config)(
         note("g-after", await probe({ group: "shipments" }));
         console.info("g: operator rebuild");
 
+        // While a dispute holds an order its seller can't ship: a cancellation
+        // then is not the seller's, and the time to ship starts again when the
+        // dispute is won. An inquiry holds nothing, and a dispute won after the
+        // parcel left moves nothing.
+        const disputed = async (id: string, state: string, from: string | null, until: string | null) => {
+          for (const db of [native, inc])
+            await db.query(
+              `INSERT INTO marketplace_seller_metrics_payment_disputes
+                 (order_id,provider_dispute_id,state,disputed_at,reported_at,ended_at) VALUES ($1,'dp_' || $1,$2,$3,$4,$5)`,
+              [id, state, from, from ?? at(-3), until],
+            );
+        };
+        await disputed("h_1", "open", at(-2), null);
+        await disputed("h_2", "won", at(-3), at(-2));
+        await disputed("h_3", "inquiry", null, null);
+        await disputed("h_4", "won", at(-3), at(-1));
+        await disputed("h_5", "open", at(-2), null);
+        await disputed("h_6", "won", at(-3), at(0, -12));
+        for (let i = 1; i <= 6; i++) await order("created", "h_" + i, { sellerAccountId: "acc_3" });
+        for (const id of ["h_1", "h_2", "h_3"])
+          await order("cancelled", id, { cancelledAt: at(-1), reason: "seller-cancelled" });
+        for (const id of ["h_4", "h_5", "h_6"]) {
+          await order("ready-for-fulfillment-recorded", id, { readyForFulfillmentAt: at(-3) });
+          await shipment("created", "shp_" + id, { orderId: id, sellerAccountId: "acc_3", createdAt: at(-3) });
+          await shipment("dispatched", "shp_" + id, { dispatchedAt: at(-1, 1) });
+        }
+        await round("h", probe);
+        expect(await summary("acc_3")).toMatchObject({
+          window_days: 7,
+          orders_created_count: 6,
+          seller_cancelled_count: 2,
+          cancellation_rate: "0.3333",
+          shipments_dispatched_count: 3,
+          shipments_on_time_count: 1,
+          on_time_shipment_rate: "0.3333",
+        });
+        console.info("h: orders a payment dispute held");
+
         // The handlers' throws and PostgreSQL's rejections, each on its own
         // stream: a missing resolution, a creation without a seller (whose
         // stream defers a later valid creation), a dispatch time PostgreSQL
@@ -643,10 +681,13 @@ it.skipIf(!config)(
         "f-support-current=current",
         "g-steps=reset,completed",
         "g-after=applied 28 0",
+        "h-orders=applied 46 12",
+        "h-shipments=applied 46 6",
+        "h-support=applied 46 0",
         // Two order quarantines, the creation q2 defers and the valid ord_7.
-        "d-orders=applied 35 4",
-        "d-shipments=applied 35 1",
-        "d-support=applied 35 2",
+        "d-orders=applied 53 4",
+        "d-shipments=applied 53 1",
+        "d-support=applied 53 2",
         'd-blocked=[["ordering.order-ord_5",0],["ordering.order-q2",1],["fulfillment.shipment-shp_3",0],["support.support-request-q1",0],["support.support-request-q3",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
