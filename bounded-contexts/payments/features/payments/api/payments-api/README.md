@@ -59,6 +59,10 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
 9. While checkout is [closed](#settings), whoever may start a payment, and does not ask too often, is told 503
    `checkout_closed`. That comes before the request is read, anything is stored or Stripe is asked. A payment that is
    there can still be read, and what Stripe reports of it is taken in.
+10. Checkout's quote of a cart asks what paying by card costs. The TypeScript asks
+    `GET /account/checkout/preview-status` over HTTP. Checkout's native route calls `for_checkout.rs` instead,
+    which is the same work for the same callers. It reads the fee policy in Commercial Terms and nothing else,
+    and does so even where the environment does not name `payments`.
 
 ## Starting a payment
 

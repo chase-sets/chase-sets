@@ -3,9 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
-    attempts::Action, cohort, consents, fences, hub, invitations, memberships, owners, preferences,
-    registering, registration_consent, reports, user_commands, users,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, activation, addresses, api_keys,
+    attempts::Action, capabilities, cohort, consents, fences, hub, invitations, memberships,
+    owners, preference_changes, preferences, registering, registration_consent, reports,
+    user_commands, users,
 };
 use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
 use http::Method;
@@ -57,6 +58,11 @@ const HUB_RUNTIME: &str = include_str!("../../../../access-hub/api/runtime.ts");
 const HUB_QUERIES: &str = include_str!("../../../../access-hub/read-model/queries.ts");
 const CAPABILITY_ROUTES: &str = include_str!("../../../../account-capabilities/api/route.ts");
 const KEY_ROUTES: &str = include_str!("../../../../api-keys/api/route.ts");
+const KEY_STORE: &str = include_str!("../../../../api-keys/api/secret-store.ts");
+const KEY_ADAPTERS: &str = include_str!("../../../../api-keys/api/secret-adapters.ts");
+const DIGESTS: &str = include_str!("../../../../../support/runtime-support/secret-digests.ts");
+const KEY_DOMAIN: &str = include_str!("../../../../api-keys/domain/domain.ts");
+const TABLES: &str = include_str!("../../../../../support/runtime-support/schema.ts");
 const KEY_QUERIES: &str = include_str!("../../../../api-keys/read-model/queries.ts");
 const KEY_SCHEMA: &str = include_str!("../../../../api-keys/read-model/schema.ts");
 const CONSENT_ROUTES: &str = include_str!("../../../../consents/api/route.ts");
@@ -80,7 +86,6 @@ const INVITATION_ROUTES: &str = include_str!("../../../../invitations/api/route.
 const INVITATION_RUNTIME: &str = include_str!("../../../../invitations/api/runtime.ts");
 const INVITATION_DOMAIN: &str = include_str!("../../../../invitations/domain/domain.ts");
 const ACCEPTANCE: &str = include_str!("../../../../invitations/api/acceptance-operation.ts");
-const DIGESTS: &str = include_str!("../../../../../support/runtime-support/secret-digests.ts");
 const INVITATION_QUERIES: &str = include_str!("../../../../invitations/read-model/queries.ts");
 const INVITATION_SCHEMA: &str = include_str!("../../../../invitations/read-model/schema.ts");
 const MEMBERSHIP_ROUTES: &str = include_str!("../../../../memberships/api/route.ts");
@@ -119,6 +124,22 @@ const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/identity.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const CAPABILITY_DOMAIN: &str = include_str!("../../../../account-capabilities/domain/domain.ts");
+const CAPABILITY_RUNTIME: &str = include_str!("../../../../account-capabilities/api/runtime.ts");
+const CAPABILITY_AUTHORITY: &str =
+    include_str!("../../../../account-capabilities/api/authority.ts");
+const CAPABILITY_ADMISSION: &str =
+    include_str!("../../../../account-capabilities/api/admission.ts");
+const CAPABILITY_CHANGES: &str =
+    include_str!("../../../../account-capabilities/api/administration.ts");
+const PREFERENCE_ATTEMPTS: &str = include_str!("../../../../preferences/domain/write-attempt.ts");
+const PREFERENCE_COOKIE: &str = include_str!("../../../../preferences/api/color-mode-cookie.ts");
+const TERMS_ACCEPTANCE: &str = include_str!("../../../../consents/read-model/terms-acceptance.ts");
+const HOST_CONFIG: &str =
+    include_str!("../../../../../../../deployables/platform-api/src/config.ts");
+const CONSENT_POLICIES: &str =
+    include_str!("../../../../consents/domain/terms-of-service-policy.ts");
+const CASES: &str = include_str!("../../../../../../platform-operations/context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
@@ -1728,6 +1749,162 @@ fn the_typescript_is_the_one_this_follows() {
             "    case \"ExpireInvitation\":\n",
             0x456f_06e8_3b2a_068b,
         ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xb177_a24a_723c_8084,
+        ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/:id/rotate\", async (c) => {",
+            "\n  });\n",
+            0xc88c_596a_8d9b_c7eb,
+        ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/:id/revoke\", async (c) => {",
+            "\n  });\n",
+            0x843b_6004_58f9_28c0,
+        ),
+        (
+            KEY_STORE,
+            "export async function upsertApiKeySecret(",
+            "",
+            0x2a08_a2ad_ffa5_62c3,
+        ),
+        (
+            KEY_ADAPTERS,
+            "export function createIdentitySecretAdapters(",
+            "",
+            0x299a_c610_27a4_3c72,
+        ),
+        (
+            DIGESTS,
+            "function isSha256HexDigest(",
+            "",
+            0x6e38_92dc_dce9_47a9,
+        ),
+        (
+            KEY_DOMAIN,
+            "export const initialApiKeyState:",
+            "\n};\n",
+            0xcdc6_1abf_5ed3_a764,
+        ),
+        (
+            KEY_DOMAIN,
+            "export const decideApiKey:",
+            "",
+            0x7a55_9ddf_2f4a_104f,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"api-key\":\n      if (request.action",
+            "      break;\n",
+            0xa494_05a2_7866_9f58,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.api-key.created\": object({",
+            "\n  \"identity.invitation.created\"",
+            0x0463_6e36_999e_bb92,
+        ),
+        (
+            TABLES,
+            "CREATE TABLE IF NOT EXISTS identity_api_key_secrets (",
+            ";",
+            0xbea9_6f3a_dffb_b04c,
+        ),
+        (
+            CAPABILITY_DOMAIN,
+            "const ID_SEGMENT =",
+            "",
+            0x7157_3bef_b7e2_4db2,
+        ),
+        (
+            CAPABILITY_RUNTIME,
+            "export function createAccountCapabilityRuntime(",
+            "",
+            0x6e4f_14f0_7322_0159,
+        ),
+        (
+            CAPABILITY_ROUTES,
+            "export function accountCapabilityRoutes(",
+            "",
+            0xbf21_d9dd_77e8_376c,
+        ),
+        (
+            CAPABILITY_AUTHORITY,
+            "export const DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY:",
+            "",
+            0x8787_707f_c8b1_633e,
+        ),
+        (
+            CAPABILITY_ADMISSION,
+            "export function mintAccountCapabilityAssignmentAdmission(",
+            "",
+            0xdae8_6b72_da3a_9692,
+        ),
+        (
+            CAPABILITY_CHANGES,
+            "export const AUTHORITY_RECEIPT_STREAM =",
+            "",
+            0x75dd_b55a_db3a_72d2,
+        ),
+        (
+            PREFERENCE_ATTEMPTS,
+            "export const preferenceWriteAttemptEventType =",
+            "",
+            0x2b53_7111_6670_aafe,
+        ),
+        (
+            PREFERENCE_COOKIE,
+            "export const USER_PREFERENCES_COLOR_MODE_COOKIE_NAME =",
+            "",
+            0xaea5_7614_7689_4380,
+        ),
+        (
+            PREFERENCE_DOMAIN,
+            "const supportedColorModes =",
+            "",
+            0xe40a_81ac_2ae0_ef92,
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            "export class PreferenceWriteConflict extends",
+            "",
+            0x74e0_5680_e05e_4420,
+        ),
+        (
+            PREFERENCE_ROUTES,
+            "  app.put(\"/\", async (c) => {",
+            "",
+            0x102e_2f5c_c44e_7305,
+        ),
+        (
+            TERMS_ROUTES,
+            "export function termsOfServiceConsentRoutes(",
+            "",
+            0xa752_e2d4_ca7a_9e5a,
+        ),
+        (
+            TERMS_ACCEPTANCE,
+            "export async function resolveTermsAcceptanceStatus(",
+            "",
+            0xa68c_3511_fd45_5f79,
+        ),
+        (
+            ACTIVATION_ROUTES,
+            "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
+            "",
+            0x0fbe_fb0c_b90f_18fb,
+        ),
+        (
+            HOST_CONFIG,
+            "    capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(",
+            "\n    ),\n",
+            0xe59a_3cd7_bd24_c19a,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1742,22 +1919,12 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, about credentials, what a provider is asked for, or proved from streams and what this release was built or deployed with.
-const LEFT: [&str; 33] = [
-    "GET /api/identity/account-capabilities/{accountId}/{capabilityKey}",
-    "GET /api/identity/consents/terms-of-service",
+/// Between services, whose key a secret is, or what a provider is asked for.
+const LEFT: [&str; 22] = [
     "GET /api/identity/internal/auth/registration-consent",
     "GET /api/identity/internal/auth/users/{id}/contact-proof",
-    "POST /api/identity/account-capabilities/grant",
-    "POST /api/identity/account-capabilities/revoke",
     "POST /api/identity/accounts/{accountId}/shipping-addresses",
-    "POST /api/identity/admin/consents/{policyKey}/activate",
-    "POST /api/identity/admin/consents/{policyKey}/deactivate",
-    "POST /api/identity/api-keys",
     "POST /api/identity/api-keys/resolve",
-    "POST /api/identity/api-keys/{id}/revoke",
-    "POST /api/identity/api-keys/{id}/rotate",
-    "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/internal/auth/guest-accounts",
     "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
     "POST /api/identity/internal/auth/invitations/{id}/accept",
@@ -1776,7 +1943,6 @@ const LEFT: [&str; 33] = [
     "POST /api/identity/internal/auth/users/{id}/sms-code",
     "POST /api/identity/internal/auth/users/{id}/social-login-link",
     "PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}",
-    "PUT /api/identity/preferences",
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
@@ -1975,7 +2141,7 @@ fn every_column_is_told_or_kept_back_on_purpose() {
 }
 
 /// The columns of a key are all that is told of one, and an event of the hub is known by its name, whom and
-/// when. No statement here gets to what proves a key.
+/// when. No statement of these reads gets to what proves a key.
 #[test]
 fn what_proves_a_key_is_never_read() {
     assert_eq!(
@@ -2099,6 +2265,7 @@ fn a_caller_reads_the_same_words() {
         ("accounts.api.route.account.not.found", accounts::NOT_FOUND),
         ("apiKeys.api.route.forbidden", FORBIDDEN),
         ("apiKeys.api.route.api.key.not.found", api_keys::NOT_FOUND),
+        ("apiKeys.api.route.user.not.found", users::NOT_FOUND),
         ("consents.api.route.authentication.required", SIGNED_OUT),
         ("invitations.api.route.forbidden", FORBIDDEN),
         (
@@ -2128,7 +2295,19 @@ fn a_caller_reads_the_same_words() {
             "consents.api.route.consent.superseded",
             consents::SUPERSEDED,
         ),
+        (
+            "consents.api.termsRoute.authentication.required",
+            SIGNED_OUT,
+        ),
+        (
+            "consents.api.termsRoute.no.active.version",
+            activation::NOT_IN_FORCE,
+        ),
         ("preferences.api.route.authentication.required", SIGNED_OUT),
+        (
+            "preferences.api.route.validation.failed",
+            preference_changes::INVALID,
+        ),
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),
         ("users.api.route.forbidden", FORBIDDEN),
         ("users.api.route.user.not.found", users::NOT_FOUND),
@@ -2165,6 +2344,52 @@ fn a_caller_reads_the_same_words() {
     let roles = part(COMMON, "export const ROLE_KEYS =", ";\n");
     let known = format!("[\"{PLATFORM_ADMIN}\", {}]", named.join(", "));
     assert!(roles.contains(&known), "{roles}");
+}
+
+/// `activation.rs` puts no text in force and takes nobody's consent to one, because nobody can agree to those that
+/// are published. Once they can agree to one, do both as `consent-activation-route.ts` and `terms-route.ts` do.
+#[test]
+fn nobody_can_agree_to_a_text_that_is_published() {
+    let published = [
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/seller-agreement-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/payments-terms-publication.ts"
+        ),
+    ];
+    let known = part(
+        CONSENT_POLICIES,
+        "export const IDENTITY_CONSENT_POLICY_KEYS = [",
+        "] as const",
+    );
+    for (text, publication) in activation::TEXTS.into_iter().zip(published) {
+        assert!(publication.contains(&format!("\"{text}\"")), "{text}");
+        assert_eq!(
+            publication.matches("consentActivatable: false").count(),
+            1,
+            "{text}"
+        );
+        let corpus = format!("\"{text}\": publicPolicyPublicationRecords[\"{text}\"]");
+        assert_eq!(BUNDLES.matches(&corpus).count(), 1, "{text}");
+    }
+    assert_eq!(known.matches(",\n").count(), activation::TEXTS.len());
+}
+
+/// The one thing an account may be given beyond its role, which it does not have until then.
+#[test]
+fn what_an_account_is_given_is_declared() {
+    let declared = json(CASES);
+    let mut declared = list(&declared["accountCapabilities"]).iter();
+    let one = declared.find(|one| one["key"] == capabilities::ANY_CASE);
+    assert_eq!(one.unwrap()["kind"], "boolean");
+    assert_eq!(one.unwrap()["defaultValue"], false);
 }
 
 /// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
@@ -2260,6 +2485,10 @@ fn what_is_fixed_here_is_fixed_there() {
         (
             HUB_RUNTIME,
             format!("const MAX_FOCUS_ID_LENGTH = {};", hub::LONGEST_ID),
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            format!("super(\"{}\");", preference_changes::OVERTAKEN),
         ),
         (HUB_QUERIES, "const apiKeyRotationIntervalDays = 90;".into()),
         (HUB_QUERIES, "const apiKeyRotationWarningDays = 14;".into()),

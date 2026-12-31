@@ -30,7 +30,7 @@ use std::sync::Arc;
 const ORDER_INPUTS: &str = "/api/marketplace/account/order-inputs";
 const USABLE_METHODS: &str = "/api/marketplace/account/checkout/saved-instruments";
 const STATUS: &str = "/api/marketplace/account/checkout/status";
-const PREVIEW: &str = "/api/marketplace/account/checkout/preview-status";
+pub(crate) const PREVIEW: &str = "/api/marketplace/account/checkout/preview-status";
 const RECOVERY: &str = "/api/marketplace/account/checkout/recovery";
 const START: &str = "/api/marketplace/account/checkout/payment-start/{sessionId}";
 const FEES: &str = "/api/marketplace/account/marketplace-checkout-fee-policy";
@@ -88,7 +88,7 @@ const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availabilit
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 /// Whether nobody may check out yet.
 const CLOSED: &str = "CHASE_SETS_CHECKOUT_CLOSED";
-const TERMS: &str = "commercial-terms";
+pub(crate) const TERMS: &str = "commercial-terms";
 const SETTLEMENT: &str = "settlement";
 const IDENTITY: &str = "identity";
 
@@ -97,7 +97,7 @@ const REFUSALS: Refusals = Refusals {
     forbidden: Some("Forbidden."),
 };
 
-const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
+pub(crate) const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
@@ -159,7 +159,7 @@ const fn optional(name: &'static str) -> Setting {
 }
 
 const BUYER: Access = Access::Permission("orders.view");
-const BUYER_OR_GUEST: Access = Access::AnyOf(&["orders.view", GUEST]);
+pub(crate) const BUYER_OR_GUEST: Access = Access::AnyOf(&["orders.view", GUEST]);
 const GUEST: &str = "guest-checkout.manage";
 
 /// Each source a projection reads, with the version its checkpoint carries.

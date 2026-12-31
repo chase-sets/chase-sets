@@ -14,7 +14,7 @@ import {
   nativeApiProductionExcept,
   nativeApiProductionHost,
   nativeApiRelay,
-  nativeApiStagingContexts,
+  manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
 } from "./render-platform-helm-values.mjs";
@@ -152,7 +152,7 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it.each([
-    ["staging", buildPlatformHelmStagingValues, nativeApiStagingContexts, "managed-postgres"],
+    ["staging", buildPlatformHelmStagingValues, nativeApiContexts, "managed-postgres"],
     ["preview", buildPlatformHelmPreviewValues, nativeApiContexts, "preview-postgres"],
   ])("answers its contexts in %s with the TypeScript API's own settings", (environment, build, contexts, authority) => {
     const values = build();
@@ -212,16 +212,12 @@ describe("the platform API's native host in its pod", () => {
     expect(volumes.map(({ name }) => name)).toEqual([mount.name]);
   });
 
-  it("answers in staging whatever it answers in a preview", () => {
-    expect(nativeApiStagingContexts).toEqual(expect.objectContaining(nativeApiContexts));
-  });
-
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = ["channels", "collections", "marketplace", "notifications"];
-    const others = Object.keys(nativeApiStagingContexts).filter((context) => !changed.includes(context));
+    const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
-    expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...writes]);
+    expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...manualSyncRoutes, ...writes]);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
@@ -257,14 +253,14 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it("answers in production only what it answers in staging, and makes no change there", () => {
-    expect(nativeApiStagingContexts).toEqual(expect.objectContaining(nativeApiProductionContexts));
+    expect(nativeApiContexts).toEqual(expect.objectContaining(nativeApiProductionContexts));
     expect(nativeApiProductionExcept).toEqual(
       Object.keys(nativeApiProductionContexts).map((context) => `${context}:writes`),
     );
   });
 
   it.each([
-    ["staging", nativeApiStagingContexts, nativeApiStagingHost],
+    ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
     ["preview", nativeApiContexts, nativeApiPreviewHost],
   ])("has the memory that what it answers takes in %s", (_environment, answered, { nativeHost }) => {
@@ -275,7 +271,7 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it.each([
-    ["staging", nativeApiStagingContexts, nativeApiStagingHost],
+    ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
     ["preview", nativeApiContexts, nativeApiPreviewHost],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
@@ -301,18 +297,25 @@ describe("the platform API's native host in its pod", () => {
 
   const ofSomeContexts = ["CATALOG_ASSET_PUBLIC_BASE_URL", "DISCOVERY_SEARCH_EMBEDDINGS", "STRIPE_PUBLISHABLE_KEY"];
   it.each([
-    ["staging", nativeApiStagingContexts, buildPlatformHelmStagingValues, ofSomeContexts],
+    ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts],
     ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, []],
     ["preview", nativeApiContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
   ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build, some) => {
     const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
     const usesGallery = (context) =>
       readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
+    // What stops an import or a promotion is read by the crate of the Catalog's review jobs.
+    const reviews = "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner";
+    const usesReviews = (context) =>
+      readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(reviews));
     const sources = [
       "deployables/platform-api/native/src/config.rs",
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
       ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
+      ...(Object.keys(answered).some(usesReviews)
+        ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
+        : []),
       // Wherever its crate names one.
       ...Object.keys(answered).flatMap((context) =>
         globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),

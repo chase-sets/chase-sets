@@ -329,7 +329,6 @@ pub static CONTEXT: Context = Context {
         ],
         // An observation's id could stand there.
         relayed: &[
-            relayed(observations::SCOPES),
             relayed(observations::OPTIONS),
             relayed(observations::SURFACE),
             counting(Method::GET, batches::ONE),

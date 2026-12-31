@@ -15,6 +15,7 @@ mod handled;
 mod incumbent_tests;
 pub mod instant;
 pub mod job_events;
+pub mod launch;
 mod limits;
 pub mod money;
 pub mod origin;
@@ -641,6 +642,11 @@ pub trait Answers: Send + Sync {
         _acting: Option<Acting>,
     ) -> Answering {
         self.answer(rule, call)
+    }
+
+    /// Headers of whatever this host answers under `rule` once its handler began, a failure too.
+    fn always(&self, _rule: &Rule) -> &'static [(&'static str, &'static str)] {
+        &[]
     }
 }
 

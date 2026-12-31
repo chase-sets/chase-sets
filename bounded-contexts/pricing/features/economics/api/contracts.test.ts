@@ -2,46 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   parseAuthenticatedClearAllEconomicsOverridesRequest,
   parseAuthenticatedClearEconomicsOverrideRequest,
-  parseAuthenticatedResolveEconomicsRequest,
   parseAuthenticatedSetEconomicsOverrideRequest,
 } from "./contracts";
-
-const input = {
-  scope: { kind: "native-marketplace" },
-  catalogItemId: "synthetic-catalog-item",
-  inventoryItemId: "synthetic-inventory-item",
-  marketUnitPrice: { amount: "100.00", currency: "usd" },
-  quantity: 1,
-  effectiveAt: "2026-09-07T06:00:00Z",
-};
-
-describe("authenticated Economics request", () => {
-  it("injects the authenticated account as the only account authority", () => {
-    expect(parseAuthenticatedResolveEconomicsRequest(input, "synthetic-owner-account")).toEqual({
-      accountId: "synthetic-owner-account",
-      ...input,
-    });
-  });
-
-  it.each([
-    { ...input, accountId: "synthetic-forged-account" },
-    { ...input, providerKey: "synthetic-forged-provider" },
-    { ...input, environment: "production" },
-    { ...input, channel: { accountId: "synthetic-forged-account" } },
-    {
-      ...input,
-      scope: {
-        kind: "channel-connection",
-        connectionId: "synthetic-connection-1",
-        providerKey: "synthetic-forged-provider",
-      },
-    },
-  ])("rejects forged or duplicate identity coordinates before injection %#", (candidate) => {
-    expect(() => parseAuthenticatedResolveEconomicsRequest(candidate, "synthetic-owner-account")).toThrow(
-      /invalid shape/,
-    );
-  });
-});
 
 describe("authenticated Economics override requests", () => {
   it("retains the scope discriminant when a valid Channel ID matches the native literal", () => {
@@ -132,6 +94,14 @@ describe("authenticated Economics override requests", () => {
     {
       providerKey: "synthetic-forged",
       scope: { kind: "channel-connection", connectionId: "synthetic-connection-1" },
+      currency: "usd",
+      expectedVersion: 0,
+      factName: "turnaroundDays",
+      value: 1,
+      setAt: "2026-09-07T06:01:00Z",
+    },
+    {
+      scope: { kind: "channel-connection", connectionId: "synthetic-connection-1", providerKey: "synthetic-forged" },
       currency: "usd",
       expectedVersion: 0,
       factName: "turnaroundDays",

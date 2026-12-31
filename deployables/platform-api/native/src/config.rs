@@ -9,11 +9,16 @@ use crate::{
     streams::{self, Control},
     wakes::Wakes,
 };
+use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
+use chase_sets_catalog_promotions_api::{
+    ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
+};
 use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
+use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_stripe::{
     Stripe, accounts::AccountsApi, is_live_publishable, key_kind, webhooks::Secrets,
@@ -96,6 +101,16 @@ fn database_setting(name: &str) -> String {
     format!("DATABASE_URL_{context}")
 }
 
+/// The mounts that are no context and have no database of their own.
+const NO_DATABASE: [&str; 7] = [
+    AGENT_AUTHORIZATIONS,
+    AGENT_DOCUMENTS,
+    AGENT_TOOLS,
+    CATALOG_PROMOTIONS,
+    OPERATOR_SESSION,
+    realtime::NAME,
+    webhooks::NAME,
+];
 /// The mounts that are no context, and have the control database as their own.
 const CONTROLLED: [&str; 2] = [
     chase_sets_platform_control_api::NAME,
@@ -323,6 +338,16 @@ impl Config {
             }
         }
 
+        if !is_open(Work::Promotion, set) {
+            ownership.hand_back(&Method::POST, ADMITTED);
+        }
+        if !is_open(Work::Reapply, set) {
+            ownership.hand_back(&Method::POST, REAPPLY);
+        }
+        if !is_open(Work::Activation, set) {
+            ownership.hand_back(&Method::POST, ACTIVATED);
+        }
+
         if set(CURSOR_SECRET).is_some() {
             ownership.hand_back(&Method::GET, realtime::ACCOUNT);
             ownership.hand_back(&Method::GET, realtime::PUBLIC);
@@ -419,11 +444,8 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // The first reads the databases of the others, the next two have none, and the last
-                // uses the notifications' database.
-                .filter(|name| {
-                    ![realtime::NAME, AGENT_DOCUMENTS, AGENT_TOOLS, webhooks::NAME].contains(name)
-                });
+                // Five read the databases of the others, and the other two have none.
+                .filter(|name| !NO_DATABASE.contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = database_setting(context);
                 let url = set(&own)
@@ -852,6 +874,43 @@ mod tests {
             // Neither queues a job.
             assert!(native(value, &all) && native(value, &one), "{value:?}");
         }
+    }
+
+    #[test]
+    fn promotions_of_many_are_native_only_where_nothing_stops_any() {
+        let native = |more: &'static str, value: &'static str, path: &str| {
+            let var = |name: &str| {
+                let own = [(CONTEXTS, "catalog-promotions"), (more, value)];
+                let mut set = own.into_iter().chain(NATIVE);
+                Some(set.find(|(key, _)| *key == name)?.1.to_owned())
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let none = HeaderMap::new();
+            owned.route(&Method::POST, path, None, &none).is_some()
+        };
+        let preview = "/api/catalog/source-observations/bulk-promote/preview";
+        for (name, value, is_native) in [
+            ("CATALOG_INTEGRATION_CONTROL_PLANE_MODE", "open", true),
+            (
+                "CATALOG_INTEGRATION_CONTROL_PLANE_MODE",
+                "dry-run-only",
+                false,
+            ),
+            ("CATALOG_INTEGRATION_PROMOTION_DISABLED", "tcgdex", false),
+            ("DEPLOYMENT_ENVIRONMENT", "production", false),
+            (SEND_WINDOW, "true", false),
+        ] {
+            assert_eq!(native(name, value, ADMITTED), is_native, "{name}");
+            // It has stops of its own.
+            let is_native = is_native || name == "CATALOG_INTEGRATION_PROMOTION_DISABLED";
+            assert_eq!(native(name, value, REAPPLY), is_native, "{name}");
+            assert!(native(name, value, preview), "{name}");
+        }
+        assert!(!native(
+            "CATALOG_INTEGRATION_REAPPLY_DISABLED",
+            "tcgdex",
+            REAPPLY
+        ));
     }
 
     #[test]

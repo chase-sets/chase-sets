@@ -148,52 +148,6 @@ describe("source observation routes: integration discovery and profile administr
     });
   });
 
-  it("lists integration scopes using provider language and expansion filters", async () => {
-    const listIntegrationScopes = vi.fn(async () => [
-      {
-        provider_key: "tcgdex",
-        language_code: "en",
-        expansion_id: "base1",
-        expansion_name: "Base Set",
-        series_id: "base",
-        series_name: "Base",
-        total_observations: 102,
-        observed_observations: 100,
-        changed_observations: 0,
-        promoted_observations: 2,
-        rejected_observations: 0,
-        first_observed_at: "2026-05-16T00:00:00.000Z",
-        latest_observed_at: "2026-05-16T00:01:00.000Z",
-        latest_source_updated_at: null,
-      },
-    ]);
-    const services = {
-      listIntegrationScopes,
-    } as unknown as SourceObservationRouteServices;
-    const app = buildApp(services);
-
-    const response = await app.request("/source-observations/integration-scopes?source=tcgdex&language=en&setId=base1");
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      total: 1,
-      count: 1,
-      items: [
-        {
-          provider_key: "tcgdex",
-          language_code: "en",
-          expansion_id: "base1",
-          series_name: "Base",
-        },
-      ],
-    });
-    expect(listIntegrationScopes).toHaveBeenCalledWith({
-      provider: "tcgdex",
-      language: "en",
-      setId: "base1",
-    });
-  });
-
   it("streams TCGdex import job status events", async () => {
     const job = integrationJobFixture({
       jobId: "job_import_base1",
@@ -1243,150 +1197,6 @@ describe("source observation routes: integration discovery and profile administr
     expect((await store.getProfileVersion("tcgdex", "2026.06.04"))?.migrationEvidence ?? null).toBeNull();
   });
 
-  it("returns a typed provider profile authoring model through the admin API", async () => {
-    const getSelectedOptionAuthoringSchema = vi.fn(async () => ({
-      dimensions: [
-        {
-          dimensionId: "dim_condition",
-          dimensionKey: "condition",
-          dimensionName: "Condition",
-          status: "active",
-          options: [
-            {
-              optionId: "opt_near_mint",
-              optionKey: "near-mint",
-              optionLabel: "Near Mint",
-              status: "active",
-            },
-          ],
-        },
-      ],
-    }));
-    const getPromotionTargetAuthoringSchema = vi.fn(async () => ({
-      blueprints: [{ id: "bp_pokemon", key: "pokemon-card-single", name: "Pokemon Card", status: "active" }],
-      categories: [{ id: "cat_singles", key: "trading-card-singles", name: "Singles", status: "active" }],
-      fields: [{ id: "fld_name", key: "card-name", name: "Card Name", status: "active" }],
-    }));
-    const services = {
-      getSelectedOptionAuthoringSchema,
-      getPromotionTargetAuthoringSchema,
-    } as unknown as SourceObservationRouteServices;
-    const store = mutableProfileStore([
-      ...catalogProviderIntegrationProfileVersions,
-      profileVersion("tcgdex", {
-        profileVersion: "2026.06.04",
-        lifecycle: "draft",
-        active: false,
-      }),
-    ]);
-    const app = buildApp(services, store);
-
-    const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.04/authoring");
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      review: {
-        providerKey: "tcgdex",
-        profileVersion: "2026.06.04",
-      },
-      editableSections: expect.arrayContaining([
-        expect.objectContaining({
-          section: "provider-options",
-          rawJsonBacked: false,
-        }),
-      ]),
-      dryRunInputTemplate: {
-        defaultFlow: "normal",
-      },
-      activationReadiness: {
-        status: "blocked",
-      },
-      selectedOptionSchema: {
-        dimensions: [
-          expect.objectContaining({
-            dimensionKey: "condition",
-            options: [expect.objectContaining({ optionKey: "near-mint" })],
-          }),
-        ],
-      },
-      promotionTargetSchema: {
-        blueprints: [expect.objectContaining({ key: "pokemon-card-single" })],
-        categories: [expect.objectContaining({ key: "trading-card-singles" })],
-        fields: [expect.objectContaining({ key: "card-name" })],
-      },
-    });
-    expect(getSelectedOptionAuthoringSchema).toHaveBeenCalledOnce();
-    expect(getPromotionTargetAuthoringSchema).toHaveBeenCalledOnce();
-  });
-
-  it("answers the authoring-model fetch with 404 when the profile version does not resolve", async () => {
-    // A deep-link can carry a stale/unknown profileVersion. The endpoint must
-    // signal not-found distinctly (404) rather than a server error (500) so the
-    // admin loader can recover into the absent-authoring-model state.
-    const services = {
-      getSelectedOptionAuthoringSchema: vi.fn(async () => ({ dimensions: [] })),
-      getPromotionTargetAuthoringSchema: vi.fn(async () => ({ blueprints: [], categories: [], fields: [] })),
-    } as unknown as SourceObservationRouteServices;
-    const store = mutableProfileStore([...catalogProviderIntegrationProfileVersions]);
-    const app = buildApp(services, store);
-
-    const response = await app.request("/source-observations/provider-profiles/tcgdex/2099.01.01-unknown/authoring");
-
-    expect(response.status).toBe(404);
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: "profile_version_not_found" },
-    });
-  });
-
-  it("enriches provider profile dry-runs with duplicate-prevention candidate previews", async () => {
-    const previewDuplicatePreventionCandidates = vi.fn(async () => ({
-      status: "blocked" as const,
-      ruleKey: "deterministic-card",
-      candidateCount: 2,
-      candidateCatalogItemIds: ["cat_existing_1", "cat_existing_2"],
-      diagnosticText: "Duplicate-prevention rule produced multiple reusable candidates.",
-      evidenceSummary: {
-        ruleKey: "deterministic-card",
-        matchKind: "deterministic-pokemon-card-field-match",
-        evidenceText: "deterministic Pokemon card field identity",
-        candidateCatalogItemIds: ["cat_existing_1", "cat_existing_2"],
-      },
-      evidenceSummaries: [],
-    }));
-    const services = { previewDuplicatePreventionCandidates } as unknown as SourceObservationRouteServices;
-    const store = mutableProfileStore([
-      ...catalogProviderIntegrationProfileVersions,
-      profileVersion("tcgdex", {
-        profileVersion: "2026.06.04",
-        lifecycle: "draft",
-        active: false,
-      }),
-    ]);
-    const app = buildApp(services, store);
-
-    const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.04/dry-run", {
-      method: "POST",
-      body: JSON.stringify({ payload: { id: "fixture_1" } }),
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      duplicatePreventionCandidatePreview: {
-        status: "blocked",
-        ruleKey: "deterministic-card",
-        candidateCount: 2,
-        candidateCatalogItemIds: ["cat_existing_1", "cat_existing_2"],
-      },
-    });
-    expect(previewDuplicatePreventionCandidates).toHaveBeenCalledWith({
-      providerKey: "tcgdex",
-      profileVersion: "2026.06.04",
-      payload: { id: "fixture_1" },
-      observedAt: "1970-01-01T00:00:00.000Z",
-    });
-  });
-
   it("returns structured bad requests for invalid profile section commands", async () => {
     const services = {} as SourceObservationRouteServices;
     const store = mutableProfileStore([
@@ -1547,24 +1357,6 @@ describe("source observation routes: integration discovery and profile administr
     });
   });
 
-  it("refuses to create a profile version that is not draft or test", async () => {
-    const store = mutableProfileStore([]);
-    const upsert = vi.spyOn(store, "upsertProfileVersion");
-    const app = buildApp({} as SourceObservationRouteServices, store);
-
-    const response = await app.request("/source-observations/provider-profiles", {
-      method: "POST",
-      body: JSON.stringify({
-        version: profileVersion("tcgdex", { profileVersion: "2026.11.06", lifecycle: "active" }),
-      }),
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ error: { code: "profile_version_immutable" } });
-    expect(upsert).not.toHaveBeenCalled();
-  });
-
   describe.each(["active", "deprecated", "retired"] as const)("onto an existing %s profile version", (lifecycle) => {
     const evidence = { evidenceText: "Recorded before activation.", recordedAt: "2026-11-01T00:00:00.000Z" };
     const destination = () =>
@@ -1574,33 +1366,6 @@ describe("source observation routes: integration discovery and profile administr
         active: lifecycle === "active",
         migrationEvidence: evidence,
       });
-
-    it("refuses a create with a 409 and leaves the version as it was", async () => {
-      const store = mutableProfileStore([destination()]);
-      const app = buildApp({} as SourceObservationRouteServices, store);
-
-      const response = await app.request("/source-observations/provider-profiles", {
-        method: "POST",
-        body: JSON.stringify({
-          version: profileVersion("tcgdex", { profileVersion: "2026.11.01", lifecycle: "draft" }),
-        }),
-        headers: { "content-type": "application/json" },
-      });
-
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toEqual({
-        error: {
-          code: "profile_version_immutable",
-          message: `Only draft or test Catalog provider profile versions can be edited; '${lifecycle}' is immutable.`,
-          lifecycle,
-        },
-      });
-      await expect(store.getProfileVersion("tcgdex", "2026.11.01")).resolves.toMatchObject({
-        lifecycle,
-        active: lifecycle === "active",
-        migrationEvidence: evidence,
-      });
-    });
 
     it("refuses a clone with a 409 and leaves the version as it was", async () => {
       const store = mutableProfileStore([profileVersion("tcgdex", { profileVersion: "2026.06.03" }), destination()]);
@@ -1620,20 +1385,6 @@ describe("source observation routes: integration discovery and profile administr
         migrationEvidence: evidence,
       });
     });
-  });
-
-  it("still replaces a draft profile version on create", async () => {
-    const store = mutableProfileStore([profileVersion("tcgdex", { profileVersion: "2026.11.01", lifecycle: "draft" })]);
-    const app = buildApp({} as SourceObservationRouteServices, store);
-
-    const response = await app.request("/source-observations/provider-profiles", {
-      method: "POST",
-      body: JSON.stringify({ version: profileVersion("tcgdex", { profileVersion: "2026.11.01", lifecycle: "test" }) }),
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(response.status).toBe(201);
-    await expect(store.getProfileVersion("tcgdex", "2026.11.01")).resolves.toMatchObject({ lifecycle: "test" });
   });
 
   it("answers a clone of an unknown profile version with not found", async () => {
@@ -1700,15 +1451,51 @@ describe("source observation routes: integration discovery and profile administr
     });
   });
 
-  it("returns structured diagnostics when provider profile activation is blocked", async () => {
-    const services = {} as SourceObservationRouteServices;
+  it("activates a clone that still gives what the cases of its profile expect", async () => {
     const store = mutableProfileStore();
-    const app = buildApp(services, store);
+    const app = buildApp({} as SourceObservationRouteServices, store);
     await app.request("/source-observations/provider-profiles/tcgdex/2026.06.03/clone", {
       method: "POST",
       body: JSON.stringify({ targetProfileVersion: "2026.06.04" }),
       headers: { "content-type": "application/json" },
     });
+    await store.changeProfileVersion("tcgdex", "2026.06.04", null, (clone) => ({
+      ...clone!,
+      migrationEvidence: { evidenceText: "Replayed the committed fixtures.", recordedAt: "2026-06-04T00:00:00.000Z" },
+    }));
+
+    const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.04/activate", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ profileVersion: "2026.06.04", active: true });
+    await expect(store.getProfileVersion("tcgdex", "2026.06.04")).resolves.toMatchObject({ lifecycle: "active" });
+  });
+
+  it("returns structured diagnostics when provider profile activation is blocked", async () => {
+    const services = {} as SourceObservationRouteServices;
+    const source = profileVersion("tcgdex", {});
+    const contract = source.executableMappingContract!;
+    const store = mutableProfileStore([
+      source,
+      {
+        ...source,
+        profileVersion: "2026.06.04",
+        lifecycle: "draft",
+        active: false,
+        executableMappingContract: {
+          ...contract,
+          profileVersion: "2026.06.04",
+          lifecycle: "draft",
+          normalizedObservation: {
+            ...contract.normalizedObservation,
+            fields: { ...contract.normalizedObservation.fields, name: contract.normalizedObservation.languageCode },
+          },
+        },
+      },
+    ]);
+    const app = buildApp(services, store);
 
     const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.04/activate", {
       method: "POST",
@@ -1721,7 +1508,7 @@ describe("source observation routes: integration discovery and profile administr
         diagnostics: expect.arrayContaining([
           expect.objectContaining({
             code: "fixture-harness-failure",
-            path: "fixtures.coveredFlows.normal",
+            path: "normalized.name",
             severity: "error",
           }),
         ]),
@@ -1805,15 +1592,11 @@ describe("source observation routes: provider profiles that share a version", ()
     lifecycleConfirmation: `confirm:provider-profile.${operation}:${providerKey}:${version}`,
   });
   const services = {
-    getSelectedOptionAuthoringSchema: async () => null,
-    getPromotionTargetAuthoringSchema: async () => null,
     assertCatalogIntegrationRolloutAllowed: vi.fn(),
   } as unknown as SourceObservationRouteServices;
 
   it.each([
-    ["GET", "authoring", undefined],
     ["PATCH", "sections/basics", { fields: { displayName: "Renamed" } }],
-    ["POST", "dry-run", { payload: {} }],
     ["POST", "clone", { targetProfileVersion: "2026.12.01" }],
     ["POST", "activate", undefined],
     ["POST", "rollback", confirmed("rollback")],
@@ -1853,26 +1636,6 @@ describe("source observation routes: provider profiles that share a version", ()
     expect(
       Object.fromEntries((await store.listProfileVersions(providerKey)).map((row) => [row.profileKey, row.lifecycle])),
     ).toEqual({ "mtg-card-image-evidence": "active", "mtg-card-print-reference-data": "deprecated" });
-  });
-});
-
-describe("source observation routes: provider profile review without a profile store", () => {
-  it.each([
-    ["/source-observations/provider-profiles", "{}"],
-    ["/source-observations/provider-profiles/tcgdex/v1/dry-run", "{}"],
-  ])("answers %s with the error envelope", async (path, body) => {
-    const app = buildApp({} as SourceObservationRouteServices);
-
-    const response = await app.request(path, {
-      method: "POST",
-      body,
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: "profile_review_unavailable", message: expect.any(String) },
-    });
   });
 });
 

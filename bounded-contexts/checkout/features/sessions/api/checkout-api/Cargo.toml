@@ -7,7 +7,12 @@ publish = false
 [dependencies]
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-inventory-api = { path = "../../../../../inventory/features/inventory-items/api/inventory-api" }
+chase-sets-marketplace-api = { path = "../../../../../marketplace/features/listings/api/marketplace-api" }
+chase-sets-ordering-api = { path = "../../../../../ordering/features/orders/api/ordering-api" }
+chase-sets-payments-api = { path = "../../../../../payments/features/payments/api/payments-api" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http = "1"
 # The cart is hashed in the order Node compares texts.
 icu_collator = "=2.4.0"
@@ -15,10 +20,11 @@ icu_locale_core = "2.4"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "time"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]

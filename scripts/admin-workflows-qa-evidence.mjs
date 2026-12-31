@@ -428,7 +428,7 @@ export const ADMIN_WORKFLOWS_QA_CATALOG_INTEGRATIONS_REQUIRED_COVERAGE = Object.
   { key: "catalog-integrations:alias-revoke", description: "Alias revoke evidence" },
   { key: "catalog-integrations:provider-profile-clone", description: "Provider profile clone evidence" },
   { key: "catalog-integrations:provider-profile-edit-section", description: "Provider profile section edit evidence" },
-  { key: "catalog-integrations:provider-profile-dry-run", description: "Provider profile dry-run evidence" },
+  { key: "catalog-integrations:provider-profile-dry-run", description: "Provider profile fixture check on activation" },
   { key: "catalog-integrations:provider-profile-activate", description: "Provider profile activate evidence" },
   { key: "catalog-integrations:provider-profile-rollback", description: "Provider profile rollback evidence" },
   { key: "catalog-integrations:provider-profile-deprecate", description: "Provider profile deprecate evidence" },
