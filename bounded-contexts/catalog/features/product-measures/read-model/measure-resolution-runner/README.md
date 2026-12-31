@@ -21,9 +21,10 @@ the result to
 already says the same. A result past 64,512 bytes is appended in parts, followed by
 a completion that counts and digests them.
 
-The append, the stream head, the fact's ledger row and the checkpoint commit
-together. Each append sends the commit wake for Catalog when the host names that
-context. The reaction writes no table of its own.
+The append, the stream head and the fact's ledger row commit together, and the
+checkpoint is saved right after. A crash between the two repeats nothing, because the
+ledger row says that the fact was applied. Each append sends the commit wake for Catalog
+when the host names that context. The reaction writes no table of its own.
 
 ## Waits
 
@@ -41,8 +42,10 @@ older: once the rebuild has ended, the sweep checks every item of the Blueprints
 concern, and once more after two minutes for a pass of this runner that was still open.
 A longer `pass_timeout` than those two minutes would need a longer wait there.
 
-A wait is transient: the page rolls back, and the next pass tries the fact again. It
-quarantines nothing, and it holds every later fact of the group, as the incumbent's
+A wait is transient: the open transaction rolls back, the facts before the one that waits
+are applied again without it, and the pass ends with `waiting`. The next one tries that
+fact again within five polls. What earlier transactions of the page published stands. A
+wait quarantines nothing, and it holds every later fact of the group, as the incumbent's
 does. An item that was removed, is not active or has no Blueprint needs no
 publication and does not wait for the last two.
 
@@ -71,7 +74,7 @@ the next pass decides the fact again.
   both quarantine it.
 - A source payload that is not an object stalls the group, as the incumbent's page
   read refuses it itself.
-- When another writer publishes the item first, the page rolls back and the fact is
+- When another writer publishes the item first, the open transaction rolls back and the fact is
   decided again. The incumbent does the same.
 
 ## Replay

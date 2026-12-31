@@ -101,7 +101,7 @@ ready each provider is, and whatever plans, starts or counts a batch of sets.
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the
 start of an import or of a sync and what either would do, the generation of merge candidates, the
 options of providers and the pages of the workbench. Of a profile version it includes making one from
-nothing, the page it is edited on, trying it out and activating it.
+nothing and activating it.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.

@@ -25,6 +25,10 @@ const profiles = listCatalogProviderIntegrationProfileVersions();
 const activeProfiles = (provider: string) =>
   profiles.filter((profile) => profile.providerKey === provider && profile.active && profile.lifecycle === "active");
 
+type ImportPreview = Parameters<
+  ReturnType<typeof createSourceObservationIntegrationJobRuntime>["services"]["previewIntegrationImport"]
+>[0];
+
 class PersistenceReached extends Error {}
 
 function harness() {
@@ -95,7 +99,11 @@ function harness() {
   const observationSelections = () =>
     queries.filter((query) => query.text.includes("FROM catalog_source_observations"));
 
-  return { post, adapterScopes, enqueued, observationSelections };
+  // What the workbench page asks before an import; no route of its own answers it.
+  const preview = (scope: ImportPreview["scope"]) =>
+    runtime.services.previewIntegrationImport({ scope, context: {} as ImportPreview["context"] });
+
+  return { post, preview, adapterScopes, enqueued, observationSelections };
 }
 
 function unitOf(provider: string, fragment: string) {
@@ -133,12 +141,11 @@ describe("Catalog import routes refuse a product coordinate before the adapter o
 
   for (const [name, scope] of Object.entries(refused)) {
     it(`refuses ${name} at preview and at enqueue`, async () => {
-      const { post, adapterScopes, enqueued } = harness();
+      const { post, preview, adapterScopes, enqueued } = harness();
 
-      const preview = await post("/integration-jobs/preview", { action: "import", scope });
+      await expect(preview(scope)).rejects.toThrow();
       const enqueue = await post("/integration-jobs", { action: "import", scope });
 
-      expect(preview.status).toBe(400);
       expect(enqueue.status).toBe(400);
       expect((enqueue.body.error as { code: string }).code).toBe("invalid_scope");
       expect(adapterScopes).toEqual([]);
@@ -147,14 +154,14 @@ describe("Catalog import routes refuse a product coordinate before the adapter o
   }
 
   it("keeps an importable product coordinate through preview and enqueue", async () => {
-    const { post, adapterScopes, enqueued } = harness();
+    const { post, preview, adapterScopes, enqueued } = harness();
     const { unitKey } = unitOf("ygojson", ":sealed-product:");
     const scope = integrationJobScopeForUnit(
       scopeContextFromFields({ providerKey: "ygojson", languageCode: "en", productId: "synthetic-sealed-product" }),
       unitKey,
     );
 
-    expect((await post("/integration-jobs/preview", { action: "import", scope })).status).toBe(200);
+    await expect(preview(scope)).resolves.toBeDefined();
     expect((await post("/integration-jobs", { action: "import", scope })).body).toEqual({ reached: "persistence" });
     expect(adapterScopes).toEqual([expect.objectContaining({ productId: "synthetic-sealed-product" })]);
     expect(enqueued).toEqual([

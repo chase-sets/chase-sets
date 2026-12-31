@@ -18,10 +18,9 @@ Catalog does not define new roles in this policy. Role-to-permission assignment 
 | Integration health, readiness, overview, active profile summaries | `catalog.view` | No | Redacted control-plane state only. |
 | Provider option reads | `catalog.view` | No | May use cached/stale provider option data according to provider option query policy. |
 | Source Observation list/detail reads | `catalog.view` | No | Detail payloads remain governed and redacted. |
-| Provider profile list, authoring read model, lifecycle impact preview | `catalog.view` | No | Impact previews expose counts, samples, and diagnostics, not raw payloads. |
+| Provider profile list, lifecycle impact preview | `catalog.view` | No | Impact previews expose counts, samples, and diagnostics, not raw payloads. |
 | Job status and job event streams | `catalog.view` | No | Durable job snapshots and progress events only. |
-| Create, clone, patch, or section-save provider profiles | `catalog.manage` | Yes | Section commands must carry authoring audit context. |
-| Fixture/dry-run request submission | `catalog.manage` | No | Submitting payloads or fixture overrides is operator work, even when it does not persist profile lifecycle state. |
+| Clone or section-save provider profiles | `catalog.manage` | Yes | Section commands must carry authoring audit context. |
 | Activate, rollback, deprecate, or retire provider profiles | `catalog.manage` | Yes | Must use readiness and lifecycle impact safeguards before confirmation. |
 | Import or reapply job enqueue | `catalog.manage` | Yes | Confirmed scope must be resolved server-side when the action runs. |
 | Promotion/reapply/bulk review previews submitted through POST endpoints | `catalog.manage` | No | These are manage-gated because they prepare destructive follow-up work and match host API method enforcement. |

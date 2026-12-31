@@ -645,7 +645,6 @@ export async function decisions(bench: Bench) {
 export async function neighbours(bench: Bench) {
   const { compare, at } = bench;
   for (const [path, status] of [
-    ["/integration-scopes", 401],
     ["/integration-options", 401],
     ["/workbench-surfaces/evidence", 401],
   ] as const)

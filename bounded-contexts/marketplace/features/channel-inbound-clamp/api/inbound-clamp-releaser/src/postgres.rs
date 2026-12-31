@@ -1,9 +1,9 @@
 //! One transaction for each listing the run still holds.
-use crate::{Act, DARK, Pause, Receipt, Run, last, required};
+use crate::{Act, DARK, Pause, Receipt, Run, last};
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
     listing::{self, COMMITTED, Listing, PAUSED, REGISTERED, SOLD, STREAM, Status},
-    postgres::{CREATED, SUPPLY, evidence, published, refreshed},
+    postgres::{CREATED, SUPPLY, evidence, published, refreshed_once},
 };
 use chase_sets_projection_runner::{
     Fact,
@@ -247,10 +247,8 @@ async fn put_back(
     if !listing.paused_for(DARK) {
         return Err(Error::State);
     }
-    // One that was refused before has them on record, and they are recorded once.
-    let hash = evidence.requirements["requirementHash"].as_str();
-    let refreshed =
-        (hash.is_none() || required(&history) != hash).then(|| refreshed(evidence.requirements));
+    // One that was refused before has them on record.
+    let refreshed = refreshed_once(&history, evidence.requirements);
     let room = if evidence.ready {
         room(handler, &listing, &history).await?
     } else {

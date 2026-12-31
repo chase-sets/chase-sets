@@ -162,12 +162,6 @@ describeDb("Retiring a provider profile version", () => {
         const response = await command(action, "tcgdex", profile);
         expect([action, response.status, await response.json()]).toEqual([action, 404, refusal]);
       }
-      const dryRun = await app.request(path("tcgdex", profile, "dry-run"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ payload: {} }),
-      });
-      expect([dryRun.status, await dryRun.json()]).toEqual([404, refusal]);
       expect(await lifecycle()).toEqual(["deprecated"]);
     },
   );

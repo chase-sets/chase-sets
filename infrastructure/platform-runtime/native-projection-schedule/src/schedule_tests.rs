@@ -1483,6 +1483,50 @@ async fn a_checkpoint_at_zero_gets_its_marker_back() {
     .await;
 }
 
+/// Its version was raised, so no pass has saved the new checkpoint yet.
+#[tokio::test(start_paused = true)]
+async fn a_group_without_a_checkpoint_passes_from_the_first_event() {
+    let new = || {
+        let mut stored = active(5);
+        stored.members[0] = StoredMember::default();
+        stored
+    };
+    let world = World::new();
+    world.stored.borrow_mut()[1] = new();
+    during(&world, async |_| {
+        seconds(3).await;
+        let log = world.noted();
+        for line in [
+            "restore b",
+            "run b",
+            "publish b 5 \"caught-up\"",
+            "ready b 5",
+        ] {
+            assert_eq!(log.iter().filter(|l| *l == line).count(), 1, "{log:?}");
+        }
+        assert_eq!(world.stored.borrow()[1].members[0].position, Some(5));
+    })
+    .await;
+
+    // Events it does not handle do not bring its first checkpoint without a pass.
+    let world = World::new();
+    for at in 1..=5 {
+        world.kinds.borrow_mut().push(("two", at, "other"));
+    }
+    during(&world, async |_| {
+        seconds(3).await;
+        world.noted();
+        let mut rebuilt = new();
+        rebuilt.active = Some(2);
+        world.stored.borrow_mut()[1] = rebuilt;
+        seconds(3).await;
+        let log = world.noted();
+        assert!(log.contains(&"run b".to_owned()), "{log:?}");
+        assert!(!log.iter().any(|l| l.starts_with("move b")), "{log:?}");
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn rows_a_crash_emptied_before_the_first_checkpoint_are_recovered() {
     let world = World::new();

@@ -262,7 +262,8 @@ export function createGroupProjectionDispatch(
       if (revision.storedProjectionRevision !== binding.projectionRevision) refuse();
       for (const [i, status] of statuses.entries()) {
         const writer = writers[i];
-        if (!status.initialized || !writer || !writerReceiptCurrent(writer, status.lastGlobalPosition)) refuse();
+        if (!writer || status.initialized !== writer.saved || !writerReceiptCurrent(writer, status.lastGlobalPosition))
+          refuse();
       }
       if (adopt && generation !== undefined && token.activeGeneration !== generation) {
         // A completed, leased recovery started a newer generation; every
@@ -350,6 +351,7 @@ export function createGroupProjectionDispatch(
     let processed = 0;
     for (const [i, now] of after.members.entries()) {
       const was = before.members[i]!;
+      if (was.writer.saved && !now.writer.saved) refuse();
       const ran = reply.members[i];
       if (!ran) {
         if (now.position !== was.position) refuse();
