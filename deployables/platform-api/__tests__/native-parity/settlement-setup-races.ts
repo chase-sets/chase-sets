@@ -17,6 +17,7 @@ import {
   made,
   manage,
   notify,
+  oddName,
   on,
   post,
   reference,
@@ -75,7 +76,9 @@ export async function managed(bench: Bench) {
         await does(bench, `${api}: ${path}: ${name}`, status, post(bench, path, body), replies, 0);
       };
       await asks("no account", 400, null, []);
-      await asks("an empty name", 400, { provider_reference: " " }, []);
+      await asks("an empty reference", 400, { provider_reference: "" }, []);
+      await asks("an empty name", 201, { provider_reference: " " }, [own, shown()]);
+      await asks("an odd name", 201, { provider_reference: ` ${oddName} ` }, [is(api, { id: oddName }), shown()]);
       for (const body of ["", "null", "{"]) await asks(`a body of ${body}`, 201, {}, [own, shown()], body);
       for (const [name, change] of [
         ["it asks for who they are itself", { controller: null, defaults: null }],

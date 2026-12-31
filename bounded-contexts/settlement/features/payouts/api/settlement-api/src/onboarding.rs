@@ -103,11 +103,11 @@ impl Applicant<'_> {
     /// The account at Stripe that is on record, or one that is made for the seller, as it is now.
     async fn account(
         &self,
-        own: &Readiness,
+        recorded: Option<&str>,
         email: Option<&str>,
     ) -> Result<account::Account, Trouble> {
         let seller = &self.seller;
-        if let Some(reference) = own.provider_account() {
+        if let Some(reference) = recorded {
             return seller.ask(reference).await;
         }
         let email = email.map(js::trim).filter(|email| !email.is_empty());
@@ -164,8 +164,9 @@ impl Applicant<'_> {
     async fn begun(&self, email: Option<&str>) -> Result<(Value, Readiness), Trouble> {
         let seller = &self.seller;
         let own = own(seller.db, seller.account).await?;
-        let first = self.account(&own, email).await?;
-        is_sellers(&first, seller.account, own.provider_account())?;
+        let recorded = own.named_account();
+        let first = self.account(recorded, email).await?;
+        is_sellers(&first, seller.account, recorded)?;
         let reference = &*first.reference;
         seller.keep(&first, reference, &own, email).await?;
 
@@ -202,7 +203,7 @@ impl Applicant<'_> {
             return Err(Trouble::Moved);
         }
         let email = asked.email.as_deref();
-        let told = self.account(&own, email).await?;
+        let told = self.account(recorded, email).await?;
         if recorded.is_some_and(|recorded| recorded != told.reference) {
             return Err(Trouble::Moved);
         }
@@ -257,7 +258,7 @@ impl Applicant<'_> {
     /// What Stripe calls the seller's account, if they have one.
     async fn recorded(&self) -> Result<Option<String>, Trouble> {
         let own = own(self.seller.db, self.seller.account).await?;
-        Ok(own.provider_account().map(str::to_owned))
+        Ok(own.named_account().map(str::to_owned))
     }
 }
 

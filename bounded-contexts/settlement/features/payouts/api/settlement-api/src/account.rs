@@ -254,6 +254,8 @@ fn milliseconds(time: &Value) -> Result<Option<f64>, Unreadable> {
             return match time::parse(text) {
                 Parsed::Ms(ms) => Ok(Some(ms as f64)),
                 Parsed::NaN => Ok(None),
+                // A date has a number in it.
+                Parsed::Unknown if !text.contains(|one: char| one.is_ascii_digit()) => Ok(None),
                 Parsed::Unknown => Err(Unreadable),
             };
         }
@@ -659,10 +661,30 @@ mod tests {
             ),
             (json!({ "current_deadline": "" }), None),
             (json!({ "current_deadline": 1e300 }), None),
+            (json!({ "current_deadline": "soon" }), None),
             (json!({}), None),
         ] {
             let read = deadline(&requirements).unwrap();
             assert_eq!(read.as_deref(), told, "{requirements}");
+        }
+    }
+
+    #[test]
+    fn a_form_ends_at_a_time_or_never() {
+        let end = "2027-01-01T00:00:00.000Z";
+        for (time, told) in [
+            (json!(1_798_761_600), Ok(Some(end))),
+            (json!("1798761600"), Ok(Some(end))),
+            (json!(end), Ok(Some(end))),
+            (json!(null), Ok(None)),
+            (json!("soon"), Ok(None)),
+            // JavaScript may know when that is.
+            (json!("next 1"), Err(Unreadable)),
+            (json!(1e17), Err(Unreadable)),
+        ] {
+            let read = expiry(&time);
+            let told = told.map(|told| told.map(str::to_owned));
+            assert_eq!(read, told, "{time}");
         }
     }
 

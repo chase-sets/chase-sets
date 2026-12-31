@@ -22,7 +22,7 @@ use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page,
     Projection, Refusals, Rule, Subscription, Waits, coerce, job_events, proofs,
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Pool, now, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
 use chase_sets_projection_runner::js;
 use chase_sets_stripe::Stripe;
@@ -425,6 +425,12 @@ impl Routes {
     }
 }
 
+/// Leaves a change to the TypeScript API. Its body was read, nothing was stored for it and nobody else was asked.
+fn left() -> Answer {
+    changes_only_databases();
+    Answer::relayed()
+}
+
 /// The account these routes are here for.
 fn stripe() -> Result<&'static Stripe, Failed> {
     chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
@@ -490,7 +496,8 @@ impl Routes {
         };
         let is_a_refresh = rule.path == REFRESH;
         if !is_a_refresh && applicant.is_proving().await {
-            return Ok(Answer::relayed());
+            call.body.read().await?;
+            return Ok(left());
         }
         match rule.path {
             MANAGE => return applicant.manage(acting.as_ref()).await,

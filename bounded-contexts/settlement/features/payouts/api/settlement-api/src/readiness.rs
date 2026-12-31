@@ -200,7 +200,14 @@ impl Readiness {
 
     /// The account at Stripe, without the space around it.
     pub fn provider_account(&self) -> Option<&str> {
-        let reference = js::trim(self.text("provider_reference"));
+        self.named_account()
+            .map(js::trim)
+            .filter(|reference| !reference.is_empty())
+    }
+
+    /// The same as it was written down, which is how Stripe is asked to show a form for it.
+    pub fn named_account(&self) -> Option<&str> {
+        let reference = self.text("provider_reference");
         (!reference.is_empty()).then_some(reference)
     }
 
@@ -532,6 +539,20 @@ mod tests {
 
     fn next_step(changes: Value) -> Value {
         page(changes).decision()["next_step"].take()
+    }
+
+    #[test]
+    fn an_account_at_stripe_is_named_as_it_was_written_down() {
+        for (reference, named, account) in [
+            (json!(null), None, None),
+            (json!(""), None, None),
+            (json!(" "), Some(" "), None),
+            (json!(" acct_1 "), Some(" acct_1 "), Some("acct_1")),
+        ] {
+            let read = page(json!({ "provider_reference": reference }));
+            assert_eq!(read.named_account(), named, "{reference}");
+            assert_eq!(read.provider_account(), account, "{reference}");
+        }
     }
 
     #[test]
