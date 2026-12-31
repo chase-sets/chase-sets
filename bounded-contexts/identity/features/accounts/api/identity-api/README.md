@@ -327,7 +327,9 @@ refused, as above.
    and the one for consents are believed when an event is stored as they are for a change with a key.
 8. Nobody can sign in to a closed account, so one is closed only once its wallet is empty. What is in it is asked of
    Settlement first, from the wallet's own events, so money of a moment ago counts. An active hold, a refund to a card
-   that has money set aside, a lost dispute and a report that is still to be recorded are not finished. Settlement is
+   that has money set aside, a lost dispute, a report that is still to be recorded and a failed payout whose
+   money is not back yet are not finished. A payout that took money out of the wallet is on its way until its row in
+   `settlement_payout_pages` says that it arrived or failed, and also while it has no row. Settlement is
    not held up meanwhile: money that arrives after the look stays in the wallet, where Money Health shows it.
    `platform-admin` closes an account whatever its wallet holds for `policy-violation`, `fulfillment-failure`,
    `payment-risk` and `identity-verification`, and then the wallet is not asked for.
@@ -353,7 +355,8 @@ Where this differs from the TypeScript:
    time without a zone.
 6. Whoever waited over 2 seconds for a history is told as anybody who was second. The TypeScript says that a retry may
    help.
-7. A wallet in another currency than US dollars is one that cannot be read. There is none.
+7. A wallet in another currency than US dollars is one that cannot be read, and so is one with an entry that does not
+   say whether it is of a payout. There is none.
 
 ## How somebody wants pages shown
 
@@ -532,8 +535,8 @@ To change anything it needs:
 5. To make a person and to say where one is reached, `SELECT` on `identity_user_emails` and `identity_user_phones`.
 6. To make a key, make it anew and revoke it, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
    `identity_api_key_secrets`.
-7. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events` and
-   `settlement_wallet_funding_kept_facts`.
+7. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events`,
+   `settlement_wallet_funding_kept_facts` and `settlement_payout_pages`.
 
 ## What it refuses and what it keeps
 

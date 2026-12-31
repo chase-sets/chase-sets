@@ -106,6 +106,7 @@ import {
   claimAmbiguousPostageOperation,
   claimPostageOperationForFinalization,
   claimReservedPostageOperation,
+  closeUnaskedPostageOperation,
   expireInvokingPostageOperation,
   findPostageOperationByDigest,
   findPostageOperationByLocator,
@@ -133,6 +134,7 @@ const refusedBeforeBuying = "refused-before-buying";
 const providerNotPurchased = "provider-not-purchased";
 const postageAccountChanged = "postage-account-changed";
 const paymentDisputed = "payment-disputed";
+const failedBeforeCarrier = "failed-before-carrier";
 const unboughtReasons: ReadonlySet<string> = new Set([refusedBeforeBuying, providerNotPurchased]);
 const labelOfAnotherAccount =
   "We changed postage accounts after this label was bought, so it can't be voided here. Contact support to void it.";
@@ -1607,6 +1609,44 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return new FulfillmentDomainError(`Postage label ${action} is pending durable reconciliation.`);
   }
 
+  /**
+   * Takes a stored operation up to the carrier's door. A failure on the way closes it, so the reconciliation can't
+   * finish later what the seller was told had failed. When it can't be closed, the seller is told it is pending.
+   */
+  async function startPostageOperation(
+    operation: PostageOperationAuthority,
+    action: "purchase" | "void",
+    admit: () => Promise<void> = async () => undefined,
+  ): Promise<ClaimedPostageOperation> {
+    let claim: ClaimedPostageOperation | null = null;
+    try {
+      claim = await claimReservedPostageOperation(deps.db, operation);
+      if (!claim) throw new FulfillmentDomainError(`Postage label ${action} is already claimed.`);
+      await admit();
+      const invoking = await transitionPostageOperation(deps.db, {
+        claim,
+        from: "reserved",
+        to: "invoking",
+        providerInvoked: true,
+      });
+      if (!invoking) throw new FulfillmentDomainError(`Postage label ${action} claim was lost before invocation.`);
+      return claim;
+    } catch (error) {
+      const disputed = error instanceof PaymentDisputedError;
+      if (!disputed) console.error(`A postage label ${action} failed before the carrier was asked.`, error);
+      const closed = await closeUnaskedPostageOperation(deps.db, {
+        operation,
+        claim,
+        closedReason: disputed ? paymentDisputed : failedBeforeCarrier,
+        completedAt: new Date().toISOString(),
+      }).catch((closeError: unknown) => {
+        console.error(`A postage label ${action} could not be closed.`, closeError);
+        return null;
+      });
+      throw disputed ? error : unfinishedPostageOperation(closed ?? operation, action);
+    }
+  }
+
   async function getShipmentVersion(shipmentId: string) {
     const loaded = await repository.load(`fulfillment.shipment-${shipmentId}`);
     return loaded.version;
@@ -2978,27 +3018,11 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           throw unfinishedPostageOperation(operation, "purchase");
         }
 
-        const claim = await claimReservedPostageOperation(deps.db, operation);
-        if (!claim) throw new FulfillmentDomainError("Postage label purchase is already claimed.");
-        // Asked again now that the purchase is stored: the payment may have been disputed since the first look.
-        const hold = await readOrderPaymentHold(deps.db, shipment.order_id);
-        if (hold) {
-          await transitionPostageOperation(deps.db, {
-            claim,
-            from: "reserved",
-            to: "failed-safe",
-            closedReason: paymentDisputed,
-            completedAt: new Date().toISOString(),
-          });
-          throw new PaymentDisputedError(hold);
-        }
-        const invoking = await transitionPostageOperation(deps.db, {
-          claim,
-          from: "reserved",
-          to: "invoking",
-          providerInvoked: true,
+        const claim = await startPostageOperation(operation, "purchase", async () => {
+          // Asked again now that the purchase is stored: the payment may have been disputed since the first look.
+          const hold = await readOrderPaymentHold(deps.db, shipment.order_id);
+          if (hold) throw new PaymentDisputedError(hold);
         });
-        if (!invoking) throw new FulfillmentDomainError("Postage label purchase claim was lost before invocation.");
 
         let purchasedLabel: PurchasedPostageLabel;
         try {
@@ -3379,18 +3403,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           }
           throw unfinishedPostageOperation(operation, "void");
         }
-        const claim = await claimReservedPostageOperation(deps.db, operation);
-        if (!claim) throw new FulfillmentDomainError("Postage label void is already claimed.");
-        if (
-          !(await transitionPostageOperation(deps.db, {
-            claim,
-            from: "reserved",
-            to: "invoking",
-            providerInvoked: true,
-          }))
-        ) {
-          throw new FulfillmentDomainError("Postage label void claim was lost before invocation.");
-        }
+        const claim = await startPostageOperation(operation, "void");
         let voidedLabel: Awaited<ReturnType<PostageLabelProvider["voidLabel"]>>;
         try {
           voidedLabel = await postageLabelProvider.voidLabel(request);

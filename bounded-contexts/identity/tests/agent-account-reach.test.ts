@@ -104,6 +104,7 @@ function createServices() {
         pending: "0.00",
         prepaid: "0.00",
         unfinished: false,
+        payoutUnderWay: false,
       })),
     },
     getUser: oneRow(),

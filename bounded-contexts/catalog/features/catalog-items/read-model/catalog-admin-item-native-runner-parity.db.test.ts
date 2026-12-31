@@ -1190,6 +1190,45 @@ it.skipIf(!config)(
         expect(await stored("detail", "r_c")).toMatchObject({ tags: '["kept"]' });
         expect(await stored("detail", "r_b")).toMatchObject({ tags: '["after"]' });
         console.info("r: consecutive facts of one item refresh it once, with the incumbent's rows and quarantine");
+
+        // A realtime patch whose outbox row, topic or topic head the database refuses: the
+        // native runner sends those statements without waiting for each answer, and the
+        // first refusal decides. A refusal quarantines the item's stream on both sides; one
+        // that asks for another try does not.
+        for (const [i, [db]] of targets.entries()) {
+          const schema = i === 0 ? "item_incumbent" : "item_native";
+          await db.query(`CREATE FUNCTION refuse_patch() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+              DECLARE patched text;
+              BEGIN
+                SELECT patch_key INTO patched FROM ${schema}.realtime_projection_outbox WHERE outbox_id = NEW.outbox_id;
+                IF patched LIKE '%-' || TG_ARGV[0] THEN RAISE EXCEPTION 'refused'; END IF;
+                IF patched LIKE '%-s-busy' AND TG_ARGV[0] = 's-head' THEN RAISE EXCEPTION 'busy' USING ERRCODE = '40001'; END IF;
+                RETURN NULL;
+              END $$;
+            CREATE TRIGGER refuse_patch AFTER INSERT ON realtime_projection_outbox
+              FOR EACH ROW EXECUTE FUNCTION refuse_patch('s-row');
+            CREATE TRIGGER refuse_patch AFTER INSERT ON realtime_projection_outbox_topics
+              FOR EACH ROW EXECUTE FUNCTION refuse_patch('s-topic');
+            CREATE TRIGGER refuse_patch AFTER INSERT OR UPDATE ON realtime_projection_topic_heads
+              FOR EACH ROW EXECUTE FUNCTION refuse_patch('s-head')`);
+        }
+        for (const id of ["s-row", "s-topic", "s-head", "s-after"]) await create(id);
+        await both("s-refused");
+        note(
+          "s-blocked",
+          JSON.stringify(
+            (await quarantineDetail(native)).blocked.map((b) => b.stream_id).filter((s) => String(s).includes("-s-")),
+          ),
+        );
+        const refused = await quarantineDetail(native);
+        await create("s-busy");
+        note("s-busy", await probe());
+        note("s-busy-incumbent", await tsMessage());
+        for (const [db] of targets) expect(await quarantineDetail(db)).toEqual(refused);
+        for (const [db] of targets) await db.query("DROP FUNCTION refuse_patch CASCADE");
+        await both("s-resume");
+        await retry("s-retry", "s-head");
+        console.info("s: a patch's refused statement quarantines its stream, and a passing failure is tried again");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused pass is a stall.
@@ -1281,4 +1320,13 @@ const RECEIPTS: string[] = [
   "r-replaced-incumbent=processed 4",
   "r-refused=applied 145 5",
   "r-refused-incumbent=processed 5",
+  "s-refused=applied 149 4",
+  "s-refused-incumbent=processed 4",
+  's-blocked=["catalog.item-s-head","catalog.item-s-row","catalog.item-s-topic"]',
+  "s-busy=page refused",
+  "s-busy-incumbent=busy",
+  "s-resume=applied 150 1",
+  "s-resume-incumbent=processed 1",
+  "s-retry=resolved",
+  "s-retry-incumbent=resolved",
 ];

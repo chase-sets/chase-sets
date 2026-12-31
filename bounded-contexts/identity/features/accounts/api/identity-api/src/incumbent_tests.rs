@@ -20,6 +20,8 @@ const ENFORCEMENT: &str = include_str!("../../account-enforcement.ts");
 const CLOSURE: &str = include_str!("../../account-closure.ts");
 const WALLET: &str =
     include_str!("../../../../../../settlement/features/wallets/api/account-wallet-reader.ts");
+const PAYOUTS: &str =
+    include_str!("../../../../../../settlement/features/payouts/read-model/unfinished-payouts.ts");
 const WALLET_QUERIES: &str =
     include_str!("../../../../../../settlement/features/wallets/read-model/queries.ts");
 const MONEY: &str = include_str!("../../../../../../../contracts/localization/money.ts");
@@ -1598,13 +1600,19 @@ fn the_typescript_is_the_one_this_follows() {
             CLOSURE,
             "export type AccountWallet = ",
             "",
-            0x7aba_7ad2_7d47_edb7,
+            0xb8a9_227a_2fce_32d9,
         ),
         (
             WALLET,
             "export function createAccountWalletReader(",
             "",
-            0x137b_0dbe_1fb7_44bf,
+            0xf00a_4605_2928_21ce,
+        ),
+        (
+            PAYOUTS,
+            "export type UnfinishedPayouts = ",
+            "",
+            0x7b97_a728_e201_fb07,
         ),
         (
             WALLET_QUERIES,
@@ -1622,7 +1630,7 @@ fn the_typescript_is_the_one_this_follows() {
             WORDS,
             "  \"identity.features.accounts.api.closure.available\":",
             "isn't finished yet.\",",
-            0x6cf7_d60d_9e1b_9443,
+            0x572b_e7ee_ea44_0ee6,
         ),
         (
             ACCOUNT_ROUTES,
