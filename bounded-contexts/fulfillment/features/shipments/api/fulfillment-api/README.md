@@ -201,7 +201,8 @@ objects. This host uses it when `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` is `s3`
 
 Without a bucket it can use, it leaves the three routes that need one to the TypeScript API. It does so too where
 that API keeps the pictures in a folder, or in the bucket of `CATALOG_ASSET_STORAGE_KIND`, which it falls back to
-in production: give this host that bucket under the names above. No environment does so today.
+in production: give this host that bucket under the names above. No environment gives it a bucket today, so all
+three are still relayed.
 
 ## Database access
 
@@ -325,7 +326,8 @@ Of the others:
    for a parcel without a name. A correction the return does not allow is 400 `correction_failed`. What
    cannot be taken in is 400 `intake_failed` or `unidentified_package_failed`, with the reason, and so is a
    picture that is not there or not the one that was kept. A change that another writer went before is 409
-   `stale_intake` for all but a parcel that is recorded or seen again. A bucket that fails is 500, and nothing is stored.
+   `stale_intake`. For a parcel that is recorded or seen again that is so only when it is overtaken a second time. A
+   bucket that fails is 500, and nothing is stored.
 8. What is asked of packages and cannot be read is 400 `validation_failed`. What a package does not allow is 409,
    and the words for it are its `code`. A database that fails, or something stored that cannot be read, is 500.
    The TypeScript answers 409 to those too, except when packages are sent.

@@ -5,7 +5,7 @@ import { after, evidence, fine, keepPictures, large, pictureOf, record, take, ty
 import { correct, refused, stored } from "./fulfillment-intake";
 import { base, facilities, fresh, unnamed } from "./fulfillment-returns";
 import * as held from "./identity-attempts";
-import { ago, day, hour } from "./times";
+import { ago, day } from "./times";
 
 const context = "fulfillment";
 const failed = "intake_failed";
