@@ -1283,7 +1283,7 @@
       "lost_title": "Your bank returned the money",
       "lost": "It decided the dispute for you and returned the disputed amount.",
       "sale_inquiry_title": "The buyer’s bank asked about this payment",
-      "sale_inquiry": "You can still ship. The money is out of your balance until the bank has closed its question.",
+      "sale_inquiry": "You can still ship. The bank’s question doesn’t take any money from your balance.",
       "sale_inquiry_done": "Any refund to the buyer waits until the bank has closed its question.",
       "sale_open": "The buyer’s bank decides how the dispute ends, and the money is out of your balance until then. If you haven’t shipped this order, don’t ship it yet.",
       "sale_open_done": "Any refund to the buyer waits until the bank has decided.",
