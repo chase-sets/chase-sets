@@ -1,7 +1,8 @@
 use crate::quantity::{Event, Offer};
 use crate::{
-    INVENTORY, INVENTORY_ORDER, ORDER, ORDERED, ORDERING, ORDERING_ORDER, REPLAY, Reservation,
-    SUPPLY_KEY, Sale, Stop, ordered, reservation, reserved, sale, text,
+    CANCELLED, Cancellation, INVENTORY, INVENTORY_ORDER, ORDER, ORDERED, ORDERING, ORDERING_ORDER,
+    REPLAY, Reservation, SUPPLY_KEY, Sale, Stop, cancellation, ordered, reservation, reserved,
+    sale, text,
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     Statement, listing,
@@ -32,6 +33,9 @@ const COUNTS: &str =
 const LISTINGS: &str =
     "SELECT listings FROM marketplace_order_listing_quantities WHERE order_id = $1";
 const HOLD: &str = "SELECT item_id, status FROM marketplace_supply_holds WHERE hold_id = $1";
+// `loadBlockedStream`: where a stream of this group stopped.
+const BLOCKED: &str = "SELECT first_blocked_global_position FROM event_projection_blocked_streams
+         WHERE projection_key = $1 AND stream_id = $2 AND state IN ('blocked', 'retrying')";
 
 /// Ordering, then Inventory under the group lease, each from its own source
 /// endpoint. None means contention. The result is returned only once the drain
@@ -176,7 +180,7 @@ impl Projection for Reservations {
         for (listing, units) in &listings {
             let change = match sold {
                 true => Change::Sold { units, at: None },
-                false => Change::Returned,
+                false => Change::Returned { unless_set: false },
             };
             commit(handler, listing, order, change).await?;
         }
@@ -184,17 +188,20 @@ impl Projection for Reservations {
     }
 }
 
-/// The stock changes that a channel's sale made. Public so the host's registry
-/// reads that this group is a reaction.
+/// The stock changes that a channel's sale made, and the sales it cancelled.
+/// Public so the host's registry reads that this group is a reaction.
 pub struct ChannelSales;
 impl Projection for ChannelSales {
     const REPLAY: Replay = REPLAY;
     const ORDER: u32 = ORDER;
-    // context.json: replay-only. A listing takes a sale's units once, however
-    // often the fact is applied.
+    // context.json: replay-only. A listing takes a sale's units once and returns
+    // them once, however often a fact is applied.
     const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     const REACTION: bool = true;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        if row.kind == CANCELLED {
+            return cancelled(handler, row).await;
+        }
         let Some(Sale {
             item,
             listing,
@@ -216,6 +223,40 @@ impl Projection for ChannelSales {
         commit(handler, listing, id, sold).await?;
         reconcile(handler, item).await
     }
+}
+
+/// Gives back what a sale took that its channel cancelled.
+async fn cancelled(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+    let cancellation = cancellation(row).map_err(stopped)?;
+    let Cancellation {
+        sale,
+        item,
+        listing,
+        change,
+        position,
+    } = cancellation.ok_or(Error::State)?;
+    let stream = format!("inventory.item-{item}");
+    // Inventory stored the stock change first, so the listing has the sale unless
+    // the item's stream stopped at it or before. That quarantines this cancellation
+    // alone, where a wait would hold every seller's.
+    let blocked = Statement {
+        sql: BLOCKED,
+        values: vec![Some(REPLAY.checkpoint.into()), Some(stream.clone())],
+    };
+    let blocked = run(handler, &blocked).await?;
+    if let Some(row) = blocked.first()
+        && column::<i64>(row, 0)? <= position
+    {
+        return Err(Error::Handler);
+    }
+    // Transient, as the incumbent's dependency wait is.
+    let applied = handler.target_projection_applied_event(SUPPLY_KEY, change, &stream, position);
+    if !applied.await? {
+        return Err(Error::Source);
+    }
+    let returned = Change::Returned { unless_set: true };
+    commit(handler, listing, sale, returned).await?;
+    reconcile(handler, item).await
 }
 
 /// `reconcileInventoryCapacity` for an item there may be no stock of.
@@ -251,7 +292,9 @@ enum Change<'a> {
         units: &'a Value,
         at: Option<&'a str>,
     },
-    Returned,
+    /// It gives them back; `unless_set`, only if the seller has not set the quantity
+    /// after it took them.
+    Returned { unless_set: bool },
 }
 
 /// `commitListingQuantityUse`: the listing `id` sells units to `order`, or takes
@@ -276,8 +319,9 @@ async fn commit(
         Change::Sold { at: Some(at), .. } if offer.set_since(at).map_err(stopped)? => {
             return Ok(());
         }
+        Change::Returned { unless_set: true } if offer.set_since_sold(order) => return Ok(()),
         Change::Sold { units, .. } => offer.sell(order, units),
-        Change::Returned => offer.give_back(order, &others, supply),
+        Change::Returned { .. } => offer.give_back(order, &others, supply),
     };
     let events = events.map_err(stopped)?;
     if events.is_empty() {

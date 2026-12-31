@@ -3,12 +3,6 @@ import type { OrderId } from "@chase-sets/primitives/typed-ids";
 import { OrderingDomainError, type OrderSourceType } from "../domain/common";
 import { releasePurchaseLimitClaimsForFailedSource } from "./purchase-limits";
 import { releaseListingQuantityClaims } from "./listing-quantity-claims";
-import {
-  lockEvidenceWindowSourceIdentity,
-  lockOpenEvidenceWindowSource,
-  readEvidenceWindowSourceByIdentity,
-  withOpenEvidenceWindowSource,
-} from "./evidence-window-source-release";
 
 export type OrderSourceClaim = Readonly<{
   sourceType: OrderSourceType;
@@ -73,19 +67,16 @@ export async function getOrderSourceClaim(
 }
 
 export async function claimOrderSource(
-  db: PgTransactionalPool,
+  db: PgQueryable,
   claim: Readonly<{
     sourceType: OrderSourceType;
     sourceReferenceId: string;
     buyerAccountId: string;
     orderIds: readonly OrderId[];
   }>,
-  governed = false,
-  admissionConfigured = false,
 ): Promise<Readonly<{ outcome: "claimed" | "existing"; claim: OrderSourceClaim }>> {
-  const claimInTransaction = async (client: PgQueryable) => {
-    const inserted = await client.query<OrderSourceClaimRow>(
-      `INSERT INTO ordering_order_source_claims (
+  const inserted = await db.query<OrderSourceClaimRow>(
+    `INSERT INTO ordering_order_source_claims (
        source_type,
        source_reference_id,
        buyer_account_id,
@@ -96,33 +87,21 @@ export async function claimOrderSource(
      ) VALUES ($1, $2, $3, $4::jsonb, 'pending', now(), now())
      ON CONFLICT (source_type, source_reference_id) DO NOTHING
      RETURNING source_type, source_reference_id, buyer_account_id, order_ids, status`,
-      [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
-    );
-    const insertedRow = inserted.rows[0];
-    if (insertedRow) {
-      return { outcome: "claimed" as const, claim: mapOrderSourceClaim(insertedRow) };
-    }
+    [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
+  );
+  const insertedRow = inserted.rows[0];
+  if (insertedRow) {
+    return { outcome: "claimed", claim: mapOrderSourceClaim(insertedRow) };
+  }
 
-    const existing = await getOrderSourceClaim(client, claim.sourceType, claim.sourceReferenceId);
-    if (!existing) {
-      throw new Error("Order source claim conflict could not be resolved.");
-    }
-    if (existing.buyerAccountId !== claim.buyerAccountId) {
-      throw new OrderingDomainError("Order source identity is already claimed by another buyer account.");
-    }
-    return { outcome: "existing" as const, claim: existing };
-  };
-  if (!governed && !admissionConfigured) return claimInTransaction(db);
-  return withPgTransaction(db, async (client) => {
-    await lockEvidenceWindowSourceIdentity(client, claim);
-    if (!governed && (await readEvidenceWindowSourceByIdentity(client, claim))) {
-      throw new OrderingDomainError("Evidence window source requires admitted creation context.");
-    }
-    if (governed && !(await lockOpenEvidenceWindowSource(client, claim))) {
-      throw new OrderingDomainError("Evidence window source binding is missing.");
-    }
-    return claimInTransaction(client);
-  });
+  const existing = await getOrderSourceClaim(db, claim.sourceType, claim.sourceReferenceId);
+  if (!existing) {
+    throw new Error("Order source claim conflict could not be resolved.");
+  }
+  if (existing.buyerAccountId !== claim.buyerAccountId) {
+    throw new OrderingDomainError("Order source identity is already claimed by another buyer account.");
+  }
+  return { outcome: "existing", claim: existing };
 }
 
 /**
@@ -142,7 +121,7 @@ export async function lockPendingOrderSourceClaim(client: PgQueryable, claim: Ow
   if (owned.rows.length === 0) throw new OrderingDomainError(orderCreationInProgressMessage);
 }
 
-export async function completeOrderSourceClaimInTransaction(
+export async function completeOrderSourceClaim(
   client: PgQueryable,
   claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId">,
   orderIds: readonly OrderId[],
@@ -170,19 +149,6 @@ export async function completeOrderSourceClaimInTransaction(
   }
 }
 
-export async function completeOrderSourceClaim(
-  db: PgTransactionalPool,
-  claim: Pick<OrderSourceClaim, "sourceType" | "sourceReferenceId" | "buyerAccountId">,
-  orderIds: readonly OrderId[],
-  governed = false,
-) {
-  return governed
-    ? withOpenEvidenceWindowSource(db, claim, (client) =>
-        completeOrderSourceClaimInTransaction(client, claim, orderIds),
-      )
-    : completeOrderSourceClaimInTransaction(db, claim, orderIds);
-}
-
 async function deleteCompensatedOrderSourceClaim(client: PgQueryable, claim: OwnedOrderSourceClaim) {
   await client.query(
     `DELETE FROM ordering_order_source_claims
@@ -201,14 +167,12 @@ export async function compensatePendingOrderSourceClaim(
   db: PgTransactionalPool,
   claim: OwnedOrderSourceClaim,
   hasDurableOrder: (client: PgQueryable) => Promise<boolean>,
-  admissionConfigured = false,
   reconcileSeller: (sellerAccountId: string, client: PgQueryable) => Promise<void> = async () => {
     throw new Error("Capacity compensation requires seller signal reconciliation.");
   },
   interruptedAfterSeconds?: number,
 ) {
   await withPgTransaction(db, async (client) => {
-    if (admissionConfigured) await lockEvidenceWindowSourceIdentity(client, claim);
     const owned = await client.query(
       `SELECT source_type FROM ordering_order_source_claims
        WHERE source_type = $1 AND source_reference_id = $2 AND buyer_account_id = $3
@@ -229,12 +193,6 @@ export async function compensatePendingOrderSourceClaim(
     if (owned.rows.length === 0 || (await hasDurableOrder(client))) {
       return;
     }
-    const evidenceSource = await client.query(
-      `SELECT 1 FROM ordering_evidence_window_sources
-       WHERE source_type = $1 AND source_reference_id = $2 AND buyer_account_id = $3`,
-      [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId],
-    );
-    if (evidenceSource.rows.length > 0) return;
     await releasePurchaseLimitClaimsForFailedSource(client, claim);
     await releaseListingQuantityClaims(client, claim.orderIds);
     await client.query(
@@ -254,7 +212,7 @@ export async function compensatePendingOrderSourceClaim(
       [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
     );
   });
-  await finishOrderSourceCompensation(db, claim, hasDurableOrder, reconcileSeller, admissionConfigured);
+  await finishOrderSourceCompensation(db, claim, hasDurableOrder, reconcileSeller);
 }
 
 export async function finishOrderSourceCompensation(
@@ -262,10 +220,8 @@ export async function finishOrderSourceCompensation(
   claim: OwnedOrderSourceClaim,
   hasDurableOrder: (client: PgQueryable) => Promise<boolean>,
   reconcileSeller: (sellerAccountId: string, client: PgQueryable) => Promise<void>,
-  admissionConfigured = false,
 ) {
   await withPgTransaction(db, async (client) => {
-    if (admissionConfigured) await lockEvidenceWindowSourceIdentity(client, claim);
     const owned = await client.query(
       `SELECT source_type FROM ordering_order_source_claims
        WHERE source_type = $1 AND source_reference_id = $2 AND buyer_account_id = $3
@@ -274,8 +230,6 @@ export async function finishOrderSourceCompensation(
       [claim.sourceType, claim.sourceReferenceId, claim.buyerAccountId, JSON.stringify(claim.orderIds)],
     );
     if (owned.rows.length === 0 || (await hasDurableOrder(client))) return;
-    const governed = await readEvidenceWindowSourceByIdentity(client, claim);
-    if (governed) return;
     // Released capacity rows retain the seller identities across signal failures.
     // The source lock serializes retries until all signals have converged.
     const sellers = await client.query<{ seller_account_id: string }>(
