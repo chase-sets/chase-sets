@@ -2,7 +2,13 @@ import { expect } from "vitest";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { all, until, type Pass } from "./bulk-review-jobs-native-runner-parity.test-support";
-import { wait, type Reply, type World } from "./integration-jobs-native-runner-parity.test-support";
+import {
+  JOBS,
+  wait,
+  type ProbeInput,
+  type Reply,
+  type World,
+} from "./integration-jobs-native-runner-parity.test-support";
 
 const UNIT = "tcgdex:pokemon:single-card:source-observation-import";
 const API = "https://api.tcgdex.net/v2/";
@@ -187,7 +193,7 @@ type Bench = Readonly<{
   gone: () => Promise<unknown>;
   project: () => Promise<unknown>;
   parity: (whole?: boolean, isOneTurn?: boolean) => Promise<void>;
-  start: () => Pass;
+  start: (input?: ProbeInput) => Pass;
   worked: () => Promise<string>;
   ts: () => Promise<string>;
   lapse: (dbs: readonly PgQueryable[]) => Promise<void>;
@@ -296,6 +302,60 @@ export async function setsOfTcgdex(bench: Bench) {
   }
 
   console.info("v: what TCGdex refuses");
+  // What passes is asked for again after a pause, three times at most.
+  const refuses = (status: number, retryAfter?: string): Reply => ({
+    status,
+    body: "{}",
+    ...(retryAfter && { retryAfter }),
+  });
+  const later = (address: string, ...before: readonly Reply[]) => ({ [address]: { ...three[address]!, before } });
+  const passing: Readonly<Record<string, World>> = {
+    again: {
+      ...later(at("sets/sv1"), refuses(429, "2")),
+      ...later(at("cards/sv1-1"), refuses(502), refuses(504, "0")),
+      ...later(at("cards/sv1-2"), { hangsUp: true }),
+      ...later(at("cards/sv1-3"), { body: "{", cutShort: true }),
+    },
+    still: { ...three, [at("cards/sv1-2")]: refuses(503) },
+    "too-long": { ...three, [at("cards/sv1-2")]: refuses(503, "31") },
+  };
+  for (const [what, world] of Object.entries(passing)) {
+    provider.says(world);
+    await both("v4-" + what, await imported("sv1"));
+    await gone();
+  }
+  // A pause that does not fit a turn goes on in the worker's next ones, and counts there too.
+  provider.says({ ...three, ...later(at("cards/sv1-2"), refuses(503, "25"), refuses(503, "25")) });
+  const long = await imported("sv1");
+  await copy();
+  provider.heard();
+  const began = Date.now();
+  const did = await start({ passes: 3 }).receipt();
+  note("v4-turns", did, `asked ${provider.heard().length}`, await state(native, long), await facts(native), await ts());
+  expect(Date.now() - began).toBeGreaterThan(50_000);
+  await parity(true, false);
+  await gone();
+  // A worker that stops, and a job that somebody stops, end the wait.
+  for (const what of ["worker", "job"]) {
+    provider.says({ [at("sets/sv1")]: refuses(503, "30") });
+    const job = await imported("sv1");
+    await copy();
+    provider.heard();
+    const pass = start();
+    await wait(4_000);
+    const stopped = Date.now();
+    if (what === "worker") pass.stop();
+    else {
+      const cancelled =
+        "status='failed',error_message='Stopped.',completed_at=now(),claim_owner_id=NULL,claimed_until=NULL";
+      await native.query(`UPDATE ${JOBS} SET ${cancelled} WHERE job_id=$1`, [job]);
+    }
+    note("v4-stopped-" + what, await pass.receipt(), `asked ${provider.heard().length}`, await state(native, job));
+    expect(Date.now() - stopped).toBeLessThan(15_000);
+    await gone();
+  }
+
+  console.info("v4: what passes");
   // Sets in other languages. English is asked once for each card, where the incumbent asks for each of its variants.
   const abroad = async (tag: string, given: JsonObject) => {
     const job = await imported("ex13", given);
@@ -321,7 +381,7 @@ export async function setsOfTcgdex(bench: Bench) {
   await abroad("v2-only-cards", { language: "fr" });
   // One lost answer leaves the names of the set and the series to the next card.
   const it = translated("it");
-  for (const of of ["sets/ex13", "series/EX"]) it[at(of)] = { ...it[at(of)]!, first: { hangsUp: true } };
+  for (const of of ["sets/ex13", "series/EX"]) it[at(of)] = { ...it[at(of)]!, before: [{ hangsUp: true }] };
   provider.says(it);
   await abroad("v2-lost-once", { language: "it" });
   provider.says(sets("ex13", cards("ex13", 2), { serie: null }, "de"));
@@ -384,6 +444,10 @@ export async function setsOfTcgdex(bench: Bench) {
     "not-there": {},
     busy: { [at("sets")]: { status: 503 } },
     "hung-up": { [at("sets")]: { hangsUp: true } },
+    "busy-once": {
+      ...some,
+      [at("sets")]: { ...listing(named("sv1"))[at("sets")]!, before: [refuses(520), refuses(429, "2")] },
+    },
   };
   for (const [what, world] of Object.entries(lists)) {
     provider.says(world);
