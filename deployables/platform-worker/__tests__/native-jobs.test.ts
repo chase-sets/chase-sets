@@ -1418,6 +1418,8 @@ describe("native scheduled jobs", () => {
       VOIDS,
       LABELS,
       OPERATIONS,
+      // Up to 20 seconds of a carrier's events, one at a time.
+      "fulfillment.carrier-event-retry",
       EMBEDDING,
       // Each can ask Google about every row of the feed.
       ...GOOGLE_LANES,
@@ -1428,10 +1430,15 @@ describe("native scheduled jobs", () => {
       ...EBAY_JOBS,
       // Up to 50 of a seller's cards a pass.
       REMATCH,
+      // Up to 20 seconds of lapsed holds, one at a time.
+      "inventory.checkout-hold-expiry",
       // As many rows of a seller's file as fit in its seconds.
       IMPORTS,
       // Asks up to seven providers for their whole lists.
       SCOPES,
+      // As many items as fit in their seconds.
+      "catalog.product-measure-sweep",
+      "catalog.display-identity-recompute",
       // Up to a minute of an operator's queued changes.
       AUTHORING,
       // Likewise, and it asks providers for pictures.

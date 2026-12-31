@@ -145,11 +145,11 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
       requireValue("metadata[account_id]", binding.ownerAccountId);
       requireValue("allowed_payment_method_types[0]", "card");
       requireValue("allowed_payment_method_types[1]", "us_bank_account");
+      requireValue("payment_method_options[us_bank_account][verification_method]", "instant");
       if (binding.writerKind === "setup-embedded") {
         requireValue("usage", "off_session");
       } else {
         requireValue("mode", "setup");
-        requireValue("payment_method_options[us_bank_account][verification_method]", "instant");
         requireValue("ui_mode", "hosted_page");
         allow("currency");
         requireValue("client_reference_id", binding.ownerAccountId);

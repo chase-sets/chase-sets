@@ -1,12 +1,12 @@
 //! What somebody changed on eBay itself, and the listings that ended there while they are still for sale
 //! here: `readDifferences` of `ebay-publication/api/outside-changes.ts`.
 
-use crate::{Row, column, differences::PAGE, digest, text, told};
+use crate::{Row, column, differences::PAGE, digest, read_on, text, told};
 use chase_sets_api_mounts::{
     Failed,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Param, Pool, Session, Type};
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
@@ -39,7 +39,7 @@ pub const OPEN: &str = r#"SELECT link.channel_listing_id AS "channelListingId",s
      ORDER BY (look.observed->>'quantity')::bigint<=(look.wanted->>'quantity')::bigint,
        listing.item_title NULLS LAST,link.channel_listing_id LIMIT $3"#;
 
-/// The TypeScript can also ask for the listings of a list, which only an answer to them does.
+/// All of them, or those of the listings of a list.
 pub const ENDED: &str = r#"SELECT sale.connection_id AS "connectionId",sale.external_listing_id AS "externalListingId",sale.variation,
        sale.listing_id AS "listingId",sale.ended_at AS "endedAt",listing.item_title AS title,nullif(concat_ws(' · ',nullif(listing.item_subtitle,''),nullif(listing.product_summary,'')),'') AS detail,
        count(*) OVER ()::int AS total
@@ -53,6 +53,7 @@ pub const ENDED: &str = r#"SELECT sale.connection_id AS "connectionId",sale.exte
   AND (look.end_seen_at IS NULL OR look.end_seen_at<sale.ended_at)
   AND NOT EXISTS (SELECT 1 FROM channels_ebay_sale_links newer WHERE newer.connection_id=sale.connection_id
     AND newer.listing_id=sale.listing_id AND (newer.ended_at IS NULL OR newer.ended_at>sale.ended_at))
+       AND ($4::text[] IS NULL OR sale.listing_id=ANY($4))
      ORDER BY sale.ended_at DESC,sale.listing_id LIMIT $3"#;
 
 /// `ebayListingLooks.staleMs`, in seconds
@@ -66,7 +67,7 @@ pub async fn read(db: &Pool, account: &str, id: &str) -> Result<Option<Value>, F
         return Ok(None);
     };
     let open = rows::all(db, OPEN, &of(PAGE)).await?;
-    let ended = rows::all(db, ENDED, &of(PAGE)).await?;
+    let ended = ended(&mut db.session().await?, account, id, PAGE, None).await?;
     let all = |rows: &[Row], one: fn(&Row) -> Result<Value, Failed>| {
         rows.iter().map(one).collect::<Result<Vec<_>, _>>()
     };
@@ -79,6 +80,23 @@ pub async fn read(db: &Pool, account: &str, id: &str) -> Result<Option<Value>, F
         "rows": all(&open, changed)?,
         "ended": { "total": total(&ended)?, "rows": all(&ended, over)? },
     })))
+}
+
+/// The listings that ended and that the seller has not seen end. `only` names those that are asked for.
+pub async fn ended(
+    session: &mut Session,
+    account: &str,
+    id: &str,
+    most: i64,
+    only: Option<&[&str]>,
+) -> Result<Vec<Row>, Failed> {
+    let binds: [Param<'_>; 4] = [
+        (&account, Type::TEXT),
+        (&id, Type::TEXT),
+        (&most, Type::INT8),
+        (&only, Type::TEXT_ARRAY),
+    ];
+    read_on(session, ENDED, &binds).await
 }
 
 /// How many there are, of which these are the first.
@@ -115,16 +133,19 @@ fn side(values: &Value) -> Result<Value, Failed> {
     Ok(json!({ "price": price, "quantity": quantity }))
 }
 
-/// One that ended has no values to compare; its key carries zeros in their place.
+/// `endedKey`: one that ended has no values to compare; its key carries zeros in their place.
+pub fn end_key(row: &Row) -> Result<String, Failed> {
+    let of = |name| text(row, name);
+    let end = json!([of("externalListingId")?, of("variation")?, of("endedAt")?]);
+    Ok(format!("0.{}.{:064}.{}", digest(&end), 0, of("listingId")?))
+}
+
 fn over(row: &Row) -> Result<Value, Failed> {
-    let at = text(row, "endedAt")?;
-    let end = json!([text(row, "externalListingId")?, text(row, "variation")?, at]);
-    let key = format!("0.{}.{:064}.{}", digest(&end), 0, text(row, "listingId")?);
     Ok(json!({
-        "key": key,
+        "key": end_key(row)?,
         "title": told(row, "title")?,
         "detail": told(row, "detail")?,
-        "endedAt": at,
+        "endedAt": told(row, "endedAt")?,
     }))
 }
 

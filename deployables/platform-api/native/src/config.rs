@@ -10,9 +10,13 @@ use crate::{
     wakes::Wakes,
 };
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience};
+use chase_sets_api_mounts::{Context, Patience, Relayed};
+use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
+use chase_sets_stripe::{
+    Stripe, accounts::AccountsApi, is_live_publishable, key_kind, webhooks::Secrets,
+};
 use corten::http::Method;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -46,6 +50,23 @@ const RENEWAL_MS: &str = "REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS";
 /// With it the TypeScript API signs what a page names as the last it had. This host reads no signature,
 /// so those streams then stay with that API.
 const CURSOR_SECRET: &str = "REALTIME_CURSOR_SIGNING_SECRET";
+
+/// The secret key of the platform's account at Stripe, under the name the native worker reads it by, and another
+/// address than Stripe's own, for a stand-in on this machine. Without a key the routes that ask Stripe stay with
+/// the TypeScript API.
+const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
+const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
+/// What browsers are told of the same account.
+const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
+/// Which of Stripe's interfaces the payout accounts are kept with, as the TypeScript API is told it.
+const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
+const ASKING_STRIPE: &[&[(Method, &str)]] = &[chase_sets_settlement_api::ASKING_STRIPE];
+/// What Stripe signs its reports of payouts and payout accounts with, and what it signed them with before, separated
+/// by commas. Without the first those reports stay with the TypeScript API, which may take another secret for it.
+const CONNECT_SECRET: &str = "STRIPE_CONNECT_WEBHOOK_SECRET";
+const CONNECT_SECRETS_BEFORE: &str = "STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS";
+/// The same of requests that are set apart by what they ask.
+const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE];
 
 /// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
 /// against the certificate authority the chart mounts for that release.
@@ -93,6 +114,8 @@ pub struct Config {
     pub wakes: Wakes,
     /// None where streams stay with the TypeScript API.
     pub streams: Option<Control>,
+    /// None where the routes that ask Stripe stay with the TypeScript API.
+    pub stripe: Option<Stripe>,
 }
 
 impl fmt::Debug for Config {
@@ -126,6 +149,68 @@ pub enum ConfigRefused {
     NotBoolean(&'static str),
     /// A place would end before it is renewed.
     RenewedTooLate,
+    /// The keys of a Stripe account, or its address, cannot be used here.
+    Stripe(StripeRefused),
+}
+
+/// Why, without a word of the key: `stripeKeyRefusal`.
+#[derive(Debug, Eq, PartialEq)]
+pub enum StripeRefused {
+    NoSecretKey,
+    NoPublishableKey,
+    /// One is for tests and the other is live.
+    Mismatch,
+    LiveOutsideProduction,
+    TestInProduction,
+    RestrictedInProduction,
+    Address,
+    Accounts,
+}
+
+impl fmt::Display for StripeRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSecretKey => write!(f, "{STRIPE_KEY} is no secret key of Stripe's"),
+            Self::NoPublishableKey => {
+                write!(f, "{PUBLISHABLE_KEY} is no publishable key of Stripe's")
+            }
+            Self::Mismatch => write!(
+                f,
+                "one of {STRIPE_KEY} and {PUBLISHABLE_KEY} is for tests and the other is live"
+            ),
+            Self::LiveOutsideProduction => write!(f, "{STRIPE_KEY} is live outside production"),
+            Self::TestInProduction => write!(f, "{STRIPE_KEY} is for tests in production"),
+            Self::RestrictedInProduction => write!(f, "{STRIPE_KEY} is restricted in production"),
+            Self::Address => write!(f, "{STRIPE_BASE} is no address a key may be sent to"),
+            Self::Accounts => write!(f, "{STRIPE_ACCOUNTS} must be v1 or v2"),
+        }
+    }
+}
+
+/// The account a key is for, where it may be used: as `loadStripeProviderConfig` refuses them, in its order.
+fn stripe(
+    key: &str,
+    base: Option<&str>,
+    publishable: Option<&str>,
+    is_production: bool,
+) -> Result<Stripe, StripeRefused> {
+    let kind = key_kind(key).ok_or(StripeRefused::NoSecretKey)?;
+    if let Some(publishable) = publishable {
+        let is_live = is_live_publishable(publishable).ok_or(StripeRefused::NoPublishableKey)?;
+        if is_live != kind.is_live {
+            return Err(StripeRefused::Mismatch);
+        }
+    }
+    match (is_production, kind.is_live) {
+        (false, true) => Err(StripeRefused::LiveOutsideProduction),
+        (true, false) => Err(StripeRefused::TestInProduction),
+        (true, true) if kind.is_restricted => Err(StripeRefused::RestrictedInProduction),
+        _ => match Stripe::new(key, base) {
+            Some(stripe) => Ok(stripe),
+            None if Stripe::new(key, None).is_none() => Err(StripeRefused::NoSecretKey),
+            None => Err(StripeRefused::Address),
+        },
+    }
 }
 
 impl fmt::Display for ConfigRefused {
@@ -144,6 +229,7 @@ impl fmt::Display for ConfigRefused {
             Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
             Self::NotBoolean(name) => write!(f, "{name} must be true or false"),
             Self::RenewedTooLate => write!(f, "{RENEWAL_MS} must be less than {PLACE_MS}"),
+            Self::Stripe(refused) => write!(f, "{refused}"),
         }
     }
 }
@@ -212,14 +298,55 @@ impl Config {
             .filter(|(is_so, path, _)| *is_so && ownership.hand_back(&Method::GET, path))
             .map(|(_, path, why)| (path, why))
             .collect();
+        // The TypeScript API starts with "true", "false" or without it. Only it binds a job.
+        if set(SEND_WINDOW).is_some_and(|value| value != "false") {
+            for route in BOUND {
+                ownership.hand_back(&Method::POST, route);
+            }
+        }
 
         if set(CURSOR_SECRET).is_some() {
             ownership.hand_back(&Method::GET, realtime::ACCOUNT);
             ownership.hand_back(&Method::GET, realtime::PUBLIC);
         }
 
+        let environment = set("DEPLOYMENT_ENVIRONMENT");
+        let stripe = set(STRIPE_KEY)
+            .map(|key| {
+                let (base, publishable) = (set(STRIPE_BASE), set(PUBLISHABLE_KEY));
+                let is_production = environment.as_deref() == Some("production");
+                let accounts = match set(STRIPE_ACCOUNTS) {
+                    None => AccountsApi::default(),
+                    Some(name) => AccountsApi::named(&name).ok_or(StripeRefused::Accounts)?,
+                };
+                let stripe = stripe(&key, base.as_deref(), publishable.as_deref(), is_production)?;
+                let stripe = stripe.with_accounts(accounts);
+                let Some(secret) = set(CONNECT_SECRET) else {
+                    return Ok(stripe);
+                };
+                let before = set(CONNECT_SECRETS_BEFORE).unwrap_or_default();
+                let before = before.split(',').map(str::trim);
+                let secrets = before.filter(|secret| !secret.is_empty());
+                Ok(stripe.hearing(Secrets::new(std::iter::once(&*secret).chain(secrets))))
+            })
+            .transpose()
+            .map_err(ConfigRefused::Stripe)?;
+        if stripe.is_none() {
+            for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
+                ownership.hand_back(method, path);
+            }
+        } else {
+            for asked in ASKED_OF_STRIPE {
+                ownership.take_over(asked);
+            }
+        }
+
+        if stripe.as_ref().and_then(Stripe::connect).is_none() {
+            ownership.hand_back(&Method::POST, chase_sets_settlement_api::WEBHOOK);
+        }
+
         // The connector still refuses every server but the preview's own.
-        let is_preview = set("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("preview");
+        let is_preview = environment.as_deref() == Some("preview");
         let verified = |url: String| match url.strip_suffix(PREVIEW_PLAINTEXT) {
             Some(target) if is_preview => format!("{target}{PREVIEW_VERIFIED}"),
             _ => url,
@@ -318,12 +445,15 @@ impl Config {
             patience,
             wakes: Wakes::from(var),
             streams,
+            stripe,
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    mod stripe;
+
     use super::*;
     use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
     use corten::http::HeaderMap;
@@ -604,6 +734,38 @@ mod tests {
         assert!(!native(SUGGESTIONS, "", &another));
         let except = [another[0], (EXCEPT, "GET /api/marketplace/items/suggest")];
         assert!(!native(SUGGESTIONS, "discovery", &except));
+    }
+
+    #[test]
+    fn reviews_of_many_are_native_only_without_a_send_window() {
+        let native = |value: Option<&str>, path: &str| {
+            let var = |name: &str| {
+                let own = [(CONTEXTS, Some("catalog")), (SEND_WINDOW, value)];
+                let mut set = own
+                    .into_iter()
+                    .chain(NATIVE.map(|(key, is)| (key, Some(is))));
+                set.find(|(key, _)| *key == name)?.1.map(str::to_owned)
+            };
+            let owned = Config::from(var, crate::CONTEXTS).unwrap().ownership;
+            let none = HeaderMap::new();
+            owned.route(&Method::POST, path, None, &none).is_some()
+        };
+        let [all, one] = ["merge-candidate-bulk-jobs/job_1/cancel", "obs_1/reject"]
+            .map(|path| format!("/api/catalog/source-observations/{path}"));
+        for (value, is_native) in [
+            (None, true),
+            (Some(""), true),
+            (Some("false"), true),
+            (Some("true"), false),
+            (Some("False"), false),
+            (Some("0"), false),
+        ] {
+            for path in BOUND {
+                assert_eq!(native(value, path), is_native, "{value:?} {path}");
+            }
+            // Neither queues a job.
+            assert!(native(value, &all) && native(value, &one), "{value:?}");
+        }
     }
 
     #[test]

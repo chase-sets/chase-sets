@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
 import { TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import {
   ListingItemDetailsLoadingError,
@@ -12,6 +13,7 @@ import { listingErrorContract, type ListingErrorCode } from "../ui/listing-error
 import { ListingPhotosBusyError, ListingPhotosTooSlowError } from "./listing-photo-line";
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
+import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
 import { RequestBodyDomainError } from "../../../support/request-support/json-body";
 import {
   ListingPreconditionError,
@@ -39,6 +41,12 @@ export const listingAttemptErrors: readonly ListingErrorCode[] = [
   "attempt-conflict",
   "attempt-history-incomplete",
 ];
+
+/**
+ * Allowed on every endpoint that makes one change to a Listing or to the seller's settings. A batch answers for
+ * each target instead, because part of it may be done.
+ */
+export const listingChangeErrors: readonly ListingErrorCode[] = [...listingAttemptErrors, "changed-meanwhile"];
 
 function classifyListingError(error: unknown): ListingErrorCode | null {
   // Not a Listing refusal: the central handler answers it in its own words.
@@ -102,7 +110,10 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       : error.code === "attempt_conflict"
         ? "attempt-conflict"
         : "attempt-history-incomplete";
-  if (error instanceof MarketplaceListingGatePolicyError) return "listing-gate-policy-invalid";
+  if (error instanceof MarketplaceListingGatePolicyError || error instanceof PlatformPolicyDomainError)
+    return "listing-gate-policy-invalid";
+  if (error instanceof SalesFeeExceedsPriceError) return "price-below-fee";
+  if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") return "changed-meanwhile";
   if (error instanceof MarketplaceListingEvidenceIncompleteError) return "evidence-incomplete";
   if (error instanceof MarketplaceSalesFeeQuoteStaleError) return "fee-quote-stale";
   return null;

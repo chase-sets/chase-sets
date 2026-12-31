@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod scan;
 #[cfg_attr(not(feature = "native-postgres"), allow(dead_code))]
 mod support;
 #[cfg(test)]
@@ -123,6 +124,8 @@ pub struct Return {
     remedy: Option<String>,
     policy: Option<String>,
     status: Status,
+    /// How far its parcel has come (`scan`).
+    stage: i8,
     label: Label,
     kept: Kept,
     /// Why the last purchase failed.
@@ -181,11 +184,13 @@ impl Return {
                     remedy: text(of, "remedyId")?,
                     policy: text(metadata, "policyVersion")?,
                     status: Status::Requested,
+                    stage: scan::REQUESTED,
                     ..Self::default()
                 };
             }
             "label-ready.v1" => {
                 self.status = Status::ReadyToShip;
+                self.stage = scan::READY;
                 self.label = Label::Ready;
                 self.failure = None;
                 let kept = |field| Ok(text(of, field)?.filter(|kept| !kept.is_empty()));
@@ -205,7 +210,15 @@ impl Return {
             "carrier-accepted.v1"
             | "in-transit-recorded.v1"
             | "delivered.v1"
-            | "facility-intake-completed.v1" => self.status = Status::InCustody,
+            | "facility-intake-completed.v1" => {
+                self.status = Status::InCustody;
+                self.stage = match name {
+                    "carrier-accepted.v1" => scan::WITH_CARRIER,
+                    "in-transit-recorded.v1" => scan::ON_ITS_WAY,
+                    "delivered.v1" => scan::ARRIVED,
+                    _ => scan::RECEIVED,
+                };
+            }
             "cancelled.v1" | "expired.v1" => self.status = Status::Ended,
             "facility-intake-corrected.v1"
             | "duplicate-intake-scan-observed.v1"
