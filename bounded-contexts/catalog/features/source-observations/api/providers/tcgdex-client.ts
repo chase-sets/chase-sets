@@ -124,7 +124,7 @@ export async function fetchTcgdexSeriesOptions(input: {
   const fetcher = input.fetch ?? globalThis.fetch;
   const connector = requireTcgdexConnector(input.profile);
   const url = tcgdexUrl(connector, connector.endpoints.seriesList, { language: languageCode });
-  const series = await fetchJson<readonly Omit<TcgdexSeries, "sets">[]>(fetcher, url, null);
+  const series = await fetchJson<readonly Omit<TcgdexSeries, "sets">[]>(fetcher, url, "option-query", null);
 
   return series
     .filter(hasId)
@@ -141,21 +141,23 @@ export async function fetchTcgdexExpansionOptions(input: {
   languageCode: string;
   seriesId?: string | null;
   fetch?: typeof globalThis.fetch;
+  onWaiting?: () => void | Promise<void>;
 }): Promise<readonly TcgdexExpansionOption[]> {
   const languageCode = normalizeKey(input.languageCode || "en");
   const seriesId = input.seriesId ? normalizeKey(input.seriesId) : null;
   const fetcher = input.fetch ?? globalThis.fetch;
   const connector = requireTcgdexConnector(input.profile);
+  const patience = input.onWaiting ? createProviderReadPatience(input.onWaiting) : null;
 
   if (seriesId) {
     const url = tcgdexUrl(connector, connector.endpoints.seriesDetail, { language: languageCode, seriesId });
-    const series = await fetchJson<TcgdexSeries>(fetcher, url, null);
+    const series = await fetchJson<TcgdexSeries>(fetcher, url, "option-query", patience);
 
     return series.sets.filter(hasId).map((item) => toExpansionOption(item, series));
   }
 
   const url = tcgdexUrl(connector, connector.endpoints.expansionList, { language: languageCode });
-  const sets = await fetchJson<readonly TcgdexSetBrief[]>(fetcher, url, null);
+  const sets = await fetchJson<readonly TcgdexSetBrief[]>(fetcher, url, "option-query", patience);
 
   return sets.filter(hasId).map((item) => toExpansionOption(item, null));
 }
@@ -230,7 +232,7 @@ export async function fetchTcgdexSetObservationPayloads(input: {
   };
   // Said again while it waits for TCGdex, the progress keeps the job's claim and ends the wait of a stopped one.
   const patience = createProviderReadPatience(() => report(progress));
-  const set = await fetchJson<TcgdexSet>(fetcher, setUrl, patience);
+  const set = await fetchJson<TcgdexSet>(fetcher, setUrl, "import", patience);
   const observedAt = input.observedAt ?? new Date().toISOString();
   const observations: TcgdexObservationPayload[] = [];
   const cards = set.cards ?? [];
@@ -242,7 +244,7 @@ export async function fetchTcgdexSetObservationPayloads(input: {
       language: languageCode,
       cardId: cardBrief.id,
     });
-    const card = await fetchJson<TcgdexCard>(fetcher, cardUrl, patience);
+    const card = await fetchJson<TcgdexCard>(fetcher, cardUrl, "import", patience);
     if (hasCollectorNumber(card)) {
       observations.push(
         ...(await toObservations({
@@ -599,10 +601,11 @@ function toJsonValue(value: unknown): JsonValue {
   return String(value);
 }
 
-/** With patience it is a read of an import, which can wait. A list somebody waits for is asked for once. */
+/** With patience it is a read of an import, which can wait. What somebody waits for on a page is asked for once. */
 async function fetchJson<T>(
   fetcher: typeof globalThis.fetch,
   url: string,
+  purpose: "import" | "option-query",
   patience: ProviderReadPatience | null,
 ): Promise<T> {
   const read = async () => {
@@ -613,7 +616,7 @@ async function fetchJson<T>(
   };
   const { response, body } = patience ? await readProviderPatiently(read, patience) : await read();
   if (response.ok) return body as T;
-  if (!patience && response.status >= 500 && response.status <= 599) {
+  if (purpose === "option-query" && response.status >= 500 && response.status <= 599) {
     throw new CatalogProviderOptionQueryUnavailableError(
       `TCGdex option query failed with upstream HTTP ${response.status}.`,
     );

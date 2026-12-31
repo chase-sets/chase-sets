@@ -1,8 +1,8 @@
-const passingStatuses: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+const passingStatuses: ReadonlySet<number> = new Set([429, 502, 503, 504, 520, 521, 522, 523, 524]);
 const pausesMs = [1_000, 4_000, 15_000] as const;
 /** A provider that asks for a longer pause is not asked again. */
 const longestRequestedPauseMs = 30_000;
-/** All pauses of one import target together, so that a provider that is down for long fails it. */
+/** All pauses of one import target or one list of them together, so that a provider that is down for long fails it. */
 const longestWaitMs = 120_000;
 /** While it waits, an import says that often that it is still there and learns that it was stopped. */
 const stillThereMs = 2_000;
@@ -13,7 +13,7 @@ export type ProviderReadPatience = {
   readonly stillThere: () => Promise<void>;
 };
 
-/** For all reads of one import target. */
+/** For all reads of one import target, or for one list of them. */
 export function createProviderReadPatience(stillThere: () => void | Promise<void> = () => {}): ProviderReadPatience {
   return { waitLeftMs: longestWaitMs, stillThere: async () => stillThere() };
 }
