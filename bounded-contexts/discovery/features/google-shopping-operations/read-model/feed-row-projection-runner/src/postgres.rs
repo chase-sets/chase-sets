@@ -201,6 +201,26 @@ async fn drive<R: Send + 'static>(
     worker.await.map_err(|_| Error::State)?
 }
 
+/// Whether the fact has anything to do: its card has a listing, or an earlier transaction
+/// began this fact's cascade, whose cursor the ordinary path then ends.
+const WORK: &str = r#"SELECT EXISTS (
+       SELECT 1 FROM discovery_market_listings WHERE catalog_catalog_item_id = $1
+     ) OR EXISTS (
+       SELECT 1 FROM event_projection_cascade_progress
+       WHERE projection_key = $2 AND event_id = $3
+     )"#;
+
+async fn has_work(handler: &Handler<'_>, card: &str, row: &Fact) -> Result<bool, Error> {
+    let statement = handler.prepare(WORK).await?;
+    let rows = handler
+        .query(&statement, &[&card, &REPLAY.checkpoint, &row.id])
+        .await?;
+    match rows.as_slice() {
+        [row] => row.try_get(0).map_err(|_| Error::Database),
+        _ => Err(Error::Database),
+    }
+}
+
 struct FeedRows {
     indexing: bool,
 }
@@ -217,6 +237,10 @@ impl Projection for FeedRows {
             // text, or an envelope the runner never builds: stall, not quarantine.
             DecodeError::InvalidPayload(_) | DecodeError::UnknownEvent => Error::State,
         })?;
+        // Most cards have no listing yet when their facts arrive.
+        if !has_work(handler, &plan.catalog_item_id, row).await? {
+            return Ok(());
+        }
         let indexing = self.indexing;
         // Handler::finish derives the page outcome from the saved cursor.
         drive(handler, move |port| {
