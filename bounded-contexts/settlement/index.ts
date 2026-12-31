@@ -13,8 +13,10 @@ import {
   defineBoundedContextModule,
   type BcEventSubscriptionHandler,
 } from "@chase-sets/bounded-context-module";
+import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
 import type { InventoryRecoveredItemValueReportedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { isProjectionInputWithinWaitWindow } from "@chase-sets/primitives/projection-input-wait";
 import contextManifest from "./context.json" with { type: "json" };
 import {
   settlementRetentionExemptions,
@@ -144,6 +146,31 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
           "inventory.recovered-item.value-reported.v1": async (event: Parameters<BcEventSubscriptionHandler>[0]) => {
             const data = event.data as InventoryRecoveredItemValueReportedPayload;
             const coverage = await getProtectionCoverageByRemedy(services.db, data.remedyId);
+            if (!coverage) {
+              const rejection = await services.db.query<{ remedy_id: string }>(
+                `SELECT remedy_id
+                 FROM settlement_protection_coverage_rejections
+                 WHERE remedy_id = $1
+                 LIMIT 1`,
+                [data.remedyId],
+              );
+              if (rejection.rows.length === 0) {
+                if (isProjectionInputWithinWaitWindow(event.timing.recordedAt)) {
+                  throw createProjectionDependencyWaitError(
+                    `Protection coverage for remedy ${data.remedyId} has not been projected yet.`,
+                    String(event.id),
+                  );
+                }
+              }
+            }
+            if (coverage?.status === "reserved") {
+              if (isProjectionInputWithinWaitWindow(event.timing.recordedAt)) {
+                throw createProjectionDependencyWaitError(
+                  `Protection coverage for remedy ${data.remedyId} is not settled yet.`,
+                  String(event.id),
+                );
+              }
+            }
             if (!coverage || coverage.status !== "settled") {
               throw new SettlementDomainError("Recovered value is waiting for its originating settled coverage.");
             }

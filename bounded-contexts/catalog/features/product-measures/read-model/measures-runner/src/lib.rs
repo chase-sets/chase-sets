@@ -7,6 +7,7 @@
 //! node-postgres would bind. See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
@@ -65,6 +66,40 @@ pub const UPSERT_SQL: &str = r#"INSERT INTO catalog_resolved_product_measures (
          measure_snapshot = EXCLUDED.measure_snapshot,
          missing_reason = EXCLUDED.missing_reason,
          updated_at = EXCLUDED.updated_at"#;
+
+/// `UPSERT_SQL` for several products at once, in their order: each parameter lists one
+/// of its values for every product. It must name no product twice (see `batches`).
+pub const BATCH_SQL: &str = r#"INSERT INTO catalog_resolved_product_measures (
+         product_id,
+         catalog_item_id,
+         selected_options,
+         measure_snapshot,
+         missing_reason,
+         updated_at
+       ) SELECT product.id, product.item, product.options::jsonb, product.measure::jsonb, NULL, now()
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[])
+         WITH ORDINALITY AS product(id, item, options, measure, place)
+       ORDER BY product.place
+       ON CONFLICT (product_id) DO UPDATE SET
+         catalog_item_id = EXCLUDED.catalog_item_id,
+         selected_options = EXCLUDED.selected_options,
+         measure_snapshot = EXCLUDED.measure_snapshot,
+         missing_reason = EXCLUDED.missing_reason,
+         updated_at = EXCLUDED.updated_at"#;
+/// The most products one statement writes. A card has about 85.
+const BATCH: usize = 500;
+
+/// The upserts of a replacement as the runs that one statement can write. A list that
+/// names a product twice is written one by one, because the later row replaces the
+/// earlier, and PostgreSQL refuses to change a row twice in one statement.
+pub fn batches(upserts: &[Statement]) -> std::slice::Chunks<'_, Statement> {
+    let mut named = HashSet::new();
+    let once = upserts
+        .iter()
+        .filter_map(|upsert| upsert.values.first()?.as_deref())
+        .all(|product| named.insert(product));
+    upserts.chunks(if once { BATCH } else { 1 })
+}
 
 /// The statement and its binds: `None` is SQL NULL, otherwise the text
 /// node-postgres sends for the incumbent's value.

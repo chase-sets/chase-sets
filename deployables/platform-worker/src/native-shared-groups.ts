@@ -343,6 +343,13 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "pricing",
     reaction: true,
   }),
+  // A reaction: what TCGplayer or eBay sells uses up the quantity a seller typed.
+  "channel-sold": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-channel-sale-quantity-reaction",
+    sourceContextName: "inventory",
+    reaction: true,
+  }),
   "collision-case": Object.freeze({
     targetContextName: "platform-operations",
     projectionName: "support-inventory-hold-collision",
@@ -1107,6 +1114,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "support-affected-line-amount-projection",
     sourceContextNames: Object.freeze(["ordering", "payments"] as const),
   }),
+  "refund-basis": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-order-refund-source-projection",
+    sourceContextNames: Object.freeze(["ordering", "payments"] as const),
+  }),
   "seller-accounts": Object.freeze({
     targetContextName: "checkout",
     projectionName: "checkout-seller-accounts-projection",
@@ -1130,6 +1142,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
   "support-hold": Object.freeze({
     targetContextName: "settlement",
     projectionName: "settlement-support-hold-projection",
+    sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
+  }),
+  "hold-release": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-support-hold-release-projection",
     sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
   }),
   // Reads the worker's marketplace indexing decision, which the host attests.
@@ -1267,6 +1284,22 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-listing-stock-reaction",
     sourceContextNames: Object.freeze(["inventory", "marketplace"] as const),
     furtherContextNames: Object.freeze(["commercial-terms"] as const),
+    reaction: true,
+  }),
+  // A reaction: an order uses up the quantity a seller typed for each of its listings, and gives it back when it is
+  // cancelled.
+  "sold-quantity": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-listing-quantity-reaction",
+    sourceContextNames: Object.freeze(["ordering", "inventory"] as const),
+    reaction: true,
+  }),
+  // A reaction that appends nothing: it keeps the units each listing offers, and gives back an order's claim on
+  // them once Marketplace has counted the order or the order is cancelled.
+  "quantity-claims": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-listing-quantity-reaction",
+    sourceContextNames: Object.freeze(["marketplace", "ordering"] as const),
     reaction: true,
   }),
   // A reaction: a changed fact composes a listing for its channels again, and queues what they should show.

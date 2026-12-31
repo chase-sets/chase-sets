@@ -252,11 +252,12 @@ export function computeSizing(values, nodes, maxNodes) {
   );
   const perNode = previewNodes.map((node) => {
     const available = node.allocatable.memoryMi - (node.nonPreviewRequests?.memoryMi ?? 0);
-    return node.ready === true && available >= namespaceRequestMi ? 1 : 0;
+    return node.ready === true ? Math.max(0, Math.floor(available / namespaceRequestMi)) : 0;
   });
   const maxNodeCount = Number.isInteger(maxNodes) ? maxNodes : Number(maxNodes);
+  // A preview that is still installing has not requested all its memory yet, so each counts as a whole stack.
   const liveN = perNode.reduce(
-    (sum, value, index) => sum + (asArray(previewNodes[index].previewNamespaces).length ? 0 : value),
+    (sum, value, index) => sum + Math.max(0, value - asArray(previewNodes[index].previewNamespaces).length),
     0,
   );
   const maxPerNode = perNode.length ? Math.min(...perNode) : 0;
@@ -264,7 +265,7 @@ export function computeSizing(values, nodes, maxNodes) {
     namespaceRequestMi,
     perNode,
     N: {
-      live: Number.isInteger(maxNodeCount) ? Math.min(liveN, maxNodeCount) : liveN,
+      live: liveN,
       maxNodes: Number.isInteger(maxNodeCount) ? maxPerNode * maxNodeCount : liveN,
     },
   };

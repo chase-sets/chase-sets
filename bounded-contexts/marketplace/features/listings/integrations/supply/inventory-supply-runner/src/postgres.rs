@@ -10,7 +10,7 @@ use chase_sets_projection_runner::{
     Fact, Replay, js,
     postgres::{
         self, Audit, Handler, Projection,
-        append::{Context, Decided, now},
+        append::{Append, Context, Decided, now},
     },
     recovery::Reset,
     time::{self, Parsed},
@@ -87,6 +87,53 @@ const VERSION: &str =
 const CATALOG: &str = "SELECT blueprint_id, category_ids
        FROM marketplace_catalog_items
       WHERE catalog_item_id = $1";
+
+/// The same with whether some of the item's Catalog facts may still be missing: the copy is replayed or lost its
+/// rows, the item's own stream stopped, or no publication of it arrived. One statement, because a reset commits its
+/// mark together with the emptied tables.
+const CATALOG_ARRIVED: &str = "SELECT item.blueprint_id, item.category_ids,
+       COALESCE(item.status, 'draft') = 'draft'
+         OR NOT EXISTS (
+           SELECT 1
+           FROM event_projection_group_generations AS generation
+           WHERE generation.target_context_name = 'marketplace'
+             AND generation.projection_name = 'marketplace-catalog-item-projection'
+             AND generation.state = 'active'
+         )
+         OR EXISTS (
+           SELECT 1
+           FROM unnest(ARRAY['marketplace-catalog-item-projection:catalog:v4']) AS requested(checkpoint_key)
+           LEFT JOIN event_subscription_checkpoints AS checkpoint
+             ON checkpoint.checkpoint_key = requested.checkpoint_key
+           LEFT JOIN event_projection_recovery_markers AS recovery
+             ON recovery.projection_kind = 'subscription'
+            AND recovery.projection_key = requested.checkpoint_key
+           WHERE CASE
+             WHEN checkpoint.last_global_position > 0
+               THEN recovery.last_global_position IS NULL
+                 OR recovery.last_global_position < checkpoint.last_global_position
+             ELSE recovery.last_global_position IS NULL AND (
+               SELECT application.updated_at
+               FROM event_subscription_applications AS application
+               WHERE application.projection_key = requested.checkpoint_key AND application.status = 'applied'
+               ORDER BY application.updated_at
+               LIMIT 1
+             ) IS NOT NULL
+           END
+         )
+         OR EXISTS (
+           SELECT 1
+           FROM event_projection_blocked_streams AS stopped
+           WHERE stopped.projection_key = 'marketplace-catalog-item-projection:catalog:v4'
+             AND stopped.stream_id = 'catalog.item-' || $1::text
+             AND stopped.state IN ('blocked', 'retrying')
+         )
+     FROM (SELECT) AS one
+     LEFT JOIN (
+       SELECT blueprint_id, category_ids, status
+       FROM marketplace_catalog_items
+       WHERE catalog_item_id = $1
+     ) AS item ON true";
 
 const ACCOUNT: &str = "SELECT rating_count_as_seller::bigint, badges
        FROM marketplace_account_pages
@@ -257,7 +304,7 @@ impl Shelf {
     }
 
     /// `reconcileInventoryCapacity`.
-    async fn reconcile(&mut self, handler: &mut Handler<'_>) -> Result<(), Error> {
+    pub async fn reconcile(&mut self, handler: &mut Handler<'_>) -> Result<(), Error> {
         // Chosen before anything is paused: a listing paused here waits for the
         // next fact.
         let waiting: Vec<usize> = (0..self.listings.len())
@@ -284,7 +331,8 @@ impl Shelf {
             if !listing::fit(&active, self.supply) {
                 continue;
             }
-            match recovery(handler, &self.listings[at]).await? {
+            let Held { listing, history } = &self.listings[at];
+            match recovery(handler, listing, history).await? {
                 Recovers::Publish(events) => {
                     self.commit(handler, at, &events).await?;
                     self.active = active;
@@ -355,10 +403,22 @@ impl Shelf {
         told
     }
 
+    /// How many of the item there are to sell, whatever its listings offer.
+    pub fn supply(&self) -> i64 {
+        self.supply
+    }
+
+    /// The caps on sale of the item's listings but `listing`.
+    pub fn beside(&self, listing: &str) -> Vec<i64> {
+        let others = self.listings.iter().map(|held| &held.listing);
+        others
+            .filter(|other| other.id != listing && other.status == Status::Active)
+            .map(|other| other.cap)
+            .collect()
+    }
+
     /// `commitCapacityBoundListingCommand`'s append. Each listing is written at
-    /// most once for a fact, at the version it was read. It goes first: that
-    /// closes its owner predicate before any stream head is locked, as the
-    /// incumbent's append to both does.
+    /// most once for a fact, at the version it was read.
     async fn commit(
         &mut self,
         handler: &mut Handler<'_>,
@@ -368,13 +428,20 @@ impl Shelf {
         let Held { listing, history } = &self.listings[at];
         let context = system(&listing.account);
         let stream = format!("{}{}", listing::STREAM, listing.id);
-        handler
-            .append(&context, &stream, version(history), events)
-            .await?;
         let capacity = self.registration(listing);
-        handler
-            .append(&context, &self.stream, self.version, &capacity)
-            .await?;
+        let writes = [
+            Append {
+                stream: &self.stream,
+                loaded: self.version,
+                events: &capacity,
+            },
+            Append {
+                stream: &stream,
+                loaded: version(history),
+                events,
+            },
+        ];
+        handler.append_all(&context, &writes).await?;
         self.unregistered.clear();
         self.version += i64::try_from(capacity.len()).map_err(|_| Error::State)?;
         Ok(())
@@ -387,9 +454,31 @@ enum Recovers {
     Waits(&'static str),
 }
 
+/// What a native listing, which `history` was folded into, is given to go on
+/// sale again, or to say what it waits for where it cannot yet.
+pub async fn recovered(
+    handler: &Handler<'_>,
+    listing: &Listing,
+    history: &[Fact],
+) -> Result<Vec<Decided>, Error> {
+    Ok(match recovery(handler, listing, history).await? {
+        Recovers::Publish(events) => events.into(),
+        Recovers::Waits(block) => {
+            let paused = |payload| Decided {
+                kind: PAUSED,
+                payload,
+            };
+            listing.blocked(block).map(paused).into_iter().collect()
+        }
+    })
+}
+
 /// `inventoryCapacityRecoveryEvents`.
-async fn recovery(handler: &Handler<'_>, held: &Held) -> Result<Recovers, Error> {
-    let Held { listing, history } = held;
+async fn recovery(
+    handler: &Handler<'_>,
+    listing: &Listing,
+    history: &[Fact],
+) -> Result<Recovers, Error> {
     let Some(price) = listing.price().map_err(stopped)? else {
         return Ok(Recovers::Waits("price-incomplete"));
     };
@@ -449,8 +538,9 @@ pub fn published(listing: &Listing, now: &str) -> Decided {
 }
 
 /// `resolveEvidenceRequirementsForListing` and `evaluateListingReadiness` at
-/// `now`, for the listing `history` was folded into. `None` where the incumbent
-/// throws because it cannot tell what the listing needs.
+/// `now`, for the listing `history` was folded into, which is about to go on sale.
+/// `None` where the incumbent throws because it cannot tell what the listing needs,
+/// or cannot before the item's Catalog facts arrive.
 pub async fn evidence(
     handler: &Handler<'_>,
     listing: &Listing,
@@ -481,7 +571,7 @@ pub async fn evidence(
         snapshot,
         reviews,
         badges,
-    } = required(handler, &offered, now, at).await?;
+    } = required(handler, &offered, now, at, Catalog::Arrived).await?;
     let Some(snapshot) = snapshot else {
         return Ok(None);
     };
@@ -504,10 +594,20 @@ pub struct Offered<'a> {
     pub price: &'a str,
 }
 
+/// How sure Marketplace has to be of the item's Blueprint and Categories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Catalog {
+    /// A rule that asks for one that is not known does not match.
+    Known,
+    /// `requireCatalogFacts`: such a rule stops the listing while one may still
+    /// arrive. For what puts a listing on sale or sells it.
+    Arrived,
+}
+
 /// What the policy asks of a listing, and the seller's standing it was asked
 /// with.
 pub struct Required {
-    /// `None` where the incumbent throws (see `Policy::snapshot`).
+    /// `None` where the incumbent throws (see `Policy::snapshot` and `Policy::awaits`).
     pub snapshot: Option<Snapshot>,
     pub reviews: i64,
     pub badges: Vec<String>,
@@ -520,14 +620,23 @@ pub async fn required(
     offered: &Offered<'_>,
     now: &str,
     at: i64,
+    catalog: Catalog,
 ) -> Result<Required, Error> {
-    let catalog = read(handler, CATALOG, offered.catalog_item).await?;
-    let (blueprint, categories) = match catalog.first() {
+    let known = match catalog {
+        Catalog::Known => CATALOG,
+        Catalog::Arrived => CATALOG_ARRIVED,
+    };
+    let known = read(handler, known, offered.catalog_item).await?;
+    let (blueprint, categories) = match known.first() {
         Some(row) => (
             column::<Option<String>>(row, 0)?,
-            strings(&column::<Value>(row, 1)?),
+            strings(&column::<Option<Value>>(row, 1)?.unwrap_or_default()),
         ),
         None => (None, Vec::new()),
+    };
+    let is_pending = match (catalog, known.first()) {
+        (Catalog::Arrived, Some(row)) => column::<bool>(row, 2)?,
+        _ => false,
     };
     let account = read(handler, ACCOUNT, offered.account).await?;
     let (reviews, badges) = match account.first() {
@@ -546,7 +655,10 @@ pub async fn required(
         reviews,
         badges: &badges,
     };
-    let snapshot = policy.snapshot(&document, &facts, now).map_err(stopped)?;
+    let snapshot = match is_pending && policy.awaits(&facts) != Some(false) {
+        true => None,
+        false => policy.snapshot(&document, &facts, now).map_err(stopped)?,
+    };
     Ok(Required {
         snapshot,
         reviews,
