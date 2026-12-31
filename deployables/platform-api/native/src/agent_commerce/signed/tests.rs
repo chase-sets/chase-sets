@@ -24,7 +24,7 @@ fn headers(input: &str, signature: &str) -> HashMap<&'static str, String> {
     HashMap::from([
         ("Signature-Input", format!(" sig1={input}")),
         ("Signature", format!("other=:AAAA:, sig1=:{signature}:")),
-        ("Content-Digest", format!("SHA-256=:{}:", hash(BODY))),
+        ("Content-Digest", format!("sha-256=:{}:", hash(BODY))),
         ("UCP-Agent", "profile=\"https://agent.example\"".into()),
         ("idempotency-key", "key 1".into()),
         ("host", "shop.test".into()),
@@ -203,6 +203,8 @@ fn a_signed_request_has_four_headers_and_the_digest_of_its_body() {
     let is_whole = |headers: &HashMap<_, _>| asked(headers, |sent| is_of(sent, &hash(BODY)));
     assert_eq!(is_whole(&headers), Ok(()));
     let own = hash(BODY);
+    headers.insert("Content-Digest", format!(" SHA-256=:{own}: "));
+    assert_eq!(is_whole(&headers), Ok(()));
     for other in [
         format!("sha-256=:{}:", hash(b"{}")),
         format!("sha-256=:{}", own),
