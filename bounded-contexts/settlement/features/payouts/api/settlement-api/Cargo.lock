@@ -297,6 +297,7 @@ dependencies = [
  "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-settlement-payout-check-runner",
  "chase-sets-settlement-payout-policy-windows",
+ "chase-sets-settlement-payout-review-hold",
  "chase-sets-settlement-payout-runner",
  "chase-sets-stripe",
  "http",
@@ -343,6 +344,18 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-native-fresh-policy-window",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-payout-review-hold"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

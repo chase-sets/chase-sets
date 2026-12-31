@@ -82,7 +82,8 @@ how a guest's becomes that of an account.
 ## What a change stores
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
-   carries one command, or up to 250. Those that are refused store nothing, and the others go on.
+   carries one command, or up to 250. Those that are refused store nothing, and the others go on. The quantity
+   and the choice of one line are one change: where a part of it is refused, the rest of it is too.
 2. Every request but `merge-to-account` names an `attemptId`. What became of it is one event of a stream of
    its own, `checkout.command-attempt-v1-{fingerprint}`, stored in one transaction with the events of the carts.
    Sent again, to either host, it is answered from that event. With other details it is 409.

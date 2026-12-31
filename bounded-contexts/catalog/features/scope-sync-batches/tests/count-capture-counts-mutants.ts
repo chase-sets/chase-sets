@@ -12,7 +12,7 @@ import { normalizeScopeSyncBatchBudget } from "../domain/batch";
 import * as store from "../read-model/count-capture-store";
 import { createCountCaptureLifecycle } from "../api/count-capture-lifecycle";
 import { collectCountCapturePlannerRead } from "../api/count-capture-context";
-import { decodedReceiptText } from "../domain/preview-probe-receipt";
+import { decodedReceiptText } from "../domain/decoded-receipt-text";
 import { guardDisabledMutant } from "./count-capture-mutants";
 
 type Replacements = readonly (readonly [string, string])[];

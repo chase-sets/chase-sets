@@ -993,6 +993,48 @@ function hasLedgerEntry(entries: readonly WalletLedgerEntry[], ledgerEntryId: Le
   return entries.some((entry) => entry.ledgerEntryId === ledgerEntryId);
 }
 
+/**
+ * The still pending credits of the sale that this refund debit completes the refund of: its order's refund debits,
+ * this one included, reach the order's sale and rebate credits. `listPendingCreditEntriesMaturedBy` applies the same
+ * rule to refunds posted before the wallet did.
+ */
+function pendingCreditsRefundedInFull(state: WalletState, command: PostLedgerEntryCommand): WalletLedgerEntry[] {
+  const { orderId, paymentId } = command;
+  if (command.kind !== "refund" || command.direction !== "debit" || command.fundsStatus !== "available") return [];
+  if (!orderId || !paymentId) return [];
+  const ofSale = state.entries.filter((entry) => entry.orderId === orderId && entry.paymentId === paymentId);
+  const credits = ofSale.filter(
+    (entry) => entry.direction === "credit" && (entry.kind === "sale" || entry.kind === "rebate"),
+  );
+  const refunds = ofSale.filter((entry) => entry.direction === "debit" && entry.kind === "refund");
+  const total = (entries: readonly WalletLedgerEntry[]) =>
+    entries.reduce((sum, entry) => addMoney(sum, entry.amount), "0.00");
+  const refunded = addMoney(total(refunds), normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }));
+  return compareMoney(refunded, total(credits)) >= 0 ? credits.filter((entry) => entry.fundsStatus === "pending") : [];
+}
+
+/**
+ * Pays a full refund from its own sale's pending money first, so the seller's other money never covers it meanwhile.
+ * Only the balance after the whole posting decides the wallet's standing: freeing the credits must not end a debt, or
+ * start its grace period again, when nothing was paid.
+ */
+function decideFullRefundPosting(
+  state: WalletState,
+  command: PostLedgerEntryCommand,
+  refunded: readonly WalletLedgerEntry[],
+): WalletEvent[] {
+  assert(state.accountId !== null, "Wallet must be opened first.");
+  const { accountId } = state;
+  const availableAt = ensureIsoTimestamp(command.postedAt, "Ledger entry posting must record a timestamp.");
+  const freed = refunded.map(
+    ({ ledgerEntryId, amount }): WalletEvent => ({
+      type: "settlement.wallet.ledger-entry-available-recorded",
+      data: { accountId, ledgerEntryId, amount, availableAt },
+    }),
+  );
+  return [...freed, ...decideLedgerEntryPosting(freed.reduce(evolveWallet, state), command, null)];
+}
+
 function negativeBalanceTransitionEvents(
   state: WalletState,
   nextAvailableBalanceAmount: string,
@@ -1148,6 +1190,8 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
     }
     case "PostLedgerEntry": {
       const freshSpend: PrepaidSpendSource = { reserved: [], holdId: null, fresh: true };
+      const refunded = pendingCreditsRefundedInFull(state, command);
+      if (refunded.length > 0) return decideFullRefundPosting(state, command, refunded);
       if (command.spendHoldId === undefined) {
         return decideLedgerEntryPosting(state, command, command.spendFromPrepaid === true ? freshSpend : null);
       }
