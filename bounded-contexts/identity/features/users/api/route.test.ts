@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
+import { TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import type { IdentityApiEnv } from "../../../api";
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import { decideUser, evolveUser, initialUserState } from "../domain/domain";
@@ -143,6 +144,11 @@ describe("confirming a contact method", () => {
   async function confirm(contactMethodId: string, resolvedActor = admin) {
     const commandHandler = vi.fn(async () => ({ version: 2, state: { status: "active" } }));
     const app = buildApp({ commandHandler: commandHandler as never }, undefined, resolvedActor);
+    // The host answers for an id of another kind.
+    app.onError((error, c) => {
+      if (!(error instanceof TypedIdBoundaryDomainError)) throw error;
+      return c.json(error.body, error.status);
+    });
     const path = `/users/${userId}/contact-methods/${encodeURIComponent(contactMethodId)}/verify`;
     return { response: await app.request(path, { method: "POST" }), commandHandler };
   }
