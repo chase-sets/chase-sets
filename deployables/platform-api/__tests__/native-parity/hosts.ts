@@ -9,6 +9,7 @@ import { serve, type ServerType } from "@hono/node-server";
 import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase-sets/auth/server";
 import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
@@ -25,6 +26,7 @@ import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } f
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 
 /** The name both hosts are called by. */
 export const publicHost = "api.test";
@@ -63,16 +65,10 @@ const widgets = [
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
 /**
- * Items are compared by what is stored of their meaning only where a provider is set. Only a search
- * for words would ask it, and no spec may send one.
- */
-const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
-
-/**
  * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
  * is the context in whose database the control tables are, for a test that has them.
  */
-export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiContextName) {
+export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiContextName, embeddingKey?: string) {
   const pools = createPlatformApiPools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
@@ -99,7 +95,7 @@ export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiCon
       moneyMovementGateway: createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
-      searchEmbeddingConfig,
+      ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
       offerLifecycleAdmission: createOfferLifecycleAdmission({
         open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
@@ -135,10 +131,12 @@ export async function startTypeScriptApi(
   projectionInlineApplyEnabled = false,
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
+  embeddingKey?: string,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
+    embeddingKey,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
@@ -243,6 +241,7 @@ export async function nativeHosts(
   databases: Databases,
   upstreamPort: number,
   contexts: string,
+  voyage: Voyage,
   /** As for the TypeScript API. */
   control?: PlatformApiContextName,
 ): Promise<NativeHosts> {
@@ -283,6 +282,9 @@ export async function nativeHosts(
         // It has to be told this. Others go by what the TypeScript API was told: nothing.
         ...(contexts.split(",").includes("realtime") ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" } : {}),
         UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
+        DISCOVERY_QUERY_EMBEDDING_STAND_IN: voyage.address,
+        DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS: String(embeddingWaitMs),
+        VOYAGE_API_KEY: voyageKey,
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...addresses,

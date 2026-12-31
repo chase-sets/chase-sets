@@ -3,8 +3,8 @@ import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, type Bench } from "./bench";
 import { holding, trap, until, type Caught } from "./collections-failures";
 import { send, type Ask, type AskOf } from "./compare";
-import { publicHost } from "./hosts";
 import type { Side } from "./databases";
+import { publicHost } from "./hosts";
 import * as held from "./identity-attempts";
 
 /** What cannot be written, and whether the change is stored all the same. */
@@ -34,21 +34,21 @@ export function writesIn(context: PlatformApiContextName) {
   const stored = (bench: Bench) => held.events(bench, "native", context);
 
   /** One of `deaths`, for a change that the other side answers `done`, or `refused` when its database fails. */
-  async function dies(bench: Bench, [name, write, isStored]: Death, ask: AskOf, refused: number, done = 200) {
+  async function dies(bench: Bench, [name, write, isStored]: Death, asked: AskOf, refused: number, done = 200) {
     const { compare, databases } = bench;
-    const by = (side: Side) => (typeof ask === "function" ? ask(side) : ask);
+    const ask = (side: Side) => (typeof asked === "function" ? asked(side) : asked);
     const native = databases.on("native", context);
     const undo = [await trap(native, !isStored, write)];
     if (!isStored) undo.push(await trap(databases.on("typescript", context), true, write));
     await compare.alone(
       `the other side at ${name}`,
       "typescript",
-      by("typescript"),
+      ask("typescript"),
       "front",
       isStored ? done : refused,
     );
     await holding(native, async (caught) => {
-      const answer = send(bench.native().port, by("native")).then(
+      const answer = send(bench.native().port, ask("native")).then(
         ({ status }) => `answered ${status}`,
         () => null,
       );

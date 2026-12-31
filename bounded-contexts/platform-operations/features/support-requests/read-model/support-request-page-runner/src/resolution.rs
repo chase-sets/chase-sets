@@ -6,7 +6,7 @@ use crate::value::{Js, fields, member, set, text, truthy};
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
-const RESPONSIBILITIES: [&str; 6] = [
+pub const RESPONSIBILITIES: [&str; 6] = [
     "seller",
     "buyer",
     "carrier",
@@ -14,7 +14,7 @@ const RESPONSIBILITIES: [&str; 6] = [
     "shared",
     "undetermined",
 ];
-const EVIDENCE_BASES: [&str; 5] = [
+pub const EVIDENCE_BASES: [&str; 5] = [
     "party-accepted-resolution",
     "deterministic-policy",
     "operator-finding",
@@ -154,6 +154,15 @@ fn check(holds: bool) -> Result<(), Stop> {
     if holds { Ok(()) } else { Err(Stop::Poison) }
 }
 
+/// Who a reason of a flow finds responsible. None for one the flow does not have.
+pub fn responsible(flow: &str, code: &str) -> Option<&'static str> {
+    let (_, reasons) = FLOWS.iter().find(|(name, _)| *name == flow)?;
+    let suffix = code.strip_prefix(flow)?.strip_prefix('.')?;
+    let own = reasons.iter().find(|(name, _)| *name == suffix);
+    own.map(|(_, responsibility)| *responsibility)
+        .or_else(|| SHARED_REASONS.contains(&suffix).then_some("undetermined"))
+}
+
 /// `createSupportResponsibilityFact`: the finding, normalized, or the throw.
 fn finding(flow: Js<'_>, resolution: Js<'_>) -> Result<(String, Value, String), Stop> {
     let responsibility = required(member(resolution, "responsibility")?)?;
@@ -165,20 +174,7 @@ fn finding(flow: Js<'_>, resolution: Js<'_>) -> Result<(String, Value, String), 
     let code = required(member(resolution, "responsibilityReasonCode")?)?;
     // An array names a flow through its text, which this port does not build.
     let flow = text(flow)?;
-    let (_, reasons) = FLOWS
-        .iter()
-        .find(|(name, _)| *name == flow)
-        .ok_or(Stop::Poison)?;
-    let suffix = code
-        .strip_prefix(flow.as_str())
-        .and_then(|rest| rest.strip_prefix('.'))
-        .ok_or(Stop::Poison)?;
-    let found = reasons
-        .iter()
-        .find(|(name, _)| *name == suffix)
-        .map(|(_, responsibility)| *responsibility)
-        .or_else(|| SHARED_REASONS.contains(&suffix).then_some("undetermined"))
-        .ok_or(Stop::Poison)?;
+    let found = responsible(&flow, &code).ok_or(Stop::Poison)?;
     check(found == responsibility)?;
     check(
         !matches!(kind.as_str(), "insufficient-evidence" | "legacy")

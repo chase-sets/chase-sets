@@ -348,4 +348,47 @@ describe("CSAT invitation aggregate", () => {
     });
     expect(decideCsatInvitation(rebuilt, redactionCommand)).toEqual([]);
   });
+
+  it("takes a hold ID again only while that hold is active", () => {
+    const at = { reason: "legal-request", actorId: "usr_security" };
+    const act = (state: CsatInvitationAggregateState, command: CsatInvitationCommand) =>
+      apply(state, decideCsatInvitation(state, command));
+    const place = (holdId: string) =>
+      ({ type: "PlaceCsatResponsePrivacyHold", holdId, ...at, placedAt: "2026-07-14T00:02:00.000Z" }) as const;
+    const release = (holdId: string) =>
+      ({ type: "ReleaseCsatResponsePrivacyHold", holdId, ...at, releasedAt: "2026-07-14T00:04:00.000Z" }) as const;
+    const code = (value: string) => expect.objectContaining({ code: value });
+
+    const held = act(issuedState(), place("hold-1"));
+    expect(decideCsatInvitation(held, place("hold-1"))).toEqual([]);
+    const again = act(act(held, release("hold-1")), place("hold-2"));
+    expect(() => decideCsatInvitation(again, place("hold-1"))).toThrowError(code("privacy-hold-active"));
+    const released = act(again, release("hold-2"));
+    for (const holdId of ["hold-1", "hold-2"])
+      expect(() => decideCsatInvitation(released, place(holdId))).toThrowError(code("privacy-hold-released"));
+    expect(decideCsatInvitation(released, place("hold-3"))).toHaveLength(1);
+  });
+
+  it("answers a repeated redaction only when what it asks for is gone", () => {
+    const redact = (scope: "response-content" | "direct-identifiers" | "all-sensitive", idempotencyKey: string) =>
+      ({
+        type: "RedactCsatResponse",
+        scope,
+        reason: "customer-request",
+        actorId: "usr_privacy",
+        idempotencyKey,
+        redactedAt: "2026-07-14T00:05:00.000Z",
+      }) as const;
+    const issued = issuedState();
+    const partly = apply(issued, decideCsatInvitation(issued, redact("response-content", "redact-01")));
+
+    expect(decideCsatInvitation(partly, redact("response-content", "redact-01"))).toEqual([]);
+    expect(decideCsatInvitation(partly, redact("response-content", "redact-02"))).toEqual([]);
+    for (const scope of ["direct-identifiers", "all-sensitive"] as const)
+      expect(() => decideCsatInvitation(partly, redact(scope, "redact-01"))).toThrowError(
+        expect.objectContaining({ code: "privacy-key-reused" }),
+      );
+    const fully = apply(partly, decideCsatInvitation(partly, redact("direct-identifiers", "redact-02")));
+    expect(decideCsatInvitation(fully, redact("all-sensitive", "redact-01"))).toEqual([]);
+  });
 });

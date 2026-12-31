@@ -4,15 +4,17 @@
 use crate::{
     NAME, account,
     alerts::{Alerts, Change},
-    categories, guest_alerts, items,
+    budget, categories, guest_alerts, items,
     maker::Maker,
-    market, printings, refusal, search, shopping,
+    market, meaning, printings, refusal, search,
+    searching::Searching,
+    shopping,
     shopping_jobs::{self, Work},
     similar,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limiter, Limits, Mount,
-    Projection, Refusals, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limiter, Limits,
+    Mount, Projection, Refusals, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use discovery_seller_overlay::collation::EnglishOfferCollation;
@@ -26,6 +28,7 @@ const SITEMAP_PAGE: &str = "/api/marketplace/sitemap-entities/{kind}/{page}";
 const CATEGORIES: &str = "/api/marketplace/categories";
 const CATEGORY: &str = "/api/marketplace/categories/{slug}";
 const SET: &str = "/api/marketplace/sets/{slug}";
+const ITEMS: &str = "/api/marketplace/items";
 const SUGGEST: &str = "/api/marketplace/items/suggest";
 const CART_PREVIEW: &str = "/api/marketplace/items/bulk-cart-preview";
 const PRINTINGS: &str = "/api/marketplace/items/card-variants";
@@ -110,6 +113,13 @@ const fn change(path: &'static str, access: Access, refusals: Refusals) -> Rule 
     }
 }
 
+const fn may(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
     ($($name:literal: $($source:literal $version:literal),+;)+) => {
@@ -135,6 +145,7 @@ pub static CONTEXT: Context = Context {
             open(CATEGORIES, Waits::All),
             open(CATEGORY, Waits::All),
             open(SET, Waits::All),
+            read(ITEMS, Access::Optional, NONE, Waits::All),
             open(SUGGEST, SUGGESTIONS),
             open(CART_PREVIEW, ITEM_PAGES),
             open(PRINTINGS, ITEM_PAGES),
@@ -177,16 +188,27 @@ pub static CONTEXT: Context = Context {
         },
     },
     reads: &[],
-    settings: &[Setting {
-        name: similar::EMBEDDINGS,
-        is_needed: false,
-    }],
+    settings: &[
+        may(similar::EMBEDDINGS),
+        may(meaning::RESCUE),
+        may(meaning::KEY),
+        may(meaning::MODEL),
+        may(meaning::MOST),
+        may(meaning::LIFE),
+        may(meaning::LIMIT),
+        may(meaning::STAND_IN),
+        may(budget::MOST),
+        may(budget::WINDOW),
+        may(budget::DISABLED),
+        may(budget::ALL_DISABLED),
+    ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     discovery: Pool,
-    collation: EnglishOfferCollation,
+    collation: Arc<EnglishOfferCollation>,
+    searching: Searching,
     by_meaning: bool,
     /// How often guests ask, counted by this process alone.
     guests: Limiter,
@@ -198,9 +220,12 @@ impl Routes {
     /// When the order of English text is not built in. The host builds every context it knows in
     /// its tests, so this never waits for a request.
     fn new(hosted: &Hosted) -> Self {
+        let collation = EnglishOfferCollation::try_new().expect("the order of English text");
+        let collation = Arc::new(collation);
         Self {
             discovery: hosted.database(NAME),
-            collation: EnglishOfferCollation::try_new().expect("the order of English text"),
+            searching: Searching::new(hosted, collation.clone()),
+            collation,
             by_meaning: similar::by_meaning(hosted.setting(similar::EMBEDDINGS)),
             guests: guest_alerts::limiter(),
             limits: hosted.limits.clone(),
@@ -210,16 +235,31 @@ impl Routes {
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move { self.handle(rule, call, acting).await })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn handle(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
         if rule.method == Method::POST {
             return self.change(rule, call).await;
         }
         let (db, query) = (&self.discovery, &call.query);
+        let collation = &*self.collation;
         let given = |name| call.params.get(name);
         match rule.path {
             LISTING => market::listing(db, given("slug")).await,
@@ -229,24 +269,21 @@ impl Routes {
             CATEGORIES => categories::all(db, query).await,
             CATEGORY => categories::single(db, given("slug")).await,
             SET => search::set(db, given("slug")).await,
+            ITEMS => {
+                let who = (call.caller.as_ref(), acting.as_ref());
+                self.searching.items(db, query, who, call.trace).await
+            }
             SUGGEST => search::suggest(db, query).await,
             PRINTINGS => printings::printings(db, query).await,
             CART_PREVIEW => search::bulk_cart_preview(db, query).await,
             SIMILAR => {
                 let (semantic, limit) = (self.by_meaning, query.get("limit"));
-                similar::items(db, &self.collation, semantic, given("id"), limit).await
+                similar::items(db, collation, semantic, given("id"), limit).await
             }
-            ITEM => items::page(db, &self.collation, given("id")).await,
+            ITEM => items::page(db, collation, given("id")).await,
             OVERLAY => {
                 let selected = query.get("selectedListingId");
-                items::overlay(
-                    db,
-                    &self.collation,
-                    call.caller.as_ref(),
-                    given("id"),
-                    selected,
-                )
-                .await
+                items::overlay(db, collation, call.caller.as_ref(), given("id"), selected).await
             }
             RECENT_LISTS => account::recent_lists(db, &call.signed_in()?.account_id).await,
             ALERTS => account::alerts(db, &call.signed_in()?.account_id).await,
@@ -260,7 +297,7 @@ impl Routes {
     }
 
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
-        let (db, collation) = (&self.discovery, &self.collation);
+        let (db, collation) = (&self.discovery, &*self.collation);
         if rule.path == GUEST_ALERTS {
             let kept = guest_alerts::keep(db, collation, &self.guests, &self.limits, call).await;
             return refusal::told(kept);

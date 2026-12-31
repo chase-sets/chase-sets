@@ -369,6 +369,20 @@ pub(crate) fn sends() {
 
 pub(crate) fn finds_no_connection() {
     note(|course| &course.has_no_connection);
+    let _ = LOOKED_IN_VAIN.try_with(|is_so| is_so.store(true, Ordering::Relaxed));
+}
+
+/// What `work` answers, and whether it waited in vain for a connection. For what a host looks up before a
+/// request has its room.
+pub async fn looks<F: Future>(work: F) -> (F::Output, bool) {
+    let work = async {
+        let answer = work.await;
+        (
+            answer,
+            LOOKED_IN_VAIN.with(|is_so| is_so.load(Ordering::Relaxed)),
+        )
+    };
+    LOOKED_IN_VAIN.scope(AtomicBool::new(false), work).await
 }
 
 /// Says that the write being answered changes nothing but its own databases, and that no task of its
@@ -379,6 +393,7 @@ pub fn changes_only_databases() {
 
 tokio::task_local! {
     static SHARE: Arc<Share>;
+    static LOOKED_IN_VAIN: AtomicBool;
 }
 
 impl Share {
@@ -1136,6 +1151,9 @@ mod tests {
         let begin = || async { finds_no_connection() };
         let (_, held) = room.read(begin, || true).await.unwrap();
         assert!(held.left_nothing() && held.had_no_connection());
+
+        assert_eq!(looks(begin()).await, ((), true));
+        assert_eq!(looks(async { 1 }).await, (1, false));
     }
 
     #[tokio::test]
