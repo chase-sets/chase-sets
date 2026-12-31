@@ -13,7 +13,7 @@ export const catalogBulkPromotions: Subject = {
         catalog_reference_types, catalog_reference_records, catalog_items, catalog_item_aliases,
         catalog_reference_record_aliases, catalog_scope_records, catalog_external_catalog_item_references,
         catalog_external_product_references, event_store_events,
-        event_store_streams`,
+        event_store_streams, catalog_provider_option_query_cache`,
       "SELECT, INSERT, UPDATE ON catalog_provider_integration_profile_versions",
       `SELECT, INSERT, DELETE ON catalog_provider_profile_version_sections,
         catalog_provider_profile_version_section_diagnostics`,
