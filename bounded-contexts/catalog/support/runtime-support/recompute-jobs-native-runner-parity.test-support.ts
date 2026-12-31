@@ -18,6 +18,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import {
   all,
@@ -178,7 +179,10 @@ export type Projectors = ReturnType<typeof servicesOf>["projectors"];
 
 /** One of the two copies: its store, its services and the worker's own projection groups. */
 export function copyOf(db: PgTransactionalPool) {
-  const eventStore = createPostgresEventStore({ pool: db });
+  const eventStore = createPostgresEventStore({
+    pool: db,
+    wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "catalog" }),
+  });
   const services = servicesOf(db);
   const groups = (projectors: Projectors = services.projectors) => {
     const entry = {

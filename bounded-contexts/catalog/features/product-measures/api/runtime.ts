@@ -135,8 +135,7 @@ export type ProductMeasureSweepResult = Readonly<{
 /**
  * Publishes the measures that a changed Blueprint, Option or profile gives to items that are already published. No
  * event does that: one Blueprint can cover every single of a game. The worker's `catalog.product-measure-sweep` job
- * runs this in short passes, and the scenario seed runs it to the end. The native version of the job is in
- * support/runtime-support/recompute-jobs-runner.
+ * runs this in short passes, natively too (`recompute-jobs-runner`), and the scenario seed runs it to the end.
  *
  * It notices the change by itself and saves its position after every page, so a pass goes on where the last one
  * stopped and costs one read when nothing changed. It reads the items and their newest publications a page at a time;

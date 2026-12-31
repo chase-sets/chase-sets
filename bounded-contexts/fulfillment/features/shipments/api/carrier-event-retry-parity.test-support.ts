@@ -15,7 +15,6 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as fulfillmentModule } from "../../../index";
-import { createFulfillmentCarrierEventRetryRunners } from "../../../support/runtime-support/worker-jobs";
 import type { CarrierEventRetryProblem, CarrierEventRetryResult } from "../read-model/carrier-event-retry";
 
 const name = "fulfillment_carrier_event_retry_runner_parity";
@@ -218,8 +217,8 @@ export const translated = (receipt: string) =>
 /** The worker's own job over a copy, told as the native one tells of itself. */
 export async function incumbent(db: PgTransactionalPool) {
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  const fulfillment = fulfillmentModule.createServices(createProjectionAwarePool(db));
-  const [runner] = createFulfillmentCarrierEventRetryRunners({
+  const fulfillment = fulfillmentModule.createServices(createProjectionAwarePool(db), {});
+  const [runner] = fulfillmentModule.workerJobFactories.createFulfillmentCarrierEventRetryRunners({
     services: { fulfillment },
     controlPlane: { claimScheduledRunner: async () => true, recordScheduledRunnerCompleted: async () => undefined },
     logger,
