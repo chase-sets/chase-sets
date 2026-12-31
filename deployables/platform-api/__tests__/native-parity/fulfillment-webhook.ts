@@ -13,7 +13,7 @@ import { ago, day, hour } from "./times";
 import { crowded, deaths, writesIn } from "./writes";
 
 const context = "fulfillment";
-const { crowd, gaps } = writesIn(context);
+const { align, crowd, gaps } = writesIn(context);
 const path = "/api/fulfillment/provider/postage/webhooks";
 const table = "fulfillment_postage_provider_events";
 const doors = ["back", "front"] as const;
@@ -363,6 +363,8 @@ export async function failing(bench: Bench) {
     const undo = await Promise.all(sides.map((side) => trap(databases.on(side, context), true, write)));
     await compare.same(`${name} is refused`, 500, delivery(told));
     for (const drop of undo) await drop();
+    // The native host tried more than once.
+    await align(bench);
     const { native } = await compare.same(`${name} was refused`, 200, delivery(told));
     const result = name === "the event" ? "pending" : "dispatched";
     compare.note(`${name} was refused`, resultOf(native.text) === result ? null : native.text);
@@ -392,7 +394,8 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     [
       table,
       "provider_event_id",
-      "to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL)",
+      `to_jsonb(row) - '{claim_token,claim_expires_at}'::text[] || jsonb_build_object('is_claimed', claim_token IS NOT NULL,
+        'payload_hash', CASE WHEN occurred_at = received_at THEN 'of its own time' ELSE payload_hash END)`,
     ],
     ["fulfillment_return_shipment_provider_events", "provider_event_id", "to_jsonb(row)"],
     ["fulfillment_postage_label_operations", "operation_key", "to_jsonb(row)"],
