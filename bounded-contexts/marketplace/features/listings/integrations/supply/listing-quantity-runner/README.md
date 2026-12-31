@@ -2,8 +2,8 @@
 
 The opt-in `native-postgres` feature runs one leased pass, one leased recovery
 step or an operator's blocked-stream retry of two reactions by which a sale uses
-up the quantity a seller typed for a listing. Both are revision 1 and replay-only,
-each under a lease of its own:
+up the quantity a seller typed for a listing, and a cancelled one gives it back.
+Both are revision 1 and replay-only, each under a lease of its own:
 
 - `marketplace-listing-quantity-reaction` for orders, which the worker's host
   serves as `sold-quantity`. Its two subscriptions run in manifest order.
@@ -14,7 +14,7 @@ each under a lease of its own:
 | --------- | --------------------------------------------------------- | ----- |
 | Ordering  | `marketplace-listing-quantity-reaction:ordering:v1`       | 96    |
 | Inventory | `marketplace-listing-quantity-reaction:inventory:v1`      | 97    |
-| Inventory | `marketplace-channel-sale-quantity-reaction:inventory:v1` | 98    |
+| Inventory | `marketplace-channel-sale-quantity-reaction:inventory:v2` | 98    |
 
 Each applies one event a transaction.
 
@@ -30,6 +30,10 @@ Each applies one event a transaction.
   still waits for.
 - A stock change that names a channel's sale and its listing takes the units that
   left stock, unless the seller set the quantity after the channel made the sale.
+- A channel's cancellation of a sale gives those units back in the same way,
+  unless the listing's stream shows that the seller set the quantity after the
+  sale took them. Stock does not change with it, so a listing whose units are not
+  in stock stays off sale for that.
 - After each the item's listings are kept within its stock again.
 
 A listing takes a sale's units once and returns them once: each change names
@@ -55,6 +59,12 @@ are `marketplace-inventory-supply-projection`'s. A channel's sale waits until th
 projection has applied the same stock change. The host follows the projection's
 checkpoint, whoever runs it. A wait quarantines nothing and stops this
 subscription for every seller until the row is there.
+
+A cancellation waits in the same way for the stock change it names. Inventory
+stores that change first, so this group has counted the sale by then, unless it
+blocked the item's stream at the change or before. The cancellation's own stream
+is then blocked too, and nothing else waits. An operator retries the item's stream
+first, then the cancellation's. A later block of the item holds no cancellation.
 
 ## What is different here
 

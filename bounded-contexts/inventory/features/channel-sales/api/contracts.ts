@@ -82,3 +82,8 @@ export type RecordExternalChannelSaleOutcome =
 export type RecordExternalChannelSale = (
   command: RecordExternalChannelSaleCommand,
 ) => Promise<RecordExternalChannelSaleOutcome>;
+
+export type CancelExternalChannelSaleCommand = Pick<RecordExternalChannelSaleCommand, "accountId" | "saleKey">;
+
+/** Safe to repeat, and to call for a sale Inventory never recorded. */
+export type CancelExternalChannelSale = (command: CancelExternalChannelSaleCommand) => Promise<void>;

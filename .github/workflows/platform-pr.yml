@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # A git transfer that receives nothing for two minutes aborts, and actions/checkout fetches again.
-  # The limit stays at 1 byte/s because a healthy fetch sends only short progress lines while the server prepares it.
-  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  # A git transfer that stays below 1 kB/s for two minutes aborts, and actions/checkout fetches again. A healthy
+  # one ends in about a minute at most. A lower limit misses a stalled server that still sends a few bytes.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "120"
 
 jobs:

@@ -1,15 +1,17 @@
 # Postage operation jobs
 
-The opt-in `native-postgres` feature runs two of the worker's scheduled jobs:
+The opt-in `native-postgres` feature runs three of the worker's scheduled jobs:
 
 - `fulfillment.postage-label-void-reconciliation` follows the voids of channel order
   labels. **It buys nothing.**
+- `fulfillment.channel-label-purchase-reconciliation` finishes the purchases of channel
+  order labels and return labels. **It buys nothing.**
 - `fulfillment.postage-operation-reconciliation` finishes the label purchases and voids
   of shipments. **It buys labels**, with the money of the account the host names.
 
-This crate selects neither. A host runs a job by naming it, and names the EasyPost
+This crate selects none. A host runs a job by naming it, and names the EasyPost
 account (`chase_sets_easypost::keep`) before the first pass, and Settlement's database
-for the label voids.
+for the first two.
 
 ## Label voids
 
@@ -46,6 +48,53 @@ A pass names each void it could not settle, by operation and a short code:
 `carrier-unreadable`, `wallet-refused`, `wallet-unavailable`, `record-refused` and
 `record-unavailable`. Each is tried again: after five minutes when the carrier had not
 taken the refund, and after six hours when it had.
+
+## Channel label purchases
+
+A seller buys labels for channel orders in a request that reserves each purchase, asks the
+carrier, charges the seller's wallet and closes the purchase. This job takes the purchases
+that a request left unfinished for five minutes, 50 of the orders' own labels and 50 return
+labels at most:
+
+- One whose label is stored (`provider-succeeded`) is charged and closed. The carrier is not
+  asked.
+- One that was being asked for (`invoking`) when its claim lapsed becomes `ambiguous`.
+- One that is `ambiguous` is asked about by its one shipment. A label there is recorded and
+  charged, unless its postage was refunded: then the purchase closes without a charge. While
+  a refund is undecided, and while there is no label, it stays as it is.
+- A label that came without the insurance asked for is never charged. The purchase closes and
+  the void of the label is reserved, both or neither, and the carrier is asked for the refund.
+  The platform bears one that the carrier refuses.
+- One that began to close finishes closing: its hold goes back first.
+- A return label, or another label for an order, that was confirmed 15 minutes ago and never
+  started is closed (`review-expired`).
+
+What is charged or returned is recorded as the seller's who confirmed the purchase. A wallet
+entry and a hold are named by the purchase, so a pass that ends anywhere charges it once.
+With a test key no wallet is read or written: its purchases never held anything.
+
+It differs from the incumbent:
+
+- Purchases are followed one at a time, an order's own and a return label in turn. Those the
+  carrier has to be asked about come last, so one that does not answer keeps none of
+  the others waiting. The incumbent follows four at once, in the order they were last touched.
+- A pass starts no purchase after its first ten seconds, and does not ask for the refund of a
+  label it gave back later than that. The label void job asks then.
+- A stored request, confirmation or label that lacks something the incumbent always writes is
+  left before the wallet or the carrier is asked. The incumbent may fail later. It takes a
+  package that does not say what kind of mailpiece it is for a letter and finishes it; every
+  confirmation has said so since the first.
+- A commit in Fulfillment's database that is not confirmed ends the pass, and the purchases
+  after it wait for the next. The incumbent goes on with them.
+- The void of a label given back is always a new one. The incumbent would take one the
+  purchase already had; only a label that was charged gets one otherwise.
+
+A pass names each purchase it could not finish, by operation and a short code. Beside those of
+the label voids there are `confirmation-unreadable`, `confirmation-incomplete`,
+`label-not-recorded`, `carrier-not-askable`, `shipment-mismatch` and `close-unfinished`. It also
+names those it was done with that an operator should know of: `outcome-unknown` and
+`refund-undecided` when nobody has known for a day, `label-refunded`,
+`charged-after-hold-ended`, and `label-uninsured` with the order's record.
 
 ## Shipments' postage operations
 
@@ -160,7 +209,7 @@ names the void if it could not be settled.
 ## Evidence and cutover
 
 `deployables/platform-worker/__tests__/native-label-void-job-parity.db.test.ts` runs the
-job against the incumbent over two copies of the deployed Fulfillment and Settlement
+label void and label purchase jobs against the incumbent over two copies of the deployed Fulfillment and Settlement
 schemas, with one stand-in for EasyPost on the same machine. It compares what each asks,
 the operations and wallet facts they record, the row count of every table and the
 schedule. `native-postage-operation-job-parity.db.test.ts` does the same for shipments'
@@ -170,8 +219,11 @@ or sold without their insurance, stored answers, contradicting records, lapsed c
 a handover and handback. They are the worker's tests because only a deployable may use the
 EasyPost adapter.
 
-For the label voids the host binds Fulfillment, Settlement and the control plane. The
-Fulfillment role needs SELECT and UPDATE on `fulfillment_postage_label_operations`. The Settlement role needs:
+For the label voids and the label purchases the host binds Fulfillment, Settlement and the
+control plane. The Fulfillment role needs SELECT and UPDATE on
+`fulfillment_postage_label_operations`. For the purchases it also needs INSERT there, and
+SELECT on `event_store_events` and
+`fulfillment_channel_fulfillment_record_tenant_resolutions`. The Settlement role needs:
 
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
