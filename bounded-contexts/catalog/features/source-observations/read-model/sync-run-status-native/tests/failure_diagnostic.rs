@@ -1,6 +1,9 @@
 use catalog_source_observation_run_status::{
     ChildStatus, RunStatus,
     failure_diagnostic::{FailureChild, FailureResult, PlannedUnit, terminal_failure_diagnostic},
+    import_credits::{
+        ASKED_UNKNOWN, COST_UNKNOWN, MONTH_UNKNOWN, is_refusal, over_batch, over_month,
+    },
 };
 use serde::Deserialize;
 
@@ -110,4 +113,65 @@ fn refuses_unstructured_labels_in_a_fallback() {
         terminal_failure_diagnostic(RunStatus::Cancelled, None, &[child]).as_deref(),
         Some("Scope Sync Run ended cancelled."),
     );
+}
+
+fn unasked(words: &str) -> FailureChild<'_> {
+    FailureChild {
+        status: ChildStatus::Failed,
+        planned_unit: PlannedUnit::from_plan("scrydex", "scrydex:one-piece:single-card"),
+        link_error: Some(words),
+        job_error: None,
+        result: None,
+    }
+}
+
+#[test]
+fn says_why_an_import_was_refused_if_nothing_else_went_wrong() {
+    let (batch, month) = (over_batch(2, 3, 2), over_month(2, 1));
+    let ended = |status| FailureChild {
+        status,
+        planned_unit: PlannedUnit::from_plan("tcgdex", "tcgdex:pokemon:single-card"),
+        link_error: None,
+        job_error: Some("something else"),
+        result: None,
+    };
+    let told = |children: &[FailureChild<'_>]| {
+        terminal_failure_diagnostic(RunStatus::Partial, None, children).unwrap()
+    };
+    assert_eq!(told(&[unasked(&batch), unasked(&month)]), batch);
+    assert_eq!(
+        told(&[ended(ChildStatus::Completed), unasked(&month)]),
+        month
+    );
+    // Another failure is told as before, and so is a refusal of a job that was asked for.
+    let summary = "Scope Sync Run ended partial: scrydex / scrydex:one-piece:single-card (failed).";
+    assert_eq!(
+        told(&[unasked(&batch), ended(ChildStatus::Failed)]),
+        summary
+    );
+    let asked = FailureChild {
+        job_error: Some("something else"),
+        ..unasked(&batch)
+    };
+    assert_eq!(told(&[asked]), summary);
+    assert_eq!(told(&[unasked("Provider failed.")]), summary);
+}
+
+#[test]
+fn a_refusal_is_known_by_its_whole_text() {
+    let (batch, month) = (over_batch(2, 3, 2), over_month(2, 0));
+    for words in [COST_UNKNOWN, ASKED_UNKNOWN, MONTH_UNKNOWN, &batch, &month] {
+        assert!(is_refusal(words), "{words}");
+        assert!(!is_refusal(&format!("{words} ")), "{words}");
+        assert!(!is_refusal(&format!("It said: {words}")), "{words}");
+    }
+    for words in [
+        "",
+        "This import takes some Scrydex requests, and 1 are left this month.",
+        "This import takes 2 Scrydex requests, and  are left this month.",
+        "This import takes 2 Scrydex requests. The batch may make 3 and has used -1.",
+        "This import takes 2 Scrydex requests. The batch may make 3.",
+    ] {
+        assert!(!is_refusal(words), "{words}");
+    }
 }
