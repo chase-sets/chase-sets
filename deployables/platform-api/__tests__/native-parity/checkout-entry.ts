@@ -187,11 +187,10 @@ export async function ofCarts(bench: Bench) {
   ];
   await fill(bench, accounts.stranger, twice);
   const ofOne = { source: await judge(bench, "stranger") };
-  const once = idOf(
-    await told(bench, "a cart with two lines of one Listing", 201, begin(bench, ofOne), listing(wares.plain)),
-  );
+  const ofTwo = "a cart with two lines of one Listing";
+  const once = idOf(await told(bench, ofTwo, 201, begin(bench, ofOne), `"status":"started"`));
   begun.push(once);
-  await compare.same("a cart with two lines of one Listing, as it is told", 200, bench.at(at(once), "stranger"));
+  await told(bench, `${ofTwo}, as it is told`, 200, bench.at(at(once), "stranger"), listing(wares.plain));
   await fill(bench, accounts.stranger, [cartLine(accounts.stranger, 611, "unsold", 1)]);
   const unsold = begin(bench, { source: await judge(bench, "stranger") });
   await told(bench, "a cart of what nobody sells", 400, unsold, "unresolved_fulfillment");
