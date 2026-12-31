@@ -3,7 +3,7 @@
 
 use crate::{Stop, count, list, not_found, objects, one};
 use chase_sets_api_mounts::{Failed, Page, money};
-use chase_sets_event_store::{DbError, Param, Row, Session, StoreError, Type, column};
+use chase_sets_event_store::{DbError, Session, StoreError, Type, fold_stream};
 use chase_sets_projection_runner::js;
 use chase_sets_settlement_fulfillment_source_runner::wallet::{Wallet, stream};
 use serde_json::{Value, json};
@@ -116,10 +116,6 @@ pub async fn read(db: &mut Session, account: &str) -> Result<Value, DbError> {
     }))
 }
 
-/// A page of the wallet's own stream after a version.
-const HISTORY: &str = "SELECT stream_version, event_type, payload FROM event_store_events \
-    WHERE stream_id = $1 AND stream_version > $2 ORDER BY stream_version LIMIT 500";
-
 /// `GET /wallet`: the wallet, and the one figure a page can offer for a purchase.
 pub async fn own(db: &mut Session, account: &str) -> Result<Value, Stop> {
     let mut wallet = read(db, account).await?;
@@ -141,35 +137,13 @@ pub async fn spendable(db: &mut Session, wallet: &Value) -> Result<String, Stop>
 /// `loadWalletState`: a wallet as its own stream has it, with the version of its last event. Nobody has opened
 /// one without events.
 pub async fn folded(db: &mut Session, account: &str) -> Result<(Wallet, i64), StoreError> {
-    let stream = stream(account);
-    let (mut wallet, mut version) = (Wallet::default(), 0_i64);
-    loop {
-        let after = version;
-        let params: [Param<'_>; 2] = [(&stream, Type::TEXT), (&after, Type::INT8)];
-        // A wallet's history can be long, so nothing of a page is kept once it is read.
-        let read = |rows: Vec<Row>| {
-            for row in &rows {
-                let (next, kind, payload) = event(row).map_err(StoreError::Db)?;
-                wallet
-                    .apply(&kind, &payload)
-                    .map_err(|_| StoreError::History)?;
-                version = next;
-            }
-            Ok::<_, StoreError>(())
-        };
-        db.query_into(HISTORY, &params, read)
-            .await
-            .map_err(StoreError::Db)??;
-        if version == after {
-            return Ok((wallet, version));
-        }
-    }
+    let mut wallet = Wallet::default();
+    let version = fold_stream(db, &stream(account), |kind, payload| {
+        wallet.apply(kind, payload).map_err(|_| StoreError::History)
+    });
+    let version = version.await.map_err(StoreError::Db)??;
+    Ok((wallet, version))
 }
-
-fn event(row: &Row) -> Result<(i64, String, Value), DbError> {
-    Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?))
-}
-
 /// `listWalletEntries`: as operators read them.
 pub async fn entries(db: &mut Session, account: &str, page: Page) -> Result<Value, DbError> {
     let total = count(db, ENTRY_COUNT, &[(&account, Type::TEXT)]).await?;

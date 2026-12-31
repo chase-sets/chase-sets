@@ -58,7 +58,7 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
         for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
             assert_eq!(is_native(&proven, method, path), has_account, "{path}");
             // Proofs of Stripe's test mode have to be known of.
-            let needs_proofs = *path == chase_sets_payments_api::SETUPS
+            let needs_proofs = chase_sets_payments_api::MAKING.contains(path)
                 || chase_sets_settlement_api::SESSIONS.contains(path);
             let is_known = is_live || !needs_proofs;
             let here = has_account && is_known;

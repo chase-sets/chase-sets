@@ -4,8 +4,10 @@
 use crate::{
     NAME,
     availability::{self, Rules},
+    changes::{Changer, grant},
     checkout::Checkout,
-    chosen, fees, funding,
+    chosen, fees,
+    funding::{self, till::Till},
     methods::{self, View},
     orders, payments, refreshed, removed, resumed,
     setups::Desk,
@@ -13,7 +15,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit, Mount,
-    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, proofs,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce, proofs,
     sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
@@ -21,7 +23,7 @@ use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
 use chase_sets_stripe::Stripe;
-use http::Method;
+use http::{Method, StatusCode};
 use std::sync::Arc;
 
 const ORDER_INPUTS: &str = "/api/marketplace/account/order-inputs";
@@ -36,13 +38,13 @@ const PAYMENT: &str = "/api/marketplace/account/payments/{id}";
 const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
 const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 const FUNDING: &str = "/api/marketplace/account/wallet-fundings/{fundingId}";
+const CHECK: &str = "/api/marketplace/account/wallet-fundings/{fundingId}/check";
+const REFUNDS: &str = "/api/marketplace/account/wallet-fundings/{fundingId}/refunds";
 const DEFAULT: &str = "/api/marketplace/account/payment-methods/{instrumentId}/default";
 const REMOVE: &str = "/api/marketplace/account/payment-methods/{instrumentId}/remove";
 const REFRESH: &str = "/api/marketplace/account/payment-methods/reconcile";
-/// Where the setup of another method begins. What is made at Stripe while a proof of its test mode is under way is left
-/// to the TypeScript API, so where the account there is one for tests this needs [the database](proofs::CONTROL) that
-/// says so.
-pub const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-sessions";
+/// Where the setup of another method begins.
+const SETUPS: &str = "/api/marketplace/account/payment-methods/setup-sessions";
 const SETUP_OVER: &str =
     "/api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile";
 
@@ -57,7 +59,15 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::POST, SETUPS),
     (Method::POST, SETUP_OVER),
     (Method::POST, RESUME),
+    (Method::POST, FUNDINGS),
+    (Method::POST, CHECK),
+    (Method::POST, REFUNDS),
 ];
+
+/// The `POST`s of those that have Stripe make something a buyer goes on with. What is made while a proof of Stripe's
+/// test mode is under way belongs to that proof, so where the account there is one for tests these need
+/// [the database](proofs::CONTROL) that says so.
+pub const MAKING: &[&str] = &[SETUPS, FUNDINGS];
 
 /// A read of a payment that also asks Stripe how it stands. The host answers it when it has an account there, and
 /// leaves it to the TypeScript API otherwise.
@@ -95,16 +105,22 @@ const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
 }
 
 /// Refused with a code alone.
+const UNTOLD: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
+};
+
 const fn of_fundings(path: &'static str) -> Rule {
     Rule {
-        method: Method::GET,
-        path,
-        access: BUYER,
-        refusals: Refusals {
-            signed_out: None,
-            forbidden: None,
-        },
-        waits: Waits::All,
+        refusals: UNTOLD,
+        ..read(path, BUYER, Waits::All)
+    }
+}
+
+const fn change_of_fundings(path: &'static str) -> Rule {
+    Rule {
+        refusals: UNTOLD,
+        ..change(path)
     }
 }
 
@@ -170,6 +186,9 @@ pub static CONTEXT: Context = Context {
             of_fundings(FUNDINGS),
             of_fundings(AVAILABILITY),
             of_fundings(FUNDING),
+            change_of_fundings(FUNDINGS),
+            change_of_fundings(CHECK),
+            change_of_fundings(REFUNDS),
             change(DEFAULT),
             change(REMOVE),
             change(REFRESH),
@@ -186,10 +205,7 @@ pub static CONTEXT: Context = Context {
                 method: Method::POST,
                 path: WEBHOOK,
                 access: Access::Open,
-                refusals: Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
+                refusals: UNTOLD,
                 waits: Waits::None,
             },
         ],
@@ -286,6 +302,8 @@ impl Answers for Routes {
                 SETUPS => self.desk()?.begin(call, acting).await,
                 SETUP_OVER => self.desk()?.finish(call).await,
                 RESUME => resumed::resume(db, stripe()?, call).await,
+                CHECK | REFUNDS => self.fund(rule, call, acting).await,
+                FUNDINGS if rule.method == Method::POST => self.fund(rule, call, acting).await,
                 WEBHOOK => self.hear(call).await,
                 _ => self.handle(rule, call).await,
             }
@@ -301,6 +319,45 @@ impl Routes {
             stripe: stripe()?,
             sites: self.sites,
             publishable_key: self.publishable_key.as_deref(),
+        })
+    }
+
+    /// A person adds money by card, asks how that stands or has some paid back. An agent may only read.
+    async fn fund(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<&Acting>,
+    ) -> Result<Answer, Failed> {
+        // Stripe is asked for something only once that is stored, and otherwise only read.
+        changes_only_databases();
+        if grant(acting).is_some() {
+            let (status, code) = (StatusCode::FORBIDDEN, "funding_agent_forbidden");
+            return Ok(Answer::refused(status, code, None));
+        }
+        let till = Till {
+            payments: &self.payments,
+            settlement: &self.settlement,
+            identity: &self.identity,
+            terms: &self.terms,
+            control: self.control.as_ref(),
+            stripe: stripe()?,
+            rules: &self.funding,
+            publishable_key: self.publishable_key.as_deref(),
+            context: Changer::of(&self.payments, &call)?.context,
+            commits: call.commits,
+        };
+        let id = call.params.get("fundingId");
+        if rule.path == CHECK {
+            return till.check(id).await;
+        }
+        let body = match call.body.read().await {
+            Ok(body) => coerce::parse(&body).unwrap_or_default(),
+            Err(refused) => return Ok(refused),
+        };
+        Ok(match rule.path {
+            REFUNDS => till.refund(id, &body).await,
+            _ => till.create(&body).await,
         })
     }
 
@@ -372,7 +429,7 @@ mod tests {
     use super::*;
     use crate::changes;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
-    use http::{HeaderMap, StatusCode};
+    use http::HeaderMap;
     use std::{collections::HashMap, time::Duration};
 
     /// What a route answers over databases that never do.

@@ -14,6 +14,7 @@ chase-sets-commercial-terms-public-fee-windows = { path = "../../../../../commer
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-payments-payment-outcome-runner = { path = "../payment-reconciliation-runner" }
 chase-sets-payments-refund-effect-runner = { path = "../../../refunds/integrations/refund-effect-runner" }
+chase-sets-payments-wallet-funding-outcome-runner = { path = "../../../wallet-funding/api/wallet-funding-reconciliation-runner" }
 chase-sets-payments-wallet-funding-runner = { path = "../../../wallet-funding/read-model/wallet-funding-runner" }
 chase-sets-marketplace-public-gallery = { path = "../../../../../marketplace/features/listings/domain/native-public-gallery" }
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }

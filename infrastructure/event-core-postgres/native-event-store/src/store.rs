@@ -2,7 +2,7 @@
 
 use crate::{
     create_id,
-    pool::{DbError, Param, Session},
+    pool::{DbError, Param, Session, column},
     room::Weight,
     wakes::announce,
 };
@@ -32,6 +32,8 @@ const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, strea
 const READ: &str = "SELECT event_id, stream_version, global_position, event_type, payload, COALESCE(metadata, '{}'::jsonb) AS metadata, performed_by_user_id, for_account_id FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2 ORDER BY stream_version LIMIT $3";
 /// [`READ`] with the rest of what an event's row says. The times are as `toISOString` writes them.
 const READ_WHOLE: &str = "SELECT event_id, stream_version, global_position, event_type, payload, COALESCE(metadata, '{}'::jsonb) AS metadata, performed_by_user_id, for_account_id, tenant_id, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS occurred_at, to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS recorded_at FROM event_store_events WHERE stream_id = $1 AND stream_version >= $2 ORDER BY stream_version LIMIT $3";
+/// A page of what a stream says, without who said it.
+const READ_FACTS: &str = "SELECT stream_version, event_type, payload FROM event_store_events WHERE stream_id = $1 AND stream_version > $2 ORDER BY stream_version LIMIT 500";
 const HEAD: &str = "SELECT current_version FROM event_store_streams WHERE stream_id = $1";
 
 /// Who appends, for whom, and the trace of the request that asked.
@@ -231,6 +233,39 @@ pub async fn read_to_head(
         return Err(StoreError::History);
     }
     Ok(history)
+}
+
+/// Gives `read` the type and the payload of every event of a stream in order, and answers the version of the
+/// last, or 0 for a stream that has never been written. Nothing of a page is kept once it is read, so a history
+/// of any length can be folded into something small. What `read` refuses ends it.
+pub async fn fold_stream<E>(
+    session: &mut Session,
+    stream: &str,
+    mut read: impl FnMut(&str, &Value) -> Result<(), E>,
+) -> Result<Result<i64, E>, DbError> {
+    let mut version = 0_i64;
+    loop {
+        let after = version;
+        let params: [Param<'_>; 2] = [(&stream, Type::TEXT), (&after, Type::INT8)];
+        let page = |rows: Vec<tokio_postgres::Row>| {
+            for row in &rows {
+                version = column(row, 0)?;
+                let (kind, payload): (&str, Value) = (column(row, 1)?, column(row, 2)?);
+                if let Err(refused) = read(kind, &payload) {
+                    return Ok(Err(refused));
+                }
+            }
+            Ok(Ok(()))
+        };
+        let folded: Result<Result<(), E>, DbError> =
+            session.query_into(READ_FACTS, &params, page).await?;
+        if let Err(refused) = folded? {
+            return Ok(Err(refused));
+        }
+        if version == after {
+            return Ok(Ok(version));
+        }
+    }
 }
 
 async fn pages<T>(

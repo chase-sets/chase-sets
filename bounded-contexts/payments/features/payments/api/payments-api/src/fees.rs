@@ -25,7 +25,7 @@ pub(crate) const LAUNCHED_AT: &str = "2026-05-03T00:00:00.000Z";
 pub(crate) const VERSION: &str = "marketplace-checkout-fee-v1";
 /// `marketplaceCheckoutFeePaymentMethodCategories`
 pub(crate) const METHODS: [&str; 3] = [CARD, "bank-account", CREDIT];
-const CARD: &str = "card";
+pub(crate) const CARD: &str = "card";
 pub(crate) const CREDIT: &str = "platform-credit";
 
 /// Reads Commercial Terms' database.
@@ -129,35 +129,37 @@ impl<'a> Costs<'a> {
 
 /// `quoteMarketplaceCheckoutFee` for every method, when no part of the amount is paid from a balance.
 pub(crate) fn quotes(policy: &Value, amount: i64) -> Result<Vec<Value>, Failed> {
-    let beyond = || Failed("a fee is more than money can be".into());
-    let fee = |method: &str| Costs::of(policy, method)?.fee(amount).ok_or_else(beyond);
-    let quote = |method: &&str| {
-        let method = if amount == 0 { CREDIT } else { method };
-        let charged = fee(method)?;
-        let saved = match amount {
-            0 => 0,
-            _ => (fee(CARD)? - charged).max(0),
-        };
-        let total = money::amount(money::within(amount + charged).ok_or_else(beyond)?);
-        let (amount, charged) = (money::amount(amount), money::amount(charged));
-        let fingerprint = [
-            VERSION, method, &amount, "0.00", &amount, &charged, &total, &total,
-        ];
-        Ok(json!({
-            "payment_method_category": method,
-            "external_basis_amount": amount,
-            "marketplace_checkout_fee_amount": charged,
-            "marketplace_checkout_fee_reduction_amount": money::amount(saved),
-            "total_amount": total,
-            "processor_amount": total,
-            "policy_version": VERSION,
-            "quote_fingerprint": fingerprint.join("|"),
-            "quoted_at": now(),
-        }))
-    };
+    let quote = |method: &&str| quote(policy, method, amount);
     METHODS.iter().map(quote).collect()
 }
 
+/// The same for one of them.
+pub(crate) fn quote(policy: &Value, method: &str, amount: i64) -> Result<Value, Failed> {
+    let beyond = || Failed("a fee is more than money can be".into());
+    let fee = |method: &str| Costs::of(policy, method)?.fee(amount).ok_or_else(beyond);
+    let method = if amount == 0 { CREDIT } else { method };
+    let charged = fee(method)?;
+    let saved = match amount {
+        0 => 0,
+        _ => (fee(CARD)? - charged).max(0),
+    };
+    let total = money::amount(money::within(amount + charged).ok_or_else(beyond)?);
+    let (amount, charged) = (money::amount(amount), money::amount(charged));
+    let fingerprint = [
+        VERSION, method, &amount, "0.00", &amount, &charged, &total, &total,
+    ];
+    Ok(json!({
+        "payment_method_category": method,
+        "external_basis_amount": amount,
+        "marketplace_checkout_fee_amount": charged,
+        "marketplace_checkout_fee_reduction_amount": money::amount(saved),
+        "total_amount": total,
+        "processor_amount": total,
+        "policy_version": VERSION,
+        "quote_fingerprint": fingerprint.join("|"),
+        "quoted_at": now(),
+    }))
+}
 #[cfg(test)]
 mod tests {
     use super::*;

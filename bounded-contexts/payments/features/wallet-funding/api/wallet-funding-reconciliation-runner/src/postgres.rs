@@ -1,10 +1,9 @@
 use crate::{
     Answer, Funding, Refused, Seen,
-    refund::{
-        How, NO_AUTHORITY, Next, REFUSED_BY_AUTHORITY, UNKNOWN_AT_PROVIDER, UNPROVEN, definite,
-    },
+    refund::{NO_AUTHORITY, Next, REFUSED_BY_AUTHORITY},
+    seen,
 };
-use chase_sets_payments_wallet_funding_runner::{FUNDING_STREAM, REFUND_FAILED, REFUNDED};
+use chase_sets_payments_wallet_funding_runner::FUNDING_STREAM;
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
     Handler,
@@ -15,15 +14,12 @@ use chase_sets_projection_runner::postgres::{
 use chase_sets_settlement_fulfillment_source_runner::{
     Stop,
     postgres::stopped,
-    wallet::{
-        self, Wallet,
-        refund::{Evidence, Failure, Refund, Report},
-    },
+    wallet::{self, Wallet, refund::Refund},
 };
 use chase_sets_stripe::{
     Stripe,
     payments::{Outcome, Payment},
-    refunds::{Lookup, NewRefund, NotMade},
+    refunds::{Lookup, NewRefund},
 };
 use serde_json::Value;
 use std::{num::NonZeroU32, sync::OnceLock, time::Duration};
@@ -335,13 +331,7 @@ impl Item<'_, '_> {
         payment: &Payment,
         seen: Option<Seen>,
     ) -> Result<(), Fault> {
-        let answer = Answer {
-            reference: &payment.reference,
-            seen,
-            amount: payment.amount,
-            currency: payment.currency.as_deref(),
-            returned: payment.returned.is_some(),
-        };
+        let answer = Answer::of(payment, seen);
         let at = now()?;
         let observed = self.record(held, |funding| funding.observe(&answer, &at));
         if let Some(uncounted) = observed.await? {
@@ -416,23 +406,8 @@ impl Item<'_, '_> {
     async fn prove(&mut self, id: &str) -> Result<(), Fault> {
         let found = self.look(id, None).await?;
         let at = now()?;
-        let proved = |funding: &mut Funding| {
-            match &found {
-                Lookup::Absent { evidence, refunds } => {
-                    return funding.not_made(id, evidence, refunds, &at);
-                }
-                // It is there after all, and how it stands decides, once that is known.
-                Lookup::Found(refund) => {
-                    funding.looked_up(id, refund, &at)?;
-                    if !funding.unknown(id)? {
-                        return Ok(());
-                    }
-                }
-                Lookup::Unclear => {}
-            }
-            funding.except(id, UNPROVEN, &at)
-        };
-        self.record(true, proved).await
+        self.record(true, |funding| funding.proved(id, &found, &at))
+            .await
     }
 
     /// Has Settlement set a refund's money aside. The reservation, or None once it is
@@ -492,20 +467,7 @@ impl Item<'_, '_> {
         };
         let answer = self.stripe.refund(&refund).await;
         let at = now()?;
-        let rejected = self.record(false, |funding| match &answer {
-            Ok(made) => {
-                funding.answered(id, &made.reference, made.status, &at)?;
-                Ok(false)
-            }
-            Err(NotMade::Rejected(rejection)) if definite(rejection) => {
-                funding.reject(id, rejection, &at)?;
-                Ok(funding.next(id)? == Next::Prove)
-            }
-            Err(_) => {
-                funding.except(id, UNKNOWN_AT_PROVIDER, &at)?;
-                Ok(false)
-            }
-        });
+        let rejected = self.record(false, |funding| funding.submitted(id, &answer, &at));
         // Without the time to read the list now, the next pass does.
         if rejected.await? && self.in_time().is_ok() {
             self.prove(id).await?;
@@ -519,72 +481,19 @@ impl Item<'_, '_> {
         let Some(owed) = self.record(true, |funding| funding.owed(id)).await? else {
             return Ok(());
         };
-        let refund = Refund {
-            funding: self.id,
-            refund: id,
-            cents: owed.money.cents,
-        };
-        let account = &owed.money.account;
-        let done = match &owed.how {
-            _ if !self.prepaid => false,
-            How::Commit { reference } => {
-                self.commit(account, &refund, &owed.reservation, reference)
+        let (account, of) = (&owed.money.account, (self.id, id));
+        let mut done = self.prepaid;
+        for step in owed.steps() {
+            done = done
+                && self
+                    .settlement(
+                        account,
+                        |wallet, at| owed.decide(step, of, wallet, at),
+                        |wallet| owed.is_done(step, of, wallet),
+                    )
                     .await?
-            }
-            // The failure may have arrived before the success was committed, and only what
-            // was taken is given back.
-            How::Credit {
-                reference,
-                reason,
-                transaction,
-            } => {
-                let fact = format!("{REFUND_FAILED}:{}:{id}", self.id);
-                let report = Report {
-                    refund,
-                    reservation: &owed.reservation,
-                    reference,
-                    fact: &fact,
-                };
-                let failure = Failure {
-                    reason: reason.as_deref(),
-                    transaction: transaction.as_deref(),
-                };
-                self.commit(account, &refund, &owed.reservation, reference)
-                    .await?
-                    && self
-                        .settlement(
-                            account,
-                            |wallet, at| wallet.credit_refund(account, &report, &failure, at),
-                            |wallet| wallet.refund_credited(&report),
-                        )
-                        .await?
-                        .is_some_and(|answer| answer.is_ok())
-            }
-            How::ReleaseEnded {
-                cancelled,
-                evidence,
-            } => {
-                let evidence = Evidence::Ended {
-                    cancelled: *cancelled,
-                    evidence,
-                };
-                self.release(account, &refund, &owed.reservation, &evidence)
-                    .await?
-            }
-            How::ReleaseRejected {
-                request,
-                code,
-                absence,
-            } => {
-                let evidence = Evidence::CreateRejected {
-                    request,
-                    code,
-                    absence,
-                };
-                self.release(account, &refund, &owed.reservation, &evidence)
-                    .await?
-            }
-        };
+                    .unwrap_or(false);
+        }
         let at = now()?;
         self.record(true, |funding| {
             if done {
@@ -594,43 +503,6 @@ impl Item<'_, '_> {
             }
         })
         .await
-    }
-
-    async fn commit(
-        &mut self,
-        account: &str,
-        refund: &Refund<'_>,
-        reservation: &str,
-        reference: &str,
-    ) -> Result<bool, Fault> {
-        let fact = format!("{REFUNDED}:{}:{}", refund.funding, refund.refund);
-        let report = Report {
-            refund: *refund,
-            reservation,
-            reference,
-            fact: &fact,
-        };
-        let committed = self.settlement(
-            account,
-            |wallet, at| wallet.commit_refund(account, &report, at),
-            |wallet| wallet.refund_committed(&report),
-        );
-        Ok(committed.await?.is_some_and(|answer| answer.is_ok()))
-    }
-
-    async fn release(
-        &mut self,
-        account: &str,
-        refund: &Refund<'_>,
-        reservation: &str,
-        evidence: &Evidence<'_>,
-    ) -> Result<bool, Fault> {
-        let released = self.settlement(
-            account,
-            |wallet, at| wallet.release_refund(refund, reservation, evidence, at),
-            |_| Ok(()),
-        );
-        Ok(released.await?.is_some())
     }
 
     /// One command on the account's wallet, and Settlement's answer read from the wallet
@@ -670,17 +542,5 @@ impl Item<'_, '_> {
             }
         }
         Ok(None)
-    }
-}
-
-/// What an answer says for certain. One still under way, or that this does not know,
-/// says nothing.
-fn seen(outcome: Outcome) -> Option<Seen> {
-    match outcome {
-        Outcome::Authorized => Some(Seen::Authorized),
-        Outcome::Captured => Some(Seen::Captured),
-        Outcome::Failed => Some(Seen::Failed),
-        Outcome::Cancelled => Some(Seen::Cancelled),
-        Outcome::Pending | Outcome::Unknown => None,
     }
 }

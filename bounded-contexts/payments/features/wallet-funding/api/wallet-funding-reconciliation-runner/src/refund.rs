@@ -4,7 +4,7 @@ use crate::{Funding, Object, Refused, minor_units, money, object, text};
 use chase_sets_payments_wallet_funding_runner::{
     REFUND_ATTENTION_RECORDED, REFUND_FAILED, REFUND_OPERATION_RECORDED, REFUNDED,
 };
-use chase_sets_stripe::refunds::{Listed, Refund, Rejection, Status};
+use chase_sets_stripe::refunds::{Listed, Lookup, Made, NotMade, Refund, Rejection, Status};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -121,7 +121,7 @@ impl Funding {
     }
 
     /// Every refund as it stands.
-    fn operations(&self) -> impl Iterator<Item = (&String, &Object)> {
+    pub(crate) fn operations(&self) -> impl Iterator<Item = (&String, &Object)> {
         let refunds = self.state.get("refunds").and_then(Value::as_object);
         let refunds = refunds.into_iter().flatten();
         refunds.filter_map(|(id, operation)| Some((id, operation.as_object()?)))
@@ -384,6 +384,49 @@ impl Funding {
         self.keep(&before, after)
     }
 
+    /// What asking Stripe for the refund `id` came to. Whether its whole list now has to
+    /// show that it did not make it.
+    pub fn submitted(
+        &mut self,
+        id: &str,
+        answer: &Result<Made, NotMade>,
+        at: &str,
+    ) -> Result<bool, Refused> {
+        match answer {
+            Ok(made) => {
+                self.answered(id, &made.reference, made.status, at)?;
+                Ok(false)
+            }
+            Err(NotMade::Rejected(rejection)) if definite(rejection) => {
+                self.reject(id, rejection, at)?;
+                Ok(self.next(id)? == Next::Prove)
+            }
+            Err(_) => {
+                self.except(id, UNKNOWN_AT_PROVIDER, at)?;
+                Ok(false)
+            }
+        }
+    }
+
+    /// `proveRefundNotMade`: what looking for the refund `id` came to, which Stripe refused
+    /// to make. Only its whole list without it frees its money.
+    pub fn proved(&mut self, id: &str, found: &Lookup, at: &str) -> Result<(), Refused> {
+        match found {
+            Lookup::Absent { evidence, refunds } => {
+                return self.not_made(id, evidence, refunds, at);
+            }
+            // It is there after all, and how it stands decides, once that is known.
+            Lookup::Found(refund) => {
+                self.looked_up(id, refund, at)?;
+                if !self.unknown(id)? {
+                    return Ok(());
+                }
+            }
+            Lookup::Unclear => {}
+        }
+        self.except(id, UNPROVEN, at)
+    }
+
     /// `RecordRefundRejection`, for an answer that is `definite`.
     pub fn reject(&mut self, id: &str, answer: &Rejection, at: &str) -> Result<(), Refused> {
         let before = self.operation(id)?;
@@ -525,15 +568,21 @@ impl Funding {
         Ok(())
     }
 
-    /// `unknownLiveRefunds`: those that may pay out, that this funding did not make and
-    /// that no operator had taken off the balance.
-    fn foreign(&self, listed: &[Listed]) -> Vec<Value> {
-        let settled: HashSet<&str> = self
-            .operations()
+    /// `settledOutsideRefunds`: those that Payments did not make and that an operator had
+    /// taken off the balance. One can be there more than once.
+    pub(crate) fn settled_outside(&self) -> impl Iterator<Item = &Value> {
+        self.operations()
             .filter_map(|(_, operation)| operation.get("outsideSettlement")?.as_object())
             .filter(|settlement| text(settlement, "settledAt").is_some())
             .filter_map(|settlement| settlement.get("refunds")?.as_array())
             .flatten()
+    }
+
+    /// `unknownLiveRefunds`: those that may pay out, that this funding did not make and
+    /// that no operator had taken off the balance.
+    fn foreign(&self, listed: &[Listed]) -> Vec<Value> {
+        let settled: HashSet<&str> = self
+            .settled_outside()
             .filter_map(|refund| refund.get("processorRefundReference")?.as_str())
             .collect();
         let foreign = listed.iter().filter(|refund| {

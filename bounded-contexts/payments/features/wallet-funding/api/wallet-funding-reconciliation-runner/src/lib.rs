@@ -10,8 +10,11 @@ use chase_sets_projection_runner::{
     Fact,
     time::{self, Parsed},
 };
+use chase_sets_stripe::payments::{Outcome, Payment};
 use serde_json::{Map, Value, json};
 
+pub mod asked;
+pub mod owed;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod refund;
@@ -55,6 +58,31 @@ pub struct Answer<'a> {
     pub returned: bool,
 }
 
+impl<'a> Answer<'a> {
+    /// Stripe's answer for a payment, of which it is certain that `seen` happened to it.
+    pub fn of(payment: &'a Payment, seen: Option<Seen>) -> Self {
+        Self {
+            reference: &payment.reference,
+            seen,
+            amount: payment.amount,
+            currency: payment.currency.as_deref(),
+            returned: payment.returned.is_some(),
+        }
+    }
+}
+
+/// What an answer says for certain. One still under way, or that this does not know,
+/// says nothing.
+pub fn seen(outcome: Outcome) -> Option<Seen> {
+    match outcome {
+        Outcome::Authorized => Some(Seen::Authorized),
+        Outcome::Captured => Some(Seen::Captured),
+        Outcome::Failed => Some(Seen::Failed),
+        Outcome::Cancelled => Some(Seen::Cancelled),
+        Outcome::Pending | Outcome::Unknown => None,
+    }
+}
+
 /// A wallet funding as its facts leave it (`WalletFundingState`), those decided since
 /// included.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +102,13 @@ pub struct Funding {
 
 impl Funding {
     pub fn read(history: &[Fact]) -> Result<Self, Refused> {
+        Self::of(history.iter().map(|fact| (&*fact.kind, &fact.payload)))
+    }
+
+    /// The same from the type and the payload of each of its facts.
+    pub fn of<'a>(
+        history: impl IntoIterator<Item = (&'a str, &'a Value)>,
+    ) -> Result<Self, Refused> {
         let mut funding = Self {
             state: initial_state(),
             refunds: Vec::new(),
@@ -81,8 +116,8 @@ impl Funding {
             decided: Vec::new(),
             freed: false,
         };
-        for fact in history {
-            funding.apply(&fact.kind, fact.payload.as_object().ok_or(Refused)?)?;
+        for (kind, payload) in history {
+            funding.apply(kind, payload.as_object().ok_or(Refused)?)?;
         }
         Ok(funding)
     }
@@ -140,7 +175,7 @@ impl Funding {
 
     /// `walletFundingClosed`: it is over without a charge. One that failed on a payment
     /// can still be paid on it.
-    fn closed(&self) -> bool {
+    pub fn closed(&self) -> bool {
         !self.captured()
             && match self.status() {
                 Some("cancelled") => true,

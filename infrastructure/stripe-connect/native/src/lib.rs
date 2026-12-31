@@ -9,6 +9,7 @@ pub mod accounts;
 pub mod creation;
 pub mod disputes;
 pub mod events;
+pub mod fundings;
 mod keys;
 pub mod methods;
 pub mod onboarding;

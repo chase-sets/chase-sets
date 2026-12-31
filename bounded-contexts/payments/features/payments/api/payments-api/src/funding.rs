@@ -1,6 +1,9 @@
 //! What an account added to its balance: two `GET`s of `wallet-funding/api/route.ts`, as `account-view.ts`
 //! tells it. Every field is named here, so what a funding holds besides is not answered.
 
+mod books;
+pub mod till;
+
 use crate::{Row, payments::MOST_EVENTS, renamed, text};
 use chase_sets_api_mounts::{
     Answer, Failed,
@@ -20,7 +23,11 @@ LIMIT 100";
 
 pub async fn list(db: &Pool, account: &str) -> Result<Answer, Failed> {
     let rows = all(db, LATEST, &[Bind::Text(account)]).await?;
-    let items: Result<Vec<Row>, Failed> = rows.iter().map(item).collect();
+    let items = rows.iter().map(|row| {
+        let state = row.get("state").ok_or_else(unread)?;
+        listed(text(row, "funding_id")?, state)
+    });
+    let items: Result<Vec<Row>, Failed> = items.collect();
     Ok(Answer::ok(json!({ "items": items? })))
 }
 
@@ -39,9 +46,7 @@ pub async fn single(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed
         let status = StatusCode::NOT_FOUND;
         return Ok(Answer::refused(status, "funding_not_found", None));
     }
-    let row = [("funding_id", id.into()), ("state", state)];
-    let row = row.map(|(name, value)| (name.to_owned(), value));
-    Ok(Answer::ok(Value::Object(item(&Row::from_iter(row))?)))
+    Ok(Answer::ok(Value::Object(listed(id, &state)?)))
 }
 
 /// `evolveWalletFunding` over a whole stream.
@@ -57,9 +62,9 @@ pub(crate) fn folded<'a>(
     Ok(Value::Object(state))
 }
 
-fn item(row: &Row) -> Result<Row, Failed> {
-    let state = row.get("state").ok_or_else(unread)?;
-    let mut item = Row::from_iter([("fundingId".to_owned(), text(row, "funding_id")?.into())]);
+/// `accountFundingListView`
+pub(crate) fn listed(id: &str, state: &Value) -> Result<Row, Failed> {
+    let mut item = Row::from_iter([("fundingId".to_owned(), id.into())]);
     item.extend(kept(&state["quote"], QUOTE));
     item.extend(kept(state, ["status"]));
     // A payment can be started for a quote nobody confirmed, whose status still says quoted.
@@ -67,19 +72,65 @@ fn item(row: &Row) -> Result<Row, Failed> {
         || state.get("processorPaymentReference") != Some(&Value::Null);
     item.insert("paymentStarted".into(), started.into());
     item.extend(kept(state, ["refundedAmount", "capturedAt"]));
-    let matters: Vec<Row> = match &state["refundAttention"] {
-        Value::Null => Vec::new(),
+    item.insert("refundAttention".into(), matters(state)?);
+    let refunds = refunds(state)?.into_iter().map(|(_, refund)| refund);
+    item.insert("refunds".into(), refunds.collect());
+    Ok(item)
+}
+
+/// `accountFundingView`: a funding as its account is told of it when it creates it.
+pub(crate) fn whole(state: &Value) -> Result<Value, Failed> {
+    let mut told = Row::new();
+    let quote = &state["quote"];
+    let quote = quote.is_object().then(|| {
+        let mut own = kept(quote, ["fundingId"]);
+        own.extend(kept(quote, QUOTE));
+        own
+    });
+    told.insert("quote".into(), json!(quote));
+    told.extend(kept(
+        state,
+        [
+            "status",
+            "processorPaymentReference",
+            "processorRedirectUrl",
+            "submissionClaimed",
+            "capturedAt",
+            "refundedAmount",
+        ],
+    ));
+    let refunds: Row = refunds(state)?.into_iter().collect();
+    told.insert("refunds".into(), refunds.into());
+    told.insert("refundAttention".into(), matters(state)?);
+    Ok(told.into())
+}
+
+/// `accountRefundRequestView`
+pub(crate) fn requested(operation: &Value) -> Row {
+    let mut told = kept(operation, REFUND);
+    told.extend(kept(operation, ["fundingId", "accountId", "currencyCode"]));
+    told
+}
+
+fn matters(state: &Value) -> Result<Value, Failed> {
+    match &state["refundAttention"] {
+        Value::Null => Ok(json!([])),
         matters => {
             let matters = matters.as_array().ok_or_else(unread)?;
-            matters.iter().map(attention).collect::<Result<_, _>>()?
+            let matters: Vec<Row> = matters.iter().map(attention).collect::<Result<_, _>>()?;
+            Ok(json!(matters))
         }
-    };
-    item.insert("refundAttention".into(), json!(matters));
+    }
+}
+
+/// Each refund under its id, in the order they were first recorded.
+fn refunds(state: &Value) -> Result<Vec<(String, Value)>, Failed> {
     let refunds = state["refunds"].as_object().ok_or_else(unread)?;
-    let refunds = refunds.values().map(|one| Ok(kept(there(one)?, REFUND)));
-    let refunds = refunds.collect::<Result<Vec<Row>, Failed>>()?;
-    item.insert("refunds".into(), json!(refunds));
-    Ok(item)
+    let refunds = refunds.iter().map(|(id, one)| {
+        let refund = kept(there(one)?, REFUND);
+        Ok((id.clone(), refund.into()))
+    });
+    refunds.collect()
 }
 
 const QUOTE: [&str; 8] = [
@@ -142,7 +193,7 @@ mod tests {
                 },
             },
         });
-        let told = item(row.as_object().unwrap()).unwrap();
+        let told = listed("wfp_1", &row["state"]).unwrap();
         assert_eq!(
             Value::Object(told).to_string(),
             json!({
@@ -153,6 +204,44 @@ mod tests {
                     "refundId": "wfr_1", "amount": "5.00", "status": "succeeded", "exception": null,
                     "updatedAt": "2026-12-01T00:00:00.000Z",
                 }],
+            })
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn whoever_creates_a_funding_is_told_all_of_it_but_what_operators_and_the_provider_know() {
+        let mut state = json!({
+            "quote": { "accountId": "acc_1", "fundingId": "wfp_1", "paymentMethodCategory": "card" },
+            "status": "captured", "processorPaymentReference": "pi_1", "processorRedirectUrl": null,
+            "submissionClaimed": true, "capturedAt": null, "refundedAmount": "0.00", "disputes": { "dp_1": "won" },
+            "refunds": { "wfr_1": { "refundId": "wfr_1", "status": "pending", "reservationId": "prr_1" } },
+        });
+        assert_eq!(
+            whole(&state).unwrap().to_string(),
+            json!({
+                "quote": { "fundingId": "wfp_1", "accountId": "acc_1" }, "status": "captured",
+                "processorPaymentReference": "pi_1", "processorRedirectUrl": null, "submissionClaimed": true,
+                "capturedAt": null, "refundedAmount": "0.00",
+                "refunds": { "wfr_1": { "refundId": "wfr_1", "status": "pending" } }, "refundAttention": [],
+            })
+            .to_string()
+        );
+        state["quote"] = Value::Null;
+        assert_eq!(whole(&state).unwrap()["quote"], Value::Null);
+    }
+
+    #[test]
+    fn a_refund_is_told_with_whose_it_is() {
+        let refund = json!({
+            "accountId": "acc_1", "fundingId": "wfp_1", "refundId": "wfr_1", "currencyCode": "usd", "amount": "5.00",
+            "status": "refused", "exception": "authority-refused", "updatedAt": "then", "providerIdempotencyKey": "key",
+        });
+        assert_eq!(
+            Value::Object(requested(&refund)).to_string(),
+            json!({
+                "refundId": "wfr_1", "amount": "5.00", "status": "refused", "exception": "authority-refused",
+                "updatedAt": "then", "fundingId": "wfp_1", "accountId": "acc_1", "currencyCode": "usd",
             })
             .to_string()
         );
@@ -198,8 +287,7 @@ mod tests {
                 "status": "quoted", "refunds": {},
                 "submissionClaimed": claimed, "processorPaymentReference": reference,
             });
-            let row = json!({ "funding_id": "wfp_1", "state": state });
-            let told = item(row.as_object().unwrap()).unwrap();
+            let told = listed("wfp_1", &state).unwrap();
             assert_eq!(told["paymentStarted"], started);
         }
     }
@@ -209,8 +297,7 @@ mod tests {
         let answered = "2026-12-03T00:00:00.000Z";
         let state = |matters: Value| {
             let state = json!({ "status": "captured", "refunds": {}, "refundAttention": matters });
-            let row = json!({ "funding_id": "wfp_1", "state": state });
-            item(row.as_object().unwrap()).map(|told| told["refundAttention"].clone())
+            listed("wfp_1", &state).map(|told| told["refundAttention"].clone())
         };
         let told = state(json!([
             {

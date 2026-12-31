@@ -26,6 +26,9 @@ What a caller has to know:
    write the statement ends as `Lost`, and its connection is closed. The room also knows
    whether the write had sent anything that may be stored. Outside a room, as in a worker, nothing counts.
 
+`fold_stream` reads a history of any length for whoever only keeps what it amounts to. Its pages count for the
+room only while they are read.
+
 Not here, because no native API route needs it yet: a time of occurrence for one of several streams, owner
 predicates, configuration grants, request terminals, snapshots and projections applied inside the
 request.

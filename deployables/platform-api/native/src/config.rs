@@ -365,8 +365,11 @@ impl Config {
         if stripe.as_ref().is_some_and(|stripe| !stripe.is_live()) {
             proofs = set(CONTROL);
             if proofs.is_none() {
-                ownership.hand_back(&Method::POST, chase_sets_payments_api::SETUPS);
-                for path in chase_sets_settlement_api::SESSIONS {
+                let made = [
+                    chase_sets_payments_api::MAKING,
+                    chase_sets_settlement_api::SESSIONS,
+                ];
+                for path in made.into_iter().flatten() {
                     ownership.hand_back(&Method::POST, path);
                 }
             }
