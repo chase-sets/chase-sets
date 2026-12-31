@@ -427,7 +427,9 @@ type Each = Readonly<Record<Side, string | undefined>>;
 
 /** The fingerprint of the part that keeps when it was written, which each side has a time of its own for. */
 const seen = (answer: Answer) =>
-  answer.status < 300 ? (answer.json<Partial<Told>>().sectionFingerprints?.["migration-evidence"] ?? null) : null;
+  answer.status < 300
+    ? (answer.json<Partial<Told>>().sectionFingerprints?.["migration-evidence"]?.replace("sha256:", "") ?? null)
+    : null;
 /** Says so of two answers, before they are compared. */
 function pairSeen({ compare }: Bench, typescript: Answer, native: Answer) {
   const hashes = [seen(typescript), seen(native)] as const;
