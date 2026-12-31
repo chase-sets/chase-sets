@@ -20,7 +20,7 @@ use tokio::{
 /// Finding which database refused, after a pass that could not open its sessions.
 const CHECK_LIMIT: Duration = Duration::from_secs(10);
 
-pub struct Guard<'a, L, D> {
+pub struct Guard<'a, L: Leases, D> {
     pub admission: Admission<'a, L>,
     pub reach: Reach<D>,
     pub told: Told,
@@ -51,7 +51,7 @@ impl Told {
 }
 
 /// One service of the host and what stands before its work.
-pub struct Guarded<'g, 'a, L, D> {
+pub struct Guarded<'g, 'a, L: Leases, D> {
     pub guard: Option<&'g Guard<'a, L, D>>,
     /// Its group, whose passes are told. A job has none: the worker times that itself.
     pub group: Option<&'static str>,

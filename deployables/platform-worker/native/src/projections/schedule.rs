@@ -15,7 +15,7 @@ use chase_sets_projection_runner::Replay;
 use chase_sets_projection_schedule::{
     Cause,
     decide::{Group, Member, Reset},
-    places::Places,
+    places::{Places, Share},
     postgres::Databases,
     schedule::{Event, Gate, Host, RunReply, Scheduled, StepReply, schedule},
     wire::{self, Asked},
@@ -58,6 +58,9 @@ pub struct Hosted<'a> {
     group: Group,
     /// Every context its passes open a session on.
     pub uses: Vec<&'static str>,
+    /// Those whose tables its handlers read or write: all but its sources, of which they
+    /// see the events alone.
+    tables: Vec<&'static str>,
 }
 
 impl<'a> Hosted<'a> {
@@ -73,6 +76,7 @@ impl<'a> Hosted<'a> {
     ) -> Option<Self> {
         let first = replays.first()?;
         let sources = replays.iter().map(|replay| replay.source);
+        let tables: Vec<_> = [first.target].into_iter().chain(further).collect();
         let [run, recover] = verbs;
         Some(Self {
             name,
@@ -97,7 +101,29 @@ impl<'a> Hosted<'a> {
                     .collect(),
                 awaits: awaits(name),
             },
-            uses: sources.chain([first.target]).chain(further).collect(),
+            uses: sources.chain(tables.iter().copied()).collect(),
+            tables,
+        })
+    }
+
+    /// What the group needs beside another: its tables, and those of the groups it waits for,
+    /// so that it never runs beside one of them. None where one of those is not hosted.
+    pub fn share(&self, hosted: &[Hosted<'_>]) -> Option<Share> {
+        let mut holds = self.tables.clone();
+        for awaited in self.group.awaits {
+            let has = |member: &Member| member.checkpoint == *awaited;
+            let writer = hosted.iter().find(|h| h.group.members.iter().any(has))?;
+            holds.push(writer.group.context);
+        }
+        let mut sources: Vec<_> = self.group.members.iter().map(|m| m.source).collect();
+        for names in [&mut holds, &mut sources] {
+            names.sort_unstable();
+            names.dedup();
+        }
+        Some(Share {
+            holds,
+            // One for each source, for its target, for each further context and for its lease.
+            sessions: sources.len() + self.tables.len() + 1,
         })
     }
 
@@ -337,6 +363,7 @@ impl<'a> Scheduler<'a> {
             }
         };
         let turns = Turns {
+            shares: scheduled.iter().map(|group| group.share.clone()).collect(),
             hosted: selected.iter().map(|i| &self.hosted[*i]).collect(),
             names,
             refused: self.refused.clone(),
@@ -383,12 +410,18 @@ impl<'a> Scheduler<'a> {
     /// The groups the worker names, each once and as this host runs it, and how often to
     /// look at them. Else the group that is not, when that is what is wrong.
     async fn named(&self, read: &mut (impl AsyncBufRead + Unpin)) -> Result<Named, Option<String>> {
-        let mut selected = Vec::new();
-        let mut scheduled = Vec::new();
+        let mut selected: Vec<usize> = Vec::new();
+        let mut scheduled: Vec<Scheduled> = Vec::new();
         loop {
             let line = line(read).await.ok_or(None)?;
             match wire::asked(&line).ok_or(None)? {
-                Asked::Start { poll } => return Ok((selected, scheduled, poll)),
+                Asked::Start { poll, beside } => {
+                    for (i, scheduled) in selected.iter().zip(&mut scheduled) {
+                        let share = || self.hosted[*i].share(self.hosted);
+                        scheduled.share = beside.then(share).flatten();
+                    }
+                    return Ok((selected, scheduled, poll));
+                }
                 Asked::Group {
                     name,
                     reset,
@@ -445,6 +478,7 @@ async fn tell(write: &mut (impl AsyncWrite + Unpin), line: &str) -> bool {
 /// Runs the scheduled groups through their own sockets.
 struct Turns<'a> {
     hosted: Vec<&'a Hosted<'a>>,
+    shares: Vec<Option<Share>>,
     names: Vec<String>,
     refused: watch::Receiver<Refused>,
     unread: &'a RefCell<Vec<&'static str>>,
@@ -454,10 +488,12 @@ struct Turns<'a> {
 
 impl Turns<'_> {
     /// Asks the group's socket, and tells that its turn began and ended.
-    async fn ask(&self, hosted: &Hosted<'_>, verb: &str) -> Result<String, Cause> {
-        self.told.line(wire::turn(Some(hosted.name)));
+    async fn ask(&self, group: usize, verb: &str) -> Result<String, Cause> {
+        let hosted = self.hosted[group];
+        self.places.share(hosted.name, self.shares[group].as_ref());
+        self.told.line(wire::turn(hosted.name, false));
         let reply = ask(hosted.path, verb, &hosted.attested).await;
-        self.told.line(wire::turn(None));
+        self.told.line(wire::turn(hosted.name, true));
         reply
     }
 }
@@ -465,7 +501,7 @@ impl Turns<'_> {
 impl Host for Turns<'_> {
     async fn run(&self, group: usize) -> RunReply {
         let hosted = self.hosted[group];
-        match self.ask(hosted, hosted.run).await {
+        match self.ask(group, hosted.run).await {
             Ok(reply) => wire::run_reply(&reply, hosted.group.members.len()),
             Err(cause) => RunReply::Failed(cause),
         }
@@ -473,7 +509,7 @@ impl Host for Turns<'_> {
 
     async fn recover(&self, group: usize) -> StepReply {
         let hosted = self.hosted[group];
-        match self.ask(hosted, hosted.recover).await {
+        match self.ask(group, hosted.recover).await {
             Ok(reply) => wire::step_reply(&reply),
             Err(cause) => StepReply::Failed(cause),
         }

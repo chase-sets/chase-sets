@@ -44,7 +44,7 @@ type DriverError = Box<dyn std::error::Error + Sync + Send>;
 
 /// The upsert's and the revised update's placeholder types as PostgreSQL
 /// infers them from the table.
-const CATEGORY_PARAMS: [Type; 9] = [
+const CATEGORY_PARAMS: [Type; 10] = [
     Type::TEXT,
     Type::TEXT,
     Type::JSONB,
@@ -53,6 +53,7 @@ const CATEGORY_PARAMS: [Type; 9] = [
     Type::TEXT,
     Type::TEXT,
     Type::INT4,
+    Type::JSONB,
     Type::TIMESTAMPTZ,
 ];
 /// A status update's.
@@ -136,6 +137,16 @@ async fn run(handler: &mut Handler<'_>, planned: &Statement) -> Result<(), Error
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{CREATED_SQL, REVISED_SQL};
+
+    #[test]
+    fn every_placeholder_of_a_category_has_its_type() {
+        let last = CATEGORY_PARAMS.len();
+        for sql in [CREATED_SQL, REVISED_SQL] {
+            assert!(sql.contains(&format!("${last}")));
+            assert!(!sql.contains(&format!("${}", last + 1)));
+        }
+    }
 
     #[test]
     fn a_bind_is_sent_as_text_or_null() {

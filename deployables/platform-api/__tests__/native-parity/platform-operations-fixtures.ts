@@ -8,7 +8,14 @@ import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
 import { noteEvents } from "./freshness";
 import { composeTypeScriptApi } from "./hosts";
-import { caseRows, caseWords, returnRows, shipmentRows } from "./platform-operations-case-fixtures";
+import {
+  caseRows,
+  caseWords,
+  disputeRows,
+  orderRows,
+  returnRows,
+  shipmentRows,
+} from "./platform-operations-case-fixtures";
 import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -347,7 +354,7 @@ const documentRows: readonly Row[] = [
   document(documents.deadlines, keys.deadlines, deadlinesValue),
   document(documents.other, keys.other, { more: theirWords }),
 ];
-/** A revision. The numbers below 80 are left to those the projection writes. */
+/** A revision. Those the projection writes are numbered from `ownRevisions` on. */
 const revision = (n: number | string, documentId: string, policyKey: string, change: Row = {}): Row => ({
   history_id: n,
   event_id: `evt_${n}`,
@@ -362,6 +369,7 @@ const revision = (n: number | string, documentId: string, policyKey: string, cha
   recorded_at: ago(5 * day),
   ...change,
 });
+const ownRevisions = 201;
 const revisionRows: readonly Row[] = [
   revision(81, documents.limits, keys.limits, { recorded_at: ago(8 * day), event_type: "created" }),
   // Two of one time are told by their numbers, not by the text of those.
@@ -467,9 +475,15 @@ export async function seedPlatformOperations(urls: ContextUrls): Promise<Fixture
       ["platform_policy_document_history", revisionRows],
       ["support_request_pages", caseRows],
       ["support_shipment_sources", shipmentRows],
+      ["support_order_sources", orderRows],
+      ["support_payment_dispute_sources", disputeRows],
       ["support_return_label_sources", returnRows],
     ] as const)
       for (const row of rows) await insert(db, table, row);
+    await db.query(
+      "SELECT setval(pg_get_serial_sequence('platform_policy_document_history', 'history_id'), $1, false)",
+      [ownRevisions],
+    );
     for (const [source, count] of Object.entries(noted) as [keyof typeof noted, number][])
       await noteEvents(pools[source]!, source, count);
     const { reportedContent } = runtime.services["platform-operations"] as PlatformOperationsServices;

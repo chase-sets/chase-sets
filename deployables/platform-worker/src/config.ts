@@ -158,6 +158,11 @@ export type PlatformWorkerConfig = Readonly<{
    */
   nativeScheduler: "off" | "native";
   /**
+   * How many of its groups that schedule passes at a time: `one`, the default, or with
+   * `small` a second one that has little to do and shares no database with the first.
+   */
+  nativeTurns: "one" | "small";
+  /**
    * Direct (session) URLs for the app roles the native host binds, by context.
    * The query URLs go through transaction pools, which the host cannot verify
    * or use. Collections is bound only when the picker projection is native, and
@@ -168,6 +173,8 @@ export type PlatformWorkerConfig = Readonly<{
   discoveryLocalHost?: DiscoveryLocalHost;
   paymentReconciliationIntervalMs: number | null;
   paymentDeadlineSweepIntervalMs: number | null;
+  /** Since when a lost payment dispute cancels its unshipped order. Null keeps that off. */
+  lostDisputeCancellationFrom: string | null;
   channelsConnectorLivenessSweepIntervalMs: number | null;
   supportRequestDeadlineSweepIntervalMs: number | null;
   supportEvidenceCleanupIntervalMs: number | null;
@@ -330,6 +337,7 @@ export function loadConfig(): PlatformWorkerConfig {
     discoveryHostRequired,
   );
   const nativeIdleCheck = loadNativeIdleCheckMode(process.env.WORKER_NATIVE_IDLE_CHECK, discoveryCategoryHost);
+  const nativeScheduler = loadNativeSchedulerMode(process.env.WORKER_NATIVE_SCHEDULER, nativeIdleCheck);
   const easyPostApiKey = getOptionalEnv("EASYPOST_API_KEY");
   const googleMerchantSyncEnabled = getBooleanEnv("GOOGLE_MERCHANT_SYNC_ENABLED", false);
   const googleMerchantDryRun = getBooleanEnv("GOOGLE_MERCHANT_DRY_RUN", true);
@@ -563,11 +571,13 @@ export function loadConfig(): PlatformWorkerConfig {
     ),
     nativeJobs: loadNativeJobs(process.env.WORKER_NATIVE_JOBS, discoveryCategoryHost),
     nativeIdleCheck,
-    nativeScheduler: loadNativeSchedulerMode(process.env.WORKER_NATIVE_SCHEDULER, nativeIdleCheck),
+    nativeScheduler,
+    nativeTurns: loadNativeTurns(process.env.WORKER_NATIVE_TURNS, nativeScheduler),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
     paymentDeadlineSweepIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_DEADLINE_SWEEP_INTERVAL_MS", 60_000),
+    lostDisputeCancellationFrom: resolveOptionalUtcTime("LOST_DISPUTE_CANCELLATION_FROM"),
     channelsConnectorLivenessSweepIntervalMs: getOptionalPositiveNumberEnv(
       "CHANNELS_CONNECTOR_LIVENESS_SWEEP_INTERVAL_MS",
       60_000,
@@ -755,6 +765,17 @@ function loadRuntimeProfile(): PlatformWorkerRuntimeProfile {
   return value;
 }
 
+/** A time that switches work on. A value that is no time stops the worker instead of leaving the work off unseen. */
+function resolveOptionalUtcTime(name: string): string | null {
+  const value = getOptionalEnv(name);
+  if (!value) return null;
+  const time = new Date(value);
+  if (Number.isNaN(time.getTime()) || time.toISOString() !== value) {
+    throw new Error(`${name} must be a UTC time such as 2027-01-15T00:00:00.000Z.`);
+  }
+  return value;
+}
+
 function resolveNotificationEmailProvider(value: string | null): NotificationEmailConfig["provider"] {
   return resolveEnumEnv<NotificationEmailConfig["provider"]>(
     "NOTIFICATION_EMAIL_PROVIDER",
@@ -933,6 +954,18 @@ export function loadNativeSchedulerMode(value: string | undefined, idleCheck: "o
     throw new Error("WORKER_NATIVE_SCHEDULER=native requires WORKER_NATIVE_IDLE_CHECK=native.");
   }
   return mode;
+}
+
+/**
+ * Only the host's own schedule can pass two of its groups at a time. Without it this has no
+ * effect, so that taking the schedule back takes one setting and not two.
+ */
+export function loadNativeTurns(value: string | undefined, scheduler: "off" | "native"): "one" | "small" {
+  const turns = value?.trim() || "one";
+  if (turns !== "one" && turns !== "small") {
+    throw new Error("WORKER_NATIVE_TURNS must be one or small.");
+  }
+  return scheduler === "native" ? turns : "one";
 }
 
 /** The picker projection rides the category host's process too, so it needs that host. */

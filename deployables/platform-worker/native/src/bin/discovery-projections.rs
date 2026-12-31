@@ -32,7 +32,7 @@ use chase_sets_projection_runner::{
     },
 };
 use chase_sets_projection_schedule::{
-    admission::{Admission, Leases},
+    admission::{Admission, LONGEST_PASS, Leases},
     postgres::{Context, Control, Databases},
 };
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
@@ -990,7 +990,7 @@ fn owner_id(projection: &str) -> Result<String, ()> {
 
 /// The outer deadline for one fenced pass. The runners' own connect, lease and
 /// pass deadlines fire first; reaching this one counts as an uncertain drain.
-const PASS_LIMIT: Duration = Duration::from_secs(75);
+const PASS_LIMIT: Duration = LONGEST_PASS;
 /// What the host may take after its last passes to give back the claims its lanes
 /// kept for a next one. The worker gives it 85 s in all.
 const GIVE_BACK_LIMIT: Duration = Duration::from_secs(5);

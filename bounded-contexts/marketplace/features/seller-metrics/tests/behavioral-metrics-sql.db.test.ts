@@ -12,6 +12,7 @@ import {
 import { module as marketplaceModule } from "../../../index";
 import { createSellerMetricsRuntime } from "../api/runtime";
 import { MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE } from "../domain/behavioral-metrics-policy";
+import { buildSellerMetricsPaymentDisputeProjectionHandlers } from "../integrations/source/payment-dispute-source";
 import {
   buildSellerMetricsOrderSourceProjectionHandlers,
   buildSellerMetricsShipmentSourceProjectionHandlers,
@@ -162,6 +163,78 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
     expect(summary?.shipments_dispatched_count).toBe(2);
     expect(summary?.shipments_on_time_count).toBe(1);
     expect(summary?.on_time_shipment_rate).toBe("0.5000");
+  });
+
+  describe("while a payment dispute holds an order", () => {
+    const on = (day: number) => `2026-07-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+    type Report = Readonly<{ state: string; day: number; message?: string }>;
+    const report = ({ state, day, message }: Report) =>
+      buildSellerMetricsPaymentDisputeProjectionHandlers(pools.marketplace)["payments.payment-disputed"]!(
+        event("payments.payment-disputed", {
+          paymentId: "pay_1",
+          orderIds: ["ord_held", "ord_unknown"],
+          providerDisputeId: "du_1",
+          disputeLifecycleState: state,
+          disputeMessage: message ?? null,
+          disputedAt: on(day),
+        }),
+      );
+    const read = () => getSellerBehavioralMetricsSummary(pools.marketplace, "acc_seller", on(20));
+    const opened: Report = { state: "created", day: 2 };
+    const won: Report = { state: "won", day: 10 };
+
+    it.each<[string, readonly Report[], number, number]>([
+      ["counts the time to ship from the win", [opened, won], 11, 1],
+      ["still counts a parcel that left too long after the win", [opened, won], 13, 0],
+      ["gives no time for a dispute that is still open", [opened], 11, 0],
+      ["gives no time for a dispute won after the parcel left", [opened, won], 9, 0],
+      [
+        "gives no time for a question of the bank that never became a dispute",
+        [
+          { state: "created", day: 2, message: "warning_needs_response" },
+          { state: "won", day: 10, message: "warning_closed" },
+        ],
+        11,
+        0,
+      ],
+    ])("%s", async (_name, reports, dispatchedOn, onTime) => {
+      const handlers = buildHandlers(pools.marketplace);
+      await createOrder(handlers, "ord_held");
+      await handlers.order["ordering.order.ready-for-fulfillment-recorded"]!(
+        event("ordering.order.ready-for-fulfillment-recorded", { orderId: "ord_held", readyForFulfillmentAt: on(1) }),
+      );
+      const shipment = { shipmentId: "shp_held", orderId: "ord_held", sellerAccountId: "acc_seller" };
+      await handlers.shipment["fulfillment.shipment.created"]!(
+        event("fulfillment.shipment.created", { ...shipment, createdAt: on(1) }),
+      );
+      await handlers.shipment["fulfillment.shipment.dispatched"]!(
+        event("fulfillment.shipment.dispatched", { shipmentId: "shp_held", dispatchedAt: on(dispatchedOn) }),
+      );
+      const counts = { shipments_dispatched_count: 1, shipments_on_time_count: onTime };
+
+      // The reports of Payments can come after the parcel left, and in any order.
+      for (const next of [...reports].reverse()) await report(next);
+      expect(await read()).toMatchObject(counts);
+      for (const next of reports) await report(next);
+      expect(await read()).toMatchObject(counts);
+    });
+
+    it.each<[string, readonly Report[], number]>([
+      ["during an open dispute", [opened], 0],
+      ["during a dispute that was won later", [opened, won], 0],
+      ["after a dispute was lost in part", [opened, { state: "lost", day: 4 }], 0],
+      ["before the dispute", [{ state: "created", day: 6 }], 1],
+      ["after the win", [opened, { state: "won", day: 4 }], 1],
+      ["while the bank only asks", [{ state: "created", day: 2, message: "warning_needs_response" }], 1],
+    ])("judges a seller's cancellation %s", async (_name, reports, counted) => {
+      const handlers = buildHandlers(pools.marketplace);
+      await createOrder(handlers, "ord_held");
+      for (const next of reports) await report(next);
+      await handlers.order["ordering.order.cancelled"]!(
+        event("ordering.order.cancelled", { orderId: "ord_held", cancelledAt: on(5), reason: "seller-cancelled" }),
+      );
+      expect(await read()).toMatchObject({ orders_created_count: 1, seller_cancelled_count: counted });
+    });
   });
 
   it("attributes cancellation rate only to seller-cancelled orders, not buyer- or system-cancelled ones", async () => {

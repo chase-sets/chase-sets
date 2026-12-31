@@ -160,7 +160,8 @@ A route the TypeScript gains fails that test until it is added here or there.
     for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
     the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
     Another account's listing is not found.
-16. Anyone may keep a draft of what they would sell. It belongs to the guest who made it. Whoever has `listings.manage` and names the same guest claims it for the session's
+16. Anyone may keep a draft of what they would sell. It belongs to the guest who made it, whose name is `anon_`
+    and something after it. Whoever has `listings.manage` and names the same guest claims it for the session's
     account, and no other account can after that.
 17. What a listing would come to is told with `listings.manage`, by the terms of the session's account and for
     that account's own stock. Another account's item is not found. What the standard terms leave a seller is
@@ -361,7 +362,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 6. `marketplace_review_pages`, `marketplace_review_account_sources`, `marketplace_review_summary_pages`,
    `marketplace_review_eligibility_pages` and `marketplace_review_order_sources`.
 7. `marketplace_seller_metrics_summary_pages`, `marketplace_seller_metrics_order_sources`,
-   `marketplace_seller_metrics_shipment_sources` and `marketplace_seller_metrics_support_request_sources`.
+   `marketplace_seller_metrics_shipment_sources`, `marketplace_seller_metrics_payment_disputes` and
+   `marketplace_seller_metrics_support_request_sources`.
 8. `platform_policy_documents` and `platform_policy_document_history`.
 9. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,

@@ -38,8 +38,9 @@ than binding them back from JavaScript: the texts and status as stored, the
 jsonb name and description maps as stored (the category group writes only
 string texts, which `JSON.parse` and `JSON.stringify` keep), the parent as
 `{categoryId, name}` only when the parent id and the parent's name are both
-non-empty (`a && b`), and `updated_at` truncated to whole milliseconds, as
-node-postgres reads it into a JavaScript `Date`. The plan is `refresh` in
+non-empty (`a && b`), the marketplace facts as stored with a JSON null read as
+`{}`, and `updated_at` truncated to whole milliseconds, as node-postgres reads
+it into a JavaScript `Date`. The plan is `refresh` in
 `src/lib.rs`, the statement is `refresh!` there.
 
 The incumbent's throws quarantine the stream on both sides: a stream outside

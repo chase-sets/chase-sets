@@ -851,6 +851,24 @@ describeDb("postgres event store real database integration", () => {
     ]);
   });
 
+  it("returns the same global events with empty payloads to a reader that asks for none", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool, createEventId });
+
+    await appendEvents(store, "ordering.order-ord_1", "tenant_a", [
+      ["ordering.order.created", { orderId: "ord_1", lines: "x".repeat(900_000) }],
+      ["ordering.order.shipped", { orderId: "ord_1" }],
+    ]);
+
+    const full = await store.readAll({ limit: 10 });
+    expect(full.map((event) => event.payload.orderId)).toEqual(["ord_1", "ord_1"]);
+    await expect(store.readAll({ limit: 10, omitPayloads: true })).resolves.toEqual(
+      full.map((event) => ({ ...event, payload: {} })),
+    );
+    await expect(
+      store.readAll({ eventTypes: ["ordering.order.created"], limit: 10, omitPayloads: true }),
+    ).resolves.toEqual([{ ...full[0], payload: {} }]);
+  });
+
   it("honors a captured inclusive horizon at and below its position while excluding a later append", async () => {
     const store = createPostgresEventStore({ pool: schema.pool, createEventId });
 

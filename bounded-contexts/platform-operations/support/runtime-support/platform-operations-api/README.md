@@ -99,7 +99,9 @@ these routes its login also needs `SELECT` on:
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
 3. `support_request_pages`, `support_return_label_sources`, `support_shipment_sources`,
-   `support_order_sources` and `support_order_affected_line_amounts`, and for a refund `support_order_refund_sources`, `support_order_refund_payments`,
+   `support_order_sources`, `support_payment_dispute_sources` and
+   `support_order_affected_line_amounts`, and for a refund `support_order_refund_sources`,
+   `support_order_refund_payments`,
    `event_projection_group_generations` and `event_subscription_applications`.
 4. `event_store_events`, for the actions that answer a report and for what was done with a feedback, a
    report, a help page or a support request.
@@ -232,6 +234,8 @@ Of a change:
 17. A policy is set by a document with an id of its own, or a document is changed whole: what the body leaves
     out is not kept from before. It holds from now where the body does not say from when, and is in force
     unless `status` is `inactive`. No two in force may be of one policy at one time, which the table is asked.
+    One is put in force, or changed while it is, only while every other document of its policy is still as the
+    table shows it.
 18. The value is checked before it is stored, and stored as it was asked for: the limits with their numbers
     made numbers, the deadlines with everything `flows` holds. A limit that is no number is refused
     before anything else of the policy is looked at.

@@ -25,6 +25,7 @@ function shipment(
     total_quantity: 1,
     created_at: "2026-07-10T00:00:00.000Z",
     updated_at: "2026-07-10T00:00:00.000Z",
+    payment_hold: null,
     conflicts: [],
     ...overrides,
   };

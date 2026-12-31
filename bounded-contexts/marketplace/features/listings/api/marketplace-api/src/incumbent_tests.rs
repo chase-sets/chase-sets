@@ -603,12 +603,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             DOMAIN,
-            "export function listingPhotoAssetRevision(",
-            "\n}\n",
-            0x9090_e6d1_6b07_d8ae,
-        ),
-        (
-            DOMAIN,
             "    case \"marketplace.listing.created\":",
             "\n    case \"marketplace.listing.price-updated\"",
             0x2d6e_aeab_aaac_d932,
@@ -618,12 +612,6 @@ fn the_typescript_is_the_one_this_follows() {
             "    case \"marketplace.listing.photos-added\":",
             "\n    case \"marketplace.listing.evidence-requirements-refreshed\"",
             0xdb57_17e8_cce2_f019,
-        ),
-        (
-            DOMAIN,
-            "export function hydrateStoredListingPhoto(",
-            "\nfunction normalizeListingPhotoAssetSet(",
-            0xb3f9_e850_e792_6220,
         ),
         (
             TARGET_PRICE,
@@ -1064,7 +1052,7 @@ fn the_typescript_is_the_one_this_follows() {
             METRICS_COUNTS,
             "export async function computeSellerBehavioralMetrics(",
             "\n}\n",
-            0x6267_eb92_9b84_dff0,
+            0xe2ef_3218_98f4_6956,
         ),
         (
             METRICS_POLICY,
@@ -1532,7 +1520,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPORT_ROUTES,
             "function visitorReporterKey(",
             "\nexport function createMarketplaceReportRoutes(",
-            0x743d_1ef0_184b_6532,
+            0x5af3_403a_906c_a938,
         ),
         (
             REPORT_ROUTES,
@@ -1736,7 +1724,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function requireAnonymousListingDraftOwnerId(",
             "\n}\n",
-            0x1ec8_8298_3ee7_5933,
+            0x38a5_6df6_4337_615b,
         ),
         (
             ROUTES,
@@ -1862,7 +1850,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function normalizeAnonymousListingDraftRow(",
             "\nexport function createMarketplaceListingRuntime(",
-            0x3827_c713_09fb_d8b3,
+            0xa25b_9a59_ce8b_3dd1,
         ),
         (
             RUNTIME,
