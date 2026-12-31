@@ -1,7 +1,7 @@
 use crate::{
     CLEANED, PUBLISHED, Phase, READS_ORDERS, RELEASE, Refused, Revocation, Stored, activated,
     affordance, affordances,
-    closing::{self, Home, MARKETPLACE, extend, lock_key, source, stored},
+    closing::{self, Home, MARKETPLACE, Runs, extend, lock_key, source, stored},
     digest,
     epoch::{self, Source},
     permitted, queued_for,
@@ -52,7 +52,7 @@ impl RevocationRecovery {
 /// No grant is started later in a pass than this.
 const STARTING: Duration = Duration::from_secs(10);
 /// A grant takes no further step after this, so that the pass ends by itself.
-const ENDING: Duration = Duration::from_secs(40);
+pub(crate) const ENDING: Duration = Duration::from_secs(40);
 /// How many waiting deliveries are read at a time.
 const PAGE: usize = 500;
 
@@ -334,15 +334,26 @@ impl From<Tally> for Done {
 }
 
 /// Whether a grant may take another step in this pass.
-fn in_time(steps: &Steps<'_>) -> Result<(), Fault> {
-    (steps.elapsed() < ENDING)
+fn in_time<S: Runs>(steps: &S) -> Result<(), Fault> {
+    steps
+        .has_time()
         .then_some(())
         .ok_or(Fault::Failed("cut-short"))
 }
 
+/// Takes a revocation that is on record to its end, for whoever asked for it. What it does not get
+/// to is left to the next who asks and to the job. The error is a code that is safe to log.
+pub async fn finish(steps: &mut impl Runs, admitted: Revocation) -> Result<(), &'static str> {
+    match resume(steps, admitted).await {
+        Ok(_) => Ok(()),
+        Err(Fault::Failed(code)) => Err(code),
+        Err(Fault::Ends(_)) => Err("cut-short"),
+    }
+}
+
 /// Takes one revocation to its end (`resumeAgentGrantRevocation`). Whether this pass took
 /// it any further.
-async fn resume(steps: &mut Steps<'_>, admitted: Revocation) -> Result<bool, Fault> {
+async fn resume(steps: &mut impl Runs, admitted: Revocation) -> Result<bool, Fault> {
     let (mut state, mut acted) = (admitted, false);
     while state.phase != Phase::Completed {
         in_time(steps)?;
@@ -399,7 +410,7 @@ async fn admit(handler: &mut Handler<'_>, account: &str, grant: &str) -> Result<
 
 /// Records the next phase of a revocation (`advance`), once every store that reads the
 /// grant has closed its key. Also whether it was not on record yet.
-async fn advance(steps: &mut Steps<'_>, of: &Revocation) -> Result<(Revocation, bool), Fault> {
+async fn advance(steps: &mut impl Runs, of: &Revocation) -> Result<(Revocation, bool), Fault> {
     for _ in 0..2 {
         let step = steps
             .on(IDENTITY, async |handler: &mut Handler<'_>| {
@@ -573,7 +584,7 @@ async fn enroll(handler: &mut Handler<'_>, key: &str) -> Result<Option<Source>, 
 
 /// Removes the payment methods saved under the grant and tells checkout
 /// (`revokeSavedCheckoutInstrumentsForAgentGrant` of a revocation's owner).
-async fn clean(steps: &mut Steps<'_>, of: &Revocation) -> Result<(), Fault> {
+async fn clean(steps: &mut impl Runs, of: &Revocation) -> Result<(), Fault> {
     let done = steps
         .on(PAYMENTS, async |handler: &mut Handler<'_>| {
             let done = cleaned(handler, of).await?;
@@ -693,7 +704,7 @@ struct Waiting {
 
 /// Ends the deliveries that waited for the grant, unless another grant still permits one
 /// (`excludeRevokedGrant`).
-async fn exclude(steps: &mut Steps<'_>, of: &Revocation) -> Result<(), Fault> {
+async fn exclude(steps: &mut impl Runs, of: &Revocation) -> Result<(), Fault> {
     let mut after = 0_i64;
     loop {
         in_time(steps)?;

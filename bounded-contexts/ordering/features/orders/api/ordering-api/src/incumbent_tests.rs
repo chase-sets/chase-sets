@@ -32,6 +32,7 @@ const HOLDS: &str = include_str!(
     "../../../../../../checkout/features/sessions/api/inventory-reservation-authority.ts"
 );
 const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
+const AGENTS: &str = include_str!("../../../../../support/ucp-support/orders.ts");
 const REPUTATION: &str = include_str!("../../../integrations/reputation/reputation-queries.ts");
 const POSTAGE_ROUTES: &str = include_str!("../../../../postage-policies/api/route.ts");
 const POSTAGE_QUERIES: &str = include_str!("../../../../postage-policies/read-model/queries.ts");
@@ -573,6 +574,12 @@ fn the_typescript_is_the_one_this_follows() {
             0x0194_aca5_dc01_6db4,
         ),
         (PLANS, "import type ", "", 0x8a90_55a9_2b74_8471),
+        (
+            AGENTS,
+            "import { createUcpEnvelope",
+            "",
+            0x920e_aade_af30_1f7d,
+        ),
         (
             MONEY,
             "export function subtractNonNegativeMoneyAmounts(",

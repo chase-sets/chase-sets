@@ -21,6 +21,7 @@ import {
   type Databases,
   type Side,
 } from "./databases";
+import { openCallLogs } from "./agent-call-logs";
 import {
   nativeHosts,
   startTypeScriptApi,
@@ -64,6 +65,8 @@ export type Subject = Readonly<{
   seed: (urls: ContextUrls) => Promise<Fixture>;
   /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
   hasStreams?: boolean;
+  /** Whether both hosts keep what agents call, which is in the platform's own database too. Needs `hasStreams`. */
+  keepsCalls?: boolean;
   /** Whether both hosts have an account at a stand-in for Stripe. Without one the TypeScript API asks a fake. */
   asksStripe?: boolean;
 }>;
@@ -161,7 +164,7 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const { native: owned = control ?? mount, hasStreams = false, asksStripe = false } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, keepsCalls = false, asksStripe = false } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -214,6 +217,7 @@ export async function openBench(
       configureDefaultDurableJobStreamLimiter(createDurableJobStreamLimiterFromRealtime(places, limits));
       opened.push(async () => configureDefaultDurableJobStreamLimiter(undefined));
     }
+    const keeps = keepsCalls ? await openCallLogs(databases) : undefined;
     const { callers, secrets } = fixture!;
     const voyage = await startVoyage();
     opened.push(voyage.close);
@@ -240,6 +244,7 @@ export async function openBench(
         accounts,
         admission,
         logins,
+        keeps?.(side),
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());

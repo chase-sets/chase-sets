@@ -90,7 +90,7 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
  * and keeps stock for 15 minutes and then for 5 more, a sync by hand is its seller's for half an hour, and somebody
  * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
- * hour, and fifteen to use a link. A founder is one for
+ * hour, and fifteen to use a link. An agent may hand a buyer over for six hours. A founder is one for
  * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
@@ -101,6 +101,7 @@ const ahead = [
   30 * minute,
   hour,
   4 * hour,
+  6 * hour,
   12 * hour,
   day,
   2 * day,
@@ -382,11 +383,11 @@ export class Comparison {
       if (left === picturePolicy && right !== undefined && right === own[header]) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
-        const [one, other] = [left, right].map((value) => {
-          const text = headerText(header, header === "location" ? place(value) : value);
+        const written = (value: string) => {
+          const text = header === "location" ? place(value) : headerText(header, value);
           return counts ? counted(header, text) : text;
-        });
-        const difference = this.twins.difference(one!, other!);
+        };
+        const difference = this.twins.difference(written(left), written(right));
         this.note(name, difference && `header ${header}: ${difference}`);
       }
     }

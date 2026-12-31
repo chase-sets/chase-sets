@@ -362,8 +362,9 @@ fn note(of: impl FnOnce(&Course) -> &AtomicBool) {
     let _ = SHARE.try_with(|share| of(&share.course).store(true, Ordering::Relaxed));
 }
 
-/// Something is about to be sent that may be stored, whatever its sender hears of it.
-pub(crate) fn sends() {
+/// Something is about to be sent that may be stored, whatever its sender hears of it. The databases say so
+/// themselves; whoever asks somebody else for something says it here.
+pub fn sends() {
     note(|course| &course.is_sent);
 }
 
@@ -385,6 +386,22 @@ pub async fn looks<F: Future>(work: F) -> (F::Output, bool) {
     LOOKED_IN_VAIN.scope(AtomicBool::new(false), work).await
 }
 
+/// Whether the request being answered found no connection, or no room for what it read. Its host then
+/// answers for it, or has it answered elsewhere, whatever its handler would make of that.
+pub fn ran_short() -> bool {
+    let is = |of: &AtomicBool| of.load(Ordering::Relaxed);
+    let ran = SHARE
+        .try_with(|share| is(&share.course.has_no_room) || is(&share.course.has_no_connection));
+    ran.unwrap_or(false)
+}
+
+/// Whether another host may still be asked instead, because nothing the request asked for can have happened.
+pub fn left_nothing() -> bool {
+    SHARE
+        .try_with(|share| share.left_nothing())
+        .unwrap_or(false)
+}
+
 /// Says that the write being answered changes nothing but its own databases, and that no task of its
 /// own does that. As long as it has sent nothing there, another host may then answer it instead.
 pub fn changes_only_databases() {
@@ -397,6 +414,15 @@ tokio::task_local! {
 }
 
 impl Share {
+    fn left_nothing(&self) -> bool {
+        let Course {
+            is_only_there,
+            is_sent,
+            ..
+        } = &self.course;
+        self.is_read || is_only_there.load(Ordering::Relaxed) && !is_sent.load(Ordering::Relaxed)
+    }
+
     /// What `work` answers, or None when it has to give up. It holds nothing any more then.
     async fn run<F: Future>(self: &Arc<Self>, work: F) -> Option<F::Output> {
         let mut work = pin!(SHARE.scope(self.clone(), work));
@@ -726,12 +752,7 @@ pub struct Held(Arc<Share>);
 impl Held {
     /// Whether the request may be asked again, because nothing it asked for can have happened.
     pub fn left_nothing(&self) -> bool {
-        let Course {
-            is_only_there,
-            is_sent,
-            ..
-        } = &self.0.course;
-        self.0.is_read || is_only_there.load(Ordering::Relaxed) && !is_sent.load(Ordering::Relaxed)
+        self.0.left_nothing()
     }
 
     /// Whether a write was ended because there was no room for what it needs.
@@ -1148,11 +1169,16 @@ mod tests {
         }
         let (_, held) = room.write(rows(&[3])).await;
         assert!(!held.had_no_room());
-        let begin = || async { finds_no_connection() };
+        let begin = || async {
+            assert!(!ran_short());
+            finds_no_connection();
+            assert!(ran_short());
+        };
         let (_, held) = room.read(begin, || true).await.unwrap();
         assert!(held.left_nothing() && held.had_no_connection());
 
-        assert_eq!(looks(begin()).await, ((), true));
+        let looked = looks(async { finds_no_connection() }).await;
+        assert_eq!((looked, ran_short()), (((), true), false));
         assert_eq!(looks(async { 1 }).await, (1, false));
     }
 

@@ -1,9 +1,11 @@
 //! How an agent's platform registers and how a person links one of its agents to their account, what
-//! they see and set of it afterwards, and what a platform is told of a token. README.md lists the routes and the database access they need.
+//! they see and set of it afterwards, how that ends, and what a platform is told of a token. README.md lists the routes and the database access they need.
 
 mod activity;
 mod clients;
+mod codes;
 mod consents;
+mod ending;
 mod grants;
 #[cfg(test)]
 mod incumbent_tests;
@@ -32,6 +34,8 @@ const IDENTITY: &str = "identity";
 const CONTROL: &str = "platform-control";
 /// The only other store that acts on a grant.
 const MARKETPLACE: &str = "marketplace";
+/// Where the payment methods are that were saved under a grant.
+const PAYMENTS: &str = "payments";
 
 const LIST: &str = "/ucp/oauth/authorizations";
 const ONE: &str = "/ucp/oauth/authorizations/{id}";
@@ -45,6 +49,8 @@ const REGISTER: &str = "/ucp/oauth/register";
 const AUTHORIZE: &str = "/ucp/oauth/authorize";
 const CONSENT: &str = "/ucp/oauth/consent";
 const TOKEN: &str = "/ucp/oauth/token";
+const REVOKE: &str = "/ucp/oauth/revoke";
+const END: &str = "/ucp/oauth/authorizations/{id}/revoke";
 
 const NO_GRANT: &str = "No linked agent grant matches this account.";
 const NO_CLIENT: &str = "The OAuth client registration no longer exists.";
@@ -96,11 +102,13 @@ pub static CONTEXT: Context = Context {
             rule(Method::POST, AUTHORIZE, Access::Optional),
             rule(Method::GET, CONSENT, Access::Optional),
             rule(Method::POST, TOKEN, Access::Open),
+            rule(Method::POST, REVOKE, Access::Open),
+            rule(Method::POST, END, Access::Optional),
         ],
         relayed: &[],
         projections: &[],
     },
-    reads: &[CONTROL, MARKETPLACE],
+    reads: &[CONTROL, MARKETPLACE, PAYMENTS],
     settings: &[
         setting(origin::TRUST_FORWARDED),
         setting(SITE),
@@ -129,6 +137,7 @@ struct AgentAuthorizations {
     identity: Pool,
     control: Pool,
     marketplace: Pool,
+    payments: Pool,
     clients: clients::Clients,
     limits: limits::Limits,
     lifetimes: Option<Lifetimes>,
@@ -248,6 +257,7 @@ impl AgentAuthorizations {
             identity: hosted.database(IDENTITY),
             control: hosted.database(CONTROL),
             marketplace: hosted.database(MARKETPLACE),
+            payments: hosted.database(PAYMENTS),
             limits: limits::Limits::of(hosted),
             lifetimes: Lifetimes::of(|name| hosted.setting(name)),
             site: consents::site(hosted.setting(SITE)),
@@ -263,7 +273,7 @@ impl AgentAuthorizations {
     async fn handle(
         &self,
         rule: &Rule,
-        call: Call,
+        mut call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         match (rule.path, &rule.method) {
@@ -275,12 +285,13 @@ impl AgentAuthorizations {
             (AUTHORIZE, _) => return consents::decide(self, call, acting).await,
             (CONSENT, _) => return consents::told(self, call, acting).await,
             (TOKEN, _) => return tokens::token(self, call).await,
+            (REVOKE, _) => return ending::by_token(self, call).await,
             _ => {}
         }
         let is_revocation = rule.path == REVOCATION;
         // `isInteractiveSessionActor`: neither a guest nor an agent has a session.
         let session = acting.and_then(|acting| acting.session_id);
-        let person = match (call.caller, session) {
+        let person = match (call.caller.take(), session) {
             (Some(who), Some(session)) => Person { who, session },
             _ if is_revocation => {
                 let status = StatusCode::UNAUTHORIZED;
@@ -291,6 +302,9 @@ impl AgentAuthorizations {
                 return Ok(Answer::new(StatusCode::UNAUTHORIZED, told));
             }
         };
+        if rule.path == END {
+            return ending::by_person(self, &person, call).await;
+        }
         let account = &person.who.account_id;
         if rule.path == LIST {
             let grants = grants::all(&self.identity, account).await?;

@@ -14,6 +14,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
+const AGENTS: &str = include_str!("../../../../../support/ucp-support/checkout.ts");
+const CONFIRMATION: &str =
+    include_str!("../../../../../support/request-support/checkout-confirmation.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const GUARD: &str = include_str!("../../../../../support/request-support/checkout-route-guard.ts");
 const SESSION_ROUTES: &str = include_str!("../../route.ts");
@@ -45,6 +48,7 @@ const TERMS_SOURCE: &str =
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
 const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
+const CART_AGENTS: &str = include_str!("../../../../cart/api/mcp.ts");
 const CART_RUNTIME: &str = include_str!("../../../../cart/api/runtime.ts");
 const CART_MERGE: &str = include_str!("../../../../cart/api/cart-merge.ts");
 const CART_CONTRACTS: &str = include_str!("../../../../cart/api/contracts.ts");
@@ -100,9 +104,44 @@ fn hash(text: &str) -> u64 {
     })
 }
 
+/// What an agent is told of its cart, in the words it is told them now.
+#[test]
+fn an_agent_is_told_of_its_cart_in_the_same_words() {
+    use crate::agents::tools;
+    for words in [
+        tools::UNSUPPORTED,
+        tools::NO_DRY_RUN,
+        tools::NOTHING,
+        tools::CONFLICT,
+        tools::CHANGED,
+        tools::AMBIGUOUS,
+        tools::FAILED,
+    ] {
+        assert!(CART_AGENTS.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CART_AGENTS,
+            "function rejectDryRun(",
+            "\nfunction shippingAddressFromSavedAddress(",
+            0x96f2_2dbf_d260_ec09,
+        ),
+        (
+            CART_AGENTS,
+            "function cartUriParts(",
+            "\n  const selectSavedAddress: McpToolHandler",
+            0x175f_f249_70e2_9d73,
+        ),
+        (
+            CART_AGENTS,
+            "  const readCartResource: McpResourceHandler",
+            "",
+            0x691c_4e5f_2176_61a0,
+        ),
         (
             CART_ROUTES,
             "const requireCartAccess",
@@ -734,6 +773,60 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function assertCurrentCartReadinessForUncommittedSession(",
             "\n}\n",
             0x4179_6197_10ad_9a40,
+        ),
+        (
+            SESSION_READ,
+            "    getLastRecordedQuote: async (",
+            "\n  };\n",
+            0xd507_ec99_b45a_7f44,
+        ),
+        (
+            CONFIRMATION,
+            "export async function previewBuyNowCheckoutSupplyThroughOrdering(",
+            "\n}\n",
+            0xe674_2ec5_2031_98ca,
+        ),
+        (
+            AGENTS,
+            "type CheckoutUcpPurchaseLookup =",
+            "\ntype CheckoutSessions =",
+            0xffd1_c678_faaf_acb3,
+        ),
+        (
+            AGENTS,
+            "  const loadSession = async (",
+            "\n  const expiredWrite:",
+            0x2fa8_956b_2c95_ecc0,
+        ),
+        (
+            AGENTS,
+            "  const payload = async (",
+            "\n  const closed = () =>",
+            0xfaac_666e_50fe_7ce4,
+        ),
+        (
+            AGENTS,
+            "    get_checkout: handler(",
+            "\n    update_checkout:",
+            0x4ebd_e42b_ecba_acbc,
+        ),
+        (
+            AGENTS,
+            "function checkoutContinueUrl(",
+            "\nfunction assertHandoffLive(",
+            0x9c04_a392_75a7_408c,
+        ),
+        (
+            AGENTS,
+            "export function checkoutUcpState(",
+            "\nfunction readObject(",
+            0x4941_a74d_4f87_29e0,
+        ),
+        (
+            AGENTS,
+            "function validationError(",
+            "",
+            0xab85_d06d_c910_9d28,
         ),
         (
             SESSION_READ,

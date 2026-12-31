@@ -2,6 +2,7 @@
 //! the handler's answer.
 
 use crate::{
+    agent_tools::Here,
     config::{AUTH, Config, IDENTITY, PLATFORM_OPERATIONS},
     errors, files,
     freshness::Freshness,
@@ -74,9 +75,17 @@ impl Native {
         let actors = pool(AUTH)
             .zip(pool(IDENTITY))
             .map(|(auth, identity)| Actors::new(auth, identity));
+        let streams = config.streams.as_ref().map(|control| {
+            let contexts = config.ownership.contexts().iter();
+            let names = contexts.map(|context| context.mount.name);
+            Streams::new(control, config.databases.limits, names)
+        });
         let hosted = pool(PLATFORM_OPERATIONS).map(|policies| {
             let limits = Arc::new(Limits::new(policies));
-            Hosted::new(pools.clone(), config.settings.clone(), limits)
+            let hosted = Hosted::new(pools.clone(), config.settings.clone(), limits);
+            // Before any handler asks for it.
+            hosted.shared(|| Here::new(&config.ownership, streams.as_ref()));
+            hosted
         });
         let answers = |hosted: &Hosted| {
             let ready =
@@ -89,11 +98,7 @@ impl Native {
             actors,
             patience: config.patience,
             freshness: Freshness::for_service(),
-            streams: config.streams.as_ref().map(|control| {
-                let contexts = config.ownership.contexts().iter();
-                let names = contexts.map(|context| context.mount.name);
-                Streams::new(control, config.databases.limits, names)
-            }),
+            streams,
             room: Room::new(SIZES, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
         }))
@@ -490,6 +495,14 @@ async fn answer_agent_access(
     matched(signal, request).await
 }
 
+async fn answer_agent_shopping(
+    _: Params<agent_shop::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
 async fn matched(signal: Signal, mut request: Request) -> Answered {
     let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
         tracing::error!(
@@ -501,7 +514,7 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known`, `/mcp` and `/ucp/oauth`: Corten's are
+/// One route for all of them, and others for `/.well-known`, `/mcp` and `/ucp`: Corten's are
 /// types, one for each address, while these are data a context's crate lists and configuration turns
 /// on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
@@ -543,6 +556,17 @@ pub mod agent_access {
     pub struct AccessRoot;
 
     #[route("/ucp/oauth/{*rest}", any = answer_agent_access)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = Shop)]
+pub mod agent_shop {
+    #[route("/ucp/v1", any = answer_agents)]
+    pub struct Shop;
+
+    #[route("/ucp/v1/{*rest}", any = answer_agent_shopping)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }

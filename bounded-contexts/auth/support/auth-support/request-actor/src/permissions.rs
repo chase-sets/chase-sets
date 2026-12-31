@@ -69,8 +69,17 @@ pub fn scopes(granted: &Value) -> Vec<&'static str> {
     scopes
 }
 
+/// `agentOAuthScopesForPermissions`: every scope that covers any of them, in order.
+pub fn scopes_for(permissions: &[&str]) -> Vec<&'static str> {
+    let covers = |allowed: &[&str]| allowed.iter().any(|it| permissions.contains(it));
+    let covering = SCOPES.iter().filter(|(_, allowed)| covers(allowed));
+    let mut scopes: Vec<&str> = covering.map(|(scope, _)| *scope).collect();
+    scopes.sort_unstable();
+    scopes
+}
+
 /// A grant's scopes, also those that are none.
-pub fn granted(scopes: &Value) -> impl Iterator<Item = &str> {
+fn granted(scopes: &Value) -> impl Iterator<Item = &str> {
     scopes
         .as_array()
         .into_iter()
