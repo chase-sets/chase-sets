@@ -214,7 +214,8 @@ export async function pages(bench: Bench) {
       ["POST", "/api/catalog/operator-session/grant"],
     ] as const) {
       const name = `${method} ${since / minute} minutes after signing in`;
-      const expected = method === "POST" && answered === 200 ? 403 : answered;
+      // Nothing is stored of this one's membership either.
+      const expected = method === "POST" && answered === 200 ? 503 : answered;
       await compare.same(name, expected, { method, path, headers: { ...page, ...person } });
       // Where the change comes from is looked at first.
       await compare.same(`${name}, from nowhere`, 403, { method, path, headers: person });
@@ -353,6 +354,9 @@ export async function crowds(bench: Bench) {
   const made = mixed.filter((answer) => answer.status === 200).map(grantOf);
   compare.note("grants at either host", new Set(made).size === 4 ? null : `${mixed.map((one) => one.status)}`);
   compare.note("grants alive at either host", (await living(bench, "native")) === 1 ? null : "are not one");
+  // The TypeScript side makes as many, so that both have the same rows.
+  for (const _ of mixed)
+    grantOf(await compare.alone("as many on the other side", "typescript", mint(bench), "front", 200));
 
   const grants = await make(bench, "a grant that is ended by three");
   const ends = await Promise.all(three.map(() => compare.ask((side) => unpair(grants[side]))));

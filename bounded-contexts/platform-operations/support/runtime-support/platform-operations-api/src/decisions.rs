@@ -7,7 +7,7 @@ use crate::{
     saying::{Stop, event, one_of},
     steps::{ACCEPTED, By, READY, RESPONSE, check, decided, is_over, opened, worded},
 };
-use chase_sets_api_mounts::rows;
+use chase_sets_api_mounts::{Failed, rows};
 use chase_sets_event_store::{NewEvent, Session, Type, column, create_id};
 use chase_sets_projection_runner::js;
 use chase_sets_support_request_page_runner::{
@@ -160,6 +160,15 @@ pub async fn basis(
     if !resolution.is_some_and(refunds) {
         return Ok(None);
     }
+    match paid(session, order).await? {
+        Paid::Unknown => Err(Stop::Unsettled),
+        Paid::Unrecorded => Ok(None),
+        Paid::Known(basis) => Ok(Some(basis)),
+    }
+}
+
+/// `getSupportOrderRefundBasis`
+pub async fn paid(session: &mut Session, order: &str) -> Result<Paid, Failed> {
     let checkpoints = &REFUND_CHECKPOINTS[..];
     let rows = session
         .query(
@@ -177,12 +186,8 @@ pub async fn basis(
     for (at, amount) in amounts.iter_mut().enumerate() {
         *amount = column(row, at + 1)?;
     }
-    match Paid::of(column(row, 6)?, column(row, 0)?, amounts) {
-        Ok(Paid::Unknown) => Err(Stop::Unsettled),
-        Ok(Paid::Unrecorded) => Ok(None),
-        Ok(Paid::Known(basis)) => Ok(Some(basis)),
-        Err(_) => Err(rows::unread().into()),
-    }
+    let paid = Paid::of(column(row, 6)?, column(row, 0)?, amounts);
+    paid.map_err(|_| rows::unread())
 }
 
 pub fn money(cents: i64) -> String {

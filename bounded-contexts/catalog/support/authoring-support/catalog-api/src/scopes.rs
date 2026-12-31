@@ -35,7 +35,7 @@ const STALE_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 const CANONICAL: &str = "en";
 
 /// `parseInt(text, 10)`. None for a text that begins with no number, and for one without end.
-fn leading_number(text: &str) -> Option<f64> {
+pub fn leading_number(text: &str) -> Option<f64> {
     let text = js::trim(text);
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
     let digits = unsigned.find(|letter: char| !letter.is_ascii_digit());

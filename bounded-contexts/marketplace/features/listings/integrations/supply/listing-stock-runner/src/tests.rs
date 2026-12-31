@@ -219,6 +219,25 @@ fn a_raise_adds_a_tranche_at_the_newest_price_and_limits() {
 }
 
 #[test]
+fn a_raise_stops_at_what_a_page_can_store() {
+    let most = i64::from(i32::MAX);
+    let follower = folded(&[listing("created", created())]);
+    let raised = follower.raise(2, most, json!({})).unwrap();
+    assert_eq!(raised["quantityCap"], most);
+    let over = follower.raise(2, most + 1, json!({}));
+    assert_eq!(over, Err(Stop::Poison));
+    // What is raised can be read again.
+    let again = json!({ "quantityCap": most, "feeLocks": raised["feeLocks"] });
+    assert!(
+        Follower::fold(&[
+            listing("created", created()),
+            listing("quantity-cap-updated", again)
+        ])
+        .is_ok()
+    );
+}
+
+#[test]
 fn stored_limits_are_checked_against_the_raised_quantity() {
     let with = |limits: Value| {
         let mut data = created();

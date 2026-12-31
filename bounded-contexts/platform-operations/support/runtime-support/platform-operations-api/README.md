@@ -1,7 +1,7 @@
 # Platform Operations API
 
-Twenty-three reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. Thirty-seven changes: what people say of the site, what staff
+Twenty-nine reads, for the staff who work through what waits for them and set the limits of the site, and
+for the buyer and the seller of a support request. Thirty-nine changes: what people say of the site, what staff
 make of it, what they do about something that was reported, the help pages they looked at again, the limits
 themselves, and what becomes of a support request, down to its decision and the remedy that pays it. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -29,12 +29,20 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `GET /api/platform/support-deadline-policy` and `/{id}` | `support.platform.view` | `policies.rs` |
 | `POST /api/platform/support-deadline-policy` and `PUT /{id}` | `support.platform.manage` | `policies.rs` |
 | `GET /api/marketplace/support-requests/ops` | `support.platform.view` | `queue.rs` |
+| `GET /api/marketplace/support-requests/ops/{id}` | `support.platform.view` | `whole.rs` |
+| `GET /api/marketplace/support-requests/ops/{id}/return-decision` | `support.platform.view` | `returned.rs` |
 | `GET /api/marketplace/support-requests/purchases`, `/sales` and `/{id}` | `support.view` | `parties.rs` |
+| `GET /api/marketplace/support-requests/{id}/return-decision` | `support.view` | `returned.rs` |
+| `GET /api/marketplace/support-requests/orders/{orderId}` | `support.view` | `orders.rs` |
+| `GET /api/marketplace/support-requests/participant-attempts/{attemptId}`, and the same below `/{id}` | `support.view` | `participants/found.rs` |
 | `GET /api/marketplace/support-requests/flows` | `support.view` | `parties.rs` |
 | `POST /api/marketplace/support-requests/{id}/escalate`, `/cancel`, `/close`, `/return-condition-dispute` and `/offers/{offerId}/decline` | `support.manage` | `participants.rs` |
 | `POST /api/marketplace/support-requests/{id}/responses` and `/offers/{offerId}/accept` | `support.manage` | `participants.rs` |
+| `POST /api/marketplace/support-requests`, where it names no photos | `support.manage` | `participants/opening.rs` |
+| `POST /api/marketplace/support-requests/{id}/evidence`, where it names no files | `support.manage` | `participants.rs` |
 | `POST /api/marketplace/support-requests/{id}/resolve`, which refuses every party | `support.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/{id}/escalate`, `/cancel`, `/close` and `/return-delivery` | `support.platform.manage` | `operators.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/evidence`, where it names no files | `support.platform.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/{id}/responses` and `/resolve` | `support.platform.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/escalate-overdue` | `support.platform.manage` | `operators.rs` |
 | `POST /api/marketplace/support-requests/ops/{id}/return-refund/release` | `support.platform.manage` | `remedies.rs` |
@@ -46,7 +54,7 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `POST /api/marketplace/support-requests/ops/{id}/remedies/{remedyId}/effects/{effect}/override` | `support.remedies.waive` | `remedies.rs` |
 
 `/prompt` tells a caller of their own account, `POST /platform-feedback` and `/dismiss` speak for it, and `/purchases`, `/sales` and `/{id}` of the support
-requests their account bought or sold. `/flows` tells everyone the same. The others tell staff of every
+requests their account bought or sold, as does what is below `/{id}`. `/orders/{orderId}` tells of an order it bought or sold, and `/participant-attempts` of its own attempts. `/flows` tells everyone the same. The others tell staff of every
 account.
 
 [`native-rate-limit-window`](../../../features/rate-limit-policy/read-model/native-rate-limit-window) and
@@ -58,23 +66,23 @@ checked by the same code that
 [projects support requests](../../../features/support-requests/read-model/support-request-page-runner),
 which also tells from its events what a request is by now, and what a refund of its order can be at most.
 `steps.rs` holds the rules of each step, and `decisions.rs` those of the ones that name an amount or say who
-is responsible. Those of a remedy are in `remedy_rules.rs`, what it is made of in `remedy_terms.rs`, and its limits
-in `remedy_policy.rs`.
+is responsible. Those of evidence are in `evidence.rs`. Those of a remedy are in `remedy_rules.rs`, what it is made of in `remedy_terms.rs`, its limits
+in `remedy_policy.rs`, and which of its steps support is offered in `remedy_offers.rs`.
 Which action fits what was reported, and what an id looks like, comes from
 [`native-reported-content`](../../../../../infrastructure/event-core-postgres/native-reported-content),
 with which every consumer reads those events. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
 
 ## What the host relays
 
-1. Below `/api/marketplace/support-requests`: `/ops/{id}` and `/orders/{orderId}`, which wait for every
-   context of `/api/marketplace` where a read names the writes it must see; what was attached and who
-   looked at it; `/participant-attempts/{attemptId}`, there and below a request; and `/return-decision`, below
-   `/ops/{id}` and below a request, which reads the case's stream.
+1. Below `/api/marketplace/support-requests`: what was attached, and who looked at it.
 2. What is put together from other contexts: `/api/platform/policy-console` and `/provider-connections`. The host
    also relays `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary` unless `platform-control` is on, which answers
    them (`features/projection-operations/api/platform-control-api`).
-3. The other `POST`s: what is done about an alert, and of a support request to open it and to add evidence.
+3. The other `POST`s: what is done about an alert, and to attach files to a support request.
+4. Evidence that names files or an upload, by its body and whoever sends it, and a request that is opened with photos.
+   The TypeScript API has the store of the files, and records who asked for them. Until this host has both, these
+   routes cannot do without it.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
 or a permission this host does not know.
@@ -90,8 +98,8 @@ these routes its login also needs `SELECT` on:
    `platform_operations_public_doc_review_queue_pages` and
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
-3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`, and for a
-   refund `support_order_refund_sources`, `support_order_refund_payments`,
+3. `support_request_pages`, `support_return_label_sources`, `support_shipment_sources`,
+   `support_order_sources` and `support_order_affected_line_amounts`, and for a refund `support_order_refund_sources`, `support_order_refund_payments`,
    `event_projection_group_generations` and `event_subscription_applications`.
 4. `event_store_events`, for the actions that answer a report and for what was done with a feedback, a
    report, a help page or a support request.
@@ -128,7 +136,9 @@ For the changes it also needs:
    `support-request-projection`, and all others for every projection of the context. The permission is
    checked first, where the TypeScript waits first. A read of support requests whose
    `Chase-Sets-Read-Target-Context` names another context waits for that one's in the TypeScript, and
-   here for the same projection as without it.
+   here for the same projection as without it. `/ops/{id}`, `/orders/{orderId}`, `/return-decision` and
+   `/participant-attempts` read this context alone and wait for every projection of it. Where no context
+   is named, the TypeScript has them wait for those of the other contexts of `/api/marketplace` too.
 7. A failure of the database is 500 on every route. On `/prompt` the TypeScript answers 400.
 8. A reconciliation run whose times are infinite is 500, as in the TypeScript. One before the year 100 is
    500 too, where the TypeScript tells it. Nothing writes either.
@@ -160,11 +170,25 @@ For the changes it also needs:
 18. A time that has to be compared and is infinite, or before the year 1000, is 500. So is `/ops` where the
     only deadline of a request is infinite. The TypeScript tells the request, except where the arrival of
     its order is infinite. Nothing writes either.
-19. `/flows` and `/{id}` tell the hours in force, by rules 9 to 11.
-20. A help page waits for a look since a policy it cites was revised. Its age is in whole days, 0 for a time
+19. `/flows`, `/{id}` and `/ops/{id}` tell the hours in force, by rules 9 to 11.
+20. `/ops/{id}` tells what support can do: the most it can refund, the amount last offered where that is not
+    more, the findings of the kind of case, and the steps of a remedy with the key each expects and whether
+    this caller may take it. While what was paid is not known no amount is told. A kind of case nobody knows
+    is 500, where the TypeScript answers 400.
+21. What the seller objected to a return, and what support decided, is read from the events of the case, and no
+    cache keeps it. A party is not told who decided. Support is told what a full refund would pay by now: the
+    amount decided or what is left of the order, whichever is less, without the label the buyer pays for. It is
+    none while an amount can be missing.
+22. `/orders/{orderId}` tells who may open a request which side of the order they are, the lines whose amount is
+    known, and the request that is open already. Every refusal is 404 with its reason. A failure of the
+    database is 500, where the TypeScript answers 404.
+23. What became of an attempt is `committed` once the page of the case shows it, `confirming` until then, and
+    `not-recorded` where no event has it, also for a case of others. It is `unknown` where the events cannot be
+    read, which is 200 like the others, as in the TypeScript.
+24. A help page waits for a look since a policy it cites was revised. Its age is in whole days, 0 for a time
     to come and `null` for one that is infinite. One before the year 100 is 500, where the TypeScript tells
     an age. Nothing writes either.
-21. Who may not use the routes of the help pages is refused with a code in the body, as everywhere else on
+25. Who may not use the routes of the help pages is refused with a code in the body, as everywhere else on
     this host. The TypeScript answers the same status without a body.
 
 Of a change:
@@ -291,7 +315,23 @@ Of a change:
 41. Two facts of one effect and one moment are put in order by the names of what they came from. Where such a
     name has other letters than those of ASCII the answer is 500, and nothing is stored. The TypeScript stores
     it, and the native projection of support requests then stops at this request.
-42. A help page is confirmed for the revision that its row names, so one the policy got meanwhile still
+42. Evidence says what it is, one of eighteen kinds that the kind of request has to take, and in words. It ticks
+    off each open item of the checklist that asks for its kind. A request that waited for the buyer goes on to the
+    seller, or to support where the seller has no time to answer by, once nothing required of the buyer is open. A
+    return that is told to have arrived gives its seller 72 hours to look at it.
+43. A party sends evidence as an attempt, by rules 21 to 24, and with a time as `toISOString` writes it. Support
+    sends it without a key, so what is sent twice is there twice, and a time as rule 20 has it. A body of support's
+    that is no object is 400 with words of this host, where the TypeScript answers 400 without any.
+44. A buyer or a seller opens a request as an attempt too, whose name makes the id of the request. The kinds that
+    ask them for photos are opened with some, by the TypeScript API. The hours of the policy in force are written
+    into the request, and a later policy leaves it alone.
+45. An order has one open request at most. Its own stream names the one opened last, in the append that opens it, and
+    whether that one is still open is read from its events. What the pages show as open is asked for in the same way,
+    for requests from before orders had a stream. Of two at once one is stored, and the other is refused with the
+    same words as one that comes later.
+46. A kind that can only be opened for some days after the delivery is 503 `order-delivery-unknown` while the rows of
+    the order's shipments can miss one.
+47. A help page is confirmed for the revision that its row names, so one the policy got meanwhile still
     waits. The body is not read. One that waits for nothing is 404. Until the page has it, one more
     confirmation is stored each time it is sent, as in the TypeScript.
 

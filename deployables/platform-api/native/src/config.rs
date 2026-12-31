@@ -79,6 +79,17 @@ const PREVIEW_VERIFIED: &str = "?sslmode=verify-full&sslrootcert=/var/run/secret
 pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
 pub const PLATFORM_OPERATIONS: &str = "platform-operations";
+/// The platform's own database, which is no context's.
+pub const PLATFORM_CONTROL: &str = "control";
+
+/// The setting that says where the database of a context is, or the platform's own.
+fn database_setting(name: &str) -> String {
+    if name == PLATFORM_CONTROL || CONTROLLED.contains(&name) {
+        return chase_sets_platform_control_api::DATABASE.to_owned();
+    }
+    let context = name.replace('-', "_").to_ascii_uppercase();
+    format!("DATABASE_URL_{context}")
+}
 
 /// The mounts that are no context, and have the control database as their own.
 const CONTROLLED: [&str; 2] = [
@@ -405,14 +416,7 @@ impl Config {
                     !without.contains(name)
                 });
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
-                let own = if CONTROLLED.contains(context) {
-                    chase_sets_platform_control_api::DATABASE.to_owned()
-                } else {
-                    format!(
-                        "DATABASE_URL_{}",
-                        context.replace('-', "_").to_ascii_uppercase()
-                    )
-                };
+                let own = database_setting(context);
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
@@ -571,6 +575,27 @@ mod tests {
         for hidden in ["secret", "shared", "photos.test"] {
             assert!(!said.contains(hidden), "{hidden}");
         }
+    }
+
+    #[test]
+    fn the_platforms_own_database_has_a_setting_of_its_own() {
+        assert_eq!(
+            database_setting(PLATFORM_CONTROL),
+            "PLATFORM_CONTROL_DATABASE_URL"
+        );
+        assert_eq!(database_setting("saved-lists"), "DATABASE_URL_SAVED_LISTS");
+        let told = |more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, "marketplace")], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rfind(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            let config = Config::from(var, crate::CONTEXTS).unwrap();
+            config.databases.urls[PLATFORM_CONTROL].clone()
+        };
+        let own = "postgresql://api@control:5432/control";
+        assert_eq!(told(&[("PLATFORM_CONTROL_DATABASE_URL", own)]), own);
+        assert_eq!(told(&[]), told(&[("DATABASE_URL_CONTROL", own)]));
     }
 
     #[test]
