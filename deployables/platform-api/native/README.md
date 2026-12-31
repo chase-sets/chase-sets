@@ -284,7 +284,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of `discovery.search-market`, `discovery.get-item-detail` and `discovery.get-chatgpt-product-feed` | What the shop's search and an item's page tell |
 | `POST /mcp`: `tools/call` of `discovery.get-google-shopping-sync-job` and `discovery.list-google-shopping-feed-rows` | What the operators' routes for them tell |
 | `POST /mcp`: `tools/call` of `checkout.get-cart`, `checkout.add-cart-line`, `checkout.update-cart-line` and `checkout.remove-cart-line` | The account's cart, or the line that was changed |
-| `POST /mcp`: `resources/read` of an item, of a cart and of the three widgets | The item, the cart, or the page that shows an answer in a chat |
+| `POST /mcp`: `tools/call` of `identity.get-account`, and for operators of the ten other tools of Identity that read | What Identity's routes for them tell |
+| `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
 1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
    `deployables/platform-api/__tests__/native-agent-tools.test.ts`. Run that file with `--update=all` after a change of a tool,
@@ -331,8 +332,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    twice, once in each server.
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
-`native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts` and `native-agent-carts-parity.test.ts` compare
-both hosts.
+`native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts` and
+`native-agent-identity-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 

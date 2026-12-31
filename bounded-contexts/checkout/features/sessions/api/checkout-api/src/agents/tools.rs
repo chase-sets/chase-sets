@@ -321,6 +321,7 @@ mod tests {
             arguments,
             caller: None,
             acting: None,
+            is_operators: false,
             origin: String::new(),
             trace: None,
         }

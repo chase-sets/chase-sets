@@ -238,6 +238,7 @@ mod tests {
             arguments,
             caller: None,
             acting: None,
+            is_operators: false,
             origin: "https://shop.example".into(),
             trace: None,
         }

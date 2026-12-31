@@ -74,7 +74,7 @@ export const read = (uri: string, headers: Headers = {}) => say("resources/read"
 const relay = { relayed: true };
 
 /** What an answer says a second time as text is read too, since the order of its keys is as open as elsewhere. */
-function told({ text }: Answer) {
+export function told({ text }: Answer) {
   if (!text.startsWith("{")) return readable(text);
   const { result, ...rest } = JSON.parse(text) as Told;
   const opened = (list: readonly Readonly<{ text: string }>[] | undefined) =>

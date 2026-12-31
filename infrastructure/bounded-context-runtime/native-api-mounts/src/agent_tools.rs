@@ -36,12 +36,20 @@ pub struct ToolCall {
     pub arguments: Map<String, Value>,
     pub caller: Option<Caller>,
     pub acting: Option<Acting>,
+    /// Whether Identity says that the caller operates the platform, which the host asks for an operators' tool.
+    pub is_operators: bool,
     /// The origin the caller used.
     pub origin: String,
     pub trace: Option<Trace>,
 }
 
 impl ToolCall {
+    /// `actsAsPlatformAdmin`: who operates the platform, and besides a person whose role is that.
+    pub fn is_admins(&self) -> bool {
+        let acting = self.acting.as_ref();
+        self.is_operators || acting.is_some_and(Acting::is_platform_admin)
+    }
+
     /// `readMcpStringArgument`
     pub fn text(&self, name: &str) -> Option<String> {
         let text = js::trim(self.arguments.get(name)?.as_str()?);
@@ -136,6 +144,7 @@ mod tests {
             arguments,
             caller: None,
             acting: None,
+            is_operators: false,
             origin: String::new(),
             trace: None,
         }

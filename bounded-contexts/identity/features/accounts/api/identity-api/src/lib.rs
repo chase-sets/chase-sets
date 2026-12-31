@@ -9,6 +9,7 @@ mod account_commands;
 mod accounts;
 mod activation;
 mod addresses;
+pub mod agents;
 mod api_key_changes;
 mod api_keys;
 mod attempts;

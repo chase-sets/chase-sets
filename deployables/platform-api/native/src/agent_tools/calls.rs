@@ -26,7 +26,11 @@ use serde_json::{Map, Value, json};
 use std::{collections::HashMap, sync::Arc};
 
 /// What the contexts offer.
-pub const OFFERED: &[&Tools] = &[&agents::TOOLS, &chase_sets_checkout_api::agents::TOOLS];
+pub const OFFERED: &[&Tools] = &[
+    &agents::TOOLS,
+    &chase_sets_checkout_api::agents::TOOLS,
+    &chase_sets_identity_api::agents::TOOLS,
+];
 
 /// What is said of arguments that do not fit, before each thing that does not.
 pub const INVALID: &str = "Invalid MCP tool arguments.";
@@ -383,6 +387,8 @@ impl Calls {
             arguments,
             caller,
             acting: calling.asker.map(|asker| asker.acting.clone()),
+            // Nobody else was let in.
+            is_operators: offer.boundary.scope == Scope::Operator,
             origin: calling.origin.to_owned(),
             trace: calling.trace,
         };
@@ -705,9 +711,10 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 2] = [
+        const COMPARED: [&str; 3] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
+            include_str!("../../../__tests__/native-parity/agent-identity.ts"),
         ];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
