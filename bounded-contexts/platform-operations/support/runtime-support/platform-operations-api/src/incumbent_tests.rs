@@ -12,6 +12,10 @@ use chase_sets_policy_documents::{Definition, reads::Policy as _};
 use http::Method;
 use serde_json::Value;
 
+mod cases;
+mod evidence;
+mod opening;
+
 const API: &str = include_str!("../../../../api.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../context.json");
 const WORKERS: &str = include_str!("../../../../tests/worker-graph.contract.json");
@@ -589,7 +593,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const contestedCaseSql =",
             "\nconst detailSelect =",
-            0x875d_7835_91b5_ff63,
+            0x8be1_a705_f8c2_1e48,
         ),
         (
             CASE_ROWS,
@@ -601,7 +605,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const SUPPORT_OPERATIONS_QUEUE_STATUSES =",
             "\nexport type SupportRequestReferenceRow =",
-            0x48c5_6043_527c_98a7,
+            0x8f32_47da_7525_80db,
         ),
         (
             APPROVALS,
@@ -691,7 +695,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const detailSelect =",
             "\nfunction normalizePageParams(",
-            0x2623_14e5_fcc3_300c,
+            0x2bc6_7e95_1915_eed9,
         ),
         (
             CASE_ROWS,
@@ -1379,15 +1383,9 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 12] = [
-    "/api/marketplace/support-requests/ops/{id}",
+const LEFT: [&str; 6] = [
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
-    "/api/marketplace/support-requests/ops/{id}/return-decision",
-    "/api/marketplace/support-requests/orders/{orderId}",
-    "/api/marketplace/support-requests/participant-attempts/{attemptId}",
     "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
-    "/api/marketplace/support-requests/{id}/participant-attempts/{attemptId}",
-    "/api/marketplace/support-requests/{id}/return-decision",
     "/api/platform/policy-console",
     "/api/platform/policy-console/{policyKey}",
     "/api/platform/policy-console/{policyKey}/documents/{documentId}",
@@ -1776,7 +1774,10 @@ fn a_party_can_do_the_same() {
             continue;
         }
         let (_, path) = rule.path.split_once("/support-requests").unwrap();
-        let path = path.replace('{', ":").replace('}', "");
+        let path = match path {
+            "" => "/".to_owned(),
+            path => path.replace('{', ":").replace('}', ""),
+        };
         // A party that decides a case itself is refused by the rules, and leaves no attempt.
         if path == "/:id/resolve" {
             continue;
@@ -1936,7 +1937,7 @@ fn a_caller_reads_the_same_words() {
             | "/api/platform/support-deadline-policy/{id}" => {
                 ["authentication.required", "forbidden"].map(|key| Some(deadlines(key)))
             }
-            path if path.starts_with("/api/marketplace/support-requests/") => {
+            path if path.starts_with("/api/marketplace/support-requests") => {
                 ["authentication.required", "forbidden"].map(|key| Some(cases(key)))
             }
             path => {

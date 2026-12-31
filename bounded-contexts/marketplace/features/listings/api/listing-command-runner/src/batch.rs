@@ -1,5 +1,5 @@
 //! What a batch of prices recorded of its listings (`listing-batch.ts`), by which
-//! a later send of it answers for each one that is decided.
+//! a later send of it answers for each one that is decided, and how fast one goes.
 use crate::{Decision, Key, attempt::Attempt, hash};
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -12,6 +12,34 @@ pub(crate) const MOST: usize = 1_000;
 /// `MAX_LISTING_BATCH_FACT_ENTRIES`.
 const ENTRIES: usize = 200;
 const CHANGED: &str = "The batch already recorded a different request for this target.";
+
+/// The policy that says how fast a batch goes.
+pub const POLICY: &str = "marketplace.listing-bulk-price-update";
+/// `MARKETPLACE_LISTING_BULK_PRICE_UPDATE_LAUNCH_POLICY_VALUE`: how many prices go
+/// without a break, and how many milliseconds a break has, where no policy says so.
+pub const PACE: (usize, u64) = (50, 25);
+
+/// The pace a policy sets, or `None` for one that cannot be read.
+pub fn pace(policy: &Value) -> Option<(usize, u64)> {
+    let dial = |name: &str, least: i64, most: i64| {
+        let count = whole(&policy[name]);
+        count.filter(|count| (least..=most).contains(count))
+    };
+    let size = usize::try_from(dial("chunkSize", 1, 500)?).ok()?;
+    let pause = u64::try_from(dial("yieldIntervalMs", 0, 60_000)?).ok()?;
+    Some((size, pause))
+}
+
+/// A whole number an operator wrote, as a number or as its digits.
+fn whole(value: &Value) -> Option<i64> {
+    match value {
+        Value::String(text) => text.trim().parse().ok(),
+        value => {
+            let number = value.as_f64()?;
+            (number.fract() == 0.0 && number.abs() < 1e15).then_some(number as i64)
+        }
+    }
+}
 
 /// A seller's batch of prices.
 pub(crate) struct Batch {

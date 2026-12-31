@@ -3052,6 +3052,7 @@ fn multi_source_replies_name_each_member_that_ran() {
             owner_id: "native-affected-line-0".into(),
             fencing_token: 9,
             members: vec![member(41, 3), member(40, 0)],
+            waits: false,
         }))),
         "applied native-affected-line-0 9 2 41 3 40 0\n"
     );
@@ -3060,8 +3061,18 @@ fn multi_source_replies_name_each_member_that_ran() {
             owner_id: "o".into(),
             fencing_token: 9,
             members: vec![member(41, 3)],
+            waits: false,
         }))),
         "applied o 9 1 41 3\n"
+    );
+    assert_eq!(
+        reply(Ok(Some(GroupApplied {
+            owner_id: "o".into(),
+            fencing_token: 9,
+            members: vec![member(41, 0), member(52, 7)],
+            waits: true,
+        }))),
+        "waiting o 9 2 41 0 52 7\n"
     );
     let recovered = |step| {
         reply(Ok(Some(GroupStepped::Recovered(GroupRecovered {
@@ -3086,6 +3097,7 @@ fn multi_source_replies_name_each_member_that_ran() {
     );
     assert_eq!(reply::<GroupStepped>(Ok(None)), "contended\n");
     assert_eq!(reply::<GroupApplied>(Err(Error::Lease)), "failed\n");
+    assert_eq!(reply::<GroupStepped>(Err(Error::Waiting)), "waiting\n");
 }
 
 /// A host with every registered job on, on sockets named by their order.
@@ -3289,6 +3301,7 @@ fn job_socket(index: usize) -> String {
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
+    use chase_sets_auth_session_closure_recovery_runner::postgres as session_closures;
     use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
     use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
     use chase_sets_catalog_bulk_review_jobs_runner::postgres as catalog_reviews;
@@ -3680,6 +3693,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 webhooks::WebhookDispatch::SCHEDULE.name,
                 "auth.agent-webhook-dispatcher.run"
+            ),
+            (
+                session_closures::ClosureRecovery::SCHEDULE.name,
+                "auth.session-closure-recovery.run"
             ),
             (
                 dispatchers::Auth::SCHEDULE.name,

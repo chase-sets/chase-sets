@@ -84,6 +84,7 @@ import {
   readIdentityListingActivationAuthority,
   readIdentityMountedAgentAuthorizations,
   readIdentityOperatorMemberships,
+  readIdentityUsers,
   type AccountWalletReader,
   type IdentityServices,
 } from "@chase-sets/identity/server";
@@ -112,6 +113,7 @@ import {
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
   createOfferOrderAdmission,
+  listOrdersHeldAfterLostDispute,
   listOrdersPastPaymentDeadline,
 } from "@chase-sets/ordering/server";
 import {
@@ -400,6 +402,16 @@ export function createPlatformApiHost(
   const operatorAuthority = createIdentityOperatorAuthority({
     getMembershipState: (membershipId) =>
       readIdentityOperatorMemberships(runtime?.services.identity).getMembershipState(membershipId),
+    getAccountState: (accountId) => {
+      const identityAccounts = readIdentityAccounts(runtime?.services.identity);
+      if (!identityAccounts) throw new Error("Identity account services are not composed on this host.");
+      return identityAccounts.getAccountState(accountId);
+    },
+    getUserState: (userId) => {
+      const identityUsers = readIdentityUsers(runtime?.services.identity);
+      if (!identityUsers) throw new Error("Identity user services are not composed on this host.");
+      return identityUsers.getUserState(userId);
+    },
   });
   const catalogOperatorAuthority: CatalogOperatorAuthority = {
     forActor: operatorAuthority,
@@ -590,6 +602,8 @@ export function createPlatformApiHost(
         ? {
             listOrdersPastPaymentDeadline: (params: Parameters<typeof listOrdersPastPaymentDeadline>[1]) =>
               listOrdersPastPaymentDeadline(orderingPool, params),
+            listOrdersHeldAfterLostDispute: (params: Parameters<typeof listOrdersHeldAfterLostDispute>[1]) =>
+              listOrdersHeldAfterLostDispute(orderingPool, params),
           }
         : {}),
       ...(paymentsPool

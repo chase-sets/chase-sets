@@ -2,9 +2,13 @@
 //! `support-requests/read-model/queries.ts`.
 
 use crate::list::Row;
-use chase_sets_api_mounts::{Failed, rows};
+use chase_sets_api_mounts::{
+    Failed,
+    rows::{self, Bind},
+};
+use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::time::{self, Parsed};
-use chase_sets_support_request_page_runner::resolution;
+use chase_sets_support_request_page_runner::{clock::DUE, resolution};
 use serde_json::{Value, json};
 
 /// A person has to decide between the two parties: one answered with evidence, declined an offer or
@@ -49,7 +53,8 @@ pub fn select(more: &str) -> String {
         "SELECT support_request_id, display_reference, order_id, buyer_account_id, \
             seller_account_id, flow_type, status, priority, opened_by_account_id, opened_by_role, \
             opened_at::text AS opened_at, updated_at::text AS updated_at, \
-            seller_response_due_at::text AS seller_response_due_at, \
+            NULLIF({DUE}, 'infinity')::text AS seller_response_due_at, \
+            COALESCE({DUE} = 'infinity', false) AS seller_response_paused, \
             support_review_due_at::text AS support_review_due_at, \
             seller_condition_attestation_due_at::text AS seller_condition_attestation_due_at, \
             order_return_context, affected_line_items, return_investigation, checklist, \
@@ -69,6 +74,17 @@ pub fn select(more: &str) -> String {
             {RETURN_SHIPPING} AS return_shipping, {CONTESTED} AS contested{more} \
         FROM support_request_pages"
     )
+}
+
+/// `findAccountSupportRequestRecord`: the request as it is stored, where this account is its buyer or its
+/// seller.
+pub async fn of_party(db: &Pool, id: &str, account: &str) -> Result<Option<Row>, Failed> {
+    let sql = format!(
+        "{} WHERE support_request_id = $1 AND (buyer_account_id = $2 OR seller_account_id = $2)",
+        select(", evidence, responses, offers")
+    );
+    let rows = rows::all(db, &sql, &[Bind::Text(id), Bind::Text(account)]).await?;
+    Ok(rows.into_iter().next())
 }
 
 /// `withCompatibleResolution`: a decision from before cases named who was responsible has the

@@ -185,6 +185,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-ordering-offer-acceptance-runner",
+ "chase-sets-ordering-offer-order-admission",
  "chase-sets-ordering-order-page-runner",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",
@@ -207,6 +208,17 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-ordering-offer-order-admission"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-ordering-offer-acceptance-runner",
+ "chase-sets-ordering-order-page-runner",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

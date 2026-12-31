@@ -4,23 +4,24 @@
 use crate::{
     NAME, alerts, attention, comparisons,
     doc_reviews::{self, Cited},
-    feedback,
+    evidence, feedback,
     moderation::{self, Target},
-    operators,
+    operators, orders,
     participants::{self, Act, Attempt},
     parties::{self, Party},
     policies::{self, Policy},
-    queue, remedies, remedy_policy, reported,
+    queue, remedies, remedy_policy, reported, returned,
     saying::{self, Maker, Step},
+    whole,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
     Rule, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
 use http::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const REPORTED: &str = "/api/experience/reported-content";
@@ -56,6 +57,14 @@ const FLOWS: &str = "/api/marketplace/support-requests/flows";
 const PURCHASES: &str = "/api/marketplace/support-requests/purchases";
 const SALES: &str = "/api/marketplace/support-requests/sales";
 const CASE: &str = "/api/marketplace/support-requests/{id}";
+const ORDER: &str = "/api/marketplace/support-requests/orders/{orderId}";
+const OPS_CASE: &str = "/api/marketplace/support-requests/ops/{id}";
+const DECISION: &str = "/api/marketplace/support-requests/{id}/return-decision";
+const OPS_DECISION: &str = "/api/marketplace/support-requests/ops/{id}/return-decision";
+const ATTEMPT: &str = "/api/marketplace/support-requests/{id}/participant-attempts/{attemptId}";
+const OPEN_CASE: &str = "/api/marketplace/support-requests";
+const OPENING: &str = "/api/marketplace/support-requests/participant-attempts/{attemptId}";
+const PROOF: &str = "/api/marketplace/support-requests/{id}/evidence";
 const RESPOND: &str = "/api/marketplace/support-requests/{id}/responses";
 const ACCEPT: &str = "/api/marketplace/support-requests/{id}/offers/{offerId}/accept";
 const RESOLVE: &str = "/api/marketplace/support-requests/{id}/resolve";
@@ -65,6 +74,7 @@ const CANCEL: &str = "/api/marketplace/support-requests/{id}/cancel";
 const CLOSE: &str = "/api/marketplace/support-requests/{id}/close";
 const DISPUTE: &str = "/api/marketplace/support-requests/{id}/return-condition-dispute";
 const LATE_ONES: &str = "/api/marketplace/support-requests/ops/escalate-overdue";
+const OPS_PROOF: &str = "/api/marketplace/support-requests/ops/{id}/evidence";
 const OPS_RESPOND: &str = "/api/marketplace/support-requests/ops/{id}/responses";
 const OPS_RESOLVE: &str = "/api/marketplace/support-requests/ops/{id}/resolve";
 const OPS_ESCALATE: &str = "/api/marketplace/support-requests/ops/{id}/escalate";
@@ -173,6 +183,12 @@ const fn of_cases(path: &'static str, permission: &'static str) -> Rule {
     read(path, Access::Permission(permission), OF_CASES, waits)
 }
 
+/// The same for a read the context names no projection for.
+const fn of_one_case(path: &'static str, permission: &'static str) -> Rule {
+    let access = Access::Permission(permission);
+    read(path, access, OF_CASES, Waits::All)
+}
+
 /// What a buyer or a seller does about a case.
 const fn by_party(path: &'static str) -> Rule {
     post(path, Access::Permission("support.manage"), OF_CASES)
@@ -181,6 +197,12 @@ const fn by_party(path: &'static str) -> Rule {
 /// What support does about one.
 const fn by_support(path: &'static str) -> Rule {
     post(path, DEADLINES_MANAGE, OF_CASES)
+}
+
+/// The same where somebody without the permission is refused only once it is known that the request is not one
+/// for the TypeScript API, which keeps a record of it.
+const fn by_anyone(path: &'static str) -> Rule {
+    post(path, Access::Optional, OF_CASES)
 }
 
 /// What becomes of a remedy, for each step of which there is a permission.
@@ -240,6 +262,15 @@ pub static CONTEXT: Context = Context {
             of_cases(PURCHASES, "support.view"),
             of_cases(SALES, "support.view"),
             of_cases(CASE, "support.view"),
+            // Of two that fit a path alike the first counts, as in the TypeScript.
+            of_one_case(OPENING, "support.view"),
+            of_one_case(ATTEMPT, "support.view"),
+            of_one_case(ORDER, "support.view"),
+            of_one_case(OPS_CASE, "support.platform.view"),
+            of_one_case(OPS_DECISION, "support.platform.view"),
+            of_one_case(DECISION, "support.view"),
+            by_party(OPEN_CASE),
+            by_anyone(PROOF),
             by_party(RESPOND),
             by_party(ACCEPT),
             by_party(RESOLVE),
@@ -249,6 +280,7 @@ pub static CONTEXT: Context = Context {
             by_party(CLOSE),
             by_party(DISPUTE),
             by_support(LATE_ONES),
+            by_anyone(OPS_PROOF),
             by_support(OPS_RESPOND),
             by_support(OPS_RESOLVE),
             by_support(OPS_ESCALATE),
@@ -406,6 +438,13 @@ pub const PROJECTIONS: &[Projection] = &[
         )],
     ),
     projection(
+        "support-payment-dispute-source-projection",
+        &[from(
+            "payments",
+            "support-payment-dispute-source-projection:payments:v1",
+        )],
+    ),
+    projection(
         "support-shipment-source-projection",
         &[from(
             "fulfillment",
@@ -469,7 +508,12 @@ impl Routes {
             _ if rule.method == Method::GET => {}
             LIMITS | LIMIT => return self.set(Policy::Limits, rule, call).await,
             DEADLINES | DEADLINE => return self.set(Policy::Deadlines, rule, call).await,
+            OPEN_CASE => return self.open(call).await,
+            PROOF | OPS_PROOF => return self.prove(rule, call).await,
             _ => return self.change(rule, call).await,
+        }
+        if [OPENING, ATTEMPT].contains(&rule.path) {
+            return self.find(rule, call).await;
         }
         let (db, query) = (&self.db, &call.query);
         let named = |name| call.params.get(name);
@@ -502,6 +546,13 @@ impl Routes {
                 parties::requests(db, query, Party::Seller, &call.signed_in()?.account_id).await
             }
             CASE => parties::detail(db, named("id"), &call.signed_in()?.account_id).await,
+            ORDER => orders::order(db, named("orderId"), &call.signed_in()?.account_id).await,
+            OPS_CASE => whole::detail(db, named("id"), call.signed_in()?).await,
+            OPS_DECISION => returned::decision(db, named("id"), None).await,
+            DECISION => {
+                let party = Some(&*call.signed_in()?.account_id);
+                returned::decision(db, named("id"), party).await
+            }
             _ => Err(unhandled()),
         }
     }
@@ -632,24 +683,99 @@ impl Routes {
 }
 
 impl Routes {
-    /// What a party does. The attempt is looked at before the body is.
-    async fn act(&self, act: Act, maker: &Maker, call: Call) -> Result<Answer, Failed> {
+    /// What became of what a party did.
+    async fn find(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let maker = Maker::new(call.signed_in()?, None, call.commits.clone());
+        let id = (rule.path == ATTEMPT).then(|| call.params.get("id"));
+        let attempt = call.params.get("attemptId");
+        Ok(participants::find(&self.db, id, attempt, &call.query, &maker).await)
+    }
+
+    /// Evidence of a party or of support. What names files is left to the TypeScript API, whoever sends it.
+    async fn prove(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let [key, hash] =
             ["idempotency-key", "x-support-request-hash"].map(|name| call.header(name));
-        let attempt = match Attempt::of(key, hash) {
+        let read = call.body.read().await;
+        let body = read.as_ref().ok().and_then(|body| coerce::parse(body));
+        if body.as_ref().is_some_and(evidence::names_files) {
+            changes_only_databases();
+            return Ok(Answer::relayed());
+        }
+        let usual = match rule.path {
+            PROOF => by_party(PROOF),
+            _ => by_support(OPS_PROOF),
+        };
+        if let Some(refused) = usual.refuse(call.caller.as_ref()) {
+            return Ok(refused);
+        }
+        let caller = call.caller.ok_or_else(unhandled)?;
+        let maker = Maker::new(&caller, call.trace, call.commits);
+        let id = call.params.get("id");
+        let attempt = match (rule.path == PROOF)
+            .then(|| Attempt::of(key, hash))
+            .transpose()
+        {
             Ok(attempt) => attempt,
             Err(refusal) => return Ok(refusal.answer()),
         };
-        let body = match call.body.read().await {
-            Ok(body) => body,
+        if let Err(refused) = read {
+            return Ok(refused);
+        }
+        match (attempt, body) {
+            (Some(attempt), Some(body)) => {
+                let of = [id, ""];
+                Ok(participants::act(&self.db, Act::Prove, of, &attempt, &body, &maker).await)
+            }
+            (None, Some(body)) if body.is_object() => {
+                operators::prove(&self.db, id, &body, &maker).await
+            }
+            _ => saying::answered(Err(saying::Stop::Refused(saying::UNREADABLE))),
+        }
+    }
+
+    /// Opens a case. One with photos is left to the TypeScript API.
+    async fn open(&self, call: Call) -> Result<Answer, Failed> {
+        let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let (attempt, body) = match asked(call).await? {
+            Ok(asked) => asked,
             Err(refused) => return Ok(refused),
         };
-        let Some(body) = coerce::parse(&body) else {
-            return saying::answered(Err(saying::Stop::Refused(saying::UNREADABLE)));
+        if participants::names_photos(&body) {
+            changes_only_databases();
+            return Ok(Answer::relayed());
+        }
+        Ok(participants::open(&self.db, &attempt, &body, &maker).await)
+    }
+
+    /// What a party does.
+    async fn act(&self, act: Act, maker: &Maker, call: Call) -> Result<Answer, Failed> {
+        let params = call.params.clone();
+        let (attempt, body) = match asked(call).await? {
+            Ok(asked) => asked,
+            Err(refused) => return Ok(refused),
         };
-        let of = ["id", "offerId"].map(|name| call.params.get(name));
+        let of = ["id", "offerId"].map(|name| params.get(name));
         Ok(participants::act(&self.db, act, of, &attempt, &body, maker).await)
     }
+}
+
+/// The attempt of a party and what it asks. The attempt is looked at before the body is.
+async fn asked(call: Call) -> Result<Result<(Attempt, Value), Answer>, Failed> {
+    let [key, hash] = ["idempotency-key", "x-support-request-hash"].map(|name| call.header(name));
+    let attempt = match Attempt::of(key, hash) {
+        Ok(attempt) => attempt,
+        Err(refusal) => return Ok(Err(refusal.answer())),
+    };
+    let body = match call.body.read().await {
+        Ok(body) => body,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    Ok(match coerce::parse(&body) {
+        Some(body) => Ok((attempt, body)),
+        None => Err(saying::answered(Err(saying::Stop::Refused(
+            saying::UNREADABLE,
+        )))?),
+    })
 }
 
 /// Whether a body that could not be read may name half of a surrogate pair. Nothing of it could be stored, and
@@ -673,7 +799,8 @@ mod tests {
 
     /// Whether a buyer or a seller does something here, who is told of a failure and not only that there was one.
     fn is_of_party(rule: &Rule) -> bool {
-        rule.access == Access::Permission("support.manage") && rule.path != RESOLVE
+        let usual = rule.access == Access::Permission("support.manage") && rule.path != RESOLVE;
+        usual || rule.path == PROOF
     }
 
     /// What a route answers over a database that never does.
@@ -691,6 +818,17 @@ mod tests {
         "body":"One.","feedbackIds":["pfb_1"],"effect":"operator-release","idempotencyKey":"k"}"#;
 
     async fn asked(rule: &'static Rule, query: &str, body: String) -> Result<Answer, Failed> {
+        let may = ["support.manage", "support.platform.manage"];
+        called(rule, query, body, Some(&may)).await
+    }
+
+    /// The same for a caller with these permissions, or for nobody.
+    async fn called(
+        rule: &'static Rule,
+        query: &str,
+        body: String,
+        may: Option<&[&'static str]>,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -703,15 +841,17 @@ mod tests {
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
-        let caller = Caller {
+        let caller = may.map(|may| Caller {
             tenant_id: "tnt_1".into(),
             user_id: "usr_1".into(),
             account_id: "acc_1".into(),
-            permissions: Vec::new(),
-        };
+            permissions: may.to_vec(),
+        });
         let path = rule.path.replace("{targetType}", "listing");
         let path = path.replace("{remedyId}", "rmd_1");
-        let path = match is_of_party(rule) {
+        let path = path.replace("{orderId}", "ord_1");
+        let path = path.replace("{attemptId}", "0123456789-0123456789_");
+        let path = match path.contains("/support-requests/") {
             true => path.replace("{id}", "sup_1"),
             false => path,
         };
@@ -721,7 +861,7 @@ mod tests {
         };
         let hash = HeaderValue::from_str(&"0".repeat(64)).unwrap();
         let call = Call {
-            caller: Some(caller),
+            caller,
             params: rule.params(&path),
             query: Query::parse(Some(query)),
             headers: HeaderMap::from_iter([
@@ -738,7 +878,18 @@ mod tests {
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
-            let told = answered(rule, "workflow=offer-submit").await;
+            let hash = format!("requestHash={}", "0".repeat(64));
+            let query = match rule.path {
+                OPENING => hash,
+                ATTEMPT => format!("{hash}&actionKind=close"),
+                _ => "workflow=offer-submit".into(),
+            };
+            let told = answered(rule, &query).await;
+            if [OPENING, ATTEMPT].contains(&rule.path) {
+                let reason = json!({ "outcome": "unknown", "reason": "authority-unavailable" });
+                assert_eq!(told.unwrap().body, reason, "{}", rule.path);
+                continue;
+            }
             if is_of_party(rule) {
                 let told = told.unwrap();
                 assert_eq!(
@@ -766,12 +917,44 @@ mod tests {
             (SALES, "offset=0.5", "invalid_query"),
             (RECONCILIATION, "limit=ten", "invalid_query"),
             (FEEDBACK_PROMPT, "", "validation_failed"),
+            (OPENING, "", "invalid-participant-query"),
+            (ATTEMPT, "requestHash=0", "invalid-participant-query"),
         ] {
             let mut rules = CONTEXT.mount.rules.iter();
             let rule = rules.find(|rule| rule.path == path).unwrap();
             let refused = answered(rule, query).await.unwrap();
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
             assert_eq!(refused.body["error"]["code"], code, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn evidence_with_files_is_left_whoever_sends_it() {
+        let files = r#"{"attachments":["one"]}"#;
+        for path in [PROOF, OPS_PROOF] {
+            let mut rules = CONTEXT.mount.rules.iter();
+            let rule = rules.find(|rule| rule.path == path).unwrap();
+            for may in [
+                &["support.view"][..],
+                &["support.manage", "support.platform.manage"],
+            ] {
+                let told = called(rule, "", files.into(), Some(may)).await.unwrap();
+                assert!(told.is_relayed(), "{path}");
+            }
+            assert!(
+                called(rule, "", files.into(), None)
+                    .await
+                    .unwrap()
+                    .is_relayed()
+            );
+            for body in ["{}", "{", "null"] {
+                let told = called(rule, "", body.into(), None).await.unwrap();
+                assert_eq!(told.status, StatusCode::UNAUTHORIZED, "{path}");
+                let told = called(rule, "", body.into(), Some(&["support.view"]))
+                    .await
+                    .unwrap();
+                assert_eq!(told.status, StatusCode::FORBIDDEN, "{path}");
+            }
         }
     }
 

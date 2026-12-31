@@ -19,7 +19,7 @@ Fulfillment owns the physical execution of shipping and delivery.
 - Another label for a channel order that already has one, as a confirmed purchase of its own
 - A return label for a channel order that left, from its buyer back to the seller, as a confirmed purchase that is no package of the order
 - Dispatch and in-transit status
-- What each dispute of an order's payment was last reported as. No shipment step uses it yet
+- What each dispute of an order's payment was last reported as, and the hold it puts on a shipment that has not left
 - Delivery, loss, return, and exception handling
 - Shipment cancellation before package preparation
 - Return Shipment (buyer-to-seller and buyer-to-platform reverse movement) aggregate and read models

@@ -233,7 +233,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "const cancelOrderAndReleaseLimits = (",
             "\n    });\n",
-            0xc908_0d4b_a9e9_02eb,
+            0x055e_d096_ac9a_65bf,
         ),
         (
             RUNTIME,
@@ -273,12 +273,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             UNITS,
-            "export async function findListingQuantityShortage(",
-            "\n}\n",
-            0x1e8d_bb53_a58d_e488,
-        ),
-        (
-            UNITS,
             "export async function releaseListingQuantityClaims(",
             "\n}\n",
             0x5839_be82_c2ce_9b38,
@@ -305,7 +299,7 @@ fn the_typescript_is_the_one_this_follows() {
             ORDER,
             "case \"CancelOrder\":",
             "\n    case \"MarkReadyForFulfillment\":",
-            0xd472_ca63_e1cf_4650,
+            0xb96b_ffac_af0d_dc8b,
         ),
         (
             COMMON,
@@ -462,18 +456,6 @@ fn the_typescript_is_the_one_this_follows() {
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
             0xa0cc_ec7e_72ff_061e,
-        ),
-        (
-            CAPACITY,
-            "export async function seedAndLockCapacityRow(",
-            "\nexport async function countOpenClaims(",
-            0x0164_84af_def8_d188,
-        ),
-        (
-            CAPACITY,
-            "export async function countReservedOfferOrders(",
-            "\n/**\n * Read-only",
-            0x086d_3488_de24_c8de,
         ),
         (
             CAPACITY,

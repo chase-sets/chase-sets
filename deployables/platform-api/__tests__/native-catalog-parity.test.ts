@@ -16,8 +16,16 @@ const confirm = () => import("./native-parity/catalog-confirm");
 const observations = () => import("./native-parity/catalog-observations");
 const reviewing = () => import("./native-parity/catalog-reviewing");
 const profiles = () => import("./native-parity/catalog-profiles");
+const measures = () => import("./native-parity/catalog-measures");
+const impact = () => import("./native-parity/catalog-impact");
+const imports = () => import("./native-parity/catalog-imports");
+const attention = () => import("./native-parity/catalog-attention");
+const batches = () => import("./native-parity/catalog-batches");
+const coverage = () => import("./native-parity/catalog-coverage");
 
-const heard = woken("catalog", (client) => client.query("LISTEN durable_job_events"));
+const heard = woken("catalog", (client) =>
+  client.query("LISTEN durable_job_events; LISTEN catalog_source_observation_durable_job_events"),
+);
 
 describeParity(
   "the native host answers for the Catalog",
@@ -83,12 +91,25 @@ describeParity(
       (await profiles()).odd("scryfall", [undefined, "x"], 1),
     "a way of reading products that lacks something": async () =>
       (await profiles()).odd("tcgplayer", [undefined, [{}]], 5),
+    "a way of reading that an operator writes": async () => (await profiles()).edited,
+    "a way of reading that several write": async () => (await profiles()).editedAtOnce,
+    "a way of reading that is odd where an operator writes": async () => (await profiles()).editedOdd,
+    "what reading records another way would touch": async () => (await impact()).foreseen,
+    "how far the parts of a set are": async () => (await impact()).reached,
     "a way of reading for a unit nobody can read": async () => (await profiles()).unread,
     "ways of reading changed at once": async () => (await profiles()).atTheSameTime,
+    "what each provider has of a set": async () => (await coverage()).covered,
+    "what imports have come to": async () => (await imports()).told,
+    "an import as it goes on": async () => (await imports()).streams,
+    "what is done about imports": async () => (await imports()).changes(heard),
+    "sets that are imported together": async () => (await batches()).together,
+    "what an operator puts aside": async () => (await attention()).parked,
+    "the sizes of products": async () => (await measures()).sizes,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
+    "a size that is given again": async () => (await measures()).again,
     "two changes at once": async () => (await changes()).overtaken,
     "many changes at once": async () => (await changes()).races,
     "one key of a set many times at once": async () => (await setKeys()).raced,

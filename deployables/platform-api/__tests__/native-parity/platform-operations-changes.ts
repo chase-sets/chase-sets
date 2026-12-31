@@ -1,5 +1,4 @@
 import type { Bench } from "./bench";
-import { id } from "./callers";
 import { readable, type Answer, type Ask } from "./compare";
 import { parityConfig } from "./config";
 import { sides, type Side } from "./databases";
@@ -128,6 +127,7 @@ const follows: Readonly<Record<string, readonly Subscribed[]>> = {
     ["risk-alert-queue-projection", 1],
     ["support-affected-line-amount-projection", 1],
     ["support-order-refund-source-projection", 1],
+    ["support-payment-dispute-source-projection", 1],
     ["seller-compliance-sales-projection", 1],
   ],
   ordering: [
@@ -300,9 +300,8 @@ export async function relayed(bench: Bench) {
     ["a method the feedback does not have", 404, at(`${paths.feedback}/${said(1)}`, operator, { method: "DELETE" })],
     ["reports of a kind", 404, at(`${paths.reported}/listing`, operator)],
     ["a path nobody knows", 404, at("experience/nothing", operator)],
-    ["a support request, as an operator reads it", 200, at(`${paths.queue}/${placed.quiet}`, operator)],
-    ["a support request, as an operator reads it, by its buyer", 403, at(`${paths.queue}/${placed.quiet}`, "owner")],
-    ["the order of a support request", 404, at(`${paths.cases}/orders/${id("ord", 999)}`, "owner")],
+    ["who looked at what was attached", 404, at(`${paths.queue}/${placed.quiet}/attachments/access-audit`, operator)],
+    ["something attached that is not there", 404, at(`${paths.cases}/${placed.quiet}/attachments/none`, "owner")],
     ["support requests without a side", 404, at(paths.cases, "owner")],
     ["a support request with a slash at its end", 404, at(`${paths.cases}/${placed.quiet}/`, "owner")],
     ["a support request that is taken away", 404, at(`${paths.cases}/${placed.quiet}`, "owner", { method: "DELETE" })],
@@ -339,6 +338,8 @@ const tables = [
   ["platform_policy_document_history", "history_id"],
   ["support_request_pages", "support_request_id"],
   ["support_shipment_sources", "shipment_id"],
+  ["support_order_sources", "order_id"],
+  ["support_payment_dispute_sources", "order_id, provider_dispute_id"],
   ["support_return_label_sources", "support_request_id"],
   ["event_store_events", "global_position"],
 ] as const;

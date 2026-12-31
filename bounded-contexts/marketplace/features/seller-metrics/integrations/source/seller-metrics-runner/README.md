@@ -33,6 +33,11 @@ policy documents, reads the three counts and upserts the summary.
 `to_fixed_4` reproduces `toFixed(4)`, including its round-up on exact ties
 (1/32 is `0.0313`), and the double-count guard throws as the incumbent's does.
 
+The counts read `marketplace_seller_metrics_payment_disputes`, which a TypeScript group
+writes from Payments, so the login of each group needs SELECT on it. The time to send an
+order starts again when the last dispute before it left was won. A cancellation while a
+dispute held the order does not count against its seller.
+
 A missing or null `resolution` throws, as does an invalid winning policy
 value. Both quarantine the stream, as do PostgreSQL's rejections of a NULL
 seller or time or a time it cannot parse. The plan is `plan` and `summary`

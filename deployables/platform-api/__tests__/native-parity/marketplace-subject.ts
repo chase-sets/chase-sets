@@ -16,8 +16,20 @@ export const marketplace: Subject = {
     "commercial-terms",
   ],
   grants: {
+    // Whether every worker reads what becomes of an offer.
+    control: ["SELECT ON platform_control_leases, platform_worker_heartbeats, platform_worker_quiesces"],
     "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
     identity: ["SELECT ON event_store_events"],
+    pricing: ["SELECT ON pricing_market_price_estimates"],
+    // What of an item is there, before Marketplace has heard of it.
+    inventory: ["SELECT ON event_store_events, event_store_streams"],
+    // Where the order of an accepted offer takes its place.
+    ordering: [
+      "SELECT ON ordering_market_listing_inputs, ordering_listing_quantity_start, ordering_seller_open_order_claims",
+      "SELECT, UPDATE ON ordering_listing_quantities",
+      "SELECT, INSERT, UPDATE ON ordering_seller_order_capacity_inputs",
+      "SELECT, INSERT, UPDATE, DELETE ON ordering_listing_quantity_claims, ordering_offer_order_admissions",
+    ],
     marketplace: [
       `SELECT ON marketplace_listing_pages, marketplace_account_pages,
         marketplace_seller_listing_availability_pages, marketplace_seller_order_capacity_pages`,
@@ -30,7 +42,8 @@ export const marketplace: Subject = {
       `SELECT ON marketplace_review_pages, marketplace_review_account_sources, marketplace_review_summary_pages,
         marketplace_review_eligibility_pages, marketplace_review_order_sources`,
       `SELECT ON marketplace_seller_metrics_summary_pages, marketplace_seller_metrics_order_sources,
-        marketplace_seller_metrics_shipment_sources, marketplace_seller_metrics_support_request_sources`,
+        marketplace_seller_metrics_shipment_sources, marketplace_seller_metrics_support_request_sources,
+        marketplace_seller_metrics_payment_disputes`,
       "SELECT ON marketplace_unlisted_stock_reviews, marketplace_unlisted_stock_review_items",
       "SELECT ON platform_policy_documents, platform_policy_document_history",
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
@@ -39,8 +52,14 @@ export const marketplace: Subject = {
       "INSERT, UPDATE ON marketplace_unlisted_stock_reviews",
       "UPDATE ON marketplace_unlisted_stock_review_items",
       "SELECT, INSERT, UPDATE ON marketplace_anonymous_listing_draft_intents",
+      // An item that is listed before Marketplace has heard of it.
+      "INSERT, UPDATE ON marketplace_supply_items, marketplace_supply_locations",
       "INSERT ON event_store_events",
       "INSERT, UPDATE ON event_store_streams",
+      // Whoever changes a listing closes it to those who decide on it first.
+      "SELECT ON event_configuration_store_identity",
+      "SELECT, INSERT, UPDATE ON event_owner_stream_invalidations",
+      "SELECT, UPDATE ON event_owner_stream_reservations, event_request_terminals",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
   },

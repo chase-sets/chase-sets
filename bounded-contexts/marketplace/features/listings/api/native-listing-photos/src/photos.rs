@@ -9,8 +9,8 @@ use chase_sets_marketplace_listing_runner::{
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Map, Value, json};
 
-/// Every member of a photo.
-const MEMBERS: [&str; 12] = [
+/// Every member of a photo, in the order it is told.
+pub const MEMBERS: [&str; 12] = [
     "photoId",
     "originalFilename",
     "altText",
@@ -101,7 +101,15 @@ pub fn folded(history: &[Fact]) -> Result<Vec<Value>, Stop> {
             _ => {}
         }
     }
-    Ok(photos)
+    photos.iter().map(ordered).collect()
+}
+
+/// An edit moves the members it leaves out of their order.
+fn ordered(photo: &Value) -> Result<Value, Stop> {
+    let photo = stalled(photo.as_object())?;
+    let members = MEMBERS.iter();
+    let members = members.filter_map(|name| Some(((*name).to_owned(), photo.get(*name)?.clone())));
+    Ok(Value::Object(members.collect()))
 }
 
 /// `activeListingPhotos`

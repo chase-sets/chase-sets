@@ -86,6 +86,18 @@ function isIdentityAccountReader(value: unknown): value is IdentityAccountReader
   );
 }
 
+type IdentityUserReader = Pick<IdentityServices["users"], "getUserState">;
+
+export function readIdentityUsers(services: unknown): IdentityUserReader | undefined {
+  if (!services || typeof services !== "object" || !("users" in services)) return undefined;
+  const users = services.users;
+  return isIdentityUserReader(users) ? users : undefined;
+}
+
+function isIdentityUserReader(value: unknown): value is IdentityUserReader {
+  return !!value && typeof value === "object" && "getUserState" in value && typeof value.getUserState === "function";
+}
+
 type OperatorMembershipReader = Pick<IdentityServices["memberships"], "getMembershipState">;
 
 export function readIdentityOperatorMemberships(services: unknown): OperatorMembershipReader {

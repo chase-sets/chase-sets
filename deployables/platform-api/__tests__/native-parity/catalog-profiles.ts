@@ -3,8 +3,8 @@ import { atOnce, everyCaller, type Bench } from "./bench";
 import { insert } from "./callers";
 import { words } from "./catalog-fixtures";
 import { others, own } from "./catalog-observations";
-import { readable, type Ask, type Door } from "./compare";
-import { sides } from "./databases";
+import { readable, type Answer, type Ask, type Door } from "./compare";
+import { sides, type Side } from "./databases";
 
 type Row = Readonly<Record<string, unknown>>;
 type Action = "clone" | "rollback" | "retire" | "deprecate";
@@ -56,7 +56,7 @@ const asking = (bench: Bench) => {
    */
   const alike = async (name: string, request: Ask, unread?: () => void) => {
     const { typescript, native } = await compare.ask(request);
-    if (unread && typescript.status === 201 && native.status === 500) {
+    if (unread && typescript.status < 300 && native.status === 500) {
       unread();
       return typescript.status;
     }
@@ -67,6 +67,7 @@ const asking = (bench: Bench) => {
         ? null
         : `answered ${typescript.status} and ${native.status}: ${native.text.slice(0, 200)}`,
     );
+    pairSeen(bench, typescript, native);
     if (typescript.status === native.status && typescript.status < 500)
       compare.note(name, compare.twins.difference(readable(typescript.text), readable(native.text)));
     return typescript.status;
@@ -168,8 +169,7 @@ export async function versions(bench: Bench) {
       [provider, version, "?profileKey=none"],
       [provider, version, "?ingestionUnitKey=none"],
     ] as const)
-      if (action === "retire") await does(action, 404, none);
-      else await apart(action, 404, none);
+      await does(action, 404, none);
   }
   for (const body of ["{", "null", "[]"]) await does("clone", 400, plain, body);
   for (const none of [
@@ -316,8 +316,385 @@ export async function used(bench: Bench) {
   await does("rollback", 200, [card.provider, card.version, query]);
 }
 
+/** The fields an operator gives of each part, one time or two, and what an empty form of it answers. */
+const parts: Readonly<Record<string, readonly [empty: number, ...forms: Readonly<Record<string, string>>[]]>> = {
+  basics: [
+    200,
+    { displayName: ` ${words} `, lifecycle: "test", status: "planned", capabilities: " a, ,b,", languageOptions: "en" },
+    { displayName: " ", lifecycle: "active", status: " active", capabilities: " , ", supportedScopes: "set" },
+  ],
+  "provider-options": [
+    200,
+    {
+      optionQueryIndex: "0",
+      optionQueryDisplayName: " Sets ",
+      optionQueryScope: "set",
+      optionQueryOperation: "list-sets",
+    },
+    { optionQueryIndex: " 1st ", optionQueryDisplayName: "Cards" },
+    { optionQueryIndex: "-4", optionQueryScope: " " },
+    { optionQueryIndex: "1000", optionQueryScope: "none" },
+  ],
+  connector: [
+    200,
+    {
+      connectorKind: "graph",
+      connectorBaseUrl: " https://api.example ",
+      connectorTransportOwns: "a,b",
+      connectorMappingOwns: "c",
+    },
+    { connectorTransportOwns: ",", connectorMappingOwns: words },
+  ],
+  "catalog-field-mapping": [200, { blueprintKey: "card", categoryKey: " " }, { categoryKey: "cards" }],
+  "source-contract": [
+    200,
+    {
+      sourceOwner: "Somebody",
+      sourceRepository: " ",
+      sourceCommit: "abc",
+      sourceDocumentPath: "docs/a.md",
+      fixtureSetVersion: "7",
+    },
+    { sourceOwner: " ", sourceCommit: "" },
+  ],
+  fixtures: [
+    200,
+    { fixtureRoot: "somewhere", coveredFlows: "import,none", liveProviderCallsAllowed: " false " },
+    { coveredFlows: "" },
+  ],
+  "source-observation": [
+    200,
+    { observationIdPath: "card.id", externalKeyPath: "id", sourceUrlPath: " ", sourceUpdatedAtPath: "updated" },
+    { observationIdPath: "card.id" },
+  ],
+  "normalized-observation": [
+    200,
+    { normalizedOutputKind: "sealed", normalizedLanguagePath: "language" },
+    { normalizedLanguagePath: " language " },
+  ],
+  "external-references": [
+    200,
+    {
+      externalReferenceProviderKey: "other",
+      externalReferenceTarget: "product-reference",
+      externalKeyPrefix: "other:",
+    },
+    { externalKeyPrefix: "" },
+  ],
+  "selected-options": [200, { selectedOptionDimensionKey: "finish" }, { selectedOptionDimensionKey: " " }],
+  "reference-hierarchy": [
+    200,
+    { referenceHierarchyType: "set", referenceHierarchyProviderAttribute: "setId" },
+    { referenceHierarchyType: "" },
+  ],
+  "duplicate-prevention": [
+    200,
+    { exactExternalCatalogItemReferencesFirst: "on", ambiguousCandidatePolicy: "block-promotion", replayPolicy: "x" },
+    { exactExternalCatalogItemReferencesFirst: "yes" },
+    { exactExternalCatalogItemReferencesFirst: "true", replayPolicy: " " },
+  ],
+  "promotion-plan": [200, { promotionPlanKind: "other", promotionRequiresReview: "true" }, { promotionPlanKind: "" }],
+  "retirement-plan": [
+    200,
+    { retirementTrackingIssue: " 7.50 ", retirementReason: words },
+    { retirementTrackingIssue: "none", retirementReason: "Later" },
+    { retirementTrackingIssue: "0x10" },
+    { retirementTrackingIssue: "Infinity", retirementReason: " " },
+  ],
+  "migration-evidence": [
+    400,
+    { migrationEvidenceText: ` ${words} `, migrationFixtureRunId: " run_1 " },
+    { migrationEvidenceText: "Seen again", migrationFixtureRunId: "" },
+  ],
+};
+/** Where a version keeps what a part writes. */
+const kept: Readonly<Record<string, readonly [profile: readonly string[], contract: readonly string[]]>> = {
+  basics: [["displayName", "status", "capabilities", "supportedScopes", "languageOptions"], ["displayName"]],
+  "provider-options": [["optionQueries"], []],
+  connector: [["connector"], ["connector"]],
+  "catalog-field-mapping": [["catalogFieldMapping"], []],
+  "source-observation": [[], ["sourceObservation"]],
+  "normalized-observation": [["normalizedObservationMapping"], ["normalizedObservation"]],
+  "external-references": [["externalReferenceExtractionRules"], ["externalReferences"]],
+  "selected-options": [["selectedOptionMapping"], []],
+  "reference-hierarchy": [["referenceHierarchyMapping"], ["referenceHierarchy"]],
+  "duplicate-prevention": [["duplicatePreventionMapping", "ambiguityRules"], ["duplicatePrevention"]],
+  "promotion-plan": [[], ["promotionCommandPlan"]],
+  "migration-evidence": [[], ["sourceObservation"]],
+};
+type Revisions = Readonly<Record<string, string>>;
+type Told = Readonly<{ sectionFingerprints: Revisions }>;
+/** What each side calls the state a part is in. */
+type Each = Readonly<Record<Side, string | undefined>>;
+
+/** The fingerprint of the part that keeps when it was written, which each side has a time of its own for. */
+const seen = (answer: Answer) =>
+  answer.status < 300
+    ? (answer.json<Partial<Told>>().sectionFingerprints?.["migration-evidence"]?.replace("sha256:", "") ?? null)
+    : null;
+/** Says so of two answers, before they are compared. */
+function pairSeen({ compare }: Bench, typescript: Answer, native: Answer) {
+  const hashes = [seen(typescript), seen(native)] as const;
+  if (hashes[0] && hashes[1]) compare.twins.pair(...(hashes as readonly [string, string]));
+}
+
+const editing = (bench: Bench) => {
+  const place = (named: Named, part: string) => address(named, "clone").replace("/clone", `/sections/${part}`);
+  const form = (named: Named, part: string, fields: unknown, revision?: string): Ask =>
+    bench.at(place(named, part), admin, {
+      method: "PATCH",
+      ...(revision === undefined ? {} : { headers: { "If-Match": revision } }),
+      body: { fields },
+    });
+  return { place, form };
+};
+
+/** Every part of a version, as its form posts it, over what is stored. */
+export async function edited(bench: Bench) {
+  const { compare, at, databases } = bench;
+  const { does, list, copied } = asking(bench);
+  const { place, form } = editing(bench);
+  const card = await cards(bench, "tcgdex");
+  const query = exactly(card.profile, card.unit);
+  const from: Named = [card.provider, card.version, query];
+  const named: Named = [card.provider, "edit", query];
+  const copy = async (version: string) => {
+    const { typescript, native } = await does("clone", 201, from, copied(version));
+    return {
+      typescript: typescript.json<Told>().sectionFingerprints,
+      native: native.json<Told>().sectionFingerprints,
+    };
+  };
+  const save = (part: string, fields: unknown, status: number, revision?: string | Each, door: Door = "front") => {
+    const of = (side: Side) => (typeof revision === "object" ? revision[side] : revision);
+    const name = `${part} ${JSON.stringify(fields)} at ${of("native") ?? "none"}`;
+    return compare.same(name, status, (side) => form(named, part, fields, of(side)), { door, hashOf: seen });
+  };
+  const revisionOf = (
+    told: Readonly<Record<Side, Revisions>>,
+    part: string,
+    written = (text: string) => text,
+  ): Each => ({
+    typescript: written(told.typescript[part]!),
+    native: written(told.native[part]!),
+  });
+
+  // A part that was read before the others changed is still the one that was read.
+  let revisions = await copy("edit");
+  const first = revisions;
+  for (const [part, [empty, ...forms]] of Object.entries(parts)) {
+    let last = first;
+    for (const [n, fields] of [{}, ...forms, forms[0]!].entries()) {
+      const status = n === 0 ? empty : 200;
+      const door = n === 2 ? "back" : "front";
+      const revision = revisionOf(last, part, (text) => (n % 2 ? `"${text}"` : ` W/"${text}" `));
+      const { typescript, native } = await save(part, fields, status, revision, door);
+      if (typescript.status !== 200 || native.status !== 200) continue;
+      last = revisions = {
+        typescript: typescript.json<Told>().sectionFingerprints,
+        native: native.json<Told>().sectionFingerprints,
+      };
+    }
+    const isAsBefore = first.native[part] === last.native[part];
+    await save(part, forms[0], isAsBefore ? 200 : 409, revisionOf(first, part));
+  }
+  await list("after every part changed");
+
+  // A request without a body is refused before anything is asked of its header.
+  const good = revisions.native["fixtures"];
+  await everyCaller(bench, "catalog.manage", [
+    ["PATCH", place(named, "fixtures"), 400],
+    ["PATCH", place(named, "none"), 400],
+  ]);
+  for (const revision of [undefined, "", "*", '"*"', "W/", '""']) await save("fixtures", {}, 428, revision);
+  for (const revision of ["other", `${good}0`, `"${good}`, `"${good}", "other"`])
+    await save("fixtures", {}, 409, revision);
+  await save("fixtures", {}, 409, revisionOf(revisions, "basics"));
+  await save("none", {}, 400, good);
+  await save("FIXTURES", {}, 400, good);
+  for (const fields of [
+    undefined,
+    null,
+    [],
+    "fixtureRoot",
+    { fixtureRoot: null },
+    { fixtureRoot: 7, other: "x" },
+    { other: "x", fixtureRoot: 7 },
+    { other: 7, 3: "x" },
+    { liveProviderCallsAllowed: "true" },
+    { liveProviderCallsAllowed: false },
+    { displayName: "x" },
+  ])
+    await save("fixtures", fields, 400, good);
+  await save("promotion-plan", { promotionRequiresReview: "on" }, 400, revisionOf(revisions, "promotion-plan"));
+  await save("migration-evidence", { migrationEvidenceText: " " }, 400, revisionOf(revisions, "migration-evidence"));
+  for (const body of ["{", "null", "[]", "7", ""]) {
+    const request = at(place(named, "fixtures"), admin, { method: "PATCH", headers: { "If-Match": good! }, body });
+    await compare.same(`a form that is ${JSON.stringify(body)}`, 400, request);
+  }
+  // What only the native host refuses, because PostgreSQL keeps no such text.
+  const nul = form(named, "fixtures", { fixtureRoot: "a\u0000" }, good);
+  await compare.alone("a text with a NUL", "native", nul, "front", 400);
+
+  // Only a draft or a version for tests, and only one that is there.
+  const elsewhere = async (one: Named, status: number, part = "fixtures") => {
+    const request = form(one, part, part === "fixtures" ? {} : { migrationEvidenceText: "x" }, "x");
+    await compare.same(`a part of ${one.join("@")}`, status, request);
+  };
+  await elsewhere(from, 409);
+  await elsewhere(from, 409, "migration-evidence");
+  await elsewhere([card.provider, "none", query], 404);
+  await elsewhere(["none", "edit"], 404);
+  await elsewhere([card.provider, "edit", "?profileKey=none"], 404);
+  await elsewhere([` ${card.provider.toUpperCase()} `, " edit ", query], 409);
+  const twice = await databases.on("typescript", "catalog").query<{
+    provider: string;
+    version: string;
+  }>(`SELECT provider_key AS provider, profile_version AS version FROM ${table} GROUP BY 1, 2 HAVING count(*) > 1`);
+  await elsewhere([twice.rows[0]!.provider, twice.rows[0]!.version], 409);
+  const job = {
+    job_id: "job_profile_part",
+    job_kind: "import",
+    status: "queued",
+    payload: { action: "import", scope: { provider: card.provider } },
+    progress: { phase: "queued", completed: 0, total: 1 },
+    event_context: own,
+    created_at: "2026-01-02T03:04:05.678Z",
+    updated_at: "2026-01-02T03:04:05.678Z",
+  };
+  for (const side of sides) await insert(databases.on(side, "catalog"), imports, job);
+  await save("fixtures", {}, 409, good);
+  await save("fixtures", { other: "x" }, 400, good);
+  await onBoth(bench, `DELETE FROM ${imports} WHERE job_id = 'job_profile_part'`);
+
+  // Without a contract some parts have nothing to be written to.
+  await onBoth(bench, `UPDATE ${table} SET executable_mapping_contract_json = NULL WHERE profile_version = 'edit'`);
+  await does("clone", 201, named, copied("edit-2"));
+  const now = await compare.ask(at(all, admin));
+  const stored = (answer: Answer) =>
+    answer
+      .json<{ items: readonly (Told & Readonly<{ providerKey: string; profileVersion: string }>)[] }>()
+      .items.find((one) => one.providerKey === card.provider && one.profileVersion === "edit")!.sectionFingerprints;
+  revisions = { typescript: stored(now.typescript), native: stored(now.native) };
+  const needs = new Set(["source-observation", "normalized-observation", "external-references"]);
+  for (const part of ["reference-hierarchy", "duplicate-prevention", "promotion-plan"]) needs.add(part);
+  for (const [part, [, fields]] of Object.entries(parts))
+    await save(part, fields, needs.has(part) ? 400 : 200, revisionOf(revisions, part));
+  await list("after a version without a contract changed");
+  await onBoth(bench, `DELETE FROM ${table} WHERE profile_version LIKE 'edit%'`);
+}
+
+/** Parts changed at once are all kept, and of one part only one change is. */
+export async function editedAtOnce(bench: Bench) {
+  const { compare, databases } = bench;
+  const { does, copied } = asking(bench);
+  const { form } = editing(bench);
+  const card = await cards(bench, "tcgdex");
+  const query = exactly(card.profile, card.unit);
+  const named: Named = [card.provider, "edit-race", query];
+  const { native } = await does("clone", 201, [card.provider, card.version, query], copied("edit-race"));
+  const revisions = native.json<Told>().sectionFingerprints;
+  await atOnce(
+    bench,
+    "parts changed at once",
+    [200],
+    [
+      form(named, "basics", { displayName: "Race" }, revisions["basics"]),
+      form(named, "fixtures", { fixtureRoot: "race" }, revisions["fixtures"]),
+      form(named, "retirement-plan", { retirementReason: "Race" }, revisions["retirement-plan"]),
+    ],
+  );
+  const { rows } = await databases.on("native", "catalog").query<{ kept: boolean }>(
+    `SELECT profile_json->>'displayName' = 'Race' AND fixture_contract_json->>'fixtureRoot' = 'race'
+        AND retirement_plan_json->>'diagnosticText' = 'Race' AS kept
+      FROM ${table} WHERE profile_version = 'edit-race'`,
+  );
+  compare.note("parts changed at once", rows.length === 1 && rows[0]!.kept ? null : "are not all kept");
+  const answers = await atOnce(
+    bench,
+    "one part changed at once",
+    [200, 409],
+    ["a", "b", "c", "d"].map((text) =>
+      form(named, "promotion-plan", { promotionPlanKind: text }, revisions["promotion-plan"]),
+    ),
+  );
+  const count = answers.filter(({ status }) => status === 200).length;
+  compare.note("one part changed at once", count === 1 ? null : `is kept ${count} times`);
+  await onBoth(bench, `DELETE FROM ${table} WHERE profile_version = 'edit-race'`);
+}
+
+/** Parts of versions in which what a part writes is missing or of another kind. */
+export async function editedOdd(bench: Bench) {
+  const { compare, at } = bench;
+  const { alike, copied } = asking(bench);
+  const { form } = editing(bench);
+  const card = await cards(bench, "tcgdex");
+  const query = exactly(card.profile, card.unit);
+  const [odd_, copy]: readonly Named[] = [
+    [card.provider, "odd-part", query],
+    [card.provider, "odd-part-copy", query],
+  ];
+  const outcomes = new Map<number, number>();
+  const unread: string[] = [];
+  await onBoth(
+    bench,
+    `INSERT INTO ${table} (provider_key, profile_key, profile_version, ingestion_unit_key, lifecycle, profile_json,
+        source_contract_json, fixture_contract_json, retirement_plan_json, executable_mapping_contract_json)
+      SELECT provider_key, profile_key, 'odd-part', ingestion_unit_key, 'draft', profile_json, source_contract_json,
+        fixture_contract_json, retirement_plan_json, executable_mapping_contract_json
+      FROM ${table} WHERE provider_key = $1 AND profile_key = $2 AND profile_version = $3`,
+    [card.provider, card.profile, card.version],
+  );
+  type Whole = Readonly<Record<string, Json>>;
+  const instead: readonly (Json | undefined)[] = [
+    undefined,
+    null,
+    "",
+    "x",
+    7,
+    [],
+    [7, null, "x", {}],
+    {},
+    { kind: "x", selector: 7 },
+  ];
+  for (const [part, members] of Object.entries(kept))
+    for (const [column, whole, names] of [
+      ["profile_json", card.profile_json as Whole, members[0]],
+      ["executable_mapping_contract_json", card.contract as Whole, members[1]],
+    ] as const) {
+      const write = (value: Json) =>
+        onBoth(bench, `UPDATE ${table} SET ${column} = $1::jsonb WHERE profile_version = 'odd-part'`, [
+          JSON.stringify(value),
+        ]);
+      for (const name of names)
+        for (const other of instead) {
+          const { [name]: _, ...rest } = whole;
+          await write(other === undefined ? rest : { ...rest, [name]: other });
+          const place = `${part} with ${name} ${JSON.stringify(other ?? null)}`;
+          const cloned = await compare.ask(
+            at(address(odd_!, "clone"), admin, { method: "POST", body: copied("odd-part-copy") }),
+          );
+          const told = cloned.typescript.status === 201 && cloned.native.status === 201;
+          const revision = told ? cloned.native.json<Told>().sectionFingerprints[part]! : "x";
+          for (const fields of [{}, parts[part]![1]!]) {
+            const status = await alike(
+              `${place} ${JSON.stringify(fields)}`,
+              form(told ? copy! : odd_!, part, fields, revision),
+              () => unread.push(place),
+            );
+            outcomes.set(status, (outcomes.get(status) ?? 0) + 1);
+          }
+          await onBoth(bench, `DELETE FROM ${table} WHERE profile_version = 'odd-part-copy'`);
+        }
+      await write(whole);
+    }
+  await onBoth(bench, `DELETE FROM ${table} WHERE profile_version = 'odd-part'`);
+  compare.note("odd parts", (outcomes.get(200) ?? 0) > 50 ? null : `are few: ${JSON.stringify([...outcomes])}`);
+  compare.note("odd parts only the TypeScript API tells", unread.length === 0 ? null : unread.join(", "));
+}
+
 /** The active version of a provider that has a contract. */
-async function cards({ databases }: Bench, provider: string) {
+export async function cards({ databases }: Bench, provider: string) {
   const { rows } = await databases
     .on("typescript", "catalog")
     .query<{ provider: string; profile: string; version: string; unit: string; profile_json: Json; contract: Json }>(

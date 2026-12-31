@@ -1,6 +1,7 @@
 use crate::{
     Cancelled, Convert, DISPATCH_REPLAY, Decision, Fact, Group, Kept, Place, REPLAY, Replay,
-    Request as Asked, Stop, cancelled, created, dispatch,
+    Request as Asked, Stop, cancelled, created,
+    dispatch::{self, Ends},
     receipt::{Attempt, fingerprint},
     reservation,
     stock::{self, Held, Item, Stored},
@@ -186,36 +187,36 @@ impl Projection for OrderDispatches {
         let holds = rows(handler, ORDER_HOLDS, &[&context.audit.tenant_id, &order]).await?;
         for row in &holds {
             let stream: String = column(row, 0)?;
-            consume(handler, &context, &stream, &at).await?;
+            consume(handler, &context, &stream, Ends::shipped(&at)).await?;
         }
         Ok(())
     }
 }
 
-/// Ends one of a shipped order's holds and lowers its item's total with it, so
-/// what is available stays the same.
+/// Ends one of an order's active holds and lowers its item's total with it, so
+/// what is available stays the same. Tells whether there was one.
 async fn consume(
     handler: &mut Handler<'_>,
     context: &Context,
     stream: &str,
-    at: &str,
-) -> Result<(), Error> {
+    ends: Ends<'_>,
+) -> Result<bool, Error> {
     // `inventoryHoldIdFromStreamId`: any other stream is passed over.
     let id = stream.strip_prefix("inventory.hold-");
     let Some(id) = id.filter(|id| !id.is_empty()) else {
-        return Ok(());
+        return Ok(false);
     };
     let seller = &context.audit.for_account_id;
     let history = handler.target_stream(stream).await?;
     let Some(leaving) = dispatch::leaving(&history, seller).map_err(stopped)? else {
-        return Ok(());
+        return Ok(false);
     };
     let tenant = &context.audit.tenant_id;
     let stock = snapshot(handler, tenant, seller, leaving.item).await?;
     // What is held is never more than there is, so this covers the total too.
     let stock = stock.filter(|stock| stock.held >= leaving.quantity);
     let stock = stock.ok_or(Error::Handler)?;
-    let writes = leaving.consume(id, at, stock.item.version, version(&history));
+    let writes = leaving.consume(id, ends, stock.item.version, version(&history));
     let events = writes
         .each_ref()
         .map(|write| [decided(write.event.clone())]);
@@ -231,7 +232,8 @@ async fn consume(
             (append, &write.metadata)
         })
         .collect();
-    handler.append_all_with(context, &appends).await
+    handler.append_all_with(context, &appends).await?;
+    Ok(true)
 }
 
 /// The context a receipt and what it covers are written with: the one its command
@@ -551,6 +553,16 @@ async fn release(
     let holding = handler.target_stream(&hold).await?;
     let kept = request.kept(&holding).map_err(stopped)?;
     if kept == Kept::Consumed {
+        return mark(handler, source, request).await;
+    }
+    if let (Kept::Active(_), Some(at)) = (&kept, request.packed().map_err(stopped)?) {
+        // The units lie in a parcel, so they don't go back on sale before the seller says they are back.
+        let mut context = source.clone();
+        context.audit.for_account_id = request.seller.to_owned();
+        let why = dispatch::ENDED_WHILE_PACKED;
+        if !consume(handler, &context, &hold, Ends { at: &at, why }).await? {
+            return Err(Error::Handler);
+        }
         return mark(handler, source, request).await;
     }
     let intent = request.intent().map_err(stopped)?;

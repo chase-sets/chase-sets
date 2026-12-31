@@ -4,7 +4,9 @@
 use crate::{
     Row,
     actions::{is_order_cancelled, plan},
-    list, text,
+    list,
+    shipments::payment_hold,
+    text,
 };
 use chase_sets_api_mounts::{
     Answer, Failed, coerce,
@@ -17,7 +19,8 @@ use serde_json::{Value, json};
 use std::{cmp::Ordering, sync::LazyLock};
 
 /// `listSellerCommandCenterShipments`
-const SHIPMENTS: &str = r#"SELECT
+const SHIPMENTS: &str = concat!(
+    r#"SELECT
   page.shipment_id,
   page.order_id,
   page.display_reference,
@@ -33,7 +36,10 @@ const SHIPMENTS: &str = r#"SELECT
   COALESCE(line_stats.line_count, 0)::integer AS line_count,
   COALESCE(line_stats.total_quantity, 0)::integer AS total_quantity,
   to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
-  COALESCE(conflict_stats.conflicts, '[]'::jsonb) AS conflicts
+  COALESCE(conflict_stats.conflicts, '[]'::jsonb) AS conflicts,
+"#,
+    payment_hold!(),
+    r#"
 FROM fulfillment_shipment_pages AS page
 LEFT JOIN fulfillment_account_pages AS buyer
   ON buyer.account_id = page.buyer_account_id
@@ -73,7 +79,8 @@ WHERE page.seller_account_id = $1
     page.status IN ('awaiting-package', 'packing', 'awaiting-label', 'label-attached', 'exception')
     OR conflict_stats.shipment_id IS NOT NULL
   )
-ORDER BY page.created_at ASC, page.shipment_id ASC"#;
+ORDER BY page.created_at ASC, page.shipment_id ASC"#
+);
 
 pub(crate) const SOURCE: &str = "fulfillment-ship-by";
 /// What the source is about, and the page of the seller's desk it leads to.
@@ -168,7 +175,8 @@ fn item(row: &Row) -> Result<Option<Item>, Failed> {
         "severity": severity,
         "observedAt": since,
         "conflicts": conflicts,
-        "plan": plan(status, label, &conflicts),
+        "paymentHold": row["payment_hold"],
+        "plan": plan(status, label, &conflicts, &row["payment_hold"]),
         "attention": {
             "id": format!("{SOURCE}:{id}"),
             "source": SOURCE,
@@ -250,6 +258,7 @@ mod tests {
                     "first_item_title",
                     "first_item_card_variant",
                     "line_count",
+                    "payment_hold",
                 ] {
                     row.insert(column.into(), Value::Null);
                 }

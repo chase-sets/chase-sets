@@ -45,6 +45,9 @@ pub struct Card {
     pub title: Option<String>,
     pub certificate: String,
     pub draft_id: String,
+    /// It was found in the seller's last list from eBay, which is too old to ask for photos from.
+    #[serde(default)]
+    pub list_old: bool,
     /// `none`, `waiting`, `done` or `failed`.
     pub status: String,
     /// Why no photo came in.
