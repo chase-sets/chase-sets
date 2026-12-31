@@ -58,6 +58,7 @@ The other changes are these.
 | `POST /account/sales/channel-picks/preview` | What a list of these orders would be. It stores nothing | `pick_session.rs`, `pick_list.rs` |
 | `POST /account/sales/channel-picks/session` | A list is opened where it was left, or what was counted of it is saved | `pick_session.rs`, `pick_list.rs` |
 | `POST /account/sales/channel-postage/ready` | The orders to choose from for labels, and the batches that are not finished. It ends a purchase that waited for its package | `postage.rs`, `pick_queue.rs`, `channel_labels.rs` |
+| `POST /account/sales/channel-postage/preview` | The labels of a selection with their prices, before any is bought. It keeps the prices, and the selection when the wallet cannot pay for all | `label_review.rs`, `review_words.rs`, `label_orders.rs` |
 | `POST /account/sales/channel-postage/batch` | How a batch stands. It stores nothing | `postage.rs`, `label_words.rs` |
 | `POST /account/sales/channel-postage/documents` | The packing slips of a batch, and which packages its sheets of labels have. It may keep a corrected address longer | `label_slips.rs`, `label_plan.rs` |
 | `POST /account/sales/channel-postage/drop` | Another label for an order is given up before it is bought | `postage.rs`, `channel_labels.rs` |
@@ -199,6 +200,27 @@ stored it.
 6. A label that was confirmed more than 15 minutes ago and has no purchase is never bought. Dropping it stores
    nothing.
 
+## How labels are reviewed before they are bought
+
+1. `preview` needs `fulfillment.manage`. It plans a label for each order of the selection as it stands now, with the
+   seller's preferences and the postage policy in force, and says why an order gets none. Orders that go to the same
+   place share a package, unless one of them is to ship on its own.
+2. EasyPost is asked for the price of each package. That creates a shipment there and buys nothing. With an account
+   that is no test account it is only asked where `CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED` is on. Elsewhere the
+   review says that labels are not sold here, and asks nothing.
+3. Eight prices are asked for at a time, and none is begun after 20 seconds. Then the answer says how many there are,
+   in `quoting`, and the same request with its `attempt` goes on from there. Prices are kept in the events of the
+   review for 15 minutes, by a hash of all that is asked of the carrier. When they cannot be kept, there is no review.
+4. The `digest` names what the seller saw: the orders at their versions, the packages, their prices and which of them
+   the wallet pays for. Buying compares it, which stays with the TypeScript.
+5. The wallet is only read, and only with an account that is no test account. Nothing is held for a review. When the
+   wallet does not pay for every package, the selection is kept, and a request with nothing but the `attempt`
+   reviews it again.
+6. An `attempt` that was confirmed already is not used again: the review gets another.
+7. Another label for an order that has one is reviewed alone, as a `replacement` or as a `second-box`. An eBay order
+   gets no second box, because eBay keeps one tracking number for a line.
+8. The addresses are in no answer, event, error or log. What a review keeps names an address only by the hash.
+
 ## What the packing slips of a batch say
 
 1. `documents` tells one slip for each package, in the order of the batch, and which packages each sheet of
@@ -291,7 +313,7 @@ besides what every context needs. Its login needs `SELECT` in the databases of t
    `catalog_dimension_options`, `catalog_external_product_references`,
    `catalog_external_catalog_item_references`, `catalog_source_observations`, `catalog_reference_records` and
    `catalog_reference_record_aliases`.
-6. Settlement: `event_store_events` and `event_store_streams`. To return the money held for a label it needs
+6. Settlement: `event_store_events` and `event_store_streams`, for what the seller's wallet has. To return the money held for a label it needs
    `INSERT` on both, `UPDATE` on the second, and `USAGE` on the sequence
    `event_store_events_global_position_seq`.
 
@@ -435,6 +457,11 @@ Of the others:
 13. The slips of a batch with an order whose address only its channel has are left to the TypeScript API, before
    anything is stored. Where Fulfillment's own corrections cannot be read, this is a 500. The TypeScript API
    tells the slips then, without the addresses that may have been corrected.
+14. A review that cannot be read is 400 `validation_failed`, and an `attempt` of which nothing was kept is 404
+   `not_found`. When an order of the selection is not to be shipped by this seller any more, it is 409
+   `selection_unavailable`. When what a label is planned with cannot be read, it is 503 `sources_unavailable`. A
+   review with an order whose address only its channel has is left to the TypeScript API, before the carrier is asked
+   and before anything is stored.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
 host's README says. One that finds no connection is told what its handler makes of a database that fails.
@@ -445,7 +472,8 @@ host's README says. One that finds no connection is told what its handler makes 
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-fulfillment-labels-parity.test.ts` does it for a
 shipment's label, `native-fulfillment-postage-parity.test.ts` for label batches,
-`native-fulfillment-documents-parity.test.ts` for their packing slips and
+`native-fulfillment-documents-parity.test.ts` for their packing slips,
+`native-fulfillment-previews-parity.test.ts` for the reviews before them and
 `native-fulfillment-ship-to-parity.test.ts` for where an order ships, each side with a stand-in for EasyPost of
 its own. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),

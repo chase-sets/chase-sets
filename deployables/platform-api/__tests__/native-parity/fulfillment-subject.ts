@@ -65,3 +65,6 @@ export const fulfillmentLabels: Subject = {
 
 /** The same with an account that buys real labels, whose money is held in the seller's wallet. */
 export const fulfillmentPostage: Subject = { ...fulfillmentLabels, carrier: "production" };
+
+/** The same where that account also sells labels for channel orders. */
+export const fulfillmentLive: Subject = { ...fulfillmentPostage, sellsLive: true };

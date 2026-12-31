@@ -6,7 +6,7 @@ import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage
 export const carrierKey = "parity-carrier-account";
 
 /** What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, say how one stands, or take it back. */
-type Act = "rate" | "buy" | "look" | "refund";
+export type Act = "rate" | "buy" | "look" | "refund";
 /** The mode of the account it is asked with, and what it says of all it sells. */
 export type Mode = "test" | "production";
 type Reply = Readonly<{
@@ -18,11 +18,15 @@ type Reply = Readonly<{
   /** What it waits for before it answers. */
   first?: () => Promise<void>;
 }>;
-export type Script = Readonly<Partial<Record<Act, Reply>>>;
+/** A reply may depend on the parcel. */
+export type Script = Readonly<Partial<Record<Act, Reply | ((sent: Parcel) => Reply | undefined)>>>;
 export type Asked = Readonly<{ act: string; about: string; body: unknown }>;
 export type Carrier = Awaited<ReturnType<typeof startCarrier>>;
 
-type Parcel = Readonly<{ shipment?: Readonly<{ to_address?: Readonly<{ name?: string }> }>; insurance?: string }>;
+type Parcel = Readonly<{
+  shipment?: Readonly<{ to_address?: Readonly<{ name?: string; street1?: string }> }>;
+  insurance?: string;
+}>;
 
 const service = (name: string, rate: string) => ({
   id: `rate_${name}`,
@@ -42,7 +46,7 @@ const services = [
  * Stands in for EasyPost on this machine. It sells whatever it is asked for unless its script says otherwise, and
  * calls a parcel by the number its recipient's name ends with, so both sides get the same names.
  */
-export async function startCarrier(mode: Mode) {
+export async function startCarrier(mode: Mode, isLive = false) {
   const asked: Asked[] = [];
   const strangers: string[] = [];
   const times = new Map<string, number>();
@@ -81,7 +85,8 @@ export async function startCarrier(mode: Mode) {
       }
       asked.push({ act: act ?? `${request.method} ${request.url}`, about, body });
       if (act === null) return void response.writeHead(404, { "content-type": "application/json" }).end("{}");
-      const reply = script[act];
+      const given = script[act];
+      const reply = typeof given === "function" ? given(body ?? {}) : given;
       await reply?.first?.();
       if (reply?.hangsUp) return void response.destroy();
       const says = reply?.body === undefined ? { ...usual(act, about, body), ...reply?.more } : reply.body;
@@ -93,9 +98,14 @@ export async function startCarrier(mode: Mode) {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v2`;
   return {
     /** What a native host is told of it. */
-    settings: { EASYPOST_API_KEY: carrierKey, EASYPOST_MODE: mode, EASYPOST_API_BASE_URL: base },
+    settings: {
+      EASYPOST_API_KEY: carrierKey,
+      EASYPOST_MODE: mode,
+      EASYPOST_API_BASE_URL: base,
+      ...(isLive ? { CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true" } : {}),
+    },
     /** The TypeScript API's way to it. */
-    provider: () => createEasyPostPostageLabelProvider({ apiKey: carrierKey, apiBaseUrl: base, mode }),
+    provider: () => createEasyPostPostageLabelProvider({ apiKey: carrierKey, apiBaseUrl: base, mode, liveShipments: isLive }),
     says: (next: Script = {}) => void (script = next),
     /** What it was asked since the last look. */
     asked: () => asked.splice(0),

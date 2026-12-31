@@ -1101,3 +1101,253 @@ pub async fn make(
         Err(Stop::Failed(why)) => Err(why),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u8) -> String {
+        format!("cfr_{}", n.to_string().repeat(64))
+    }
+
+    fn read(body: Value) -> Option<Request> {
+        Request::read(Some(&body))
+    }
+
+    fn package(n: u8, cents: i64, service: &str) -> Value {
+        json!({
+            "recordId": id(n),
+            "version": n,
+            "service": service,
+            "amountCents": cents,
+            "currency": "USD",
+            "orders": [{ "recordId": id(n), "version": n }],
+            "inputs": format!("key {n}"),
+        })
+    }
+
+    const ATTEMPT: &str = "00000000-0000-4000-8000-000000000001";
+
+    #[test]
+    fn a_review_is_asked_for_in_one_way() {
+        let (one, two) = (id(1), id(2));
+        let all = json!({
+            "recordIds": [one, two],
+            "separate": [two],
+            "weights": { &one: 4.5, id(3): 1120 },
+            "services": { &one: "Priority" },
+            "attempt": ATTEMPT,
+        });
+        let Some(Request::Review(asked)) = read(all) else {
+            panic!("a whole request is refused")
+        };
+        assert_eq!(asked.records, [id(1), id(2)]);
+        assert_eq!(asked.separate, [id(2)]);
+        assert_eq!(asked.weights[&id(3)], 1_120.0);
+        assert_eq!(asked.services[&id(1)], "Priority");
+        assert_eq!(asked.attempt.as_deref(), Some(ATTEMPT));
+        let kept = Request::Kept(ATTEMPT.into());
+        assert_eq!(read(json!({ "attempt": ATTEMPT })), Some(kept));
+        let another = json!({ "recordIds": [one], "another": { "reason": "second-box" } });
+        let Some(Request::Review(asked)) = read(another) else {
+            panic!("another label is refused")
+        };
+        assert_eq!(asked.another, Some("second-box"));
+
+        let many: Vec<String> = (0..501).map(|n| format!("cfr_{n:064}")).collect();
+        assert!(read(json!({ "recordIds": many[..500] })).is_some());
+        for refused in [
+            json!({}),
+            json!([]),
+            json!({ "attempt": ATTEMPT.to_uppercase() + "x" }),
+            json!({ "attempt": null }),
+            json!({ "recordIds": [] }),
+            json!({ "recordIds": one }),
+            json!({ "recordIds": [one, one] }),
+            json!({ "recordIds": ["cfr_1"] }),
+            json!({ "recordIds": many }),
+            json!({ "recordIds": [one], "later": 1 }),
+            json!({ "recordIds": [one], "attempt": null }),
+            json!({ "recordIds": [one], "separate": null }),
+            json!({ "recordIds": [one], "separate": ["x"] }),
+            json!({ "recordIds": [one], "weights": [] }),
+            json!({ "recordIds": [one], "weights": { &one: 0 } }),
+            json!({ "recordIds": [one], "weights": { &one: 4.55 } }),
+            json!({ "recordIds": [one], "weights": { &one: 1120.1 } }),
+            json!({ "recordIds": [one], "weights": { &one: "4" } }),
+            json!({ "recordIds": [one], "weights": { "x": 4 } }),
+            json!({ "recordIds": [one], "services": { &one: "Express" } }),
+            json!({ "recordIds": [one], "another": null }),
+            json!({ "recordIds": [one], "another": { "reason": "lost" } }),
+            json!({ "recordIds": [one], "another": { "reason": "replacement", "of": 1 } }),
+            json!({ "recordIds": [one, two], "another": { "reason": "replacement" } }),
+            json!({ "recordIds": [one], "separate": [one], "another": { "reason": "replacement" } }),
+        ] {
+            assert_eq!(read(refused.clone()), None, "{refused}");
+        }
+        assert_eq!(Request::read(None), None);
+    }
+
+    #[test]
+    fn what_was_kept_is_reviewed_again() {
+        let asked = Asked {
+            records: vec![id(1), id(2), id(3)],
+            separate: vec![id(3)],
+            weights: HashMap::from([(id(2), 4.0), (id(9), 1.0)]),
+            services: HashMap::from([(id(1), "First")]),
+            attempt: Some(ATTEMPT.into()),
+            another: None,
+        };
+        let (two, three) = (id(2), id(3));
+        // The review says of more of them that they ship on their own.
+        let kept = asked.kept(&[&two, &three]);
+        assert_eq!(
+            js::stringify(&kept),
+            format!(
+                r#"{{"recordIds":["{}","{two}","{three}"],"separate":[1,2],"weights":[[1,4]],"services":[[0,"First"]]}}"#,
+                id(1)
+            )
+        );
+        let again = Asked::again(&kept, ATTEMPT.into()).unwrap();
+        let usual = Asked {
+            separate: vec![two, three],
+            weights: HashMap::from([(id(2), 4.0)]),
+            ..asked
+        };
+        assert_eq!(again, usual);
+        let one = Asked {
+            records: vec![id(1)],
+            another: Some(REPLACEMENT),
+            attempt: Some(ATTEMPT.into()),
+            ..Asked::default()
+        };
+        assert_eq!(Asked::again(&one.kept(&[]), ATTEMPT.into()), Some(one));
+        for damaged in [
+            json!({ "separate": [], "weights": [], "services": [] }),
+            json!({ "recordIds": [id(1)], "separate": [1], "weights": [], "services": [] }),
+            json!({ "recordIds": [id(1)], "separate": [], "weights": [[0]], "services": [] }),
+            json!({ "recordIds": [id(1)], "separate": [], "weights": [], "services": [[0, "x"]] }),
+        ] {
+            assert_eq!(Asked::again(&damaged, ATTEMPT.into()), None, "{damaged}");
+        }
+    }
+
+    /// The hashes are what `postageDigest` and `standingLabelsBasis` make of the same.
+    #[test]
+    fn a_review_has_one_name_for_what_was_seen() {
+        let nothing = digest("quoting", &[], None, None, None);
+        assert_eq!(
+            nothing,
+            "72e30f97b3ed854541f4ffe76c1e38a325c3c743479c286340643a4fa49820d6"
+        );
+        let both = [package(2, 498, "First"), package(1, 101, "First")];
+        let (one, two) = (json!(id(1)), json!(id(2)));
+        assert_eq!(
+            digest("test", &both, Some(&[&two, &one]), None, None),
+            "80df558630a44294555a86c4034e265b52c5d542b4ee64d89b3c172a3a095b25"
+        );
+        let names = basis(&["a".to_owned(), "b".to_owned()]);
+        assert_eq!(
+            names,
+            "d520939a33add854f0522181ed51b808f6e1ca40acdfc90918a01a8c3053a069"
+        );
+        let preferences = Preferences {
+            letter_cards: 3.0,
+            envelope: 0.5,
+            parcel: 2.0,
+            expedited: "Priority",
+        };
+        let mut another = Another {
+            reason: REPLACEMENT,
+            basis: names,
+            replaces: Some("a".into()),
+            count: 2,
+        };
+        let all = digest(
+            "wallet",
+            &both,
+            Some(&[&two]),
+            Some(&preferences),
+            Some(&another),
+        );
+        assert_eq!(
+            all,
+            "ff0f7d18d5f3887c6144189fc974d0cffb092e9dae21aa296cff3f1cffa0d55c"
+        );
+        (another.reason, another.replaces) = ("second-box", None);
+        assert_eq!(
+            digest("test", &[], Some(&[]), None, Some(&another)),
+            "c7c87a7bdc93f43919b0be276ccf9b49a85ba950b451252e56cfc134d57be22a"
+        );
+    }
+
+    #[test]
+    fn a_wallet_pays_from_the_first_package_on() {
+        let packages = [
+            package(1, 500, "Priority"),
+            package(2, 300, "First"),
+            package(3, 100, "Priority"),
+        ];
+        for (spendable, paid) in [
+            (-1, (0, 0)),
+            (499, (0, 0)),
+            (500, (1, 500)),
+            // It never skips one for a cheaper one.
+            (600, (1, 500)),
+            (800, (2, 800)),
+            (900, (3, 900)),
+            (9_000, (3, 900)),
+        ] {
+            assert_eq!(covered(&packages, spendable), paid, "{spendable}");
+        }
+        assert_eq!(covered(&[], 5), (0, 0));
+        let lines = json!([
+            { "service": "Priority", "count": 2, "totalCents": 600 },
+            { "service": "First", "count": 1, "totalCents": 300 },
+        ]);
+        assert_eq!(Value::from(by_service(&packages)), lines);
+    }
+
+    #[test]
+    fn a_price_is_known_for_as_long_as_it_stands() {
+        let event = |kind: &str, is_fresh: bool, quotes: Value| -> Row {
+            let row = json!({
+                "event_type": kind,
+                "is_fresh": is_fresh,
+                "payload": { "quotedAt": "2026-01-01T00:00:00.000Z", "quotes": quotes },
+            });
+            row.as_object().unwrap().clone()
+        };
+        let quote = |key: &str, cents: Value| json!({ "key": key, "amountCents": cents });
+        let events = [
+            event(
+                QUOTED,
+                false,
+                json!([quote("a", json!(1)), quote("b", json!(2))]),
+            ),
+            event(
+                QUOTED,
+                true,
+                json!([quote("a", json!(498)), quote("c", json!(null))]),
+            ),
+            event(SELECTED, true, json!([quote("b", json!(3))])),
+            event(
+                QUOTED,
+                true,
+                json!([
+                    quote("a", json!(500)),
+                    quote("d", json!(-1)),
+                    quote("e", json!(1.5)),
+                    quote("of another package", json!(4)),
+                    json!({ "key": "f" }),
+                ]),
+            ),
+        ];
+        let events: Vec<&Row> = events.iter().collect();
+        let request = json!({});
+        let wanted = ["a", "b", "c", "d", "e", "f"].map(|key| (key, &request));
+        let known = prices(&events, &wanted);
+        let usual = [("a".to_owned(), Some(500)), ("c".to_owned(), None)];
+        assert_eq!(known, HashMap::from(usual));
+    }
+}

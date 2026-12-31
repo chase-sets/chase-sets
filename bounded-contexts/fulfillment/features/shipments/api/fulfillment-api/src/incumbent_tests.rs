@@ -24,6 +24,8 @@ const ACTIONS: &str = include_str!("../../../domain/shipment-action.ts");
 const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
 const SHIPMENT: &str = include_str!("../../../domain/domain.ts");
 const RULES: &str = include_str!("../../../domain/common.ts");
+const FUNDING: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/channel-label-funding.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
 const HOST: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 const PICKS: &str = include_str!("../../../../channel-fulfillment/api/pick-route.ts");
@@ -1882,6 +1884,187 @@ fn what_can_happen_to_a_return_is_named() {
         .collect();
     let named = returns::EVENTS.map(|(name, _)| format!("{}{name}", returns::EVENT));
     assert_eq!(known, named);
+}
+
+/// How the labels of a selection are reviewed before any is bought.
+#[test]
+fn labels_are_reviewed_as_the_incumbent_does() {
+    let pins = [
+        (
+            POSTAGE,
+            "function recordIds(",
+            "\n}\n",
+            0x8193_acef_1b24_f463,
+        ),
+        (
+            POSTAGE,
+            "function separateIds(",
+            "\n}\n",
+            0x670b_62a5_9553_b900,
+        ),
+        (
+            POSTAGE,
+            "function weightsOf(",
+            "\n}\n",
+            0x2528_c467_e866_d51e,
+        ),
+        (
+            POSTAGE,
+            "function anotherOf(",
+            "\n}\n",
+            0x5a13_e801_d770_d764,
+        ),
+        (
+            POSTAGE,
+            "function servicesOf(",
+            "\n}\n",
+            0x6411_2897_b8a6_ba93,
+        ),
+        (POSTAGE, "const choices =", "\n}\n", 0xf841_f8aa_e6bb_1c19),
+        (POSTAGE, "function failure(", "\n}\n", 0x16aa_3a0f_0c80_e6fd),
+        (
+            POSTAGE,
+            "  app.post(\"/preview\"",
+            "\n  });\n",
+            0xa0fe_acb0_8c14_c01f,
+        ),
+        (
+            BATCHES,
+            "const quotesPerEvent =",
+            "\n",
+            0x8777_632b_2728_3988,
+        ),
+        (BATCHES, "const quotedType =", "\n", 0xaf9b_e644_8ce6_4860),
+        (BATCHES, "const keptType =", "\n", 0x4cb8_2609_fbfb_4b39),
+        (
+            BATCHES,
+            "const exclusionText:",
+            "\n};\n",
+            0xd9da_a575_d2d6_e524,
+        ),
+        (
+            BATCHES,
+            "const anotherBlockText:",
+            "\n};\n",
+            0x2025_d39c_9cdc_a4fd,
+        ),
+        (
+            BATCHES,
+            "function anotherNotes(",
+            "\n}\n",
+            0xc2fc_470b_41dc_7a88,
+        ),
+        (
+            BATCHES,
+            "function exclusion(",
+            "\n}\n",
+            0xb618_bd81_9053_04b6,
+        ),
+        (
+            BATCHES,
+            "function addressHeld(",
+            "\n}\n",
+            0xd176_4280_796e_f633,
+        ),
+        (
+            BATCHES,
+            "  async function labelsOf(",
+            "\n  }\n",
+            0x89d1_0674_1023_08fb,
+        ),
+        (
+            BATCHES,
+            "  async function rates(",
+            "\n  }\n",
+            0x0b11_85cf_5c42_7b9d,
+        ),
+        (
+            BATCHES,
+            "  async function keptSelection(",
+            "\n  }\n",
+            0x366e_3998_3952_6fc6,
+        ),
+        (
+            BATCHES,
+            "  async function keepSelection(",
+            "\n  }\n",
+            0xca1e_c76b_0066_7ac9,
+        ),
+        (
+            BATCHES,
+            "  async function review(",
+            "\n  }\n",
+            0x7c3a_8634_2e5c_a762,
+        ),
+        (
+            BATCHES,
+            "    async preview(",
+            "\n    },\n",
+            0xcb77_d187_da6f_8174,
+        ),
+        (
+            BATCHES,
+            "    async resume(",
+            "\n    },\n",
+            0x5281_ae68_8623_e36b,
+        ),
+        (
+            BATCH_RULES,
+            "export const maxPackageWeightOunces =",
+            "\n",
+            0x8124_bfd6_34e6_5b1f,
+        ),
+        (
+            BATCH_RULES,
+            "export function weighedOunces(",
+            "\n}\n",
+            0x0482_70b7_be62_3983,
+        ),
+        (
+            BATCH_RULES,
+            "export function postageDigest(",
+            "\n}\n",
+            0x6d25_788a_6504_4b53,
+        ),
+        (
+            BATCH_RULES,
+            "export const anotherLabelReasons =",
+            "\n",
+            0x9bbc_4b41_5c47_0119,
+        ),
+        (
+            BATCH_RULES,
+            "export function standingLabelsBasis(",
+            "\n}\n",
+            0x5dc0_cc65_62ea_96c4,
+        ),
+        (
+            BATCH_RULES,
+            "export function anotherPackageId(",
+            "\n}\n",
+            0xb2c0_d70e_fd18_6649,
+        ),
+        (
+            BATCHES,
+            "  const quoteBudgetMs =",
+            "\n",
+            0x7842_7a7e_6ef6_2d89,
+        ),
+        (
+            FUNDING,
+            "    async source(",
+            "\n    },\n",
+            0x74a5_c668_e2b3_4b6e,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
 }
 
 const BASE: &str = "/api/marketplace";

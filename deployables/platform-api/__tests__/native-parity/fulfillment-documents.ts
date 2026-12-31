@@ -23,7 +23,7 @@ const path = "/account/sales/channel-postage/documents";
 const nowhere = "0".repeat(64);
 
 /** Where the seller ships from, and what an order that was bought says of it. */
-const shop = {
+export const shop = {
   name: `Shop ${addressWords}`,
   line1: "5 Side St",
   line2: "Unit 2",
@@ -34,7 +34,7 @@ const shop = {
   phone: "+1 512 555 0199",
 };
 const moved = { ...shop, line1: "6 Side St", line2: null };
-const parcel = {
+export const parcel = {
   packageId: "a package",
   mailpieceClass: "parcel",
   serviceLevel: "standard-parcel",
@@ -52,7 +52,7 @@ const recorded = {
   origins: [{ storageLocationId: places.ten, shipFrom: shop }],
 };
 /** An order with all a slip prints, on both sides. */
-const sold = (bench: Bench, name: string, change: Partial<Order> = {}) =>
+export const sold = (bench: Bench, name: string, change: Partial<Order> = {}) =>
   order(bench, name, { ...change, record: { ...recorded, ...change.record } });
 
 const sha = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");

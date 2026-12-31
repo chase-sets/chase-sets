@@ -402,7 +402,7 @@ const returned = (batch: string): Stored => [
   { ...holdOf(batch), reason: "released", releasedAt: ago(minute) },
 ];
 /** What the seller's wallet has on both sides. */
-async function pays({ databases }: Bench, events: readonly Stored[]) {
+export async function pays({ databases }: Bench, events: readonly Stored[]) {
   for (const side of sides) {
     const db = databases.on(side, "settlement");
     const { rows } = await db.query<{ version: string }>(

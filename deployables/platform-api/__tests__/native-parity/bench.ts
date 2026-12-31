@@ -45,6 +45,8 @@ export type Subject = Readonly<{
   hasStreams?: boolean;
   /** The mode of the hosts' account at the carrier, where some routes need one. Each side has a stand-in of its own. */
   carrier?: Mode;
+  /** Labels for channel orders are sold with that account though it is no test account. */
+  sellsLive?: true;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -131,7 +133,7 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const { native: owned = control ?? mount, hasStreams = false, carrier } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, carrier, sellsLive } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -142,7 +144,8 @@ export async function openBench(
     const { handledEvents } = config;
     let carriers: Readonly<Record<Side, Carrier>> | undefined;
     if (carrier) {
-      carriers = { typescript: await startCarrier(carrier), native: await startCarrier(carrier) };
+      const start = () => startCarrier(carrier, sellsLive);
+      carriers = { typescript: await start(), native: await start() };
       for (const { close: end } of Object.values(carriers)) opened.push(end);
     }
     const setting = (only: boolean) => ({
