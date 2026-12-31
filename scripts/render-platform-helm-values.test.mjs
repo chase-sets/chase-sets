@@ -929,7 +929,7 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_PRICING",
         "BOOTSTRAP_DATABASE_URL_CHANNELS",
         "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
-        // For the notification dispatchers, `notice-facts` and `case-delivery`, which no worker lists yet.
+        // For the notification dispatchers, `case-delivery` and `notice-facts`.
         "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
@@ -1118,9 +1118,12 @@ describe("render platform Helm values", () => {
     // Only the dispatchers, the retention sweeps and the group `case-delivery` open Notifications' database, so handing
     // back any other job leaves the groups' host as it was.
     const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher") && name !== "retention-sweeps");
-    expect(hostContexts(picker, groups, others)).toEqual(hostContexts(picker, groups));
-    const added = hostContexts(picker, groups, jobs).filter((name) => !hostContexts(picker, groups).includes(name));
-    expect(added).toEqual(others.length < jobs.length && !groups.includes("case-delivery") ? ["notifications"] : []);
+    const elsewhere = groups.filter((name) => name !== "case-delivery");
+    expect(hostContexts(picker, elsewhere, others)).toEqual(hostContexts(picker, elsewhere));
+    const added = hostContexts(picker, elsewhere, jobs).filter(
+      (name) => !hostContexts(picker, elsewhere).includes(name),
+    );
+    expect(added).toEqual(others.length < jobs.length ? ["notifications"] : []);
     const isBinding = ({ name }) => name.startsWith("BOOTSTRAP_DATABASE_URL_");
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);

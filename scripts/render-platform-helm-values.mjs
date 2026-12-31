@@ -466,7 +466,7 @@ export const doksProductionNativeProjectionGroups = [
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
   // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
-  // notification dispatchers and two groups that are not listed yet work on. The host opens only what is listed.
+  // notification dispatchers, `case-delivery` and `notice-facts` work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
