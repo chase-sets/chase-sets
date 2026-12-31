@@ -1783,9 +1783,9 @@ spec:
     expect(
       Object.fromEntries(Object.entries(values.components).map(([name, component]) => [name, component.env.length])),
     ).toEqual({
-      "platform-api": 135,
+      "platform-api": 134,
       "platform-bootstrap": 60,
-      "platform-worker": 134,
+      "platform-worker": 133,
     });
     const retiredNames = Object.values(values.components).flatMap((component) =>
       component.env.filter(

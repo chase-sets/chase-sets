@@ -57,7 +57,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "  attachApiMountMiddleware(\n    app,\n    apiMounts\n      .filter((mount) => mount.requiresAuth",
                 "\n  assertApiRouteTableHasNoCollisions(",
             ),
-            0x9749_5df3_f883_ec51,
+            0x79cc_a17c_a9c3_5ca7,
         ),
         // Where a listing's photos are served from: `Base::configured` of the public gallery.
         (

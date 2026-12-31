@@ -20,6 +20,7 @@ import {
   consumeSocialLoginState,
   finishPendingMagicLinkRegistration,
   getGuestCheckoutTokenByHash,
+  getPasskeyCredentialByExternalId,
   hasPendingMagicLinkRegistration,
   insertAccountSelectionToken,
   lockPendingMagicLinkRegistration,
@@ -30,7 +31,9 @@ import {
   insertMagicLinkToken,
   insertPhoneCodeToken,
   insertSocialLoginState,
+  updatePasskeySignCount,
   upsertGuestCheckoutToken,
+  upsertPasskeyCredential,
   verifyPhoneCodeToken,
 } from "./store";
 
@@ -579,6 +582,33 @@ describeDb("auth token store persistence boundary", () => {
 
       expectExactlyOneWinner(results);
     });
+  });
+
+  it("keeps a passkey's highest counter when two sign-ins finish in the other order", async () => {
+    await upsertPasskeyCredential(pool, {
+      credentialId: "crd_counter",
+      userId: "usr_owner",
+      externalCredentialId: "external_counter",
+      label: "Passkey",
+      publicKey: "AQID",
+      signCount: 7,
+      credentialDeviceType: "singleDevice",
+      credentialBackedUp: false,
+    });
+    const finish = (signCount: number) =>
+      updatePasskeySignCount(pool, {
+        externalCredentialId: "external_counter",
+        signCount,
+        credentialDeviceType: "singleDevice",
+        credentialBackedUp: false,
+      });
+    const stored = async () => Number((await getPasskeyCredentialByExternalId(pool, "external_counter"))?.sign_count);
+
+    await finish(9);
+    await finish(8);
+    await expect(stored()).resolves.toBe(9);
+    await finish(10);
+    await expect(stored()).resolves.toBe(10);
   });
 
   describe("social login states", () => {

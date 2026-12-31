@@ -150,7 +150,6 @@ export type PlatformApiBaseConfig = Readonly<{
   pool?: PlatformApiPoolConfig;
   port: number;
   internalAuthSecret?: string;
-  evidenceWindowAdmissionSecret?: string;
   realtime?: PlatformApiRealtimeConfig;
   mcpToolCallLimits?: PlatformApiMcpToolCallLimitsConfig;
   agentGrantRateLimit?: RateLimitRule;
@@ -610,7 +609,6 @@ function loadBaseConfig(): PlatformApiBaseConfig {
       productionLike,
       productionMissingSecretError: `${PLATFORM_INTERNAL_AUTH_SECRET_ENV} is required for internal platform API capabilities in production.`,
     }),
-    evidenceWindowAdmissionSecret: getOptionalEnv("EVIDENCE_WINDOW_ADMISSION_SECRET") ?? undefined,
     realtime: {
       batchSize: getPositiveNumberEnv("REALTIME_BATCH_SIZE", 100),
       pollIntervalMs: getPositiveNumberEnv("REALTIME_POLL_INTERVAL_MS", 1_000),
