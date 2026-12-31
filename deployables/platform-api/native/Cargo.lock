@@ -822,6 +822,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "chase-sets-settlement-fulfillment-source-runner",
+ "getrandom 0.4.4",
  "hmac",
  "http",
  "icu_normalizer",
