@@ -1314,9 +1314,12 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-object-storage",
  "chase-sets-projection-runner",
+ "futures-util",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
