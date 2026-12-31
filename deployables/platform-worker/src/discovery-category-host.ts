@@ -926,6 +926,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   idle?: DiscoveryCategoryHostUrls;
   /** Also serve the schedule of its own groups, which reads through the idle check's URLs. */
   schedule?: HostSchedule;
+  /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
+  telemetry?: Readonly<Record<string, string>>;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -1130,7 +1132,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const run = () => {
     // A pipe host drains and exits once its standard input closes.
     const current = launch(binary, [], {
-      env: environment(),
+      env: { ...options.telemetry, ...environment() },
       stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
       windowsHide: true,
     });
@@ -2456,6 +2458,8 @@ export async function startDiscoveryCategoryNative(
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
     schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
+    /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
+    telemetry?: Readonly<Record<string, string>>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -2724,6 +2728,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}),
       ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}),
       ...(idle ? { idle } : {}),
+      ...(input.telemetry ? { telemetry: input.telemetry } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     const start = (selected: HostSchedule | undefined) =>
