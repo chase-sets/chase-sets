@@ -18415,7 +18415,7 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// `lst_bare` is a draft that needs no photos and has none, only the catalog's picture;
 /// `lst_bare_active` is on sale so. `lst_counted` is a draft that needs three photos of any view and has
 /// two; `lst_counted_enough` needs one. `lst_views` is a draft that needs a front and a back view and
-/// has three photos nobody matched to one.
+/// has three photos nobody matched to one; `lst_view_left` has its back and one photo without a view.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -18511,7 +18511,7 @@ fn seller_listing(id: &str) -> Value {
             "coverage": { "complete": true, "slots": [], "activePhotoCount": 0, "minimumPhotoCount": 0 },
         });
     }
-    if id == "lst_views" {
+    if id == "lst_views" || id == "lst_view_left" {
         let slot = |view: &str| json!({ "slotId": view, "viewKind": view, "satisfied": false, "unmetCode": "slot-missing" });
         listing["status"] = json!("draft");
         listing["evidence"] =
@@ -18524,6 +18524,12 @@ fn seller_listing(id: &str) -> Value {
         readiness["coverage"] = json!({
             "complete": false, "slots": [slot("back"), slot("front")], "activePhotoCount": 3, "minimumPhotoCount": 2,
         });
+        if id == "lst_view_left" {
+            readiness["coverage"]["slots"][0]["satisfied"] = json!(true);
+            readiness["coverage"]["slots"][0]["unmetCode"] = Value::Null;
+            readiness["coverage"]["activePhotoCount"] = json!(2);
+            listing["evidence"] = json!([photo("ph_1", 0, json!("back")), photo("ph_2", 1, Value::Null)]);
+        }
     }
     if id.starts_with("lst_counted") {
         let needed = if id == "lst_counted" { 3 } else { 1 };
@@ -19739,12 +19745,12 @@ async fn several_photos_are_matched_to_the_needed_views_with_one_save() {
 #[tokio::test]
 async fn one_photo_for_the_one_needed_view_is_chosen_and_waits_for_save() {
     let pilot = Pilot::new().await;
-    let (_, _, html) = pilot.send(get("/account/listings/lst_draft", Some("lister"))).await;
+    let (_, _, html) = pilot.send(get("/account/listings/lst_view_left", Some("lister"))).await;
     let (words, chosen) = name_photos_form(&html).expect("the form");
     assert_eq!(chosen, ["ph_2=front"]);
     assert!(!words.contains("Photo 1") && words.contains("Photo 2"), "only the photo without a view: {words}");
     assert!(html.contains(r#"value="classify-photo""#), "a photo can still be changed on its own");
-    assert!(listing_writes(&pilot, "lst_draft").is_empty());
+    assert!(listing_writes(&pilot, "lst_view_left").is_empty());
     // Nothing is missing, or the listing can't be changed.
     for (id, who) in [("lst_paused", "lister"), ("lst_active", "lister"), ("lst_bare", "lister"), ("lst_views", "lookout")] {
         let (_, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some(who))).await;
@@ -19758,7 +19764,7 @@ async fn a_refused_save_of_several_photos_names_the_photo_and_keeps_every_choice
     let sent = "intent=name-photos&photoViews=ph_1%3Dfront&photoViews=ph_2%3Dfront&photoViews=ph_3%3Dback";
     let (status, _, html) = pilot.send(post("/account/listings/lst_views", "lister", sent, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains(&format!("Your change wasn't saved Photo 2 : {VIEW_TAKEN}")), "{}", text(&html));
+    assert!(text(&html).contains(&format!("Your change wasn&#39;t saved Photo 2: {VIEW_TAKEN}")), "{}", text(&html));
     let (words, chosen) = name_photos_form(&html).expect("the form");
     assert_eq!(chosen, ["ph_1=front", "ph_2=front", "ph_3=back"]);
     assert_eq!(words.matches(VIEW_TAKEN).count(), 1, "{words}");
