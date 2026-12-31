@@ -2346,7 +2346,7 @@ describe("similar items of a large catalog", () => {
     expect(plan).toMatch(/Index Scan using \S*embedding\S* on discovery_search_items/);
     expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
 
-    // The versions that a rewrite leaves behind stay in the index until the next vacuum.
+    // A few rewrites of the same embedding take no places away, although nothing was vacuumed in between.
     for (let rewrite = 0; rewrite < 3; rewrite += 1) {
       await largePool.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
     }
