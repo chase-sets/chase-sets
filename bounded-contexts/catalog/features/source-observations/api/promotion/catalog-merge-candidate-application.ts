@@ -1192,7 +1192,7 @@ async function backfillAppliedCandidateItem(
     acceptsCorrection(state, stored, plan, unit.candidateId, correction) &&
     (correction.fieldId !== nameFieldId ||
       goesByUnreadableName(state, nameFieldId, currentAuthors) ||
-      goesByFormerTcgdexName(state, nameFieldId, describing));
+      goesByFormerTcgdexName(state, nameFieldId, describing, isCorrectedBy(stored, nameFieldId, unit.candidateId)));
   const refinishedAuthors = currentAuthors.filter(
     ({ revision, normalized }) =>
       refinished.some(({ current }) => current.id === revision.id) &&
@@ -1750,16 +1750,23 @@ function goesByUnreadableName(item: CatalogItemState, nameFieldId: string, curre
 
 /**
  * Whether TCGdex's record of the card has another name than the approved one, and the Item's title is
- * still its card name. Anyone's own title differs from it, and then both stay.
+ * still its card name. Anyone's own title differs from it, and then both stay. A name corrected before
+ * can also go back to the approved one.
  */
-function goesByFormerTcgdexName(item: CatalogItemState, nameFieldId: string, members: readonly MemberRevisions[]) {
+function goesByFormerTcgdexName(
+  item: CatalogItemState,
+  nameFieldId: string,
+  members: readonly MemberRevisions[],
+  correctedBefore: boolean,
+) {
   const held = item.fieldValues.find((entry) => entry.fieldId === nameFieldId)?.value;
   return (
     held !== undefined &&
     isDeepStrictEqual(item.title, held) &&
     members.some(
       ({ approved, current }) =>
-        sameKey(current.providerKey, "tcgdex") && approved.normalized?.name !== current.normalized?.name,
+        sameKey(current.providerKey, "tcgdex") &&
+        (correctedBefore || approved.normalized?.name !== current.normalized?.name),
     )
   );
 }

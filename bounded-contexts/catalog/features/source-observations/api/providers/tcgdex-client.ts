@@ -378,7 +378,7 @@ async function toObservations(input: {
   const connector = requireTcgdexConnector(input.profile);
   const releaseYear = releaseYearFromDate(input.set.releaseDate);
   const sourcePayload = toJsonValue(sanitizeTcgdexCardPayload(input.card));
-  const card = correctTcgdexCard(input.card, input.set.id);
+  const card = correctTcgdexCard(input.card, input.set.id, input.languageCode);
   const imageBaseUrl = tcgdexCardPicture(input.card, input.set.id, input.languageCode);
   const sourceImageUrls = imageBaseUrl ? [`${imageBaseUrl}/${connector.highQualityAssetVariant}`] : [];
   const variants = normalizeVariants(card.variants);
@@ -418,7 +418,7 @@ async function toObservations(input: {
         tcg: "pokemon",
         productLineName: "Pokemon",
         setName: input.set.name,
-        printedProductName: input.card.name,
+        printedProductName: card.name,
         collectorNumber: String(input.card.localId),
         languageCode: input.languageCode,
         productForm: "single",
@@ -435,7 +435,7 @@ async function toObservations(input: {
             kind: "pokemon-card",
             tcg: "pokemon",
             languageCode: input.languageCode,
-            name: input.card.name,
+            name: card.name,
             cardNumber: String(input.card.localId),
             setId: input.set.id,
             setName: input.set.name,

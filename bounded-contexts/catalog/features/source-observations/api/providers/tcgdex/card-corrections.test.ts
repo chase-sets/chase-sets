@@ -7,7 +7,7 @@ type Card = Parameters<typeof correctTcgdexCard>[0];
 
 /** Each variant a card is stored as, with the TCGplayer key it is linked to. */
 function read(setId: string, source: Card) {
-  const card = correctTcgdexCard(source, setId);
+  const card = correctTcgdexCard(source, setId, "en");
   const cardVariants = tcgdexCardVariants(profile, card);
   const references = tcgdexCardReferencesByVariant({ profile, card, cardVariants, languageCode: "en" });
   return cardVariants.map((variant) => [
@@ -55,7 +55,7 @@ describe("the printings TCGdex leaves out", () => {
     const holo = [["Standard Set Foil", "product:158169"]];
     expect(read("smp", { ...card, variants_detailed: [version] })).toEqual(holo);
     expect(read("30th", { ...card, variants_detailed: [{ ...version, stamp: ["30th-anniversary"] }] })).toEqual(holo);
-    expect(correctTcgdexCard({ ...card, rarity: "Rare" }, "smp").rarity).toBe("Promo");
+    expect(correctTcgdexCard({ ...card, rarity: "Rare" }, "smp", "en").rarity).toBe("Promo");
   });
 
   it("reads the logo version of the later EX sets as the reverse foil, priced or not", () => {
@@ -104,7 +104,7 @@ describe("the printings TCGdex leaves out", () => {
       },
     ],
   ])("leaves a card %s as TCGdex marks it", (_name, setId, card) => {
-    expect(correctTcgdexCard(card, setId)).toEqual(card);
+    expect(correctTcgdexCard(card, setId, "en")).toEqual(card);
   });
 
   const standard = [["Standard Set"]];
@@ -155,18 +155,18 @@ describe("curated TCGdex card facts", () => {
     ["dp1", "121", "Infernape LV.X", undefined],
     ["dp1", "122", "Torterra LV.X", undefined],
   ] as const)("corrects %s-%s before import normalization", (setId, localId, name, rarity) => {
-    const corrected = correctTcgdexCard({ name: "source name", localId, rarity: "Rare" }, setId);
+    const corrected = correctTcgdexCard({ name: "source name", localId, rarity: "Rare" }, setId, "en");
     expect(corrected.name).toBe(name ?? "source name");
     expect(corrected.rarity).toBe(rarity ?? "Rare");
   });
 
   it("leaves a provider value alone when TCGdex already supplies the corrected fact", () => {
-    expect(correctTcgdexCard({ name: "Empoleon LV.X", localId: "120", rarity: "Rare Holo LV.X" }, "dp1")).toEqual({
+    expect(correctTcgdexCard({ name: "Empoleon LV.X", localId: "120", rarity: "Rare Holo LV.X" }, "dp1", "en")).toEqual({
       name: "Empoleon LV.X",
       localId: "120",
       rarity: "Rare Holo LV.X",
     });
-    expect(correctTcgdexCard({ name: "Shauna", localId: "111a", rarity: "Ultra Rare" }, "xy10")).toEqual({
+    expect(correctTcgdexCard({ name: "Shauna", localId: "111a", rarity: "Ultra Rare" }, "xy10", "en")).toEqual({
       name: "Shauna",
       localId: "111a",
       rarity: "Ultra Rare",
@@ -181,6 +181,6 @@ describe("curated TCGdex card facts", () => {
       variants: { normal: true, reverse: true },
       variants_detailed: [{ type: "normal" }, { type: "reverse" }],
     };
-    expect(correctTcgdexCard(card, "sm3")).toEqual(card);
+    expect(correctTcgdexCard(card, "sm3", "en")).toEqual(card);
   });
 });

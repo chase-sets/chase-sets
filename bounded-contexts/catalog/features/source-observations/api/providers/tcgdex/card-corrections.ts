@@ -82,7 +82,10 @@ type CardFactCorrection = Readonly<{
   rarity?: string;
 }>;
 
-/** Specific TCGdex facts that are wrong for one printed card, not a whole set. */
+/**
+ * Specific TCGdex facts that are wrong for one printed English card, not a whole set. Other languages
+ * share the set and number but have names and rarities of their own.
+ */
 const cardFactCorrections: ReadonlyMap<string, ReadonlyMap<string, CardFactCorrection>> = new Map([
   [
     "sm2",
@@ -120,10 +123,14 @@ const cardFactCorrections: ReadonlyMap<string, ReadonlyMap<string, CardFactCorre
   ],
 ]);
 
-export function correctTcgdexCard<Card extends CorrectableCard>(card: Card, setId: string): Card {
+export function correctTcgdexCard<Card extends CorrectableCard>(
+  card: Card,
+  setId: string,
+  languageCode: string,
+): Card {
   const corrected = {
     ...card,
-    ...cardFactCorrections.get(setId)?.get(String(card.localId ?? "")),
+    ...(languageCode.toLowerCase() === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
   } as Card;
   const printed = correctPrintings(corrected, setId);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };

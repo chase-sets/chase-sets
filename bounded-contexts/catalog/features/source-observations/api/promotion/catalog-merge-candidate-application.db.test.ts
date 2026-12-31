@@ -71,7 +71,11 @@ import {
   registeredMagicProfile,
   registeredMagicProfiles,
 } from "../../tests/magic-provider-role-fixture";
-import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
+import {
+  requireCatalogProviderSourceObservationMappingContract,
+  tcgdexPokemonTcgProviderProfile,
+  type CatalogProviderIntegrationProfileVersionRecord,
+} from "../provider-integration-profiles";
 import {
   catalogProviderIntegrationProfileVersions,
   catalogProviderProfileVersionIngestionUnitKey,
@@ -92,6 +96,7 @@ import {
 } from "./catalog-merge-candidate-application";
 import {
   normalizeCatalogProviderSourceObservation,
+  requireCatalogProviderSourceObservation,
   type CatalogProviderSourceObservationInput,
 } from "./provider-source-observation-normalizer";
 
@@ -3309,6 +3314,67 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       fixture.recordObservation(card("Empoleon LV. X", "3").observation);
       await expect(fixture.apply("job_synthetic_second_name")).resolves.toMatchObject({ status: "promoted" });
       expect(fixture.item().title).toEqual(localized("Empoleon LV. X"));
+
+      // The provider goes back to the approved name.
+      fixture.recordObservation(card("Empoleon", "4").observation);
+      await expect(fixture.apply("job_synthetic_first_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon"));
+      expect(nameOf(fixture.item())).toEqual(localized("Empoleon"));
+      await expect(fixture.apply("job_synthetic_first_name_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+    });
+
+    it("gets it from an import of the unchanged TCGdex record, once the correction is released", async () => {
+      const source = {
+        id: "dp1-120",
+        localId: "120",
+        name: "Empoleon",
+        category: "Pokemon",
+        rarity: "Rare Holo LV.X",
+        set: { id: "dp1", name: "Diamond & Pearl" },
+        variants: { holo: true },
+      };
+      const imported = async () => {
+        const { fetchTcgdexSetObservationPayloads } = await import("../providers/tcgdex-client");
+        const [payload] = await fetchTcgdexSetObservationPayloads({
+          profile: tcgdexPokemonTcgProviderProfile,
+          languageCode: "en",
+          setId: "dp1",
+          fetch: async (url) =>
+            Response.json(String(url).includes("/cards/") ? source : { ...source.set, cards: [source] }),
+        });
+        return requireCatalogProviderSourceObservation({
+          contract: requireCatalogProviderSourceObservationMappingContract("tcgdex"),
+          payload: payload!.payload,
+          observedAt: payload!.observedAt,
+        });
+      };
+      vi.resetModules();
+      vi.doMock("../providers/tcgdex/card-corrections", async (original) => ({
+        ...(await original<Record<string, unknown>>()),
+        correctTcgdexCard: (uncorrected: unknown) => uncorrected,
+      }));
+      const before = await imported();
+      vi.doUnmock("../providers/tcgdex/card-corrections");
+      vi.resetModules();
+      const after = await imported();
+      expect(after.sourcePayload).toEqual(before.sourcePayload);
+
+      const recorded = (observation: typeof before) => {
+        const base = card(String(observation.normalized.name));
+        return {
+          ...base,
+          observation: { ...base.observation, sourceRecordHash: observation.sourceRecordHash },
+        };
+      };
+      const fixture = await arrange([recorded(before)], null, undefined, {
+        proposedCatalogItemFacts: { name: "Empoleon", rarity: "Rare Holo LV.X" },
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      fixture.recordObservation(recorded(after).observation);
+      await expect(fixture.apply("job_synthetic_release")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon LV.X"));
     });
 
     it.each(["title", "card name"])("keeps a %s an operator set", async (edited) => {
@@ -3326,6 +3392,26 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       const before = fixture.item();
       fixture.recordObservation(card("Empoleon LV.X", "2").observation);
       await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item()).toEqual(before);
+    });
+
+    it.each(["title", "card name"])("keeps a %s an operator set after a correction", async (edited) => {
+      const fixture = await arrangeNamed();
+      fixture.recordObservation(card("Empoleon LV.X", "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "promoted" });
+      const own = localized("Empoleon Level X");
+      const { fieldId } = fixture.item().fieldValues.find(({ value }) => JSON.stringify(value).includes("Empoleon"))!;
+      fixture.recordItem(
+        decideCatalogItem(
+          fixture.item(),
+          edited === "title"
+            ? { type: "ReviseCatalogItemMetadata", title: own }
+            : { type: "SetCatalogItemFieldValue", fieldId, value: own },
+        ),
+      );
+      const before = fixture.item();
+      fixture.recordObservation(card("Empoleon", "3").observation);
+      await expect(fixture.apply("job_synthetic_back")).resolves.toMatchObject({ status: "skipped-not-eligible" });
       expect(fixture.item()).toEqual(before);
     });
 
