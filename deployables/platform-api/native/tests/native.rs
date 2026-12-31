@@ -137,6 +137,9 @@ impl Answers for Lists {
                         let kept = HeaderValue::from_static("public, max-age=60");
                         answer.headers.push((header::CACHE_CONTROL, kept));
                     }
+                    if id == "changed-before" {
+                        return Ok(answer.telling("lists", &stored));
+                    }
                     Ok(answer)
                 }
                 ("POST", "/api/lists/broken") => {
@@ -640,6 +643,28 @@ async fn a_failure_tells_its_caller_only_what_was_stored_before_it() {
     assert_eq!(headers, ["chase-sets-commit-position: 7"]);
     let (status, _, body) = ask(host, request("GET /api/lists/panic", &[], ""), &[]).await;
     assert_eq!((status, body.as_str()), (500, internal));
+}
+
+/// `GET /api/marketplace/mutation-attempts/{attemptId}` is one that does.
+#[tokio::test]
+async fn a_read_names_an_earlier_commit_only_where_its_handler_does() {
+    let host = host().await;
+    let named = &[
+        "chase-sets-commit-event-ids",
+        "chase-sets-commit-position",
+        "chase-sets-consistency",
+    ];
+    let told = [
+        "chase-sets-commit-event-ids: evt_1",
+        "chase-sets-commit-position: 7",
+        "chase-sets-consistency: eventual",
+    ];
+    for (id, wanted) in [("changed-before", &told[..]), ("svl_1", &[])] {
+        let get = request(&format!("GET /api/lists/{id}"), &[], "");
+        let (status, headers, _) = ask(host, get, named).await;
+        assert_eq!(status, 200, "{id}");
+        assert_eq!(headers, wanted, "{id}");
+    }
 }
 
 #[tokio::test]
