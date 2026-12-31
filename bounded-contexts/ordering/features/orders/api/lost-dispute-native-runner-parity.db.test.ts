@@ -20,7 +20,10 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
-import { createPostgresPlatformControlPlane, platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import {
+  createPostgresPlatformControlPlane,
+  platformControlPlaneSchemaSql,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { createStripePaymentProcessorGateway } from "../../../../../infrastructure/stripe-payments/index";
@@ -363,7 +366,13 @@ async function withProbe(
         }).toString();
         return u.href;
       });
-      const start: Start = ({ interval = intervalMs, owner = worker, passes = 1, unnamed = false, since = from } = {}) => {
+      const start: Start = ({
+        interval = intervalMs,
+        owner = worker,
+        passes = 1,
+        unnamed = false,
+        since = from,
+      } = {}) => {
         const proc = spawn(config.binary, [], {
           env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
           stdio: ["pipe", "pipe", "ignore"],
@@ -540,7 +549,12 @@ it.skipIf(!config)(
           reservationRequests: [{ reservationRequestId, inventoryItemId, sellerAccountId, quantity: 1 }],
         });
         const confirmedAt = new Date().toISOString();
-        await decides(of, { type: "RecordReservationConfirmed", reservationRequestId, holdId: "hld_" + of, confirmedAt });
+        await decides(of, {
+          type: "RecordReservationConfirmed",
+          reservationRequestId,
+          holdId: "hld_" + of,
+          confirmedAt,
+        });
         if (!unpaid) await decides(of, { type: "MarkReadyForFulfillment", readyForFulfillmentAt: confirmedAt });
       };
       /** Fulfillment told Ordering how the order's shipment stands. */
