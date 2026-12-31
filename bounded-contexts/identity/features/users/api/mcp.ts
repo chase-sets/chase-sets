@@ -136,11 +136,16 @@ export function createUserMcpHandlers(services: UserServices): UserMcpHandlers {
     const scopedActor = requireOperator(actor, "security.manage");
     const userId = readMcpTypedIdArgument(args, "userId", "usr");
     requireUserAccess(scopedActor, userId);
-    const result = await services.commandHandler({
-      streamId: `identity.user-${userId}`,
-      command: { type: "EnableAuthMethod", authMethod: enumString(args, "authMethod", AUTH_METHODS) },
-      context: createActorEventStoreContext(scopedActor),
-    });
+    const authMethod = enumString(args, "authMethod", AUTH_METHODS);
+    const context = createActorEventStoreContext(scopedActor);
+    const result = actsAsPlatformAdmin(scopedActor)
+      ? await services.commandHandler({
+          streamId: `identity.user-${userId}`,
+          command: { type: "EnableAuthMethod", authMethod },
+          context,
+        })
+      : await services.enableOwnAuthMethod({ userId, authMethod, context });
+    if (!result) throw new Error("Only a platform admin can turn this sign-in method on again.");
     return mutationResult(userId, result);
   };
 

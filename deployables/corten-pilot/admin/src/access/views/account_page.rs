@@ -1004,6 +1004,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User, admin: bool) -> i
                 <button type="submit" class={outline()}>{t.user_detail_enable_auth_method()}</button>
             </form>
             if !user.auth_methods.is_empty() {
+                <p class={Muted}>{t.user_detail_auth_methods_sessions()}</p>
                 <div class={Actions}>
                     for method in &user.auth_methods {
                         let label = t.account_disable_auth_method(&access::method(t, method)).to_string();

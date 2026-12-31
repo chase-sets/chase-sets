@@ -37,6 +37,7 @@ import type { AuthApiEnv } from "./support";
 const { identity, verifyAuthenticationResponse } = vi.hoisted(() => ({
   identity: {
     disablePasskeySignIn: vi.fn(async () => ({ ok: true })),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     registerPasskeyCredential: vi.fn(async () => ({ ok: true })),
     resolveSocialLoginSubject: vi.fn(),
   },

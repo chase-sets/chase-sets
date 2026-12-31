@@ -102,6 +102,12 @@ The code is consumed through `/api/auth/phone-code/consume`. Existing users are 
 
 Auth must not call SMS providers directly. Platform worker dispatches notification outbox deliveries through noop adapters locally or Twilio adapters when mobile messaging is configured.
 
+## Switched Off Methods
+
+An operator can switch an Authentication Method off for one person. From then on Auth refuses it on every journey, asking Identity's own record of the User (`contact-proof`) before anything changes. A refusal reads like a wrong password, a wrong code, an unknown link or a refused passkey. When Identity does not answer, nobody is signed in.
+
+Proving an email or a phone, accepting an invitation or claiming a guest order never turns a method on again. Setting a password, adding a passkey or linking a login does, when the person is signed in and their Session was started another way. Open Sessions stay: ending them is a separate step.
+
 ## Email Compatibility
 
 Email magic link, password, and passkey flows remain available. Existing email-backed users continue to project into Auth email lookup tables, while phone-backed users may have no primary email.

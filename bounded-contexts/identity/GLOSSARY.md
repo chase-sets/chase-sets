@@ -251,6 +251,8 @@ Notes:
 - A user may have multiple authentication methods.
 - Auth owns the sign-in and registration journey that uses these methods.
 - Identity owns the durable fact that the method is enabled for a User.
+- A method that somebody switched off for a User signs nobody in, and using it does not turn it on again. A platform admin can, or its User by adding it anew while signed in another way. Whoever switched their own method off can also turn it on again.
+- A method that was never recorded as enabled is not switched off. Switching one off ends no Session.
 
 ### Social Login Link
 

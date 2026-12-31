@@ -16,6 +16,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import type { IdentityMutationPersistence, IdentityMutationTransaction } from "../../account-management/api/fences";
 import { normalizeLabel } from "../../../support/runtime-support/common";
 import { decideUser, evolveUser, initialUserState, type UserEvent, type UserState } from "../domain/domain";
+import { switchedOffAuthMethods } from "./switched-off-methods";
 
 /**
  * Social Login Ownership Claim: one stream per provider subject decides which
@@ -113,7 +114,7 @@ export function parseSocialLoginResolveBody(body: unknown) {
 
 /** Closed link input: `{ providerName, providerSubject, email, linkedAt? }`, else `null` (400, no append). */
 export function parseSocialLoginLinkBody(body: unknown) {
-  const closed = closedBody(body, ["providerName", "providerSubject", "email", "linkedAt"]);
+  const closed = closedBody(body, ["providerName", "providerSubject", "email", "linkedAt", "addedWhileSignedIn"]);
   const subject = parseSocialLoginResolveBody(
     closed && { providerName: closed.providerName, providerSubject: closed.providerSubject },
   );
@@ -121,7 +122,8 @@ export function parseSocialLoginLinkBody(body: unknown) {
   // An API process from before the field leaves it out.
   const linkedAt = boundedString(closed?.linkedAt ?? new Date().toISOString(), 64);
   if (!subject || !email || !linkedAt || Number.isNaN(Date.parse(linkedAt))) return null;
-  return { ...subject, email, linkedAt: new Date(linkedAt).toISOString() };
+  const addedWhileSignedIn = closed?.addedWhileSignedIn === true;
+  return { ...subject, email, linkedAt: new Date(linkedAt).toISOString(), addedWhileSignedIn };
 }
 
 type ClaimState =
@@ -316,7 +318,7 @@ function foldUser(history: readonly StoredEvent[]): UserState {
 
 /**
  * Link one subject to one User atomically with its claim: catch-up, claim
- * decision, `EnableAuthMethod` and `LinkSocialLogin` share one transaction
+ * decision, `EnableAuthMethod` (unless somebody switched it off) and `LinkSocialLogin` share one transaction
  * under the catch-up and claim scopes. Another owner or a `repair-required`
  * subject appends nothing; a repeated link by the owner appends nothing.
  */
@@ -329,6 +331,8 @@ export async function linkSocialLogin(
     email: string;
     /** When Auth accepted what the link rests on; Auth compares it with the User's first proven contact method. */
     linkedAt: string;
+    /** The person adds the login while signed in another way, which alone turns a switched off method on. */
+    addedWhileSignedIn?: boolean;
   }>,
   context: EventStoreContext,
 ): Promise<SocialLoginLinkOutcome> {
@@ -348,7 +352,10 @@ export async function linkSocialLogin(
       const linked = prior.socialLoginLinks.some(
         (link) => link.providerName === input.providerName && link.providerSubject === providerSubject,
       );
-      const enable = linked ? [] : decideUser(prior, { type: "EnableAuthMethod", authMethod: "social-login" });
+      const staysOff =
+        !input.addedWhileSignedIn && switchedOffAuthMethods(userHistory, input.userId).has("social-login");
+      const enable =
+        linked || staysOff ? [] : decideUser(prior, { type: "EnableAuthMethod", authMethod: "social-login" });
       const afterEnable = enable.reduce(evolveUser, prior);
       const link = decideUser(afterEnable, {
         type: "LinkSocialLogin",

@@ -527,6 +527,82 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
     },
   );
 
+  describe("a sign-in method that an operator switched off", () => {
+    type Method = "password" | "magic-link" | "sms-code" | "social-login";
+    const operator = createIdentityBootstrapContext();
+    const byOperator = async (userId: string, type: "EnableAuthMethod" | "DisableAuthMethod", authMethod: Method) => {
+      await identity.users.commandHandler({
+        streamId: `identity.user-${userId}`,
+        command: { type, authMethod },
+        context: { ...operator, audit: { ...operator.audit, performedByUserId: "usr_operator" as never } },
+      });
+      await sync();
+    };
+    const enabled = async (userId: string) => (await identity.users.getUserState(userId))!.authMethods;
+    const signIn = (method: Method) => {
+      switch (method) {
+        case "password":
+          return passwordSignIn(EARLIER);
+        case "magic-link":
+          return link(EMAIL);
+        case "sms-code":
+          return phoneCode(PHONE);
+        case "social-login":
+          provider = { providerSubject: "earlier-subject", email: "earlier@other.test", emailVerified: true };
+          return social();
+      }
+    };
+    /** Somebody whose email and phone are proven and who can sign in every way. */
+    async function person() {
+      const earlier = await registeredEarlier();
+      expect((await link(EMAIL, earlier.sessions[0])).status).toBe(200);
+      expect((await phoneCode(PHONE)).status).toBe(200);
+      return earlier;
+    }
+
+    it.each<Method>(["password", "magic-link", "sms-code", "social-login"])(
+      "%s signs nobody in and stays off until the operator turns it on",
+      async (method) => {
+        const { userId, sessions } = await person();
+        await byOperator(userId, "EnableAuthMethod", method);
+        await byOperator(userId, "DisableAuthMethod", method);
+        // Auth's copy still says otherwise, which must not matter.
+        for (let attempt = 0; attempt < 2; attempt += 1) expect((await signIn(method)).session).toBeNull();
+        expect(await enabled(userId)).not.toContain(method);
+        expect(await actor(sessions[0]!)).toMatchObject({ userId });
+
+        await byOperator(userId, "EnableAuthMethod", method);
+        expect((await signIn(method)).session).not.toBeNull();
+      },
+    );
+
+    it("does not come back with an invitation or another login of the same kind", async () => {
+      const { userId } = await person();
+      await byOperator(userId, "DisableAuthMethod", "password");
+      expect((await (await invited(true))(EARLIER)).status).toBe(403);
+      await byOperator(userId, "DisableAuthMethod", "social-login");
+      provider = { providerSubject: "another-subject", email: EMAIL, emailVerified: true };
+      expect((await social()).session).toBeNull();
+      expect(await enabled(userId)).not.toEqual(expect.arrayContaining(["password"]));
+      expect(await enabled(userId)).not.toEqual(expect.arrayContaining(["social-login"]));
+    });
+
+    it("comes back when the person adds it anew, signed in another way", async () => {
+      const { userId, sessions } = await person();
+      await byOperator(userId, "DisableAuthMethod", "password");
+      expect(await post("/password", { currentPassword: EARLIER, newPassword: CHOSEN }, sessions[0])).toMatchObject({
+        status: 403,
+        body: { error: { code: "recent_sign_in_required" } },
+      });
+      expect(await enabled(userId)).not.toContain("password");
+
+      const linked = await link(EMAIL);
+      expect((await post("/password", { newPassword: CHOSEN }, linked.session!)).status).toBe(200);
+      expect(await enabled(userId)).toContain("password");
+      expect((await passwordSignIn(CHOSEN)).status).toBe(200);
+    });
+  });
+
   it("finishes with the next link when ending what came before failed part way", async () => {
     const earlier = await registeredEarlier();
     failIdentity = /agent-grants\/end/;

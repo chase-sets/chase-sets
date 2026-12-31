@@ -20,6 +20,7 @@ import { assertMutationPermission } from "./features/account-management/api/runt
 import { parseAttemptKey } from "./features/account-management/domain/contract";
 import { parseActionTarget } from "./features/account-management/domain/attempt";
 import {
+  type AuthMethodKey,
   formatGrantableRoleKeys,
   IdentityDomainError,
   normalizeEmail,
@@ -36,6 +37,10 @@ import { createAccountProfileReportRuntime } from "./features/account-profile-re
 import { accountCapabilityRoutes } from "./features/account-capabilities/api/route";
 import { accessHubRoutes } from "./features/access-hub/api/route";
 import { userRoutes } from "./features/users/api/route";
+import {
+  enableAuthMethodUnlessSwitchedOff,
+  readSwitchedOffAuthMethods,
+} from "./features/users/api/switched-off-methods";
 import {
   linkSocialLogin,
   parseSocialLoginLinkBody,
@@ -1238,19 +1243,33 @@ async function grantGuestAccountForAuth(
   return { membershipId, snapshots: [mutationSnapshot("membership", membershipId, result)] };
 }
 
+/** Leaves a method alone that somebody switched off, unless its person adds it anew while signed in another way. */
+function enableAuthMethodForAuth(
+  services: IdentityServices,
+  params: Readonly<{
+    userId: string;
+    authMethod: AuthMethodKey;
+    addedWhileSignedIn?: boolean;
+    context: EventStoreContext;
+  }>,
+) {
+  if (!services.eventStore) throw new Error("Enabling a sign-in method requires the event store.");
+  return enableAuthMethodUnlessSwitchedOff(services.eventStore, services.users, {
+    ...params,
+    mayUndo: () => params.addedWhileSignedIn === true,
+  });
+}
+
 async function enablePasswordCredentialForAuth(
   services: IdentityServices,
   params: Readonly<{
     userId: string;
     credentialId: string;
+    addedWhileSignedIn?: boolean;
     context: EventStoreContext;
   }>,
 ) {
-  await services.users.commandHandler({
-    streamId: `identity.user-${params.userId}`,
-    command: { type: "EnableAuthMethod", authMethod: "password" },
-    context: params.context,
-  });
+  await enableAuthMethodForAuth(services, { ...params, authMethod: "password" });
   const result = await services.users.commandHandler({
     streamId: `identity.user-${params.userId}`,
     command: {
@@ -1267,14 +1286,11 @@ async function registerPasskeyCredentialForAuth(
   params: Readonly<{
     userId: string;
     credentialId: string;
+    addedWhileSignedIn?: boolean;
     context: EventStoreContext;
   }>,
 ) {
-  await services.users.commandHandler({
-    streamId: `identity.user-${params.userId}`,
-    command: { type: "EnableAuthMethod", authMethod: "passkey" },
-    context: params.context,
-  });
+  await enableAuthMethodForAuth(services, { ...params, authMethod: "passkey" });
   const result = await services.users.commandHandler({
     streamId: `identity.user-${params.userId}`,
     command: {
@@ -1308,12 +1324,11 @@ async function enableSmsCodeForAuth(
     context: EventStoreContext;
   }>,
 ) {
-  const result = await services.users.commandHandler({
-    streamId: `identity.user-${params.userId}`,
-    command: { type: "EnableAuthMethod", authMethod: "sms-code" },
-    context: params.context,
-  });
-  return { userId: params.userId, snapshots: [mutationSnapshot("user", params.userId, result)] };
+  const result = await enableAuthMethodForAuth(services, { ...params, authMethod: "sms-code" });
+  return {
+    userId: params.userId,
+    snapshots: result ? [mutationSnapshot("user", params.userId, result)] : [],
+  };
 }
 
 function roleKeyValidationError() {
@@ -1712,6 +1727,7 @@ export function buildIdentityApi(
     const credential = await enablePasswordCredentialForAuth(services, {
       userId: c.req.param("id"),
       credentialId: String(body.credentialId ?? ""),
+      addedWhileSignedIn: body.addedWhileSignedIn === true,
       context: getBootstrapContext(c),
     });
     return c.json({ ok: true, ...credential });
@@ -1722,6 +1738,7 @@ export function buildIdentityApi(
     const credential = await registerPasskeyCredentialForAuth(services, {
       userId: c.req.param("id"),
       credentialId: String(body.credentialId ?? ""),
+      addedWhileSignedIn: body.addedWhileSignedIn === true,
       context: getBootstrapContext(c),
     });
     return c.json({ ok: true, ...credential });
@@ -1797,7 +1814,13 @@ export function buildIdentityApi(
       value,
       verified: verifiedAt !== null,
     }));
-    return c.json({ proven: contactMethods.some((method) => method.verified), contactMethods });
+    if (!services.eventStore) throw new Error("Reading sign-in methods requires the event store.");
+    const switchedOff = await readSwitchedOffAuthMethods(services.eventStore, c.req.param("id"));
+    return c.json({
+      proven: contactMethods.some((method) => method.verified),
+      contactMethods,
+      switchedOffAuthMethods: [...switchedOff.keys()],
+    });
   });
 
   app.post("/internal/auth/users/:id/agent-grants/end", async (c) => {

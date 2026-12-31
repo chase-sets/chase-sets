@@ -164,11 +164,15 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
       return c.json(forbidden(), 403);
     }
     const body = await c.req.json();
-    const result = await services.commandHandler({
-      streamId: `identity.user-${userId}`,
-      command: { type: "EnableAuthMethod", authMethod: body.authMethod },
-      context: c.get("context"),
-    });
+    const result =
+      c.var.actor && !actsAsPlatformAdmin(c.var.actor)
+        ? await services.enableOwnAuthMethod({ userId, authMethod: body.authMethod, context: c.get("context") })
+        : await services.commandHandler({
+            streamId: `identity.user-${userId}`,
+            command: { type: "EnableAuthMethod", authMethod: body.authMethod },
+            context: c.get("context"),
+          });
+    if (!result) return c.json(forbidden(), 403);
     return c.json({ id: userId, version: result.version, status: result.state.status });
   });
 
