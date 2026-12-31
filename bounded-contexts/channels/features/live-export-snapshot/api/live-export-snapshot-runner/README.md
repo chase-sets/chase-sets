@@ -52,7 +52,9 @@ Marketplace's. The parity spec grants exactly these:
   `channels_seller_availability_facts`, `channels_inventory_item_facts`,
   `channels_inventory_hold_facts`, `channels_catalog_item_category_facts`,
   `channels_external_catalog_item_reference_facts`,
-  `channels_external_product_reference_facts` and `channels_channel_listing_links`;
+  `channels_external_product_reference_facts`, `channels_channel_listing_links`,
+  `event_subscription_applications`, `event_subscription_checkpoints` and
+  `event_projection_blocked_streams`;
   SELECT, INSERT and UPDATE on `channel_live_export_consumer`, `channel_outbound_lanes`,
   `channel_outbound_operations`, `channels_inventory_allocation_facts` and
   `event_store_streams`; SELECT and INSERT on `channel_inventory_snapshots`,

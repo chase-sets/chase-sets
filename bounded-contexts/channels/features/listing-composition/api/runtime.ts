@@ -75,6 +75,7 @@ import {
 } from "../read-model/queries";
 import { buildChannelListingStateProjectionHandlers } from "../read-model/state-projection";
 import { createChannelListingPublicationApplication } from "./listing-publication-application";
+import { readListingsAwaitingCreation } from "../read-model/facts-checkpoints";
 import {
   CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK,
   type ChannelStockAllocationBufferPolicyValue,
@@ -401,7 +402,7 @@ export function createChannelListingCompositionRuntime(
       assertClosed(input, ["connectionId", "listingId"]);
       assertText(input.connectionId, 128);
       assertText(input.listingId, 128);
-      return listingPublication.recordDesiredState(input, context);
+      return listingPublication.recordDesiredState(input, context, false);
     },
     linkExistingChannelListing: async (input, context) => {
       assertClosed(input, ["connectionId", "listingId", "inventoryItemId", "externalListingId"]);
@@ -433,6 +434,7 @@ export function createChannelListingCompositionRuntime(
         state,
         loaded.version + events.length + 1,
         deps.db,
+        await awaitsCreation(deps.db, input.listingId),
       );
       if (desired.kind === "append") events.push(desired.event);
       try {
@@ -495,6 +497,7 @@ export function createChannelListingCompositionRuntime(
             await listingPublication.recordDesiredState(
               { connectionId: input.connectionId, listingId: loaded.state.listingId },
               context,
+              await awaitsCreation(deps.db, loaded.state.listingId),
             );
           }
           return { kind: "applied", value: undefined, streamVersion: stored[0]!.streamVersion };
@@ -558,6 +561,7 @@ export function createChannelListingCompositionRuntime(
           postPublicationState,
           postPublicationState.lastStreamVersion + 1,
           db,
+          await awaitsCreation(db, loaded.state.listingId),
         );
         if (recomposition.kind === "append") {
           events.push(channelListingEventCodec.encode(recomposition.event));
@@ -609,10 +613,12 @@ export function createChannelListingCompositionRuntime(
         limit: input.limit + 1,
       });
       const page = listingIds.slice(0, input.limit);
+      const awaited = await readListingsAwaitingCreation(deps.db, page);
       for (const listingId of page) {
-        const recorded = await services.recordChannelListingDesiredState(
+        const recorded = await listingPublication.recordDesiredState(
           { connectionId: state.connectionId!, listingId },
           context,
+          awaited.has(listingId),
         );
         requireChannelListingWrite(recorded);
       }
@@ -736,6 +742,10 @@ function assertText(value: unknown, max: number): asserts value is string {
 }
 function assertVersion(value: unknown): asserts value is number {
   if (!Number.isSafeInteger(value) || Number(value) < 0) throw new Error("Version is invalid.");
+}
+
+async function awaitsCreation(db: PgQueryable, listingId: string): Promise<boolean> {
+  return (await readListingsAwaitingCreation(db, [listingId])).has(listingId);
 }
 
 async function ownsConnection(db: PgQueryable, accountId: string, connectionId: string): Promise<boolean> {

@@ -22,6 +22,7 @@ use super::order_page::{display_reference, status_words};
 use crate::{
     api::{FeeQuote, PaymentOrder, Side},
     app::url,
+    payment::Held,
     payment_start::{StartForm, StartPlace, StartScreen, amount},
     text::{PaymentStartMsg, Pilot},
     views::on_public,
@@ -86,14 +87,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                             </ul>
                         </section>
                     }
-                    <section class={Section} aria-labelledby="start-purchases-title">
-                        <h2 id="start-purchases-title" class={PartTitle {}}>{t.purchases()}</h2>
-                        <ul class={Rows}>
-                            for order in &screen.orders {
-                                <Purchase t={t} p={p} order={order} />
-                            }
-                        </ul>
-                    </section>
+                    <Purchases t={t} p={p} screen={screen} />
                 </div>
                 <aside class={Aside} aria-label={t.checkout_summary()}>
                     <Summary t={t} screen={screen} />
@@ -235,6 +229,56 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                 <button type="submit" class={(primary(), Wide, InCard)}>{t.continue_to_payment()}</button>
             </form>
         </section>
+    }
+}
+
+/// The purchases the page is for.
+#[component(css = PaymentStartPage)]
+fn Purchases<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScreen) -> impl Render {
+    html! {
+        <section class={Section} aria-labelledby="start-purchases-title">
+            <h2 id="start-purchases-title" class={PartTitle {}}>{t.purchases()}</h2>
+            <ul class={Rows}>
+                for order in &screen.orders {
+                    <Purchase t={t} p={p} order={order} />
+                }
+            </ul>
+        </section>
+    }
+}
+
+/// The page while the orders can start no payment: why, and the way to the payment they have. It
+/// offers no method and no total, as both would be for a payment that cannot start.
+#[component(css = PaymentStartPage)]
+pub fn PaymentStartHeld<'a>(
+    t: PaymentStartMsg,
+    p: Pilot,
+    screen: &'a StartScreen,
+    held: Held,
+    payment: Option<&'a str>,
+) -> impl Render {
+    let words = if held == Held::Already && payment.is_some() { p.checkout_payment_already_open() } else { held.text(p) };
+    html! {
+        <div class={Page}>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <BackLink href={&url::Purchases::default().href()} label={t.back_to_purchases()} />
+                    <h1 class={PageTitle {}}>{held.title(p)}</h1>
+                </div>
+            </header>
+            <div class={Callout::WARNING} role="alert">
+                <p>{words}</p>
+                // Without the payment's page, each purchase below has its own link.
+                if let Some(id) = payment {
+                    <p>
+                        <a class={outline()} href={url::BuyerPayment { id, place: Default::default() }}>
+                            {p.order_go_to_payment()}
+                        </a>
+                    </p>
+                }
+            </div>
+            <Purchases t={t} p={p} screen={screen} />
+        </div>
     }
 }
 
