@@ -5084,10 +5084,10 @@ describe("platform-worker category host wiring", () => {
   });
 
   it("gives the host's schedule each question that a job taking turns asks", () => {
-    const source = readFileSync(
-      new URL("../native/src/projections/job_schedule.rs", import.meta.url),
-      "utf8",
-    ).replace(/\\\s+/gu, "");
+    const source = readFileSync(new URL("../native/src/projections/job_schedule.rs", import.meta.url), "utf8").replace(
+      /\\\s+/gu,
+      "",
+    );
     const known = new Map(
       [...source.matchAll(/"([a-z.-]+)" => Some\(\(\s*"([a-z-]+)",\s*"([^"]+)",\s*\)\),/gu)].map(
         ([, name, context, sql]) => [name!, { context, sql: sql!.replaceAll("{schema}.", "") }],
