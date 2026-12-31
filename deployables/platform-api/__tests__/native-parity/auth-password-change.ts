@@ -13,7 +13,7 @@ import { atOnce, type Bench } from "./bench";
 import { heldStream } from "./catalog-changes";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { strike, trap, until, type Caught } from "./collections-failures";
-import type { Answer, Ask, Door } from "./compare";
+import type { Answer, Ask, AskOf, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { publicHost } from "./hosts";
 import { tell } from "./identity-fixtures";
@@ -421,7 +421,7 @@ export async function signedOutBeneath(
   bench: Bench,
   name: string,
   who: Somebody,
-  ask: Ask,
+  ask: AskOf,
   end = "UPDATE identity_session_tokens SET expires_at = now() WHERE session_id = $session",
   left: Did = [0, 0, 0],
 ) {
@@ -435,7 +435,7 @@ export async function signedOutBeneath(
       await client.query("BEGIN");
       const [sql, stream] = heldStream(`auth.session-${sessionId}`);
       await client.query(sql, [stream]);
-      const answer = compare.alone(name, side, ask, "front", 401);
+      const answer = compare.alone(name, side, typeof ask === "function" ? ask(side) : ask, "front", 401);
       await until("the change that waits", async () => {
         const waiting = `SELECT EXISTS (SELECT FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock') AS waiting`;

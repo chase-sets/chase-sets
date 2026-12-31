@@ -871,7 +871,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEYS,
             "  app.post(\"/passkeys/register\",",
             "\n  });\n",
-            0x8639_7e61_fea3_b610,
+            0x4d57_bc34_786e_3995,
         ),
         (
             PASSKEYS,

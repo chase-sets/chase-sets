@@ -212,8 +212,9 @@ sends them:
    `recent_sign_in_required` after that time, or where they have proved an address or a number for the first time since. A
    request that names no page is taken, and one that another site sent is 403 `cross_site_request`.
 4. Identity is told first, by `for_auth.rs`, and then the passkey is stored in one transaction with an email to each of the
-   person's confirmed addresses. A host that ends in between leaves a passkey that Identity knows of and that lets
-   nobody in. Their other sign-ins stay.
+   person's confirmed addresses. That transaction asks first whether the sign-in they add it with lasts still, as item 5
+   of the next section says: where it does not, the answer is 401 `authentication_required`. Then, or where a host ends
+   in between, Identity knows of a passkey that lets nobody in. Their other sign-ins stay.
 5. Without `addToSignedInUser` it registers somebody new for the address that was typed, whoever is signed in. Item 3 of
    "Asking for a link or a code" says who may, and item 4 of "Using a code" how. They are signed in with it at once, for
    their own account, and nobody has shown that the address is theirs. An address that somebody has is 409: a passkey
