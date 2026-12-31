@@ -73,6 +73,8 @@ globalThis.fetch = async (input, init) => {
     return new Response(body, { status });
   }
   if (port === undefined || url.host !== publicHost || input instanceof Request) return beyond(input, init);
+  // A page over TLS has the API ask itself over TLS too.
+  url.protocol = "http:";
   url.host = `127.0.0.1:${port}`;
   return beyond(url, init);
 };

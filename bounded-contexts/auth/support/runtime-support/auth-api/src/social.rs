@@ -18,7 +18,7 @@ use chase_sets_api_mounts::{
     Answer, Caller, Commits, Failed, Hosted, coerce, have_reached,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use chase_sets_identity_api::for_auth::{
     Agreed, ForAuth, IN_DISPUTE, Login, LoginOwner, Named, Registered, Sort,
 };
@@ -250,7 +250,7 @@ impl Social {
             return Ok(missing(NOT_SET_UP));
         };
         if !company.can_ask() {
-            return Ok(Answer::relayed());
+            return Ok(left());
         }
         if journey == Journey::Link && with.caller.is_none() {
             return told("authentication_required", Journey::SignIn, None);
@@ -299,7 +299,7 @@ impl Social {
             return refuse("provider_not_configured");
         };
         if !company.can_ask() {
-            return Ok(Answer::relayed());
+            return Ok(left());
         }
         let state = with.asked("state").unwrap_or_default();
         let Some(came) = sent(changes.db, company, &state).await? else {
@@ -670,6 +670,12 @@ fn cookie(name: &str, value: &str, seconds: i64, is_secure: bool) -> Result<Head
     text(&format!(
         "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}"
     ))
+}
+
+/// For the TypeScript API, which may know the secret of a company that this host was not told. Nothing is stored yet.
+fn left() -> Answer {
+    changes_only_databases();
+    Answer::relayed()
 }
 
 /// `redirectToFallback`
