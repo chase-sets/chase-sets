@@ -96,7 +96,7 @@ mod tests {
             "https://user@easypost-files.s3.amazonaws.com/a",
             "https://:word@easypost-files.s3.amazonaws.com/a",
             "https://easypost-files.s3.amazonaws.com.example.test/a",
-            "https://easypost-files.s3.example.amazonaws.com/a",
+            "https://easypost-files.s3.us-west-2.example.amazonaws.com/a",
             "https://easypost-files.s3x.amazonaws.com/a",
             "https://easypost-files.s3..amazonaws.com/a",
             "https://other.s3.amazonaws.com/easypost-files.s3.amazonaws.com",

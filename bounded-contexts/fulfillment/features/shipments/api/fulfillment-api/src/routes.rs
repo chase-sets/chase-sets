@@ -600,7 +600,7 @@ impl Routes {
                         label_check::make(postage, call.body, rule.path == POSTAGE_VOID).await
                     }
                     POSTAGE_PREVIEW => label_review::make(postage, call.body).await,
-                    POSTAGE_LABELS => label_sheets::make(postage, call.body).await,
+                    POSTAGE_LABELS => crate::label_sheets::make(postage, call.body).await,
                     path => {
                         let step = match path {
                             RETURN_LABEL => return_labels::Step::Read,

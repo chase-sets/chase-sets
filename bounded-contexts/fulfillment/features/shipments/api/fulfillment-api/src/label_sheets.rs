@@ -81,9 +81,9 @@ impl<'a> Asked<'a> {
 
 /// Why there is no sheet.
 enum Stop {
-    /// A label could not be had from the carrier. None is left out.
+    /// A label could not be had from the carrier, or is an image that is damaged. None is left out.
     Unavailable,
-    /// A document that is not read here, whole or not. The TypeScript reads more kinds of them.
+    /// A PDF that is not read here, whole or not. The TypeScript reads more kinds of them.
     Unread,
     Failed(Failed),
 }
@@ -151,8 +151,12 @@ async fn sheet(easypost: &EasyPost, size: Size, urls: &[&str]) -> Result<Vec<u8>
         let (grown, drawn) =
             drawn.map_err(|error| Stop::Failed(Failed(format!("a sheet ended: {error}"))))?;
         if drawn.is_err() {
-            tracing::warn!("A label's document is not read here.");
-            return Err(Stop::Unread);
+            tracing::warn!(?kind, "A label's document is not read here.");
+            // Every kind of image is read here, so nobody else has to try one that is not.
+            return Err(match kind {
+                Kind::Pdf => Stop::Unread,
+                Kind::Png | Kind::Jpeg => Stop::Unavailable,
+            });
         }
         sheet = grown;
         taken.shrinks(len + cost).await;

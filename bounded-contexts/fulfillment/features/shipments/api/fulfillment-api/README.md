@@ -380,7 +380,8 @@ stored it.
 2. A label is read only from the host that EasyPost keeps its files on, over HTTPS, without the key, and no redirect
    is followed. It has 15 seconds and at most 5 MiB, all of a sheet have 32 MiB and 250 pages, and four are read at once.
 3. A label may be a PDF, a PNG or a JPEG, by its first bytes. A JPEG goes into the sheet as it is. A PNG is decoded row
-   by row, and whole only when it is stored in passes. It has at most 40 million points.
+   by row, and whole only when it is stored in passes. It has at most 40 million points. An image that is larger or
+   damaged is refused here, with 503 `labels_unavailable`.
 4. What a PDF says is not believed. `label_sheets/document.rs` finds its objects where they stand, reads no table of
    where they should be and looks up no length. They stay the bytes they are, and what a page refers to is copied word
    by word. Limits hold for one document: 20,000 objects, 2 MiB in all its streams of objects, 4 MiB in pages made
