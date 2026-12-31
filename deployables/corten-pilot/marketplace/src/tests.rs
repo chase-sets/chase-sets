@@ -26568,7 +26568,10 @@ async fn pay_now_for_an_order_that_already_has_a_payment_says_so_and_is_held_bac
         let page = text(&html);
         assert_eq!(answered, status, "{id}: {html}");
         assert!(page.contains(says) && !page.contains(never), "{id}: {page}");
-        assert!(!page.contains("We couldn&#39;t confirm your order yet") && !html.contains("data-checkout-error"), "{id}: {page}");
+        assert!(
+            !page.contains("We couldn&#39;t confirm your order yet") && !html.contains("data-checkout-error"),
+            "{id}: {page}"
+        );
         assert!(!html.contains("card-entry-part") && !html.contains(r#"data-commit="pay">"#), "{id}: {html}");
         assert_eq!(hrefs(&html, "Check again"), [at.as_str()], "{id}: {html}");
     }
@@ -27438,7 +27441,10 @@ async fn starting_a_payment_for_orders_that_have_one_links_to_it() {
         pilot.send(as_guest(Method::POST, "/checkout/payments/pay_failed_held", "intent=retry-payment")).await;
     let page = text(&html);
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(page.contains("We didn’t start another one, and nothing new was charged.") && !page.contains(ACTIVE_PAYMENT), "{page}");
+    assert!(
+        page.contains("We didn’t start another one, and nothing new was charged.") && !page.contains(ACTIVE_PAYMENT),
+        "{page}"
+    );
 }
 
 #[tokio::test]

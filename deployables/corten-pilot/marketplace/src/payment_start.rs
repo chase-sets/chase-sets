@@ -287,7 +287,8 @@ pub(crate) async fn page(
     };
     let chosen = StartForm { order_ids: ids.join(","), payment_method_category: "card".to_owned(), ..StartForm::default() };
     let after_write = receipt.as_ref().map(Receipt::param);
-    let mut screen = StartScreen { order_ids: ids, orders, wallet, quote, totals, chosen, error: None, held: None, pending, after_write };
+    let mut screen =
+        StartScreen { order_ids: ids, orders, wallet, quote, totals, chosen, error: None, held: None, pending, after_write };
     screen.chosen.balance_credit_mode = if screen.wallet_usable() { "max" } else { "none" }.to_owned();
     draw(&req, &viewer, &screen, StatusCode::OK)
 }
