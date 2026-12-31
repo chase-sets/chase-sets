@@ -101,7 +101,6 @@ export type {
   CatalogPrimaryWorkbenchProfileLifecycleRestriction,
   CatalogPrimaryWorkbenchProfileLifecycleRestrictionCode,
   CatalogPrimaryWorkbenchProfileOption,
-  CatalogPrimaryWorkbenchProfileOptionQueryDetail,
   CatalogPrimaryWorkbenchProfileOverview,
   CatalogPrimaryWorkbenchProfileSectionField,
   CatalogPrimaryWorkbenchProfileSectionFieldControl,

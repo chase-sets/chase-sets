@@ -38,9 +38,29 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0xe889_1eb9_6b60_dd83
+            0xc82f_3382_2df9_14f1
         ),
         whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
+        whole!(
+            "promotion/",
+            "pokemon-english-name-publication.ts",
+            0xe1c4_6bec_fa4c_f642
+        ),
+        whole!(
+            "promotion/",
+            "english-print-rarity-source.ts",
+            0x8666_3791_11ee_63fa
+        ),
+        whole!(
+            "providers/tcgdex/",
+            "english-print-rarity.ts",
+            0x0edb_7050_e3e2_3a5a
+        ),
+        whole!(
+            "providers/tcgdex/",
+            "pokemon-card-english-name.ts",
+            0x13b8_5314_0c70_4678
+        ),
         whole!(
             "promotion/",
             "catalog-merge-candidate-promotion-diagnostics.ts",
@@ -227,7 +247,7 @@ fn the_rules_are_the_incumbent_text() {
             GOVERNANCE,
             "export const catalogAliasSourceGovernancePolicies = [",
             "\n] as const",
-            0x7da5_af86_f693_85a6,
+            0x4b52_42ad_4f52_39b1,
         ),
         (
             GOVERNANCE,
@@ -557,7 +577,7 @@ fn the_rules_are_the_incumbent_text() {
             SHOWN,
             "export function catalogItemOwnDisplayIdentity(",
             "\n}\n",
-            0x5d09_7b37_11e6_c164,
+            0x314e_c250_2cec_3875,
         ),
     ];
     assert_eq!(moved(&pins), Vec::<String>::new());

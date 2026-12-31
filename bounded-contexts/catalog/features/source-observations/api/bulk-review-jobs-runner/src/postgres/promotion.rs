@@ -9,8 +9,9 @@ use crate::{
     candidate::{self, Actor},
     observation,
     promotion::{
-        Entry, Refusal,
+        Correction, Entry, Refusal,
         apply::{self, Step, Store, Told, alone as single},
+        artwork,
         discovery::Reads,
         duplicate::{Items, Level, Print, PrintsOf},
         keys::{Key, Pair},
@@ -21,7 +22,11 @@ use crate::{
         session::Write,
     },
 };
-use chase_sets_catalog_admin_item_runner::{history::Item, identity::Identity, postgres::resolve};
+use chase_sets_catalog_admin_item_runner::{
+    history::Item,
+    identity::{Alias, Identity},
+    postgres::{resolve, resolve_behind},
+};
 use chase_sets_catalog_set_keys as set_keys;
 use chase_sets_projection_runner::postgres::{
     Error, Handler,
@@ -38,7 +43,10 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::time::{sleep, timeout};
-use tokio_postgres::types::{ToSql, Type};
+use tokio_postgres::{
+    Row as Answer,
+    types::{ToSql, Type},
+};
 
 mod alone;
 pub use alone::{OBSERVATION, keep_aliases, observation};
@@ -57,6 +65,34 @@ const PAUSES: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(1
 /// five seconds of the pass, and ten are for the steps after that call.
 const ROOM: Duration = Duration::from_secs(55);
 
+/// What `english-print-rarity-source.ts` reads of a stored card.
+macro_rules! cards {
+    ($select:literal, $which:literal) => {
+        concat!(
+            $select,
+            " observation_id, external_key, source_record_hash, source_payload->>'id',
+                normalized->>'expansionId', source_payload->>'localId',
+                source_payload#>'{set,cardCount,official}',
+                source_payload#>'{set,cardCount,total}',
+                source_payload->>'category', source_payload->>'illustrator',
+                normalized->>'rarity', source_payload->'hp', source_payload->'retreat',
+                source_payload->'attacks'
+             FROM catalog_source_observations WHERE ",
+            $which
+        )
+    };
+}
+const TCGDEX_CARD: &str = cards!("SELECT", "observation_id = $1 AND source_record_hash = $2");
+/// Every printing of a card is stored with the whole card: the one with the card's own key speaks
+/// for it.
+const TCGDEX_CARDS: &str = cards!(
+    "SELECT DISTINCT ON (source_payload->>'id')",
+    "provider_key = 'tcgdex'
+       AND language_code = 'en'
+       AND status <> 'rejected'
+       AND normalized->>'expansionId' = ANY($1::text[])
+     ORDER BY source_payload->>'id', length(external_key), external_key"
+);
 const PARTS: &str = "SELECT payload->'encodedPayload'
      FROM event_store_events
      WHERE stream_id = $1 AND stream_version >= $2 AND stream_version < $2 + $3
@@ -572,6 +608,10 @@ impl Store for Catalog<'_, '_> {
         Ok(resolved.into_iter().next().ok_or(Error::State)?)
     }
 
+    async fn behind(&mut self, item: &Item, alias: Option<&Alias>) -> Result<Identity, Fault> {
+        Ok(resolve_behind(&*self.handler, item, alias).await?)
+    }
+
     async fn reserve(&mut self, item: &str, categories: &[&str]) -> Result<(), Fault> {
         let keys = categories.iter().map(|category| owner(item, category));
         self.own(&keys.collect()).await
@@ -611,8 +651,8 @@ impl Store for Catalog<'_, '_> {
         Ok(true)
     }
 
-    async fn correct(&mut self, write: &Write, candidate: &str) -> Result<bool, Fault> {
-        let metadata = json!({ "correctedByCandidateId": candidate });
+    async fn correct(&mut self, write: &Write, why: &Correction) -> Result<bool, Fault> {
+        let metadata = why.metadata();
         let events = decided(write)?;
         let append = self.handler.append_with(
             self.context,
@@ -624,6 +664,37 @@ impl Store for Catalog<'_, '_> {
         append.await?;
         Ok(true)
     }
+
+    async fn tcgdex_card(&mut self, id: &str, hash: &str) -> Result<Option<artwork::Card>, Fault> {
+        let rows = self.handler.rows(TCGDEX_CARD, &[&id, &hash]).await?;
+        Ok(rows.first().map(card).transpose()?)
+    }
+
+    async fn tcgdex_cards(&mut self, sets: &[&str]) -> Result<Vec<artwork::Card>, Fault> {
+        let rows = self.handler.rows(TCGDEX_CARDS, &[&sets]).await?;
+        let cards: Result<_, Error> = rows.iter().map(card).collect();
+        Ok(cards?)
+    }
+}
+
+fn card(row: &Answer) -> Result<artwork::Card, Error> {
+    let value = |at| get::<Option<Value>>(row, at).map(Option::unwrap_or_default);
+    Ok(artwork::Card {
+        observation: get(row, 0)?,
+        external: get(row, 1)?,
+        hash: get(row, 2)?,
+        id: get(row, 3)?,
+        set: get(row, 4)?,
+        number: get(row, 5)?,
+        official: value(6)?,
+        total: value(7)?,
+        category: get(row, 8)?,
+        illustrator: get(row, 9)?,
+        rarity: get(row, 10)?,
+        hp: value(11)?,
+        retreat: value(12)?,
+        attacks: value(13)?,
+    })
 }
 
 /// A lane whose units promote observations or bring promoted ones up to date, and what its jobs say

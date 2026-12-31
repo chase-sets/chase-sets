@@ -7,10 +7,9 @@ import type {
   CatalogPrimaryWorkbenchBlockerCategory,
   CatalogPrimaryWorkbenchReadModel,
 } from "../api/primary-workbench-admin-contracts";
-import type { CatalogIntegrationControlPlaneOverview, CatalogProviderProfileVersionReview } from "./contracts";
+import type { CatalogProviderProfileVersionReview } from "./contracts";
 import { actionStateForBlockers } from "./primary-workbench-read-model-support";
 import { profileSectionFields } from "./primary-workbench-profile-section-fields";
-import { profileSectionOptionQueries } from "./primary-workbench-profile-option-queries";
 
 export type ProfileSectionWorkspace = CatalogPrimaryWorkbenchReadModel["profileAuthoring"]["sectionWorkspaces"][number];
 
@@ -55,7 +54,6 @@ export function profileSectionGroups(): CatalogPrimaryWorkbenchReadModel["profil
 export function profileSectionWorkspacesFor(input: {
   activeJobCount: number;
   canManage: boolean;
-  controlPlaneOverview: CatalogIntegrationControlPlaneOverview | null;
   requestUrl: string | URL;
   status: CatalogPrimaryWorkbenchReadModel["profileAuthoring"]["status"];
   profile: CatalogProviderProfileVersionReview;
@@ -98,8 +96,6 @@ export function profileSectionWorkspacesFor(input: {
       commandKey: "provider-profile.edit-section",
       sectionFingerprint: input.profile.sectionFingerprints[metadata.section],
       fields: profileSectionFields(input.profile, metadata.section, disabled),
-      // Read by the staging preview check (scope-sync-batches/domain/preview-probe-receipt.ts), not by the admin.
-      optionQueries: profileSectionOptionQueries(input.profile, metadata.section, input.controlPlaneOverview),
       diagnostics,
       semanticChangeCount: sectionChangeCount(input.profile, metadata.section),
       readinessCheckCount: diagnostics.length,

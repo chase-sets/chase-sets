@@ -690,6 +690,51 @@ describeDb("issue-7169-c3-create-row-recovery", () => {
     expect(await seen()).toEqual({ counts: [4, 3, 1], progress: [4, 4], status: "completed" });
   });
 
+  it("fails the file for the one row whose claims kept running out, and the next file is checked", async () => {
+    const inventory = services();
+    const rows = ["cat_c3_synthetic,loc_c3_synthetic,1", "cat_c3_synthetic,loc_c3_synthetic,2"];
+    const ask = (lines: readonly string[]) =>
+      inventory.importBatches.enqueueCreateBatchJob(
+        { accountId, csvText: ["catalogItemId,storageLocationId,totalQuantity", ...lines].join("\n") },
+        withInventoryMutationAttempt(authority, randomUUID()),
+      );
+    const job = await ask([...rows, "cat_c3_synthetic,loc_c3_synthetic,3"]);
+    const next = await ask(rows);
+    // Nine workers in a row died with the first row and ten with the second. The heading is row 1.
+    await pools.inventory.query(
+      "UPDATE inventory_import_batch_jobs SET status = 'running', started_at = created_at WHERE job_id = $1",
+      [job.jobId],
+    );
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_work_units
+       SET state = 'running', attempt_count = 10, claim_owner_id = 'lost-worker',
+           claim_token = 'durable-job-claim_lost~' || CASE payload->>'rowNumber' WHEN '3' THEN 9 ELSE 8 END,
+           claimed_until = now() - interval '1 hour'
+       WHERE job_id = $1 AND payload->>'rowNumber' IN ('2', '3')`,
+      [job.jobId],
+    );
+
+    while ((await inventory.importBatches.processNextImportBatchJob(claim)) > 0);
+
+    const failed = "import_validation_failed_reconciliation_required";
+    const units = await pools.inventory.query(
+      `SELECT payload->>'rowNumber' AS row, state, error_message, attempt_count FROM inventory_import_batch_work_units
+       WHERE job_id = $1 ORDER BY 1`,
+      [job.jobId],
+    );
+    // A file is all or nothing: one row that cannot be checked fails it, as any row that fails does.
+    expect(units.rows).toEqual([
+      { row: "2", state: "completed", error_message: null, attempt_count: 11 },
+      { row: "3", state: "failed", error_message: failed, attempt_count: 11 },
+      { row: "4", state: "queued", error_message: null, attempt_count: 0 },
+    ]);
+    expect(await inventory.importBatches.getImportBatchJob(job.jobId)).toMatchObject({
+      status: "failed",
+      errorMessage: failed,
+    });
+    expect((await inventory.importBatches.getImportBatchJob(next.jobId))?.status).toBe("completed");
+  });
+
   it("issue-7169-ac4-safe-import-create: concurrency, replay and response loss return one immutable private acceptance", async () => {
     const inventory = services();
     const id = randomUUID();
