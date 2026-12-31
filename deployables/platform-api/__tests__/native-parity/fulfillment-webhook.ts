@@ -88,11 +88,9 @@ async function hears(bench: Bench, name: string, told: unknown, result: string, 
 }
 
 const count = async ({ databases }: Bench, side: Side) => {
-  const { rows } = await databases
-    .on(side, context)
-    .query<{
-      count: string;
-    }>(`SELECT count(*)::text AS count FROM ${table} WHERE provider_event_id LIKE 'evt_parity_%'`);
+  const { rows } = await databases.on(side, context).query<{
+    count: string;
+  }>(`SELECT count(*)::text AS count FROM ${table} WHERE provider_event_id LIKE 'evt_parity_%'`);
   return Number(rows[0]!.count);
 };
 
