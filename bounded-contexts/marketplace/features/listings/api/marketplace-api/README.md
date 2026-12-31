@@ -436,8 +436,9 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 18. When a seller leaves or comes back is a date, or a date and a time in ISO form, in UTC unless it has an
     offset. The other forms JavaScript reads, such as `Jun 1 2050`, are 400 `listing_command_rejected`.
 19. An event no command writes among those of a setting is 500, and a stream with a gap, or that cannot be
-    read, 409 `history_incomplete`. A setting sent again names the last event it stored. One that another
-    change of the same setting came before is 409 `listing_changed`, and nothing of it is stored.
+    read, 409 `history_incomplete`. A setting sent again names the last event it stored. One that
+    could not be stored because of another change, or of a lock another one held, is 409 `listing_changed`, and
+    nothing of it is stored.
 20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. An item named with
     half a surrogate pair is 400 `invalid-request`.
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
