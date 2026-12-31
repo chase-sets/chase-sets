@@ -22,6 +22,7 @@ mod evidence;
 mod evidence_policy;
 mod evidence_rules;
 mod fees;
+pub mod for_checkout;
 mod gate;
 #[cfg(test)]
 mod incumbent_tests;

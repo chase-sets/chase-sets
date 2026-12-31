@@ -67,8 +67,7 @@
   "allowedSupportDirectories": [
     "request-support",
     "runtime-support",
-    "seed-support",
-    "ucp-support"
+    "seed-support"
   ],
   "publicExports": [
     ".",
@@ -884,14 +883,6 @@
         "Deployable composition for payments"
       ],
       "crossCuttingRuntimeComposition": true
-    },
-    "ucp-support": {
-      "classification": "support",
-      "purpose": "Provide Payments-owned UCP payment-handler declarations and stored-payment-method completion decisions coordinated by Checkout sessions.",
-      "expectedConsumers": [
-        "Checkout UCP completion adapter",
-        "Platform UCP route composition"
-      ]
     },
     "routes": {
       "classification": "routes",

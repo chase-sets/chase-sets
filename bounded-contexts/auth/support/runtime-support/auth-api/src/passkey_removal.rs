@@ -8,13 +8,18 @@ use crate::{
     passkeys,
     password_change::Asker,
     providers::Providers,
+    switched_off::COMPANY,
 };
 use chase_sets_api_mounts::{
     Answer, Commits, Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Session, Type};
-use chase_sets_identity_api::for_auth::{ForAuth, LoginOwner};
+use chase_sets_identity_api::{
+    SwitchedOff,
+    for_auth::{ForAuth, LoginOwner},
+    switched_off,
+};
 use chase_sets_owner_writes::transaction;
 use http::StatusCode;
 use serde_json::json;
@@ -56,12 +61,14 @@ pub async fn remove(
     let user = asker.user;
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
     let known = ForAuth::new(identity, changes.marketplace, trace, &theirs);
-    let has_login = owns_login(changes.db, &known, providers, user).await?;
+    // A way that somebody switched off lets them in no more than one they do not have.
+    let off = switched_off(identity, user).await?;
+    let has_login = !off.has(COMPANY) && owns_login(changes.db, &known, providers, user).await?;
 
     let mut held = transaction::begin(changes.db).await?;
     let is_left = async {
         changes::still_in(&mut held, user, session).await?;
-        let is_only_way = take(&mut held, user, passkey, has_login).await?;
+        let is_only_way = take(&mut held, user, passkey, (has_login, &off)).await?;
         if is_only_way == Some(false) {
             let trace = changes.context.trace.as_ref();
             notice::keep(&mut held, user, Notice::PasskeyRemoved, site, trace).await?;
@@ -92,13 +99,13 @@ async fn take(
     session: &mut Session,
     user: &str,
     passkey: &str,
-    has_login: bool,
+    (has_login, off): (bool, &SwitchedOff),
 ) -> Result<Option<bool>, Ended> {
     let of = [(&user as _, Type::TEXT), (&passkey as _, Type::TEXT)];
     if session.query(IS_THERE, &of).await.map_err(late)?.is_empty() {
         return Ok(None);
     }
-    if !has_login && !passkeys::has_another_way(session, user, passkey).await? {
+    if !has_login && !passkeys::has_another_way(session, user, passkey, off).await? {
         return Ok(Some(true));
     }
     for sql in REMOVE {
@@ -132,7 +139,7 @@ async fn settle(db: &Pool, known: &ForAuth<'_>, user: &str) -> Result<(), Failed
     known.end_passkeys(user).await?;
     // One added meanwhile had turned them on before this turned them off.
     match newest(db, user).await? {
-        Some(added) => known.attach_passkey(user, &added).await,
+        Some(added) => known.attach_passkey(user, &added, false).await,
         None => Ok(()),
     }
 }

@@ -53,7 +53,7 @@
       "targets": [
         {
           "datasource": { "type": "loki", "uid": "Loki" },
-          "expr": "{service_name=\"platform-api\"} | json"
+          "expr": "{service_name=~\"platform-api|platform-api-native\"} | json"
         }
       ]
     },

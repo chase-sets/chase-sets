@@ -923,8 +923,8 @@ it.skipIf(!config)(
         await gone();
         console.info("g: jobs without an open unit");
 
-        // A unit is tried until it ends. The native lane fails one whose claims were lost
-        // ten times in a row, as its work may be what ends the worker.
+        // A unit is tried until it ends. Either fails one whose claims were lost ten
+        // times in a row, as its work may be what ends the worker.
         const worn = await review("reject", await batch(1));
         await inc.query(`UPDATE ${UNITS} SET attempt_count=10,updated_at=updated_at-interval '1 day' WHERE job_id=$1`, [
           worn,
@@ -1358,9 +1358,9 @@ const RECEIPTS: readonly string[] = [
   "h-worn-says=obs_observed_1 completed attempt 11 | completed completed 1/1 rejected rejected 1 requested 1",
   "h-lost=ran 4 2 2 2 | processed 4",
   "h-lost-says=obs_observed_1 failed attempt 11 Rejection failed.; obs_observed_2 completed attempt 11 | completed completed 2/2 rejected failed 1 rejected 1 requested 2 | obs_observed_1 failed Rejection failed.; obs_observed_2 rejected",
-  "h-lost-says=obs_observed_1 completed attempt 11; obs_observed_2 completed attempt 11 | completed completed 2/2 rejected rejected 2 requested 2 | obs_observed_1 rejected; obs_observed_2 rejected",
+  "h-lost-says=obs_observed_1 failed attempt 11 Rejection failed.; obs_observed_2 completed attempt 11 | completed completed 2/2 rejected failed 1 rejected 1 requested 2 | obs_observed_1 failed Rejection failed.; obs_observed_2 rejected",
   "h-lost-says=mrg_fatal failed attempt 11 Catalog Merge Candidate bulk review failed.; mrg_nearly completed attempt 11 | completed completed 2/2 deferred deferred 1 failed 1 requested 2 | mrg_fatal failed Catalog Merge Candidate bulk review failed.; mrg_nearly deferred",
-  "h-lost-says=mrg_fatal completed attempt 11; mrg_nearly completed attempt 11 | completed completed 2/2 deferred deferred 2 requested 2 | mrg_fatal deferred; mrg_nearly deferred",
+  "h-lost-says=mrg_fatal failed attempt 11 Catalog Merge Candidate bulk review failed.; mrg_nearly completed attempt 11 | completed completed 2/2 deferred deferred 1 failed 1 requested 2 | mrg_fatal failed Catalog Merge Candidate bulk review failed.; mrg_nearly deferred",
   "i-claimed=ran 0 0 0 0 | processed 0 | ",
   "i-lapsed=ran 2 2 2 0 | processed 2 | source-observation.rejected 2",
   "i-says=completed completed 1/1 rejected rejected 1 requested 1 | obs_observed_1 completed attempt 2",
