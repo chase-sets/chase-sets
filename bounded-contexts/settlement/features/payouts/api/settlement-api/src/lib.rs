@@ -58,13 +58,13 @@ mod adjustments;
 mod asking;
 mod attention;
 mod collections;
+pub mod for_checkout;
 mod health;
 mod holds;
 #[cfg(test)]
 mod incumbent_tests;
 mod jobs;
 mod kept;
-mod memberships;
 mod notice;
 mod onboarding;
 mod operations;
@@ -98,6 +98,7 @@ use chase_sets_projection_runner::{
     time::{self, Parsed},
 };
 use chase_sets_settlement_fulfillment_source_runner::wallet::signed_cents;
+use chase_sets_settlement_payout_review_hold::memberships;
 use http::StatusCode;
 use serde_json::{Value, json};
 

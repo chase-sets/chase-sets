@@ -324,7 +324,9 @@ Of collections:
 3. A database that fails and a history nobody can read are 500, where the TypeScript answers 400 with the
    database's words. What the caller sent and the database cannot read is 400 in those words here too.
 
-Of a review hold:
+Of a review hold, whose rules are in
+[`native-payout-review-hold`](../../../wallets/api/native-payout-review-hold), with which the action on a risk alert
+places one too:
 
 1. An operator says why, in 1 to 500 characters, and may name a source. Without a reason, or with a source
    that is no text, it is 400 `validation_failed`. Who decided is kept with the event.
@@ -436,6 +438,13 @@ Without either it leaves every report to the TypeScript API, which may know the 
 
 Payouts that go somewhere else than the seller's own events say are stored in one transaction with a notice to the
 seller, by email where there is an address and on the site. Whoever sees it first sends it: a report or a preview.
+
+## What Checkout asks
+
+Whether anything is held against the seller of a Sell List, for an account or the name of a guest's list:
+`for_checkout.rs`. Nothing that is known of an account holds a sale up yet, so the answer is `clear` with the revision
+of what is known. Where that cannot be read it is `not-clear`, and the log says why. Checkout asks here even where the
+environment does not name `settlement`. It needs `SELECT` on `settlement_account_risk_sources`.
 
 ## Proof
 

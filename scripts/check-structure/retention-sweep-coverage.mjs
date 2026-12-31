@@ -71,7 +71,10 @@ export const retentionCoverageExemptions = new Map([
     "platform_ucp_agent_profiles",
     "The UCP profile resolver removes expired rows when it keeps a profile, and bounds the rows in use.",
   ],
-  ["platform_ucp_idempotency_records", "The UCP idempotency store has its own expiry pruning path."],
+  [
+    "platform_ucp_idempotency_records",
+    "A used key stays recorded for at least 90 days so that it never runs its call again; no cleanup exists yet.",
+  ],
   [
     "pricing_market_state_snapshots",
     "Daily market-state history is product data retained forever, like the Trades Tape it derives from (#4303); never age-swept (#4305).",

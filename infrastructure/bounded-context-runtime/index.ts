@@ -8,6 +8,9 @@ export {
 export {
   bootstrapContextDatabase,
   composeModuleSchemaSql,
+  concurrentlyCreatedIndexName,
+  CONCURRENTLY_KEYWORD_RE,
+  contextSchemaMigrations,
   composeSchemaSql,
   eventSubscriptionSchemaSql,
   SCHEMA_BOOTSTRAP_ADVISORY_LOCK_NAMESPACE,

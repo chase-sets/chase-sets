@@ -2,7 +2,7 @@
 //! sent: `route.ts`, `executeAttempt` in `runtime.ts` and `mutation-attempt.ts`.
 
 use crate::{
-    NAME,
+    NAME, Row,
     packing::{BUSY, Command, Parcel, Refusal, number},
     recovery::{
         CLOSED, CONFLICTING, FAILED, POISONED, are_of, attempt_stream, has_gap, hex, payload, said,
@@ -44,7 +44,7 @@ pub const LOST: &str = "Don't ship this order. The buyer's bank took its payment
 
 /// Why a change was not made.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub(crate) enum Stop {
     /// For a reason its caller is told.
     Told(Cow<'static, str>),
     /// A dispute of the payment keeps the parcel here. The page tells that from other refusals.
@@ -53,8 +53,29 @@ enum Stop {
 }
 
 impl Stop {
-    fn told(words: &'static str) -> Self {
+    pub(crate) fn told(words: &'static str) -> Self {
         Self::Told(words.into())
+    }
+
+    /// What the caller is told. The log alone has why it failed.
+    pub(crate) fn words(self) -> Cow<'static, str> {
+        match self {
+            Self::Told(words) => words,
+            Self::Disputed(words) => words.into(),
+            Self::Failed(Failed(why)) => {
+                tracing::error!(%why, "A shipment request failed on our side.");
+                FAILED.into()
+            }
+        }
+    }
+
+    /// The answer to a request that was refused, which calls it `code`.
+    pub(crate) fn answer(self, code: &'static str) -> Answer {
+        let (status, code) = match self {
+            Self::Disputed(_) => (StatusCode::CONFLICT, "payment_disputed"),
+            _ => (StatusCode::BAD_REQUEST, code),
+        };
+        Answer::error(status, code, &self.words())
     }
 
     /// `executeAttempt`, of an attempt that was refused for good.
@@ -104,9 +125,7 @@ fn read(step: Step, bytes: &[u8]) -> Result<Option<Value>, Failed> {
     if body.is_some() {
         return Ok(body);
     }
-    let text = String::from_utf8_lossy(bytes);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    if serde_json::from_str::<IgnoredAny>(text).is_ok() {
+    if is_json(bytes) {
         return Ok(None);
     }
     match step {
@@ -115,6 +134,13 @@ fn read(step: Step, bytes: &[u8]) -> Result<Option<Value>, Failed> {
         _ => Err(Failed("a body that is not JSON".into())),
     }
 }
+/// Whether a body is JSON, also where this host does not read what is in it.
+pub(crate) fn is_json(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    serde_json::from_str::<IgnoredAny>(text).is_ok()
+}
+
 /// `String(body[name] ?? usual)`. None where it throws.
 fn text(body: &Value, name: &str, usual: &str) -> Option<String> {
     match body.get(name) {
@@ -184,23 +210,7 @@ pub async fn make(db: &Pool, call: Call, key: &str, step: Step) -> Result<Answer
         }
         None => Err(Failed("a body that could not be read".into()).into()),
     };
-    let words = match made {
-        Ok(answer) => return Ok(answer),
-        Err(Stop::Disputed(words)) => {
-            return Ok(Answer::error(
-                StatusCode::CONFLICT,
-                "payment_disputed",
-                words,
-            ));
-        }
-        Err(Stop::Told(words)) => words,
-        Err(Stop::Failed(Failed(why))) => {
-            tracing::error!(%why, "A shipment request failed on our side.");
-            FAILED.into()
-        }
-    };
-    let status = StatusCode::BAD_REQUEST;
-    Ok(Answer::error(status, "validation_failed", &words))
+    Ok(made.unwrap_or_else(|stop| stop.answer("validation_failed")))
 }
 fn told(shipment: &str, command: &Command, version: Value) -> Answer {
     let line = |line: &str, field: &str, value: Value| {
@@ -220,6 +230,39 @@ fn told(shipment: &str, command: &Command, version: Value) -> Answer {
             json!({ "id": shipment, "version": version, "status": status })
         }
     })
+}
+
+/// `refuseWhilePaymentDisputed`: refuses what takes a parcel further while a dispute holds its order.
+pub(crate) async fn is_free(db: &Pool, order: Option<&str>) -> Result<(), Stop> {
+    let Some(order) = order.filter(|order| !order.is_empty()) else {
+        return Ok(());
+    };
+    let rows = all(db, HOLD, &[Bind::Text(order)]).await?;
+    let hold = rows.first().and_then(|row| row.get("payment_hold"));
+    match hold.and_then(Value::as_str) {
+        None => Ok(()),
+        Some("open") => Err(Stop::Disputed(DISPUTED)),
+        Some(_) => Err(Stop::Disputed(LOST)),
+    }
+}
+
+/// The events of a seller's shipment. A missing shipment and another seller's are refused alike, and
+/// only its own seller learns that one cannot be read.
+pub(crate) async fn history(
+    db: &Pool,
+    shipment: &str,
+    [tenant, seller]: [&str; 2],
+) -> Result<Vec<Row>, Stop> {
+    let events = stored(db, &stream(shipment)).await?;
+    let first = events.first();
+    let is_ours = first.is_some_and(|first| said(first, "tenant_id") == Ok(tenant));
+    if !is_ours || seller_of(&events) != Some(seller) {
+        return Err(Stop::told(NOT_FOUND));
+    }
+    if has_gap(&events) {
+        return Err(StoreError::History.into());
+    }
+    Ok(events)
 }
 
 /// One attempt at a change: whose it is, of which shipment, and by which key.
@@ -266,18 +309,9 @@ impl<'a> Maker<'a> {
         Err(StoreError::Conflict.into())
     }
 
-    /// `loadSellerShipment`. A missing shipment and another seller's are refused alike, and only its
-    /// own seller learns that one cannot be read.
+    /// `loadSellerShipment`
     async fn own(&self) -> Result<(i64, Parcel), Stop> {
-        let events = stored(self.db, &stream(self.shipment)).await?;
-        let first = events.first();
-        let is_ours = first.is_some_and(|first| said(first, "tenant_id") == Ok(self.tenant));
-        if !is_ours || seller_of(&events) != Some(self.seller) {
-            return Err(Stop::told(NOT_FOUND));
-        }
-        if has_gap(&events) {
-            return Err(StoreError::History.into());
-        }
+        let events = history(self.db, self.shipment, [self.tenant, self.seller]).await?;
         let parcel = Parcel::of(&events)?;
         if !are_of(&events, self.tenant) {
             return Err(Stop::told(POISONED));
@@ -291,20 +325,6 @@ impl<'a> Maker<'a> {
         let rows = all(self.db, PAGE, &binds).await?;
         let page = rows.first().ok_or(Stop::told(NOT_FOUND))?;
         Ok(page.get("is_reviewed") == Some(&true.into()))
-    }
-
-    /// `refuseWhilePaymentDisputed`
-    async fn is_free(&self, parcel: &Parcel) -> Result<(), Stop> {
-        let Some(order) = parcel.held_order() else {
-            return Ok(());
-        };
-        let rows = all(self.db, HOLD, &[Bind::Text(order)]).await?;
-        let hold = rows.first().and_then(|row| row.get("payment_hold"));
-        match hold.and_then(Value::as_str) {
-            None => Ok(()),
-            Some("open") => Err(Stop::Disputed(DISPUTED)),
-            Some(_) => Err(Stop::Disputed(LOST)),
-        }
     }
 
     /// Decides once. None where another writer was first.
@@ -328,7 +348,7 @@ impl<'a> Maker<'a> {
         }
         // What is refused here leaves no receipt, so the same key may be tried again.
         if command.goes_on() {
-            self.is_free(&parcel).await?;
+            is_free(self.db, parcel.held_order()).await?;
         }
         match command {
             Command::Dispatch if self.is_reviewed().await? => {

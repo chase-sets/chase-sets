@@ -7,15 +7,19 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
+  createAccountUserTestActor,
   createMultiContextTestDatabaseUrls,
   createMultiContextTestPools,
+  createTestApp,
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { catalogScenarioItems, catalogSeedIds } from "@chase-sets/catalog-seed";
 import { identitySeedIds } from "@chase-sets/identity-seed";
+import type { CheckoutApiEnv } from "../../../api";
 import { module as checkoutModule } from "../../../index";
 import { seedCheckoutDatabase } from "../../../support/runtime-support/seed";
+import { createAccountCartRoutes, createGuestCartRoutes } from "../../cart/api/route";
 import { createCheckoutCartRuntime } from "../../cart/api/runtime";
 import { buildCheckoutCatalogPictureProjectionHandlers } from "../../cart/integrations/catalog/catalog-picture";
 import {
@@ -480,6 +484,138 @@ describeDb("checkout cart attempts against real PostgreSQL", () => {
     });
   });
 
+  describe("changes to one line in one request", () => {
+    const REFUSAL = "Locked cart lines must reference a listing.";
+    const quantity = (lineId: string, value: number) =>
+      ({ type: "quantity", lineId: lineId as never, quantity: value }) as const;
+    const locked = (lineId: string, lockedListingId: string | null) =>
+      ({ type: "fulfillment", lineId: lineId as never, fulfillmentMode: "locked-listing", lockedListingId }) as const;
+    async function cartWith(owner: string, ...itemIds: readonly string[]) {
+      const h = instrumentedStore(pool);
+      const request = await attempt(
+        owner,
+        "cart.add-lines",
+        "cart",
+        itemIds.map((itemId) => addCommand(itemId)),
+      );
+      const added = await h.runtime.executeCartAttempt(request, context);
+      return { ...h, lineIds: added.result.vector!.map((line) => String(line.lineId)) };
+    }
+
+    it.each([
+      ["account", "first"],
+      ["account", "last"],
+      ["anonymous", "first"],
+      ["anonymous", "last"],
+    ] as const)("refuses them together through the %s cart route, the refused one %s", async (label, place) => {
+      const owner = label === "account" ? ACCOUNT : ANONYMOUS;
+      const h = await cartWith(owner, "cat_synthetic_a", "cat_synthetic_b");
+      const [line, other] = h.lineIds as [string, string];
+      const app = createTestApp<CheckoutApiEnv>({
+        actor:
+          owner === ACCOUNT
+            ? (createAccountUserTestActor({
+                accountId: ACCOUNT,
+                permissions: ["orders.view", "orders.manage"],
+              }) as NonNullable<CheckoutApiEnv["Variables"]["actor"]>)
+            : null,
+        routes: (routes) => {
+          routes.route("/account", createAccountCartRoutes(h.runtime));
+          routes.route("/guest", createGuestCartRoutes(h.runtime));
+        },
+      });
+      const pair = [quantity(line, 3), locked(line, null)];
+      const commands = [...(place === "last" ? pair : pair.reverse()), quantity(other, 2)];
+      const ask = () =>
+        app.request(`/${label === "account" ? "account" : "guest"}/cart/commands`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-checkout-anonymous-cart-id": ANONYMOUS },
+          body: JSON.stringify({
+            attemptId: `db-attempt-one-line-${label}-${place}`,
+            commands,
+          }),
+        });
+
+      const response = await ask();
+      const told = (await response.json()) as { attempt: { vector: unknown } };
+
+      expect(response.status).toBe(200);
+      expect(told.attempt.vector).toMatchObject([
+        ...commands.slice(0, 2).map(({ type }, index) => ({
+          index,
+          command: type,
+          outcome: "error",
+          lineId: line,
+          status: null,
+          version: 0,
+          message: REFUSAL,
+        })),
+        { index: 2, command: "quantity", outcome: "succeeded", lineId: other, status: "quantity-updated", version: 3 },
+      ]);
+      const lines = await cartLines(owner);
+      expect(lines.get(line)).toEqual({ quantity: 1, fulfillmentMode: "optimize" });
+      expect(lines.get(other)).toEqual({ quantity: 2, fulfillmentMode: "optimize" });
+      const stored = await cartEventTypes(owner);
+      expect(stored).toHaveLength(3);
+      expect(((await (await ask()).json()) as typeof told).attempt.vector).toEqual(told.attempt.vector);
+      expect(await cartEventTypes(owner)).toEqual(stored);
+    });
+
+    it("stores them in the order asked for when none is refused", async () => {
+      const h = await cartWith(ACCOUNT, "cat_synthetic_a", "cat_synthetic_b");
+      const [line, other] = h.lineIds as [string, string];
+      const both = await attempt(ACCOUNT, "cart.commands", "cart", [
+        quantity(line, 3),
+        quantity(other, 2),
+        locked(line, "lst_synthetic_attempt"),
+      ]);
+
+      const { result } = await h.runtime.executeCartAttempt(both, context);
+
+      expect(result.vector!.map(({ outcome, status, version }) => [outcome, status, version])).toEqual([
+        ["succeeded", "quantity-updated", 5],
+        ["succeeded", "quantity-updated", 5],
+        ["succeeded", "fulfillment-updated", 5],
+      ]);
+      expect((await cartEventTypes(ACCOUNT)).slice(2)).toEqual([
+        "checkout.cart.line-quantity-set",
+        "checkout.cart.line-quantity-set",
+        "checkout.cart.line-fulfillment-set",
+      ]);
+      expect((await cartLines(ACCOUNT)).get(line)).toEqual({ quantity: 3, fulfillmentMode: "locked-listing" });
+      expect(h.calls.appendToStreams).toBe(2);
+    });
+
+    it("decides an add and a removal on the line as it stays", async () => {
+      const h = await cartWith(ACCOUNT, "cat_synthetic_a", "cat_synthetic_b");
+      const [line, other] = h.lineIds as [string, string];
+      const mixed = await attempt(ACCOUNT, "cart.commands", "cart", [
+        quantity(line, 7),
+        quantity(other, 4),
+        addCommand("cat_synthetic_a", 2),
+        locked(line, null),
+        { type: "remove", lineId: other as never },
+        locked(other, "lst_synthetic_attempt"),
+      ]);
+
+      const { result } = await h.runtime.executeCartAttempt(mixed, context);
+
+      expect(result.vector!.map(({ outcome, message }) => [outcome, message])).toEqual([
+        ["error", REFUSAL],
+        ["conflict", "Cart line not found."],
+        ["succeeded", null],
+        ["error", REFUSAL],
+        ["succeeded", null],
+        ["conflict", "Cart line not found."],
+      ]);
+      // The add counts onto the line's one copy, not onto the seven that were refused.
+      expect(await cartLines(ACCOUNT)).toEqual(new Map([[line, { quantity: 3, fulfillmentMode: "optimize" }]]));
+      expect((await cartEventTypes(ACCOUNT)).slice(2)).toEqual([
+        "checkout.cart.line-quantity-set",
+        "checkout.cart.line-removed",
+      ]);
+    });
+  });
   it("appends nothing on a day-after replay from every retained state", async () => {
     const h = instrumentedStore(pool);
     const committed = await attempt(ACCOUNT, "cart.add-line", "cart", [addCommand("cat_synthetic_a")]);

@@ -313,6 +313,7 @@ export const inventoryImportBatchSchemaMigrations: readonly BcSchemaMigration[] 
       "ALTER TABLE inventory_import_batches DROP COLUMN IF EXISTS source_filename",
     ],
     dataStep: contractInventoryImportSources,
+    emptyDatabaseStatements: [],
   },
   {
     migrationId: "20261006_inventory_import_product_resolution_scan",

@@ -42,7 +42,7 @@ use super::job_status_filter::JobStatusFilter;
 use super::sync_batches::Carried;
 use crate::{
     catalog::{
-        api::AliasReview,
+        api::{AliasReview, PromotionStatus},
         daily::{
             self, Action, CANDIDATE_COMMANDS, Candidate, CandidateInput, CardList, CardMatches, ContentsLine, Daily, DailyScreen,
             EditForm, EvidenceDetail, Governance, Health, ImportJob, ImportPreview, JobInput, ObservationEvidence,
@@ -50,6 +50,7 @@ use crate::{
             ScopeCandidatesInput, Stage, StageState, SyncInput, SyncRun, UnitInput, UnitState, WorksetUnit, at, with_query,
         },
         integrations,
+        scope::url::ScopePage,
         sync_batches::{BatchInput, url::SyncBatches},
         views::AliasReviewPart,
     },
@@ -353,7 +354,7 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
                                 />
                             }
                             Stage::Review => {
-                                <ScopeReviewModule t={t} model={model} context={context} manage={screen.manage} />
+                                <ScopeReviewModule t={t} screen={screen} context={context} />
                                 <CandidatesModule t={t} p={p} model={model} context={context} manage={screen.manage} />
                                 <ReviewModule
                                     t={t}
@@ -1462,14 +1463,21 @@ fn partition(rows: &[Candidate]) -> (usize, usize, usize) {
 
 /// Scope review actions (admin-web's `CatalogScopeBulkReviewActions`), on a scope's own surface:
 /// Promote all ready and Defer remainder, each a form that queues one job over the whole scope,
-/// which picks its candidates when it runs. The counts are this page's rows only.
+/// which picks its candidates when it runs. The counts are this page's rows only. While a promotion of the
+/// scope is queued or running, that is said instead of offering another.
 #[component(css = DailyPage)]
-fn ScopeReviewModule<'a>(t: Cat, model: &'a Daily, context: &'a str, manage: bool) -> impl Render {
+fn ScopeReviewModule<'a>(t: Cat, screen: &'a DailyScreen, context: &'a str) -> impl Render {
+    let (model, manage) = (&screen.read.read_model, screen.manage);
+    let promoting = screen.promotion.as_ref().filter(|run| run.is_open()).map(|run| match run.status {
+        PromotionStatus::Queued => t.wb_merge_bulk_promotion_queued(),
+        _ => t.wb_merge_bulk_promotion_running(),
+    });
     let scope = model.route_context.scope_record_id.as_deref().filter(|id| !id.is_empty());
     let rows = &model.merge_candidate_review.rows;
     let (ready, conflicts, rest) = partition(rows);
     let open = manage && model.readiness.rbac_allowed;
     let action = at(&daily::url::ScopeCandidates.href(), context);
+    let progress = scope.map(|id| format!("{}#scope-journey", ScopePage::of(id).href()));
     let f = ScopeCandidatesInput::FIELDS;
     let ready_text = t.wb_merge_bulk_summary_ready(ready).to_string();
     let conflict_text = t.wb_merge_bulk_summary_conflict(conflicts).to_string();
@@ -1490,18 +1498,25 @@ fn ScopeReviewModule<'a>(t: Cat, model: &'a Daily, context: &'a str, manage: boo
                 if rows.is_empty() {
                     <p class={Muted}>{t.wb_merge_bulk_empty()}</p>
                 }
-                <form method="post" action={&action} class={Row} data-catalog-merge-candidate-bulk-promote="true">
-                    <input type="hidden" name={f.intent} value="promote">
-                    <input type="hidden" name={f.scope_record_id} value={scope}>
-                    <button
-                        type="submit"
-                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
-                        disabled={!open}
-                    >
-                        {t.wb_merge_bulk_promote_all()}
-                    </button>
-                </form>
-                <p class={Muted}>{t.wb_merge_bulk_promote_all_skip(rest).to_string()}</p>
+                if let Some(promoting) = promoting {
+                    <div class={Callout::INFO} role="status">
+                        <p>{promoting}</p>
+                        <a class={Words} href={progress}>{t.wb_merge_bulk_promotion_link()}</a>
+                    </div>
+                } else {
+                    <form method="post" action={&action} class={Row} data-catalog-merge-candidate-bulk-promote="true">
+                        <input type="hidden" name={f.intent} value="promote">
+                        <input type="hidden" name={f.scope_record_id} value={scope}>
+                        <button
+                            type="submit"
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                            disabled={!open}
+                        >
+                            {t.wb_merge_bulk_promote_all()}
+                        </button>
+                    </form>
+                    <p class={Muted}>{t.wb_merge_bulk_promote_all_skip(rest).to_string()}</p>
+                }
                 <form method="post" action={&action} data-catalog-merge-candidate-bulk-defer="true">
                     <input type="hidden" name={f.intent} value="defer">
                     <input type="hidden" name={f.scope_record_id} value={scope}>

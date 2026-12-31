@@ -70,7 +70,7 @@ impl Selected {
     }
 
     /// `catalogSyncProviderConsumesCredits`
-    fn is_paid(&self) -> bool {
+    pub fn is_paid(&self) -> bool {
         self.provider().to_lowercase() == "scrydex"
     }
 
