@@ -1617,8 +1617,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       for (const row of told) expect([row.owner_id, Number(row.fencing_token) > 0]).toEqual([worker.id, true]);
       const said = await until("the worker to tell each run", 10_000, async () => {
         const lines = (await worker.lines()).filter((line) => line.message === "Native scheduled job completed.");
-        const names = [...new Set(lines.map((line) => String(line.type)))].sort();
-        return names.length === jobs.minutely.length && names;
+        const types = new Set(lines.map((line) => line.type));
+        return jobs.minutely.every((job) => types.has(job)) && [...types].sort();
       });
       expect((await worker.lines("native-job-schedule.started")).length).toBe(schedule === "native" ? 1 : 0);
       expect(await worker.lines("platform-worker.runner.failed")).toEqual([]);
