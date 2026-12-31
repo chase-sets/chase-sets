@@ -110,6 +110,14 @@ describe("refused feedback privacy requests", () => {
       409,
       "privacy_hold_mismatch",
     ],
+    [
+      `${response}/holds`,
+      { reason: "legal-request", holdId: "cfhold_1" },
+      decision("privacy-hold-released"),
+      409,
+      "privacy_hold_released",
+    ],
+    [`${response}/redactions`, redaction, decision("privacy-key-reused"), 409, "idempotency_key_reused"],
     [`${response}/redactions`, redaction, decision("invitation-not-found"), 404, "not_found"],
     [`${response}/redactions`, redaction, decision("invalid-privacy-command"), 400, "invalid_privacy_command"],
     [
