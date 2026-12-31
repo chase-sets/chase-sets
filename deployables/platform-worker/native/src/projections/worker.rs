@@ -359,6 +359,7 @@ impl Worker<'_> {
             | jobs::PHOTOGRAPHING => sells,
             "channels.ebay-listing-comparison" => sells && settings.ebay_listings.comparison,
             jobs::DELETING => self.may_delete_evidence(),
+            jobs::SINCE => settings.lost_dispute_cancellation_from.is_some(),
             _ => true,
         }
     }
@@ -441,6 +442,11 @@ impl Worker<'_> {
                 if name == jobs::ADDRESSED {
                     let recipients = settings.attention_recipients.join(",");
                     given.insert(jobs::variable(name, "RECIPIENTS"), recipients);
+                }
+                if let Some(from) = &settings.lost_dispute_cancellation_from
+                    && name == jobs::SINCE
+                {
+                    given.insert(jobs::variable(name, "FROM"), from.clone());
                 }
                 if jobs::FUNDED.contains(&name) {
                     given.extend(self.prepaid_balance());
@@ -569,6 +575,7 @@ fn interval(name: &str, settings: &Settings) -> Option<f64> {
         "settlement.liability-reconciliation" => set.liability_reconciliation,
         "settlement.payout-reconciliation" => set.payout_reconciliation,
         "ordering.payment-deadline-sweep" => set.payment_deadline,
+        jobs::SINCE => Some(300_000.0),
         "payments.refund-decisions"
         | "payments.reconciliation"
         | "payments.wallet-funding-reconciliation" => set.payment_reconciliation,
@@ -624,6 +631,7 @@ fn is_apart(name: &str) -> bool {
             "marketplace.unlisted-stock-work",
             "settlement.payout-reconciliation",
             "ordering.payment-deadline-sweep",
+            jobs::SINCE,
             "payments.refund-decisions",
             "payments.reconciliation",
             "payments.wallet-funding-reconciliation",
