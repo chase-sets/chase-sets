@@ -102,6 +102,30 @@ describe("payment MCP handlers", () => {
     expect(fakeServices.getPaymentMoneyTimeline).toHaveBeenCalledWith({ paymentId: "pay_1", accountId: "acc_buyer" });
   });
 
+  it.each([
+    ["https://marketplace.test.example", "https://marketplace.test.example"],
+    ["", "https://api.test"],
+  ])("gives the payment's page on the marketplace (%s) while the payment waits for the buyer", async (origin, page) => {
+    vi.stubEnv("CHASE_SETS_MARKETPLACE_ORIGIN", origin);
+    try {
+      const fakeServices = services();
+      const read = () =>
+        createPaymentMcpHandlers(fakeServices).toolHandlers["payments.get-payment"]?.(
+          mcpRequest({ accountId: "acc_buyer", paymentId: "pay_1" }),
+        );
+      expect(await read()).not.toHaveProperty("payment.payment_page_url");
+
+      vi.mocked(fakeServices.getAccountPayment).mockResolvedValue({
+        ...payment,
+        status: "pending-confirmation",
+        processor_status: "requires_action",
+      } as never);
+      expect(await read()).toHaveProperty("payment.payment_page_url", `${page}/account/payments/pay_1`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns a compact refund status and reads payment resources", async () => {
     const fakeServices = services();
     const handlers = createPaymentMcpHandlers(fakeServices);

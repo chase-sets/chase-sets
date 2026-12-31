@@ -1,4 +1,5 @@
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
+import { resolveMarketplacePageOrigin } from "@chase-sets/platform-runtime/http";
 import {
   ensureMcpActorAccount,
   readMcpStringArgument,
@@ -96,11 +97,17 @@ function paymentUriParts(uri: string): Readonly<{ accountId: string; paymentId: 
   };
 }
 
+/** The payment's page, where its signed-in buyer pays or finishes what the bank asks for. */
+function paymentPageUrl(request: Request, paymentId: string) {
+  return `${resolveMarketplacePageOrigin(request)}/account/payments/${encodeURIComponent(paymentId)}`;
+}
+
 async function readPayment(
   services: Pick<PaymentServices, "getAccountPayment" | "getPaymentMoneyTimeline">,
   accountId: string,
   paymentId: string,
   actor: Parameters<typeof ensureMcpActorAccount>[0],
+  request: Request,
 ) {
   const scopedActor = ensureMcpActorAccount(actor, accountId);
   requirePermission(scopedActor, "orders.view");
@@ -112,7 +119,10 @@ async function readPayment(
 
   return {
     accountId: scopedActor.accountId,
-    payment,
+    payment:
+      payment.status === "pending-confirmation"
+        ? { ...payment, payment_page_url: paymentPageUrl(request, payment.payment_id) }
+        : payment,
     moneyTimeline: timeline,
     status: {
       paymentStatus: payment.status,
@@ -240,20 +250,22 @@ export function createPaymentMcpHandlers(
     };
   };
 
-  const getPayment: McpToolHandler = ({ actor, arguments: args }) =>
+  const getPayment: McpToolHandler = ({ actor, arguments: args, request }) =>
     readPayment(
       services,
       readRequiredString(args, "accountId"),
       readMcpTypedIdArgument(args, "paymentId", "pay"),
       actor,
+      request,
     );
 
-  const getRefundStatus: McpToolHandler = async ({ actor, arguments: args }) => {
+  const getRefundStatus: McpToolHandler = async ({ actor, arguments: args, request }) => {
     const result = await readPayment(
       services,
       readRequiredString(args, "accountId"),
       readMcpTypedIdArgument(args, "paymentId", "pay"),
       actor,
+      request,
     );
 
     return {
@@ -267,13 +279,13 @@ export function createPaymentMcpHandlers(
     };
   };
 
-  const readPaymentResource: McpResourceHandler = ({ actor, uri }) => {
+  const readPaymentResource: McpResourceHandler = ({ actor, uri, request }) => {
     const parts = paymentUriParts(uri);
     if (!parts) {
       throw new Error("Unsupported payments payment resource URI.");
     }
 
-    return readPayment(services, parts.accountId, parts.paymentId, actor);
+    return readPayment(services, parts.accountId, parts.paymentId, actor, request);
   };
 
   return {

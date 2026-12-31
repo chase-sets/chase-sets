@@ -51,7 +51,9 @@ Two intentional Chase Sets extensions allow profile-less callers:
 
 ## Answers To Agents
 
-JSON answers under `/mcp` and `/ucp`, and those of any other route called with an agent's grant, never carry a payment provider's client secret: the field stays with `null`. `createAgentAnswerMiddleware` does this once for the whole platform API. An agent sends the buyer to the payment page instead, through `processor_redirect_url` where the answer has one.
+JSON answers under `/mcp` and `/ucp`, and those of any other route called with an agent's grant, never carry a payment provider's client secret or the provider's own address for a payment that waits for its buyer: `processor_client_secret`, `processor_redirect_url`, `payment_authentication_url` and the address in `buyer_action` stay with `null`. Any other address that carries a client secret is `null` as a whole. `createAgentAnswerMiddleware` does this once for the whole platform API.
+
+While a payment waits for confirmation, `payments.get-payment` and the payment resource give `payment_page_url`, the payment's page on the marketplace (`/account/payments/<paymentId>`). The agent gives the buyer that address; the buyer signs in there and pays, or finishes what the bank asks for. The hosted page of `payments.start-payment-method-setup` is not a payment and stays in its answer.
 
 ## ChatGPT App Connector
 

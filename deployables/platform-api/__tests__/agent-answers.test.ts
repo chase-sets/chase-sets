@@ -7,7 +7,8 @@ import { createUcpEnvelope, UCP_VERSION } from "@chase-sets/platform-runtime/ucp
 import { buildPlatformApiApp } from "../src/app";
 
 const clientSecret = "pi_3Synthetic_secret_4Synthetic";
-const paymentPage = "https://pay.example/c/pay/cs_test_synthetic";
+const providerStep =
+  "https://hooks.stripe.com/redirect/authenticate/src_1Synthetic?client_secret=src_client_secret_2Synthetic&source_redirect_slug=test_1";
 const permissions = ["orders.view", "orders.manage"];
 const buyer = {
   sessionId: "sess_1",
@@ -38,7 +39,14 @@ const payment = {
   status: "pending-confirmation",
   processor_status: "requires_payment_method",
   processor_client_secret: clientSecret,
-  processor_redirect_url: paymentPage,
+  processor_redirect_url: providerStep,
+  buyer_action: { kind: "confirm-bank-deposits", url: "https://payments.stripe.com/microdeposit/synthetic" },
+};
+const toldToAgents = {
+  ...payment,
+  processor_client_secret: null,
+  processor_redirect_url: null,
+  buyer_action: { kind: "confirm-bank-deposits", url: null },
 };
 
 /** The API host with a payment that waits for its buyer. Answers are what the caller reads over the wire. */
@@ -110,13 +118,15 @@ describe("answers to agents", () => {
 
     for (const answer of answers) {
       expect(answer).toContain(paymentId);
-      expect(answer).toContain(paymentPage);
-      expect(answer).not.toContain(clientSecret);
+      expect(answer).not.toMatch(/stripe\.com|_secret_/);
     }
     const { result } = JSON.parse(answers[0]!) as {
       result: { structuredContent: { payment: object }; content: [{ text: string }] };
     };
-    expect(result.structuredContent.payment).toEqual({ ...payment, processor_client_secret: null });
+    expect(result.structuredContent.payment).toEqual({
+      ...toldToAgents,
+      payment_page_url: `http://localhost/account/payments/${paymentId}`,
+    });
     expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
   });
 
@@ -150,7 +160,7 @@ describe("answers to agents", () => {
 
     expect(answer).toContain(paymentId);
     expect(store.reserve).toHaveBeenCalledOnce();
-    expect(answer).not.toContain(clientSecret);
+    expect(answer).not.toMatch(/stripe\.com|_secret_/);
   });
 
   it("answers at /ucp without a client secret", async () => {
@@ -160,7 +170,7 @@ describe("answers to agents", () => {
     const answer = await response.text();
 
     expect(answer).toContain(paymentId);
-    expect(answer).not.toContain(clientSecret);
+    expect(answer).not.toMatch(/stripe\.com|_secret_/);
   });
 
   it("gives an agent no client secret on the routes a buyer uses, and the buyer what the page needs", async () => {
@@ -170,7 +180,7 @@ describe("answers to agents", () => {
     const forAgent = await read(agent, `payments/${paymentId}`);
     expect(forAgent.status).toBe(200);
     expect(forAgent.headers.get("Cache-Control")).toBe("no-store");
-    expect(await forAgent.json()).toEqual({ ...payment, processor_client_secret: null });
+    expect(await forAgent.json()).toEqual(toldToAgents);
     const setup = await (await read(agent, "setup")).text();
     expect(setup).toContain("clientSecret");
     expect(setup).not.toMatch(/embedded-secret|_secret_/);
