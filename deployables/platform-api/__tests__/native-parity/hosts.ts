@@ -232,7 +232,7 @@ export function composeTypeScriptApi(
     await runtimeLifecycle.stopAll();
     await closePlatformApiPools(runtimePools);
   };
-  return { runtime, sync, close, controlPool, controlPlane, workSignalStore };
+  return { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore };
 }
 
 export async function startTypeScriptApi(
