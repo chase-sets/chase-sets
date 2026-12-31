@@ -476,7 +476,7 @@ impl Routes {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let caller = call.caller.as_ref();
-        let is_change = matches!(rule.path, POSTAGE_PREVIEW | POSTAGE_DROP | CORRECT_SHIP_TO);
+        let is_change = matches!(rule.path, POSTAGE_DROP | CORRECT_SHIP_TO);
         let changes = || CHOOSES.refuse(caller).filter(|_| is_change);
         if let Some(refused) = PREFERS.refuse(caller).or_else(changes) {
             return Ok(refused);
@@ -487,6 +487,7 @@ impl Routes {
             db: &self.db,
             settlement: &self.settlement,
             context: &context,
+            commits: &call.commits,
             mode: easypost.mode().as_str(),
         });
         let step = match rule.path {
@@ -1107,7 +1108,7 @@ mod tests {
                 "",
                 who(&["fulfillment.view"], "owner"),
                 "{}",
-                forbidden,
+                (400, "validation_failed"),
             ),
             (
                 &post,

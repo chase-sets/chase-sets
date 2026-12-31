@@ -7,7 +7,7 @@ import { everywhere, noObject, refused } from "./fulfillment-choices";
 import { addressWords, seedStreams, type Data, type Stored } from "./fulfillment-histories";
 import { attemptOf } from "./fulfillment-parcels";
 import { did, places, recordOf, unlinked, type Order } from "./fulfillment-picked";
-import { batchOf, confirmed, type Box } from "./fulfillment-postage";
+import { batchOf, confirmed, inParts, type Box } from "./fulfillment-postage";
 import { policy } from "./fulfillment-settings";
 import { basisOf, connected, fixed, market, order, reads, unaddressed } from "./fulfillment-ship-to";
 import { ago, day, hour } from "./times";
@@ -17,7 +17,7 @@ const context = "fulfillment";
 const buyer: CallerName = "recovery";
 const seller = accounts.recovery;
 const tenant = "tnt_identity";
-const [view, manage] = ["fulfillment.view", "fulfillment.manage"] as const;
+const view = "fulfillment.view";
 const invalid = "validation_failed";
 const path = "/account/sales/channel-postage/documents";
 const nowhere = "0".repeat(64);
@@ -373,10 +373,10 @@ export async function addresses(bench: Bench) {
   const basis = await basisOf(bench);
   const inventory = (sql: string, values: readonly unknown[]) =>
     Promise.all(sides.map((side) => databases.on(side, "inventory").query(sql, [...values])));
-  const ships = (from: Data | null) =>
+  const ships = (from: Data) =>
     inventory("UPDATE inventory_storage_locations SET ship_from_address = $2 WHERE storage_location_id = $1", [
       places.ten,
-      from && JSON.stringify(from),
+      JSON.stringify(from),
     ]);
 
   // The sender by its own name, whatever its places say now.
@@ -407,7 +407,7 @@ export async function addresses(bench: Bench) {
     ["somewhere else", moved],
     ["the same place", shop],
     ["a place without a city", { ...shop, city: " " }],
-    ["no place", null],
+    ["no address", {}],
   ] as const) {
     await ships(from);
     const seen = await told(bench, "senders");
@@ -586,7 +586,7 @@ export async function many(bench: Bench) {
       as: { sender: senderOf(name), ...(isLetter ? { mailpiece: "letter", service: "First" } : {}) },
     };
   }
-  await confirmed(bench, "many", { boxes });
+  await confirmed(bench, "many", { boxes, events: inParts((parts) => parts, 80) });
   const { sheets, packages } = await told(bench, "many");
   expects(bench, "the packages of many", packages.length, 230);
   bench.compare.note("the sheets of many", sheets.some(({ part }) => part === 3) ? null : JSON.stringify(sheets));
@@ -629,7 +629,7 @@ export async function asked(bench: Bench) {
   await confirmed(bench, "of a stranger's order", { boxes: { one: { orders: ["of a stranger"] } } });
   await refused(bench, "documents of a stranger's order", 404, "not_found", about(bench, "of a stranger's order"));
   for (const [who, caller] of Object.entries(fixture.callers)) {
-    const no = refusal(caller, view) ?? refusal(caller, manage);
+    const no = refusal(caller, view);
     const ask = (body: unknown) => post(bench, body, who as CallerName);
     const status = no ?? (await compare.ask(ask({ attempt }))).typescript.status;
     await compare.same(`documents by ${who}`, status, ask({ attempt }));

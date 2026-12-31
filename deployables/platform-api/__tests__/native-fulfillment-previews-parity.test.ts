@@ -1,11 +1,10 @@
 import { describeParity } from "./native-parity/spec";
 
 const previews = () => import("./native-parity/fulfillment-previews");
-const subject = () => import("./native-parity/fulfillment-subject");
 
 describeParity(
   "the native host reviews labels before they are bought",
-  async () => (await subject()).fulfillmentLabels,
+  async () => (await import("./native-parity/fulfillment-subject")).fulfillmentLabels,
   {
     "an address only its channel has": async () => (await previews()).unconnected,
     "packages and their prices": async () => (await previews()).offered,
@@ -19,16 +18,6 @@ describeParity(
     "a seller's own preferences": async () => (await previews()).preferred,
     "hosts that die": async () => (await previews()).cut,
     "many at once": async () => (await previews()).crowd,
-    "everything stored": async () => (await previews()).stored,
-  },
-  { TZ: "UTC" },
-);
-
-describeParity(
-  "the native host reviews labels that a wallet pays for",
-  async () => (await subject()).fulfillmentLive,
-  {
-    "what a wallet pays for": async () => (await previews()).paid,
     "everything stored": async () => (await previews()).stored,
   },
   { TZ: "UTC" },

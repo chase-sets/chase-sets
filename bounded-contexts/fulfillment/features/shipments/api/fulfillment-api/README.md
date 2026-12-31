@@ -184,7 +184,7 @@ stored it.
    TypeScript. How each package stands is read from its purchase in `fulfillment_postage_label_operations`, so
    a batch is told the same whichever host or worker bought it.
 2. A batch is read only by the seller who confirmed it, and only while each of its orders is still theirs.
-   `ready` and `batch` need `fulfillment.view`, and `drop` and `documents` need `fulfillment.manage` too. None asks
+   All need `fulfillment.view`, and `drop` needs `fulfillment.manage` too. None asks
    EasyPost for anything, but all are left to the TypeScript API while the host has no account there: which
    labels count is a matter of the account's mode.
 3. `ready` tells the orders to pick without those that have a label or one that is being bought, and up to five
@@ -202,7 +202,7 @@ stored it.
 
 ## How labels are reviewed before they are bought
 
-1. `preview` needs `fulfillment.manage`. It plans a label for each order of the selection as it stands now, with the
+1. `preview` needs `fulfillment.view`. It plans a label for each order of the selection as it stands now, with the
    seller's preferences and the postage policy in force, and says why an order gets none. Orders that go to the same
    place share a package, unless one of them is to ship on its own.
 2. EasyPost is asked for the price of each package. That creates a shipment there and buys nothing. With an account
@@ -473,7 +473,8 @@ TypeScript API and to this host in front of a second one, on two copies of the s
 compares the status, headers and body of each answer. `native-fulfillment-labels-parity.test.ts` does it for a
 shipment's label, `native-fulfillment-postage-parity.test.ts` for label batches,
 `native-fulfillment-documents-parity.test.ts` for their packing slips,
-`native-fulfillment-previews-parity.test.ts` for the reviews before them and
+`native-fulfillment-previews-parity.test.ts` and `native-fulfillment-previews-paid-parity.test.ts` for the
+reviews before them, with a test account and with a wallet that pays, and
 `native-fulfillment-ship-to-parity.test.ts` for where an order ships, each side with a stand-in for EasyPost of
 its own. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
