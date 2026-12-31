@@ -518,7 +518,8 @@ export const doksProductionNativeJobs = [
   "pricing.market-rollups-closer",
 ];
 // Staging also hands the host the lane that previews repricing policies, the worker's other scheduled jobs that work on
-// the databases alone, the dispatchers that send each context's email, and the work that sellers and operators start.
+// the databases alone, the dispatchers that send each context's email, the work that sellers and operators
+// start, and the check of what sellers' channels show.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "job:pricing.repricing-dry-run-jobs.lane-1",

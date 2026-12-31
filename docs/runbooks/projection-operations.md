@@ -624,7 +624,7 @@ Hand a job back when it misses two intervals in a row, when its passes fail twic
 
 To hand one back, remove it from `doksStagingNativeJobs` and render the values again; any of them can go back alone, and nothing has to be repaired. The worker then runs the TypeScript job again, under the same lease and, where that job claims one, the same schedule row; `inventory.channel-sku-rematch` alone goes back to its lane, which has a lease of its own.
 
-Fifteen of staging's jobs are long and pass one at a time under the admission beside the host's other work: the lane, the rollups closer, `payments.refund-decisions`, `inventory.channel-sku-rematch`, Pricing's five other closers, sweep, digest and grading, and the six below that sellers and operators start. Pricing's six come due together every five minutes and wait for each other. Each may take a minute, so together they can exceed their interval where there is much to do; the last ones then run late.
+Fifteen of staging's jobs are long and pass one at a time under the admission beside the host's other work: the lane, the rollups closer, `payments.refund-decisions`, `inventory.channel-sku-rematch`, Pricing's five other closers, sweep, digest and grading, and the six below. Pricing's six come due together every five minutes and wait for each other. Each may take a minute, so together they can exceed their interval where there is much to do; the last ones then run late.
 
 Staging also hands the host the ten `<context>.notification-dispatcher` jobs, which send each context's email and feed notices. They pass one at a time under the third admission, beside the long jobs, with up to four sessions. Hand all ten back together, since they share the way email is sent, when one of these happens:
 
@@ -635,7 +635,7 @@ Staging also hands the host the ten `<context>.notification-dispatcher` jobs, wh
 
 Nothing has to be repaired afterwards. Both runtimes take the same lease and claim each delivery by the same columns, so TypeScript goes on where the host stopped; what the host had claimed is sent once the claim runs out, a minute later.
 
-Staging also hands the host six jobs that carry out what sellers and operators start. They need no binding that the groups do not have. On 2026-12-31 staging had no such work open, held 1,278 finished repricing rounds and 40 finished Catalog changes, and the statements by which the host asks for work took under 50 ms each. Before an environment lists the recommendation or the Catalog lane, or hands it back, no job of that lane may be open, because the other runtime starts it over (see each lane above). Hand a job back when it misses two intervals in a row while work waits, when its passes fail twice in a row, or on its own sign:
+Staging also hands the host five jobs that carry out what sellers and operators start, and `channels-drift-reconciliation`, which runs by itself. The six need no binding that the groups do not have. On 2026-12-31 staging had none of this work open, held 1,278 finished repricing rounds and 40 finished Catalog changes, and the statements by which the host asks for work took under 50 ms each. Before an environment lists the recommendation or the Catalog lane, or hands it back, no job of that lane may be open, because the other runtime starts it over (see each lane above). Hand a job back when it misses two intervals in a row while work waits, when its passes fail twice in a row, or on its own sign:
 
 | Job | Hand it back when |
 | --- | --- |
