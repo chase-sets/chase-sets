@@ -122,6 +122,7 @@ import {
   type SellerOrderCapacityGroup,
 } from "./order-capacity";
 import { createLostDisputeCancellation } from "./lost-dispute-cancellation";
+import { createRefundedOrderCancellation } from "./refunded-order-cancellation";
 import {
   claimCheckoutListingQuantities,
   moveOfferListingQuantitiesToOrders,
@@ -627,6 +628,8 @@ export type OrderingOrderServices = Readonly<{
   ) => Promise<PaymentDeadlineSweepResult>;
   /** Cancels unshipped orders whose whole payment was lost in a dispute that ended at or after `from`. */
   cancelOrdersLostInDispute: ReturnType<typeof createLostDisputeCancellation>;
+  /** Cancels orders that nobody has packed yet and whose whole payment was refunded. */
+  cancelOrdersRefundedInFull: ReturnType<typeof createRefundedOrderCancellation>;
   listPurchases: (params: Parameters<typeof listPurchases>[1]) => ReturnType<typeof listPurchases>;
   getPurchase: (orderId: string, buyerAccountId: string) => ReturnType<typeof getPurchaseWithDeliverySummary>;
   getPurchaseListSummary: (buyerAccountId: string) => ReturnType<typeof getPurchaseListSummary>;
@@ -2383,6 +2386,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           }
           readyLines.push(line);
         } catch (error) {
+          // The buyer reads the reason, so only a refusal gives its own words.
+          const isRefusal = error instanceof OrderingDomainError;
+          if (!isRefusal)
+            console.warn("[ordering] a checkout line could not be checked", {
+              checkoutSessionId: params.checkoutSessionId,
+              lineKey,
+              error: error instanceof Error ? error.message : String(error),
+            });
           unavailableLines.push({
             lineKey,
             catalogItemId: line.catalogItemId,
@@ -2390,7 +2401,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             itemTitle: line.itemTitle,
             productSummary: line.productSummary,
             quantity: line.quantity,
-            reason: error instanceof Error ? error.message : "This line cannot be fulfilled.",
+            reason: isRefusal ? error.message : "We couldn't check this item right now. Try again shortly.",
           });
         }
       }
@@ -2975,6 +2986,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       };
     },
     cancelOrdersLostInDispute: createLostDisputeCancellation(deps.db, async (orderId, cancellation, context) =>
+      cancelOrderAndReleaseLimits(
+        orderId,
+        await getOrderPurchaseLimitReleaseInput(deps.db, orderId),
+        cancellation,
+        context,
+      ),
+    ),
+    cancelOrdersRefundedInFull: createRefundedOrderCancellation(deps.db, async (orderId, cancellation, context) =>
       cancelOrderAndReleaseLimits(
         orderId,
         await getOrderPurchaseLimitReleaseInput(deps.db, orderId),

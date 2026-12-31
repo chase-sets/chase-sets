@@ -834,16 +834,19 @@ it.skipIf(!config)(
           "platform_authenticity_fee_revenue ledger-entry-posted credit 1.25",
           "a ledger-entry-posted debit 46.50",
           "a negative-balance-entered -46.50",
+          "a ledger-entry-available-recorded 88.00",
+          "a ledger-entry-available-recorded 5.00",
           "a ledger-entry-posted debit 46.50",
+          "a negative-balance-recovered 0.00",
           "a ledger-entry-posted debit 6.20",
+          "a negative-balance-entered -6.20",
           "b ledger-entry-posted debit 3.00",
           "b negative-balance-entered -3.00",
           "a ledger-entry-posted credit 6.20",
+          "a negative-balance-recovered 0.00",
           "b ledger-entry-posted credit 3.00",
           "b negative-balance-recovered 0.00",
-          "a ledger-entry-posted credit 107.00 pending",
-          "a ledger-entry-posted credit 93.00",
-          "a negative-balance-recovered 0.00",
+          "a ledger-entry-posted credit 200.00 pending",
           "buyer spend-hold-released 10.00",
           "buyer spend-hold-released 5.00",
           "c opened",
@@ -997,7 +1000,7 @@ it.skipIf(!config)(
           { correlationId, ...wake("opened") },
           { correlationId, ...wake("ledger-entry-posted") },
           { correlationId, ...wake("ledger-entry-posted") },
-          { correlationId: "event", ...wake("ledger-entry-posted", "negative-balance-entered") },
+          { correlationId: "event", ...wake("ledger-entry-available-recorded", "ledger-entry-posted") },
         ]);
         await parity();
         console.info("w: commit wakes");
@@ -1598,6 +1601,163 @@ it.skipIf(!config)(
         ]);
         console.info("y: a dispute gives back what it took");
 
+        // A refund that returns the rest of what a sale credited takes the sale's own pending
+        // money first, in the same append, and only the balance after it all moves the standing.
+        const sold = (id: string, seller: string, data?: Parameters<typeof payout>[3]) =>
+          paid(id, [payout(id, seller, 1000, data)]);
+        const givesBack = (id: string, cents: number, total = cents, cap = 1000) =>
+          refunded(id, cents, attributed(id, cents, total, cap));
+        const posted = (account: string, name: string, data: Record<string, unknown>) =>
+          stored(
+            wallet(account),
+            "settlement.wallet.ledger-entry-posted",
+            entry(account, { ledgerEntryId: "led_" + name, ...data }),
+          );
+        const owes = async (account: string, amount: string) => {
+          await posted(account, "owed_" + account, { kind: "adjustment", direction: "debit", amount });
+          await stored(wallet(account), "settlement.wallet.negative-balance-entered", {
+            accountId: "acc_" + account,
+            balanceAmount: "-" + amount,
+            enteredAt: at(3),
+          });
+        };
+        // The wallet of `zc` owes 3.00 when its sale is paid, so only 7.00 waits.
+        await opened("zc");
+        await owes("zc", "3.00");
+        await sold("z1", "za", { shipping: 200 });
+        for (const [id, seller] of [
+          ["z2", "zb"],
+          ["z3", "zc"],
+          ["z4", "zd"],
+          ["z5", "ze"],
+          ["z6", "zf"],
+          ["z7", "zg"],
+          ["z8", "zh"],
+          ["z9", "zi"],
+          ["z10", "zj"],
+          ["z11", "zk"],
+          ["z12", "zl"],
+          ["z13", "zm"],
+        ] as const)
+          await sold(id, seller);
+        note("z-sold", await probe());
+        await ts();
+        await parity();
+        // The whole of `z5` and `z6` was debited before a refund took the sale's own money. The
+        // funds of `z6` were made available since.
+        const debited = { kind: "refund", direction: "debit", amount: "10.00" };
+        for (const [account, id] of [
+          ["ze", "z5"],
+          ["zf", "z6"],
+        ] as const) {
+          await posted(account, "refund_before_" + id, { ...debited, orderId: "ord_" + id, paymentId: "pay_" + id });
+          await stored(wallet(account), "settlement.wallet.negative-balance-entered", {
+            accountId: "acc_" + account,
+            balanceAmount: "-10.00",
+            enteredAt: at(3),
+          });
+        }
+        await stored(wallet("zf"), "settlement.wallet.ledger-entry-available-recorded", {
+          accountId: "acc_zf",
+          ledgerEntryId: "led_sale_pay_z6_ord_z6",
+          amount: "10.00",
+          availableAt: at(4),
+        });
+        await stored(wallet("zf"), "settlement.wallet.negative-balance-recovered", {
+          accountId: "acc_zf",
+          balanceAmount: "0.00",
+          recoveredAt: at(4),
+        });
+        // Two that owe for something else, the second in collections.
+        await owes("zg", "20.00");
+        await owes("zh", "20.00");
+        await stored(wallet("zh"), "settlement.wallet.negative-balance-collections-opened", {
+          accountId: "acc_zh",
+          balanceAmount: "-20.00",
+          negativeSince: at(3),
+          thresholdAmount: "20.00",
+          gracePeriodDays: 1,
+          openedAt: at(4),
+        });
+        // A support case that holds the funds of the sale, and a payout that is under way.
+        await insert(
+          `INSERT INTO settlement_support_holds (support_request_id,hold_id,order_id,buyer_account_id,seller_account_id,flow_type,status,active,opened_at,updated_at)
+            VALUES ('sup_z9','hold_z9','ord_z9','acc_buyer','acc_zi','refund','open',true,$1,$1)`,
+          [at(3)],
+        );
+        await posted("zj", "earned", { amount: "50.00" });
+        await posted("zj", "payout", { kind: "payout", direction: "debit", amount: "50.00", payoutId: "pyt_z10" });
+        await reserved("z11", "5.00");
+        await reserved("z12", "6.00");
+        const freeing = await size();
+        await givesBack("z1", 1200, 1200, 1200);
+        await givesBack("z2", 400);
+        await givesBack("z2", 600, 1000);
+        await givesBack("z3", 1000);
+        for (const id of ["z4", "z4", "z5", "z6", "z7", "z8", "z9", "z10"]) await givesBack(id, 1000);
+        // Support's refunds: the seller gives back all of one sale and a part of another, and
+        // the platform pays the rest.
+        await authorized("z11", "z11", 1000, 500);
+        await completed("z11", "z11", 1500, attributed("z11", 1500, 1500, 1500));
+        await authorized("z12", "z12", 400, 600);
+        await completed("z12", "z12", 1000, attributed("z12", 1000, 1000, 1000));
+        // A cent less than the sale.
+        await givesBack("z13", 999);
+        note("z", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        const free = " ledger-entry-available-recorded ";
+        expect(await moved(freeing)).toEqual([
+          "za" + free + "10.00",
+          "za" + free + "2.00",
+          "za ledger-entry-posted debit 12.00",
+          "zb ledger-entry-posted debit 4.00",
+          "zb negative-balance-entered -4.00",
+          "zb" + free + "10.00",
+          "zb ledger-entry-posted debit 6.00",
+          "zb negative-balance-recovered 0.00",
+          "zc" + free + "7.00",
+          "zc ledger-entry-posted debit 10.00",
+          "zc negative-balance-entered -3.00",
+          "zd" + free + "10.00",
+          "zd ledger-entry-posted debit 10.00",
+          "zd ledger-entry-posted debit 10.00",
+          "zd negative-balance-entered -10.00",
+          "ze" + free + "10.00",
+          "ze ledger-entry-posted debit 10.00",
+          "zf ledger-entry-posted debit 10.00",
+          "zf negative-balance-entered -10.00",
+          "zg" + free + "10.00",
+          "zg ledger-entry-posted debit 10.00",
+          "zh" + free + "10.00",
+          "zh ledger-entry-posted debit 10.00",
+          "zi" + free + "10.00",
+          "zi ledger-entry-posted debit 10.00",
+          "zj" + free + "10.00",
+          "zj ledger-entry-posted debit 10.00",
+          "zk" + free + "10.00",
+          "zk ledger-entry-posted debit 10.00",
+          "reserve-usd settled",
+          "zl ledger-entry-posted debit 4.00",
+          "zl negative-balance-entered -4.00",
+          "reserve-usd settled",
+          "zm ledger-entry-posted debit 9.99",
+          "zm negative-balance-entered -9.99",
+        ]);
+        // The payout comes back. What the refund took stays taken.
+        await posted("zj", "payout_returned", { kind: "payout", amount: "50.00" });
+        await givesBack("z10", 1);
+        note("z-returned", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        expect((await moved(freeing)).filter((line) => line.startsWith("zj ")).slice(2)).toEqual([
+          "zj ledger-entry-posted credit 50.00",
+          "zj ledger-entry-posted debit 0.01",
+        ]);
+        console.info("z: a refund of a whole sale takes the sale's own money first");
+
         // One whose second seller has a wallet nobody can read, so neither gets anything. It has
         // a pass of its own: the incumbent credits the first seller before it is refused, and
         // that spends a position.
@@ -1690,7 +1850,10 @@ it.skipIf(!config)(
         "c-allocations=h1 reconciled 4.00 10.00; h3 quarantined coverage-not-reserved; h4 quarantined coverage-not-reserved; h5 quarantined coverage-not-reserved",
         "x=applied 169 23",
         "y=applied 181 12",
-        "x-unread=applied 185 4",
+        "z-sold=applied 207 26",
+        "z=applied 224 17",
+        "z-returned=applied 225 1",
+        "x-unread=applied 229 4",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

@@ -2,7 +2,7 @@
 //! plans, and what `buildCheckoutDemandOptions` refuses of the lines a confirm keeps.
 
 use super::{
-    asked::Line,
+    asked::{Asked, Line, NO_PRODUCT},
     plan::{Ready, Take, most_of},
     search::Open,
     supply::Supply,
@@ -14,6 +14,7 @@ use serde_json::Value;
 pub const LIMIT_REACHED: &str = "Listing purchase limit reached for this customer account.";
 const TOO_FEW: &str = "Locked listing has insufficient quantity.";
 const NO_SUPPLY: &str = "No active supply can fulfill this product.";
+const UNCHECKED: &str = "We couldn't check this item right now. Try again shortly.";
 
 /// A line that cannot be sold.
 #[derive(Debug)]
@@ -29,18 +30,42 @@ pub struct Triage<'a> {
     pub unavailable: Vec<Unavailable<'a>>,
 }
 
-pub fn triage<'a>(supply: &Supply, lines: &'a [Line]) -> Result<Triage<'a>, Stop> {
-    let unavailable = |at: usize, reason: String| Unavailable {
+/// Why a line cannot be sold by itself.
+enum Not {
+    /// In words for the buyer.
+    Refused(&'static str),
+    /// It is not known whether it can be. The buyer is told that alone, and the log why.
+    Unchecked(Stop),
+}
+
+impl From<Stop> for Not {
+    fn from(stop: Stop) -> Self {
+        Self::Unchecked(stop)
+    }
+}
+
+pub fn triage<'a>(supply: &Supply, asked: &'a Asked) -> Result<Triage<'a>, Stop> {
+    let lines = &asked.lines;
+    let unavailable = |at: usize, reason: &str| Unavailable {
         key: lines[at].key(at),
         line: &lines[at],
-        reason,
+        reason: reason.to_owned(),
     };
     let (mut ready, mut not) = (Vec::new(), Vec::new());
     for (at, line) in lines.iter().enumerate() {
         match offered(supply, line) {
             Ok(locked) => ready.push((at, Ready { line, locked })),
-            Err(Stop::Refused(reason)) => not.push(unavailable(at, reason)),
-            Err(stop) => return Err(stop),
+            Err(Not::Refused(reason)) => not.push(unavailable(at, reason)),
+            Err(Not::Unchecked(stop)) => {
+                let line = unavailable(at, UNCHECKED);
+                tracing::warn!(
+                    checkout_session_id = asked.checkout,
+                    line_key = line.key,
+                    error = ?stop,
+                    "A checkout line could not be checked."
+                );
+                not.push(line);
+            }
         }
     }
     // Each line has enough stock on its own by now. Lines of one product share that stock, so they must
@@ -66,7 +91,7 @@ pub fn triage<'a>(supply: &Supply, lines: &'a [Line]) -> Result<Triage<'a>, Stop
             } else {
                 NO_SUPPLY
             };
-            not.push(unavailable(*at, reason.into()));
+            not.push(unavailable(*at, reason));
         }
     }
     Ok(Triage {
@@ -76,15 +101,17 @@ pub fn triage<'a>(supply: &Supply, lines: &'a [Line]) -> Result<Triage<'a>, Stop
 }
 
 /// The listing a line is locked to, or why the line cannot be sold by itself.
-fn offered(supply: &Supply, line: &Line) -> Result<Option<usize>, Stop> {
-    let refused = |reason| Err(Stop::refused(reason));
+fn offered(supply: &Supply, line: &Line) -> Result<Option<usize>, Not> {
+    let refused = |reason| Err(Not::Refused(reason));
     let Some(id) = &line.locked else {
         choosable(&line.options)?;
         let listings = supply.product(js::trim(&line.product))?;
         if most_of(supply, listings) < line.quantity {
             return refused(NO_SUPPLY);
         }
-        line.signature()?;
+        if js::trim(&line.product).is_empty() {
+            return refused(NO_PRODUCT);
+        }
         return Ok(None);
     };
     let Some(at) = supply.listing(id)? else {
@@ -103,7 +130,8 @@ fn offered(supply: &Supply, line: &Line) -> Result<Option<usize>, Stop> {
     Ok(Some(at))
 }
 
-/// `normalizeVersionSelection` of the supply reads, for what it throws alone.
+/// `normalizeVersionSelection` of the supply reads, for what it throws alone. It is logged, and no
+/// buyer reads it: the line is left out.
 fn choosable(options: &[Value]) -> Result<(), Stop> {
     for option in options {
         if option.is_null() {
@@ -205,18 +233,19 @@ pub fn settled<'a>(supply: &Supply, lines: &[&'a Line]) -> Result<Vec<Ready<'a>>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checkout::{asked::Asked, supply::tests::supply};
+    use crate::checkout::supply::tests::{supply, unread};
     use serde_json::json;
 
-    fn lines(lines: Value) -> Vec<Line> {
+    fn asked(lines: Value) -> Asked {
         let body = json!({ "checkoutSessionId": "chk_1", "sourceType": "buy-now", "lines": lines });
-        Asked::read(&body, false).unwrap().lines
+        Asked::read(&body, false).unwrap()
     }
 
     /// The keys of the lines that can be sold, and the others with the reason.
     fn told(supply: &Supply, given: Value) -> (Vec<String>, Vec<(String, String)>) {
-        let lines = lines(given);
-        let triage = triage(supply, &lines).unwrap();
+        let asked = asked(given);
+        let lines = &asked.lines;
+        let triage = triage(supply, &asked).unwrap();
         let place = |line: &Line| {
             lines
                 .iter()
@@ -240,7 +269,6 @@ mod tests {
         let supply = supply(&[json!({}), limited]);
         let locked = |id: &str, product: &str, quantity: f64| json!([{ "lockedListingId": id, "productId": product, "quantity": quantity }]);
         let open = |product: &str, quantity: Value, options: Value| json!([{ "productId": product, "quantity": quantity, "selectedOptions": options }]);
-        let function = "entry.optionId.trim is not a function";
         for (given, reason) in [
             (locked("lst_9", "p", 1.0), "Locked listing is unavailable."),
             (
@@ -252,25 +280,19 @@ mod tests {
             (open("p", json!(6), json!([])), NO_SUPPLY),
             (open("q", json!(1), json!([])), NO_SUPPLY),
             (open(" ", json!(1), json!([])), NO_SUPPLY),
-            (
-                open("p", json!(1), json!([null])),
-                "Cannot read properties of null (reading 'dimensionId')",
-            ),
+            (open("p", json!(1), json!([null])), UNCHECKED),
             (
                 open("p", json!(1), json!([{ "dimensionId": null }])),
-                "Cannot read properties of null (reading 'trim')",
+                UNCHECKED,
             ),
-            (
-                open("p", json!(1), json!(["x"])),
-                "Cannot read properties of undefined (reading 'trim')",
-            ),
+            (open("p", json!(1), json!(["x"])), UNCHECKED),
             (
                 open(
                     "p",
                     json!(1),
                     json!([{ "dimensionId": "d", "optionId": 1 }]),
                 ),
-                function,
+                UNCHECKED,
             ),
         ] {
             let (ready, not) = told(&supply, given);
@@ -279,6 +301,26 @@ mod tests {
         }
         assert_eq!(told(&supply, locked("lst_0", " p ", 4.0)).0, ["lst_0"]);
         assert_eq!(told(&supply, open("p", json!(5), json!([]))).0, ["p:0"]);
+    }
+
+    #[test]
+    fn what_cannot_be_read_stops_only_the_lines_that_need_it() {
+        let supply = supply(&[json!({}), json!({ "product_id": "q" })]);
+        let supply = unread(supply, "lst_1", "p");
+        let (ready, not) = told(
+            &supply,
+            json!([
+                { "cartLineId": "a", "productId": "p", "quantity": 1 },
+                { "cartLineId": "b", "lockedListingId": "lst_0", "productId": "p", "quantity": 1 },
+                { "cartLineId": "c", "lockedListingId": "lst_1", "productId": "q", "quantity": 1 },
+                { "cartLineId": "d", "productId": "q", "quantity": 1 },
+            ]),
+        );
+        assert_eq!(ready, ["b", "d"]);
+        assert_eq!(
+            not,
+            ["a", "c"].map(|key| (key.to_owned(), UNCHECKED.to_owned()))
+        );
     }
 
     #[test]
@@ -306,8 +348,8 @@ mod tests {
     fn a_kept_line_is_looked_up_again() {
         let supply = supply(&[json!({ "max_units_per_order": 1, "item_title": null })]);
         let told = |given: Value| {
-            let lines = lines(json!([given]));
-            let lines: Vec<&Line> = lines.iter().collect();
+            let asked = asked(json!([given]));
+            let lines: Vec<&Line> = asked.lines.iter().collect();
             let ready = settled(&supply, &lines);
             ready
                 .map(|ready| ready[0].locked)

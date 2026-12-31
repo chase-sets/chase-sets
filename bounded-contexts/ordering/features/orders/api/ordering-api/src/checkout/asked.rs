@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 const TOO_MANY: &str = "A checkout is limited to 250 products.";
 const MOST_LINES: usize = 250;
-const NO_PRODUCT: &str = "Product id is required.";
+pub const NO_PRODUCT: &str = "Product id is required.";
 const NO_QUANTITY: &str = "Checkout quantity must be a positive whole number.";
 const SOURCES: [&str; 2] = ["cart-checkout", "buy-now"];
 const OPTIONS: [&str; 3] = ["standard", "expedited", "priority"];

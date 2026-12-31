@@ -78,6 +78,10 @@ beforeEach(async () => {
 });
 import { createAccountCartRoutes } from "../../cart/api/route";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
+import { CheckoutCommandAttemptRefusal } from "../../command-attempts/api/cart-attempt";
+import { CheckoutEntryAttemptConflict } from "../../command-attempts/api/entry-attempt";
+import { SellListPreparationRefusedError } from "../../sell-list/api/handoff-contracts";
+import { OrderCartCleanupError } from "./session-cleanup";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { CheckoutSessionRow } from "../read-model/queries";
 import type { CheckoutObservabilityTelemetry } from "./checkout-observability-telemetry";
@@ -635,6 +639,16 @@ describe("checkout session routes", () => {
       await expect(refused.json()).resolves.toEqual({ error: { code: "a_code", message: "Choose another one." } });
     });
 
+    it.each([
+      new CheckoutCommandAttemptRefusal("Bulk cart adds are limited to 250 products.", "cart_attempt_too_large"),
+      new OrderCartCleanupError({}),
+      new SellListPreparationRefusedError(["risk-hold"]),
+    ])("keeps the code and words of every kind of refusal: %s", async (error) => {
+      const refused = await failSessionWrite(path, service, error);
+      expect([400, 409]).toContain(refused.status);
+      await expect(refused.json()).resolves.toMatchObject({ error: { code: error.code, message: error.message } });
+    });
+
     it("says in our words that another change was saved first", async () => {
       const error = Object.assign(new Error("Expected stream version 3, current 4."), { code: "concurrency_conflict" });
       const response = await failSessionWrite(path, service, error);
@@ -655,6 +669,13 @@ describe("checkout session routes", () => {
         error: { code: "validation_failed", message: "That didn't work. Check your checkout, then try again." },
       });
     });
+  });
+
+  it("refuses to start a checkout again with other details under the same key", async () => {
+    const [, path, service] = sessionWrites[0];
+    const refused = await failSessionWrite(path, service, new CheckoutEntryAttemptConflict());
+    expect(refused.status).toBe(409);
+    await expect(refused.json()).resolves.toMatchObject({ error: { code: "checkout_attempt_conflict" } });
   });
 
   it("emits signed-in buy checkout review telemetry without raw identifiers", async () => {

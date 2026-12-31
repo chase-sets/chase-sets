@@ -567,13 +567,13 @@ fn the_typescript_is_the_one_this_follows() {
             CART_ATTEMPTS,
             "async function decideBatch(",
             "\n  function baseResult(",
-            0xdbbe_6823_81e8_62ce,
+            0xba3b_ce24_9185_e5e3,
         ),
         (
             CART_ATTEMPTS,
             "function appendAll(",
             "\n  /**\n   * The owner lookup",
-            0x14cb_d249_6a65_8b97,
+            0x2025_eebe_b21a_83eb,
         ),
         (
             HISTORY,
@@ -621,7 +621,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "function errorBody(",
             "\nconst savedCheckoutInstrumentUnavailableCode",
-            0xb9ec_f881_21cf_3b47,
+            0x4680_f51e_b6c6_6915,
         ),
         (
             SESSION_ROUTES,
