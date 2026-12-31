@@ -285,17 +285,17 @@ describe("refund reservations survive a processor that fails or does not answer 
   }
 
   /** Records the order's cancellation. Nothing has read it yet. */
-  const recordCancellation = (orderId: string) =>
+  const recordCancellation = (orderId: string, reason = "seller-cannot-fulfill") =>
     append("ordering", orderStream(orderId), [
       {
         eventType: "ordering.order.cancelled",
-        payload: { orderId, reason: "seller-cannot-fulfill", cancelledAt: now },
+        payload: { orderId, reason, cancelledAt: now },
       },
     ]);
 
   /** Records the order's cancellation, which Payments has read by the time the refund is decided. */
-  async function cancelOrder(orderId: string) {
-    await recordCancellation(orderId);
+  async function cancelOrder(orderId: string, reason?: string) {
+    await recordCancellation(orderId, reason);
     await buildPaymentsOrderInputProjectionHandlers(pools.payments)["ordering.order.cancelled"]!({
       data: { orderId, cancelledAt: now },
     } as never);
@@ -1309,6 +1309,21 @@ describe("refund reservations survive a processor that fails or does not answer 
         .map((event) => event.amount),
     ).toEqual(["4.00", "6.00"]);
     expect(await errors(supportKey)).toEqual({ poison: [], blocked: [] });
+    expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
+  });
+
+  it("refunds nothing more when an order is closed because it was refunded in full", async () => {
+    const orderId = "ord_synthetic_closed";
+    await prepareOrder(orderId, "10.00");
+    const { runner } = mount();
+    await resolveSupportRequest("sup_synthetic_closed", orderId);
+    await drainSubscriptionRunners([runner(supportKey)]);
+    expect(sends.map((send) => send.amount)).toEqual(["10.00"]);
+
+    await cancelOrder(orderId, "support-cancel-order");
+    await drainSubscriptionRunners([runner(cancellationKey)]);
+    expect(sends).toHaveLength(1);
+    expect((await cancellationEffect(orderId))?.status).toBe("skipped");
     expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
   });
 

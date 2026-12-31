@@ -12573,6 +12573,18 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_packed" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_new" => order(rest, "ready-for-fulfillment", Some("fulfillment-pending")),
         "ord_unshipped" => order(rest, "ready-for-fulfillment", Some("shipment-cancelled")),
+        "ord_refunding" | "ord_refunded" | "ord_refunded_part" => {
+            let mut sent = order(rest, "cancelled", Some("already-cancelled"));
+            let made = rest == "ord_refunded";
+            let earlier = if rest == "ord_refunded_part" { "12.50" } else { "0.00" };
+            sent["cancelled_at"] = "2026-10-26T12:00:00.000Z".into();
+            sent["cancellation_reason"] = "support-cancel-order".into();
+            sent["money_timeline"]["refunds"] = json!([{ "refund_id": "rfd_3", "amount": "57.32", "currency_code": "USD",
+                "status": if made { "issued" } else { "requested" }, "requested_at": "2026-10-26T11:00:00.000Z",
+                "issued_at": made.then_some("2026-10-26T11:05:00.000Z") }]);
+            sent["money_timeline"]["refunded_amount"] = if made { "57.32" } else { earlier }.into();
+            sent
+        }
         "ord_part" | "ord_arrived" => {
             let mut sent = order(rest, "ready-for-fulfillment", Some("fulfillment-started"));
             sent["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
@@ -13218,6 +13230,27 @@ async fn cancelling_redirects_to_the_order_read_after_it_and_a_late_read_reads_a
         "{html}"
     );
     assert!(html.contains("data-corten-read-again"), "{html}");
+}
+
+#[tokio::test]
+async fn a_cancelled_order_says_what_became_of_the_money() {
+    let pilot = Pilot::new().await;
+    for (path, says) in [
+        ("/account/purchases/ord_refunding", "We\u{2019}re refunding $57.32. This page will show when it\u{2019}s sent."),
+        ("/account/purchases/ord_refunded", "We sent your refund of $57.32."),
+        ("/account/sales/ord_refunding", "Don\u{2019}t send anything for it."),
+        // An earlier partial refund is not the cancelled order's own, which is still on its way.
+        ("/account/sales/ord_refunded_part", "Don\u{2019}t send anything for it."),
+        ("/account/sales/ord_refunded", "We refunded the buyer in full. Don\u{2019}t send anything for it."),
+    ] {
+        let user = if path.contains("sales") { "merchant" } else { "shopper" };
+        let (status, _, html) = pilot.send(get(path, Some(user))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(&format!("Order cancelled Cancelled Oct 26, 2026. {says}")), "{path}: {shown}");
+        assert!(!shown.contains("If you had already paid"), "{path}: {shown}");
+        assert_eq!(shown.contains("refunded the buyer in full"), path == "/account/sales/ord_refunded", "{path}: {shown}");
+    }
 }
 
 #[tokio::test]

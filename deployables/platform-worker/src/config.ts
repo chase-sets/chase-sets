@@ -162,6 +162,8 @@ export type PlatformWorkerConfig = Readonly<{
    * `small` a second one that has little to do and shares no database with the first.
    */
   nativeTurns: "one" | "small";
+  /** Whether the native host sends its own log lines to this worker's collector. */
+  nativeTelemetry: "off" | "native";
   /**
    * Direct (session) URLs for the app roles the native host binds, by context.
    * The query URLs go through transaction pools, which the host cannot verify
@@ -573,6 +575,7 @@ export function loadConfig(): PlatformWorkerConfig {
     nativeIdleCheck,
     nativeScheduler,
     nativeTurns: loadNativeTurns(process.env.WORKER_NATIVE_TURNS, nativeScheduler),
+    nativeTelemetry: loadNativeTelemetryMode(process.env.WORKER_NATIVE_TELEMETRY, discoveryCategoryHost),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -966,6 +969,18 @@ export function loadNativeTurns(value: string | undefined, scheduler: "off" | "n
     throw new Error("WORKER_NATIVE_TURNS must be one or small.");
   }
   return scheduler === "native" ? turns : "one";
+}
+
+/** Whether the category host's process says for itself what it does, so it needs that host. */
+export function loadNativeTelemetryMode(value: string | undefined, categoryHost: "off" | "native"): "off" | "native" {
+  const mode = value?.trim() || "off";
+  if (mode !== "off" && mode !== "native") {
+    throw new Error("WORKER_NATIVE_TELEMETRY must be off or native.");
+  }
+  if (mode === "native" && categoryHost !== "native") {
+    throw new Error("WORKER_NATIVE_TELEMETRY=native requires WORKER_DISCOVERY_CATEGORY_HOST=native.");
+  }
+  return mode;
 }
 
 /** The picker projection rides the category host's process too, so it needs that host. */

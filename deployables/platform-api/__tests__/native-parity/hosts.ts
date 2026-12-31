@@ -173,6 +173,8 @@ export function composeTypeScriptApi(
     controlPlane,
     workSignalStore,
     hostPorts: {
+      // As the native host is told.
+      deploymentEnvironment: "test",
       capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(
         process.env.SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON,
         {
