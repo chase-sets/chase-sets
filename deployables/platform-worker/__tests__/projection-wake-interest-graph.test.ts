@@ -128,8 +128,12 @@ const NOTIFICATIONS_FULFILLMENT_TARGET = {
   eventTypes: ["fulfillment.shipment.dispatched", "fulfillment.shipment.delivered"],
 } as const;
 
-// Two reactions that a read waits for without declaring it, each with the group that shows what it did.
-const SHOWN_BY = { "reserve-outcome": "payment-orders", "payment-capture": "order-page" } as const;
+// Three reactions that a read waits for without declaring it, each with the group that shows what it did.
+const SHOWN_BY = {
+  "order-reserve": "reserve-outcome",
+  "reserve-outcome": "payment-orders",
+  "payment-capture": "order-page",
+} as const;
 
 describe("platform worker projection wake interest graph", () => {
   it("gives the native groups that reads wait for their first turns before the others", () => {
@@ -181,7 +185,10 @@ describe("platform worker projection wake interest graph", () => {
         "allocation",
       ]);
     }
-    // They move no other group, and a worker that lists neither keeps its order.
+    // Also while the step between is not on this host.
+    const without = order(names.filter((name) => name !== "reserve-outcome"));
+    expect(without[without.indexOf("payment-orders") - 1]).toBe("order-reserve");
+    // They move no other group, and a worker that lists none of them keeps its order.
     const others = names.filter((name) => !(name in SHOWN_BY));
     expect(all).toHaveLength(names.length);
     expect(all.filter((name) => !(name in SHOWN_BY))).toEqual(order(others));
