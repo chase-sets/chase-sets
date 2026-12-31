@@ -75,6 +75,7 @@ import {
 } from "../read-model/queries";
 import { buildChannelListingStateProjectionHandlers } from "../read-model/state-projection";
 import { createChannelListingPublicationApplication } from "./listing-publication-application";
+import { readListingsAwaitingCreation } from "../read-model/facts-checkpoints";
 import {
   CHANNEL_STOCK_ALLOCATION_BUFFER_POLICY_FALLBACK,
   type ChannelStockAllocationBufferPolicyValue,
@@ -428,13 +429,15 @@ export function createChannelListingCompositionRuntime(
       if (input.externalListingId !== null)
         events.push({ type: "channels.channel-listing.existing-managed", data: row(input.externalListingId) });
       const state = events.reduce(evolveChannelListing, loaded.state);
-      const desired = await listingPublication.decideDesiredState(
-        { connectionId: input.connectionId, listingId: input.listingId },
-        state,
-        loaded.version + events.length + 1,
-        deps.db,
-      );
-      if (desired.kind === "append") events.push(desired.event);
+      if (!(await readListingsAwaitingCreation(deps.db, [input.listingId])).has(input.listingId)) {
+        const desired = await listingPublication.decideDesiredState(
+          { connectionId: input.connectionId, listingId: input.listingId },
+          state,
+          loaded.version + events.length + 1,
+          deps.db,
+        );
+        if (desired.kind === "append") events.push(desired.event);
+      }
       try {
         const stored = await linkRepository.append({
           streamId,
@@ -609,7 +612,9 @@ export function createChannelListingCompositionRuntime(
         limit: input.limit + 1,
       });
       const page = listingIds.slice(0, input.limit);
+      const awaited = await readListingsAwaitingCreation(deps.db, page);
       for (const listingId of page) {
+        if (awaited.has(listingId)) continue;
         const recorded = await services.recordChannelListingDesiredState(
           { connectionId: state.connectionId!, listingId },
           context,

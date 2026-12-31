@@ -299,7 +299,51 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     expect(await wantedCount()).toBe(before);
   });
 
-  function createRunners(): readonly ContextSubscriptionRunner[] {
+  it("leaves a new listing to its creation while that waits, whatever else asks for it", async () => {
+    await onSale("one");
+    await list("new");
+    await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
+    await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
+
+    // As when the wait of one source no longer holds the others.
+    await append("inventory", "inventory.item-item-one", "inventory.item.adjusted", {
+      itemId: "item-one",
+      quantityDelta: -1,
+    });
+    await drain(facts.filter((runner) => runner.sourceContextName === "inventory"));
+    await drain(reaction.filter((runner) => ["inventory", "channels"].includes(runner.sourceContextName)));
+    expect(await composed("new")).toEqual([]);
+    expect(await queued("new")).toBeNull();
+    expect(await queued("one")).toMatchObject({ quantity: 9 });
+
+    await settle();
+    expect(await composed("new")).toEqual(["channels.channel-listing.desired-state-changed"]);
+    expect(await queued("new")).toEqual({ kind: "publish", quantity: 10 });
+    expect(await wanted("new")).toMatchObject({ categoryKey: "trading-cards" });
+  });
+
+  it("never queues a new listing whose category the seller left out, though the category comes late", async () => {
+    // A channel that keeps its own category: only the seller's list of categories holds the listing back.
+    reaction = createRunners({
+      ...syntheticProfile,
+      category: { ...syntheticProfile.category, mode: "snapshot-preserved" },
+      requiresProviderProductReference: false,
+      requiresProviderCatalogItemReference: false,
+    }).filter((runner) => runner.projectionName === REACTION);
+    await connect();
+    await saveSettings();
+    await settle();
+    await list("new", { published: true, category: "figures" });
+    await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
+    await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
+    await drain(reaction.filter((runner) => ["inventory", "channels"].includes(runner.sourceContextName)));
+    await settle();
+
+    expect(await queued("new")).toBeNull();
+    expect(await composed("new")).toEqual(["channels.channel-listing.publication-blocked"]);
+  });
+
+  function createRunners(profile = syntheticProfile): readonly ContextSubscriptionRunner[] {
     const eventStore = createPostgresEventStore({ pool: pools.channels });
     const services = {
       ...channelsModule.createServices(pools.channels, {
@@ -311,7 +355,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
         eventStore,
         transactionalEventStore: eventStore,
         db: pools.channels,
-        profiles: createChannelCompositionProfileRegistry([syntheticProfile]),
+        profiles: createChannelCompositionProfileRegistry([profile]),
       }),
     };
     return (channelsModule.buildSubscriptions?.(services) ?? [])
@@ -357,6 +401,15 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await append("catalog", `catalog.item-imported-${card}`, "catalog.catalog-item.category-assigned", {
       categoryId: "cards",
     });
+  }
+  /** What was decided about the listing's channel so far. */
+  async function composed(listing: string) {
+    const result = await pools.channels.query<{ event_type: string }>(
+      `SELECT event_type FROM event_store_events
+       WHERE event_type LIKE 'channels.channel-listing.%' AND payload->>'listingId'=$1 ORDER BY global_position`,
+      [listing],
+    );
+    return result.rows.map((row) => row.event_type);
   }
   /** What the listing's channel is to be sent next. */
   async function queued(listing: string) {
@@ -471,9 +524,14 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
       },
     );
   }
-  async function list(listing: string, options: Readonly<{ published: boolean }> = { published: true }) {
+  async function list(
+    listing: string,
+    options: Readonly<{ published: boolean; category?: string }> = { published: true },
+  ) {
     const catalogItem = `catalog.item-card-${listing}`;
-    await append("catalog", catalogItem, "catalog.catalog-item.category-assigned", { categoryId: "cards" });
+    await append("catalog", catalogItem, "catalog.catalog-item.category-assigned", {
+      categoryId: options.category ?? "cards",
+    });
     await append("catalog", catalogItem, "catalog.catalog-item.external-product-reference-linked", {
       providerKey: "synthetic-provider",
       externalKey: `sku:${listing}`,

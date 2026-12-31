@@ -1,30 +1,17 @@
 import {
-  createCheckpointKey,
   createProjectionDependencyWaitError,
   requireProjectionAppliedEvent,
 } from "@chase-sets/bounded-context-runtime";
 import { extractIdFromStreamId } from "@chase-sets/event-core";
 import { resolveProjectionDb, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import contextManifest from "../../../context.json" with { type: "json" };
+import {
+  factsProjection,
+  LISTING_STREAM_PREFIX,
+  reactionCheckpointKey,
+  type FactsSource,
+} from "../read-model/facts-checkpoints";
 import { CATALOG_ITEM_STREAM_PREFIX } from "../read-model/facts-projection";
-
-/** The projection that writes what a listing is composed from, for each context the facts come from. */
-const FACTS_PROJECTIONS = {
-  marketplace: "channel-marketplace-publication-facts",
-  catalog: "channel-catalog-publication-facts",
-  inventory: "channel-inventory-publication-facts",
-  channels: "channel-owned-publication-state",
-} as const;
-
-/** Where the reaction itself stands with Catalog's events. */
-const REACTION_CATALOG_KEY = createCheckpointKey({
-  projectionName: "channel-listing-desired-state-reaction",
-  sourceContextName: "catalog",
-  subscriptionVersion: 1,
-});
-
-const LISTING_STREAM_PREFIX = "marketplace.listing-";
 
 /** How far the facts of the checkpoint $2 are written down, by its recovery marker too. */
 const APPLIED_THROUGH = `COALESCE((SELECT LEAST(checkpoint.last_global_position,marker.last_global_position)
@@ -54,7 +41,7 @@ const REACTION_OUTPUT = ["channels.channel-listing.", "channels.channel-listing-
  * The groups that write the facts wait for nothing here, so the two cannot wait for each other.
  */
 export function afterPublicationFacts(
-  sourceContextName: keyof typeof FACTS_PROJECTIONS,
+  sourceContextName: FactsSource,
   handlers: ProjectorHandlerMap,
   db: PgQueryable,
 ): ProjectorHandlerMap {
@@ -81,20 +68,6 @@ export function afterPublicationFacts(
       ];
     }),
   );
-}
-
-function factsProjection(sourceContextName: keyof typeof FACTS_PROJECTIONS) {
-  const projectionName = FACTS_PROJECTIONS[sourceContextName];
-  const subscription = contextManifest.eventSubscriptions.find(
-    (entry) => entry.sourceContextName === sourceContextName && entry.projectionName === projectionName,
-  );
-  if (!subscription?.eventTypes) throw new Error(`Channels declares no ${projectionName} subscription.`);
-  const { subscriptionVersion, eventTypes } = subscription;
-  return {
-    projectionName,
-    checkpointKey: createCheckpointKey({ projectionName, sourceContextName, subscriptionVersion }),
-    eventTypes,
-  };
 }
 
 /** Whether any seller has a listing of the Catalog Item, with or without a channel to send it to. */
@@ -133,7 +106,7 @@ async function requirePassedCatalogEvents(
        (SELECT first_blocked_global_position-1 FROM event_projection_blocked_streams
         WHERE projection_key=$2 AND stream_id=$3 AND state IN ('blocked','retrying')))
      ORDER BY global_position DESC LIMIT 1`,
-    [REACTION_CATALOG_KEY, projection.checkpointKey, streamId],
+    [reactionCheckpointKey("catalog"), projection.checkpointKey, streamId],
   );
   const [last] = passed.rows;
   if (!last) {
@@ -141,7 +114,7 @@ async function requirePassedCatalogEvents(
     const trimmed = await db.query(
       `SELECT 1 WHERE ${APPLIED_THROUGH}<
          (SELECT min(global_position) FROM event_subscription_applications WHERE projection_key=$1)`,
-      [REACTION_CATALOG_KEY, projection.checkpointKey],
+      [reactionCheckpointKey("catalog"), projection.checkpointKey],
     );
     if (trimmed.rows.length === 0 || (await isWrittenDown(db, catalogItemId, "0"))) return;
     throw createProjectionDependencyWaitError(
