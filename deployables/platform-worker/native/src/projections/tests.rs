@@ -3294,6 +3294,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+    use chase_sets_channels_ebay_listing_comparison_runner::postgres as ebay_comparison;
     use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
     use chase_sets_channels_ebay_listing_stock_runner::postgres as ebay_stock;
     use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
@@ -3587,6 +3588,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_stock::ListingStock::SCHEDULE.name,
                 "job:channels.ebay-listing-stock.lane-1.run"
+            ),
+            (
+                ebay_comparison::ListingComparison::SCHEDULE.name,
+                "channels.ebay-listing-comparison.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,

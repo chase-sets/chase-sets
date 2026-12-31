@@ -93,7 +93,7 @@ export async function unasked(bench: Bench) {
     ["a pending status", "ignored", { status: "pending" }, {}],
     ["a status to be confirmed", "ignored", { status: "requires_action" }, {}],
     ["a failure", "ignored", { status: "failed", failure_reason: "unknown" }, {}],
-    ["the name of nobody's payment", "handler-failure", {}, { payment_id: id("pay", 1) }],
+    ["the name of nobody's payment", "handler-failure", {}, { payment_id: namesOf(1_234).payment }],
   ] as const satisfies readonly (readonly [string, Outcome, Row, Row])[])
     await case_(`with ${name}`, outcome, (n) => refund(n, change, metadata));
   await case_("by its name at Stripe", "taken", (n) => refund(n, {}, { payment_id: null }));
