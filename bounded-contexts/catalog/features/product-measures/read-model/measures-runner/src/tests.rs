@@ -317,10 +317,7 @@ fn the_statements_are_the_incumbent_text() {
         runtime.matches("catalog_resolved_product_measures").count(),
         2
     );
-    assert_eq!(
-        runtime.matches("catalog_item_product_measures").count(),
-        2
-    );
+    assert_eq!(runtime.matches("catalog_item_product_measures").count(), 2);
     assert!(runtime.contains(&format!("await db.query(`{DELETE_SQL}`, [catalogItemId]);")));
     assert!(runtime.contains(
         "[measure.productId, catalogItemId, JSON.stringify(measure.selectedOptions), JSON.stringify(measure)],"
@@ -328,8 +325,9 @@ fn the_statements_are_the_incumbent_text() {
     assert!(runtime.contains("for (const measure of resolvedProducts) {"));
     // The item's one row follows the products, from the products the loop iterated.
     let at = |text: &str| runtime.find(text).unwrap();
-    let listed =
-        at("  const written: ProductMeasureSnapshot[] = [];\n  for (const measure of resolvedProducts) {\n");
+    let listed = at(
+        "  const written: ProductMeasureSnapshot[] = [];\n  for (const measure of resolvedProducts) {\n",
+    );
     let pushed = at("    written.push(measure);\n  }\n");
     let removed = at(&format!(
         "  await db.query(`{ITEM_DELETE_SQL}`, [catalogItemId]);\n"
