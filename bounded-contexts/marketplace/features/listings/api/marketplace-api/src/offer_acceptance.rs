@@ -79,7 +79,12 @@ pub async fn preview(
     query: &Query,
 ) -> Result<Answer, Failed> {
     let listing = query.get("listingId").unwrap_or_default();
-    match quoted(db, terms, seller, id, listing).await {
+    let quote = async {
+        let id = named(id, "off_", "offerId")?;
+        let listing = named(listing, "lst_", "listingId")?;
+        quoted(db, terms, seller, id, listing).await
+    };
+    match quote.await {
         Ok(quote) => Ok(Answer::ok(quote)),
         Err(why) => refused(why.into()),
     }
@@ -122,8 +127,6 @@ pub async fn quoted(
     id: &str,
     listing: &str,
 ) -> Result<Value, Unpriced> {
-    let id = named(id, "off_", "offerId")?;
-    let listing = named(listing, "lst_", "listingId")?;
     known(id, listing)?;
     let found = offers::match_for(db, seller, id, listing, true).await?;
     let found = found.ok_or(Stop::Refused(MISSING))?;
