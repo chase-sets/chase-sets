@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
@@ -17,6 +17,7 @@ import {
   recordRealtimeProjectionPatch,
   realtimeOutboxSchemaSql,
 } from "./realtime";
+import { executeRetentionSweepBatch, platformControlRetentionSweeps } from "./retention-sweep";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -470,7 +471,14 @@ describe("realtime stream limiter Postgres integration", () => {
 
   const createLimiter = () => createPostgresRealtimeStreamLimiter({ pool: pools.streams });
 
-  it("holds both limits while streams open and close at the same time, and ends with the counters right", async () => {
+  const counterSweep = platformControlRetentionSweeps.find(
+    (sweep) => sweep.tableName === "platform_realtime_stream_counters",
+  )!;
+
+  it.each([
+    ["and ends with the counters right", 40, false],
+    ["also while unused counters are swept", 10, true],
+  ])("holds both limits while streams open and close, %s", { timeout: 30_000 }, async (_, cycles, sweeping) => {
     const limiter = createLimiter();
     // The first opens all find these, and each takes the rows of four accounts.
     await pools.streams.query(
@@ -486,10 +494,20 @@ describe("realtime stream limiter Postgres integration", () => {
       expect([...open.values()].reduce((sum, streams) => sum + streams, 0)).toBeLessThanOrEqual(tight.maxActiveStreams);
     };
 
+    // Without its age limit, so that it meets the rows these opens use.
+    const sweep = { ...counterSweep, predicateSql: counterSweep.predicateSql.replace("'1 day'", "'0 days'") };
+    let swept = 0;
+    let busy = sweeping;
+    const sweeper = (async () => {
+      while (busy) {
+        swept += await executeRetentionSweepBatch(pools.streams, sweep);
+      }
+    })();
+
     let admitted = 0;
     await Promise.all(
       Array.from({ length: 8 }, async (_, worker) => {
-        for (let cycle = 0; cycle < 40; cycle += 1) {
+        for (let cycle = 0; cycle < cycles; cycle += 1) {
           const connectionKey = `account:acc_${(worker + cycle) % 4}`;
           const lease = await limiter.acquire({ ...tight, connectionKey });
           if (lease) {
@@ -501,20 +519,51 @@ describe("realtime stream limiter Postgres integration", () => {
           }
         }
       }),
-    );
+    ).finally(() => (busy = false));
+    await sweeper;
     expect(admitted).toBeGreaterThan(0);
+    expect(swept > 0).toBe(sweeping);
 
     const next = await limiter.acquire({ ...tight, connectionKey: "account:acc_0" });
     expect(next?.activeConnectionCount).toBe(1);
-    expect(await storedCounters()).toEqual({
+    // A row the sweep deleted stands for no stream, like a zero.
+    const unused = { "connection:account:acc_1": 0, "connection:account:acc_2": 0, "connection:account:acc_3": 0 };
+    expect({ ...unused, ...(await storedCounters()) }).toEqual({
+      ...unused,
       global: 1,
       "connection:account:acc_0": 1,
-      "connection:account:acc_1": 0,
-      "connection:account:acc_2": 0,
-      "connection:account:acc_3": 0,
     });
     await next?.release();
-  }, 30_000);
+  });
+
+  it("admits one of two opens at the limit that both wait for a counter the sweep is deleting", async () => {
+    await pools.streams.query(
+      `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
+       VALUES ('connection:account:acc_1', 0, now() - interval '2 days')`,
+    );
+    const sweeper = await pools.streams.connect();
+    try {
+      await sweeper.query("BEGIN");
+      expect(await executeRetentionSweepBatch(sweeper, counterSweep)).toBe(1);
+      const opening = Promise.all(
+        Array.from({ length: 2 }, () => createLimiter().acquire({ ...limits, maxActiveStreamsPerConnectionKey: 1 })),
+      );
+      await vi.waitFor(async () => {
+        const waiting = await pools.streams.query(
+          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        );
+        expect(waiting.rowCount).toBe(2);
+      }, 10_000);
+      await sweeper.query("COMMIT");
+
+      const opened = (await opening).filter((lease) => lease !== null);
+      expect(opened).toHaveLength(1);
+      expect(await storedCounters()).toEqual({ global: 1, "connection:account:acc_1": 1 });
+      await opened[0]?.release();
+    } finally {
+      await cleanupOpenClient(sweeper, false);
+    }
+  });
 
   it("admits an account whose stored counters are too high while it has no stream open", async () => {
     await pools.streams.query(
