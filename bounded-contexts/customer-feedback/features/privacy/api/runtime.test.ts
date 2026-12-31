@@ -76,7 +76,7 @@ describe("Customer Feedback retention runtime", () => {
       expect.objectContaining({
         type: "RedactCsatResponse",
         scope: "all-sensitive",
-        idempotencyKey: "customer-feedback-privacy.v1:csatinv_01",
+        idempotencyKey: "customer-feedback-privacy.v1:csatinv_01:all-sensitive",
       }),
       context,
     );
@@ -180,5 +180,30 @@ describe("Customer Feedback retention runtime", () => {
       follow_up_consent_subject_account_id: null,
     });
     expect(JSON.stringify(response)).not.toContain("projection has not caught up");
+  });
+
+  it("does not show text that is redacted between its two reads", async () => {
+    // The redaction is stored as soon as the first read is done; the page has not caught up with it yet.
+    let redacted = false;
+    const runtime = createCustomerFeedbackPrivacyRuntime({
+      pool: { connect: vi.fn() } as never,
+      db: {
+        query: vi.fn(async (sql: string) => {
+          if (!sql.includes("FROM customer_feedback_csat_invitations")) return { rows: [] };
+          redacted = true;
+          return { rows: [{ invitation_id: "csatinv_01", comment: "just redacted", follow_up_consent: false }] };
+        }),
+      } as never,
+      invitations: {
+        readAuthoritativePrivacyByInvitationId: vi.fn(async () => {
+          const redactedScopes = redacted ? ["all-sensitive"] : [];
+          redacted = true;
+          return { redactedScopes, privacyHold: null };
+        }),
+      } as never,
+    });
+
+    const response = await runtime.readSensitiveResponse("csatinv_01", "usr_security", "2026-07-14T00:00:00.000Z");
+    expect(response).toMatchObject({ comment: null });
   });
 });

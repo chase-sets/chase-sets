@@ -128,12 +128,14 @@ impl Ownership {
     }
 
     /// Leaves a route to the TypeScript API because of another setting. Here it does not matter
-    /// whether an enabled context has it.
-    pub fn hand_back(&mut self, method: &Method, path: &str) {
-        for route in &mut self.routes {
+    /// whether an enabled context has it. False where it was not answered here before.
+    pub fn hand_back(&mut self, method: &Method, path: &str) -> bool {
+        let named = |route: &&mut Route| {
             let rule = route.owned.rule;
-            route.handed_back |= rule.method == *method && rule.path == path;
-        }
+            !route.handed_back && rule.method == *method && rule.path == path
+        };
+        let route = self.routes.iter_mut().find(named);
+        route.map(|route| route.handed_back = true).is_some()
     }
 
     /// Answers here what a context relays only for want of a setting.

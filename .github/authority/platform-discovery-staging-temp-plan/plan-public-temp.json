@@ -1,7 +1,0 @@
-{
-  "name:Read the exact staging Discovery TEMP plan": {
-    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops",
-    "SPACES_ACCESS_ID": "spaces-evidence",
-    "SPACES_SECRET_KEY": "spaces-evidence"
-  }
-}

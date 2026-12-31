@@ -24,7 +24,7 @@ pub struct FacetSummary {
     pub top_values: Vec<FacetValueRow>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct FacetGroup {
     pub kind: FacetKind,
     pub id: String,

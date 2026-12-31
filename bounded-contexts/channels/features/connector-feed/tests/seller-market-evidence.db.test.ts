@@ -338,6 +338,29 @@ describeDb("seller market evidence admission", () => {
     expect((await ingest(evidenceSubmission(request))).status).toBe(403);
   });
 
+  it("publishes the other withdrawals when one that was already published is queued again", async () => {
+    const [first, again, last] = [1, 2, 3].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+    const queue = (...subjects: (string | undefined)[]) =>
+      h.db.query(
+        `INSERT INTO channel_seller_market_evidence_pending_withdrawals (subject,reason)
+         SELECT unnest($1::uuid[]),'disconnected'`,
+        [subjects],
+      );
+    const published = async () =>
+      (
+        await h.db.query<{ stream_id: string }>(
+          `SELECT stream_id FROM event_store_events
+           WHERE event_type='channels.seller-market-evidence.withdrawn' ORDER BY stream_id`,
+        )
+      ).rows.map((row) => row.stream_id.slice(-36));
+    await queue(again);
+    await h.services.connectorFeed.publishSellerMarketEvidenceWithdrawals();
+    await queue(first, again, last);
+    await h.services.connectorFeed.publishSellerMarketEvidenceWithdrawals();
+    expect(await published()).toEqual([first, again, last]);
+    expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_pending_withdrawals")).rows).toEqual([]);
+  });
+
   it("closes the account for good: deletes its requests, pseudonyms and binding and refuses it later", async () => {
     const request = await issue();
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
