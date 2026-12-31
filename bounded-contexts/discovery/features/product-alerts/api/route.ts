@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { createPolicyBackedRateLimiter, type RateLimitRuleResolver } from "@chase-sets/http/rate-limit";
 import { Hono, type Context } from "hono";
@@ -64,7 +65,7 @@ function parseSelectedOptions(value: unknown) {
 
 function requireAnonymousProductAlertOwnerId(c: Context<DiscoveryApiEnv>) {
   const value = c.req.header("x-discovery-anonymous-product-alert-id")?.trim() ?? "";
-  return value.startsWith("anon_") ? value : null;
+  return isGuestOwnerId(value) ? value : null;
 }
 
 function anonymousRequestRateLimitedResponse(retryAfterSeconds: number) {

@@ -3,7 +3,7 @@
 
 use crate::{
     NAME,
-    attempts::{self, ANONYMOUS, ENTRY, SELL_LIST},
+    attempts::{self, ENTRY, SELL_LIST},
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
@@ -833,7 +833,7 @@ fn attempt_owner(call: &Call) -> Option<String> {
 fn owner(call: &Call, header: &str) -> Option<String> {
     let named = call.header(header)?;
     let owner = js::trim(&named);
-    owner.starts_with(ANONYMOUS).then(|| owner.to_owned())
+    coerce::is_guest(owner).then(|| owner.to_owned())
 }
 
 fn unhandled() -> Failed {
@@ -1085,6 +1085,7 @@ mod tests {
         for owner in [
             None,
             Some((LIST_OWNER, "acc_1")),
+            Some((LIST_OWNER, " anon_ ")),
             Some((CART_OWNER, "anon_1")),
         ] {
             let told = answered(rule(GUEST_LIST), &[], "", owner).await.unwrap();
@@ -1092,6 +1093,7 @@ mod tests {
         }
         for (kind, owner) in [
             ("cart.commands", None),
+            ("cart.commands", Some((CART_OWNER, "anon_"))),
             ("cart.commands", Some((LIST_OWNER, "anon_1"))),
             ("sell-list-line", Some((CART_OWNER, "anon_1"))),
             ("sell-list-line", Some((LIST_OWNER, "acc_1"))),

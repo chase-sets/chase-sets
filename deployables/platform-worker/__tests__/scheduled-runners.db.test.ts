@@ -632,6 +632,13 @@ describeDatabase("registered platform-worker scheduled runners", () => {
         vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
         // Each mounted scenario has its own complete policy history, with no fallback documents.
         await services.policies.createPolicyDocumentWithId(entry.definition, document, params, context);
+        // No policy projection runs here, and only a document it shows can be put back in force.
+        await db.query(
+          `INSERT INTO platform_policy_documents (document_id, policy_key, context_name, schema_summary, status, value,
+             effective_from, effective_until, created_at, updated_at, stream_version)
+           VALUES ($1, $2, 'platform-operations', '', 'active', $3, $4, NULL, $4, $4, 1)`,
+          [document, entry.policyKey, JSON.stringify(value), params.effectiveFrom],
+        );
         await db.query(
           `INSERT INTO platform_operations_seller_compliance_sales
         (payment_id,order_id,seller_account_id,sale_state,occurred_at,currency_code,item_gross_cents,marketplace_sales_fee_cents,seller_item_net_cents,classification_inputs,change_sequence,recorded_at,changed_at)

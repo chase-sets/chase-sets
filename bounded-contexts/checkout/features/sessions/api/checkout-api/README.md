@@ -58,7 +58,7 @@ how a guest's becomes that of an account.
    is shown only beside a Listing of the account that can sell what it asks for.
 3. The routes under `/guest` are open to everyone. Whose list it is, is what the caller says in
    `X-Checkout-Anonymous-Sell-List-Id`, and for a cart in `X-Checkout-Anonymous-Cart-Id`. Only an id
-   that begins with `anon_` counts, so no account's list is read there. A list nobody names is empty.
+   that is `anon_` and something after it counts, so no account's list is read there. A list nobody names is empty.
 4. A cart without an account is read by whoever knows its name, until an account claims it. Then only that
    account reads it, with its own. An account also reads the one it names in
    `X-Checkout-Anonymous-Cart-Id`, if nobody else has claimed it. Who has, is decided from the cart's own

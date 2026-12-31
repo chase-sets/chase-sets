@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import * as eventCore from "@chase-sets/event-core";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
@@ -570,7 +571,7 @@ export function createSavedListRecoveryRuntime(
       const owner = await account(context);
       const target = requestedDestination(input.destination);
       const raw = savedListCanonicalIdentifier(input.anonymousOwnerId);
-      if (!raw.startsWith("anon_")) throw new SavedListRecoveryError("invalid-request");
+      if (!isGuestOwnerId(raw)) throw new SavedListRecoveryError("invalid-request");
       const hash = savedListFingerprint(["collections.anonymous-owner.v1", raw]);
       const load = async (db: PgQueryable, lock = false) => {
         const result = await db.query<{
