@@ -189,7 +189,7 @@ impl Confirming<'_> {
         if let Some(told) = self.told_again(&session, run) {
             return Ok(told);
         }
-        if is_ordered && let Some(told) = self.paid_already(run).await? {
+        if is_ordered && let Some(told) = self.started_already(run).await? {
             return Ok(told);
         }
         if !is_ordered {

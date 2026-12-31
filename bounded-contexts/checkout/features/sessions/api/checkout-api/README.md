@@ -159,7 +159,8 @@ again, to either host, goes on from there and does nothing twice.
    to take out, and those lines go next. If that fails it is 400, and sending it again goes on with the carts.
 6. If the orders were there already, Payments is asked first whether it has a payment for this checkout, which an
    earlier confirmation may not have heard of. If it has, that one is stored on the checkout and told as confirmed,
-   and no other is started. What it was paid with is not known then, so no hash of it is kept.
+   and no other is started. It may still be unpaid or declined, which its own page tells.
+   What it was started with is not known here, so no hash of it is kept.
 7. Payments starts the payment of those orders, from the fees and the total the buyer was shown. While Payments does
    not know the orders yet, it is asked again up to 24 times, half a second apart, and 15 seconds at most where
    its own reads wait. After that it is 409 `payment_start_pending`. A quote that has changed is 409
@@ -299,15 +300,13 @@ READMEs list, even where the environment does not name them:
     then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
 20. An address that is too long for an event is 400 `payload_too_large` here. The TypeScript route says 500.
 21. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
-22. A confirmation that meets a failure, as rule 17 has it, is 500 on both. Both leave what was stored, and it can be
-    sent again.
-23. A confirmation has the 30 seconds of every answer. After that its buyer is told 503, while the confirmation goes
+22. A confirmation has the 30 seconds of every answer. After that its buyer is told 503, while the confirmation goes
     on to its end. Sent again it is told what became of it, or that the payment is in progress.
-24. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript
+23. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript
     route also reads it from the query of the request.
-25. Who confirms is looked up once, with what they may do. The TypeScript route looks it up again for each of the
+24. Who confirms is looked up once, with what they may do. The TypeScript route looks it up again for each of the
     routes it asks, so there a session that ends meanwhile ends the confirmation too.
-26. A confirmation is left to the TypeScript API, as rule 16 has it, only until something is stored or Ordering or
+25. A confirmation is left to the TypeScript API, as rule 16 has it, only until something is stored or Ordering or
     Stripe is asked to change something: a choice it was sent with, a hold that is let go, its preview, its
     orders, or the end of an earlier declined payment. After that this host alone answers it. Where it finds no
     room it is 500, or 409 once its payment was begun, and it can be sent again. EasyPost may have been asked

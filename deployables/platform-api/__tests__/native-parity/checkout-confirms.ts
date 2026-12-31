@@ -610,15 +610,16 @@ export async function unnoted(bench: Bench) {
   const everywhere = async (sql: string) => {
     for (const side of sides) await databases.on(side, "checkout").query(sql);
   };
-  for (const [name, more, status] of [
-    ["a page that is not noted", {}, 500],
-    ["a card that is not noted", { confirmationTokenId }, 409],
+  for (const [name, more, status, answers] of [
+    ["a page that is not noted", {}, 500, makes()],
+    ["a card that is not noted", { confirmationTokenId }, 409, withCard()],
+    ["a declined card that is not noted", { confirmationTokenId }, 409, withCard(declines())],
   ] as const) {
     const opened = await open(bench);
     stripeOf(bench).answers([], makes());
     const early = await working(bench, () => compare.same(`${name}, early`, 409, confirm(bench, opened)));
     const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early), ...more };
-    stripeOf(bench).answers([], "confirmationTokenId" in more ? withCard() : makes());
+    stripeOf(bench).answers([], answers);
     const ask = confirm(bench, opened, body);
     await everywhere(`
       CREATE FUNCTION parity_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'parity'; END $$;
@@ -627,6 +628,9 @@ export async function unnoted(bench: Bench) {
     await working(bench, () => compare.same(name, status, ask));
     await everywhere("DROP TRIGGER parity_fails ON event_store_events; DROP FUNCTION parity_fails()");
     expected(bench, name, payments(bench).length, 1);
+    // Another card changes nothing of a payment that is there.
+    const other = confirm(bench, opened, { ...body, confirmationTokenId: "ctoken_another" });
+    if (status === 409) await working(bench, () => compare.same(`${name}, again with another`, 200, other));
     for (const door of ["front", "back"] as const)
       await working(bench, () => compare.same(`${name}, again, ${door}`, 200, ask, { door }));
     expected(bench, `${name}, again`, payments(bench).length, 1);

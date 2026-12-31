@@ -49,7 +49,7 @@ impl Confirming<'_> {
     /// `readCheckoutPaymentStartThroughPayments` and `recordStartedPayment`: an earlier confirmation may have had
     /// the payment started without this checkout hearing of it. Payments knows it by the checkout, and then nothing
     /// is asked for again. The card or method of that confirmation is not known here, so none is kept with it.
-    pub(super) async fn paid_already(&self, run: &mut Run) -> Result<Option<Answer>, Halt> {
+    pub(super) async fn started_already(&self, run: &mut Run) -> Result<Option<Answer>, Halt> {
         let headers: Vec<_> = self
             .receipt
             .as_deref()
@@ -63,6 +63,14 @@ impl Confirming<'_> {
         };
         // Whatever else is said, Payments decides it again when it is asked to start the payment.
         let told = self.others.payment_start.ask(&self.asker, question).await;
+        if let Err(Failed(why)) = &told {
+            tracing::warn!(
+                r#type = "checkout.payment-start-unread",
+                sessionId = self.who.session,
+                error = why,
+                "checkout.payment-start-unread"
+            );
+        }
         let told = told.ok().filter(|told| told.status.is_success());
         let told = told.filter(|told| told.body["state"] == "recorded");
         let Some(id) = told.and_then(|told| told.body["paymentId"].as_str().map(str::to_owned))
