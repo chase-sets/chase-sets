@@ -84,6 +84,7 @@ describe("release health flake digest", () => {
     });
     expect(digest.playwrightSpecTelemetry.silentLanes).toContain("corten-public");
     expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-admin");
+    expect(digest.playwrightSpecTelemetry.silentLanes.filter((lane) => lane.startsWith("e2e-"))).toEqual(["e2e-0"]);
     expect(digest.markdown).toContain(
       "| `admin.spec.ts saves settings` | 1 | 0 | [1001](https://github.com/chase-sets/chase-sets/actions/runs/1001) |",
     );
