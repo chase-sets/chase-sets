@@ -10,7 +10,8 @@ use crate::{
     Stop, account, milliseconds,
     readiness::Readiness,
     refused,
-    setup::{Seller, Trouble, is_sellers, own},
+    reported::Books,
+    setup::{Question, Seller, Trouble, is_sellers, own},
     signals::Signal,
 };
 use chase_sets_api_mounts::{Acting, Answer, proofs};
@@ -18,6 +19,7 @@ use chase_sets_event_store::{Pool, create_id, now};
 use chase_sets_projection_runner::js;
 use chase_sets_stripe::{
     Error,
+    accounts::AccountsApi,
     onboarding::{Component, Session},
 };
 use http::StatusCode;
@@ -29,6 +31,8 @@ const SIGN_IN: &str = "Confirm it is you before managing payout account details.
 const NOTHING_TO_MANAGE: &str =
     "Payout setup must be started before managing payout account details.";
 const NOTHING_TO_SHOW: &str = "Payout setup must be started before showing payout notifications.";
+
+const CUT_SHORT: &str = "provider_account_lookup_incomplete";
 
 /// `accountManagementRecentAuthMaxAgeMinutes`
 const RECENT_MINUTES: f64 = 15.0;
@@ -76,6 +80,116 @@ fn untold(trouble: Trouble) -> Stop {
     })
 }
 
+/// The key of something that is asked of Stripe about an account.
+fn key(account: &str, what: &str) -> String {
+    format!("settlement:payout-account:{account}{what}")
+}
+
+/// When a typed ULID was made, in milliseconds since 1970: `typedUlidTime`. None for any other id.
+fn made_at(id: &str) -> Option<i64> {
+    const LETTERS: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let (_, ulid) = id.split_once('_')?;
+    if ulid.len() != 26 || ulid.as_bytes()[0] > b'7' {
+        return None;
+    }
+    let digits = ulid.chars().map(|letter| LETTERS.find(letter));
+    let digits = digits.collect::<Option<Vec<_>>>()?;
+    let time = digits[..10].iter();
+    Some(time.fold(0, |time, digit| time * 32 + *digit as i64))
+}
+
+const HOUR: i64 = 60 * 60 * 1000;
+
+/// Whether Stripe surely still knows the key by which it made an account for a seller who is here since `since`:
+/// `CREATION_KEY_KEPT_MS`. No account at Stripe is older than its seller here.
+fn is_key_known(since: Option<i64>, now: i64, api: AccountsApi) -> bool {
+    let kept = match api {
+        AccountsApi::V1 => 23 * HOUR,
+        AccountsApi::V2 => 29 * 24 * HOUR,
+    };
+    since.is_some_and(|since| (now - since).abs() < kept)
+}
+
+impl Books<'_> {
+    /// `ensurePayoutAccount`: the account at Stripe of a seller who has none on record, as it is now. That is the one
+    /// that was made for them before, or a new one.
+    pub async fn open(
+        &self,
+        account: &str,
+        email: Option<&str>,
+    ) -> Result<account::Account, Trouble> {
+        let told = self.only(account, email).await?;
+        let key = key(account, ":manual-payouts");
+        self.stripe.pay_out_on_demand(&told.reference, &key).await?;
+        Ok(told)
+    }
+
+    /// `ensureOneAccount`: while Stripe knows the key, that alone keeps a second one away. After that the accounts it
+    /// has are read first, for as long as a seller can wait, and one is made even if there was more to read.
+    async fn only(&self, account: &str, email: Option<&str>) -> Result<account::Account, Trouble> {
+        let since = made_at(account);
+        let now = milliseconds(&now())?;
+        if !is_key_known(since, now, self.stripe.accounts()) {
+            let (found, is_whole) = self.found(account, since).await?;
+            if let Some(found) = found {
+                return Ok(found);
+            }
+            if !is_whole {
+                Signal::AccountsCutShort.record(Some(account), Some(CUT_SHORT));
+            }
+            return self.make(account, email).await;
+        }
+        match self.make(account, email).await {
+            // Stripe also refuses when the account was made for another address.
+            Err(refused @ Trouble::Stripe(Error::Refused(_))) => {
+                match self.found(account, since).await {
+                    Ok((Some(found), _)) => Ok(found),
+                    Err(unclear @ (Trouble::Owner | Trouble::Unclear)) => Err(unclear),
+                    _ => Err(refused),
+                }
+            }
+            made => made,
+        }
+    }
+
+    async fn make(&self, account: &str, email: Option<&str>) -> Result<account::Account, Trouble> {
+        let email = email.map(js::trim).filter(|email| !email.is_empty());
+        let key = key(account, "");
+        let made = self.stripe.open_account(account, email, &key).await?;
+        self.look(&made).await
+    }
+
+    /// `findOwnersAccount`: the open account at Stripe that names the seller, and whether every account was looked at.
+    async fn found(
+        &self,
+        account: &str,
+        since: Option<i64>,
+    ) -> Result<(Option<account::Account>, bool), Trouble> {
+        let owned = self.stripe.accounts_of(account, since).await?;
+        let owned = owned.ok_or(Trouble::Unclear)?;
+        let mut open = Vec::new();
+        for reference in &owned.references {
+            let answer = self.stripe.account(reference).await?;
+            if answer["closed"] != true && answer["deleted"] != true {
+                open.push(answer);
+            }
+        }
+        let found = match open.as_slice() {
+            [] => None,
+            [one] => Some(self.read(one)?),
+            _ => return Err(Trouble::Unclear),
+        };
+        // The list only led here. What is stored has to say itself whose it is.
+        if found
+            .as_ref()
+            .is_some_and(|found| found.owner.as_deref() != Some(account))
+        {
+            return Err(Trouble::Owner);
+        }
+        Ok((found, owned.is_whole))
+    }
+}
+
 /// Somebody who has Stripe's forms shown to them.
 pub struct Applicant<'a> {
     pub seller: Seller<'a>,
@@ -86,7 +200,7 @@ pub struct Applicant<'a> {
 impl Applicant<'_> {
     /// Whether only the TypeScript API may show a form now.
     pub async fn is_proving(&self) -> bool {
-        match proofs::is_open(self.seller.stripe.is_live(), self.control).await {
+        match proofs::is_open(self.seller.books.stripe.is_live(), self.control).await {
             Ok(is_open) => is_open,
             Err(error) => {
                 tracing::warn!(%error, "Whether a proof of the payment provider is under way is not known.");
@@ -97,29 +211,7 @@ impl Applicant<'_> {
 
     /// The key of something that is asked of Stripe about the seller's account.
     fn key(&self, what: &str) -> String {
-        format!("settlement:payout-account:{}{what}", self.seller.account)
-    }
-
-    /// The account at Stripe that is on record, or one that is made for the seller, as it is now.
-    async fn account(
-        &self,
-        recorded: Option<&str>,
-        email: Option<&str>,
-    ) -> Result<account::Account, Trouble> {
-        let seller = &self.seller;
-        if let Some(reference) = recorded {
-            return seller.ask(reference).await;
-        }
-        let email = email.map(js::trim).filter(|email| !email.is_empty());
-        let key = self.key("");
-        let made = seller.stripe.open_account(seller.account, email, &key);
-        let told = seller.ask(&made.await?).await?;
-        let key = self.key(":manual-payouts");
-        seller
-            .stripe
-            .pay_out_on_demand(&told.reference, &key)
-            .await?;
-        Ok(told)
+        key(self.seller.account, what)
     }
 
     /// A form for the account `reference`, and how the account is.
@@ -129,8 +221,8 @@ impl Applicant<'_> {
         component: Component,
         key: &str,
     ) -> Result<(account::Account, Value), Trouble> {
-        let (stripe, account) = (self.seller.stripe, self.seller.account);
-        let told = self.seller.ask(reference).await?;
+        let (books, account) = (&self.seller.books, self.seller.account);
+        let told = books.look(reference).await?;
         if told.owner.as_ref().is_some_and(|owner| owner != account) {
             return Err(Trouble::Owner);
         }
@@ -139,7 +231,7 @@ impl Applicant<'_> {
         if self.is_proving().await {
             return Err(Trouble::Other);
         }
-        let session = stripe.show(reference, component, is_known_here, key);
+        let session = books.stripe.show(reference, component, is_known_here, key);
         let shown = shown(&session.await?, reference, component)?;
         Ok((told, shown))
     }
@@ -162,13 +254,16 @@ impl Applicant<'_> {
     }
 
     async fn begun(&self, email: Option<&str>) -> Result<(Value, Readiness), Trouble> {
-        let seller = &self.seller;
-        let own = own(seller.db, seller.account).await?;
-        let recorded = own.named_account();
-        let first = self.account(recorded, email).await?;
-        is_sellers(&first, seller.account, recorded)?;
-        let reference = &*first.reference;
-        seller.keep(&first, reference, &own, email).await?;
+        let Seller { account, books } = &self.seller;
+        let own = own(books.db, account).await?;
+        let question = Question {
+            account,
+            recorded: own.named_account(),
+            email,
+            is_exact: false,
+        };
+        let first = books.record(question, None).await?;
+        let reference = &*first.told.reference;
 
         let key = self.key(&format!(":embedded-setup:{}", create_id("setup")));
         if self.is_proving().await {
@@ -176,15 +271,21 @@ impl Applicant<'_> {
         }
         if let Some(email) = email.map(js::trim).filter(|email| !email.is_empty()) {
             let key = format!("{key}:contact-email");
-            seller
+            books
                 .stripe
                 .set_contact_email(reference, email, &key)
                 .await?;
         }
-        let (told, shown) = self.show(reference, Component::Onboarding, &key).await?;
-        is_sellers(&told, seller.account, Some(reference))?;
-        let readiness = seller.keep(&told, reference, &own, email).await?;
-        Ok((shown, readiness))
+        let (mut told, shown) = self.show(reference, Component::Onboarding, &key).await?;
+        is_sellers(&told, account, Some(reference))?;
+        told.reference = reference.to_owned();
+        // It was said after the first was stored. If anything else was since, Stripe is asked again, without a new form.
+        let question = Question {
+            recorded: Some(reference),
+            ..question
+        };
+        let known = Some((first.version, told));
+        Ok((shown, books.record(question, known).await?.readiness))
     }
 
     /// `POST /payout-setup/refresh`
@@ -194,21 +295,21 @@ impl Applicant<'_> {
     }
 
     async fn refreshed(&self, asked: &Asked) -> Result<Readiness, Trouble> {
-        let seller = &self.seller;
-        let own = own(seller.db, seller.account).await?;
+        let Seller { account, books } = &self.seller;
+        let own = own(books.db, account).await?;
         let recorded = own.provider_account();
         // What a page knows can only confirm it.
         let is_another = |recorded: &str| asked.known().is_some_and(|known| known != recorded);
         if recorded.is_some_and(is_another) {
             return Err(Trouble::Moved);
         }
-        let email = asked.email.as_deref();
-        let told = self.account(recorded, email).await?;
-        if recorded.is_some_and(|recorded| recorded != told.reference) {
-            return Err(Trouble::Moved);
-        }
-        is_sellers(&told, seller.account, recorded)?;
-        seller.keep(&told, &told.reference, &own, email).await
+        let question = Question {
+            account,
+            recorded,
+            email: asked.email.as_deref(),
+            is_exact: true,
+        };
+        Ok(books.record(question, None).await?.readiness)
     }
 
     /// `POST /payout-setup/account-management-embedded-session`: for whoever signed in lately.
@@ -242,22 +343,23 @@ impl Applicant<'_> {
 
     /// `POST /payout-setup/notification-banner-session`
     pub async fn notify(&self) -> Result<Answer, Stop> {
-        let recorded = self.recorded().await.map_err(untold)?;
+        let failed = |trouble: Trouble| {
+            let category = trouble.category();
+            Signal::BannerNotShown.record(Some(self.seller.account), Some(&category));
+            refused(UNAVAILABLE)
+        };
+        let recorded = self.recorded().await.map_err(failed)?;
         let reference = recorded.ok_or_else(|| refused(NOTHING_TO_SHOW))?;
         let banner = create_id("banner");
         let key = self.key(&format!(":embedded-notification-banner:{banner}"));
         let shown = self.show(&reference, Component::Banner, &key).await;
-        let (_, shown) = shown.map_err(|trouble| {
-            let category = trouble.category();
-            Signal::BannerNotShown.record(Some(self.seller.account), Some(&category));
-            refused(UNAVAILABLE)
-        })?;
+        let (_, shown) = shown.map_err(failed)?;
         Ok(Answer::new(StatusCode::CREATED, shown))
     }
 
     /// What Stripe calls the seller's account, if they have one.
     async fn recorded(&self) -> Result<Option<String>, Trouble> {
-        let own = own(self.seller.db, self.seller.account).await?;
+        let own = own(self.seller.books.db, self.seller.account).await?;
         Ok(own.named_account().map(str::to_owned))
     }
 }
@@ -276,4 +378,47 @@ fn shown(session: &Session, reference: &str, component: Component) -> Result<Val
         "expiresAt": expires_at.map_err(|_| Trouble::Stripe(Error::Unreadable))?,
         "components": [name],
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_tells_when_it_was_made() {
+        assert_eq!(
+            made_at("acc_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            Some(1_469_922_850_259)
+        );
+        let last = format!("acc_7{}", "Z".repeat(25));
+        assert_eq!(made_at(&last), Some((1 << 48) - 1));
+        for id in [
+            "acc_owner",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "acc_01arz3ndektsv4rrffq69g5fav",
+            "acc_01ARZ3NDEKTSV4RRFFQ69G5FAU",
+            "acc_01ARZ3NDEKTSV4RRFFQ69G5FA",
+            "acc_x_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "acc_81ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "acc_\u{e9}1ARZ3NDEKTSV4RRFFQ69G5FA",
+        ] {
+            assert_eq!(made_at(id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_known_for_as_long_as_stripe_surely_keeps_it() {
+        let day = 24 * HOUR;
+        for (api, age, is_known) in [
+            (AccountsApi::V1, 23 * HOUR - 1, true),
+            (AccountsApi::V1, 23 * HOUR, false),
+            (AccountsApi::V1, -23 * HOUR, false),
+            (AccountsApi::V2, 29 * day - 1, true),
+            (AccountsApi::V2, -29 * day + 1, true),
+            (AccountsApi::V2, 29 * day, false),
+        ] {
+            assert_eq!(is_key_known(Some(1_000), 1_000 + age, api), is_known);
+            assert!(!is_key_known(None, 1_000, api));
+        }
+    }
 }

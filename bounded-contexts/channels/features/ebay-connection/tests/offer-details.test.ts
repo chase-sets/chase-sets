@@ -19,7 +19,7 @@ const movedItem = {
 const movedOffer = {
   sku: "itm01A",
   offerId: "900",
-  listing: { listingId: "123", listingStatus: "ACTIVE" },
+  listing: { listingId: "123", listingStatus: "ACTIVE", soldQuantity: 0 },
   status: "PUBLISHED",
   pricingSummary: { price: { currency: "USD", value: "28.0" } },
   format: "FIXED_PRICE",
@@ -108,7 +108,7 @@ describe("eBay offers the Inventory API describes only partly", () => {
     for (const availability of [undefined, null, "none", {}, { shipToLocationAvailability: null }])
       expect((await observe({ availability })).quantity).toBeNull();
     const unread = await observe({ availability: undefined });
-    expect(unread).toMatchObject({ supported: false, blockers: ["quantity"] });
+    expect(unread).toMatchObject({ supported: false, blockers: ["quantity-missing"] });
     expect(await observe(general(0))).toMatchObject({ quantity: 0, soldOut: true, supported: false });
   });
 
@@ -226,13 +226,14 @@ describe("eBay offers the Inventory API describes only partly", () => {
   it("says why a listing can't be managed, and only counts and names for the log", async () => {
     const seen = await observe({ availability: undefined });
     const described = describeOne(seen, { status: "deferred" });
-    expect(described.blockers).toEqual(["quantity", "descriptors"]);
+    expect(described.blockers).toEqual(["quantity-missing", "descriptors"]);
     expect(check(described, { status: "deferred" }).screen.rows).toMatchObject([
-      { status: "unsupported", blocker: "quantity" },
+      { status: "unsupported", blocker: "quantity-missing" },
     ]);
     expect(missingEbayFacts([described, { ...described, offerId: "901" }])).toEqual({
       listings: 2,
-      missing: "descriptors 2, quantity 2",
+      missing: "descriptors 2, quantity-missing 2",
+      quantities: "offer absent + item absent + search not read 2",
     });
     // An auction or a sold-out listing lacks nothing.
     const auction = await observe({ condition: "NEW" }, { format: "AUCTION" });
@@ -244,5 +245,129 @@ describe("eBay offers the Inventory API describes only partly", () => {
     const described = describeOne(await observe(), search());
     const { undescribed: _undescribed, blockers: _blockers, ...bare } = described;
     expect(check(described, search()).scan.proof).toBe(check(bare, search()).scan.proof);
+    const { unknownQuantity: _unknown, ...unnoted } = await observe({ availability: undefined });
+    const noted = describeOne(await observe({ availability: undefined }), { status: "deferred" });
+    expect(noted.unknownQuantity).toBeDefined();
+    expect(check(noted, search()).scan.proof).toBe(check({ ...unnoted, blockers: ["quantity"] }, search()).scan.proof);
+  });
+});
+
+describe("a quantity the Inventory API leaves out", () => {
+  const bare = { availability: undefined };
+
+  it("is the listing search's when that says one is left, for a slab and for an ungraded card", async () => {
+    const seen = await observe(bare);
+    expect(seen).toMatchObject({ quantity: null, supported: false });
+    const described = describeOne(seen, search());
+    expect(described).toMatchObject({ quantity: 1, certificate: "81234567", supported: true });
+    expect(described).not.toHaveProperty("unknownQuantity");
+    expect(check(described, search()).screen).toMatchObject({ linked: 1, rows: [{ status: "linked", quantity: 1 }] });
+    expect(missingEbayFacts([described])).toBeNull();
+    const raw = await observe({ ...bare, condition: "USED_VERY_GOOD" }, { availableQuantity: null });
+    expect(describeOne(raw, search({ condition: rawKey, certificate: null, graded: "none" }))).toMatchObject({
+      quantity: 1,
+      condition: rawKey,
+      supported: true,
+    });
+  });
+
+  it("stays unknown whenever the search does not plainly say so of the same listing", async () => {
+    const seen = await observe(bare);
+    const slabbed = await observe({
+      ...bare,
+      conditionDescriptors: [
+        { name: "27501", values: ["275010"] },
+        { name: "27502", values: ["275022"] },
+        { name: "27503", additionalInfo: "81234567" },
+      ],
+    });
+    for (const [census, why] of [
+      [{ status: "needs-access" }, "not read"],
+      [{ status: "unreadable" }, "not read"],
+      [{ status: "deferred" }, "not read"],
+      [{ status: "complete", listings: [] }, "no such item"],
+      [search({}, { listingId: "124" }), "no such item"],
+      [search({ variation: ebayVariation("another") }), "no such item"],
+      [search({ variation: null }), "no such item"],
+      [search({}, { items: [slab, { ...slab, variation: ebayVariation("second") }] }), "no such item"],
+      [search({ quantity: null }), "absent"],
+      [search({ quantity: 0 }), "not one"],
+      [search({ quantity: 2 }), "not one"],
+    ] satisfies [LegacyCensus, string][])
+      for (const offer of [seen, slabbed]) {
+        const described = describeOne(offer, census);
+        expect(described).toMatchObject({ quantity: null, supported: false, unknownQuantity: { search: why } });
+        expect(described.blockers![0]).toBe("quantity-missing");
+        expect(check(described, census).screen).toMatchObject({ linked: 0, held: true });
+      }
+  });
+
+  it("is not taken from the search for a listing that is over, not active or a lot", async () => {
+    for (const [offer, blockers] of [
+      [{ status: "UNPUBLISHED" }, ["ended", "quantity-missing"]],
+      [{ listing: { listingId: "123", listingStatus: "OUT_OF_STOCK" } }, ["inactive", "quantity-missing"]],
+    ] as const) {
+      const described = describeOne(await observe(bare, offer), search());
+      expect(described).toMatchObject({ quantity: null, supported: false, blockers });
+    }
+    const lot = await observe(bare, { lotSize: 5 });
+    expect(describeOne(lot, search())).toMatchObject({ supported: false, blockers: ["lot"] });
+  });
+
+  it("is taken from the search for a graded card only when eBay counts no sale of it", async () => {
+    for (const [soldQuantity, why] of [
+      [1, "sold before"],
+      [undefined, "sold unknown"],
+      [null, "sold unknown"],
+      ["0", "sold unknown"],
+    ] as const) {
+      const listing = { listingId: "123", listingStatus: "ACTIVE", soldQuantity };
+      const sold = describeOne(await observe(bare, { listing }), search());
+      expect(sold).toMatchObject({ quantity: null, supported: false, unknownQuantity: { search: why } });
+      const raw = search({ condition: rawKey, certificate: null, graded: "none" });
+      expect(describeOne(await observe({ ...bare, condition: "USED_VERY_GOOD" }, { listing }), raw)).toMatchObject({
+        quantity: 1,
+        supported: true,
+      });
+    }
+  });
+
+  it("is not the same as one that is there and can't be read", async () => {
+    const general = (quantity: unknown) => ({ availability: { shipToLocationAvailability: { quantity } } });
+    for (const [item, offered, parts] of [
+      [bare, "1", { offer: "unreadable", item: "absent" }],
+      [general("1"), undefined, { offer: "absent", item: "unreadable" }],
+      [general(-1), undefined, { offer: "absent", item: "unreadable" }],
+      [general(1), -1, { offer: "unreadable", item: "read" }],
+      [{ availability: "none" }, undefined, { offer: "absent", item: "unreadable" }],
+      [{ availability: { shipToLocationAvailability: [] } }, undefined, { offer: "absent", item: "unreadable" }],
+    ] as const) {
+      const described = describeOne(await observe(item, { availableQuantity: offered }), search());
+      expect(described).toMatchObject({ supported: false, blockers: ["quantity"], unknownQuantity: parts });
+    }
+  });
+
+  it("is told to the log by the names of what was missing, never by a number", async () => {
+    const elsewhere = {
+      availability: {
+        shipToLocationAvailability: {
+          availabilityDistributions: [{ merchantLocationKey: "warehouse-7", quantity: 7 }],
+          allocationByFormat: { fixedPrice: 7 },
+        },
+      },
+    };
+    const offers = [
+      describeOne(await observe(elsewhere), search({ quantity: 7 })),
+      describeOne(await observe(bare, { availableQuantity: "7" }), search()),
+    ];
+    const logged = missingEbayFacts(offers)!;
+    expect(logged).toEqual({
+      listings: 2,
+      missing: "quantity 1, quantity-missing 1",
+      quantities:
+        "offer absent + item absent + search not one + availabilityDistributions + allocationByFormat 1, " +
+        "offer unreadable + item absent + search read 1",
+    });
+    expect(JSON.stringify(logged)).not.toMatch(/7|Dragonite|123|itm01A/u);
   });
 });

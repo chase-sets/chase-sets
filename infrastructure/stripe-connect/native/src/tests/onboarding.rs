@@ -189,3 +189,100 @@ async fn a_form_is_shown_as_the_incumbent_shows_it() {
         assert_eq!(asking(&[ok(none)], show).await.0, Err(Error::Unreadable));
     }
 }
+
+fn listed(accounts: Value, has_more: bool) -> String {
+    ok(json!({ "object": "list", "data": accounts, "has_more": has_more }))
+}
+
+/// One that names `owner`.
+fn of(id: &str, owner: &str) -> Value {
+    json!({ "id": id, "metadata": { OWNER: owner } })
+}
+
+/// Both interfaces have the first one's list read, to its end, from a day before the seller was known here.
+#[tokio::test]
+async fn a_seller_s_accounts_are_looked_for_in_the_whole_list() {
+    let pages = [
+        listed(
+            json!([of("acct_9", "acc_2"), of(" acct_1 ", " acc_1 ")]),
+            true,
+        ),
+        listed(
+            json!([{ "id": "acct_8" }, { "id": "acct_7", "metadata": null }]),
+            true,
+        ),
+        listed(
+            json!([of("acct_2", "acc_1"), of("acct_3", "acc_10")]),
+            false,
+        ),
+    ];
+    // A page may be longer than any other reply.
+    let mut pages = pages;
+    pages[2] = listed(
+        json!([of("acct_2", "acc_1"), { "id": "acct_3", "about": "-".repeat(1 << 20) }]),
+        false,
+    );
+    for (since, from) in [
+        (Some(1_469_922_850_259), "&created%5Bgte%5D=1469836450"),
+        (None, ""),
+    ] {
+        for api in [AccountsApi::V1, AccountsApi::V2] {
+            let ask = async |stripe: &Stripe| stripe.accounts_of("acc_1", since).await;
+            let (found, requests) = kept_with(api, &pages, ask).await;
+            let found = found.unwrap().unwrap();
+            assert_eq!(found.references, ["acct_1", "acct_2"]);
+            assert!(found.is_whole);
+            let asked: Vec<_> = requests.iter().map(|request| sent(request)).collect();
+            for (request, after) in asked.iter().zip(["", "acct_1", "acct_7"]) {
+                let after = match after {
+                    "" => String::new(),
+                    after => format!("&starting_after={after}"),
+                };
+                let line = format!("GET /v1/accounts?limit=100{from}{after}");
+                assert_eq!(*request, [line.as_str(), "", "", "", ""]);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_list_that_cannot_be_understood_names_nobody() {
+    let ask = async |stripe: &Stripe| stripe.accounts_of("acc_1", None).await;
+    for (page, found) in [
+        (ok(json!({ "data": [] })), Ok(None)),
+        (ok(json!({ "data": {}, "has_more": false })), Ok(None)),
+        (ok(json!({ "data": [], "has_more": "false" })), Ok(None)),
+        (ok(Value::Null), Ok(None)),
+        (listed(json!([]), true), Ok(None)),
+        (listed(json!([{ "id": " " }]), true), Ok(None)),
+        (listed(json!([of(" ", "acc_1")]), false), Ok(None)),
+        (reply("200 OK", "["), Err(Error::Unreadable)),
+        (
+            reply("429 Too Many Requests", "{}"),
+            Err(Error::Refused(429)),
+        ),
+    ] {
+        let (told, _) = kept_with(AccountsApi::V2, &[page], ask).await;
+        assert_eq!(told, found);
+    }
+}
+
+/// What was found until then counts.
+#[tokio::test]
+async fn a_list_that_takes_too_long_is_cut_short() {
+    let pages = [
+        listed(json!([of("acct_1", "acc_1")]), true),
+        listed(json!([of("acct_2", "acc_1")]), false),
+    ];
+    let ask = async |stripe: &Stripe| {
+        let limit = Duration::from_millis(600);
+        stripe.accounts_within(limit, "acc_1", None).await
+    };
+    let (found, _) = asking_slowly(Duration::from_millis(400), &pages, ask).await;
+    let found = found.unwrap().unwrap();
+    assert_eq!(found.references, ["acct_1"]);
+    assert!(!found.is_whole);
+    let ask = async |stripe: &Stripe| stripe.accounts_within(Duration::ZERO, "acc_1", None).await;
+    let (found, _) = asking(&[], ask).await;
+    assert!(!found.unwrap().unwrap().is_whole);
+}

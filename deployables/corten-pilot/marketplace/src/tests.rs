@@ -21364,7 +21364,7 @@ fn policy_preview(terms: &Value) -> Value {
 /// `bop_ended` stopped, for the addresses that open them; `bop_far` is active over it and `off_far`,
 /// which no list reaches. The lists are read with `off_open` at version 3, except `offers_dark`'s,
 /// which fail (503). A new policy's create answers its draft at 1 and its preview (`policy_preview`),
-/// unless the adjustment is -25% (`stale_preview`); `bop_new1` reads as that draft at 2, over
+/// unless the adjustment is -25% (`stale_preview`) or -24% (more offers than fit); `bop_new1` reads as that draft at 2, over
 /// `off_open` at -2% capped at 18.00. Authorize makes it active at 3, and Pause on `bop_live`
 /// answers it paused at 4. Stop on `bop_lost` and `bop_dark` has no answer (502): `bop_lost`'s
 /// attempt is found committed at 9, where the policy reads stopped, and `bop_dark`'s is not found.
@@ -21436,6 +21436,9 @@ fn offer_policies(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 "CreateBuyerOfferPolicy" => Json(offer_policy(id, "draft", 1, None, None)).into_response(),
                 "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2500 => {
                     refusal(StatusCode::CONFLICT, "stale_preview", "The preview is stale.")
+                }
+                "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2400 => {
+                    refusal(StatusCode::BAD_REQUEST, "validation_failed", "Too many offers.")
                 }
                 "PreviewBuyerOfferPolicy" => {
                     Json(offer_policy(id, "draft", 2, None, Some(policy_preview(&sent["terms"])))).into_response()
@@ -21607,6 +21610,11 @@ async fn a_refused_or_stale_preview_keeps_what_was_sent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("The offer or its Market Price changed while you were looking."), "{html}");
     assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="25""#), "{html}");
+    // More offers than fit one policy: said so, and the choice kept to be made smaller.
+    let (status, _, html) = pilot.send(post(here, "trader", &preview("24"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("too many offers for one automatic price, so nothing was changed."), "{html}");
+    assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="24""#), "{html}");
     // More than 25% below is refused before the API.
     let before = policy_commands(&pilot, "bop_new2").len();
     let (status, _, html) = pilot.send(post(here, "trader", &preview("30"), false)).await;
@@ -35952,7 +35960,11 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         return Some(
             Json(json!({
                 "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
-                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
+                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows,
+                "legacy":{"census":"complete","adoptable":0,"rows":[
+                    {"title":"Unmoved two","quantity":2,"priceUsd":"8.00","certificate":"888","items":1,"match":"matched","matches":1,"blocker":"quantity","adoptKey":null},
+                    {"title":"Unmoved unsaid","quantity":null,"priceUsd":"8.00","certificate":"889","items":1,"match":"matched","matches":1,"blocker":"quantity","adoptKey":null}
+                ]}
             }))
             .into_response(),
         );
@@ -38434,7 +38446,7 @@ async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
 }
 
 /// Why Channels says that a listing it read can't be managed, and what the seller reads for it.
-const UNMANAGED: [(&str, &str); 16] = [
+const UNMANAGED: [(&str, &str); 17] = [
     ("format", "Chase Sets can only manage fixed-price listings."),
     ("marketplace", "Listed on another eBay site."),
     ("on-hold", "eBay is reviewing this listing."),
@@ -38442,7 +38454,8 @@ const UNMANAGED: [(&str, &str); 16] = [
     ("ended", "This listing isn’t active on eBay."),
     ("inactive", "This listing isn’t active on eBay."),
     ("price", "Give it a fixed price in US dollars"),
-    ("quantity", "Set the quantity available in Seller Hub"),
+    ("quantity", "eBay hasn’t told us how many are left. Check again in a few minutes. If this stays, contact support."),
+    ("quantity-missing", "eBay hasn’t told us how many are left."),
     ("copies", "Set the quantity available in Seller Hub"),
     ("sold-out", "Set the quantity available in Seller Hub"),
     ("grader", "Add the grader, grade and certificate number"),
@@ -38468,6 +38481,11 @@ async fn an_ebay_listing_that_cannot_be_managed_says_why() {
         assert!(words[from..at].contains(said), "{why}: {}", &words[from..at]);
         from = at + title.len();
     }
+    // One still outside the Inventory API can be corrected in Seller Hub, unless eBay gives no number for it either.
+    let (two, unsaid) = words[from..].split_once("Unmoved unsaid").unwrap_or_else(|| panic!("{words}"));
+    let (_, two) = two.split_once("Unmoved two").unwrap_or_else(|| panic!("{words}"));
+    assert!(two.contains("Set the quantity available in Seller Hub"), "{two}");
+    assert!(unsaid.contains("eBay hasn’t told us how many are left.") && !unsaid.contains("Set the quantity"), "{unsaid}");
 }
 
 #[tokio::test]

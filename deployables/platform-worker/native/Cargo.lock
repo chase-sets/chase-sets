@@ -638,6 +638,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-recompute-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-admin-item-runner",
+ "chase-sets-catalog-alias-runner",
+ "chase-sets-catalog-blueprint-runner",
+ "chase-sets-catalog-dimension-runner",
+ "chase-sets-catalog-display-template-runner",
+ "chase-sets-catalog-field-runner",
+ "chase-sets-catalog-item-runner",
+ "chase-sets-catalog-measure-resolution-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-catalog-reference-data-runner"
 version = "0.1.0"
 dependencies = [
@@ -1647,6 +1665,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-fulfillment-carrier-event-retry-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-fulfillment-channel-record-runner"
 version = "0.1.0"
 dependencies = [
@@ -2014,6 +2044,15 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-checkout-hold-expiry-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -3112,6 +3151,7 @@ dependencies = [
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
  "chase-sets-catalog-provider-scope-refresh-runner",
+ "chase-sets-catalog-recompute-jobs-runner",
  "chase-sets-catalog-reference-data-runner",
  "chase-sets-catalog-scope-registry-runner",
  "chase-sets-catalog-source-observation-runner",
@@ -3182,6 +3222,7 @@ dependencies = [
  "chase-sets-easypost",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-fulfillment-account-runner",
+ "chase-sets-fulfillment-carrier-event-retry-runner",
  "chase-sets-fulfillment-channel-record-runner",
  "chase-sets-fulfillment-fraud-source-runner",
  "chase-sets-fulfillment-group-admission-runner",
@@ -3210,6 +3251,7 @@ dependencies = [
  "chase-sets-inventory-catalog-item-runner",
  "chase-sets-inventory-channel-allocation-runner",
  "chase-sets-inventory-channel-sku-rematch-runner",
+ "chase-sets-inventory-checkout-hold-expiry-runner",
  "chase-sets-inventory-fulfillment-workflow-runner",
  "chase-sets-inventory-hold-collision-runner",
  "chase-sets-inventory-hold-runner",

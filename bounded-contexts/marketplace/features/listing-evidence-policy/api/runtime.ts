@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isPolicyConcurrencyConflict, POLICY_CHANGED_MESSAGE } from "@chase-sets/platform-policy/replacement";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { JsonValue } from "@chase-sets/primitives/json";
@@ -368,6 +369,41 @@ export function createListingEvidencePolicyRuntime(
     return document;
   }
 
+  /** A draft as its own events have it. The table can still show one that has just been changed or activated. */
+  async function getDraft(documentId: string) {
+    const { state, version } = await deps.policies.readPolicyDocumentState(documentId);
+    if (state.policyKey !== marketplaceListingEvidencePolicy.policyKey || state.effectiveFrom === null) {
+      throw new ListingEvidencePolicyError("Listing Evidence Policy document was not found.");
+    }
+    return {
+      status: state.status,
+      effectiveFrom: state.effectiveFrom,
+      value: decodeListingEvidencePolicyValue(state.value),
+      version,
+    };
+  }
+
+  async function reviseDraft(
+    documentId: string,
+    document: Awaited<ReturnType<typeof getDraft>>,
+    value: ListingEvidencePolicyValue,
+    actorUserId: string,
+    context: EventStoreContext,
+  ) {
+    try {
+      return await deps.policies.revisePolicyDocument(
+        marketplaceListingEvidencePolicy,
+        documentId,
+        { value, status: "inactive", effectiveFrom: document.effectiveFrom, effectiveUntil: null, actorUserId },
+        context,
+        { expectedVersion: document.version },
+      );
+    } catch (error) {
+      if (isPolicyConcurrencyConflict(error)) throw new ListingEvidencePolicyError(POLICY_CHANGED_MESSAGE);
+      throw error;
+    }
+  }
+
   async function validateValue(value: ListingEvidencePolicyValue): Promise<ListingEvidencePolicyValidation> {
     const resolved = await deps.policies.resolvePolicy(marketplaceListingEvidencePolicy);
     const diagnostics = await validateReferences(deps.db, value);
@@ -379,30 +415,6 @@ export function createListingEvidencePolicyRuntime(
       semanticDiff: semanticDiff(resolved.value, value),
       impactPreview: impact,
     };
-  }
-
-  async function assertNoOtherActiveOverlap(
-    effectiveFrom: string,
-    effectiveUntil: string | null,
-    excludedDocumentId: string | null,
-  ) {
-    const overlap = await deps.db.query<{ document_id: string }>(
-      `SELECT document_id
-         FROM platform_policy_documents
-        WHERE policy_key = $1
-          AND status = 'active'
-          AND ($4::text IS NULL OR document_id <> $4)
-          AND effective_from < COALESCE($3::timestamptz, 'infinity'::timestamptz)
-          AND COALESCE(effective_until, 'infinity'::timestamptz) > $2::timestamptz
-        ORDER BY effective_from, document_id
-        LIMIT 1`,
-      [marketplaceListingEvidencePolicy.policyKey, effectiveFrom, effectiveUntil, excludedDocumentId],
-    );
-    if (overlap.rows[0]) {
-      throw new Error(
-        `Listing Evidence Policy version '${overlap.rows[0].document_id}' already covers part of that effective interval.`,
-      );
-    }
   }
 
   async function createDraft(
@@ -478,13 +490,13 @@ export function createListingEvidencePolicyRuntime(
     },
     createDraft,
     async validateDraft(documentId: string, actorUserId: string, context: EventStoreContext) {
-      const document = await getDocument(documentId);
-      const draft = policyFromDocument(document);
+      const document = await getDraft(documentId);
+      const draft = document.value;
       if (document.status !== "inactive" || !["draft", "validated"].includes(draft.lifecycle)) {
         throw new ListingEvidencePolicyError("Only an inactive Listing Evidence Policy draft can be validated.");
       }
       const validation = await validateValue(draft);
-      if (!validation.valid) return { documentId, version: documentVersion(document), ...validation };
+      if (!validation.valid) return { documentId, version: document.version, ...validation };
       const validatedAt = now().toISOString();
       const value: ListingEvidencePolicyValue = {
         ...draft,
@@ -495,35 +507,19 @@ export function createListingEvidencePolicyRuntime(
           impactPreviewHash: validation.impactPreview.previewHash,
         },
       };
-      const result = await deps.policies.revisePolicyDocument(
-        marketplaceListingEvidencePolicy,
-        documentId,
-        {
-          value,
-          status: "inactive",
-          effectiveFrom: document.effective_from,
-          effectiveUntil: null,
-          actorUserId,
-        },
-        context,
-      );
+      const result = await reviseDraft(documentId, document, value, actorUserId, context);
       return { documentId, version: result.version, ...validation };
     },
     async rejectDraft(documentId: string, actorUserId: string, context: EventStoreContext) {
-      const document = await getDocument(documentId);
-      const draft = policyFromDocument(document);
+      const document = await getDraft(documentId);
+      const draft = document.value;
       if (document.status !== "inactive" || !["draft", "validated"].includes(draft.lifecycle))
         throw new Error("Only a draft or validated policy version can be rejected.");
-      const result = await deps.policies.revisePolicyDocument(
-        marketplaceListingEvidencePolicy,
+      const result = await reviseDraft(
         documentId,
-        {
-          value: { ...draft, lifecycle: "rejected", validation: null },
-          status: "inactive",
-          effectiveFrom: document.effective_from,
-          effectiveUntil: null,
-          actorUserId,
-        },
+        document,
+        { ...draft, lifecycle: "rejected", validation: null },
+        actorUserId,
         context,
       );
       return { documentId, version: result.version };
@@ -557,7 +553,6 @@ export function createListingEvidencePolicyRuntime(
       const { effectiveFrom, effectiveUntil } = input;
       if (!isIsoInstant(effectiveFrom))
         throw new Error("An explicit effective time is required before activation, for example 2026-12-28T00:00:00Z.");
-      // Checked before anything is written: the version in force is ended before the new one is created.
       if (
         effectiveUntil !== null &&
         !(isIsoInstant(effectiveUntil) && Date.parse(effectiveUntil) > Date.parse(effectiveFrom))
@@ -565,8 +560,9 @@ export function createListingEvidencePolicyRuntime(
         throw new Error(
           "effectiveUntil must be a time after effectiveFrom, for example 2026-12-28T00:00:00Z. Leave it out for no end.",
         );
-      const document = await getDocument(documentId);
-      const draft = policyFromDocument(document);
+      const document = await getDraft(documentId);
+      const draft = document.value;
+      if (draft.lifecycle === "superseded") throw new Error("This draft has already been activated.");
       if (document.status !== "inactive" || draft.lifecycle !== "validated" || !draft.validation) {
         throw new Error("The Listing Evidence Policy draft must be validated before activation.");
       }
@@ -576,50 +572,31 @@ export function createListingEvidencePolicyRuntime(
         throw new Error("Activation requires acknowledgment of the current Policy Impact Preview.");
       }
       const resolved = await deps.policies.resolvePolicy(marketplaceListingEvidencePolicy, { at: now().toISOString() });
-      await assertNoOtherActiveOverlap(
-        input.effectiveFrom,
-        input.effectiveUntil,
-        resolved.source === "policy" ? resolved.documentId : null,
-      );
-      if (resolved.source === "policy" && resolved.documentId && resolved.effectiveFrom) {
-        await deps.policies.revisePolicyDocument(
-          marketplaceListingEvidencePolicy,
-          resolved.documentId,
-          {
-            value: resolved.value,
-            status: "active",
-            effectiveFrom: resolved.effectiveFrom,
-            effectiveUntil: input.effectiveFrom,
-            actorUserId: input.actorUserId,
-          },
-          context,
-        );
-      }
       const activeValue: ListingEvidencePolicyValue = {
         ...draft,
         lifecycle: "active",
         sourcePolicyDocumentId: documentId,
       };
-      const created = await deps.policies.createPolicyDocument(
+      const created = await deps.policies.replacePolicyDocument(
         marketplaceListingEvidencePolicy,
         {
           value: activeValue,
           status: "active",
-          effectiveFrom: input.effectiveFrom,
-          effectiveUntil: input.effectiveUntil,
+          effectiveFrom,
+          effectiveUntil,
           actorUserId: input.actorUserId,
-        },
-        context,
-      );
-      await deps.policies.revisePolicyDocument(
-        marketplaceListingEvidencePolicy,
-        documentId,
-        {
-          value: { ...draft, lifecycle: "superseded" },
-          status: "inactive",
-          effectiveFrom: document.effective_from,
-          effectiveUntil: null,
-          actorUserId: input.actorUserId,
+          replacesDocumentId: resolved.documentId,
+          alsoRevises: {
+            documentId,
+            expectedVersion: document.version,
+            params: {
+              value: { ...draft, lifecycle: "superseded" },
+              status: "inactive",
+              effectiveFrom: document.effectiveFrom,
+              effectiveUntil: null,
+              actorUserId: input.actorUserId,
+            },
+          },
         },
         context,
       );
