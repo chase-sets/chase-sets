@@ -216,8 +216,10 @@ describe("admin shell smoke matrix", () => {
     );
     const elsewhere = ADMIN_DEPLOYED_SIGNED_IN_READS.filter(({ context, path, needs }) => {
       const crate = readFileSync(routes.get(context), "utf8");
-      const access = needs === null ? "Access::SignedIn" : `Access::Permission("${needs}")`;
-      return !crate.includes(`: &str = "${path.split("?")[0]}";`) || !crate.includes(access);
+      // Marketplace's rules name the permission of a read in `permitted`.
+      const access =
+        needs === null ? ["Access::SignedIn"] : [`Access::Permission("${needs}")`, `permitted(path, "${needs}"`];
+      return !crate.includes(`: &str = "${path.split("?")[0]}";`) || !access.some((rule) => crate.includes(rule));
     });
     expect(elsewhere).toEqual([]);
     const undocumented = ADMIN_DEPLOYED_SIGNED_IN_READS.flatMap((read) =>

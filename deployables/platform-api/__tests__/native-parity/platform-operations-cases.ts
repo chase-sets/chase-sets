@@ -206,9 +206,11 @@ export async function unreadCases(bench: Bench) {
     await change("resolution = $2", JSON.stringify({ resolutionType: "no-action", ...finding }));
     await unreadable(bench, `a decision that finds ${name} responsible`, ask, 400);
   }
-  await change("resolution = NULL, seller_response_due_at = 'infinity', support_review_due_at = now()");
+  await change("resolution = NULL, seller_response_due_at = 'infinity', support_review_due_at = NULL");
+  await bench.compare.same("a deadline that waits", 200, ask);
+  await change("seller_response_due_at = $2, support_review_due_at = 'infinity'", "2099-01-01T00:00:00Z");
   await unreadable(bench, "a deadline that never comes", ask, 200);
-  await change("seller_response_due_at = $2, support_review_due_at = NULL", "2099-01-01T00:00:00Z");
+  await change("support_review_due_at = NULL");
   await bench.compare.same("the same case again", 200, ask);
   await unreadable(bench, "a search nobody can store", at(`${path}?search=%00`, operator), 500);
 

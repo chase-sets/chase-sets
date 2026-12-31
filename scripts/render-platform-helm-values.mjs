@@ -641,16 +641,19 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 }
 
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
-// databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
+// databases it reads (`reads` in the context's crate), `control` being the platform's own. Taking one out hands
+// it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
+// host does not start.
 export const nativeApiContexts = {
   channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
+  marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
-  payments: ["commercial-terms", "settlement"],
-  settlement: ["identity"],
+  payments: ["commercial-terms", "settlement", "identity"],
+  settlement: ["identity", "payments"],
 };
 
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
@@ -671,6 +674,7 @@ export const nativeApiStagingExcept = [
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
+  "marketplace:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
@@ -701,15 +705,29 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
   ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
+/** The setting that says where a context's database is, or the platform's own. */
+const nativeApiDatabase = (context) =>
+  context === "control"
+    ? "PLATFORM_CONTROL_DATABASE_URL"
+    : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
+
+// Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API
+// (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
+const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
+
 /** The TypeScript API's settings the native host needs too, by name. */
-function nativeApiSettings(contexts) {
+function nativeApiSettings(contexts, more) {
   // Sessions, permissions and rate limits, whichever context answers.
   const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
-  const own = new Set(Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []));
+  const own = new Set([
+    ...Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []),
+    ...more,
+  ]);
   return [
     "DEPLOYMENT_ENVIRONMENT",
     "NODE_ENV",
@@ -724,7 +742,7 @@ function nativeApiSettings(contexts) {
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
     "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     ...[...own].sort(),
-    ...[...databases].sort().map((context) => `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`),
+    ...[...databases].sort().map(nativeApiDatabase),
   ];
 }
 
@@ -750,7 +768,7 @@ export const nativeApiRelay = {
 };
 
 /** The same host where it answers contexts itself. */
-function nativeApiHostOf(contexts, except = []) {
+function nativeApiHostOf(contexts, except = [], more = []) {
   return {
     ...nativeApiRelay,
     nativeHost: {
@@ -758,14 +776,20 @@ function nativeApiHostOf(contexts, except = []) {
       env: {
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
+        // Streams stay with the TypeScript API until they are turned on by themselves.
+        ...(Object.values(contexts).flat().includes("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
-      componentEnv: nativeApiSettings(contexts),
+      componentEnv: nativeApiSettings(contexts, more),
     },
   };
 }
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
-export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
+export const nativeApiStagingHost = nativeApiHostOf(
+  nativeApiStagingContexts,
+  nativeApiStagingExcept,
+  nativeApiStagingSettings,
+);
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, nativeApiProductionExcept);
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the

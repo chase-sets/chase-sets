@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, changes, command_center, intake,
+    CONTEXT, actions, changes, command_center, intake,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
@@ -21,6 +21,7 @@ const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const COMMAND_CENTER: &str = include_str!("../../../read-model/command-center.ts");
 const ACTIONS: &str = include_str!("../../../domain/shipment-action.ts");
 const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
+const HOLD: &str = include_str!("../../../read-model/payment-hold.ts");
 const SHIPMENT: &str = include_str!("../../../domain/domain.ts");
 const RULES: &str = include_str!("../../../domain/common.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
@@ -133,6 +134,23 @@ fn hash(text: &str) -> u64 {
     })
 }
 
+/// The hold of a page is asked for in the same words, and the same actions wait for its end.
+#[test]
+fn a_dispute_holds_what_the_typescript_says() {
+    let asked = part(HOLD, "export const shipmentPaymentHoldSql = `", "`;");
+    let asked = asked.split_once('`').unwrap().1.replace(
+        "${orderPaymentHoldSql(\"page.order_id\")}",
+        chase_sets_fulfillment_order_source_runner::order_payment_hold!("page.order_id"),
+    );
+    assert_eq!(
+        shipments::payment_hold!(),
+        format!("  {asked} AS payment_hold")
+    );
+    let held = part(ACTIONS, "const HELD_ACTIONS:", "]);");
+    let held: Vec<&str> = held.split('"').skip(1).step_by(2).collect();
+    assert_eq!(held, actions::HELD);
+}
+
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
@@ -182,7 +200,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.get(\"/sales/shipments/:id\"",
             "\n  });\n",
-            0x09e7_5302_c12b_6bf6,
+            0x0eea_c959_2620_f15f,
         ),
         (
             RUNTIME,
@@ -194,7 +212,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "const baseShipmentSelect",
             "\nexport async function getSellerShipment(",
-            0x599f_ffdd_d864_55d0,
+            0xf179_6749_2336_89e1,
         ),
         (
             QUERIES,
@@ -212,7 +230,7 @@ fn the_typescript_is_the_one_this_follows() {
             COMMAND_CENTER,
             "function bucketForStatus(",
             "",
-            0x74da_7936_5b30_6e00,
+            0x7c43_2266_5e27_0a7a,
         ),
         (
             ACTIONS,
@@ -224,7 +242,7 @@ fn the_typescript_is_the_one_this_follows() {
             ACTIONS,
             "const TERMINAL_STATUSES:",
             "\n// Rejects an illegal transition",
-            0x0abe_ca28_c6cd_a5c8,
+            0x4ddb_87f0_a0ab_3889,
         ),
         (
             ACTIONS,
@@ -260,7 +278,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "const toldAsWritten = [",
             "\n}\n",
-            0xf4b1_b42d_0381_e314,
+            0x15c8_2bf1_24d9_5600,
         ),
         (
             ROUTES,
@@ -614,49 +632,49 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/sales/shipments/:id/packing/start\"",
             "\n  });\n",
-            0x1449_dbfc_5085_dc1d,
+            0x7781_d43d_c17b_81b1,
         ),
         (
             ROUTES,
             "app.post(\"/sales/shipments/:id/packing/lines/:lineId\"",
             "\n  });\n",
-            0x875e_1511_ed2d_2b7a,
+            0x38b6_6142_6ea0_7a58,
         ),
         (
             ROUTES,
             "app.post(\"/sales/shipments/:id/pack\"",
             "\n  });\n",
-            0x0fa4_97bc_7ede_9939,
+            0xdefd_2d50_7e2a_db75,
         ),
         (
             ROUTES,
             "app.post(\"/sales/shipments/:id/cancel\"",
             "\n  });\n",
-            0x8c66_e8f6_c270_ef35,
+            0x57a9_9e4a_5aee_0539,
         ),
         (
             ROUTES,
             "app.post(\"/sales/shipments/:id/dispatch\"",
             "\n  });\n",
-            0x721f_9166_d9e6_c351,
+            0xc50b_e733_094b_e6bd,
         ),
         (
             ROUTES,
             "app.post(\"/sales/shipments/:id/deliver\"",
             "\n  });\n",
-            0xd591_f450_b518_3c21,
+            0xaf30_4445_c04d_6d6d,
         ),
         (
             ROUTES,
             "app.post(\"/sales/shipments/:id/return\"",
             "\n  });\n",
-            0xacc8_9cfc_c202_388e,
+            0xeec4_a94b_6ed1_bf54,
         ),
         (
             ROUTES,
             "app.post(\"/sales/shipments/:id/exception\"",
             "\n  });\n",
-            0x0235_036b_4950_15b0,
+            0xf6fa_1f6c_f196_a1c6,
         ),
         (
             RUNTIME,
@@ -668,25 +686,25 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function requireSellerShipment(",
             "\n  function buildPurchaseUspsLabelOperationKey(",
-            0x7f48_1deb_b8b6_74ac,
+            0xc52c_9764_a894_9f39,
         ),
         (
             RUNTIME,
             "    cancelShipment: async (params, context) =>",
             "\n    purchaseUspsLabel:",
-            0xe7a0_809d_b3ae_6509,
+            0x043d_e09a_cb78_ab3f,
         ),
         (
             RUNTIME,
             "    dispatchShipment: async (params, context) =>",
             "\n    chooseNextStep:",
-            0xc6be_db5c_b126_545e,
+            0x8020_ec84_c54f_c67d,
         ),
         (
             ACTIONS,
             "export function assertShipmentActionAllowed(",
             "\nexport type ",
-            0xaeb3_cf0f_1bc3_b640,
+            0x3dfd_f8f3_a5c4_90b5,
         ),
         (
             ATTEMPT,
@@ -878,7 +896,7 @@ fn the_typescript_is_the_one_this_follows() {
             OPERATORS,
             "export function createIdentityOperatorAuthority(",
             "\n}\n",
-            0x766b_79e7_b3e1_94d5,
+            0xdd3e_8505_2ef6_b671,
         ),
         (
             MEMBERSHIPS,
@@ -1420,6 +1438,8 @@ fn a_caller_reads_the_same_words() {
     said("request.failed", recovery::FAILED);
     for (source, told) in [
         (RUNTIME, changes::UNDER_REVIEW),
+        (RULES, changes::DISPUTED),
+        (RULES, changes::LOST),
         (ATTEMPT, shipments::NOT_FOUND),
         (RULES, packing::BUSY),
         (RUNTIME, recovery::UNAVAILABLE),

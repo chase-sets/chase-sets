@@ -132,6 +132,7 @@ After the probes, `pnpm run smoke:platform` makes these reads with the same admi
 | SMOKE-READ-COLLECTIONS-SAVED-LISTS | `/api/collections/saved-lists` | 200 |
 | SMOKE-READ-SETTLEMENT-ADJUSTMENTS | `/api/settlement/wallet-adjustments?limit=1` | 200 |
 | SMOKE-READ-DISCOVERY-PRODUCT-ALERTS | `/api/marketplace/account/product-alerts` | 200 |
+| SMOKE-READ-MARKETPLACE-LISTING-LIMITS | `/api/marketplace/listing-gate-policy` | 200 |
 | SMOKE-READ-ORDERING-POSTAGE-POLICY | `/api/marketplace/admin/postage-policies/active` | 200 |
 | SMOKE-READ-PAYMENTS-FEE-POLICY-REFUSED | `/api/marketplace/account/marketplace-checkout-fee-policy` | 403 |
 | SMOKE-READ-CHECKOUT-SELL-LIST | `/api/marketplace/account/sell-list` | 200 |

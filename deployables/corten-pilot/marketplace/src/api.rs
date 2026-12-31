@@ -2761,6 +2761,9 @@ pub struct PaymentSummary {
     pub currency_code: String,
     /// `pending-confirmation`, `captured`, `failed`, `cancelled` or another (pending).
     pub status: String,
+    /// The part of `amount` that is the checkout fee. None for a payment from before Payments told
+    /// Checkout: what it was is not known.
+    pub marketplace_checkout_fee_amount: Option<String>,
 }
 
 /// One of the session's review writes, and its receipt.
