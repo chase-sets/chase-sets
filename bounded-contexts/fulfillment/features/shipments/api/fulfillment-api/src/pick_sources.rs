@@ -19,6 +19,7 @@ pub struct Sources {
     pub channels: Pool,
     pub catalog: Pool,
     pub inventory: Pool,
+    pub ordering: Pool,
 }
 
 /// `acceptedReadyToShipSql`, of a seller's open orders.
@@ -98,15 +99,16 @@ WHERE ",
     ready!("$1")
 );
 
-/// `readKeptShipTo` of one order: its address, as the seller's own latest accepted read of it has it. No row
-/// says that the channel keeps the address itself.
-const ADDRESS: &str = concat!(
+/// `readKeptShipTo` of the orders of one connection: the address of each, as the seller's own latest accepted
+/// read of it has it. No row at all says that the channel keeps the addresses itself.
+const ADDRESSES: &str = concat!(
     "\
 SELECT kept.ship_to, kept.received_at
 FROM channel_connections AS connection
+CROSS JOIN unnest($3::text[]) WITH ORDINALITY AS request(order_reference, position)
 LEFT JOIN channel_fulfillment_orders AS orders
   ON orders.connection_id = connection.connection_id
-  AND orders.order_reference = $3
+  AND orders.order_reference = request.order_reference
   AND ",
     ready!("$1"),
     "
@@ -123,7 +125,8 @@ LEFT JOIN LATERAL (
 ) AS kept ON true
 WHERE connection.connection_id = $2
   AND connection.account_id = $1
-  AND connection.provider_key = 'tcgplayer'"
+  AND connection.provider_key = 'tcgplayer'
+ORDER BY request.position"
 );
 
 /// `readChannelSkuLabels`
@@ -353,38 +356,36 @@ pub async fn held(channels: &Pool, seller: &str) -> Result<Vec<(String, String)>
 }
 
 /// What Channels has of where an order ships.
-pub enum Kept {
-    Here {
-        address: Value,
-        /// When its read was received.
-        received: String,
-    },
-    /// The order does not wait to be shipped, or its address takes no label here.
-    Missing,
-    /// Its channel keeps the address, and is asked for it each time.
-    Elsewhere,
+pub struct Kept {
+    pub address: Value,
+    /// When its read was received.
+    pub received: String,
 }
 
-/// Where a seller's order ships.
-pub async fn address(
+/// Where each of these orders of one connection ships: none for one that does not wait to be shipped, or whose
+/// address takes no label here. Nothing at all where the channel keeps the addresses, and is asked for them
+/// each time.
+pub async fn addresses(
     channels: &Pool,
     seller: &str,
     connection: &str,
-    order: &str,
-) -> Result<Kept, Failed> {
-    let binds = [seller, connection, order].map(Bind::Text);
-    let found = all(channels, ADDRESS, &binds).await?;
-    let Some(row) = found.first() else {
-        return Ok(Kept::Elsewhere);
-    };
-    let address = row.get("ship_to").filter(|kept| kept["country"] == "US");
-    let kept = address.cloned().zip(maybe(row, "received_at"));
-    Ok(
-        kept.map_or(Kept::Missing, |(address, received)| Kept::Here {
-            address,
-            received,
-        }),
-    )
+    orders: &[&str],
+) -> Result<Option<Vec<Option<Kept>>>, Failed> {
+    let binds = [
+        Bind::Text(seller),
+        Bind::Text(connection),
+        Bind::Texts(orders),
+    ];
+    let found = all(channels, ADDRESSES, &binds).await?;
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let kept = found.iter().map(|row| {
+        let address = row.get("ship_to").filter(|kept| kept["country"] == "US");
+        let (address, received) = address.cloned().zip(maybe(row, "received_at"))?;
+        Some(Kept { address, received })
+    });
+    Ok(Some(kept.collect()))
 }
 
 /// A line of an order, as its sale is looked for.
@@ -401,7 +402,7 @@ pub fn request(order: &Value, line: &Value) -> Value {
 
 /// `acceptedSku`: the SKU a line sold. Empty for a channel that has none, and None where the line does
 /// not prove it.
-fn sku<'a>(seller: &str, request: &'a Value) -> Option<&'a str> {
+pub fn sku<'a>(seller: &str, request: &'a Value) -> Option<&'a str> {
     let key = &request["saleKey"];
     if key["providerKey"] == "ebay" {
         return Some("");
@@ -643,10 +644,10 @@ fn language_name(code: &str) -> &str {
         .map_or(code, |(_, name)| name)
 }
 
-type Sets = HashMap<String, (Option<String>, Option<String>)>;
+pub type Sets = HashMap<String, (Option<String>, Option<String>)>;
 
 /// The set each item came in and its number there. A set with an accepted English name leads with it.
-async fn sets(catalog: &Pool, items: &[&str]) -> Result<Sets, Failed> {
+pub async fn sets(catalog: &Pool, items: &[&str]) -> Result<Sets, Failed> {
     if items.is_empty() {
         return Ok(Sets::new());
     }

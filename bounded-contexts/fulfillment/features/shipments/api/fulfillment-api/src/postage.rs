@@ -149,18 +149,18 @@ LIMIT 20";
 /// `unfinishedBatchLimit`
 const LISTED: usize = 5;
 /// What each byte of a confirmation comes to while its batch is read, and again when it is told.
-const KEPT: usize = 4;
+pub const KEPT: usize = 4;
 
 /// A package as its seller confirmed it.
 #[derive(Debug)]
-struct Package {
-    /// What was stored of it, without its orders and what its label is bought with.
-    stored: Map<String, Value>,
+pub struct Package {
+    /// What was stored of it, without its orders.
+    pub stored: Map<String, Value>,
     /// Its first order, which its label is bought for.
-    record: String,
+    pub record: String,
     tenant: String,
     /// The name of each order it holds, and what its channel calls it.
-    orders: Vec<(String, String)>,
+    pub orders: Vec<(String, String)>,
     cents: i64,
 }
 
@@ -183,8 +183,7 @@ impl Package {
             orders
         };
         let kept = stored.as_object()?.iter();
-        let kept =
-            kept.filter(|(name, _)| !["others", "orders", "inputs"].contains(&name.as_str()));
+        let kept = kept.filter(|(name, _)| !["others", "orders"].contains(&name.as_str()));
         Some(Self {
             record: first.0,
             tenant: of(stored, "tenantId")?,
@@ -248,20 +247,18 @@ impl Package {
 
 /// A batch as its seller confirmed it.
 #[derive(Debug)]
-struct Batch {
+pub struct Batch {
     /// What was stored of the batch as a whole.
     head: Map<String, Value>,
     /// The names of its orders.
     records: Vec<String>,
     /// Those that ship on their own.
     separate: Vec<String>,
-    packages: Vec<Package>,
-    /// What the label of its first package is bought with.
-    inputs: Value,
+    pub packages: Vec<Package>,
     /// `tooOldToStart`: it is another label, whose price is too old for it to be bought now.
     is_too_old: bool,
     /// What it counts for.
-    size: usize,
+    pub size: usize,
 }
 
 impl Batch {
@@ -277,12 +274,8 @@ impl Batch {
             let ids = ids.into_iter().map(|id| id.as_str().map(str::to_owned));
             ids.collect::<Option<_>>().ok_or_else(unread)
         };
-        let packages = confirmation.list("packages")?;
-        let inputs = packages
-            .first()
-            .map_or(&Value::Null, |first| &first["inputs"]);
-        let inputs = inputs.clone();
-        let packages: Option<Vec<Package>> = packages.into_iter().map(Package::read).collect();
+        let packages = confirmation.list("packages")?.into_iter();
+        let packages: Option<Vec<Package>> = packages.map(Package::read).collect();
         let head = confirmation.head().as_object().ok_or_else(unread)?.iter();
         let lists = ["recordIds", "separate", "packages", "parts"];
         let head = head.filter(|(name, _)| !lists.contains(&name.as_str()));
@@ -299,21 +292,20 @@ impl Batch {
             separate: ids(confirmation.separate())?,
             packages: packages.ok_or_else(unread)?,
             size: confirmation.size(),
-            inputs,
             head,
         }))
     }
 
-    fn of(&self, name: &str) -> &Value {
+    pub fn of(&self, name: &str) -> &Value {
         self.head.get(name).unwrap_or(&Value::Null)
     }
 
-    fn named(&self, name: &str) -> Result<&str, Failed> {
+    pub fn named(&self, name: &str) -> Result<&str, Failed> {
         self.of(name).as_str().ok_or_else(unread)
     }
 
     /// Why it is another label for an order that had one, where it is.
-    fn another(&self) -> Option<&Value> {
+    pub fn another(&self) -> Option<&Value> {
         Some(self.of("another")).filter(|another| !another.is_null())
     }
 
@@ -366,9 +358,9 @@ struct Replaced {
 
 /// The label batches of one seller, for a request of theirs.
 pub struct Postage<'a> {
-    db: &'a Pool,
-    sources: &'a Sources,
-    labels: Labels<'a>,
+    pub db: &'a Pool,
+    pub sources: &'a Sources,
+    pub labels: Labels<'a>,
     /// What the batches it holds count for.
     kept: AtomicUsize,
 }
@@ -383,13 +375,13 @@ impl<'a> Postage<'a> {
         }
     }
 
-    fn seller(&self) -> &str {
+    pub fn seller(&self) -> &str {
         &self.labels.context.for_account_id
     }
 
     /// Counts what is kept beside the rows it is made of. What is made later takes the place of what was
     /// there.
-    async fn keeps(&self, size: usize) -> Result<(), Failed> {
+    pub async fn keeps(&self, size: usize) -> Result<(), Failed> {
         let more = size.saturating_sub(self.kept.load(Ordering::Relaxed));
         self.kept.fetch_add(more, Ordering::Relaxed);
         Ok(room::makes(more).await?)
@@ -462,7 +454,7 @@ impl<'a> Postage<'a> {
         Ok(orders.into_iter().map(|(id, _)| id).collect())
     }
 
-    async fn purchases(&self, batch: &Batch) -> Result<HashMap<String, Purchase>, Failed> {
+    pub async fn purchases(&self, batch: &Batch) -> Result<HashMap<String, Purchase>, Failed> {
         let packages = batch.packages.iter();
         let packages: Vec<(&str, &str)> = packages
             .map(|package| (package.tenant.as_str(), package.record.as_str()))
@@ -564,7 +556,7 @@ impl<'a> Postage<'a> {
 
     /// `progress`: a batch as its seller is told of it. Whatever `first` says stands before the other
     /// notices.
-    async fn told(&self, batch: &Batch, first: Option<Value>) -> Result<Value, Failed> {
+    pub async fn told(&self, batch: &Batch, first: Option<Value>) -> Result<Value, Failed> {
         let standing = self.standing(batch).await?;
         let voids = self.labels.voids(&standing.purchases).await?;
         let replaced = self.replaced(&standing.purchases).await?;
@@ -720,6 +712,7 @@ pub enum Step {
     Ready,
     Batch,
     Drop,
+    Documents,
 }
 
 impl Postage<'_> {
@@ -806,7 +799,7 @@ impl Postage<'_> {
                 record: &package.record,
                 tenant: &package.tenant,
                 intent,
-                inputs: &batch.inputs,
+                inputs: package.stored.get("inputs").unwrap_or(&Value::Null),
             };
             self.labels.reserve(&another).await?;
             purchase = recorded().await?;
@@ -839,7 +832,7 @@ fn asked(fields: &Map<String, Value>, step: Step) -> Option<Option<&str>> {
             let cursor = fields.get("cursor")?.as_str();
             cursor.filter(|cursor| is_cursor(cursor)).map(Some)
         }
-        Step::Batch | Step::Drop => uuid(fields, "attempt").map(Some),
+        Step::Batch | Step::Drop | Step::Documents => uuid(fields, "attempt").map(Some),
     }
 }
 
@@ -878,6 +871,7 @@ pub async fn make(
     };
     match step {
         Step::Drop => postage.drop(&batch).await,
+        Step::Documents => postage.documents(&batch).await,
         _ => Ok(Answer::ok(postage.told(&batch, None).await?)),
     }
 }

@@ -48,6 +48,7 @@ const PICKS_PREVIEW: &str = "/api/marketplace/account/sales/channel-picks/previe
 const POSTAGE_READY: &str = "/api/marketplace/account/sales/channel-postage/ready";
 const POSTAGE_BATCH: &str = "/api/marketplace/account/sales/channel-postage/batch";
 const POSTAGE_DROP: &str = "/api/marketplace/account/sales/channel-postage/drop";
+const POSTAGE_DOCUMENTS: &str = "/api/marketplace/account/sales/channel-postage/documents";
 const SHIP_TO: &str = "/api/marketplace/account/sales/channel-postage/ship-to";
 const CORRECT_SHIP_TO: &str = "/api/marketplace/account/sales/channel-postage/ship-to/correct";
 const PACK_PACKAGE: &str =
@@ -208,6 +209,7 @@ pub static CONTEXT: Context = Context {
             post(POSTAGE_READY),
             post(POSTAGE_BATCH),
             post(POSTAGE_DROP),
+            post(POSTAGE_DOCUMENTS),
             post(SHIP_TO),
             post(CORRECT_SHIP_TO),
             post(PACK_PACKAGE),
@@ -297,6 +299,7 @@ impl Routes {
                 channels: hosted.database(CHANNELS),
                 catalog: hosted.database(CATALOG),
                 inventory: hosted.database(INVENTORY),
+                ordering: hosted.database(ORDERING),
             },
         }
     }
@@ -338,7 +341,8 @@ impl Routes {
                     preferences::private(answer)
                 });
             }
-            POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP | SHIP_TO | CORRECT_SHIP_TO => {
+            POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS | SHIP_TO
+            | CORRECT_SHIP_TO => {
                 let answer = self.postage(rule, call, acting).await?;
                 return Ok(if answer.is_relayed() {
                     answer
@@ -475,6 +479,7 @@ impl Routes {
             POSTAGE_READY => postage::Step::Ready,
             POSTAGE_BATCH => postage::Step::Batch,
             POSTAGE_DROP => postage::Step::Drop,
+            POSTAGE_DOCUMENTS => postage::Step::Documents,
             SHIP_TO | CORRECT_SHIP_TO => {
                 let ship_to = labels.map(|labels| ShipTo { sources, labels });
                 return ship_to::make(ship_to.as_ref(), call.body, is_change).await;
@@ -795,6 +800,8 @@ mod tests {
             (POSTAGE_READY, "", "{}", true),
             (POSTAGE_BATCH, "", "{}", true),
             (POSTAGE_DROP, "", "{}", true),
+            (POSTAGE_DOCUMENTS, "", "{}", true),
+            (POSTAGE_DOCUMENTS, "not-a-key", "{}", false),
             (POSTAGE_DROP, "not-a-key", "{}", false),
             (SHIP_TO, "", "{}", true),
             (SHIP_TO, "not-a-key", odd, false),
@@ -1132,7 +1139,7 @@ mod tests {
             );
             let kept = match path {
                 PREFERENCES | UNSHIPPED | POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP
-                | SHIP_TO | CORRECT_SHIP_TO => "private, no-store",
+                | POSTAGE_DOCUMENTS | SHIP_TO | CORRECT_SHIP_TO => "private, no-store",
                 _ => "no-store",
             };
             assert_eq!(answer.headers.len(), 1, "{method} {path}");

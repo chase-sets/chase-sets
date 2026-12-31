@@ -29,7 +29,7 @@ use std::{
 };
 
 /// The seller's records among these, and which of them were at most labelled and sent off.
-const RECORDS: &str = "\
+pub const RECORDS: &str = "\
 SELECT channel_fulfillment_record_id AS id, tenant_id, NOT EXISTS (
     SELECT 1 FROM event_store_events AS event
     WHERE event.stream_id = 'fulfillment.channel-fulfillment-record-' || channel_fulfillment_record_id
@@ -275,7 +275,7 @@ fn batch(events: &[Row], context: &Context) -> Result<Option<Batch>, Stop> {
     }))
 }
 
-fn package_stream(id: &str) -> String {
+pub fn package_stream(id: &str) -> String {
     format!("fulfillment.channel-package-{id}")
 }
 

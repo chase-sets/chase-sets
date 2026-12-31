@@ -13,6 +13,7 @@ mod intake;
 mod label_operations;
 mod label_plan;
 mod label_request;
+mod label_slips;
 mod label_words;
 mod labels;
 mod operator;

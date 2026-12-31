@@ -14,6 +14,7 @@ use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Param, Pool, StoreError, Type, append_all, now,
 };
 use chase_sets_fulfillment_postage_operation_runner::{
+    PROVIDER,
     operation::{APPLIED, FAILED, INVOKING, Move, RESERVED},
     purchase::{Wallet, release, wallet_stream},
 };
@@ -26,7 +27,8 @@ macro_rules! purchases {
     ($which:literal) => {
         concat!(
             "SELECT operation.operation_id, operation.key_digest, operation.subject_id, operation.tenant_id,
-  operation.target_key, operation.status, operation.closed_reason, operation.provider_mode,
+  operation.target_key, operation.status, operation.closed_reason, operation.provider_name,
+  operation.provider_mode,
   operation.lifecycle_generation AS generation,
   COALESCE(operation.claim_expires_at > $1::text::timestamptz, false) AS is_claimed,
   operation.request_json->'batch' AS batch,
@@ -89,6 +91,8 @@ pub struct Purchase {
     target: Option<String>,
     pub status: String,
     pub why: Option<String>,
+    /// The carrier's agent that sold it, or was to.
+    provider: String,
     pub is_real: bool,
     generation: i32,
     /// A request has it, or had it a moment ago.
@@ -112,6 +116,7 @@ impl Purchase {
             target: maybe(row, "target_key"),
             status: text(row, "status")?.to_owned(),
             why: named("closed_reason"),
+            provider: text(row, "provider_name")?.to_owned(),
             is_real: text(row, "provider_mode")? == "production",
             generation: generation.ok_or_else(unread)?,
             is_claimed: row.get("is_claimed") == Some(&Value::Bool(true)),
@@ -124,6 +129,11 @@ impl Purchase {
 
     pub fn is(&self, status: &str) -> bool {
         self.status == status
+    }
+
+    /// `refunds`: whether this account, in this mode, sold the label and can ask its carrier to take it back.
+    pub fn is_refundable(&self, mode: &str) -> bool {
+        self.provider == PROVIDER && self.is_real == (mode == "production")
     }
 
     /// `neverStarted`: it is recorded, and nobody asked the carrier for it or closes it.
@@ -217,6 +227,7 @@ impl Another<'_> {
 }
 
 /// A seller's purchases, for a request of theirs.
+#[derive(Clone, Copy)]
 pub struct Labels<'a> {
     pub db: &'a Pool,
     /// Settlement's database, which has the seller's wallet.

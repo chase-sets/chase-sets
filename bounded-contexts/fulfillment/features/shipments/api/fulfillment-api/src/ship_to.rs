@@ -9,7 +9,7 @@ use crate::{
     pick_list::{CHOSEN, LABELED, UNSENT, histories, record, record_stream},
     pick_queue::is_hex,
     pick_session::REFRESH,
-    pick_sources::{Kept, Sources, TCGPLAYER, address, request, safe, sales},
+    pick_sources::{Kept, Sources, TCGPLAYER, addresses, request, safe, sales},
     recovery::{has_gap, hex, said},
     text,
 };
@@ -24,28 +24,30 @@ use chase_sets_projection_runner::js;
 use http::StatusCode;
 use icu_normalizer::ComposingNormalizerBorrowed;
 use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
 
-/// `readShipToCorrections`, of one order.
-const CORRECTION: &str = "\
-SELECT revision, basis, ship_to, attempt, corrected_by_user_id, corrected_at, original_received_at,
+/// `readShipToCorrections`
+const CORRECTIONS: &str = "\
+SELECT record_id, revision, basis, ship_to, attempt, corrected_by_user_id, corrected_at, original_received_at,
   original_received_at <= $3::text::timestamptz - interval '24 hours' AS is_old
 FROM fulfillment_channel_ship_to_corrections
 WHERE seller_account_id = $1
-  AND record_id = $2";
+  AND record_id = ANY($2)";
 
-/// `readLapsedShipToCorrections`, of one order: its last change gave an address that no row has any more.
+/// `readLapsedShipToCorrections`: the orders whose last change gave an address that no row has any more.
 const LAPSED: &str = "\
-SELECT 1 AS lapsed
-FROM event_store_streams AS stream
+SELECT request.record_id
+FROM unnest($1::text[]) AS request(record_id)
+JOIN event_store_streams AS stream
+  ON stream.stream_id = 'fulfillment.channel-ship-to-correction-' || request.record_id
 JOIN event_store_events AS last
   ON last.stream_id = stream.stream_id
   AND last.stream_version = stream.current_version
-WHERE stream.stream_id = $1
-  AND last.event_type = 'fulfillment.channel-ship-to-correction.corrected'
+WHERE last.event_type = 'fulfillment.channel-ship-to-correction.corrected'
   AND last.for_account_id = $2
   AND NOT EXISTS (
     SELECT 1 FROM fulfillment_channel_ship_to_corrections AS kept
-    WHERE kept.record_id = $3
+    WHERE kept.record_id = request.record_id
   )";
 
 /// `renewShipToCorrection`
@@ -122,7 +124,7 @@ const POSTAL_CODE: usize = 5;
 
 /// An address as a label prints it, without the buyer's phone number. It is no `Debug`, so that no log can
 /// have it by mistake.
-struct Address {
+pub struct Address {
     /// In the order of `FIELDS`. One without a second line has it empty.
     parts: [String; 6],
     country: String,
@@ -130,7 +132,7 @@ struct Address {
 
 impl Address {
     /// One that is stored.
-    fn read(stored: &Value) -> Option<Self> {
+    pub fn read(stored: &Value) -> Option<Self> {
         let mut parts: [String; 6] = Default::default();
         for (at, (name, _)) in FIELDS.iter().enumerate() {
             parts[at] = match &stored[*name] {
@@ -182,7 +184,7 @@ impl Address {
     }
 
     /// `printed`, which is also how a correction is stored.
-    fn told(&self) -> Value {
+    pub fn told(&self) -> Value {
         let mut told = Map::new();
         for (at, (name, _)) in FIELDS.iter().enumerate() {
             if at != LINE_2 || !self.parts[at].is_empty() {
@@ -278,11 +280,11 @@ fn is_postal_code(text: &str) -> bool {
 }
 
 /// `ShipToCorrection`
-struct Correction {
+pub struct Correction {
     revision: i64,
     basis: String,
     /// None once the seller went back to the marketplace's.
-    address: Option<Address>,
+    pub address: Option<Address>,
     attempt: String,
     by: String,
     at: String,
@@ -311,6 +313,30 @@ impl Correction {
         })
     }
 }
+
+/// What a correction is worth beside the address the marketplace gives now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Worth {
+    /// It is still the address that was corrected, so the order ships to the correction.
+    Stands,
+    /// It became the corrected one, so there is nothing left to choose.
+    Settled,
+    /// It is another one, so neither is used until the seller chooses.
+    Outdated,
+}
+
+impl Worth {
+    pub fn of(correction: &Correction, address: &Address, market: &Market) -> Self {
+        if market.address.basis() == correction.basis {
+            Self::Stands
+        } else if market.address.prints_as(address) {
+            Self::Settled
+        } else {
+            Self::Outdated
+        }
+    }
+}
+
 /// Which address the order's label is bought to: `state` of a `ChannelShipToView`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum State {
@@ -459,10 +485,10 @@ fn refused(status: StatusCode, code: &str, message: &str, action: &str) -> Answe
 }
 
 /// The address the marketplace has for an order now.
-struct Market {
-    address: Address,
+pub struct Market {
+    pub address: Address,
     /// When its read was received. None where the order's own record has it, for as long as the order.
-    received: Option<String>,
+    pub received: Option<String>,
 }
 
 /// `shipToOf`
@@ -560,6 +586,13 @@ enum Outcome {
     Stale,
 }
 
+/// What is known of the corrections of some orders.
+pub struct Corrections {
+    pub kept: HashMap<String, Correction>,
+    /// Their last change gave an address that is deleted, so the seller chooses again.
+    pub lapsed: HashSet<String>,
+}
+
 /// Where the orders of one seller ship, for a request of theirs.
 pub struct ShipTo<'a> {
     pub sources: &'a Sources,
@@ -607,57 +640,63 @@ impl ShipTo<'_> {
         }
         let of = |name: &str| order[name].as_str().ok_or_else(unread);
         let (connection, reference) = (of("connectionId")?, of("externalOrderReference")?);
-        let kept = address(&self.sources.channels, self.seller(), connection, reference).await;
-        match kept.map_err(unavailable)? {
-            Kept::Elsewhere => Err(Stop::Relayed),
-            Kept::Missing => Ok(None),
-            Kept::Here { address, received } => {
-                let address = Address::read(&address)
-                    .ok_or_else(unread)
-                    .map_err(unavailable)?;
-                let received = Some(received);
-                Ok(Some(Market { address, received }))
-            }
-        }
+        let channels = &self.sources.channels;
+        let kept = addresses(channels, self.seller(), connection, &[reference]).await;
+        let kept = kept.map_err(unavailable)?.ok_or(Stop::Relayed)?.pop();
+        let Some(Kept { address, received }) = kept.flatten() else {
+            return Ok(None);
+        };
+        let address = Address::read(&address).ok_or_else(unread);
+        Ok(Some(Market {
+            address: address.map_err(unavailable)?,
+            received: Some(received),
+        }))
     }
 
-    /// The correction on record, and whether there was one that is deleted.
-    async fn correction(&self, id: &str) -> Result<(Option<Correction>, bool), Failed> {
+    /// The corrections on record of these orders, and those that had one which is deleted.
+    pub async fn corrections(&self, records: &[&str]) -> Result<Corrections, Failed> {
         let (db, seller, at) = (self.labels.db, self.seller(), now());
-        let binds = [Bind::Text(seller), Bind::Text(id), Bind::Text(&at)];
-        let found = all(db, CORRECTION, &binds).await?;
-        if let Some(row) = found.first() {
-            return Ok((Some(Correction::read(row)?), false));
+        let mut kept = HashMap::new();
+        if !records.is_empty() {
+            let binds = [Bind::Text(seller), Bind::Texts(records), Bind::Text(&at)];
+            for row in &all(db, CORRECTIONS, &binds).await? {
+                kept.insert(text(row, "record_id")?.to_owned(), Correction::read(row)?);
+            }
         }
-        let stream = correction_stream(id);
-        let binds = [Bind::Text(&stream), Bind::Text(seller), Bind::Text(id)];
-        Ok((None, !all(db, LAPSED, &binds).await?.is_empty()))
+        let rowless = records.iter().copied();
+        let rowless: Vec<&str> = rowless.filter(|id| !kept.contains_key(*id)).collect();
+        let mut lapsed = HashSet::new();
+        if !rowless.is_empty() {
+            for row in &all(db, LAPSED, &[Bind::Texts(&rowless), Bind::Text(seller)]).await? {
+                lapsed.insert(text(row, "record_id")?.to_owned());
+            }
+        }
+        Ok(Corrections { kept, lapsed })
     }
 
     async fn see(&self, id: &str) -> Result<Seen, Stop> {
         let Some((order, is_labeled)) = self.order(id).await? else {
             return Err(Stop::Gone);
         };
-        // `shipToCorrectable`
-        if order["providerKey"] != TCGPLAYER || order["label"] == "channel" {
+        if !is_correctable(&order) {
             return Ok(Seen::elsewhere(order));
         }
         let market = self.market(&order).await?;
-        let (correction, is_lapsed) = self.correction(id).await.map_err(unavailable)?;
+        let mut corrections = self.corrections(&[id]).await.map_err(unavailable)?;
+        let correction = corrections.kept.remove(id);
         let chosen = correction.as_ref();
         let chosen = chosen.and_then(|it| Some((it, it.address.as_ref()?)));
         let (mut state, mut is_settled) = (State::Marketplace, false);
-        if is_lapsed {
+        if corrections.lapsed.contains(id) {
             state = State::CorrectionExpired;
         } else if let Some(((correction, address), market)) = chosen.zip(market.as_ref()) {
-            if market.address.basis() == correction.basis {
-                state = State::Corrected;
-            } else if market.address.prints_as(address) {
-                is_settled = true;
-            } else {
-                state = State::MarketplaceChanged;
+            let worth = Worth::of(correction, address, market);
+            match worth {
+                Worth::Stands => state = State::Corrected,
+                Worth::Settled => is_settled = true,
+                Worth::Outdated => state = State::MarketplaceChanged,
             }
-            if state != State::MarketplaceChanged {
+            if worth != Worth::Outdated {
                 self.renew(id, correction, market).await;
             }
         }
@@ -680,7 +719,7 @@ impl ShipTo<'_> {
 
     /// `renew`: keeps a correction as long as the marketplace's latest read of the address it stands
     /// beside, and no longer. Where that does not work it is deleted on time, and the seller chooses again.
-    async fn renew(&self, id: &str, correction: &Correction, market: &Market) {
+    pub async fn renew(&self, id: &str, correction: &Correction, market: &Market) {
         let received = market.received.as_ref();
         // Both are written alike, so the later one is also the later text.
         let received = received.filter(|at| correction.is_old && **at > correction.received);
@@ -775,6 +814,11 @@ impl ShipTo<'_> {
 /// `identicalShipTo`: the same address part for part, or none both times.
 fn is_identical(left: Option<&Address>, right: Option<&Address>) -> bool {
     left.map(|address| &address.parts) == right.map(|address| &address.parts)
+}
+
+/// `shipToCorrectable`: whether an order's address may be corrected here.
+pub fn is_correctable(order: &Value) -> bool {
+    order["providerKey"] == TCGPLAYER && order["label"] != "channel"
 }
 
 /// `shipToCorrectionStream`

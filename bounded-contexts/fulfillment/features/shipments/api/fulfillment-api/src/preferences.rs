@@ -17,7 +17,7 @@ ORDER BY stream_version DESC
 LIMIT 1";
 
 /// `getActivePostagePolicy`. The time comes as text, as node-postgres sends it.
-const POLICY: &str = "\
+pub const POLICY: &str = "\
 SELECT payload
 FROM ordering_postage_policy_pages
 WHERE status = 'active'
@@ -135,7 +135,7 @@ impl Preferences {
     }
 
     /// `storedShippingPreferences`: what else is stored with them is left out.
-    fn stored(value: &Value) -> Option<Self> {
+    pub fn stored(value: &Value) -> Option<Self> {
         let letter_cards = value.get("maxLetterCards")?.as_f64()?;
         let is_whole =
             letter_cards.fract() == 0.0 && (1.0..=MAX_SAFE_INTEGER).contains(&letter_cards);

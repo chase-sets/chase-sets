@@ -1644,11 +1644,10 @@ fn what_can_happen_to_a_return_is_named() {
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 16] = [
+const LEFT: [&str; 15] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-postage/buy",
     "POST /api/marketplace/account/sales/channel-postage/check",
-    "POST /api/marketplace/account/sales/channel-postage/documents",
     "POST /api/marketplace/account/sales/channel-postage/labels",
     "POST /api/marketplace/account/sales/channel-postage/preview",
     "POST /api/marketplace/account/sales/channel-postage/return-label",

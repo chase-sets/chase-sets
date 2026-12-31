@@ -64,7 +64,7 @@ impl From<Excluded> for Unplanned {
 pub type Planned = Result<Plan, Unplanned>;
 
 /// `Boolean(value)` of what a snapshot holds.
-fn is_truthy(value: &Value) -> bool {
+pub fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => false,
         Value::String(text) => !text.is_empty(),
