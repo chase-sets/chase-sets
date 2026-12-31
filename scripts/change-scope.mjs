@@ -329,6 +329,9 @@ const rootTestTypecheckPatterns = [/^tsconfig\.tests\.json$/, /^test-env\.d\.ts$
 // Shared test configuration can affect verification without changing the
 // shipped runtime. scripts/e2e-suites.mjs selects the Corten admin and marketplace browser jobs for the Playwright config.
 const rootTestConfigPatterns = [/^vitest\.shared\.mjs$/, /^playwright\.config\.ts$/];
+// What decides which unit tests may read which files: a weaker list or guard must face every unit test. This file decides
+// it too, but it changes too often to run them all each time.
+const repositoryReadGuardPatterns = [/^scripts\/(?:repository-wide-tests|lib\/repository-read-(?:guard|scope))\.mjs$/];
 const schedulerOwnedArtifacts = new Set([
   "scripts/db-test-groups.mjs",
   "scripts/run-workspaces.mjs",
@@ -787,6 +790,13 @@ export function classifyChanges({
   if (publicPresenceWorkspace && normalizedFiles.length > 0 && !(dbTestsRequired && affectedWorkspaceSet.size === 0)) {
     directlyTestOnlyAffectedWorkspaces.add(publicPresenceWorkspace);
     affectedWorkspaceSet.add(publicPresenceWorkspace);
+  }
+  // Added after the DB decision too, because the guard leaves DB tests out.
+  if (normalizedFiles.some((filePath) => matchesAny(filePath, repositoryReadGuardPatterns))) {
+    for (const { name } of workspaces) {
+      directlyTestOnlyAffectedWorkspaces.add(name);
+      affectedWorkspaceSet.add(name);
+    }
   }
   const affectedWorkspaces = workspaces
     .map((workspace) => workspace.name)

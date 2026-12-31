@@ -16,19 +16,32 @@ function trackedFiles() {
     .filter(Boolean);
 }
 
-function scansOnly(workspacePath, { cwd, pathspecs }) {
-  const prefix = `${workspacePath}/`;
-  if (`${cwd}/`.startsWith(prefix)) return true;
-  const included = pathspecs.filter((spec) => !/^:(?:[!^]|\([^)]*exclude)/.test(spec));
-  return (
-    included.length > 0 &&
-    included.every((spec) => `${path.posix.join(cwd, spec.replace(/^:\([^)]*\)/, ""))}/`.startsWith(prefix))
+// Change Scope treats Rust apart from a workspace's other files, so a place that holds some gets a new file of each kind.
+function addedFiles(directory, tracked, { extension, recursive = false } = {}) {
+  const prefix = directory === "" || directory === "." ? "" : `${directory}/`;
+  const holdsRust = tracked.some(
+    (file) =>
+      file.endsWith(".rs") && file.startsWith(prefix) && (recursive || !file.slice(prefix.length).includes("/")),
   );
+  const extensions = extension ? [extension] : holdsRust ? [".ts", ".rs"] : [".ts"];
+  return extensions.map((added) => `${prefix}added-file${added}`);
+}
+
+/** What a Git listing, a Git search or a glob finds: the file it names, or a file added below its directory. */
+function filesOfScan({ cwd, pathspecs }, tracked) {
+  const included = pathspecs.filter((spec) => !/^:(?:[!^]|\([^)]*exclude)/.test(spec));
+  return (included.length > 0 ? included : ["."]).flatMap((spec) => {
+    const target = path.posix.join(cwd, spec.replace(/^:\([^)]*\)/, "")).replace(/\/$/, "");
+    if (tracked.includes(target)) return [target];
+    if (!/[*?[{]/.test(target)) return addedFiles(target, tracked, { recursive: true });
+    const directory = path.posix.dirname(`${/^[^*?[{]*/.exec(target)[0]}*`);
+    return addedFiles(directory, tracked, { extension: /\.\w+$/.exec(target)?.[0], recursive: true });
+  });
 }
 
 /** The files a test read, or a file added where it looked, for which Change Scope would not run the test. */
 export function unselectedReads(
-  { test, files, directories, gitScans },
+  { test, files, directories, scans },
   { workspaces = listWorkspacePackages({ repoRoot }), tracked = trackedFiles() } = {},
 ) {
   const workspacePath = test.split("/").slice(0, 2).join("/");
@@ -36,17 +49,16 @@ export function unselectedReads(
   if (!workspace) return [];
   const selected = (file) =>
     classifyChanges({ changedFiles: [file], workspaces }).affectedWorkspaces.includes(workspace.name);
-  const anyFile = "added-file.ts";
-  if (selected(anyFile)) return [];
+  if (selected("added-file.ts")) return [];
 
   const known = new Set(tracked);
   const candidates = new Set();
-  if (gitScans.some((scan) => !scansOnly(workspacePath, scan))) candidates.add(anyFile);
+  for (const scan of scans) for (const file of filesOfScan(scan, tracked)) candidates.add(file);
   for (const directory of directories) {
     // A new workspace also changes pnpm-lock.yaml, which selects every workspace.
     if (workspaceRoots.includes(directory)) continue;
     if (directory === "" || tracked.some((file) => file.startsWith(`${directory}/`))) {
-      candidates.add(path.posix.join(directory, anyFile));
+      for (const file of addedFiles(directory, tracked)) candidates.add(file);
     }
   }
   for (const file of files) {

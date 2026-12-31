@@ -1096,6 +1096,20 @@ describe("change-scope", () => {
     expect(sweep.affectedWorkspaces).toEqual([]);
   });
 
+  it.each([
+    "scripts/repository-wide-tests.mjs",
+    "scripts/lib/repository-read-guard.mjs",
+    "scripts/lib/repository-read-scope.mjs",
+  ])("runs every workspace's unit tests, and no DB tests, for %s", (changedFile) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const workspaces = listWorkspacePackages({ repoRoot });
+    const scope = classifyChanges({ changedFiles: [changedFile], workspaces, baseDir: repoRoot });
+    expect(scope.affectedWorkspaces).toEqual(workspaces.map(({ name }) => name));
+    expect(scope.unitTestsRequired).toBe(true);
+    expect(scope.dbTestsRequired).toBe(false);
+    expect(scope.runtimeAffectedWorkspaces).toEqual([]);
+  });
+
   it("treats a lockfile change as a runtime change of every workspace", () => {
     const workspaces = listWorkspacePackages({ repoRoot });
     const scope = classifyChanges({ changedFiles: ["pnpm-lock.yaml"], workspaces, baseDir: repoRoot });

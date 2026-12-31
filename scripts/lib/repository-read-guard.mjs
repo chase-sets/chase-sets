@@ -18,6 +18,7 @@ const repoRoot = path.resolve(here, "../..");
 const scopeCommand = path.join(here, "repository-read-scope.mjs");
 // The record sits on the shared fs module, so a second file in the same worker replaces it instead of wrapping twice.
 const recordKey = Symbol.for("chase-sets.repository-reads");
+const promisified = Symbol.for("nodejs.util.promisify.custom");
 
 function relativeToRepository(target) {
   const url = target?.href;
@@ -33,6 +34,8 @@ function relativeToRepository(target) {
   return /(?:^|\/)(?:node_modules|\.git)(?:\/|$)/.test(relative) ? null : relative;
 }
 
+const isRust = (file) => /(?:\.rs|(?:^|\/)Cargo\.(?:toml|lock))$/.test(file);
+
 function gitScan(command, args, options) {
   const words = Array.isArray(args) ? args.map(String) : String(command).split(/\s+/).slice(1);
   if (!/^git(?:\.exe)?$/.test(path.basename(String(command).split(/\s+/)[0]))) return null;
@@ -40,23 +43,36 @@ function gitScan(command, args, options) {
   const cwd = relativeToRepository((Array.isArray(args) ? options : args)?.cwd ?? process.cwd());
   if (cwd === null) return null;
   const separator = words.indexOf("--");
-  return { cwd, pathspecs: separator < 0 ? [] : words.slice(separator + 1) };
+  if (separator >= 0) return { cwd, pathspecs: words.slice(separator + 1) };
+  const listing = words.indexOf("ls-files");
+  return { cwd, pathspecs: listing < 0 ? [] : words.slice(listing + 1).filter((word) => !word.startsWith("-")) };
+}
+
+function globScan(patterns, options) {
+  const base = options?.cwd?.href ? fileURLToPath(options.cwd.href) : (options?.cwd ?? process.cwd());
+  const pathspecs = [patterns]
+    .flat()
+    .map((pattern) => relativeToRepository(path.resolve(base, String(pattern))))
+    .filter((pattern) => pattern !== null);
+  return pathspecs.length > 0 ? { cwd: "", pathspecs } : null;
 }
 
 export function recordRepositoryReads() {
-  const record = { files: new Set(), directories: new Set(), gitScans: [] };
+  const record = { files: new Set(), directories: new Set(), scans: [] };
   const installed = Object.hasOwn(fs, recordKey);
   Object.defineProperty(fs, recordKey, { value: record, configurable: true });
   if (installed) return record;
 
   const wrap = (object, name, note) => {
     const original = object[name];
-    const recorded = function (...args) {
-      note(fs[recordKey], args);
-      return original.apply(this, args);
-    };
-    Object.defineProperties(recorded, Object.getOwnPropertyDescriptors(original));
-    object[name] = recorded;
+    const recording = (target) =>
+      function (...args) {
+        note(fs[recordKey], args);
+        return target.apply(this, args);
+      };
+    const properties = Object.getOwnPropertyDescriptors(original);
+    if (properties[promisified]) properties[promisified].value = recording(original[promisified]);
+    object[name] = Object.defineProperties(recording(original), properties);
   };
   const notePath = (kind) => (current, args) => {
     const relative = relativeToRepository(args[0]);
@@ -68,19 +84,22 @@ export function recordRepositoryReads() {
   for (const name of ["readFile", "open"]) wrap(fsp, name, notePath("files"));
   for (const name of ["readdir", "readdirSync", "opendir", "opendirSync"]) wrap(fs, name, notePath("directories"));
   for (const name of ["readdir", "opendir"]) wrap(fsp, name, notePath("directories"));
+  const noteScan = (read) => (current, args) => {
+    const scan = read(...args);
+    if (scan) current.scans.push(scan);
+  };
+  for (const name of ["glob", "globSync"]) wrap(fs, name, noteScan(globScan));
+  wrap(fsp, "glob", noteScan(globScan));
   for (const name of ["execFile", "execFileSync", "spawn", "spawnSync", "exec", "execSync"]) {
-    wrap(childProcess, name, (current, args) => {
-      const scan = gitScan(...args);
-      if (scan) current.gitScans.push(scan);
-    });
+    wrap(childProcess, name, noteScan(gitScan));
   }
   syncBuiltinESMExports();
   return record;
 }
 
 const testPath = relativeToRepository(expect.getState().testPath ?? "");
+if (!testPath) throw new Error("The repository read guard cannot tell which test file it runs for.");
 if (
-  testPath &&
   !/\.db\.test\./.test(testPath) &&
   !testPath.startsWith("scripts/") &&
   !repositoryWideTests.includes(testPath) &&
@@ -88,15 +107,24 @@ if (
 ) {
   const workspace = `${testPath.split("/").slice(0, 2).join("/")}/`;
   const record = recordRepositoryReads();
+  const { readdirSync } = fs;
+  const entriesOf = (directory) => {
+    try {
+      return readdirSync(path.join(repoRoot, directory));
+    } catch {
+      return [];
+    }
+  };
   afterAll(() => {
-    const foreign = (entries) => [...entries].filter((entry) => !`${entry}/`.startsWith(workspace));
+    // Change Scope runs a workspace's tests for every file of its own except Rust.
+    const isOwn = (entry) => `${entry}/`.startsWith(workspace);
     const reads = {
       test: testPath,
-      files: foreign(record.files),
-      directories: foreign(record.directories),
-      gitScans: record.gitScans,
+      files: [...record.files].filter((file) => !isOwn(file) || isRust(file)),
+      directories: [...record.directories].filter((entry) => !isOwn(entry) || entriesOf(entry).some(isRust)),
+      scans: record.scans,
     };
-    if (reads.files.length + reads.directories.length + reads.gitScans.length === 0) return;
+    if (reads.files.length + reads.directories.length + reads.scans.length === 0) return;
     // A process of its own, because the test may have replaced the modules this needs.
     const result = realSpawnSync(process.execPath, [scopeCommand], {
       input: JSON.stringify(reads),
