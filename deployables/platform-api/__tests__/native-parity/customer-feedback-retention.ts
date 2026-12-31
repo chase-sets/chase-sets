@@ -270,6 +270,10 @@ export async function failures(bench: Bench) {
         return busy.rows[0]?.busy === false;
       });
       await undo();
+      // The write that ended with its host took a position, which the other side never does.
+      await native.query(
+        "SELECT setval('event_store_events_global_position_seq', (SELECT max(global_position) FROM event_store_events))",
+      );
       await bench.restart();
       // Its lease holds for a minute. Then the same run goes on where it was.
       await compare.alone(name, "native", run, "front", 409);
