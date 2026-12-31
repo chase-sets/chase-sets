@@ -519,8 +519,7 @@ function assertListingCreationSafeNumbers(value: unknown): void {
 }
 
 /**
- * The Order or channel sale that took units from a Listing's typed quantity, or the cancelled Order that gave them
- * back.
+ * The Order or channel sale that took units from a Listing's typed quantity, or gave them back when it was cancelled.
  */
 export type MarketplaceListingQuantityUsePayload = Readonly<{
   /** The Order's id, or the stream of a sale Inventory recorded from a channel. */
