@@ -954,22 +954,41 @@ export async function fetchWithOriginOnlyTrace(request: Request): Promise<Respon
   }
 }
 
-export function createHonoObservabilityMiddleware(logger = getObservabilityRuntime().logger) {
-  return async function observabilityMiddleware(
-    c: {
-      req: {
-        raw: Request;
-        method: string;
-        path: string;
-      };
-      res?: Response;
-    },
-    next: () => Promise<void>,
-  ): Promise<void> {
+/** A route the router matched for a request, as `matchedRoutes` of `hono/route` gives it. */
+type MatchedHttpRoute = Readonly<{ path: string }>;
+
+/**
+ * The route a request is counted, traced and logged under: the pattern of the first matched route that is
+ * not for many paths, with every parameter as `:id`, which is how the native API host writes the same
+ * route. The path that was asked for is never part of it, so a request that only such middleware matched
+ * has one fixed label.
+ */
+export function httpRouteLabel(matched: readonly MatchedHttpRoute[]): string {
+  const template = matched.find((route) => !route.path.includes("*"))?.path;
+  if (template === undefined) {
+    return "unmatched";
+  }
+  return template
+    .split("/")
+    .map((part) => (part.startsWith(":") ? ":id" : part))
+    .join("/");
+}
+
+/** `matchedRoutes` is that of `hono/route`; this package does not depend on Hono. */
+export function createHonoObservabilityMiddleware<
+  C extends {
+    req: {
+      raw: Request;
+      method: string;
+    };
+    res?: Response;
+  },
+>(matchedRoutes: (c: C) => readonly MatchedHttpRoute[], logger = getObservabilityRuntime().logger) {
+  return async function observabilityMiddleware(c: C, next: () => Promise<void>): Promise<void> {
     const request = c.req.raw;
     const url = new URL(request.url);
     const method = c.req.method.toUpperCase();
-    const route = normalizeRouteTemplate(c.req.path || url.pathname);
+    const route = httpRouteLabel(matchedRoutes(c));
     const extracted = propagation.extract(context.active(), request.headers, headersGetter);
     const attributes = {
       "http.request.method": method,
@@ -2178,21 +2197,6 @@ function unknownToOtlpValue(value: unknown) {
   }
 
   return { stringValue: JSON.stringify(value) };
-}
-
-function normalizeRouteTemplate(pathname: string): string {
-  return pathname
-    .split("/")
-    .map((part) => {
-      if (!part) {
-        return part;
-      }
-      if (/^[a-z]{2,12}_[A-Za-z0-9]+$/.test(part) || /^[0-9A-Fa-f-]{12,}$/.test(part)) {
-        return ":id";
-      }
-      return part;
-    })
-    .join("/");
 }
 
 function toStatusClass(status: number): string {

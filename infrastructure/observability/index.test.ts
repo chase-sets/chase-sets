@@ -751,12 +751,11 @@ describe("request metrics", () => {
       warn: vi.fn(),
       error: vi.fn(),
     };
-    const middleware = createHonoObservabilityMiddleware(logger);
+    const middleware = createHonoObservabilityMiddleware(() => [{ path: "*" }, { path: "/api/health/ready" }], logger);
     const context = {
       req: {
         raw: new Request("https://admin.chasesets.com/api/health/ready"),
         method: "GET",
-        path: "/api/health/ready",
       },
       res: undefined as Response | undefined,
     };
