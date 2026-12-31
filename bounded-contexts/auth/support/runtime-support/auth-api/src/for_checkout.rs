@@ -38,10 +38,17 @@ impl Contacts {
 
     /// `GET /guest-checkout/contact`: whether the guest who asks has given a name and an email address. Nobody
     /// has who is refused an answer.
-    pub async fn is_known(&self, call: &Call, acting: Option<&Acting>) -> Result<bool, Failed> {
-        let token = Token::of(call, acting);
-        let told = self.guests.contact(&self.db, &call.address(), token).await?;
-        Ok(told.status.is_success() && is_whole(&told.body))
+    pub fn is_known<'a>(
+        &'a self,
+        call: &Call,
+        acting: Option<&Acting>,
+    ) -> impl Future<Output = Result<bool, Failed>> + Send + use<'a> {
+        // A call is not kept while Auth reads, because its body can't be shared between threads.
+        let (token, from) = (Token::of(call, acting), call.address());
+        async move {
+            let told = self.guests.contact(&self.db, &from, token).await?;
+            Ok(told.status.is_success() && is_whole(&told.body))
+        }
     }
 }
 
@@ -61,8 +68,14 @@ mod tests {
     #[test]
     fn a_guest_is_known_by_a_name_and_an_address() {
         for (contact, is_known) in [
-            (json!({ "contactEmail": "a@b.c", "contactName": "Ada" }), true),
-            (json!({ "contactEmail": "a@b.c", "contactName": " " }), false),
+            (
+                json!({ "contactEmail": "a@b.c", "contactName": "Ada" }),
+                true,
+            ),
+            (
+                json!({ "contactEmail": "a@b.c", "contactName": " " }),
+                false,
+            ),
             (json!({ "contactEmail": null, "contactName": "Ada" }), false),
             (json!({ "contactEmail": "a@b.c" }), false),
             (Value::Null, false),
