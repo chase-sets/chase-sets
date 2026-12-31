@@ -15,6 +15,9 @@ const PEER_LOSS: PeerLoss = PeerLoss {
 const TRIES: u32 = 30;
 const BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
+/// The one passing condition that a schema can also be in for good, so it is not tried for long.
+pub(crate) const MADE_TWICE: &str = "concurrent_creation";
+
 /// Everything is sent as the simple protocol, as the TypeScript bootstrap does, so a text may have several
 /// statements, which then stand or fall together.
 pub(crate) struct Session {
@@ -52,6 +55,11 @@ impl SqlError {
             Some("08P01") if self.message.contains("query_wait_timeout") => {
                 Some("query_wait_timeout")
             }
+            // Two sessions made the same thing. The API and the worker apply some of this at their start without
+            // the bootstrap's lock, and IF NOT EXISTS does not see what another transaction is about to commit.
+            Some("42P07" | "42710") => Some(MADE_TWICE),
+            Some("23505") if self.message.contains("\"pg_") => Some(MADE_TWICE),
+            Some("XX000") if self.message.contains("concurrently updated") => Some(MADE_TWICE),
             _ => None,
         }
     }
@@ -140,8 +148,22 @@ mod tests {
             Some("query_wait_timeout")
         );
         for (code, message) in [
+            (Some("42P07"), "relation \"cards\" already exists"),
+            (Some("42710"), "type \"cards\" already exists"),
+            (
+                Some("23505"),
+                "duplicate key value violates unique constraint \"pg_type_typname_nsp_index\"",
+            ),
+            (Some("XX000"), "tuple concurrently updated"),
+        ] {
+            assert_eq!(said(code, message), Some(MADE_TWICE), "{code:?}");
+        }
+        for (code, message) in [
             (Some("08P01"), "protocol violation"),
-            (Some("42P07"), "relation exists"),
+            (
+                Some("23505"),
+                "duplicate key value violates unique constraint \"cards_pkey\"",
+            ),
             (
                 Some("57014"),
                 "canceling statement due to statement timeout",

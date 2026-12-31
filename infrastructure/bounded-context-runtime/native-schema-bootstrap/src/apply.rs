@@ -3,7 +3,7 @@
 use crate::{
     Failure, Limits, Note,
     schema::{Database, Migration, Statement},
-    session::{Session, SqlError, literal},
+    session::{MADE_TWICE, Session, SqlError, literal},
 };
 use std::{collections::HashSet, time::Duration};
 use tokio::time::{Instant, sleep};
@@ -62,6 +62,8 @@ const ALONE_SQL: &str = "SELECT pg_advisory_lock(hashtextextended('chase_sets_sc
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 const LONGEST_DELAY: Duration = Duration::from_secs(15);
 
+const MADE_TWICE_TRIES: u32 = 5;
+
 /// How long the next try waits. The odd part keeps two bootstraps from meeting again each time.
 fn delay(attempt: u32) -> Duration {
     let doubled = FIRST_DELAY.saturating_mul(2_u32.saturating_pow(attempt - 1));
@@ -107,6 +109,9 @@ pub(crate) async fn database(
         let Some(condition) = error.passing() else {
             return Err(failure);
         };
+        if condition == MADE_TWICE && attempt >= MADE_TWICE_TRIES {
+            return Err(failure);
+        }
         if condition == "lock_timeout" {
             run.tell_lock_holders(note).await;
         }
@@ -209,7 +214,14 @@ impl Run<'_> {
                 });
             }
         };
-        session.execute(LEDGER_SQL).await.map_err(&failed)?;
+        // A migration that records itself also makes the ledger, under the lock that everybody who applies it takes.
+        if !database
+            .migrations
+            .iter()
+            .all(|migration| migration.records_itself)
+        {
+            session.execute(LEDGER_SQL).await.map_err(&failed)?;
+        }
         if is_empty {
             let begun = record(BEGUN_EMPTY, "The first bootstrap of this database goes on.");
             session.execute(&begun).await.map_err(&failed)?;
@@ -270,6 +282,12 @@ INSERT INTO bounded_context_schema_versions (digest, schema_name) VALUES ({}, {}
     /// Whether this was the one to apply it.
     async fn migrate(&self, migration: &Migration) -> Result<bool, Failure> {
         let failed = self.failed(Some(migration));
+        if migration.records_itself {
+            for statement in &migration.statements {
+                self.statement(migration, statement).await?;
+            }
+            return Ok(true);
+        }
         // Somebody without the lock may have been here since the ledger was read.
         let recorded = format!(
             "SELECT EXISTS (SELECT FROM {LEDGER} WHERE migration_id = {})",
@@ -282,10 +300,8 @@ INSERT INTO bounded_context_schema_versions (digest, schema_name) VALUES ({}, {}
             for statement in &migration.statements {
                 self.statement(migration, statement).await?;
             }
-            if !migration.records_itself {
-                let row = record(&migration.id, &migration.description);
-                self.session.execute(&row).await.map_err(&failed)?;
-            }
+            let row = record(&migration.id, &migration.description);
+            self.session.execute(&row).await.map_err(&failed)?;
             return Ok(true);
         };
 

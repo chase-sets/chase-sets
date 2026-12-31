@@ -24,6 +24,8 @@ as the program that reads it.
    valid.
 6. A deadlock, a table that stays locked for 5 seconds and PgBouncer's `query_wait_timeout` are tried again for up to 300
    seconds. The log names the sessions that hold table locks.
+   The API and the worker still apply the control plane's schema, and the worker Settlement's, at their start without that
+   lock. When both make the same thing at the same moment, that is tried again up to four times.
 7. When the whole schema is there, its digest is stored in `bounded_context_schema_versions`. The table keeps every digest
    the database ever had, so a process can wait for the one of its own file.
 
