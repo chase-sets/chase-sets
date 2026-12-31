@@ -90,7 +90,7 @@ impl Contract {
     }
 
     /// `normalizeCatalogProviderSourceObservation`. An error is one the incumbent throws.
-    fn mapped(
+    pub fn mapped(
         &self,
         payload: &Value,
         told: &mut Vec<Diagnostic>,

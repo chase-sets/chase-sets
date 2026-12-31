@@ -30,6 +30,7 @@ import {
   report,
   reuseHosts,
   unpackArtifact,
+  WAIT_LIMIT_MS,
   WORKFLOW,
 } from "./native-release-hosts.mjs";
 
@@ -282,8 +283,8 @@ function github(change = () => {}, archive = Buffer.alloc(0)) {
     },
     comparison: { status: "ahead", merge_base_commit: { sha: producer } },
     jobs: [
-      { name: "Compile api-host", status: "completed", conclusion: "success" },
-      { name: "Compile category-host", status: "in_progress", conclusion: null },
+      { name: compileJobName("api-host", digest), status: "completed", conclusion: "success" },
+      { name: compileJobName("category-host", digest), status: "in_progress", conclusion: null },
     ],
   };
   change(answers);
@@ -294,9 +295,10 @@ function github(change = () => {}, archive = Buffer.alloc(0)) {
       calls.push(path);
       if (path.startsWith("actions/artifacts?"))
         return { total_count: answers.total ?? answers.artifacts.length, artifacts: answers.artifacts };
+      if (path.startsWith("actions/workflows/")) return { workflow_runs: answers.runs ?? [] };
       if (path.startsWith("compare/")) return answers.comparison;
       if (/^actions\/runs\/\d+$/.test(path)) return answers.run;
-      return { total_count: answers.jobs.length, jobs: answers.jobs };
+      return { total_count: answers.jobs.total ?? answers.jobs.length, jobs: answers.jobs };
     },
     bytes: async (path) => {
       calls.push(path);
@@ -372,6 +374,7 @@ describe("finding main's artifact", () => {
     ["its job was cancelled", (a) => (a.jobs[0].conclusion = "cancelled"), "did not succeed"],
     ["its job still runs", (a) => (a.jobs[0].status = "in_progress"), "did not succeed"],
     ["no such job ran", (a) => a.jobs.shift(), "no single job"],
+    ["its job compiled other inputs", (a) => (a.jobs[0].name = compileJobName("api-host", producer)), "no single job"],
     ["two such jobs ran", (a) => a.jobs.push(a.jobs[0]), "no single job"],
   ])("refuses it when %s", async (_name, change, message) => {
     await expect(findArtifact(github(change), wanted)).rejects.toThrow(message);
@@ -531,7 +534,7 @@ describe("a release's hosts", () => {
     const results = await reuse(
       github((answers) => {
         answers.artifacts.push({ ...answers.artifacts[0], name: artifactName("category-host", digest) });
-        answers.jobs[1] = { ...answers.jobs[0], name: "Compile category-host" };
+        answers.jobs[1] = { ...answers.jobs[0], name: compileJobName("category-host", digest) };
       }, archive),
     );
     expect(results).toEqual([
@@ -566,6 +569,197 @@ describe("a release's hosts", () => {
     }
   });
 
+  describe("while main compiles them", () => {
+    const category = { name: compileJobName("category-host", digest), status: "completed", conclusion: "success" };
+    const compiling = { name: compileJobName("api-host", digest), status: "in_progress", conclusion: null };
+    const planning = { name: "Find hosts to compile", status: "in_progress", conclusion: null };
+    /**
+     * A release that needs only the API host, on a clock that moves when it sleeps. `answers.jobs` starts with that
+     * host's job. `events` change GitHub's answers at the given second.
+     */
+    const waitFor = async (events = {}, setup = () => {}) => {
+      let seconds = 0;
+      let answers;
+      const made = {
+        id: 7,
+        name: artifactName("api-host", digest),
+        expired: false,
+        digest: `sha256:${sha256(archive)}`,
+        created_at: "2026-12-31T10:00:00Z",
+        workflow_run: { id: 70 },
+      };
+      const api = github((given) => {
+        answers = given;
+        given.run = { id: 70, status: "in_progress", ...given.run };
+        given.runs = [given.run];
+        given.artifacts = [];
+        given.jobs = [{ ...compiling }, category];
+        setup(given, made);
+      }, archive);
+      const finish = () => {
+        answers.jobs[0] = { ...compiling, status: "completed", conclusion: "success" };
+        answers.artifacts = [made];
+      };
+      const pending = Object.entries(events).map(([at, change]) => [Number(at), change]);
+      const results = await reuseHosts({
+        root,
+        commit,
+        repository,
+        directory: join(root, "hosts"),
+        api,
+        digestOf: async (_root, host) => {
+          if (host !== "api-host") throw new Error("not this one");
+          return { digest, files: [file] };
+        },
+        now: () => seconds * 1000,
+        sleep: async (ms) => {
+          expect(ms).toBeGreaterThanOrEqual(0);
+          seconds += ms / 1000;
+          while (pending.length > 0 && pending[0][0] <= seconds) pending.shift()[1]({ answers, finish, made, api });
+        },
+      });
+      expect(results[0]).toEqual({ host: "category-host", digest: undefined, reason: "not this one" });
+      return { result: results[1], seconds, calls: api.calls };
+    };
+    const lists = (calls) => calls.filter((path) => path.startsWith("actions/workflows/"));
+
+    it.runIf(unzipInstalled)("does not wait or look for a run when the artifact is there", async () => {
+      const { result, seconds, calls } = await waitFor({}, (answers, made) => {
+        answers.jobs[0] = { ...compiling, status: "completed", conclusion: "success" };
+        answers.artifacts = [made];
+      });
+      expect(result).toEqual({ host: "api-host", digest, runId: 70, context: join(root, "hosts", "api-host") });
+      expect(seconds).toBe(0);
+      expect(lists(calls)).toEqual([]);
+    });
+
+    it.runIf(unzipInstalled)("takes the artifact once the job has made it", async () => {
+      const { result, seconds, calls } = await waitFor({ 100: ({ finish }) => finish() });
+      expect(result).toEqual({
+        host: "api-host",
+        digest,
+        runId: 70,
+        context: join(root, "hosts", "api-host"),
+        waited: "waited 105 s for run 70 to compile it, until its job ended with success",
+      });
+      expect(seconds).toBe(105);
+      expect(lists(calls)).toEqual([
+        "actions/workflows/native-release-hosts.yml/runs?branch=main&event=push&per_page=20",
+      ]);
+    });
+
+    it.runIf(unzipInstalled)("waits for a queued run of its own commit that has not named its jobs", async () => {
+      const { result } = await waitFor(
+        {
+          30: ({ answers }) => (answers.jobs = [{ ...compiling, status: "queued" }, category]),
+          60: ({ finish }) => finish(),
+        },
+        (answers) => {
+          answers.run.head_sha = commit;
+          answers.run.status = "queued";
+          answers.jobs = [planning];
+        },
+      );
+      expect(result).toMatchObject({ runId: 70, waited: expect.stringContaining("waited 60 s for run 70") });
+    });
+
+    it.runIf(unzipInstalled)("looks once more when GitHub lists the artifact late", async () => {
+      const { result, seconds } = await waitFor({
+        30: ({ answers, finish }) => {
+          finish();
+          answers.artifacts = [];
+        },
+        45: ({ finish }) => finish(),
+      });
+      expect(result).toMatchObject({ runId: 70 });
+      expect(seconds).toBe(45);
+    });
+
+    it.runIf(unzipInstalled)("goes on through a failed read", async () => {
+      const { result } = await waitFor({
+        15: ({ api }) => {
+          const json = api.json;
+          api.json = async () => {
+            api.json = json;
+            throw new Error("GitHub answered 502");
+          };
+        },
+        60: ({ finish }) => finish(),
+      });
+      expect(result).toMatchObject({ runId: 70, waited: expect.stringContaining("waited 60 s") });
+    });
+
+    it("stops when GitHub no longer answers", async () => {
+      const { result, seconds } = await waitFor({
+        30: ({ api }) => {
+          api.json = async () => {
+            throw new Error("GitHub answered 503");
+          };
+        },
+      });
+      expect(result).toEqual({
+        host: "api-host",
+        digest,
+        reason: "GitHub answered 503",
+        waited: "waited 60 s for run 70 to compile it, until GitHub did not answer",
+      });
+      expect(seconds).toBe(60);
+    });
+
+    it.each(["failure", "cancelled", "timed_out"])("compiles at once when the job ends with %s", async (conclusion) => {
+      const { result, seconds } = await waitFor({
+        40: ({ answers }) => (answers.jobs[0] = { ...compiling, status: "completed", conclusion }),
+      });
+      expect(result).toEqual({
+        host: "api-host",
+        digest,
+        reason: "main has no artifact for it",
+        waited: `waited 45 s for run 70 to compile it, until its job ended with ${conclusion}`,
+      });
+      expect(seconds).toBe(45);
+    });
+
+    it("compiles when the time limit is reached", async () => {
+      const { result, seconds } = await waitFor();
+      expect(result).toEqual({
+        host: "api-host",
+        digest,
+        reason: "main has no artifact for it",
+        waited: "waited 480 s for run 70 to compile it, until the time limit was reached",
+      });
+      expect(seconds * 1000).toBe(WAIT_LIMIT_MS);
+    });
+
+    it.runIf(unzipInstalled)("still checks what the job made", async () => {
+      const { result } = await waitFor({
+        15: ({ answers, finish }) => {
+          finish();
+          answers.artifacts[0].digest = `sha256:${"0".repeat(64)}`;
+        },
+      });
+      expect(result.reason).toBe("the artifact is not the file its run uploaded");
+      expect(result).not.toHaveProperty("context");
+    });
+
+    it.each([
+      ["no run is active", (a) => (a.run.status = "completed")],
+      ["GitHub lists no run", (a) => (a.runs = [])],
+      ["the run compiles other inputs", (a) => (a.jobs[0].name = compileJobName("api-host", producer))],
+      ["the run compiles only the other host", (a) => a.jobs.shift()],
+      ["an older commit's run has not named its jobs", (a) => (a.jobs = [planning])],
+      ["GitHub lists more jobs than it returns", (a) => (a.jobs = Object.assign([compiling], { total: 101 }))],
+      ["another workflow's run has that job", (a) => (a.run.path = ".github/workflows/platform-pr.yml")],
+      ["a pull request's run has that job", (a) => (a.run.event = "pull_request")],
+      ["another branch's run has that job", (a) => (a.run.head_branch = "codex/x")],
+      ["a fork's run has that job", (a) => (a.run.head_repository.full_name = "someone/chase-sets")],
+      ["a newer commit's run has that job", (a) => (a.comparison.status = "behind")],
+    ])("does not wait when %s", async (_name, setup) => {
+      const { result, seconds } = await waitFor({}, setup);
+      expect(result).toEqual({ host: "api-host", digest, reason: "main has no artifact for it" });
+      expect(seconds).toBe(0);
+    });
+  });
+
   it("are named in the log, the summary and the build's arguments", () => {
     const env = {
       GITHUB_STEP_SUMMARY: join(root, "summary"),
@@ -576,18 +770,19 @@ describe("a release's hosts", () => {
     const logs = [];
     const results = [
       { host: "category-host", digest, runId: 70, context: "/t/category-host" },
-      { host: "api-host", reason: "a | b" },
+      { host: "api-host", reason: "a | b", waited: "waited 480 s for run 71" },
     ];
     report(env, results, (line) => logs.push(line));
     expect(logs).toEqual([
       `category-host: reuses the files compiled by run 70 (inputs ${digest}).`,
+      "api-host: waited 480 s for run 71.",
       "api-host: compiles in this build, because a | b (inputs unknown).",
     ]);
     const summary = readFileSync(env.GITHUB_STEP_SUMMARY, "utf8");
     expect(summary).toContain(
       `| category-host | reused from run [70](https://github.com/${repository}/actions/runs/70) | \`${digest}\` |\n`,
     );
-    expect(summary).toContain("| api-host | compiled here: a   b | `unknown` |\n");
+    expect(summary).toContain("| api-host | compiled here: a   b; waited 480 s for run 71 | `unknown` |\n");
     expect(readFileSync(env.GITHUB_OUTPUT, "utf8")).toBe("contexts=category-host=/t/category-host\n");
   });
 
@@ -655,7 +850,7 @@ describe("the workflows", () => {
   it("uploads under the names a release looks for, once per set of inputs", () => {
     const { compile } = read(WORKFLOW).jobs;
     const fill = (text) => text.replace("${{ matrix.host }}", "api-host").replace("${{ matrix.digest }}", digest);
-    expect(fill(compile.name)).toBe(compileJobName("api-host"));
+    expect(fill(compile.name)).toBe(compileJobName("api-host", digest));
     const upload = compile.steps.at(-1);
     expect(fill(upload.with.name)).toBe(artifactName("api-host", digest));
     expect(upload.with["if-no-files-found"]).toBe("error");
@@ -667,13 +862,16 @@ describe("the workflows", () => {
     for (const step of compile.steps.slice(again + 1)) expect(step.if).toBe("steps.again.outputs.missing != '[]'");
   });
 
-  it("lets a release look before it builds, without its registry token and without waiting on a failure", () => {
+  it("lets a release look before it builds, without its registry token and with a bounded wait", () => {
     const job = read(".github/workflows/platform-production.yml").jobs["build-image"];
     expect(job.permissions).toEqual(readOnly);
     const index = job.steps.findIndex(({ id }) => id === "native_hosts");
     const look = job.steps[index];
     expect(look).toMatchObject({ if: "inputs.staging_recovery_only != true", "continue-on-error": true });
-    expect(look["timeout-minutes"]).toBeLessThanOrEqual(5);
+    // Room for the wait and the downloads, and a build that still has its 30 minutes after the longest wait.
+    expect(look["timeout-minutes"] * 60_000).toBeGreaterThanOrEqual(WAIT_LIMIT_MS + 2 * 60_000);
+    expect(look["timeout-minutes"]).toBeLessThanOrEqual(11);
+    expect(job["timeout-minutes"] * 60_000).toBe(WAIT_LIMIT_MS + 30 * 60_000);
     expect(look.env).toEqual({
       GITHUB_TOKEN: "${{ github.token }}",
       RELEASE_COMMIT: "${{ needs.resolve-release.outputs.release_commit }}",

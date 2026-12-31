@@ -21,12 +21,21 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 export const HOSTS = ["category-host", "api-host"];
 export const WORKFLOW = ".github/workflows/native-release-hosts.yml";
-export const compileJobName = (host) => `Compile ${host}`;
+export const compileJobName = (host, digest) => `Compile ${host} ${digest}`;
+/**
+ * How long a release waits for hosts that main is still compiling. Of 126 compiles on main on 2026-12-31 none failed
+ * and the slowest took 553 s; the 25 releases that compiled a host main was compiling too would have waited 29 to
+ * 473 s. Compiling here takes about 5 minutes for one host and 11 for both.
+ */
+export const WAIT_LIMIT_MS = 8 * 60_000;
+const POLL_MS = 15_000;
+const MAX_FAILED_READS = 3;
 // Part of every digest: raise it when this file changes what an artifact holds.
 const FORMAT = "native-release-host/1";
 const PINNED = /@sha256:[0-9a-f]{64}$/;
@@ -192,9 +201,8 @@ export function githubApi({ token, repository, base = "https://api.github.com", 
   };
 }
 
-/** Why a run's artifact must not be used for `commit`, or undefined when it may. */
-async function distrust(api, { runId, host, repository, commit }) {
-  const run = await api.json(`actions/runs/${runId}`);
+/** Why nothing `run` makes may be used for `commit`, or undefined when it may. */
+async function distrustRun(api, run, { repository, commit }) {
   if (run.path !== WORKFLOW) return "came from another workflow";
   if (run.event !== "push" || run.head_branch !== "main") return "was not made by a push to main";
   if (run.repository?.full_name !== repository || run.head_repository?.full_name !== repository)
@@ -205,8 +213,17 @@ async function distrust(api, { runId, host, repository, commit }) {
     if (comparison.status !== "ahead" || comparison.merge_base_commit?.sha !== run.head_sha)
       return "was made from a commit that is not part of this release";
   }
-  const { total_count: total, jobs } = await api.json(`actions/runs/${runId}/jobs?filter=latest&per_page=100`);
-  const own = jobs.filter((job) => job.name === compileJobName(host));
+  return undefined;
+}
+
+const jobsOf = (api, runId) => api.json(`actions/runs/${runId}/jobs?filter=latest&per_page=100`);
+
+/** Why a run's artifact must not be used for `commit`, or undefined when it may. */
+async function distrust(api, { runId, host, digest, repository, commit }) {
+  const reason = await distrustRun(api, await api.json(`actions/runs/${runId}`), { repository, commit });
+  if (reason) return reason;
+  const { total_count: total, jobs } = await jobsOf(api, runId);
+  const own = jobs.filter((job) => job.name === compileJobName(host, digest));
   if (total !== jobs.length || own.length !== 1) return "has no single job that compiled it";
   if (own[0].status !== "completed" || own[0].conclusion !== "success") return "was made by a job that did not succeed";
   return undefined;
@@ -226,12 +243,87 @@ export async function findArtifact(api, { host, digest, repository, commit }) {
   for (const artifact of current.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))) {
     const runId = artifact.workflow_run?.id;
     const reason = Number.isSafeInteger(runId)
-      ? await distrust(api, { runId, host, repository, commit })
+      ? await distrust(api, { runId, host, digest, repository, commit })
       : "names no run";
     if (!reason) return { id: artifact.id, runId, zipDigest: artifact.digest };
     reasons.push(`the artifact of run ${runId} ${reason}`);
   }
   throw new Error(reasons[0]);
+}
+
+/**
+ * How far a run is with compiling exactly these inputs: "pending", the conclusion of its job, or undefined when it
+ * does not compile them. Until a run has named its compile jobs, only one of the release's own commit is known to have
+ * the same inputs.
+ */
+async function compileState(api, run, { host, digest, commit }) {
+  const { total_count: total, jobs } = await jobsOf(api, run.id);
+  if (total !== jobs.length) return undefined;
+  const [own, ...others] = jobs.filter((job) => job.name === compileJobName(host, digest));
+  if (others.length > 0) return undefined;
+  if (own) return own.status === "completed" ? (own.conclusion ?? "unknown") : "pending";
+  return run.head_sha === commit && !jobs.some((job) => job.name.startsWith("Compile ")) ? "pending" : undefined;
+}
+
+/** The oldest trusted run on main that is queued or running and compiles these inputs. Later ones wait for it. */
+async function findCompilingRun(api, wanted) {
+  const workflow = WORKFLOW.split("/").at(-1);
+  const { workflow_runs: runs } = await api.json(
+    `actions/workflows/${workflow}/runs?branch=main&event=push&per_page=20`,
+  );
+  for (const run of runs.filter(({ status }) => status !== "completed").reverse()) {
+    if ((await compileState(api, run, wanted)) === "pending" && !(await distrustRun(api, run, wanted))) return run;
+  }
+  return undefined;
+}
+
+/**
+ * findArtifact, but when main is compiling these inputs right now, waits for that until `deadline`. `waited` says what
+ * it waited for and why it stopped. A run that is only waited for proves nothing: findArtifact checks what it made.
+ */
+async function awaitArtifact(api, wanted, { deadline, now, sleep, onWaited }) {
+  let refusal;
+  try {
+    return await findArtifact(api, wanted);
+  } catch (error) {
+    refusal = error;
+  }
+  const started = now();
+  const pause = () => sleep(Math.min(POLL_MS, Math.max(0, deadline - now())));
+  while (now() < deadline) {
+    const run = await findCompilingRun(api, wanted).catch(() => undefined);
+    if (!run) break;
+    let state = "pending";
+    let failedReads = 0;
+    while (state === "pending" && failedReads < MAX_FAILED_READS && now() < deadline) {
+      await pause();
+      try {
+        state = await compileState(api, run, wanted);
+        failedReads = 0;
+      } catch {
+        failedReads += 1;
+      }
+    }
+    const why =
+      state !== "pending"
+        ? `its job ended with ${state ?? "no result for these inputs"}`
+        : failedReads < MAX_FAILED_READS
+          ? "the time limit was reached"
+          : "GitHub did not answer";
+    onWaited(`waited ${Math.round((now() - started) / 1000)} s for run ${run.id} to compile it, until ${why}`);
+    try {
+      return await findArtifact(api, wanted);
+    } catch (error) {
+      refusal = error;
+    }
+    if (state === "pending") break;
+    // GitHub can list an artifact a moment after the job that uploaded it has ended.
+    if (state === "success") {
+      await pause();
+      return findArtifact(api, wanted);
+    }
+  }
+  throw refusal;
 }
 
 function unzip(args) {
@@ -287,14 +379,30 @@ function checkBuildId(directory, files) {
 }
 
 /** Decides for each host whether the release reuses it. A problem with one host only means that one is compiled. */
-export async function reuseHosts({ root, commit, repository, directory, api, digestOf = inputDigest }) {
+export async function reuseHosts({
+  root,
+  commit,
+  repository,
+  directory,
+  api,
+  digestOf = inputDigest,
+  now = Date.now,
+  sleep = delay,
+}) {
+  const deadline = now() + WAIT_LIMIT_MS;
   return Promise.all(
     HOSTS.map(async (host) => {
       let digest;
+      let waited;
+      const onWaited = (text) => (waited = text);
       try {
         const inputs = await digestOf(root, host);
         digest = inputs.digest;
-        const { id, runId, zipDigest } = await findArtifact(api, { host, digest, repository, commit });
+        const { id, runId, zipDigest } = await awaitArtifact(
+          api,
+          { host, digest, repository, commit },
+          { deadline, now, sleep, onWaited },
+        );
         const context = join(directory, host);
         unpackArtifact(await api.bytes(`actions/artifacts/${id}/zip`), {
           host,
@@ -302,9 +410,9 @@ export async function reuseHosts({ root, commit, repository, directory, api, dig
           zipDigest,
           directory: context,
         });
-        return { host, digest, runId, context };
+        return { host, digest, runId, context, ...(waited && { waited }) };
       } catch (error) {
-        return { host, digest, reason: errorText(error) };
+        return { host, digest, reason: errorText(error), ...(waited && { waited }) };
       }
     }),
   );
@@ -372,7 +480,8 @@ async function reuse(env, root) {
 }
 
 export function report(env, results, log = console.log) {
-  const rows = results.map(({ host, digest, runId, context, reason }) => {
+  const rows = results.map(({ host, digest, runId, context, reason, waited }) => {
+    if (waited) log(`${host}: ${waited}.`);
     log(
       context
         ? `${host}: reuses the files compiled by run ${runId} (inputs ${digest}).`
@@ -380,7 +489,7 @@ export function report(env, results, log = console.log) {
     );
     const run = `[${runId}](${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${runId})`;
     const why = String(reason).replace(/[|`<>[\]]/g, " ");
-    return `| ${host} | ${context ? `reused from run ${run}` : `compiled here: ${why}`} | \`${digest ?? "unknown"}\` |`;
+    return `| ${host} | ${context ? `reused from run ${run}` : `compiled here: ${why}`}${waited ? `; ${waited}` : ""} | \`${digest ?? "unknown"}\` |`;
   });
   if (env.GITHUB_STEP_SUMMARY)
     appendFileSync(

@@ -1,4 +1,6 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
+#![recursion_limit = "256"]
+
 use chase_sets_channels_ebay::{Custody, Ebay, Environment, Keyring};
 use chase_sets_channels_ebay_listing_label_runner::postgres::*;
 use chase_sets_projection_runner::postgres::{append::commit_wakes, contexts};
