@@ -60,7 +60,6 @@ The host relays the rest:
 
 1. Every other write: `POST /api/auth/staging-persona-sign-in`.
 2. The steps of a sign-in with a company whose id this host has and whose secret it does not. See "Settings".
-3. `GET /api/auth/registration-consent` where the host has no key to sign with. See "Settings".
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a sign-in gains a column, until somebody says whether it is told.
@@ -617,11 +616,11 @@ start. This one then admits fewer. Without a mode it is `open` in an environment
 `invitation` in every other.
 
 `REGISTRATION_CONSENT_SIGNING_SECRET` signs what somebody agrees to who registers, and what was signed with one of
-`REGISTRATION_CONSENT_PREVIOUS_SIGNING_SECRETS` still counts, with a comma between each. Neither is in a failure or a log. The TypeScript API makes a key of another secret
-where the first is not set. This host is not given that one: without a key it leaves the list to that API, and
-`POST /api/auth/register` is 500 before anything is counted or stored. So before the context is named without
-`auth:writes` among what is left, both hosts get the same first key, and the one that was made until then is one of
-the previous ones for a day. A test of the rendered values asks for the first.
+`REGISTRATION_CONSENT_PREVIOUS_SIGNING_SECRETS` still counts, with a comma between each. Neither is in a failure or a log. Where the
+first is not set, the key is made of `PLATFORM_INTERNAL_AUTH_SECRET`, as there, so what one host signs counts at the
+other. The secret in `.env.example` makes one only where `DEPLOYMENT_ENVIRONMENT` is `test`, `dev`, `local` or
+`remote-dev`. With it elsewhere, and without a key that is set, `GET /api/auth/registration-consent` and
+`POST /api/auth/register` are 500, before anything is counted or stored. The TypeScript API signs with it.
 
 `PLATFORM_INTERNAL_AUTH_SECRET` is what our own servers send for a guest, the TypeScript API's too. The host does not
 start with the context and without it. It is compared in the same time whatever is sent, and is in no failure and no log.

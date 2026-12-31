@@ -2807,6 +2807,38 @@ fn registering_is_set_as_there() {
         let named = format!("_ENV = \"{setting}\";");
         assert_eq!(CONSENTS.matches(&named).count(), 1, "{setting}");
     }
+    let known = format!(
+        "const DEFAULT_DEV_INTERNAL_AUTH_SECRET = \"{}\";",
+        registering::KNOWN
+    );
+    assert_eq!(REQUESTS.matches(&known).count(), 1);
+}
+
+/// A secret everybody can read signs only where we develop.
+#[test]
+fn a_known_secret_makes_no_key_where_others_come() {
+    let has_keys = |environment: Option<&str>, key: Option<&str>, secret: &str| {
+        registering::keys(|name| match name {
+            admission::ENVIRONMENT => environment,
+            registering::KEY => key,
+            guests::SECRET => Some(secret),
+            _ => None,
+        })
+        .is_some()
+    };
+    let known = format!(" {} ", registering::KNOWN);
+    for environment in ["test", "dev", "local", "remote-dev"] {
+        assert!(has_keys(Some(environment), None, &known), "{environment}");
+    }
+    let elsewhere = ["preview", "staging", "production", "anything"].map(Some);
+    for environment in elsewhere.into_iter().chain([None]) {
+        assert!(!has_keys(environment, None, &known), "{environment:?}");
+        assert!(
+            has_keys(environment, Some("ours"), &known),
+            "{environment:?}"
+        );
+        assert!(has_keys(environment, None, "another"), "{environment:?}");
+    }
 }
 
 /// Which refusals of a name whoever registers is told.
