@@ -138,7 +138,10 @@ const sealedForms = new Set([
   "bundle",
   "tin",
   "deck",
+  "commander-deck",
+  "theme-deck",
   "starter-deck",
+  "starter-kit",
   "gift-set",
   "trove",
 ]);

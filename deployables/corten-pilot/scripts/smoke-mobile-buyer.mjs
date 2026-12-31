@@ -2301,7 +2301,7 @@ async function checkoutRecordedPayment(js, theme, forcedColors = "none") {
   await expect(summary.locator("summary")).toContainText("$638.83");
   await summary.locator("summary").tap();
   await expect(summary.locator("[data-total]")).toHaveText("$638.83");
-  await expect(summary.locator("[data-fee]")).toHaveCount(0);
+  await expect(summary.locator("[data-fee]")).toHaveText("$18.83");
   await expect(page.locator("[data-commit]")).toHaveCount(0);
   await expect(page.locator('[data-payment="pay_1"]')).toContainText("$638.83");
   await expect(page.locator('[data-payment="pay_1"]').getByRole("link", { name: "Continue to payment" })).toBeVisible();

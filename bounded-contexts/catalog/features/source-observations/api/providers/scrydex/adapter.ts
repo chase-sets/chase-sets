@@ -192,7 +192,8 @@ export type ScrydexOnePieceSealedProduct = Readonly<{
   expansion?: ScrydexOnePieceExpansion;
 }>;
 
-type ScrydexOnePieceSealedProductForm = Exclude<ReturnType<typeof sealedProductFormFromName>, "bundle">;
+/** Neither One Piece nor Lorcana has a bundle form. */
+type ScrydexSealedProductForm = Exclude<ReturnType<typeof sealedProductFormFromName>, "bundle">;
 
 export type ScrydexOnePieceProviderPayload =
   | Readonly<{
@@ -211,7 +212,7 @@ export type ScrydexOnePieceProviderPayload =
       kind: "one-piece-sealed-product";
       sealedProduct: ScrydexOnePieceSealedProduct;
       /** Absent on payloads recorded before the form was read from the printed name. */
-      sealedProductForm?: ScrydexOnePieceSealedProductForm;
+      sealedProductForm?: ScrydexSealedProductForm;
       sourceUrl: string;
     }>
   | Readonly<{
@@ -227,6 +228,8 @@ export type ScrydexOnePieceProviderPayload =
   | Readonly<{
       kind: "lorcana-sealed-product";
       sealedProduct: ScrydexOnePieceSealedProduct;
+      /** Absent on payloads recorded before the form was read from the printed name. */
+      sealedProductForm?: ScrydexSealedProductForm;
       sourceUrl: string;
     }>;
 
@@ -826,11 +829,7 @@ export async function runScrydexLorcanaSealedProductSourceObservationImportProof
       scrydexEnvelope({
         unitKey: SCRYDEX_LORCANA_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
         externalKey: "sealed:tfc-booster-box",
-        payload: {
-          kind: "lorcana-sealed-product",
-          sealedProduct: scrydexLorcanaProofSealedProduct,
-          sourceUrl,
-        },
+        payload: scrydexSealedProductPayload(scrydexLorcanaProofSealedProduct, sourceUrl, "lorcana"),
         sourceUrl,
         sourceUpdatedAt: scrydexLorcanaProofExpansion.release_date,
         fetchedAt: scrydexLorcanaProofFetchedAt,
@@ -971,7 +970,7 @@ function normalizeScrydexOnePieceProofPayload(
         setId: sealedProduct.expansion?.id,
         setCode: sealedProduct.expansion?.code,
         setName: sealedProduct.expansion?.name,
-        sealedProductForm: "sealed-product",
+        sealedProductForm: envelope.payload.sealedProductForm ?? "sealed-product",
         productKind: sealedProduct.type,
       }),
       sourceUrl: envelope.provenance.sourceUrl,
@@ -2414,12 +2413,10 @@ function scrydexSealedProductPayload(
   sourceUrl: string,
   productDomain: ScrydexProductDomain,
 ): ScrydexOnePieceProviderPayload {
-  if (productDomain === "lorcana") return { kind: "lorcana-sealed-product", sealedProduct, sourceUrl };
   const form = sealedProductFormFromName(sealedProduct.name ?? "");
   return {
-    kind: "one-piece-sealed-product",
+    kind: productDomain === "lorcana" ? "lorcana-sealed-product" : "one-piece-sealed-product",
     sealedProduct,
-    // One Piece has no bundle form.
     sealedProductForm: form === "bundle" ? "sealed-product" : form,
     sourceUrl,
   };
