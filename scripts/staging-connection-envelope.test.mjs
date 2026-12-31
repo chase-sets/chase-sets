@@ -168,7 +168,7 @@ describe("staging aggregate direct backend envelope", () => {
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host passes.
       drains: { advisory: 27, bootstrap: 27 },
-      productionDrains: { bootstrap: 12 },
+      productionDrains: { bootstrap: 13 },
       trigger: 315,
       limit: 394,
       workerMaxConcurrentStarts: 2,
