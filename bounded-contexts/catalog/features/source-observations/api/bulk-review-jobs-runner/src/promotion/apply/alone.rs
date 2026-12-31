@@ -257,7 +257,7 @@ async fn begun<S: Store>(
 }
 
 /// `requireCatalogItemPromotionObservation`
-fn promotable(of: &Revision) -> Result<(), Refusal> {
+pub fn promotable(of: &Revision) -> Result<(), Refusal> {
     let kind = text(of.facts(), "kind").unwrap_or("undefined");
     if single::is_item(kind) {
         return Ok(());

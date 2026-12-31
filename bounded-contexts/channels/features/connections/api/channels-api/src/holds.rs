@@ -184,7 +184,7 @@ const REASONS: [Reason; 14] = [
 const FOR_ALL: [&str; 4] = ["overflow", "incomplete", "signIn", "unavailable"];
 
 /// `sellerReasons`: what only the seller can clear.
-const SELLERS: [&str; 7] = [
+const SELLERS: [&str; 9] = [
     "signIn",
     "session",
     "pending",
@@ -192,16 +192,31 @@ const SELLERS: [&str; 7] = [
     "absent",
     "duplicate",
     "unconfirmed",
+    "sales-off",
+    "sale-unrecorded",
 ];
 
-struct Hold {
-    is_sellers: bool,
-    listings: i64,
-    told: Value,
+pub struct Hold {
+    pub reason: String,
+    pub is_sellers: bool,
+    pub listings: i64,
+    pub told: Value,
+}
+
+impl Hold {
+    /// The same, with what it is for before the rest.
+    pub fn named(&self) -> Value {
+        let mut named = json!({ "reason": self.reason });
+        for (name, value) in self.told.as_object().into_iter().flatten() {
+            named[name] = value.clone();
+        }
+        named
+    }
 }
 
 fn hold(reason: &str, listings: i64, summary: String, next: String) -> Hold {
     Hold {
+        reason: reason.into(),
         is_sellers: SELLERS.contains(&reason),
         listings,
         told: json!({ "heldListings": listings, "summary": summary, "nextAction": next }),
@@ -292,29 +307,32 @@ impl Raise {
     }
 
     /// `raiseHold`
-    fn told(self, listings: i64) -> Value {
+    fn told(self, listings: i64) -> Hold {
         let held = counted(listings);
-        let (summary, next) = match self {
+        let (reason, summary, next) = match self {
             Self::SalesOff => (
+                "sales-off",
                 format!(
                     "Turn on automatic sales so Chase Sets can raise the quantity of {held} on TCGplayer."
                 ),
                 "Lower quantities and price changes still go out.",
             ),
             Self::OrdersUnread => (
+                "orders-unread",
                 format!(
                     "Chase Sets can't raise the quantity of {held} on TCGplayer until it can read your TCGplayer orders."
                 ),
                 "Keep the browser with the Chase Sets extension open, up to date and signed in to TCGplayer.",
             ),
             Self::SaleUnrecorded => (
+                "sale-unrecorded",
                 format!(
                     "Chase Sets can't raise the quantity of {held} on TCGplayer until a sale made there is recorded."
                 ),
                 "Check your TCGplayer orders under automatic sales.",
             ),
         };
-        json!({ "heldListings": listings, "summary": summary, "nextAction": next })
+        hold(reason, listings, summary, next.into())
     }
 }
 
@@ -331,8 +349,8 @@ async fn raise(db: &Pool, connection: &str) -> Result<Option<Raise>, Failed> {
 }
 
 /// `readRaiseHolds`. One that has ended is told no more, although its changes still wait to be sent.
-async fn raises(db: &Pool, account: &str) -> Result<Vec<Value>, Failed> {
-    let (whose, any) = (Bind::Text(account), Bind::Maybe(None));
+async fn raises(db: &Pool, account: &str, id: Option<&str>) -> Result<Vec<Hold>, Failed> {
+    let (whose, any) = (Bind::Text(account), Bind::Maybe(id));
     let waiting = rows::all(db, RAISES, &[whose, any, Bind::Text(RAISE_HELD)]).await?;
     let mut told = Vec::new();
     for row in &waiting {
@@ -349,20 +367,26 @@ pub async fn sellers(db: &Pool, account: &str, query: &Query) -> Result<Answer, 
         let refusal = refused(StatusCode::BAD_REQUEST, "invalid_request");
         return Ok(unkept(refusal, UNKEPT));
     }
+    let holds = keeping(db, account, None).await?.into_iter();
+    let items: Vec<Value> = holds.map(|hold| hold.told).collect();
+    Ok(unkept(Answer::ok(json!({ "items": items })), UNKEPT))
+}
+
+/// `readSellerHolds`, of every connection of the account or of one.
+pub async fn keeping(db: &Pool, account: &str, id: Option<&str>) -> Result<Vec<Hold>, Failed> {
     let codes: Vec<String> = REASONS
         .iter()
         .map(|reason| format!("staged-{}", reason.code))
         .collect();
     let codes: Vec<&str> = codes.iter().map(String::as_str).collect();
-    let (whose, any) = (Bind::Text(account), Bind::Maybe(None));
+    let (whose, any) = (Bind::Text(account), Bind::Maybe(id));
     let found = rows::all(db, STAGED, &[whose, any, Bind::Texts(&codes)]).await?;
     let stopped = rows::all(db, UNCONFIRMED, &[whose, any, Bind::Whole(TRIES)]).await?;
-    let items = in_order(&found, &stopped, raises(db, account).await?)?;
-    Ok(unkept(Answer::ok(json!({ "items": items })), UNKEPT))
+    in_order(&found, &stopped, raises(db, account, id).await?)
 }
 
 /// What the seller has to clear, then what keeps quantities from going up and stops nothing else, then the rest.
-fn in_order(found: &[Row], stopped: &[Row], raises: Vec<Value>) -> Result<Vec<Value>, Failed> {
+fn in_order(found: &[Row], stopped: &[Row], raises: Vec<Hold>) -> Result<Vec<Hold>, Failed> {
     let mut holds = Vec::new();
     for reason in &REASONS {
         for row in found {
@@ -382,9 +406,8 @@ fn in_order(found: &[Row], stopped: &[Row], raises: Vec<Value>) -> Result<Vec<Va
     }
     holds.sort_by_key(|hold| (!hold.is_sellers, Reverse(hold.listings)));
     let sellers = holds.iter().filter(|hold| hold.is_sellers).count();
-    let mut told: Vec<Value> = holds.into_iter().map(|hold| hold.told).collect();
-    told.splice(sellers..sellers, raises);
-    Ok(told)
+    holds.splice(sellers..sellers, raises);
+    Ok(holds)
 }
 
 #[cfg(test)]
@@ -414,7 +437,7 @@ mod tests {
         let told = in_order(&found, &stopped, raises).unwrap();
         let said: Vec<&str> = told
             .iter()
-            .map(|hold| hold["summary"].as_str().unwrap())
+            .map(|hold| hold.told["summary"].as_str().unwrap())
             .collect();
         let wanted = [
             "5 listings on hold. TCGplayer still hasn't confirmed Chase Sets' last change. A, B, C, 2 more.",
@@ -428,13 +451,21 @@ mod tests {
             "1 listing on hold. TCGplayer didn't confirm Chase Sets' last change.",
         ];
         assert_eq!(said, wanted);
-        assert_eq!(told[1]["reconnectId"], "chn_1");
-        assert_eq!(told[3]["reviewListings"], true);
-        assert_eq!(told[4].as_object().unwrap().len(), 3);
+        assert_eq!(told[1].told["reconnectId"], "chn_1");
+        assert_eq!(told[3].told["reviewListings"], true);
+        assert_eq!(told[4].told.as_object().unwrap().len(), 3);
+        assert_eq!(
+            (told[4].reason.as_str(), told[4].is_sellers),
+            ("sales-off", true)
+        );
+        assert_eq!(
+            (told[5].reason.as_str(), told[5].is_sellers),
+            ("orders-unread", false)
+        );
         let raises = vec![Raise::SaleUnrecorded.told(2)];
         let told = in_order(&found[2..3], &[], raises).unwrap();
         assert_eq!(told.len(), 2);
-        assert_eq!(told[1]["heldListings"], 9);
+        assert_eq!(told[1].listings, 9);
     }
 
     #[test]

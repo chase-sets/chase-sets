@@ -9,7 +9,7 @@ import { ago, day, hour } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
 type Data = Readonly<Record<string, JsonValue>>;
-export type Event = readonly [kind: string, data: Data];
+export type Event = readonly [kind: string, data: Data, metadata?: Data];
 
 /** Who bought an order. No log holds it. */
 export const buyerEmail = "parity-buyer@example.test";
@@ -159,7 +159,7 @@ export const tell = (pool: PgTransactionalPool, streamId: string, events: readon
     streamId,
     expectedVersion: expectedVersion || "no_stream",
     context,
-    events: events.map(([eventType, payload]) => ({ eventType, payload })),
+    events: events.map(([eventType, payload, metadata]) => ({ eventType, payload, ...(metadata && { metadata }) })),
   });
 
 const paid = [confirmed, pending, ready] as const;

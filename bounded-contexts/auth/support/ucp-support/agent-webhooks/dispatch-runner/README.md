@@ -44,6 +44,10 @@ The rule is `outbound-destination.ts` in `@chase-sets/platform-runtime`, which
 - No redirect is followed and no proxy is used. A redirect is an answer like any other
   that is not 2xx.
 
+`Sender::read` reads what a platform tells of itself at an address, by the same rule and
+once. A caller says how long it may take and how many bytes there may be. The
+[agent authorizations API](../../agent-authorizations-api/README.md) uses it.
+
 A delivery that is not sent because of where it was to go is stored as
 `callback_destination_refused`. It ends at once when its address can never be accepted. When
 its host has no address, or one that is not public, it is due again like any other. What is

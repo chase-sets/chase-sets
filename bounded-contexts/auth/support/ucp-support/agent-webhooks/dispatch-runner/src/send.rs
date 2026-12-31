@@ -1,12 +1,14 @@
-//! Posts a webhook as `createPinnedAgentWebhookSender` does. What goes wrong never carries
-//! an address, the body or the secret.
+//! Posts a webhook as `createPinnedAgentWebhookSender` does, and reads what a platform tells of itself
+//! as `fetchPinnedClientIdMetadata` does. What goes wrong never carries an address, a body or the
+//! secret.
 use crate::{EVENT_TYPE, Fault, ID, SIGNATURE, destination::Reach, signature};
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Request,
     body::Bytes,
     client::conn::http1,
-    header::{CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HOST},
+    header::{ACCEPT, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HOST},
+    http::request::Builder,
 };
 use hyper_util::rt::TokioIo;
 use std::{
@@ -110,16 +112,54 @@ impl Sender {
             let found = timeout_at(until, sender.addresses(&url)).await;
             let addresses = found.ok().flatten().ok_or(Fault::NoAddress)?;
             let request = request.ok_or(Fault::Unsendable)?;
-            let connection = connect(&addresses, until).await;
+            let connection = sender.open(&url, &addresses, until).await;
             let connection = connection.ok_or(Fault::Unreachable)?;
-            #[cfg(any(test, feature = "loopback-receiver"))]
-            if url.scheme() == "http" {
-                return exchange(connection, request, until).await;
-            }
-            let secured = async { sender.tls.connect(named(&url)?, connection).await.ok() };
-            let secured = timeout_at(until, secured).await.ok().flatten();
-            exchange(secured.ok_or(Fault::Unreachable)?, request, until).await
+            let answer = exchange(connection, request, None, until).await;
+            answer.map(|(status, _)| status).ok_or(Fault::NoReply)
         }
+    }
+
+    /// Reads what is at an address, once at the most and in no more than `limit`. None where it does
+    /// not reach, for an answer that is no success, a redirect among them, and for one of more than
+    /// `most` bytes.
+    pub fn read(
+        &self,
+        url: &str,
+        limit: Duration,
+        most: usize,
+    ) -> impl Future<Output = Option<Bytes>> + Send + use<> {
+        let url = Url::parse(url).ok();
+        let url = url.filter(|url| self.reach.allows(url));
+        let sender = self.clone();
+        async move {
+            let until = Instant::now() + limit;
+            let url = url?;
+            let found = timeout_at(until, sender.addresses(&url)).await;
+            let addresses = found.ok()??;
+            let request = asking(Request::get(target(&url)), &url)
+                .header(ACCEPT, "application/json")
+                .body(Full::default());
+            let connection = sender.open(&url, &addresses, until).await?;
+            let (status, body) = exchange(connection, request.ok()?, Some(most), until).await?;
+            body.filter(|_| (200..300).contains(&status))
+        }
+    }
+
+    /// A connection to the host itself, secured but for a stand-in's that does without.
+    async fn open(
+        &self,
+        url: &Url,
+        addresses: &[SocketAddr],
+        until: Instant,
+    ) -> Option<Connection> {
+        let connection = connect(addresses, until).await?;
+        #[cfg(any(test, feature = "loopback-receiver"))]
+        if url.scheme() == "http" {
+            return Some(Box::new(connection));
+        }
+        let secured = async { self.tls.connect(named(url)?, connection).await.ok() };
+        let secured = timeout_at(until, secured).await.ok()??;
+        Some(Box::new(secured))
     }
 
     /// The addresses of a host in the order they were given, if a webhook may go to every one
@@ -137,17 +177,30 @@ impl Sender {
     }
 }
 
+trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+type Connection = Box<dyn Stream>;
+
+/// What a request asks its host for.
+fn target(url: &Url) -> String {
+    let query = url.query().filter(|query| !query.is_empty());
+    query.map_or_else(
+        || url.path().to_owned(),
+        |query| format!("{}?{query}", url.path()),
+    )
+}
+
+/// One that is alone on its connection.
+fn asking(request: Builder, url: &Url) -> Builder {
+    request
+        .header(HOST, &url[Position::BeforeHost..Position::AfterPort])
+        .header(CONNECTION, "close")
+}
+
 /// None for a webhook that no header can carry.
 fn signed(url: &Url, webhook: Webhook<'_>, secret: &str) -> Option<Request<Full<Bytes>>> {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let mut target = url.path().to_owned();
-    if let Some(query) = url.query().filter(|query| !query.is_empty()) {
-        target.push('?');
-        target.push_str(query);
-    }
-    Request::post(target)
-        .header(HOST, &url[Position::BeforeHost..Position::AfterPort])
-        .header(CONNECTION, "close")
+    asking(Request::post(target(url)), url)
         .header(CONTENT_TYPE, "application/json")
         // Also of an empty body, which would otherwise go without.
         .header(CONTENT_LENGTH, webhook.body.len())
@@ -180,23 +233,28 @@ async fn connect(addresses: &[SocketAddr], until: Instant) -> Option<TcpStream> 
     timeout_at(until, TcpStream::connect(last)).await.ok()?.ok()
 }
 
-/// One request over a connection of its own, which ends with it.
+/// One request over a connection of its own, which ends with it: the status of its answer, and the body
+/// where `most` says how long it may be and it is no longer.
 async fn exchange(
-    connection: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    connection: Connection,
     request: Request<Full<Bytes>>,
+    most: Option<usize>,
     until: Instant,
-) -> Result<u16, Fault> {
+) -> Option<(u16, Option<Bytes>)> {
     let answered = async {
         let (mut sender, connection) = http1::handshake(TokioIo::new(connection)).await?;
         let mut driven = JoinSet::new();
         driven.spawn(connection);
         let answer = sender.send_request(request).await?;
-        Ok::<_, hyper::Error>(answer.status().as_u16())
+        let status = answer.status().as_u16();
+        let body = match most {
+            Some(most) => Limited::new(answer.into_body(), most).collect().await.ok(),
+            None => None,
+        };
+        Ok::<_, hyper::Error>((status, body.map(|body| body.to_bytes())))
     };
-    match timeout_at(until, answered).await {
-        Ok(Ok(status @ 200..)) => Ok(status),
-        _ => Err(Fault::NoReply),
-    }
+    let answer = timeout_at(until, answered).await.ok()?.ok()?;
+    (answer.0 >= 200).then_some(answer)
 }
 
 pub(crate) type Found = Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>>;

@@ -130,7 +130,7 @@ impl Replayed {
 
 /// `parsePromotionScope` and `normalizeSourceObservationFilterScope`
 #[derive(Debug, Default, PartialEq)]
-struct Scope {
+pub struct Scope {
     search: String,
     status: String,
     provider: String,
@@ -141,7 +141,7 @@ struct Scope {
 }
 
 impl Scope {
-    fn read(sent: Option<&Value>) -> Self {
+    pub fn read(sent: Option<&Value>) -> Self {
         let text = |name: &str| sent.and_then(|sent| sent.get(name)?.as_str());
         let said = |text: Option<&str>| js::trim(text.unwrap_or_default()).to_owned();
         Self {
@@ -155,7 +155,7 @@ impl Scope {
         }
     }
 
-    fn input(&self) -> ListInput<'_> {
+    pub fn input(&self) -> ListInput<'_> {
         ListInput {
             provider: Some(&self.provider),
             language: Some(&self.language),
@@ -168,7 +168,7 @@ impl Scope {
         }
     }
 
-    fn told(&self) -> Value {
+    pub fn told(&self) -> Value {
         json!({
             "search": self.search,
             "status": self.status,
