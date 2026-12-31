@@ -514,6 +514,9 @@ export const doksStagingNativeProjectionGroups = [
   "quantity-claims",
   // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
   "desired-state",
+  // The stock an order asks for, and Pricing's own copy of the platform policies.
+  "order-reserve",
+  "policy-pricing",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
