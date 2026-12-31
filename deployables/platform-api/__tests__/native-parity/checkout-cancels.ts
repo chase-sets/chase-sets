@@ -390,8 +390,8 @@ export async function kept(bench: Bench) {
     [
       "receipts of releases",
       "inventory",
-      // The TypeScript API keeps the events of a hold that ended in its receipt. Only it confirms, and names
-      // the attempts of that anew each time.
+      // The TypeScript API keeps the events of a hold that ended in its receipt. It confirms on both sides, so
+      // only what is let go is compared by its attempt.
       `${rows} (SELECT CASE family WHEN 'hold-release' THEN attempt_key END AS attempt_key, family, target_id, intent_hash, status, account_id, requesting_account_id
           FROM inventory_mutation_attempts) row ORDER BY target_id, family, intent_hash`,
     ],
