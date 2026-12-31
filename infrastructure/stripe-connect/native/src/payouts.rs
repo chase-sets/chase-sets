@@ -74,6 +74,20 @@ pub struct Transfer {
     pub return_reference: String,
 }
 
+/// Why a transfer did not come back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stuck {
+    /// It was made for another amount.
+    OtherAmount,
+    Fault(Fault),
+}
+
+impl From<Fault> for Stuck {
+    fn from(fault: Fault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
 /// A payout from a connected account to its bank, as Stripe has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Payout {
@@ -139,6 +153,25 @@ impl Stripe {
             returned: found["amount_reversed"].as_i64().unwrap_or(0),
             return_reference: latest.unwrap_or(reference).to_owned(),
         })
+    }
+
+    /// Has the transfer of a payout come back, unless it is back already (`reversePlatformTransfer`). The
+    /// reference of its return. An answer that never comes does not return it twice, as long as the same is asked
+    /// again.
+    pub async fn bring_back(
+        &self,
+        reference: &str,
+        sending: &Sending<'_>,
+        key: &str,
+    ) -> Result<String, Stuck> {
+        let found = self.transfer(reference).await?;
+        if found.amount != Some(sending.amount) {
+            return Err(Stuck::OtherAmount);
+        }
+        if found.returned >= sending.amount {
+            return Ok(found.return_reference);
+        }
+        Ok(self.return_transfer(reference, sending, key).await?)
     }
 
     /// Brings a payout's transfer back to the platform's balance. The reference of its

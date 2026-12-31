@@ -21,11 +21,14 @@ import {
   UCP_MCP_CART_REVIEW_RESOURCE_URI,
   UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
 } from "@chase-sets/platform-runtime/ucp-contracts";
+import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
+import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
 import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { keys } from "./stripe";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 
 /** The name both hosts are called by. */
@@ -66,9 +69,17 @@ export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
 /**
  * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
- * is the context in whose database the control tables are, for a test that has them.
+ * is the context in whose database the control tables are, for a test that has them. `stripe` is where a
+ * stand-in for Stripe listens, which it then asks as it would Stripe. `accountsApi` is which of Stripe's interfaces
+ * payout accounts are kept with.
  */
-export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiContextName, embeddingKey?: string) {
+export function composeTypeScriptApi(
+  urls: ContextUrls,
+  control?: PlatformApiContextName,
+  embeddingKey?: string,
+  stripe?: string,
+  accountsApi?: StripeConnectAccountsApi,
+) {
   const pools = createPlatformApiPools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
@@ -80,7 +91,14 @@ export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiCon
   const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   const workSignalStore = controlPool && createPostgresWorkSignalStore(controlPool);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
-  const processorGateway = createFakePaymentProcessorGateway();
+  const processorGateway = stripe
+    ? createStripePaymentProcessorGateway({
+        secretKey: keys.secret,
+        publishableKey: keys.publishable,
+        webhookSecret: keys.webhook,
+        apiBaseUrl: stripe,
+      })
+    : createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
   const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
@@ -92,7 +110,15 @@ export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiCon
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
-      moneyMovementGateway: createFakeMoneyMovementGateway(),
+      moneyMovementGateway: stripe
+        ? createStripeConnectMoneyMovementGateway({
+            secretKey: keys.secret,
+            webhookSecret: keys.webhook,
+            previousWebhookSecrets: [keys.webhookBefore],
+            apiBaseUrl: stripe,
+            accountsApi,
+          })
+        : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
@@ -132,11 +158,15 @@ export async function startTypeScriptApi(
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
   embeddingKey?: string,
+  stripe?: string,
+  accountsApi?: StripeConnectAccountsApi,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
     embeddingKey,
+    stripe,
+    accountsApi,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
