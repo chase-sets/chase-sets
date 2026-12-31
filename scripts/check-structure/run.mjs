@@ -767,6 +767,10 @@ export function validateProjectionGroupOwnershipReset(projectionGroup, projectio
     addDiagnostic("sideEffectOnly must be a boolean when provided");
   }
 
+  if ("independentSources" in projectionGroup && !isBoolean(projectionGroup.independentSources)) {
+    addDiagnostic("independentSources must be a boolean when provided");
+  }
+
   const handlerKind = projectionGroup.handlerKind ?? "projection";
   const sideEffectOnly = projectionGroup.sideEffectOnly === true;
   if (!isStringArray(projectionGroup.ownedTables)) {

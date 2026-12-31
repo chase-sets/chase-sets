@@ -130,12 +130,14 @@ pub fn refused(refused: &[(&str, Cause)]) -> String {
 }
 
 /// The reply to `<group>.run`: `applied <owner> <token> <checkpoint> <processed>`, or with
-/// the count of members that ran before their pairs when the group has several.
+/// the count of members that ran before their pairs when the group has several. It is
+/// `waiting` in place of `applied` when an event of one of them waits for another projection.
 pub fn run_reply(reply: &str, members: usize) -> RunReply {
     match reply {
         "contended\n" => RunReply::Contended,
         "failed\n" => RunReply::Failed(Cause::Refused),
         "overrun\n" => RunReply::Failed(Cause::Overrun),
+        "waiting\n" => RunReply::Failed(Cause::Waiting),
         "refused\n" => RunReply::Failed(Cause::NotRun),
         _ => applied(reply, members).map_or(RunReply::Failed(Cause::Host), RunReply::Ran),
     }
@@ -143,7 +145,7 @@ pub fn run_reply(reply: &str, members: usize) -> RunReply {
 
 fn applied(reply: &str, members: usize) -> Option<Ran> {
     let words: Vec<&str> = reply.strip_suffix('\n')?.split(' ').collect();
-    let ["applied", owner, token, rest @ ..] = words.as_slice() else {
+    let [word @ ("applied" | "waiting"), owner, token, rest @ ..] = words.as_slice() else {
         return None;
     };
     let pairs = if members == 1 {
@@ -172,6 +174,7 @@ fn applied(reply: &str, members: usize) -> Option<Ran> {
         owner: (*owner).into(),
         token: token.parse().ok()?,
         members: ran,
+        waits: *word == "waiting",
     })
 }
 
@@ -182,6 +185,7 @@ pub fn step_reply(reply: &str) -> StepReply {
         "contended\n" => return StepReply::Contended,
         "failed\n" => return StepReply::Failed(Cause::Refused),
         "overrun\n" => return StepReply::Failed(Cause::Overrun),
+        "waiting\n" => return StepReply::Failed(Cause::Waiting),
         "refused\n" => return StepReply::Failed(Cause::NotRun),
         _ => {}
     }
