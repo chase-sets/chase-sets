@@ -1044,6 +1044,25 @@ describe("stripe money smoke test", () => {
 
     expect(calls.map((call) => new URL(call.url).pathname)).not.toContain("/api/auth/register");
   });
+
+  it("names the internal secret when the registration consent cannot be resolved", async () => {
+    const answers = createSmokeFetch([], { sellerBearer: "Bearer session_seller" });
+
+    await expect(
+      runSellerFlow("https://marketplace.preview.test", {
+        fetchImpl: async (url, init) =>
+          new URL(url).pathname === "/api/auth/registration-consent" ? jsonResponse({}, 500) : answers(url, init),
+        env: {
+          PLATFORM_AUTH_BASE_URL: "https://marketplace.preview.test",
+          TF_VAR_platform_admin_email: "admin@example.test",
+          TF_VAR_platform_admin_password: "correct horse battery staple",
+          SMOKE_REGISTER_SELLER: "true",
+          SMOKE_SELLER_EMAIL: "stripe-smoke@example.test",
+          SMOKE_SELLER_PASSWORD: "preview smoke password",
+        },
+      }),
+    ).rejects.toThrow("PLATFORM_INTERNAL_AUTH_SECRET that is missing or the known development value");
+  });
 });
 
 describe("marketplace web opt-out", () => {

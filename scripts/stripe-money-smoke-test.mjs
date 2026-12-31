@@ -140,9 +140,14 @@ async function resolveRegistrationConsentSubmission(authBaseUrl, fetchImpl) {
     { method: "GET" },
     fetchImpl,
   );
+  // The native host makes no key of the development value that everybody can read, and its answer does not say so.
+  const cause =
+    resolution.response.status === 500
+      ? ' One cause is a PLATFORM_INTERNAL_AUTH_SECRET that is missing or the known development value: the native API host then logs "no key signs what is agreed to".'
+      : "";
   assert(
     resolution.response.status === 200,
-    statusFailureMessage("registration consent resolution", resolution, "200"),
+    `${statusFailureMessage("registration consent resolution", resolution, "200")}${cause}`,
   );
 
   return { resolution: resolution.body, affirmed: false };
