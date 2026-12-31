@@ -53,7 +53,7 @@ export async function writers(bench: Bench) {
 /** It has no text and no number. */
 const odd = { toString: 1 };
 
-/** Limits that are none are refused. Everything else that keeps them from being set is a failure. */
+/** Limits that are none are refused, and so is what the rules of every policy refuse. */
 export async function gateRefusals(bench: Bench) {
   const { compare } = bench;
   const there = await compare.same("limits to look at", 201, post(bench, good(2_040)));
@@ -90,19 +90,28 @@ export async function gateRefusals(bench: Bench) {
           maxActiveAnonymousListingDrafts: 0,
           maxListingEvidenceCount: value,
         })),
-        { maxListingEvidenceCount: odd },
-        { maxActiveAnonymousListingDrafts: 0, evidenceGarbageCollectionSafeDelayHours: odd },
         { effectiveFrom: "soon" },
         { effectiveFrom: "" },
         { effectiveFrom: "2041-02-30T00:00:00Z" },
         { effectiveUntil: "later" },
         { effectiveUntil: "2041-01-01T00:00:00Z" },
       ])
+        await refused(
+          bench,
+          `limits ${what} with ${JSON.stringify(part)}`,
+          "listing_gate_policy_invalid",
+          ask(good(2_041, part)),
+        );
+      for (const part of [
+        { maxListingEvidenceCount: odd },
+        { maxActiveAnonymousListingDrafts: 0, evidenceGarbageCollectionSafeDelayHours: odd },
+      ])
         await compare.same(`limits ${what} with ${JSON.stringify(part)}`, 500, ask(good(2_041, part)));
     }
-    await compare.same("two limits at one time", 500, post(bench, good(2_040, { effectiveUntil: null })));
+    const invalid = "listing_gate_policy_invalid";
+    await refused(bench, "two limits at one time", invalid, post(bench, good(2_040, { effectiveUntil: null })));
     for (const none of ["pol_nobody", "%F0%9F%90%89", id("pol", 1)])
-      await compare.same(`limits of ${none}`, 500, put(bench, none, good(2_041)));
+      await refused(bench, `limits of ${none}`, invalid, put(bench, none, good(2_041)));
     await compare.same("limits with a zero", 500, put(bench, "pol%00", good(2_041)), { relayed: true });
   });
   await compare.same("limits that are set again", 200, own);
@@ -134,7 +143,7 @@ export async function gateChanges(bench: Bench) {
   // Two that only touch do not meet, and one that is not in force meets nothing.
   await compare.same("the limits of the year after", 201, post(bench, good(2_051)), { door: "back" });
   await compare.same("limits that are not in force", 201, post(bench, good(2_050, { status: "inactive" })));
-  await compare.same("limits in the same year", 500, post(bench, good(2_050)));
+  await compare.same("limits in the same year", 400, post(bench, good(2_050)));
   await compare.same("limits from now on", 201, post(bench, limits({ status: "inactive", effectiveUntil: 5 })));
 
   // Whoever reads what was just changed waits for it, by the name of this context.
@@ -468,12 +477,14 @@ async function begun(bench: Bench) {
 /** Another writer, the end of a host, and many at once. */
 export async function policiesTogether(bench: Bench) {
   const { compare, databases } = bench;
-  // A document of another policy is none here, and one whose history nobody writes is told to nobody.
+  // A document of another policy is refused here, and one whose history nobody writes is told to nobody.
   const other = await tellOther(bench);
-  await compare.same("the limits by the document of another policy", 500, put(bench, other, good(2_099)));
+  await compare.same("the limits by the document of another policy", 400, put(bench, other, good(2_099)));
   const { one: strange, body: odds } = await begun(bench);
   await tell(bench, `platform-policy.document-${strange}`, [["marketplace.parity.odd", {}]], 1);
-  await compare.same("limits with an event nobody writes", 500, put(bench, strange, odds));
+  const ask = put(bench, strange, odds);
+  await compare.alone("limits with an event nobody writes", "typescript", ask, "front", 400);
+  await compare.alone("limits with an event nobody writes", "native", ask, "front", 500);
   await align(bench);
 
   const { one, body, payload } = await begun(bench);

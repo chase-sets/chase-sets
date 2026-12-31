@@ -173,6 +173,23 @@ impl Answer {
     }
 }
 
+/// `joinPublicUrl` of `index.ts`: where anyone reads the object `key` of a bucket whose objects are
+/// read under `base`.
+pub fn address(base: &str, key: &str) -> String {
+    let mut url = format!("{}/", base.trim_end_matches('/'));
+    for byte in key.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => url.push(byte.into()),
+            // What `encodeURIComponent` leaves as it is, and what parts a key.
+            b'/' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                url.push(byte.into());
+            }
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    url
+}
+
 /// `providerFailureCode`
 fn refusal(status: u16, code: Option<&str>) -> Fault {
     match (status, code) {

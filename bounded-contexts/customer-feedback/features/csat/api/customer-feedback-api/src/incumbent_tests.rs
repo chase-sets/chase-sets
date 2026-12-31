@@ -24,6 +24,11 @@ const CASE: &str = include_str!("../../../../cases/domain/feedback-case-decider.
 const CASE_QUERIES: &str = include_str!("../../../../cases/read-model/queries.ts");
 const CASE_WORDS: &str = include_str!("../../../../cases/domain/feedback-case.ts");
 const PRIVACY_ROUTES: &str = include_str!("../../../../privacy/api/route.ts");
+const PRIVACY: &str = include_str!("../../../../privacy/domain/policy.ts");
+const POLICIES: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
+const RESOLVER: &str =
+    include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const DASHBOARD_WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/experience.ts");
@@ -56,6 +61,78 @@ const FUNCTION: &str = "\n}\n";
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            DASHBOARD_ROUTES,
+            "function csvCell(",
+            FUNCTION,
+            0x46e5_0333_e761_1b8f,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "app.get(\"/export\", async (c) => {",
+            "\n  return app;\n",
+            0x3ce6_7f08_a87a_2fc4,
+        ),
+        (
+            DASHBOARD_ROUTES,
+            "async function createExportArtifact(",
+            "",
+            0x7739_1042_97c4_5801,
+        ),
+        (
+            DASHBOARD,
+            "  const resolveRetentionPolicy = async (",
+            "\n  const invitationCodec",
+            0x478b_24d9_88b2_7c1b,
+        ),
+        (
+            DASHBOARD,
+            "    recordAdminExport: async (",
+            "\n    getByPublicReference:",
+            0x09a4_9020_d8bd_1b6c,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "app.get(\"/attention/export\", async (c) => {",
+            ROUTE,
+            0x6184_04bf_66ca_4400,
+        ),
+        (
+            ATTENTION_ROUTES,
+            "function csvCell(",
+            FUNCTION,
+            0x46e5_0333_e761_1b8f,
+        ),
+        (
+            PRIVACY,
+            "const retentionDefaultValue:",
+            "\nexport const customerFeedbackDataClasses",
+            0xa3f6_9957_aa11_c355,
+        ),
+        (
+            PRIVACY,
+            "export function privacyPermission(",
+            FUNCTION,
+            0x7d4b_4184_9c0c_2fd1,
+        ),
+        (
+            PRIVACY,
+            "export function normalizePrivacyReason(",
+            "",
+            0xb488_c179_f200_7ca7,
+        ),
+        (
+            POLICIES,
+            "export async function listActivePolicyDocuments(",
+            FUNCTION,
+            0xb3fb_1f97_1f82_6e34,
+        ),
+        (
+            RESOLVER,
+            "export function pickEffectiveCandidate<",
+            "",
+            0x1811_7bf3_7274_a71d,
+        ),
         (
             DASHBOARD_ROUTES,
             "function accessFor(",
@@ -306,13 +383,9 @@ const PARTS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-/// What is left to the TypeScript. Four of the reads also write: they record who asked, keep or hand out
-/// an export, or note that what a customer wrote was looked at. The audit of that stays with them, and so
-/// does everything that takes away or keeps what a customer wrote.
-const LEFT: [&str; 9] = [
-    "GET /api/customer-feedback/attention/export",
-    "GET /api/customer-feedback/export",
-    "GET /api/customer-feedback/export/{exportId}",
+/// What is left to the TypeScript: what one customer wrote, everything that takes it away or keeps it, and
+/// the audit of both.
+const LEFT: [&str; 6] = [
     "GET /api/customer-feedback/privacy/audit",
     "GET /api/customer-feedback/privacy/responses/{invitationId}",
     "POST /api/customer-feedback/privacy/responses/{invitationId}/holds",
@@ -320,6 +393,7 @@ const LEFT: [&str; 9] = [
     "POST /api/customer-feedback/privacy/responses/{invitationId}/redactions",
     "POST /api/customer-feedback/privacy/retention/runs",
 ];
+
 
 /// What a function registers, each with its method, and with its parameters as a rule writes them.
 fn routes(code: &str) -> Vec<String> {
@@ -459,6 +533,10 @@ fn a_caller_reads_the_same_words() {
     };
     let forbidden = word(DASHBOARD_WORDS, "experience.api.csat.forbidden");
     assert_eq!(told(BASE), [None, Some(forbidden)]);
+    let forbidden = word(DASHBOARD_WORDS, "experience.api.csat.export.forbidden");
+    for path in ["export", "export/{exportId}"] {
+        assert_eq!(told(&format!("{BASE}/{path}")), [None, Some(forbidden)]);
+    }
     let attention = ["authentication.required", "forbidden"].map(|key| {
         Some(word(
             ATTENTION_WORDS,
@@ -467,6 +545,7 @@ fn a_caller_reads_the_same_words() {
     });
     for path in [
         "attention",
+        "attention/export",
         "cases/{caseId}/follow-up",
         "cases/{caseId}/reopen",
     ] {

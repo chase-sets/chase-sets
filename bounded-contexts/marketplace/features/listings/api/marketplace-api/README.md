@@ -427,8 +427,9 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     cannot be read is `history_incomplete`. A change of a review that another writer came before is 409
     `conflict`.
 14. A review that is stored and then cannot be shown is told as stored, and the log says that it is not shown.
-15. Limits out of their range are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set,
-    such as a limit that is no number, two documents at one time or an id nobody has, is 500.
+15. Limits out of their range are 400 `listing_gate_policy_invalid`. So is what the rules of every policy refuse,
+    such as a limit that is no number, two documents at one time or an id nobody has. When another writer was
+    first it is 500.
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.
