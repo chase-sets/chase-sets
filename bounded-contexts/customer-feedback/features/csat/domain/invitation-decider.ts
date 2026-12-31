@@ -124,12 +124,14 @@ export type CsatInvitationAggregateState = Readonly<{
   invitation: CsatInvitation | null;
   acceptedSubmission: AcceptedSubmission | null;
   privacyIdempotencyKeys: readonly string[];
+  releasedPrivacyHoldIds: readonly string[];
 }>;
 
 export const initialCsatInvitationState: CsatInvitationAggregateState = {
   invitation: null,
   acceptedSubmission: null,
   privacyIdempotencyKeys: [],
+  releasedPrivacyHoldIds: [],
 };
 
 export type CsatInvitationDecisionErrorCode =
@@ -146,6 +148,8 @@ export type CsatInvitationDecisionErrorCode =
   | "invalid-submission"
   | "privacy-hold-active"
   | "privacy-hold-mismatch"
+  | "privacy-hold-released"
+  | "privacy-key-reused"
   | "invalid-privacy-command";
 
 export class CsatInvitationDecisionError extends Error {
@@ -245,9 +249,12 @@ export const decideCsatInvitation: AggregateDecider<
       const holdId = requireText(command.holdId, "Privacy hold id is required.", invitation);
       const reason = requirePrivacyReason(command.reason, invitation);
       const actorId = requireText(command.actorId, "Privacy hold actor is required.", invitation);
-      if (invitation.privacyHold?.holdId === holdId) return [];
       if (invitation.privacyHold && invitation.privacyHold.releasedAt === null) {
+        if (invitation.privacyHold.holdId === holdId) return [];
         fail("privacy-hold-active", "A privacy hold is already active.", invitation);
+      }
+      if (state.releasedPrivacyHoldIds.includes(holdId)) {
+        fail("privacy-hold-released", "The privacy hold was already released.", invitation);
       }
       return [
         {
@@ -286,8 +293,9 @@ export const decideCsatInvitation: AggregateDecider<
     case "RedactCsatResponse": {
       const invitation = requireInvitation(state);
       const idempotencyKey = requireText(command.idempotencyKey, "Redaction idempotency key is required.", invitation);
-      if (state.privacyIdempotencyKeys.includes(idempotencyKey) || scopeAlreadyRedacted(invitation, command.scope)) {
-        return [];
+      if (scopeAlreadyRedacted(invitation, command.scope)) return [];
+      if (state.privacyIdempotencyKeys.includes(idempotencyKey)) {
+        fail("privacy-key-reused", "The redaction key was already used for another scope.", invitation);
       }
       if (invitation.privacyHold?.releasedAt === null) {
         fail("privacy-hold-active", "An active privacy hold prevents redaction.", invitation);
@@ -346,6 +354,7 @@ export const evolveCsatInvitation: AggregateEvolver<CsatInvitationAggregateState
         },
         acceptedSubmission: null,
         privacyIdempotencyKeys: [],
+        releasedPrivacyHoldIds: [],
       };
     case "customer-feedback.invitation.issued":
       return updateInvitation(state, {
@@ -403,11 +412,14 @@ export const evolveCsatInvitation: AggregateEvolver<CsatInvitationAggregateState
         },
       });
     case "customer-feedback.response.privacy-hold-released":
-      return updateInvitation(state, {
-        privacyHold: state.invitation?.privacyHold
-          ? { ...state.invitation.privacyHold, releasedAt: event.data.releasedAt }
-          : null,
-      });
+      return {
+        ...updateInvitation(state, {
+          privacyHold: state.invitation?.privacyHold
+            ? { ...state.invitation.privacyHold, releasedAt: event.data.releasedAt }
+            : null,
+        }),
+        releasedPrivacyHoldIds: [...state.releasedPrivacyHoldIds, event.data.holdId],
+      };
     case "customer-feedback.response.redacted": {
       const redactContent = event.data.scope !== "direct-identifiers";
       const redactIdentifiers = event.data.scope !== "response-content";

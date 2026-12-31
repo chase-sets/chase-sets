@@ -7,7 +7,7 @@ each listing its price and stores what became of each row, which its seller can
 download.
 
 The worker's native host runs it once `WORKER_NATIVE_JOBS` names
-`job:pricing.bulk-reprice-jobs.lane-1`, which no environment does. It takes the
+`job:pricing.bulk-reprice-jobs.lane-1`, as staging's worker does. It takes the
 incumbent's lease, so the two take turns while both know the lane. The lease is
 `job:` and the runner's name: `job:job:pricing.bulk-reprice-jobs.lane-1`.
 

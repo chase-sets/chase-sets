@@ -476,6 +476,11 @@ fn integer(count: f64) -> Option<i32> {
 
 /// `Number` of a trimmed text, if that is whole.
 fn whole(text: &str) -> Option<f64> {
+    number(text).filter(|number| number.is_finite() && number.fract() == 0.0)
+}
+
+/// `Number` of a trimmed text that is written in digits.
+pub(crate) fn number(text: &str) -> Option<f64> {
     let based = [(["0x", "0X"], 16), (["0o", "0O"], 8), (["0b", "0B"], 2)];
     for (prefixes, base) in based {
         let mut prefixes = prefixes.into_iter();
@@ -483,12 +488,11 @@ fn whole(text: &str) -> Option<f64> {
             let sum =
                 |sum: f64, c: char| Some(sum * f64::from(base) + f64::from(c.to_digit(base)?));
             let number = digits.chars().try_fold(0.0, sum)?;
-            return (!digits.is_empty() && number.is_finite()).then_some(number);
+            return (!digits.is_empty()).then_some(number);
         }
     }
     let decimal = |byte: u8| byte.is_ascii_digit() || b"+-.eE".contains(&byte);
-    let number: f64 = text.bytes().all(decimal).then(|| text.parse().ok())??;
-    (number.is_finite() && number.fract() == 0.0).then_some(number)
+    text.bytes().all(decimal).then(|| text.parse().ok())?
 }
 
 /// `optionalAcquisitionOccurredAt`: why a purchase instant cannot be right.
