@@ -24,6 +24,10 @@ Every change of a card asks that this pass still holds it.
 
 1. The pass reads the drafts. A card whose listing was on sale before, or was withdrawn, ends as
    `closed`. One without a draft waits for its next try.
+   A slab that came into inventory on its own, not from the seller's list, has the draft that was
+   found by its certificate when its photos were asked for. That is looked at again (`slabs.rs`):
+   the last list still names its company, certificate and grade, and one listing here has the
+   same, which is that draft. How old the list is does not count. Otherwise the card waits too.
 2. It sets aside one call and asks eBay once for the photos of every card that is left. A seller's
    listings are read for this at most 20 times in 24 hours, apart from the checks they ask for.
 3. For each photo a draft does not have yet it asks eBay's picture servers, without a token: the
@@ -55,6 +59,8 @@ recorded as completed.
 - The incumbent brings in all photos of a claim in one run. Here that takes as many passes as it
   needs, because the host gives no pass longer than 75 seconds. One card's photos stay in order.
 - The largest number of bytes a listing may keep is looked at before a photo's files are stored.
+- When a draft was found by its slab, the seller's whole list is read. One choice of it that is
+  not as the list job writes it fails the pass, also when that choice is another card's.
 - The bucket and the picture servers are asked over connections that use no proxy.
 - What the job logs are lines that begin with `[channels]`. They name the connection, the
   listing and a fixed reason or code, never an address or what a server said.
