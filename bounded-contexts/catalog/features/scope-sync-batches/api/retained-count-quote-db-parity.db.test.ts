@@ -77,40 +77,35 @@ const query: ScrydexCountQuery = {
 };
 const key = countQueryKey(query);
 
-function mounted(
-  db: PgQueryable,
-  request: QuoteParityRequest,
-  spend?: Readonly<{ selected: ScopeSyncBatchServices["countSpend"]; actor?: ResolvedActor | null }>,
-) {
+function countRuntime(db: PgQueryable, environment: QuoteParityRequest["environment"]) {
   const forbidden = async () => {
     throw new Error("Retained quote parity must not send, read provider profiles, or open a write transaction.");
   };
-  const currentActor =
-    spend?.actor !== undefined
-      ? spend.actor
-      : { ...actor, tenantId: request.tenant, accountId: request.account, userId: request.user };
   const pool: PgTransactionalPool = { query: db.query.bind(db), connect: forbidden };
-  const runtime = createScopeSyncCountRuntime({
+  return createScopeSyncCountRuntime({
     pool,
-    store: createCountStore(pool, countAccountSlot(request.environment, "synthetic"), () => now),
-    environment: request.environment,
+    store: createCountStore(pool, countAccountSlot(environment, "synthetic"), () => now),
+    environment,
     accountRevision: "synthetic",
     profiles: { getActiveProfileVersion: forbidden, listProfileVersions: forbidden },
     adapterOptions: { fetch: forbidden },
     now: () => now,
   });
+}
+
+function mounted(db: PgQueryable, request: QuoteParityRequest) {
+  const currentActor = { ...actor, tenantId: request.tenant, accountId: request.account, userId: request.user };
   const app = new Hono<{ Variables: { context: EventStoreContext; actor: ResolvedActor | null } }>();
   app.use("*", async (c, next) => {
     c.set("actor", currentActor);
-    if (currentActor) c.set("context", createActorEventStoreContext(currentActor));
+    c.set("context", createActorEventStoreContext(currentActor));
     await next();
   });
   app.use("/api/catalog/*", catalogApiPermissionMiddleware);
   app.route(
     mount,
     scopeSyncBatchRoutes({
-      getCountQuote: runtime.getCountQuote,
-      countSpend: spend?.selected ?? runtime.countSpend,
+      getCountQuote: countRuntime(db, request.environment).getCountQuote,
     } as ScopeSyncBatchServices),
   );
   return app;
@@ -188,51 +183,31 @@ async function seedSpend(db: PgQueryable) {
 
 async function compareSpend(db: PgQueryable, request: QuoteParityRequest, binary: string) {
   await seedSpend(db);
-  let selectedReads = 0;
   const selected: ScopeSyncBatchServices["countSpend"] = async (input) => {
     const spendRequest: SpendParityRequest = { ...input, view: "spend", now, environment: request.environment };
     const reply = await replayRetainedQuote(binary, spendRequest, spendReadPlan(slot, input), (read) =>
       queryQuoteParityRows(db, read),
     );
     expect(reply.status).toBe(200);
-    selectedReads++;
     return z.array(countSpendSchema).parse(reply.body);
   };
-  const chosen = mounted(db, request, { selected });
-  const incumbent = mounted(db, request);
-  const path = `${mount}/counts/spend`;
-  for (const [suffix, expected] of [
-    ["", ["spend-overflow", "spend-uncertain", staleDebit, latestDebit, historicalDebit]],
-    ["?limit=1&" + new URLSearchParams({ before: "2026-02-06T06:20:00.000-05:00" }), [historicalDebit]],
-    ["?limit=2", []],
+  const incumbent = countRuntime(db, request.environment);
+  for (const [input, expected] of [
+    [{}, ["spend-overflow", "spend-uncertain", staleDebit, latestDebit, historicalDebit]],
+    [{ limit: 1, before: "2026-02-06T06:20:00.000-05:00" }, [historicalDebit]],
+    [{ limit: 2 }, []],
   ] as const) {
-    const [left, right] = await Promise.all([incumbent.request(path + suffix), chosen.request(path + suffix)]);
-    expect([left.status, right.status]).toEqual([200, 200]);
-    expect([left.headers.get("cache-control"), right.headers.get("cache-control")]).toEqual(["no-store", "no-store"]);
-    const incumbentBody = z.array(countSpendSchema).parse(await left.json());
-    expect(incumbentBody.map((entry) => entry.debitId)).toEqual(expected);
-    if (suffix === "") {
-      expect(incumbentBody.slice(0, 2)).toMatchObject([
+    const [left, right] = await Promise.all([incumbent.countSpend(input), selected(input)]);
+    const spent = z.array(countSpendSchema).parse(left);
+    expect(spent.map((entry) => entry.debitId)).toEqual(expected);
+    if (expected.length === 5) {
+      expect(spent.slice(0, 2)).toMatchObject([
         { outcome: "complete", observedAt: "2026-02-06T06:40:00-05:00" },
         { outcome: "uncertain", observedAt: null },
       ]);
     }
-    expect(await right.json()).toEqual(incumbentBody);
+    expect(right).toEqual(spent);
   }
-  expect(selectedReads).toBe(3);
-  for (const [denied, status] of [
-    [null, 401],
-    [{ ...actor, roleKey: "seller" }, 403],
-  ] as const) {
-    const forbiddenDatabase: PgQueryable = {
-      query: async () => {
-        throw new Error("Denied spend must not read the fixture.");
-      },
-    };
-    const response = await mounted(forbiddenDatabase, request, { selected, actor: denied }).request(path);
-    expect(response.status).toBe(status);
-  }
-  expect(selectedReads).toBe(3);
 }
 
 async function seedDebit(

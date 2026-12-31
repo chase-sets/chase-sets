@@ -60,6 +60,7 @@ const classification = {
   SetListingCertificationNumber: "grading",
   AddListingPhotos: "evidence",
   ClassifyListingPhoto: "evidence",
+  ClassifyListingPhotos: "evidence",
   ReplaceListingPhoto: "evidence",
   RemoveListingPhoto: "evidence",
   ReorderListingPhotos: "evidence",

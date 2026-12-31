@@ -42,6 +42,10 @@ import { withPaymentLock, type PaymentTransaction, type PaymentTransactionRunner
 const CREATE_REPLAY_MS = 900_000;
 /** Room for a processor clock that differs from ours and for a last send at the end of the replay time. */
 const CREATED_CLOCK_MARGIN_MS = 300_000;
+/** The request that records a payment can send for 60 seconds and then waits 10 for its answer. */
+const REQUEST_ON_ITS_WAY_MS = 75_000;
+/** The processor's search can miss a payment for up to an hour while the processor has trouble. */
+const SEARCH_BEHIND_MS = 2 * 60 * 60 * 1000;
 const SAVE_PAYMENT_CONSENT_TEXT =
   "Save this payment method for future Chase Sets checkout and allow Chase Sets to use it for future purchases I approve.";
 
@@ -195,6 +199,9 @@ export function paymentCreationInput(creation: NonNullable<PaymentState["creatio
           providerReference: recipe.savedInstrument.providerReference,
           providerCustomerReference: recipe.savedInstrument.providerCustomerReference,
           confirmationExperience: recipe.savedInstrument.confirmationExperience,
+          ...(recipe.savedInstrument.paymentMethodCategory
+            ? { paymentMethodCategory: recipe.savedInstrument.paymentMethodCategory }
+            : {}),
         }
       : null,
     savePaymentMethod:
@@ -350,8 +357,9 @@ export function createPaymentCreationRecovery(
    * lock and by the owner of the claim. An unmarked claim held here was therefore never sent, and rejecting the Payment
    * keeps a late request from marking it.
    *
-   * `invalid-request`: a new card was sent, once, and the provider refused that request as invalid without making a
-   * payment. Other branches can be sent again, so there the same answer says nothing about an earlier request.
+   * `invalid-request`: the provider refused the request as invalid without making a payment, and no other send made one.
+   * A new card is sent only once. While the request that recorded the Payment still holds its claim, its send is the only
+   * one too. After that the scheduled check can send again, so it looks for a payment before it uses this proof.
    */
   async function reject(
     work: CreationWork,
@@ -362,11 +370,15 @@ export function createPaymentCreationRecovery(
     return withClaim(work, async ({ db, eventStore }, state, claim) => {
       if (state.status !== "provider-pending") return false;
       const { branch } = state.creation!;
+      const refusable =
+        branch === "buyer-inline"
+          ? claim.inline_dispatched_at !== null
+          : branch === "saved" || (branch === "checkout-session" && work.request);
       if (
         proof === "local-preflight"
           ? branch !== "buyer-inline" || claim.inline_dispatched_at !== null
           : proof === "invalid-request"
-            ? branch !== "buyer-inline" || claim.inline_dispatched_at === null || state.processorPaymentReference
+            ? !refusable || state.processorPaymentReference
             : (branch !== "saved" && branch !== "checkout-session") ||
               (state.processorPaymentReference && state.processorPaymentReference !== providerReference)
       )
@@ -510,6 +522,9 @@ export function createPaymentCreationRecovery(
     if (creation.branch === "buyer-inline" && (await reject(work, "local-preflight", context)))
       return settleWallet(work, context);
     let evidence: CreationEvidence | null = null;
+    // Nothing is sent after a refusal blocked it. Long after that, the processor's search alone is proof.
+    const blockedAt = claim.creation_replay_blocked_at;
+    let refused = blockedAt !== null && Date.now() >= new Date(blockedAt).getTime() + SEARCH_BEHIND_MS;
     try {
       const journal = deps.evidenceWindowProviderWrite;
       const rejection =
@@ -527,7 +542,12 @@ export function createPaymentCreationRecovery(
       )
         evidence = await sendReplay(creation, dispatch(work));
     } catch (error) {
-      if (error instanceof PaymentCreateUnqualifiedBadRequest) await blockReplay(creation);
+      if (error instanceof PaymentCreateUnqualifiedBadRequest) {
+        await blockReplay(creation);
+        // The provider repeats the first answer to a key, so it made no payment for an earlier send that reached it.
+        refused =
+          error.requestInvalid && Date.now() >= Date.parse(creation.providerRequestedAt) + REQUEST_ON_ITS_WAY_MS;
+      }
       if (
         error instanceof PaymentCreateRejected &&
         (await reject(work, "provider-rejection", context, error.rejection.paymentIntentId))
@@ -544,6 +564,9 @@ export function createPaymentCreationRecovery(
         (found.outcome !== "captured" || (!found.returnedMoney && isCapturedInFull(found, expected))) &&
         (await attach(work, found, context))
       )
+        return settleWallet(work, context);
+      // Null only when the processor holds none. A lookup of sessions also says null when it is not sure.
+      if (found === null && refused && creation.branch === "saved" && (await reject(work, "invalid-request", context)))
         return settleWallet(work, context);
     } catch {
       // A read failure or miss proves nothing about the original create.
