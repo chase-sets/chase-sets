@@ -481,6 +481,11 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
 });
 
 function resolveIdentityCitation(reference: string) {
+  if (reference.includes("#")) {
+    const slice = readCitedSourceSlice(repositoryRoot, reference);
+    if (slice.error) throw new Error(`Invalid Identity account citation: ${reference}`);
+    return slice.text ?? "";
+  }
   const match = reference.match(/^(bounded-contexts\/identity\/features\/accounts\/domain\/domain\.ts):([0-9,-]+)/);
   if (!match) {
     throw new Error(`Invalid Identity account citation: ${reference}`);
@@ -605,7 +610,8 @@ describe("Terms of Service policy artifact", () => {
 
   it("rejects an adjacent unrelated range for both Identity citations", () => {
     for (const row of termsIdentityCitations()) {
-      const unrelated = resolveIdentityCitation(row.reference.replace(/:[0-9,-]+/, ":1-5"));
+      const unrelatedReference = "bounded-contexts/identity/features/accounts/api/account-closure.ts#close-account";
+      const unrelated = resolveIdentityCitation(unrelatedReference);
       expect(row.symbols.some((symbol) => unrelated.includes(symbol))).toBe(false);
     }
   });

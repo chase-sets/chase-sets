@@ -45,6 +45,16 @@ const stripePayments = "infrastructure/stripe-payments/index.ts";
 const stripeConnect = "infrastructure/stripe-connect/index.ts";
 
 export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
+  {
+    ref: `${accounts}#account-state-and-command-lifecycle`,
+    token: "export type AccountState = Readonly<{",
+    after: 60,
+  },
+  {
+    ref: `${accounts}#account-enforcement-lifecycle`,
+    token: "export type AccountSuspendedEvent =",
+    after: 330,
+  },
   { ref: `${payoutSetup}#requirement-group-ids`, token: "export type MissingRequirementGroupId =", after: 5 },
   {
     ref: `${payoutSetup}#identity-and-business-requirement`,
@@ -403,9 +413,9 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
   },
   {
     ref: "bounded-contexts/payments/features/payments/api/runtime.ts#reconcile-capture-command",
-    token: "const webhookKindsNamedByIntent",
-    before: 6,
-    after: 40,
+    token:
+      "function paymentCommandFromProviderResult(result: ProcessorPaymentReconciliationResult): PaymentCommand | null {",
+    after: 35,
   },
   {
     ref: "bounded-contexts/payments/features/payments/api/runtime.ts#reconcile-payment-recording",

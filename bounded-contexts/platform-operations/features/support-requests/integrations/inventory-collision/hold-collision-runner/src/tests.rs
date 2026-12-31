@@ -171,7 +171,7 @@ fn the_replay_matches_the_worker_graph_contract_and_the_context() {
 #[test]
 fn the_rules_are_the_incumbent_text() {
     let pins = [
-        (REACTION, "", "", 0x2c53_dbd8_ae12_7647),
+        (REACTION, "", "", 0x83dd_8b1a_1357_ef48),
         (
             RUNTIME,
             "function normalizeOrderId(",

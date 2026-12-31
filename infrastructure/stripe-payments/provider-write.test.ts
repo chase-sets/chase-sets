@@ -604,6 +604,7 @@ describe("governed provider writes", () => {
         "bank plus Link",
         "extra index",
         "missing required type",
+        "bank account that waits for deposits",
       ]) {
         const changed = new URLSearchParams(fields);
         if (mutation === "removed parameter") changed.set("payment_method_types[0]", "card");
@@ -612,6 +613,8 @@ describe("governed provider writes", () => {
           changed.set("allowed_payment_method_types[0]", "us_bank_account");
           changed.set("allowed_payment_method_types[1]", "link");
         }
+        if (mutation === "bank account that waits for deposits")
+          changed.set("payment_method_options[us_bank_account][verification_method]", "automatic");
         if (mutation === "extra index") changed.set("allowed_payment_method_types[2]", "link");
         if (mutation === "missing required type") changed.delete("allowed_payment_method_types[0]");
         expect(

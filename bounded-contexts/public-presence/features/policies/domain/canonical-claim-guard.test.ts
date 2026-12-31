@@ -664,7 +664,7 @@ type CitationAuthorityRow = Readonly<{
 const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   {
     id: "C1",
-    ref: `${termsSourcePath}:374`,
+    ref: `${termsSourcePath}:373`,
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
     fragment: "at least 18 years old",
@@ -673,7 +673,7 @@ const citationAuthorityRows: readonly CitationAuthorityRow[] = [
   },
   {
     id: "C2",
-    ref: `${termsSourcePath}:374`,
+    ref: `${termsSourcePath}:373`,
     targetPath: termsSourcePath,
     identity: "eligibility-and-accounts",
     fragment: "at least 18 years old",
@@ -787,7 +787,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
       policyKey: "terms-of-service",
       sectionId: "eligibility-and-accounts",
       fieldPath: "reviewManifest.assumptions[0].evidenceRef",
-      ref: `${registrationFieldsLineRef}; bounded-contexts/auth/support/api-support/register-routes.ts#register-registration-routes`,
+      ref: `${registrationFieldsRef}; bounded-contexts/auth/support/api-support/register-routes.ts#register-registration-routes`,
     },
     union: "fields",
     fragments: registrationFieldFragments,
@@ -1394,7 +1394,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:515-533"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:505-523"],
       },
     ]);
 

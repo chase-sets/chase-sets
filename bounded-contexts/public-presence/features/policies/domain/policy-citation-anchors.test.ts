@@ -23,9 +23,25 @@ const namedRefs = [
 ].sort();
 
 describe("policy citation anchors", () => {
-  it("leaves only explicitly retained line references", () => {
-    const lineRefs = documentRefs.filter((ref) => /\.\w+:\d/.test(ref));
-    expect(lineRefs.length).toBeGreaterThan(0);
+  it("keeps converted documents free of code line references", () => {
+    const convertedPolicyKeys = new Set([
+      "seller-agreement",
+      "founders-offer-terms",
+      "terms-of-service",
+      "payments-terms",
+    ]);
+    for (const { artifact } of publicPolicyRegistry) {
+      if (!convertedPolicyKeys.has(artifact.metadata.policyKey)) continue;
+      const refs = artifact.sections.flatMap(({ reviewManifest }) => [
+        ...reviewManifest.productTruthRefs,
+        ...reviewManifest.assumptions.map(({ evidenceRef }) => evidenceRef),
+        ...(reviewManifest.canonicalClaims ?? []).flatMap(({ productTruthRefs }) => productTruthRefs),
+      ]);
+      expect(
+        refs.filter((ref) => /\.\w+:\d/.test(ref)),
+        artifact.metadata.policyKey,
+      ).toEqual([]);
+    }
   });
 
   it("names every converted citation, and each name resolves", () => {

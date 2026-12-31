@@ -40,18 +40,6 @@ pub fn unit(of: &Value, scope: &Scope) -> Option<Unit> {
     let language = said(asked, "languageCode");
     let (kind, record) = (said(reference, "kind")?, said(reference, "scopeRecordId")?);
 
-    let mut child = Map::new();
-    let members = unit["childExecutionScope"].as_object();
-    for (member, value) in members.into_iter().flatten() {
-        child.insert(member.clone(), value.clone());
-    }
-    let digest = unit.get("profileContentDigest").cloned();
-    child.insert("profileContentDigest".into(), digest.unwrap_or_default());
-    child.retain(|_, value| {
-        value
-            .as_str()
-            .is_some_and(|text| !js::trim(text).is_empty())
-    });
     Some(Unit {
         scope: key(
             &domain,
@@ -70,12 +58,29 @@ pub fn unit(of: &Value, scope: &Scope) -> Option<Unit> {
         language,
         kind,
         record,
-        child: child.into(),
+        child: child(unit).into(),
     })
 }
 
+/// What the state of a unit says of its import: `catalogScopeSyncStateChildScope`.
+pub fn child(unit: &Value) -> Map<String, Value> {
+    let mut child = Map::new();
+    let members = unit["childExecutionScope"].as_object();
+    for (member, value) in members.into_iter().flatten() {
+        child.insert(member.clone(), value.clone());
+    }
+    let digest = unit.get("profileContentDigest").cloned();
+    child.insert("profileContentDigest".into(), digest.unwrap_or_default());
+    child.retain(|_, value| {
+        value
+            .as_str()
+            .is_some_and(|text| !js::trim(text).is_empty())
+    });
+    child
+}
+
 /// `computeCatalogSyncScopeKey`
-fn key(
+pub fn key(
     domain: &str,
     form: Option<&str>,
     language: Option<&str>,

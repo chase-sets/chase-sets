@@ -275,7 +275,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define the treatment of Wallet funds during account suspension or closure, dormancy, legal holds, and lawful release of remaining funds.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:38,83-94,221-257,346-351 (AccountStatus and account enforcement commands/lifecycle)",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts#account-state-and-command-lifecycle",
           "bounded-contexts/settlement/GLOSSARY.md#collections",
         ],
         openQuestions: [
@@ -285,8 +285,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion:
               "Identity Account status supports active/suspended/closed; there is no separate dormant-balance or legal-hold state machine today.",
-            evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:42-44,160-162,346-351,486-492 (Account enforcement latest/open state and lifecycle events)",
+            evidenceRef: "bounded-contexts/identity/features/accounts/domain/domain.ts#account-enforcement-lifecycle",
           },
         ],
       },
@@ -391,7 +390,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           {
             assertion: "No age or date-of-birth field exists in the registration form or API today.",
             evidenceRef:
-              "bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584; bounded-contexts/auth/support/api-support/register-routes.ts#register-registration-routes",
+              "bounded-contexts/auth/features/registration/ui/register-page.tsx#registration-surface; bounded-contexts/auth/support/api-support/register-routes.ts#register-registration-routes",
           },
           {
             assertion: "Registration may be gated by invitation, waitlist, or disposable-email screening.",
