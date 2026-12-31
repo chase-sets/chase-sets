@@ -7,7 +7,6 @@ import type {
   CatalogMergeCandidateBulkJobServices,
   CatalogMergeCandidateServices,
   CatalogIntegrationEngineServices,
-  ControlPlaneTelemetryServices,
   IntegrationJobServices,
   PromotionReapplyServices,
   ProviderOptionQueryServices,
@@ -16,7 +15,6 @@ import type {
   SourceObservationReviewServices,
 } from "./runtime";
 import { bulkReviewJobRoutes, type BulkReviewJobRouteServices } from "./route-modules/bulk-review-job-routes";
-import { controlPlaneTelemetryRoutes } from "./route-modules/control-plane-telemetry-routes";
 import { integrationJobRoutes } from "./route-modules/integration-job-routes";
 import { catalogMergeCandidateRoutes } from "./route-modules/catalog-merge-candidate-routes";
 import { promotionReviewRoutes } from "./route-modules/promotion-review-routes";
@@ -43,7 +41,6 @@ export type SourceObservationRouteServices = Partial<ProviderSendWindowServices>
   CatalogMergeCandidateBulkJobServices &
   CatalogMergeCandidateServices &
   IntegrationJobServices &
-  ControlPlaneTelemetryServices &
   Pick<BulkReviewJobRouteServices, "bulkJobReader">;
 
 export function sourceObservationRoutes(
@@ -62,7 +59,6 @@ export function sourceObservationRoutes(
   app.route("/", bulkReviewJobRoutes(services));
   app.route("/", integrationJobRoutes(services));
   app.route("/", catalogMergeCandidateRoutes(services));
-  app.route("/", controlPlaneTelemetryRoutes(services));
   app.route(
     "/",
     primaryWorkbenchSurfaceRoutes({

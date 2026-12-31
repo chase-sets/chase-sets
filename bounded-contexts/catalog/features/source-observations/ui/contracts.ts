@@ -395,13 +395,6 @@ export interface CatalogProviderProfileReviewDiagnostic {
   severity: "error" | "warning";
 }
 
-export interface CatalogProviderProfileDryRunDiagnostic {
-  code: string;
-  path: string;
-  diagnosticText: string;
-  redaction: string;
-}
-
 export interface CatalogProviderProfileVersionReview {
   providerKey: string;
   profileKey: string;
@@ -612,77 +605,6 @@ export interface CatalogProviderProfileAuthoringModel {
   activationReadiness: CatalogProviderProfileActivationReadiness;
   selectedOptionSchema: CatalogProviderSelectedOptionAuthoringSchema | null;
   promotionTargetSchema: CatalogProviderPromotionTargetAuthoringSchema | null;
-}
-
-export interface CatalogProviderProfileDryRunEvidence {
-  path: string;
-  owner: string;
-  uses: string[];
-  redaction: string;
-  value: JsonValue;
-  diagnostics: CatalogProviderProfileDryRunDiagnostic[];
-}
-
-export interface CatalogProviderProfileDryRunResult {
-  providerKey: string;
-  profileKey: string;
-  profileVersion: string;
-  status: "completed" | "blocked";
-  redactedPayload: JsonValue;
-  observation: {
-    observationId: string;
-    providerKey: string;
-    externalKey: string;
-    sourceUrl: string;
-    languageCode: string;
-    sourceRecordHash: string;
-    sourceUpdatedAt: string | null;
-    observedAt: string;
-    normalized: SourceObservationNormalized;
-    sourcePayload: JsonValue;
-  } | null;
-  diagnostics: CatalogProviderProfileDryRunDiagnostic[];
-  diagnosticLinks: {
-    code: string;
-    path: string;
-    sectionKey: string;
-    domainConcept: string;
-    fixtureFlow: string | null;
-  }[];
-  hashMaterial: CatalogProviderProfileDryRunEvidence[];
-  externalReferences: {
-    catalogItemReferences: JsonValue;
-    productReferences: JsonValue;
-  };
-  selectedOptions: JsonValue;
-  mergeCandidateEvidence: CatalogProviderProfileDryRunEvidence[];
-  duplicatePreventionPolicy: {
-    ambiguousCandidatePolicy: string;
-    replayPolicy: string;
-    exactExternalCatalogItemReferencesFirst: boolean;
-  };
-  duplicatePreventionRules: {
-    ruleKey: string;
-    ruleKind: string;
-    candidatePolicy: string;
-    evidence: CatalogProviderProfileDryRunEvidence[];
-  }[];
-  duplicatePreventionCandidatePreview: {
-    status: "matched" | "none" | "blocked" | "review-only" | "not-evaluated";
-    ruleKey: string | null;
-    candidateCount: number;
-    candidateCatalogItemIds: string[];
-    diagnosticText: string | null;
-    evidenceSummary: JsonValue;
-    evidenceSummaries: JsonValue;
-  } | null;
-  promotionCommandPlan: {
-    requiresReview: true;
-    commands: {
-      commandName: string;
-      inputs: CatalogProviderProfileDryRunEvidence[];
-    }[];
-  };
 }
 
 export interface SourceObservationPromotionScope {

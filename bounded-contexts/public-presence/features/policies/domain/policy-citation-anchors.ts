@@ -134,7 +134,7 @@ export const policyCitationAnchors: readonly PrivacyPilotEvidence[] = [
     token: 'it("auto-unlists an active listing only when the distinct reporter window threshold is rea',
   },
   { ref: `${listingDomain}#create-command`, token: "export type CreateListingCommand = Readonly<{", after: 27 },
-  { ref: `${listingDomain}#command-union`, token: "export type MarketplaceListingCommand =", after: 21 },
+  { ref: `${listingDomain}#command-union`, token: "export type MarketplaceListingCommand =", after: 22 },
   { ref: `${listingDomain}#created-event`, token: "export type ListingCreatedEvent = DomainEvent<", after: 41 },
   { ref: `${listingDomain}#update-price`, token: 'case "UpdateListingPrice": {', after: 31 },
   { ref: `${listingDomain}#update-quantity`, token: 'case "UpdateListingQuantityCap": {', after: 33 },

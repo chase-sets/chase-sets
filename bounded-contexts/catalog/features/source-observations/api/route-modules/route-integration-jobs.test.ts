@@ -136,138 +136,6 @@ describe("source observation routes: integration and bulk review jobs", () => {
     });
   });
 
-  it("previews provider integration imports with normalized selected-scope aliases", async () => {
-    const preview = {
-      action: "import",
-      providerKey: "scrydex",
-      scope: {
-        provider: "scrydex",
-        ingestionUnitKey: "scrydex:one-piece:single-card:source-observation-import",
-        language: "en",
-        setId: "op-01",
-      },
-      profileSnapshot: null,
-      targetCount: 1,
-      targets: [
-        {
-          targetId: "set:op-01",
-          name: "op-01",
-          languageCode: "en",
-          scopeKey: "expansion-cards",
-          planKey: "scrydex:one-piece:expansion:op-01:cards",
-          estimatedPayloads: null,
-          transportSteps: ["Fetch Scrydex One Piece expansion cards with max page size"],
-          usageEstimate: {
-            requestStrategy: "bulk-first",
-            estimateState: "estimate-unavailable",
-            estimatedRequestCount: null,
-            estimateReason: "Card page count is available only after the first Scrydex paged response.",
-            pageSize: 250,
-            selectedFields: ["id", "name", "number", "expansion"],
-            perRecordFallbackReason: null,
-            usageCheckState: "not-configured",
-            creditDiagnostic: "Scrydex usage endpoint is not configured for this environment.",
-            degradedDiagnostic: null,
-          },
-        },
-      ],
-    };
-    const previewIntegrationImport = vi.fn(async () => preview);
-    const services = {
-      previewIntegrationImport,
-    } as unknown as SourceObservationRouteServices;
-    const app = buildApp(services);
-
-    const response = await app.request("/source-observations/integration-jobs/preview", {
-      method: "POST",
-      body: JSON.stringify({
-        action: "import",
-        scope: {
-          source: "scrydex",
-          unitKey: "scrydex:one-piece:single-card:source-observation-import",
-          languageCode: "en",
-          expansionId: "op-01",
-        },
-      }),
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual(preview);
-    expect(previewIntegrationImport).toHaveBeenCalledWith({
-      scope: {
-        provider: "scrydex",
-        ingestionUnitKey: "scrydex:one-piece:single-card:source-observation-import",
-        language: "en",
-        setId: "op-01",
-      },
-      context,
-    });
-  });
-
-  it("previews Catalog sync scope provider participation before enqueueing provider jobs", async () => {
-    const preview = {
-      previewVersion: "catalog-sync-provider-participation-preview-v1",
-      scope: {
-        scopeVersion: "catalog-sync-scope-v2",
-        productDomain: "pokemon",
-        productForm: "single-card",
-        languageCode: "en",
-        reference: { kind: "expansion", scopeRecordId: "scope_pokemon_base_set" },
-      },
-      status: "ready",
-      startAllowed: true,
-      units: [],
-      estimate: {
-        totalEstimatedRequestCount: 0,
-        estimateState: "estimated",
-        estimateReason: null,
-        creditConsumingProviders: [],
-      },
-      blockers: [],
-      explanation: "Eligible provider units are ready to pull Source Observations for this Catalog scope.",
-    };
-    const previewCatalogSyncScope = vi.fn(async () => preview);
-    const services = {
-      previewCatalogSyncScope,
-    } as unknown as SourceObservationRouteServices;
-    const app = buildApp(services);
-
-    const response = await app.request("/source-observations/catalog-sync-scope/preview", {
-      method: "POST",
-      body: JSON.stringify({
-        scope: {
-          productDomain: "pokemon",
-          productForm: "single-card",
-          languageCode: "en",
-          reference: { kind: "expansion", scopeRecordId: "scope_pokemon_base_set" },
-          providerParticipation: {
-            selectedUnitKeys: ["tcgdex:pokemon:single-card:source-observation-import"],
-          },
-        },
-      }),
-      headers: { "content-type": "application/json" },
-    });
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual(preview);
-    expect(previewCatalogSyncScope).toHaveBeenCalledWith({
-      scope: {
-        scopeVersion: "catalog-sync-scope-v2",
-        productDomain: "pokemon",
-        productForm: "single-card",
-        languageCode: "en",
-        reference: { kind: "expansion", scopeRecordId: "scope_pokemon_base_set" },
-        providerParticipation: {
-          requiredUnitKeys: [],
-          selectedUnitKeys: ["tcgdex:pokemon:single-card:source-observation-import"],
-          excludedUnitKeys: [],
-        },
-      },
-      context,
-    });
-  });
-
   it("returns durable per-scope sync state for every provider unit", async () => {
     const units = [
       {
@@ -711,7 +579,7 @@ describe("source observation routes: integration and bulk review jobs", () => {
     const admitBulkPromotionJob = vi.fn(async () => job);
     const app = buildApp(withPromotionPreview({ admitBulkPromotionJob }));
 
-    const response = await app.request("/source-observations/bulk-promote", {
+    const response = await app.request("/source-observations/bulk-promote/jobs", {
       method: "POST",
       body: JSON.stringify(
         await previewed(app, {
@@ -764,7 +632,7 @@ describe("source observation routes: integration and bulk review jobs", () => {
       { observationIds: ["obs_1"], promoteAsDraft: "true" },
       { observationIds: ["obs_1"] },
     ]) {
-      const response = await app.request("/source-observations/bulk-promote", {
+      const response = await app.request("/source-observations/bulk-promote/jobs", {
         method: "POST",
         body: JSON.stringify(await previewed(app, body)),
         headers: { "content-type": "application/json" },
@@ -785,7 +653,7 @@ describe("source observation routes: integration and bulk review jobs", () => {
     });
     const app = buildApp(withPromotionPreview({ admitBulkPromotionJob }));
 
-    const response = await app.request("/source-observations/bulk-promote", {
+    const response = await app.request("/source-observations/bulk-promote/jobs", {
       method: "POST",
       body: JSON.stringify(
         await previewed(app, {
@@ -1001,7 +869,7 @@ describe("source observation routes: integration and bulk review jobs", () => {
     const admitBulkPromotionJob = vi.fn(async () => job);
     const app = buildApp(withPromotionPreview({ admitBulkPromotionJob }));
 
-    const response = await app.request("/source-observations/bulk-promote", {
+    const response = await app.request("/source-observations/bulk-promote/jobs", {
       method: "POST",
       body: JSON.stringify(await previewed(app, { observationIds: ["obs_1", "obs_2"] })),
       headers: { "content-type": "application/json" },

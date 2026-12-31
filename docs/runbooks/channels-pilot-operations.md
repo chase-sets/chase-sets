@@ -286,6 +286,11 @@ and price changes go on. This is not a fault to clear by hand: a raise goes out
 by itself, usually within minutes of its cause ending and after 30 minutes at
 most while a paired extension checks in.
 
+The rule is checked when changes are handed out, before the upload and again
+before the move to Live. A run refused at that last check stays in Staged with
+all its changes, lower quantities too. They go on after the next read of Live,
+usually within half an hour.
+
 Count what waits, with a read-only query:
 
 ```sql

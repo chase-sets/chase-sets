@@ -87,8 +87,6 @@ import type {
 } from "./provider-adapters/provider-adapter";
 import type { ProviderOptionAliasRecord } from "./providers/provider-option-aliases";
 import { type CatalogProviderOptionQueryPage } from "./providers/provider-option-query-cache";
-import { type CatalogControlPlaneTelemetryEventInput } from "./governance/catalog-integration-observability";
-import { type CatalogProviderDuplicatePreventionEvidenceSummary } from "./promotion/provider-duplicate-prevention-resolver";
 
 export type CatalogProviderIntegrationProfileVersionReader = Pick<
   CatalogProviderIntegrationProfileVersionStore,
@@ -807,16 +805,6 @@ export type SourceObservationPromotionTargetAuthoringRecord = Readonly<{
   status: string;
 }>;
 
-export type SourceObservationDuplicatePreventionCandidatePreview = Readonly<{
-  status: "matched" | "none" | "blocked" | "review-only" | "not-evaluated";
-  ruleKey: string | null;
-  candidateCount: number;
-  candidateCatalogItemIds: readonly CatalogItemId[];
-  diagnosticText: string | null;
-  evidenceSummary: CatalogProviderDuplicatePreventionEvidenceSummary | null;
-  evidenceSummaries: readonly CatalogProviderDuplicatePreventionEvidenceSummary[];
-}>;
-
 export type CatalogIntegrationControlPlaneReadiness = Readonly<{
   generatedAt: string;
   rolloutControls: CatalogIntegrationRolloutControlSnapshot;
@@ -912,14 +900,6 @@ export type ProviderProfileAdminServices = Readonly<{
 }>;
 
 export type CatalogIntegrationEngineServices = Readonly<{
-  previewDuplicatePreventionCandidates: (input: {
-    providerKey: string;
-    profileVersion: string;
-    profileKey?: string | null;
-    ingestionUnitKey?: string | null;
-    payload: JsonValue;
-    observedAt?: string;
-  }) => Promise<SourceObservationDuplicatePreventionCandidatePreview>;
   previewReplayReapplyImpact: (input: {
     providerKey: string;
     profileVersion: string;
@@ -1342,10 +1322,6 @@ export type CatalogMergeCandidateServices = Readonly<{
   }) => Promise<CatalogMergeCandidatePromotionCommandPlanResult>;
 }>;
 
-export type ControlPlaneTelemetryServices = Readonly<{
-  recordControlPlaneTelemetry: (event: CatalogControlPlaneTelemetryEventInput) => void;
-}>;
-
 export type SourceObservationRetentionServices = Readonly<{
   pruneSourceObservationJobRetention: (input?: {
     completedBefore?: string | Date;
@@ -1372,7 +1348,6 @@ export type SourceObservationServices = ProviderSendWindowServices &
   IntegrationJobServices &
   SourceObservationReadServices &
   CatalogMergeCandidateServices &
-  ControlPlaneTelemetryServices &
   SourceObservationRetentionServices &
   SourceObservationProjectorServices;
 

@@ -14,6 +14,7 @@ import { module as catalogModule } from "../../../index";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
 import { createScopeSyncBatchMcpHandlers } from "../../scope-sync-batches/api/mcp";
 import { integrationJobRoutes } from "../../source-observations/api/route-modules/integration-job-routes";
+import { parseCatalogSyncScope } from "../../source-observations/api/route-modules/route-helpers";
 import type { CatalogSyncRun } from "../../source-observations/api/runtime";
 import type { ScopeSyncBatchPreview } from "../../scope-sync-batches/domain/batch";
 import type { ScopeSyncBatchSnapshot } from "../../scope-sync-batches/read-model/store";
@@ -118,14 +119,14 @@ describeDb("durable Scope Sync set-name requests", () => {
       reference: { kind: "product-line", scopeRecordId },
       providerParticipation: { requiredUnitKeys: [magicUnit] },
     });
-    const adminPost = (path: "runs" | "preview", scopeRecordId?: string) =>
-      admin.request(`/catalog-sync-scope/${path}`, {
+    const adminPost = (scopeRecordId?: string) =>
+      admin.request("/catalog-sync-scope/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scope: scope(scopeRecordId) }),
       });
     const enqueue = async (scopeRecordId?: string) => {
-      const response = await adminPost("runs", scopeRecordId);
+      const response = await adminPost(scopeRecordId);
       expect(response.status).toBe(202);
       return (await response.json()) as CatalogSyncRun;
     };
@@ -153,6 +154,7 @@ describeDb("durable Scope Sync set-name requests", () => {
       lifecycle,
       services,
       pair,
+      scope,
       adminPost,
       enqueue,
       poll,
@@ -218,7 +220,7 @@ describeDb("durable Scope Sync set-name requests", () => {
         await db().query("DELETE FROM catalog_sync_fanout_leases");
       }
     }, single);
-    expect((await h.adminPost("runs")).status).toBe(500);
+    expect((await h.adminPost()).status).toBe(500);
     expect(revoke).toBe(false);
     expect(await h.count("SELECT count(*) FROM catalog_set_name_requests")).toBe(0);
     const parents =
@@ -239,7 +241,7 @@ describeDb("durable Scope Sync set-name requests", () => {
         throw new RowLeaseContendedError("catalog_sync_fanout_leases");
       }
     });
-    expect((await h.adminPost("runs")).status).toBe(500);
+    expect((await h.adminPost()).status).toBe(500);
     expect(refuse).toBe(false);
     expect(
       await h.count("SELECT count(*) FROM catalog_source_observation_integration_durable_jobs WHERE status = 'failed'"),
@@ -256,9 +258,9 @@ describeDb("durable Scope Sync set-name requests", () => {
       }
     });
     await h.pair();
-    const preview = await h.adminPost("preview");
-    expect(preview.status).toBe(200);
-    await expect(preview.json()).resolves.toMatchObject({
+    const scope = parseCatalogSyncScope(h.scope());
+    const preview = h.services.sourceObservations.previewCatalogSyncScope({ scope, context });
+    await expect(preview).resolves.toMatchObject({
       status: "ready",
       units: [
         {

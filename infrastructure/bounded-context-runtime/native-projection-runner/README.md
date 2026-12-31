@@ -43,7 +43,9 @@ minute, not after the job's interval. Use it for a list that one pass may not fi
 A handler that finds that another projection has not applied its event yet returns
 `Error::Waiting`, or `Error::Source` as most runners do. The event rolls back and is recorded
 for another try, what came before it in the pass is saved, and it never counts towards
-quarantine. The pass fails, and a group of several runs none of the sources after it.
+quarantine. The pass fails, and a group of several runs none of the sources after it. After
+`Error::Waiting` the group has its next turn within five polls; after `Error::Source` the pause
+doubles up to a minute, as after any failure.
 
 A group whose sources do not build on each other can say so: `Projection::INDEPENDENT` on
 every member, and `independentSources` in its context's manifest for the TypeScript runner.
@@ -65,7 +67,9 @@ is. What it finished stands, the event it was at rolls back, its lease is given 
 the group goes on from there at its next turn. The host and the other groups go on too.
 
 - A page's events share one transaction. No further event starts once a quarter of the
-  pass's time is over, and what is done then is committed.
+  pass's time is over, and what is done then is committed. In a reaction that sets
+  `ONLY_READS` the transaction ends sooner, right after the first event that appends
+  something, and the next event opens another.
 - An event that is still running at half that time rolls the page back. The page's events
   then run one by one, each in its own transaction, starting until three quarters.
 - The page's first event, and one that runs alone, has until the end. If that is not enough,
