@@ -18,6 +18,7 @@ import { module as paymentsModule } from "../index";
 import { paymentsCardDeclineSchemaMigrations } from "../features/payments/api/card-decline-schema";
 import { cardAuthenticationPolicy } from "../features/payments/domain/card-authentication-policy";
 import { buildPaymentsSettlementAccountRiskSourceProjectionHandlers } from "../features/payments/integrations/account-risk-source/account-risk-source-projection";
+import { paymentsPaymentSchemaMigrations } from "../features/payments/read-model/schema";
 import { getPaymentAccountRiskSource, reservePaymentCreation } from "../features/payments/read-model/queries";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -366,6 +367,30 @@ describeDb("payments schema upgrades", () => {
       ).rows,
     ).toEqual([]);
   });
+
+  it("stops waiting for a table of payments that is in use and leaves the index alone", async () => {
+    const pool = pools.payments;
+    await bootstrapContextDatabase(paymentsModule, pool);
+    const before = await readOrderSetIndex(pool);
+    const migration = paymentsPaymentSchemaMigrations.find(({ migrationId }) => migrationId === orderSetMigrationId);
+    if (!migration || !("dataStep" in migration)) throw new Error("The migration of the index has no data step.");
+    const busy = await pool.connect();
+    const waiting = await pool.connect();
+    try {
+      await busy.query("BEGIN");
+      await busy.query("LOCK TABLE payments_payment_creation_reservations IN ROW EXCLUSIVE MODE");
+      await waiting.query("BEGIN");
+      // Longer than the step's own limit, which has to be the one that ends the wait.
+      await waiting.query("SET LOCAL statement_timeout = '20s'");
+      await expect(migration.dataStep(waiting)).rejects.toMatchObject({ code: "55P03" });
+    } finally {
+      await waiting.query("ROLLBACK");
+      await busy.query("ROLLBACK");
+      waiting.release();
+      busy.release();
+    }
+    expect(await readOrderSetIndex(pool)).toBe(before);
+  }, 30_000);
 
   it("returns the policy tables to logged storage and gives a kept row the stream version it was projected at", async () => {
     const pool = pools.payments;
