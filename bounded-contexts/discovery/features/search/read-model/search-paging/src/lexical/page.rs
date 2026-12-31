@@ -58,7 +58,7 @@ pub struct LexicalRows {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CategoryCount {
     pub slug: String,
     #[serde(deserialize_with = "category_count")]

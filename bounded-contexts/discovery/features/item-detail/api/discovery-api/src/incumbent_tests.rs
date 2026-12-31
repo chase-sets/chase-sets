@@ -25,6 +25,16 @@ const SEARCH_TOKENS: &str = include_str!("../../../../search/domain/protected-se
 const SEARCH_WORDS: &str = include_str!("../../../../search/domain/search-synonyms.ts");
 const SEARCH_POLICY: &str = include_str!("../../../../search/domain/query-vocabulary-policy.ts");
 const EMBEDDINGS: &str = include_str!("../../../../search/domain/embedding-rollout.ts");
+const MEANINGS: &str = include_str!("../../../../search/domain/query-embedding-cache.ts");
+const BUDGET: &str = include_str!("../../../../search/domain/query-embedding-budget.ts");
+const RETRIEVAL: &str = include_str!("../../../../search/read-model/hybrid-retrieval.ts");
+const COUNTS: &str = include_str!("../../../../search/read-model/search-facet-cache.ts");
+const COUNT_ORDER: &str = include_str!("../../../../search/read-model/facet-ordering.ts");
+const SPELLING: &str = include_str!("../../../../search/domain/spelling-correction.ts");
+const INTERPRETATION: &str = include_str!("../../../../search/domain/search-interpretation.ts");
+const SET_NUMBERS: &str = include_str!("../../../../search/domain/structured-natural-key-query.ts");
+const SESSIONS: &str = include_str!("../../../../../support/request-support/lifecycle-events.ts");
+const TELEMETRY: &str = include_str!("../../../../../../../infrastructure/observability/index.ts");
 const PRINTING: &str = include_str!("../../../../search/read-model/card-variant.ts");
 const SUGGESTIONS: &str = include_str!("../../../../search/read-model/suggestions.ts");
 const SIMILAR: &str = include_str!("../../../../search/read-model/similar-items.ts");
@@ -130,69 +140,117 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SEARCH_ROUTES,
-            "app.get(\"/suggest\"",
-            "\n  app.get(\"/\", ",
-            0xcaa6_979f_1f1f_bc44,
-        ),
-        (
-            SEARCH_ROUTES,
-            "function preferredQueryValue(",
-            "",
-            0x4c1e_404d_1526_03a7,
-        ),
-        (
-            SEARCH_RUNTIME,
-            "    suggestItems:\n",
-            "\n    searchItems: ",
-            0x93aa_55ee_649b_a613,
-        ),
-        (
-            SEARCH_RUNTIME,
-            "previewBulkAdd: async ",
-            "\n    rebuildSearchIndex",
-            0x25c0_2129_9e20_ac93,
-        ),
-        (
-            SEARCH_ROUTES,
             "const MAX_CARD_VARIANT_ITEMS",
-            "\n",
-            0xf0cb_888b_4cbd_3399,
+            "",
+            0xcc87_9b56_6c97_f1f9,
+        ),
+        (
+            SEARCH_RUNTIME,
+            "export function createDiscoveryItemSearchRuntime(",
+            "",
+            0x0895_ab62_8473_7c1d,
         ),
         (
             SEARCH_QUERIES,
-            "function searchItemColumns(",
+            "const FACET_VALUE_LIMIT = ",
+            "",
+            0x5ae0_3270_0e1b_ed53,
+        ),
+        (
+            RETRIEVAL,
+            "export const DISCOVERY_RESCUE_THRESHOLD",
+            "",
+            0x105c_e5ac_d3a7_d931,
+        ),
+        (
+            MEANINGS,
+            "export const DEFAULT_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
+            "",
+            0x05cb_3def_efd2_5ca4,
+        ),
+        (
+            BUDGET,
+            "export const QUERY_EMBEDDING_RATE_LIMIT_SURFACE",
+            "",
+            0xb382_dc46_1aba_244d,
+        ),
+        (
+            RATE_LIMITS,
+            "export function resolveRateLimitRule(",
+            "export function recordRateLimitExceeded(",
+            0xda0e_b296_8d6c_69e8,
+        ),
+        (
+            RATE_LIMITS,
+            "function decideBucket(",
             "\n}\n",
-            0x0870_5bab_54b9_eca5,
+            0xa916_9b4e_d941_149f,
         ),
         (
-            SEARCH_QUERIES,
-            "const LATIN_BASE_LETTERS",
-            "\nexport type ",
-            0x1c92_bf50_d70f_6237,
+            RATE_LIMITS,
+            "function positiveNumberEnv(",
+            "",
+            0x0070_4534_17d1_ae87,
         ),
         (
-            SEARCH_QUERIES,
-            "function listingSummarySql(",
-            "\nexport async function lookupDiscoveryCorrectionTerms(",
-            0x7039_c97b_72e1_f409,
+            COUNTS,
+            "export type SearchFacetCache = ",
+            "",
+            0xf2a2_8a02_e9f1_36fc,
         ),
         (
-            SEARCH_QUERIES,
-            "function usesRelevanceOrdering(",
-            "\nexport async function searchDiscoveryItemsByNaturalKey(",
-            0x5a9b_2abd_1301_a7a4,
+            COUNT_ORDER,
+            "export function facetGroupDecisionPriority(",
+            "",
+            0x51de_561b_a852_bf4c,
         ),
         (
-            SEARCH_QUERIES,
-            "function jsonArray<T>(",
-            "\ntype FacetSummaryRow",
-            0x8660_f748_482b_6b13,
+            SPELLING,
+            "export type SearchCorrectionTerms",
+            "",
+            0x9e4a_0c10_8f6f_587c,
         ),
         (
-            SEARCH_QUERIES,
-            "function clampLimit(",
-            "\nfunction encodeSearchCursor(",
-            0xc21c_d382_fd66_2fef,
+            INTERPRETATION,
+            "export type SearchInterpretationOption = ",
+            "",
+            0x9f0a_3243_98a1_fb88,
+        ),
+        (
+            SET_NUMBERS,
+            "const STRUCTURED_NATURAL_KEY_PATTERN",
+            "",
+            0x619a_0b06_bf3a_1958,
+        ),
+        (
+            EMBEDDINGS,
+            "const DISABLED_VALUES",
+            "",
+            0x5e96_2bda_c592_53cd,
+        ),
+        (
+            SERVICES,
+            "const embeddingRolloutEnabled = ",
+            "\n  return {\n",
+            0x058c_4b52_b238_dfa3,
+        ),
+        (
+            TELEMETRY,
+            "export function recordDiscoverySearchQuerySignal(",
+            "\nexport function checkoutObservability",
+            0x1817_d013_3128_76ad,
+        ),
+        (
+            TELEMETRY,
+            "export function recordDiscoverySearchRetrievalFailure(",
+            "\nasync function observeOperation",
+            0xdef4_33f3_b063_9204,
+        ),
+        (
+            SESSIONS,
+            "export async function appendSearchSessionStarted(",
+            "",
+            0x7524_b909_87ba_c29f,
         ),
         (SEARCH_TEXT, "const CJK_CLASS", "", 0xd661_7de1_bce1_45db),
         (
@@ -212,18 +270,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export const EMPTY_QUERY_VOCABULARY",
             "",
             0x104b_0bf4_67b2_e491,
-        ),
-        (
-            EMBEDDINGS,
-            "const DISABLED_VALUES",
-            "\n/** Rescue",
-            0x5c60_ea4a_197c_5d16,
-        ),
-        (
-            SERVICES,
-            "const embeddingRolloutEnabled = ",
-            "\n  const embeddingProvider =",
-            0xd9db_ffa4_47fe_dc5f,
         ),
         (
             PRINTING,
@@ -753,8 +799,8 @@ const FEATURES: [(&str, &str); 9] = [
     ("discoveryItemDetailRoutes", ITEM_ROUTES),
 ];
 
-/// The route that stays with the TypeScript API. README.md says why.
-const LEFT: [(Method, &str); 1] = [(Method::GET, "/items")];
+/// The routes that stay with the TypeScript API whatever the host is told: none.
+const LEFT: [(Method, &str); 0] = [];
 
 /// A path and its method.
 type Route = (String, String);

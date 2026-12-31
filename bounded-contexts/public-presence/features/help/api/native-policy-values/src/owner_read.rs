@@ -59,7 +59,8 @@ pub struct FreshPolicyWindow {
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum OwnerReadError {
-    Unavailable,
+    /// Why, for the host's log. It is never told to a caller.
+    Unavailable(String),
     /// Only the same client-safe domain failure an incumbent owner exposes.
     /// Do not propagate driver, transport, or internal diagnostics here.
     ValidationFailed(String),
@@ -80,6 +81,7 @@ pub trait OwnedPolicyWindows<K>: Sync {
 pub enum PublicPolicyReadError {
     Unavailable {
         policy_key: &'static str,
+        why: String,
     },
     ValidationFailed {
         policy_key: &'static str,
@@ -101,7 +103,9 @@ async fn fetch<K: Send, P: OwnedPolicyWindows<K>>(
         .fresh_window(policy, at)
         .await
         .map_err(|error| match error {
-            OwnerReadError::Unavailable => PublicPolicyReadError::Unavailable { policy_key },
+            OwnerReadError::Unavailable(why) => {
+                PublicPolicyReadError::Unavailable { policy_key, why }
+            }
             OwnerReadError::ValidationFailed(message) => PublicPolicyReadError::ValidationFailed {
                 policy_key,
                 message,
