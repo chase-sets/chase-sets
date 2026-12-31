@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { ProviderAccountOwnerError, type ProviderPayoutReadiness } from "@chase-sets/money-movement";
@@ -118,6 +119,55 @@ function setup(
   return { services, gateway, eventStore, operations, recorded, webhook };
 }
 
+describe("the key a hosted setup link is created with", () => {
+  const other = "acc_other" as never;
+  const target = { contactEmail: "me@example.test", returnUrl: "https://a.test", refreshUrl: "https://a.test" };
+  /** The keys the provider was given for links to these accounts, each asked for with this key. */
+  async function linkKeys(...asked: (readonly [accountId: never, idempotencyKey: string])[]) {
+    const { services, gateway } = setup({ pages: { acc_seller: "acct_mine", acc_other: "acct_other" } });
+    gateway.refreshPayoutReadiness.mockImplementation(async (input) => ({
+      ...(await gateway.ensurePayoutAccount({ accountId: "acc_unused" })),
+      providerReference: input.providerReference,
+      ownerAccountId: null,
+    }));
+    for (const [accountId, idempotencyKey] of asked)
+      await services.createHostedPayoutSetupLink({ ...target, accountId, idempotencyKey }, context);
+    return gateway.createPayoutSetupLink.mock.calls.map(
+      ([input]) => (input as unknown as { idempotencyKey: string }).idempotencyKey,
+    );
+  }
+
+  it("names the seller's account and holds only a digest of the caller's key", async () => {
+    const digest = createHash("sha256").update("link").digest("hex");
+    expect(await linkKeys([seller, "link"])).toEqual([`settlement:payout-account:acc_seller:hosted-setup:${digest}`]);
+  });
+
+  it("is the same when a call is repeated, and another for another key or another seller", async () => {
+    const [first, repeated, otherKey, otherSeller] = await linkKeys(
+      [seller, "link"],
+      [seller, "link"],
+      [seller, "link-2"],
+      [other, "link"],
+    );
+    expect(repeated).toBe(first);
+    expect(new Set([first, otherKey, otherSeller]).size).toBe(3);
+  });
+
+  it("is never the key of another call, whatever key the caller chose", async () => {
+    const reserved = "settlement:payout-account:acc_other";
+    const keys = await linkKeys(
+      [seller, reserved],
+      [seller, `${reserved}:contact-email`],
+      [seller, `${reserved}:hosted-setup:${createHash("sha256").update("link").digest("hex")}`],
+    );
+    for (const key of keys) expect(key).toMatch(/^settlement:payout-account:acc_seller:hosted-setup:[0-9a-f]{64}$/);
+  });
+
+  it("leaves room for the provider's limit of 255 characters", async () => {
+    const [key] = await linkKeys([seller, "k".repeat(200)]);
+    expect(`${key}:contact-email`.length).toBeLessThanOrEqual(255);
+  });
+});
 describe("payout provider account ownership", () => {
   it("does not read or record a provider account a request names when none is on record", async () => {
     const { services, gateway, recorded } = setup({ owners: { acct_other: "acc_other" } });

@@ -31,7 +31,7 @@ and OTLP URLs. Grafana uses local-only default credentials `admin` / `admin`.
 `platform-api` reads standard OpenTelemetry-style environment variables:
 
 - `OBSERVABILITY_ENABLED`: set to `false` to disable OTel startup.
-- `OTEL_SERVICE_NAME`: defaults to `platform-api`.
+- `OTEL_SERVICE_NAME`: defaults to `platform-api`. The native host in the same pod reports as `platform-api-native`, so a query for the API names both.
 - `OTEL_SERVICE_VERSION`: deployment version shown in traces and metrics.
 - `OTEL_EXPORTER_OTLP_ENDPOINT`: defaults to `http://localhost:4318`.
 - `OTEL_EXPORTER_OTLP_HEADERS`: comma-separated OTLP HTTP headers for protected collectors, for example `X-Chase-Sets-Observability-Token=<token>`.
@@ -173,7 +173,15 @@ The scrape keeps the `deployment_environment` that each environment's collector 
 
 ### Shared Host Reconciliation
 
-The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. That command does not restart a container when only a mounted file changed, and Grafana reads alert rules only when it starts. After changing files under `grafana/provisioning`, also run `docker compose restart grafana`. Confirm the diagnostics endpoint and Grafana health after every reconciliation, and that Grafana's alert rule list shows each new or changed rule.
+The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. That command does not restart a container when only a mounted file changed, and Grafana reads alert rules only when it starts. After changing a mounted file, also restart the service that reads it, such as `docker compose restart loki`, or `docker compose restart grafana` for files under `grafana/provisioning`. Confirm the diagnostics endpoint and Grafana health after every reconciliation, and that Grafana's alert rule list shows each new or changed rule.
+
+The stack's Compose file is `infrastructure/digitalocean/observability/templates/docker-compose.yml.tftpl`; on the host, write each `$${NAME}` in it as `${NAME}`. Every service has a memory limit there, and together they leave the host about 1 GB of its 8. Prometheus has the largest: it was the one that used up the host before the limits. A service that reaches its limit is killed and started again alone. To see which one, run `docker compose ps -aq | xargs -r docker inspect --format '{{.Name}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}'`, and `docker stats --no-stream` for current use. Raise one limit only by lowering another, or after moving to a larger Droplet. DigitalOcean itself emails `alert_emails` when the host uses more than 90% of its memory for 10 minutes, and when Grafana's health address has not answered from any region for 2 minutes. Those three resources were created directly on 2026-12-31, before this root was applied. Import them before the next apply, so that it does not create them again:
+
+```bash
+terraform import 'digitalocean_monitor_alert.host_memory[0]' 7979fe2d-9095-4fea-a4ad-fbc4f9318381
+terraform import digitalocean_uptime_check.grafana 42ccc08f-5688-42f9-b320-f8401a9840d1
+terraform import 'digitalocean_uptime_alert.grafana_down[0]' 42ccc08f-5688-42f9-b320-f8401a9840d1,b993d276-b5e2-40c9-920d-1d64a850f761
+```
 
 No workflow updates this host. Merging or releasing a rule change leaves the running rules as they were until an operator does this.
 
@@ -204,7 +212,7 @@ sum by (route_path, target_context, projection, source_context, state, last_erro
 The matching Loki log query is:
 
 ```logql
-{service_name="platform-api"} | json | type="read-after-write.freshness"
+{service_name=~"platform-api|platform-api-native"} | json | type="read-after-write.freshness"
 ```
 
 Treat a freshness alert as customer-affecting when the route is a critical handoff and the browser cannot reach either the intended page or route-owned temporary recovery. For guest Buy Now, follow [Projection Freshness Audit](./projection-freshness-audit.md) before changing route tuning.
