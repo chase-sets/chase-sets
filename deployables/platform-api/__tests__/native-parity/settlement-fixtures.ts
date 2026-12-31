@@ -5,6 +5,7 @@ import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
 import { noteEvents } from "./freshness";
 import { composeTypeScriptApi } from "./hosts";
+import { seedMembers } from "./settlement-members";
 import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -230,6 +231,7 @@ export async function seedSettlement(urls: ContextUrls): Promise<Fixture> {
   const api = composeTypeScriptApi(urls);
   try {
     const { callers, tokens } = await seedCallers(api.pools.auth, api.pools.identity);
+    await seedMembers(api.pools.identity);
     const db = api.pools.settlement;
     await seedWallets(db);
     await seedPayouts(db);

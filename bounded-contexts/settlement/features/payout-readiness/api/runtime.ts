@@ -3,6 +3,7 @@ import { links } from "../../../support/runtime-support/link-intents";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
+import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
@@ -26,11 +27,10 @@ import {
   type MoneyMovementGateway,
   type ProviderPayoutReadiness,
 } from "@chase-sets/money-movement";
-import {
-  createNoopNotificationOutbox,
-  type EmailNotificationChannel,
-  type NotificationChannel,
-  type NotificationOutbox,
+import type {
+  EmailNotificationChannel,
+  EnqueueNotificationInput,
+  NotificationChannel,
 } from "@chase-sets/outbound-messaging";
 import {
   decidePayoutReadiness,
@@ -47,8 +47,11 @@ import {
   type SettlementPayoutReadinessRow,
 } from "../read-model/queries";
 import { buildPayoutSetupProgress, type PayoutSetupProgress } from "../domain/setup-progress";
-import { payoutReconciliationErrorCode } from "../../payouts/api/payout-primitives";
+import { isConcurrencyConflict, payoutReconciliationErrorCode } from "../../payouts/api/payout-primitives";
 import type { PayoutDestinationFrictionPolicy } from "../../payouts/api/runtime";
+import type { PayoutReadinessCommit } from "./readiness-commit";
+
+const MAX_RECORD_ATTEMPTS = 5;
 
 type PayoutReadinessRuntimeDeps = Readonly<{
   evidenceWindowCorrelation?: import("@chase-sets/evidence-window-provider-write").ProviderWriteCorrelation;
@@ -57,7 +60,7 @@ type PayoutReadinessRuntimeDeps = Readonly<{
   db: PgQueryable;
   moneyMovementGateway: MoneyMovementGateway;
   operationsRecorder?: SettlementOperationsRecorder;
-  notificationOutbox?: NotificationOutbox;
+  commit: PayoutReadinessCommit;
   payoutDestinationFrictionPolicy?: Partial<PayoutDestinationFrictionPolicy>;
 }>;
 
@@ -160,35 +163,11 @@ export type PayoutReadinessServices = Readonly<{
   recordProviderReadinessFromWebhook: (
     params: Readonly<{
       providerReference: string;
-      readiness: ProviderPayoutReadiness;
-      recordedAt?: string;
+      /** The account the provider names as the owner, if it names one. */
+      ownerAccountId: string | null | undefined;
     }>,
     context: EventStoreContext,
   ) => Promise<{ accountId: AccountId; version: number } | "refused" | null>;
-  recordProviderReadiness: (
-    params: Readonly<{
-      accountId: AccountId;
-      status: PayoutReadinessStatus | string;
-      missingRequirements?: readonly string[];
-      providerReference?: string | null;
-      contactEmail?: string | null;
-      onboardingStatus?: string;
-      transferCapabilityStatus?: string;
-      payoutCapabilityStatus?: string;
-      payoutDestinationStatus?: string;
-      payoutDestinationFingerprint?: string | null;
-      payoutDestinationChangedAt?: string | null;
-      payoutAccountDashboard?: string;
-      lossesCollector?: string;
-      feesCollector?: string;
-      requirementsCollector?: string;
-      advisoryRequirements?: readonly string[];
-      disabledReason?: string | null;
-      requirementsDeadline?: string | null;
-      recordedAt?: string;
-    }>,
-    context: EventStoreContext,
-  ) => Promise<{ accountId: AccountId; version: number }>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -295,7 +274,6 @@ function payoutReadinessRowFromProviderReadiness(
 
 export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): PayoutReadinessServices {
   const operationsRecorder = deps.operationsRecorder ?? createNoopSettlementOperationsRecorder();
-  const notificationOutbox = deps.notificationOutbox ?? createNoopNotificationOutbox();
   const frictionPolicy = {
     enabled: true,
     coolingPeriodMs: 24 * 60 * 60 * 1000,
@@ -303,9 +281,10 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     accountManagementRecentAuthMaxAgeMinutes: 15,
     ...deps.payoutDestinationFrictionPolicy,
   };
+  const codec = createPassthroughDomainEventCodec<PayoutReadinessEvent>();
   const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<PayoutReadinessEvent>(),
+    codec,
     initialState: () => initialPayoutReadinessState,
     evolve: evolvePayoutReadiness,
     decide: decidePayoutReadiness,
@@ -359,16 +338,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
   }
 
   async function findCommittedPayoutReadinessByProviderReference(providerReference: string) {
-    const latestByStream = new Map<
-      string,
-      {
-        accountId: AccountId;
-        providerReference: string | null;
-        contactEmail: string | null;
-        payoutDestinationFingerprint: string | null;
-        payoutDestinationChangedAt: string | null;
-      }
-    >();
+    const latestByStream = new Map<string, { accountId: AccountId; providerReference: string | null }>();
     let afterGlobalPosition: GlobalPosition | undefined;
 
     for (;;) {
@@ -383,9 +353,6 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
         latestByStream.set(event.streamId, {
           accountId: payload.accountId,
           providerReference: payload.providerReference,
-          contactEmail: payload.contactEmail,
-          payoutDestinationFingerprint: payload.payoutDestinationFingerprint,
-          payoutDestinationChangedAt: payload.payoutDestinationChangedAt,
         });
       }
       if (events.length < 500) {
@@ -435,31 +402,23 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
   }
 
   function payoutDestinationChange(
-    existing: Pick<SettlementPayoutReadinessRow, "payout_destination_fingerprint" | "payout_destination_changed_at">,
+    recorded: Pick<PayoutReadinessState, "payoutDestinationFingerprint" | "payoutDestinationChangedAt">,
     readiness: ProviderPayoutReadiness,
     recordedAt: string,
   ) {
-    const previous = normalizeOptionalText(existing.payout_destination_fingerprint);
+    const previous = normalizeOptionalText(recorded.payoutDestinationFingerprint);
     const next = normalizeOptionalText(readiness.payoutDestinationFingerprint);
     const changed = Boolean(previous && next && previous !== next);
     return {
       changed,
       fingerprint: next ?? previous,
-      changedAt: changed ? recordedAt : existing.payout_destination_changed_at,
+      changedAt: changed ? recordedAt : recorded.payoutDestinationChangedAt,
     };
   }
 
-  async function notifyPayoutDestinationChanged(
-    params: Readonly<{
-      accountId: AccountId;
-      contactEmail?: string | null;
-      changedAt: string;
-      providerReference?: string | null;
-    }>,
-  ) {
-    if (!frictionPolicy.enabled) {
-      return;
-    }
+  function payoutDestinationNotice(
+    params: Readonly<{ accountId: AccountId; contactEmail: string | null; changedAt: string }>,
+  ): EnqueueNotificationInput {
     const title = "Payout destination changed";
     const body =
       "The payout destination for your Chase Sets account changed. If this was not you, contact support before requesting a payout.";
@@ -473,21 +432,14 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           templateData: { changedAt: params.changedAt },
         }
       : null;
-    const channels: readonly NotificationChannel[] = [
-      ...(emailChannel ? [emailChannel] : []),
-      {
-        channel: "web",
-        recipient: { accountId: params.accountId },
-        title,
-        body,
-        actionHref: links("account-desk-settings", { path: {} }).href,
-      },
-    ];
-    const [firstChannel, ...otherChannels] = channels;
-    if (!firstChannel) {
-      return;
-    }
-    await notificationOutbox.enqueueNotification({
+    const webChannel: NotificationChannel = {
+      channel: "web",
+      recipient: { accountId: params.accountId },
+      title,
+      body,
+      actionHref: links("account-desk-settings", { path: {} }).href,
+    };
+    return {
       message: {
         messageType: "settlement.payout-destination-changed",
         criticality: "security",
@@ -498,7 +450,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
         templateVersion: 1,
         locale: "en",
         templateData: { changedAt: params.changedAt },
-        channels: [firstChannel, ...otherChannels],
+        channels: emailChannel ? [emailChannel, webChannel] : [webChannel],
         idempotencyKey: `settlement:payout-destination-changed:${params.accountId}:${params.changedAt}`,
         correlationId: `settlement:payout-destination:${params.accountId}`,
         actor: { userId: null, accountId: params.accountId },
@@ -509,73 +461,110 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
         projectionName: "settlement-payout-destination-friction",
         occurredAt: params.changedAt,
       },
-    });
-    await recordOperation({
-      kind: "payout-destination-changed",
-      accountId: params.accountId,
-      providerReference: params.providerReference ?? null,
-      occurredAt: params.changedAt,
-    });
+    };
   }
 
-  async function recordProviderReadiness(
+  /** What the provider says about the account this seller has on record, or about a new one when there is none. */
+  function askProvider(
+    params: Readonly<{ accountId: AccountId; contactEmail?: string | null }>,
+    recordedProviderReference: string | null,
+  ) {
+    return recordedProviderReference
+      ? deps.moneyMovementGateway.refreshPayoutReadiness({
+          accountId: params.accountId,
+          providerReference: recordedProviderReference,
+        })
+      : deps.moneyMovementGateway.ensurePayoutAccount({
+          accountId: params.accountId,
+          currencyCode: normalizeCurrencyCode("usd"),
+          contactEmail: params.contactEmail,
+          countryCode: "US",
+          idempotencyKey: `settlement:payout-account:${params.accountId}`,
+          // The provider may now have two accounts for this seller. This one is recorded and used.
+          onAccountLookupIncomplete: () =>
+            recordOperation({
+              kind: "payout-account-lookup-incomplete",
+              accountId: params.accountId,
+              safeCategory: "provider_account_lookup_incomplete",
+            }),
+        });
+  }
+
+  /**
+   * Records what the provider says about an account's payout setup, with the seller's notice if the destination changed.
+   * Reports overtake each other, so an answer is stored only if it was given after everything on record: `ask` runs
+   * when the record is known, and again if the record moved before the answer was stored. `answered` is an answer
+   * given after `version` was stored, which saves asking while that is still the latest.
+   */
+  async function recordProviderAnswer(
     params: Readonly<{
       accountId: AccountId;
-      status: PayoutReadinessStatus | string;
-      missingRequirements?: readonly string[];
-      providerReference?: string | null;
       contactEmail?: string | null;
-      onboardingStatus?: string;
-      transferCapabilityStatus?: string;
-      payoutCapabilityStatus?: string;
-      payoutDestinationStatus?: string;
-      payoutDestinationFingerprint?: string | null;
-      payoutDestinationChangedAt?: string | null;
-      payoutAccountDashboard?: string;
-      lossesCollector?: string;
-      feesCollector?: string;
-      requirementsCollector?: string;
-      advisoryRequirements?: readonly string[];
-      disabledReason?: string | null;
-      requirementsDeadline?: string | null;
-      recordedAt?: string;
+      answered?: Readonly<{ version: number; readiness: ProviderPayoutReadiness }>;
     }>,
+    ask: () => Promise<ProviderPayoutReadiness>,
     context: EventStoreContext,
   ) {
-    if (!params.accountId) {
-      throw new SettlementDomainError("Account is required.");
-    }
-    const result = await commandHandler({
-      streamId: `settlement.payout-readiness-${params.accountId}`,
-      command: {
+    const streamId = `settlement.payout-readiness-${params.accountId}`;
+    for (let attempt = 1; ; attempt += 1) {
+      const { state, version } = await repository.load(streamId);
+      const readiness = params.answered?.version === version ? params.answered.readiness : await ask();
+      const recordedAt = new Date().toISOString();
+      const destination = payoutDestinationChange(state, readiness, recordedAt);
+      const contactEmail = readiness.contactEmail ?? params.contactEmail ?? state.contactEmail;
+      const events = await decidePayoutReadiness(state, {
         type: "RecordPayoutReadiness",
         accountId: params.accountId,
-        status: normalizePayoutReadinessStatus(params.status),
-        missingRequirements: params.missingRequirements ?? [],
-        advisoryRequirements: params.advisoryRequirements ?? [],
-        disabledReason: params.disabledReason ?? null,
-        requirementsDeadline: params.requirementsDeadline ?? null,
-        providerReference: params.providerReference ?? null,
-        contactEmail: params.contactEmail ?? null,
-        onboardingStatus: params.onboardingStatus ?? "not-started",
-        transferCapabilityStatus: params.transferCapabilityStatus ?? "inactive",
-        payoutCapabilityStatus: params.payoutCapabilityStatus ?? "inactive",
-        payoutDestinationStatus: params.payoutDestinationStatus ?? "missing",
-        payoutDestinationFingerprint: params.payoutDestinationFingerprint ?? null,
-        payoutDestinationChangedAt: params.payoutDestinationChangedAt ?? null,
-        payoutAccountDashboard: params.payoutAccountDashboard ?? "unknown",
-        lossesCollector: params.lossesCollector ?? "unknown",
-        feesCollector: params.feesCollector ?? "unknown",
-        requirementsCollector: params.requirementsCollector ?? "unknown",
-        recordedAt: params.recordedAt ?? new Date().toISOString(),
-      },
-      context,
-    });
-
-    return {
-      accountId: params.accountId,
-      version: result.version,
-    };
+        status: readinessStatus(readiness),
+        missingRequirements: readiness.blockingRequirements ?? [],
+        advisoryRequirements: readiness.advisoryRequirements ?? [],
+        disabledReason: readiness.disabledReason,
+        requirementsDeadline: readiness.requirementsDeadline,
+        providerReference: readiness.providerReference,
+        contactEmail,
+        onboardingStatus: readiness.onboardingStatus,
+        transferCapabilityStatus: readiness.transferCapabilityStatus,
+        payoutCapabilityStatus: readiness.payoutCapabilityStatus,
+        payoutDestinationStatus: readiness.payoutDestinationStatus,
+        payoutDestinationFingerprint: destination.fingerprint,
+        payoutDestinationChangedAt: destination.changedAt,
+        payoutAccountDashboard: readiness.payoutAccountDashboard,
+        lossesCollector: readiness.lossesCollector,
+        feesCollector: readiness.feesCollector,
+        requirementsCollector: readiness.requirementsCollector,
+        recordedAt,
+      });
+      const notice =
+        destination.changed && frictionPolicy.enabled
+          ? payoutDestinationNotice({ accountId: params.accountId, contactEmail, changedAt: recordedAt })
+          : null;
+      let stored: Awaited<ReturnType<PayoutReadinessCommit>>;
+      try {
+        stored = await deps.commit(
+          { streamId, expectedVersion: version, context, events: events.map(codec.encode) },
+          notice,
+        );
+      } catch (error) {
+        if (!isConcurrencyConflict(error) || attempt === MAX_RECORD_ATTEMPTS) {
+          throw error;
+        }
+        continue;
+      }
+      recordCommittedEvents(stored);
+      if (notice) {
+        await recordOperation({
+          kind: "payout-destination-changed",
+          accountId: params.accountId,
+          providerReference: readiness.providerReference,
+          occurredAt: recordedAt,
+        });
+      }
+      return {
+        version: version + events.length,
+        readiness,
+        row: payoutReadinessRowFromProviderReadiness(params.accountId, readiness, recordedAt, destination.changedAt),
+      };
+    }
   }
 
   return {
@@ -587,79 +576,38 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     async createPayoutSetupSession(params, context) {
       try {
         const existing = await ownRecordedReadiness(params.accountId);
-        const ensured = existing.provider_reference
-          ? await deps.moneyMovementGateway.refreshPayoutReadiness({
-              accountId: params.accountId,
-              providerReference: existing.provider_reference,
-            })
-          : await deps.moneyMovementGateway.ensurePayoutAccount({
-              accountId: params.accountId,
-              currencyCode: normalizeCurrencyCode("usd"),
-              contactEmail: params.contactEmail,
-              countryCode: "US",
-              idempotencyKey: `settlement:payout-account:${params.accountId}`,
-            });
-        requireProviderAccountOwner(params.accountId, ensured, existing.provider_reference);
-
-        const ensuredRecordedAt = new Date().toISOString();
-        const ensuredDestination = payoutDestinationChange(existing, ensured, ensuredRecordedAt);
-        await recordProviderReadiness(
-          {
-            accountId: params.accountId,
-            status: readinessStatus(ensured),
-            missingRequirements: ensured.blockingRequirements,
-            advisoryRequirements: ensured.advisoryRequirements,
-            disabledReason: ensured.disabledReason,
-            requirementsDeadline: ensured.requirementsDeadline,
-            providerReference: ensured.providerReference,
-            contactEmail: ensured.contactEmail ?? params.contactEmail ?? existing.contact_email,
-            onboardingStatus: ensured.onboardingStatus,
-            transferCapabilityStatus: ensured.transferCapabilityStatus,
-            payoutCapabilityStatus: ensured.payoutCapabilityStatus,
-            payoutDestinationStatus: ensured.payoutDestinationStatus,
-            payoutDestinationFingerprint: ensuredDestination.fingerprint,
-            payoutDestinationChangedAt: ensuredDestination.changedAt,
-            payoutAccountDashboard: ensured.payoutAccountDashboard,
-            lossesCollector: ensured.lossesCollector,
-            feesCollector: ensured.feesCollector,
-            requirementsCollector: ensured.requirementsCollector,
-            recordedAt: ensuredRecordedAt,
+        const ensured = await recordProviderAnswer(
+          params,
+          async () => {
+            const readiness = await askProvider(params, existing.provider_reference);
+            requireProviderAccountOwner(params.accountId, readiness, existing.provider_reference);
+            return readiness;
           },
           context,
         );
+        const { providerReference } = ensured.readiness;
 
         const session = await deps.moneyMovementGateway.createPayoutSetupSession({
           ...(await governedSessionSlot(deps, 1)),
           accountId: params.accountId,
-          providerReference: ensured.providerReference,
+          providerReference,
           contactEmail: params.contactEmail,
           idempotencyKey: `settlement:payout-account:${params.accountId}:embedded-setup:${createId("setup")}`,
         });
-        requireProviderAccountOwner(params.accountId, session.readiness, ensured.providerReference);
+        requireProviderAccountOwner(params.accountId, session.readiness, providerReference);
 
-        const sessionReadinessRecordedAt = new Date().toISOString();
-        const sessionDestination = payoutDestinationChange(existing, session.readiness, sessionReadinessRecordedAt);
-        await recordProviderReadiness(
+        const recorded = await recordProviderAnswer(
           {
-            accountId: params.accountId,
-            status: readinessStatus(session.readiness),
-            missingRequirements: session.readiness.blockingRequirements,
-            advisoryRequirements: session.readiness.advisoryRequirements,
-            disabledReason: session.readiness.disabledReason,
-            requirementsDeadline: session.readiness.requirementsDeadline,
-            providerReference: session.providerReference,
-            contactEmail: session.readiness.contactEmail ?? params.contactEmail ?? existing.contact_email,
-            onboardingStatus: session.readiness.onboardingStatus,
-            transferCapabilityStatus: session.readiness.transferCapabilityStatus,
-            payoutCapabilityStatus: session.readiness.payoutCapabilityStatus,
-            payoutDestinationStatus: session.readiness.payoutDestinationStatus,
-            payoutDestinationFingerprint: sessionDestination.fingerprint,
-            payoutDestinationChangedAt: sessionDestination.changedAt,
-            payoutAccountDashboard: session.readiness.payoutAccountDashboard,
-            lossesCollector: session.readiness.lossesCollector,
-            feesCollector: session.readiness.feesCollector,
-            requirementsCollector: session.readiness.requirementsCollector,
-            recordedAt: sessionReadinessRecordedAt,
+            ...params,
+            answered: {
+              version: ensured.version,
+              readiness: readinessWithProviderReference(session.readiness, session.providerReference),
+            },
+          },
+          async () => {
+            const readiness = await askProvider(params, providerReference);
+            requireProviderAccountOwner(params.accountId, readiness, providerReference);
+            return readiness;
           },
           context,
         );
@@ -668,7 +616,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           kind: "payout-setup-session-created",
           accountId: params.accountId,
           setupSurface: "embedded-payout-setup",
-          ...readinessOperationFields(session.readiness),
+          ...readinessOperationFields(recorded.readiness),
         });
 
         return {
@@ -676,12 +624,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           providerReference: session.providerReference,
           expiresAt: session.expiresAt,
           components: session.components,
-          readiness: payoutReadinessRowFromProviderReadiness(
-            params.accountId,
-            session.readiness,
-            sessionReadinessRecordedAt,
-            sessionDestination.changedAt,
-          ),
+          readiness: recorded.row,
         };
       } catch (error) {
         await recordOperation({
@@ -696,80 +639,39 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     async createHostedPayoutSetupLink(params, context) {
       try {
         const existing = await ownRecordedReadiness(params.accountId);
-        const ensured = existing.provider_reference
-          ? await deps.moneyMovementGateway.refreshPayoutReadiness({
-              accountId: params.accountId,
-              providerReference: existing.provider_reference,
-            })
-          : await deps.moneyMovementGateway.ensurePayoutAccount({
-              accountId: params.accountId,
-              currencyCode: normalizeCurrencyCode("usd"),
-              contactEmail: params.contactEmail,
-              countryCode: "US",
-              idempotencyKey: `settlement:payout-account:${params.accountId}`,
-            });
-        requireProviderAccountOwner(params.accountId, ensured, existing.provider_reference);
-
-        const ensuredRecordedAt = new Date().toISOString();
-        const ensuredDestination = payoutDestinationChange(existing, ensured, ensuredRecordedAt);
-        await recordProviderReadiness(
-          {
-            accountId: params.accountId,
-            status: readinessStatus(ensured),
-            missingRequirements: ensured.blockingRequirements,
-            advisoryRequirements: ensured.advisoryRequirements,
-            disabledReason: ensured.disabledReason,
-            requirementsDeadline: ensured.requirementsDeadline,
-            providerReference: ensured.providerReference,
-            contactEmail: ensured.contactEmail ?? params.contactEmail ?? existing.contact_email,
-            onboardingStatus: ensured.onboardingStatus,
-            transferCapabilityStatus: ensured.transferCapabilityStatus,
-            payoutCapabilityStatus: ensured.payoutCapabilityStatus,
-            payoutDestinationStatus: ensured.payoutDestinationStatus,
-            payoutDestinationFingerprint: ensuredDestination.fingerprint,
-            payoutDestinationChangedAt: ensuredDestination.changedAt,
-            payoutAccountDashboard: ensured.payoutAccountDashboard,
-            lossesCollector: ensured.lossesCollector,
-            feesCollector: ensured.feesCollector,
-            requirementsCollector: ensured.requirementsCollector,
-            recordedAt: ensuredRecordedAt,
+        const ensured = await recordProviderAnswer(
+          params,
+          async () => {
+            const readiness = await askProvider(params, existing.provider_reference);
+            requireProviderAccountOwner(params.accountId, readiness, existing.provider_reference);
+            return readiness;
           },
           context,
         );
+        const { providerReference } = ensured.readiness;
 
         const link = await deps.moneyMovementGateway.createPayoutSetupLink({
           accountId: params.accountId,
-          providerReference: ensured.providerReference,
+          providerReference,
           contactEmail: params.contactEmail,
           returnUrl: params.returnUrl,
           refreshUrl: params.refreshUrl,
           idempotencyKey: params.idempotencyKey,
         });
-        requireProviderAccountOwner(params.accountId, link.readiness, ensured.providerReference);
+        requireProviderAccountOwner(params.accountId, link.readiness, providerReference);
 
-        const linkReadinessRecordedAt = new Date().toISOString();
-        const linkDestination = payoutDestinationChange(existing, link.readiness, linkReadinessRecordedAt);
-        await recordProviderReadiness(
+        const recorded = await recordProviderAnswer(
           {
-            accountId: params.accountId,
-            status: readinessStatus(link.readiness),
-            missingRequirements: link.readiness.blockingRequirements,
-            advisoryRequirements: link.readiness.advisoryRequirements,
-            disabledReason: link.readiness.disabledReason,
-            requirementsDeadline: link.readiness.requirementsDeadline,
-            providerReference: link.providerReference,
-            contactEmail: link.readiness.contactEmail ?? params.contactEmail ?? existing.contact_email,
-            onboardingStatus: link.readiness.onboardingStatus,
-            transferCapabilityStatus: link.readiness.transferCapabilityStatus,
-            payoutCapabilityStatus: link.readiness.payoutCapabilityStatus,
-            payoutDestinationStatus: link.readiness.payoutDestinationStatus,
-            payoutDestinationFingerprint: linkDestination.fingerprint,
-            payoutDestinationChangedAt: linkDestination.changedAt,
-            payoutAccountDashboard: link.readiness.payoutAccountDashboard,
-            lossesCollector: link.readiness.lossesCollector,
-            feesCollector: link.readiness.feesCollector,
-            requirementsCollector: link.readiness.requirementsCollector,
-            recordedAt: linkReadinessRecordedAt,
+            ...params,
+            answered: {
+              version: ensured.version,
+              readiness: readinessWithProviderReference(link.readiness, link.providerReference),
+            },
+          },
+          async () => {
+            const readiness = await askProvider(params, providerReference);
+            requireProviderAccountOwner(params.accountId, readiness, providerReference);
+            return readiness;
           },
           context,
         );
@@ -778,7 +680,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           kind: "payout-setup-session-created",
           accountId: params.accountId,
           setupSurface: "hosted-onboarding",
-          ...readinessOperationFields(link.readiness),
+          ...readinessOperationFields(recorded.readiness),
         });
 
         return {
@@ -786,12 +688,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           providerReference: link.providerReference,
           url: link.url,
           expiresAt: link.expiresAt,
-          readiness: payoutReadinessRowFromProviderReadiness(
-            params.accountId,
-            link.readiness,
-            linkReadinessRecordedAt,
-            linkDestination.changedAt,
-          ),
+          readiness: recorded.row,
         };
       } catch (error) {
         await recordOperation({
@@ -870,12 +767,12 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
       }
     },
     async createPayoutNotificationBannerSession(params) {
-      const existing = await ownRecordedReadiness(params.accountId);
-      if (!existing.provider_reference) {
-        throw new SettlementDomainError("Payout setup must be started before showing payout notifications.");
-      }
-
       try {
+        const existing = await ownRecordedReadiness(params.accountId);
+        if (!existing.provider_reference) {
+          throw new SettlementDomainError("Payout setup must be started before showing payout notifications.");
+        }
+
         const session = await deps.moneyMovementGateway.createPayoutNotificationBannerSession({
           ...(await governedSessionSlot(deps, 3)),
           accountId: params.accountId,
@@ -890,11 +787,13 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           components: session.components,
         };
       } catch (error) {
-        await recordOperation({
-          kind: "payout-notification-banner-session-failed",
-          accountId: params.accountId,
-          safeCategory: setupFailureCategory(error),
-        });
+        if (!(error instanceof SettlementDomainError)) {
+          await recordOperation({
+            kind: "payout-notification-banner-session-failed",
+            accountId: params.accountId,
+            safeCategory: setupFailureCategory(error),
+          });
+        }
         throw sellerSetupError(error);
       }
     },
@@ -912,45 +811,13 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           throw providerReferenceRefreshError("Payout setup changed while refreshing. Please restart payout setup.");
         }
 
-        const readiness = recordedProviderReference
-          ? await deps.moneyMovementGateway.refreshPayoutReadiness({
-              accountId: params.accountId,
-              providerReference: recordedProviderReference,
-            })
-          : await deps.moneyMovementGateway.ensurePayoutAccount({
-              accountId: params.accountId,
-              currencyCode: normalizeCurrencyCode("usd"),
-              contactEmail: params.contactEmail,
-              countryCode: "US",
-              idempotencyKey: `settlement:payout-account:${params.accountId}`,
-            });
-        const providerReference = canonicalProviderReference(readiness, recordedProviderReference);
-        requireProviderAccountOwner(params.accountId, readiness, recordedProviderReference);
-        const recordedAt = new Date().toISOString();
-        const canonicalReadiness = readinessWithProviderReference(readiness, providerReference);
-        const destination = payoutDestinationChange(existing, canonicalReadiness, recordedAt);
-
-        await recordProviderReadiness(
-          {
-            accountId: params.accountId,
-            status: readinessStatus(canonicalReadiness),
-            missingRequirements: canonicalReadiness.blockingRequirements,
-            advisoryRequirements: canonicalReadiness.advisoryRequirements,
-            disabledReason: canonicalReadiness.disabledReason,
-            requirementsDeadline: canonicalReadiness.requirementsDeadline,
-            providerReference: canonicalReadiness.providerReference,
-            contactEmail: canonicalReadiness.contactEmail ?? params.contactEmail ?? existing.contact_email,
-            onboardingStatus: canonicalReadiness.onboardingStatus,
-            transferCapabilityStatus: canonicalReadiness.transferCapabilityStatus,
-            payoutCapabilityStatus: canonicalReadiness.payoutCapabilityStatus,
-            payoutDestinationStatus: canonicalReadiness.payoutDestinationStatus,
-            payoutDestinationFingerprint: destination.fingerprint,
-            payoutDestinationChangedAt: destination.changedAt,
-            payoutAccountDashboard: canonicalReadiness.payoutAccountDashboard,
-            lossesCollector: canonicalReadiness.lossesCollector,
-            feesCollector: canonicalReadiness.feesCollector,
-            requirementsCollector: canonicalReadiness.requirementsCollector,
-            recordedAt,
+        const recorded = await recordProviderAnswer(
+          params,
+          async () => {
+            const readiness = await askProvider(params, recordedProviderReference);
+            const providerReference = canonicalProviderReference(readiness, recordedProviderReference);
+            requireProviderAccountOwner(params.accountId, readiness, recordedProviderReference);
+            return readinessWithProviderReference(readiness, providerReference);
           },
           context,
         );
@@ -958,15 +825,10 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
         await recordOperation({
           kind: "payout-readiness-refresh-succeeded",
           accountId: params.accountId,
-          ...readinessOperationFields(canonicalReadiness),
+          ...readinessOperationFields(recorded.readiness),
         });
 
-        return payoutReadinessRowFromProviderReadiness(
-          params.accountId,
-          canonicalReadiness,
-          recordedAt,
-          destination.changedAt,
-        );
+        return recorded.row;
       } catch (error) {
         await recordOperation({
           kind: "payout-readiness-refresh-failed",
@@ -980,26 +842,16 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     async recordProviderReadinessFromWebhook(params, context) {
       // The provider's own answer comes first: an account that has this provider account on record and is named as its
       // owner gets the update, whoever else has it on record.
-      const owner = normalizeOptionalText(params.readiness.ownerAccountId);
+      const owner = normalizeOptionalText(params.ownerAccountId);
       const owned = owner ? await ownRecordedReadiness(owner) : null;
       const projected =
         owned?.provider_reference === params.providerReference
           ? owned
           : await getPayoutReadinessByProviderReference(deps.db, params.providerReference);
-      const committed = projected
-        ? null
-        : await findCommittedPayoutReadinessByProviderReference(params.providerReference);
-      const existing =
-        projected ??
-        (committed
-          ? {
-              account_id: committed.accountId,
-              contact_email: committed.contactEmail,
-              payout_destination_fingerprint: committed.payoutDestinationFingerprint,
-              payout_destination_changed_at: committed.payoutDestinationChangedAt,
-            }
-          : null);
-      if (!existing) {
+      const accountId = projected
+        ? (projected.account_id as AccountId)
+        : (await findCommittedPayoutReadinessByProviderReference(params.providerReference))?.accountId;
+      if (!accountId) {
         await recordOperation({
           kind: "payout-readiness-webhook-ignored",
           providerReference: params.providerReference,
@@ -1007,61 +859,35 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
         });
         return null;
       }
-      if (owner && owner !== existing.account_id) {
+      if (owner && owner !== accountId) {
         await recordOperation({
           kind: "payout-readiness-webhook-refused",
-          accountId: existing.account_id,
+          accountId,
           providerReference: params.providerReference,
           safeCategory: new ProviderAccountOwnerError().code,
         });
         return "refused";
       }
 
-      const recordedAt = params.recordedAt ?? new Date().toISOString();
-      const destination = payoutDestinationChange(existing, params.readiness, recordedAt);
-      const result = await recordProviderReadiness(
-        {
-          accountId: existing.account_id as AccountId,
-          status: readinessStatus(params.readiness),
-          missingRequirements: params.readiness.blockingRequirements,
-          advisoryRequirements: params.readiness.advisoryRequirements,
-          disabledReason: params.readiness.disabledReason,
-          requirementsDeadline: params.readiness.requirementsDeadline,
-          providerReference: params.readiness.providerReference,
-          contactEmail: params.readiness.contactEmail ?? existing.contact_email,
-          onboardingStatus: params.readiness.onboardingStatus,
-          transferCapabilityStatus: params.readiness.transferCapabilityStatus,
-          payoutCapabilityStatus: params.readiness.payoutCapabilityStatus,
-          payoutDestinationStatus: params.readiness.payoutDestinationStatus,
-          payoutDestinationFingerprint: destination.fingerprint,
-          payoutDestinationChangedAt: destination.changedAt,
-          payoutAccountDashboard: params.readiness.payoutAccountDashboard,
-          lossesCollector: params.readiness.lossesCollector,
-          feesCollector: params.readiness.feesCollector,
-          requirementsCollector: params.readiness.requirementsCollector,
-          recordedAt,
+      // The report says that something changed. What it is now is asked again, because reports arrive in any order.
+      const recorded = await recordProviderAnswer(
+        { accountId },
+        async () => {
+          const readiness = await askProvider({ accountId }, params.providerReference);
+          requireProviderAccountOwner(accountId, readiness, params.providerReference);
+          return readiness;
         },
         context,
       );
 
-      if (destination.changed && destination.changedAt) {
-        await notifyPayoutDestinationChanged({
-          accountId: existing.account_id as AccountId,
-          contactEmail: params.readiness.contactEmail ?? existing.contact_email,
-          changedAt: destination.changedAt,
-          providerReference: params.providerReference,
-        });
-      }
-
       await recordOperation({
         kind: "payout-readiness-webhook-recorded",
-        accountId: existing.account_id,
-        ...readinessOperationFields(params.readiness),
+        accountId,
+        ...readinessOperationFields(recorded.readiness),
       });
 
-      return result;
+      return { accountId, version: recorded.version };
     },
-    recordProviderReadiness,
     projectors: [
       createProjectionHandlerSet({
         projectionName: "settlement-payout-readiness-projection",

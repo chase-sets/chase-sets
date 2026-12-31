@@ -230,8 +230,7 @@ export function createPayoutProviderEvents(
         const recorded = await deps.payoutReadiness.recordProviderReadinessFromWebhook(
           {
             providerReference: event.providerReference,
-            readiness: event.readiness,
-            recordedAt: event.occurredAt,
+            ownerAccountId: event.readiness.ownerAccountId,
           },
           context,
         );
