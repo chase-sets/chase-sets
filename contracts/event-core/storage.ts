@@ -146,4 +146,9 @@ export type ReadAllInput = Readonly<{
   eventTypes?: readonly string[];
   streamPrefixes?: readonly string[];
   limit?: number;
+  /**
+   * For a caller that needs no payload. The events are still returned at their positions, but the
+   * store may give each an empty payload instead of loading it.
+   */
+  omitPayloads?: boolean | undefined;
 }>;

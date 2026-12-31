@@ -8,7 +8,13 @@ import { createHash } from "node:crypto";
 import { readOption } from "./lib/cli-options.mjs";
 import { DB_DURATION_BOUND_BATCH_SIZE, readDbDurationCompletionBounds } from "./lib/db-duration-completion-bounds.mjs";
 import { listWorkspacePackages, repoRoot } from "./lib/repo.mjs";
-import { DB_TEST_SCRIPT_SELECTOR, validateRunWorkspacesSummary, workspaceScriptNames } from "./run-workspaces.mjs";
+import {
+  DB_TEST_SCRIPT_SELECTOR,
+  dbWorkspacePartitions,
+  joinDbPartitions,
+  validateRunWorkspacesSummary,
+  workspaceScriptNames,
+} from "./run-workspaces.mjs";
 import {
   DB_DURATION_BASELINE_PATH,
   RECOMPUTE_SAMPLE_SIZE,
@@ -33,11 +39,15 @@ const RERUN_HORIZON_MS = 30 * DAY_MS + DAY_MS;
 const SPLIT_TOPOLOGY = "api-other/v1";
 const TWO_SHARD_TOPOLOGY = "api-other-sharded/v1";
 const SHARDED_TOPOLOGY = "api-other-three-shards/v1";
+const PARTITIONED_TOPOLOGY = "two-api-three-other/v1";
 const LEGACY_TOPOLOGY = "monolithic/v1";
-// Runs created before the workflow split "other" into three cannot be observations of three shards.
+// Runs created before the workflow had a topology's jobs cannot be observations of it.
 // Reading them would exhaust the scan cap before the first such cohort exists.
-const SHARDED_CREATED_AT = "2026-12-30T00:00:00Z";
-const observationsStartAt = (topology) => (topology === SHARDED_TOPOLOGY ? SHARDED_CREATED_AT : PRODUCER_CREATED_AT);
+const topologyCreatedAt = new Map([
+  [SHARDED_TOPOLOGY, "2026-12-30T00:00:00Z"],
+  [PARTITIONED_TOPOLOGY, "2026-12-31T00:00:00Z"],
+]);
+const observationsStartAt = (topology) => topologyCreatedAt.get(topology) ?? PRODUCER_CREATED_AT;
 const API_WORKSPACE = "@chase-sets/app-platform-api";
 const apiJobName = "DB Profile Tests (api)";
 const jobNames = new Map([
@@ -48,7 +58,26 @@ const jobNames = new Map([
     SHARDED_TOPOLOGY,
     [apiJobName, "DB Profile Tests (other-1)", "DB Profile Tests (other-2)", "DB Profile Tests (other-3)"],
   ],
+  [
+    PARTITIONED_TOPOLOGY,
+    [
+      "DB Profile Tests (api-1)",
+      "DB Profile Tests (api-2)",
+      "DB Profile Tests (other-1)",
+      "DB Profile Tests (other-2)",
+      "DB Profile Tests (other-3)",
+    ],
+  ],
 ]);
+const isApiJobName = (name) => name.startsWith("DB Profile Tests (api");
+// The workflow starts only the DB jobs that have tests to run, and the Discovery proof on its own when none has.
+const discoveryParityJobName = "DB Profile Tests (discovery-parity)";
+function isScopedJobSet(names) {
+  const known = jobNames.get(PARTITIONED_TOPOLOGY);
+  return (
+    names.length < known.length && new Set(names).size === names.length && names.every((name) => known.includes(name))
+  );
+}
 function isUnexpandedMatrix(name) {
   return (
     name === "DB Profile Tests (${{ matrix.db-workspace-group }})" || name === "DB Profile Tests (${{ matrix.cell }})"
@@ -95,7 +124,12 @@ export function dbWorkspaceCensus(workspaces = listWorkspacePackages()) {
   return names;
 }
 
-export function classifyDbJob({ run, job, log, workspaceNames, exactCensus = false }) {
+export function classifyDbJob(options) {
+  const { tasks: _tasks, ...result } = classifyDbJobTasks(options);
+  return result;
+}
+
+function classifyDbJobTasks({ run, job, log, workspaceNames, exactCensus = false }) {
   const exclude = (reason) => ({ eligible: false, runId: run.id, jobId: job.id, reason });
   if (run.event !== "merge_group") return exclude("not-merge-group");
   if (job.status !== "completed" || job.conclusion !== "success") return exclude(`job-${job.conclusion ?? job.status}`);
@@ -116,15 +150,19 @@ export function classifyDbJob({ run, job, log, workspaceNames, exactCensus = fal
   ) {
     return exclude("not-complete-green-db-summary");
   }
-  const tasks = new Map(summary.tasks.map((task) => [task.workspace, task]));
-  if (tasks.size !== summary.tasks.length) return exclude("duplicate-workspace");
+  if (new Set(summary.tasks.map((task) => `${task.workspace} ${task.script}`)).size !== summary.tasks.length)
+    return exclude("duplicate-workspace");
+  const durations = new Map();
+  for (const { workspace, actualDurationMs } of summary.tasks)
+    durations.set(workspace, (durations.get(workspace) ?? 0) + actualDurationMs);
   // A shard's membership depends on the historical duration hints. Validate
   // its actual tasks here and the exact, disjoint union across the attempt below.
-  if (workspaceNames === null) workspaceNames = [...tasks.keys()];
-  if (workspaceNames.some((name) => !tasks.has(name))) return exclude("scoped-summary");
-  if (exactCensus && tasks.size !== workspaceNames.length) return exclude("unexpected-workspace");
-  const workspaces = Object.fromEntries(workspaceNames.map((name) => [name, tasks.get(name).actualDurationMs]));
-  if (Object.values(workspaces).some((ms) => ms <= 0)) return exclude("nonpositive-duration");
+  if (workspaceNames === null) workspaceNames = [...durations.keys()];
+  if (workspaceNames.some((name) => !durations.has(name))) return exclude("scoped-summary");
+  if (exactCensus && durations.size !== workspaceNames.length) return exclude("unexpected-workspace");
+  const workspaces = Object.fromEntries(workspaceNames.map((name) => [name, durations.get(name)]));
+  if (summary.tasks.some((task) => workspaceNames.includes(task.workspace) && task.actualDurationMs <= 0))
+    return exclude("nonpositive-duration");
   const started = parseBaselineInstant(job.started_at);
   const completed = parseBaselineInstant(job.completed_at);
   if (completed <= started || completed - started > DAY_MS) throw new Error(`Invalid job wall time: ${job.id}`);
@@ -137,6 +175,7 @@ export function classifyDbJob({ run, job, log, workspaceNames, exactCensus = fal
     workspaces,
     jobWallMs: completed - started,
     reason: "complete-green-summary-validated",
+    tasks: summary.tasks,
   };
 }
 
@@ -146,46 +185,59 @@ function validateSplitWorkspaceCensus(workspaceNames) {
 }
 
 // All cells of a run attempt form one wall-time observation.
-export function classifyDbJobGroup({ run, members, workspaceNames }) {
+export function classifyDbJobGroup({ run, members, workspaceNames, workspacePartitions = new Map() }) {
   const topology = jobTopology(members.map(({ job }) => job));
   if (topology === LEGACY_TOPOLOGY || new Set(members.map(({ job }) => job.id)).size !== members.length)
     throw new Error("Missing or duplicate DB group member.");
   const ordered = jobNames.get(topology).map((name) => members.find(({ job }) => job.name === name));
   validateSplitWorkspaceCensus(workspaceNames);
-  const results = ordered.map(({ job, log }, index) => {
+  const results = ordered.map(({ job, log }) => {
     validateDbJobAuthority(run, job);
     if (job.run_attempt !== ordered[0].job.run_attempt) throw new Error("Cross-attempt DB group.");
-    return classifyDbJob({
+    return classifyDbJobTasks({
       run,
       job,
       log,
       exactCensus: true,
-      workspaceNames: index === 0 ? [API_WORKSPACE] : null,
+      workspaceNames: isApiJobName(job.name) ? [API_WORKSPACE] : null,
     });
   });
   const rejected = results.find((result) => !result.eligible);
   if (rejected) return rejected;
-  const partitions = results.map((result) => Object.keys(result.workspaces));
-  const names = partitions.flat();
-  const actual = new Set(names);
+  const invalid = {
+    eligible: false,
+    runId: run.id,
+    jobId: results[0].jobId,
+    reason: "incomplete-or-overlapping-db-group",
+  };
+  let suites;
+  try {
+    suites = joinDbPartitions(
+      results.flatMap((result) => result.tasks),
+      workspacePartitions,
+    );
+  } catch {
+    return invalid;
+  }
+  const workspaces = Object.fromEntries(suites.map((suite) => [suite.workspace, suite.actualDurationMs]));
   if (
-    partitions.some((part) => !part.length) ||
-    actual.size !== names.length ||
-    actual.size !== workspaceNames.length ||
-    workspaceNames.some((name) => !actual.has(name))
+    results.some((result) => !result.tasks.length) ||
+    suites.length !== workspaceNames.length ||
+    workspaceNames.some((name) => !Object.hasOwn(workspaces, name))
   ) {
-    return { eligible: false, runId: run.id, jobId: results[0].jobId, reason: "incomplete-or-overlapping-db-group" };
+    return invalid;
   }
   const started = Math.min(...ordered.map(({ job }) => parseBaselineInstant(job.started_at)));
   const completed = Math.max(...ordered.map(({ job }) => parseBaselineInstant(job.completed_at)));
   if (completed - started > DAY_MS) throw new Error("Invalid DB group span.");
+  const { tasks: _tasks, ...first } = results[0];
   return {
-    ...results[0],
+    ...first,
     topology,
     runAttempt: ordered[0].job.run_attempt,
     workflowPath: run.path,
     completedAt: new Date(completed).toISOString(),
-    workspaces: Object.assign({}, ...results.map((result) => result.workspaces)),
+    workspaces,
     jobWallMs: completed - started,
     sources: ordered.map(({ job }) => ({
       jobId: job.id,
@@ -557,7 +609,7 @@ function completionBoundsReader(request, { repository, checkedAt }) {
 export async function collectDbDurationJobs(options) {
   const jobs = [];
   const excluded = [];
-  const topology = options.topology ?? SHARDED_TOPOLOGY;
+  const topology = options.topology ?? PARTITIONED_TOPOLOGY;
   const baselineSources = [];
   let baselineTopology = topology === LEGACY_TOPOLOGY ? LEGACY_TOPOLOGY : undefined;
   const finish = (status = "complete", reasons = []) => ({
@@ -588,7 +640,12 @@ export async function collectDbDurationJobs(options) {
     const readObservation = async (run, members) => {
       const evidence = await readJobLogs(members);
       return members.length > 1
-        ? classifyDbJobGroup({ run, members: evidence, workspaceNames: options.workspaceNames })
+        ? classifyDbJobGroup({
+            run,
+            members: evidence,
+            workspaceNames: options.workspaceNames,
+            workspacePartitions: options.workspacePartitions,
+          })
         : {
             ...classifyDbJob({ run, ...evidence[0], workspaceNames: options.workspaceNames }),
             topology: LEGACY_TOPOLOGY,
@@ -597,10 +654,10 @@ export async function collectDbDurationJobs(options) {
     const readRankedObservation = async (run, members) => {
       if (members.length < 2) return readObservation(run, members);
       // The inventory already validates every job and binds their attempt. Only an independently
-      // sufficient exclusion can avoid the API log; inclusion still requires the complete group.
-      const api = members.find((job) => job.name === apiJobName);
+      // sufficient exclusion can avoid the API logs; inclusion still requires the complete group.
+      const api = members.filter((job) => isApiJobName(job.name));
       validateSplitWorkspaceCensus(options.workspaceNames);
-      const others = await readJobLogs(members.filter((job) => job !== api));
+      const others = await readJobLogs(members.filter((job) => !api.includes(job)));
       const results = others.map((evidence) => classifyDbJob({ run, ...evidence, workspaceNames: null }));
       const covered = new Set(results.flatMap((result) => Object.keys(result.workspaces ?? {})));
       if (
@@ -610,8 +667,9 @@ export async function collectDbDurationJobs(options) {
         return { eligible: false, runId: run.id, jobId: others[0].job.id, reason: "scoped-summary" };
       return classifyDbJobGroup({
         run,
-        members: [await readJobLog(api), ...others],
+        members: [...(await readJobLogs(api)), ...others],
         workspaceNames: options.workspaceNames,
+        workspacePartitions: options.workspacePartitions,
       });
     };
     // Resolve schema-v1 anchors through their actual owning run/attempt. No new
@@ -653,6 +711,10 @@ export async function collectDbDurationJobs(options) {
         return;
       }
       const candidates = inventory.filter(isDbJob);
+      if (!candidates.length && inventory.some((job) => job.name === discoveryParityJobName)) {
+        excluded.push({ runId: run.id, reason: "scoped-db-jobs" });
+        return;
+      }
       if (!candidates.length) throw new Error(`Missing or duplicate DB job: ${run.id}`);
       for (const job of candidates) {
         if (jobIds.has(job.id)) throw new Error(`Job identity mismatch: ${job.id}`);
@@ -675,6 +737,10 @@ export async function collectDbDurationJobs(options) {
           excluded.push({ runId: run.id, jobId: placeholder.id, reason: `job-${placeholder.conclusion}` });
           continue;
         }
+        if (isScopedJobSet(members.map((job) => job.name))) {
+          excluded.push({ runId: run.id, runAttempt: attempt, reason: "scoped-db-jobs" });
+          continue;
+        }
         const observedTopology = jobTopology(members);
         const executions = members.map((job) => readDbJobExecution(run, job)).filter(Boolean);
         // A known, complete attempt with a reversed job clock cannot provide a positive wall time.
@@ -694,7 +760,7 @@ export async function collectDbDurationJobs(options) {
           excluded.push({ runId: run.id, runAttempt: attempt, reason: "different-topology" });
           continue;
         }
-        const job = members.find((member) => member.name === apiJobName) ?? members[0];
+        const job = members.find((member) => member.name === jobNames.get(observedTopology)[0]);
         const red = members.find((member) => member.status !== "completed" || member.conclusion !== "success");
         if (red) {
           excluded.push({ runId: run.id, jobId: red.id, reason: `job-${red.conclusion ?? red.status}` });
@@ -905,13 +971,14 @@ export async function runDbDurationDrift(options) {
     const workspaceNames = dbWorkspaceCensus(options.workspaces);
     const detecting = baseline.recomputes.length > 0 && !options.recompute;
     const completedAfter = detecting ? parseBaselineInstant(options.checkedAt) - 14 * DAY_MS : undefined;
-    const observationsStart = observationsStartAt(options.topology ?? SHARDED_TOPOLOGY);
+    const observationsStart = observationsStartAt(options.topology ?? PARTITIONED_TOPOLOGY);
     const createdAfter = detecting
       ? new Date(Math.max(parseBaselineInstant(observationsStart), completedAfter - RERUN_HORIZON_MS)).toISOString()
       : observationsStart;
     const collection = await collectDbDurationJobs({
       ...options,
       workspaceNames,
+      workspacePartitions: dbWorkspacePartitions(options.workspaces ?? listWorkspacePackages()),
       createdAfter,
       completedAfter,
       required: detecting ? DETECTION_SAMPLE_SIZE : RECOMPUTE_SAMPLE_SIZE,

@@ -102,6 +102,11 @@ pub(crate) const FACTS: &str = "SELECT listing.*,COALESCE(availability.status,'a
          WHERE hold.item_id=listing.inventory_item_id AND hold.status='active') AS held_quantity,
        ARRAY(SELECT category.category_id FROM channels_catalog_item_category_facts category
          WHERE category.catalog_item_id=listing.catalog_item_id AND category.assigned ORDER BY category.category_id) AS category_ids,
+       COALESCE((SELECT jsonb_agg(jsonb_build_object('categoryId', category.category_id,
+           'gameName', category_fact.ebay_game_name) ORDER BY category.category_id)
+         FROM channels_catalog_item_category_facts category
+         LEFT JOIN channels_catalog_category_facts category_fact ON category_fact.category_id=category.category_id
+         WHERE category.catalog_item_id=listing.catalog_item_id AND category.assigned), '[]'::jsonb) AS ebay_game_categories,
        ARRAY(SELECT reference.external_key FROM channels_external_product_reference_facts reference
          WHERE reference.provider_key='ebay' AND reference.link_state='linked'
            AND reference.catalog_item_id=listing.catalog_item_id
@@ -419,6 +424,7 @@ async fn wanted(
             item_id: get(row, "inventory_item_id")?,
             storage: get(row, "storage_location_id")?,
             products: get(row, "products")?,
+            games: games(&get(row, "ebay_game_categories")?),
         };
         let listing = judge(&scope, &facts);
         let item = facts.item_id;
@@ -428,6 +434,14 @@ async fn wanted(
         token: state.token,
         works: works.collect::<Result<_, Error>>()?,
     }))
+}
+
+/// The card's categories with the name Catalog gives each one's game on eBay.
+fn games(stored: &Value) -> Vec<(String, Option<String>)> {
+    let text = |row: &Value, name: &str| row[name].as_str().map(str::to_owned);
+    let rows = stored.as_array().into_iter().flatten();
+    rows.filter_map(|row| Some((text(row, "categoryId")?, text(row, "gameName"))))
+        .collect()
 }
 
 async fn send<'a>(

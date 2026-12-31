@@ -99,7 +99,6 @@ enum Told {
 struct Event {
     /// What it is known by when it comes again.
     id: String,
-    at: String,
     told: Told,
 }
 
@@ -187,9 +186,10 @@ fn read(event: &Value, api: AccountsApi) -> Result<Event, Unread> {
         ];
         let reference = names.into_iter().find_map(named);
         let reference = reference.ok_or(Unread::Class(Class::Schema))?.to_owned();
+        // When it was is not used, but has to be a time.
+        occurred_at(&event["created"])?;
         return Ok(Event {
             id: id(event, &reference),
-            at: occurred_at(&event["created"])?,
             told: Told::Account(reference),
         });
     }
@@ -220,12 +220,11 @@ fn read(event: &Value, api: AccountsApi) -> Result<Event, Unread> {
         currency: currency.filter(|currency| !currency.is_empty()),
         failure_code: has_failed.then(|| text("failure_code")).flatten(),
         failure_message: has_failed.then(|| text("failure_message")).flatten(),
-        at: at.clone(),
+        at,
         reference,
     };
     Ok(Event {
         id: id(event, &report.reference),
-        at,
         told: if has_failed {
             Told::Failed(report)
         } else {
@@ -375,7 +374,7 @@ impl Books<'_> {
             }
             Err(Unread::Unclear) => return refused(Class::Failure, None, None),
         };
-        // An account is asked for before it is known whether the event was taken in already.
+        // An account is asked for before it is known whether the event was taken in already. It only tells whose it is.
         let account = match &event.told {
             Told::Account(reference) => match self.account(reference).await {
                 Ok(account) => Some(account),
@@ -423,7 +422,7 @@ impl Books<'_> {
             (Told::Paid(report), _) => self.paid(report).await?,
             (Told::Failed(report), _) => self.failed(report).await?,
             (Told::Account(reference), Some(account)) => {
-                self.set_up(account, reference, &event.at).await?
+                self.set_up(account.owner.as_deref(), reference).await?
             }
             (Told::Account(_), None) => return Err(Trouble::of("nobody asked for the account")),
         };

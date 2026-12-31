@@ -9248,10 +9248,6 @@
             "type": "string",
             "description": "Business reason for payout request."
           },
-          "sensitiveActionToken": {
-            "type": "string",
-            "description": "Step-up verification token when required by payout policy."
-          },
           "idempotencyKey": {
             "type": "string",
             "description": "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it."

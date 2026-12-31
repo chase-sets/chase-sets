@@ -155,7 +155,8 @@ fn the_statements_are_the_incumbent_text() {
     }
     assert_eq!(incumbent.matches("db.query(").count(), 5);
     assert!(incumbent.contains(r#"const STREAM_PREFIX = "catalog.category-";"#));
-    let category_binds = r#"        [
+    let category_binds = |facts: &str| {
+        r#"        [
           categoryId,
           key,
           JSON.stringify(nameI18n),
@@ -164,9 +165,30 @@ fn the_statements_are_the_incumbent_text() {
           resolveLocalizedTextMap(descriptionI18n),
           parentCategoryId,
           displayOrder,
+          FACTS,
           event.timing.recordedAt,
-        ],"#;
-    assert_eq!(incumbent.matches(category_binds).count(), 2);
+        ],"#
+        .replace("FACTS", facts)
+    };
+    let created = incumbent.find("\"catalog.category.created\"").unwrap();
+    let revised = incumbent.find("\"catalog.category.revised\"").unwrap();
+    let published = incumbent.find("\"catalog.category.published\"").unwrap();
+    for (handler, facts) in [
+        (
+            &incumbent[created..revised],
+            "JSON.stringify(marketplaceFacts ?? {})",
+        ),
+        (
+            &incumbent[revised..published],
+            "marketplaceFacts === undefined ? null : JSON.stringify(marketplaceFacts)",
+        ),
+    ] {
+        assert_eq!(
+            handler.matches(&category_binds(facts)).count(),
+            1,
+            "{facts}"
+        );
+    }
     assert_eq!(
         incumbent
             .matches("const categoryId = extractIdFromStreamId(event.streamId, STREAM_PREFIX);")
@@ -209,7 +231,8 @@ fn created_upserts_the_coerced_texts_and_binds() {
     assert_eq!(v[5], s("Boxes and packs"));
     assert_eq!(v[6], s("cat_0"));
     assert_eq!(v[7], s("3"));
-    assert_eq!(v[8], s(AT));
+    assert_eq!(v[8], s("{}"));
+    assert_eq!(v[9], s(AT));
 }
 
 #[test]
@@ -217,7 +240,29 @@ fn revised_takes_its_id_from_the_stream() {
     let statement = write(REVISED, with("categoryId", Some(json!("ignored"))));
     assert_eq!(statement.sql, REVISED_SQL);
     assert_eq!(statement.values[0], s("cat_1"));
-    assert_eq!(statement.values.len(), 9);
+    assert_eq!(statement.values[8], None);
+    assert_eq!(statement.values.len(), 10);
+}
+
+/// What is said of a category for marketplaces is kept as it was written, whatever
+/// its shape. Only a revision can leave it as it was.
+#[test]
+fn marketplace_facts_are_kept_as_written() {
+    let named = r#"{"ebay":{"gameName":"Flesh and Blood"}}"#;
+    for (facts, created, revised) in [
+        (None, "{}", None),
+        (Some("null"), "{}", s("null")),
+        (Some("{}"), "{}", s("{}")),
+        (Some(named), named, s(named)),
+        (Some(r#"[1.0,"x"]"#), r#"[1,"x"]"#, s(r#"[1,"x"]"#)),
+        (Some(r#""text""#), r#""text""#, s(r#""text""#)),
+        (Some("false"), "false", s("false")),
+    ] {
+        let sent = facts.map(|facts| serde_json::from_str(facts).unwrap());
+        let kept = |kind| write(kind, with("marketplaceFacts", sent.clone())).values[8].clone();
+        assert_eq!(kept(CREATED), s(created), "{facts:?}");
+        assert_eq!(kept(REVISED), revised, "{facts:?}");
+    }
 }
 
 #[test]

@@ -5,13 +5,24 @@ edition = "2024"
 publish = false
 
 [dependencies]
+base64 = "0.23"
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+form_urlencoded = "1"
 http = "1"
+# Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+ring = "0.17"
+serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+subtle = "2"
+tokio = { version = "1", features = ["sync", "time"] }
+tracing = "0.1"
+x509-cert = { version = "0.2", default-features = false }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]

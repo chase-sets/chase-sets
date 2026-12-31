@@ -14,7 +14,16 @@ type Row = Readonly<Record<string, unknown>>;
 /** The routes that ask Stripe, on two hosts that were each given an account at a stand-in for it. */
 export const settlementAtStripe: Subject = {
   ...settlement,
-  grants: { ...settlement.grants, identity: ["SELECT ON identity_accounts"] },
+  grants: {
+    ...settlement.grants,
+    settlement: [
+      ...(settlement.grants.settlement ?? []),
+      // A seller is told when their payouts go somewhere else, whoever sees it first.
+      "SELECT, INSERT, UPDATE ON notification_outbox",
+      "USAGE ON SEQUENCE notification_outbox_outbox_id_seq",
+    ],
+    identity: ["SELECT ON identity_accounts"],
+  },
   asksStripe: true,
 };
 
@@ -26,6 +35,15 @@ export const stripeOf = ({ stripe }: Bench): StripeStandIns => {
   if (!stripe) throw new Error("no stand-in for Stripe was started");
   return stripe;
 };
+
+/** Waits until each side has asked Stripe so many times since it was last said what it answers. */
+export async function asking(bench: Bench, times: number) {
+  const until = Date.now() + 20_000;
+  while (Object.values(stripeOf(bench).asked()).some(({ length }) => length < times)) {
+    if (Date.now() > until) throw new Error(`Stripe was not asked ${times} times`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
 
 /** Both sides answer the same after asking Stripe for the same, once for every reply. */
 export async function asks(bench: Bench, name: string, status: number, ask: Ask, replies: readonly Reply[]) {
