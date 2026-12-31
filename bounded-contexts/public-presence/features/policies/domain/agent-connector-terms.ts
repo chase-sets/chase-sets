@@ -168,7 +168,7 @@ export const agentConnectorTermsPolicyArtifact: PublicPolicyArtifact<
       id: "agent-transactions",
       title: "Agent-assisted transactions",
       draftText:
-        "Agent-assisted transactions use the guardrails implemented for the invoked surface. Native tools can require an authenticated actor, permissions, Account scope, exact confirmation, and write idempotency; agent-grant spend checks can apply rail, human-presence, per-order, daily, and monthly boundaries from the resolved mandate. UCP checkout remains a trusted UI handoff unless mandate verification and provider-backed payment conditions are configured, and the shipped checkout and payment path applies only when those gates pass.",
+        "Agent-assisted transactions use the guardrails implemented for the invoked surface. Native tools can require an authenticated actor, permissions, Account scope, exact confirmation, and write idempotency; agent-grant spend checks can apply rail, human-presence, per-order, daily, and monthly boundaries from the resolved mandate. An agent cannot complete a payment through UCP checkout: the buyer reviews and pays on the Chase Sets checkout page.",
       reviewStatus: "counsel-required",
       reviewManifest: {
         scopeNote:
