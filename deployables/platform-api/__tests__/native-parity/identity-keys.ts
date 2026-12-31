@@ -40,7 +40,15 @@ const created = "identity.api-key.created";
 const proved = "identity.api-key.verifier-recorded";
 
 type Said = Told &
-  Readonly<{ id?: string; version?: number; status?: string; secret?: string; secretState?: string; keyPrefix?: string }>;
+  Readonly<{
+    current?: Readonly<{ id: string; status: string }>;
+    id?: string;
+    version?: number;
+    status?: string;
+    secret?: string;
+    secretState?: string;
+    keyPrefix?: string;
+  }>;
 /** What is asked of each side, which may be about what that side made. */
 type Of = (side: Side) => string;
 
@@ -59,7 +67,7 @@ const hashed = (text: string) => createHash("sha256").update(text).digest("hex")
 const secretOf = (answer: Answer) => answer.json<Said>().secret ?? "";
 const idOf = (answer: Answer) => {
   const said = answer.json<Said>();
-  return said.id ?? (said.current as Readonly<{ id: string }>).id;
+  return said.id ?? said.current!.id;
 };
 
 type Row = Readonly<{ user_id: string; key_prefix: string; secret_hash: string }>;
@@ -81,24 +89,17 @@ async function kept(bench: Bench, name: string, answers: Answers, whose: string 
     const isKept =
       row?.user_id === whose && row.key_prefix === secret.slice(0, 12) && row.secret_hash === hashed(secret);
     compare.note(title, isKept ? null : "is not what is kept");
-    const last = await databases
-      .on(side, "identity")
-      .query<{ proof: string }>(
-        `SELECT payload->>'secretHash' AS proof FROM event_store_events
+    const last = await databases.on(side, "identity").query<{ proof: string }>(
+      `SELECT payload->>'secretHash' AS proof FROM event_store_events
           WHERE stream_id = $1 AND event_type = '${proved}' ORDER BY stream_version DESC LIMIT 1`,
-        [`identity.api-key-${one}`],
-      );
+      [`identity.api-key-${one}`],
+    );
     compare.note(title, last.rows[0]?.proof === hashed(secret) ? null : "is not what its stream says");
   }
 }
 
 /** Whoever asks again is told that nobody can tell the secret any more. */
-const again = async (
-  bench: Bench,
-  name: string,
-  ask: Parameters<typeof both>[3],
-  door: "front" | "back" = "front",
-) => {
+const again = async (bench: Bench, name: string, ask: Parameters<typeof both>[3], door: "front" | "back" = "front") => {
   const { native } = await both(bench, name, 200, ask, isOld, door);
   const { secret, secretState } = native.json<Said>();
   const isGone = secret === undefined && secretState === "committed-secret-unrecoverable";
@@ -236,7 +237,7 @@ export async function made(bench: Bench) {
 
   const end = post(bench, `${path}/revoke`, { attempt: third, body: "{" });
   const { native: ended } = await both(bench, "a key that ends", 200, end, isNew);
-  const now = ended.json<Said>().current as Readonly<{ version: number; status: string }>;
+  const now = ended.json<Said>().current!;
   compare.note("a key that ends", now.version === 7 && now.status === "revoked" ? null : JSON.stringify(now));
   await same(bench, "a key that ends, again", 200, end, isOld, "back");
   await same(bench, "a key that ends twice", 200, post(bench, `${path}/revoke`, { attempt: fourth }), isNew);
@@ -250,7 +251,11 @@ export async function made(bench: Bench) {
   // Neither whose nor a name has to be said.
   for (const [n, body] of [{}, { userId: own, name: null }, { userId: own, name: " " }].entries()) {
     const name = `a key of no name, ${n}`;
-    await kept(bench, name, await both(bench, name, 200, post(bench, "", { attempt: attemptOf(`none ${n}`), body }), isNew));
+    await kept(
+      bench,
+      name,
+      await both(bench, name, 200, post(bench, "", { attempt: attemptOf(`none ${n}`), body }), isNew),
+    );
   }
   await bench.sync();
   await compare.same("a key after all", 200, bench.at(`${keys}${path}`, "owner"));
@@ -287,8 +292,10 @@ export async function plain(bench: Bench) {
   const two = await plainly(bench, "a key by staff, without a name", 201, other, [2, "active", 2], "back");
   await kept(bench, "a key by staff, without a name", two);
 
-  const to = (what: string, of: Of, caller: CallerName = "owner") => (side: Side) =>
-    post(bench, `/${of(side)}/${what}`, { caller, body: "{" });
+  const to =
+    (what: string, of: Of, caller: CallerName = "owner") =>
+    (side: Side) =>
+      post(bench, `/${of(side)}/${what}`, { caller, body: "{" });
   const [first, second]: Of[] = [(side) => idOf(one[side]), (side) => idOf(two[side])];
   for (const what of ["rotate", "revoke"]) {
     for (const [name, status, of, caller] of [
@@ -310,11 +317,13 @@ export async function plain(bench: Bench) {
   const last = await plainly(bench, "made anew by staff", 200, to("rotate", first!, staff), [7, "active", 2], "back");
   await kept(bench, "made anew by staff", last);
   // One whose stream does not say what proves it.
-  const old = await plainly(bench, "an old one, made anew", 200, to("rotate", () => key["Wren's"], staff), [
-    3,
-    "active",
-    2,
-  ]);
+  const old = await plainly(
+    bench,
+    "an old one, made anew",
+    200,
+    to("rotate", () => key["Wren's"], staff),
+    [3, "active", 2],
+  );
   await kept(bench, "an old one, made anew", old, user.wren);
 
   await plainly(bench, "one that ends", 200, to("revoke", first!), [8, "revoked", 1]);
@@ -405,7 +414,11 @@ export async function callers(bench: Bench) {
       [`/${key.nobody}/revoke`, 404, {}],
       ["/resolve", 401, {}],
     ] as const)
-      await compare.same(`POST ${keys}${path} by ${name}`, refusedBy ?? status, post(bench, path, { caller: who, body }));
+      await compare.same(
+        `POST ${keys}${path} by ${name}`,
+        refusedBy ?? status,
+        post(bench, path, { caller: who, body }),
+      );
     const attempt = attemptOf(`by ${n}`);
     const status = refusedBy ?? (mine.includes(name) ? 200 : 403);
     const body = { userId: own, name: `By ${n}` };
@@ -419,7 +432,10 @@ export async function callers(bench: Bench) {
       status === 200 ? isOld : caller.may === null ? {} : nothing,
     );
   }
-  compare.note("staff's agent", refusal(fixture.callers[platformAgent as CallerName], "security.manage") && "may not try");
+  compare.note(
+    "staff's agent",
+    refusal(fixture.callers[platformAgent as CallerName], "security.manage") && "may not try",
+  );
 }
 
 export async function damaged(bench: Bench) {
@@ -441,8 +457,8 @@ export async function damaged(bench: Bench) {
     ["a receipt of another version", 2, "payload", "jsonb_set(payload, '{committedVersion}', '1')"],
     ["a receipt of one event", 2, "payload", "payload #- '{events,1}'"],
     ["a receipt somebody else made", 2, "performed_by_user_id", `'${id("usr", 3)}'`],
-    ["another name than the one proven", 1, "payload", "payload || '{\"name\": \"Other\"}'"],
-    ["another start", 1, "payload", "payload || '{\"keyPrefix\": \"key_00000000\"}'"],
+    ["another name than the one proven", 1, "payload", 'payload || \'{"name": "Other"}\''],
+    ["another start", 1, "payload", 'payload || \'{"keyPrefix": "key_00000000"}\''],
     ["another proof", 0, "payload", `jsonb_set(payload, '{secretHash}', '"${"5e".repeat(32)}"')`],
     ["a proof that is none", 0, "payload", short],
     ["a proof nobody knows", 0, "event_type", "'identity.api-key.proved'"],
