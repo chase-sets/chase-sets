@@ -4,7 +4,9 @@ use super::*;
 use crate::{
     PURCHASE,
     tests::{fold, with},
-    wallet::{AVAILABLE, Capture, ENTERED, HOLD_PLACED, HOLD_RELEASED, OPENED, POSTED, Proceeds},
+    wallet::{
+        AVAILABLE, Capture, Charge, ENTERED, HOLD_PLACED, HOLD_RELEASED, OPENED, POSTED, Proceeds,
+    },
 };
 
 pub fn at(minute: u8) -> Value {
@@ -310,6 +312,91 @@ fn a_label_spends_added_funds_first() {
     let over = post("led_spend", 5001, Prepaid::Untouched);
     assert_eq!(over(&wallet), Err(Stop::Poison));
     assert_eq!(capture("hold_1", 8001)(&wallet), Err(Stop::Poison));
+}
+
+fn charge(hold: &str, cents: i64) -> impl Fn(&Wallet) -> Result<Vec<Event>, Stop> {
+    move |wallet| {
+        wallet.charge(&Charge {
+            account: "acc_seller".into(),
+            hold: hold.into(),
+            entry: "led_spend".into(),
+            cents,
+            reason: "channel-label-purchased",
+            description: String::new(),
+            at: Some(&at(5)),
+        })
+    }
+}
+
+#[test]
+fn a_charge_ends_its_hold_and_spends_what_that_reserved_first() {
+    let ended = |amount: &str| {
+        let (kind, data) = released("hold_1", amount);
+        (
+            kind,
+            with(data, json!({ "reason": "channel-label-purchased" })),
+        )
+    };
+    // The hold took from the newer lot. What it reserved comes from there although it has
+    // ended, and what the charge needs beyond it from the oldest lot.
+    let some = [("wfp_2", "15.00")];
+    let held = || Stream::new().and([placed("hold_1", "15.00", &some)]);
+    held()
+        .decides(
+            charge("hold_1", 1500),
+            &[ended("15.00"), spent("15.00", &some, json!({}))],
+        )
+        .stands(
+            [5000, 0, 5000, 0],
+            &[("wfp_1", 1000, 0), ("wfp_2", 500, 1500)],
+        );
+    let more = [("wfp_1", "10.00"), ("wfp_2", "17.00")];
+    let charged = held().decides(
+        charge("hold_1", 2700),
+        &[ended("15.00"), spent("27.00", &more, json!({}))],
+    );
+    charged.stands(
+        [5000, 0, 5000, 0],
+        &[("wfp_1", 0, 1000), ("wfp_2", 300, 1700)],
+    );
+    // Once, and only for what it was.
+    let charged = charged.decides(charge("hold_1", 2700), &[]);
+    let wallet = fold(&charged.0).unwrap();
+    assert_eq!(charge("hold_1", 2701)(&wallet), Err(Stop::Poison));
+    assert_eq!(charge("hold_1", 0)(&wallet), Err(Stop::Poison));
+    assert_eq!(charge("hold_1", 1)(&Wallet::default()), Err(Stop::Poison));
+
+    // Another hold's money is not taken, and one that ended before pays nothing now: the
+    // rest is earned money, below zero if need be.
+    let both = [("wfp_1", "10.00"), ("wfp_2", "20.00")];
+    let owed = posted("led_spend", "debit", "55.00", 5, json!({}));
+    Stream::new()
+        .and([placed("hold_2", "30.00", &both)])
+        .decides(charge("hold_1", 5500), &[owed, entered("-5.00", 5)]);
+}
+
+#[test]
+fn a_hold_is_found_by_its_name_or_one_made_after_it() {
+    let reason = "channel-label-purchased";
+    let find = |events: Vec<Event>| {
+        let wallet = fold(&Stream::new().and(events).0).unwrap();
+        wallet.active_hold("hold_1", reason)
+    };
+    let hold = |id: &str| placed(id, "1.00", &[]);
+    let expired = || released("hold_1", "1.00");
+    assert_eq!(find(vec![]), (None, false));
+    assert_eq!(find(vec![hold("hold_12"), hold("hold_2")]), (None, false));
+    assert_eq!(find(vec![hold("hold_1")]), (Some("hold_1".into()), false));
+    assert_eq!(
+        find(vec![hold("hold_1"), expired(), hold("hold_1_1")]),
+        (Some("hold_1_1".into()), false)
+    );
+    let (kind, data) = released("hold_1_1", "1.00");
+    let charged = (kind, with(data, json!({ "reason": reason })));
+    assert_eq!(
+        find(vec![hold("hold_1"), expired(), hold("hold_1_1"), charged]),
+        (None, true)
+    );
 }
 
 #[test]
