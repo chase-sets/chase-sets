@@ -299,7 +299,21 @@ export function createChannelConnectionRuntime(
     projectors,
   };
 
-  return services;
+  return {
+    ...services,
+    pauseChannelConnection: (...args) => lookAgain(() => services.pauseChannelConnection(...args)),
+    resumeChannelConnection: (...args) => lookAgain(() => services.resumeChannelConnection(...args)),
+  };
+}
+
+/** Somebody else changed the Connection between the look and the event, so what it is now decides once more. */
+async function lookAgain<T>(change: () => Promise<T>): Promise<T> {
+  try {
+    return await change();
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== "concurrency_conflict") throw error;
+    return change();
+  }
 }
 
 function credentialIsCurrent(

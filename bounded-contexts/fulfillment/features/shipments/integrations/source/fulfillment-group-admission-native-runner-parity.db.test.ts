@@ -783,7 +783,8 @@ it.skipIf(!config)(
         const a3 = await shipped(3);
         await say(a3, ["requested", "aborted"]);
         const a4 = await shipped(4);
-        await say(a4, whole);
+        await say(a4, ["requested", "formed"]);
+        await say(a4, ["removed", "dissolved"], undefined, { reason: "payment-dispute-lost" });
         const a5 = await shipped(5);
         await say(a5, whole, a5.order);
         const a6 = await shipped(6, [packing]);

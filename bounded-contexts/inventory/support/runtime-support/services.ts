@@ -24,7 +24,8 @@ import {
   createInventoryExternalChannelSaleRuntime,
   type InventoryExternalChannelSaleServices,
 } from "../../features/channel-sales/api/runtime";
-import type { RecordExternalChannelSale } from "../../features/channel-sales/api/contracts";
+import { cancelExternalChannelSale } from "../../features/channel-sales/api/cancellation";
+import type { CancelExternalChannelSale, RecordExternalChannelSale } from "../../features/channel-sales/api/contracts";
 import {
   createInventoryImportBatchRuntime,
   type InventoryConnectorLiveSnapshot,
@@ -264,6 +265,16 @@ export function createInventoryExternalChannelSaleRecorderForPool(
   } as const;
   const holdCollisions = createInventoryHoldCollisionRuntime(deps);
   return createInventoryExternalChannelSaleRuntime(deps, holdCollisions).bind(context);
+}
+
+/** The same for the cancellation of a sale that recorder recorded. */
+export function createInventoryExternalChannelSaleCancellationForPool(
+  pool: PgTransactionalPool,
+  context: EventStoreContext,
+  consumerPool?: PgTransactionalPool,
+): CancelExternalChannelSale {
+  const eventStore = createInventoryEventStore(pool, consumerPool).stockReservations.persistence;
+  return (command) => cancelExternalChannelSale({ eventStore, db: pool }, command, context);
 }
 
 export function createInventoryServices(
