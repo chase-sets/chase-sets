@@ -136,10 +136,17 @@ impl Card {
         searches
     }
 
-    /// Whether a result can be this card: the title has all of its name, and its number when it states one.
+    /// Whether a result can be this card: the title has all of its name, and its number when it states one. Few
+    /// cards share a number with letters, as GG67, so with that one a title may leave out part of the name.
     pub fn may_be(&self, found: &Suggestion) -> bool {
         let named = plain(&found.title);
         let number = found.subtitle.as_deref().and_then(|subtitle| subtitle.rsplit_once('#')).map(|(_, number)| number.trim());
+        let lettered = number.is_some_and(|number| {
+            number.starts_with(|c: char| c.is_ascii_alphabetic()) && self.numbers.iter().any(|own| own.eq_ignore_ascii_case(number))
+        });
+        if lettered && named.iter().any(|word| self.names.contains(word)) {
+            return true;
+        }
         !named.is_empty()
             && named.iter().all(|word| self.said.contains(word))
             && number.is_none_or(|number| {
@@ -253,6 +260,16 @@ mod tests {
         assert!(found("Okidogi ex #090/064", "Okidogi ex", Some("Shrouded Fable #90")));
         assert!(found("Sentomaru ST03-007", "Sentomaru", Some("The Seven Warlords #ST03-007")));
         assert!(found("Ponyta 60/102", "Ponyta", None), "a result that states no number");
+        // A number with letters is nearly the card's own, so part of the name is enough; a plain one is not.
+        let palkia = "2023 Pokemon Crown Zenith Palkia VSTAR GG67/GG70 Secret PSA 9";
+        assert_eq!(searches(palkia).first().map(String::as_str), Some("palkia GG67"));
+        assert!(found(palkia, "Origin Forme Palkia VSTAR", Some("Crown Zenith Galarian Gallery #GG67")));
+        assert!(!found(palkia, "Origin Forme Palkia VSTAR", Some("Crown Zenith Galarian Gallery #GG68")));
+        assert!(!found(palkia, "Origin Forme Dialga VSTAR", Some("Crown Zenith Galarian Gallery #GG67")), "only VSTAR in common");
+        assert!(!found("Palkia VSTAR 067/070", "Origin Forme Palkia VSTAR", Some("Crown Zenith #67")));
+        let shiny = "2019 Pokemon Hidden Fates Shiny Vault Rowlet SV25/SV94 PSA 10";
+        assert!(searches(shiny).contains(&"rowlet SV25".to_owned()));
+        assert!(found(shiny, "Alolan Rowlet", Some("Hidden Fates: Shiny Vault #SV25")));
         assert!(!found("Suicune ex 010/034", "Hariyama ex", Some("Deoxys #10")), "another card's name");
         assert!(!found("Suicune ex 010/034", "Suicune ex", Some("Deoxys #100")), "another card's number");
     }

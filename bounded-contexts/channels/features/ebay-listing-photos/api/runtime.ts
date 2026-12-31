@@ -13,7 +13,7 @@ import {
   spendListingCensusCall,
 } from "../../ebay-connection/read-model/listing-census-budget";
 import { CensusRefused, failure } from "../../ebay-listing-labels/api/runtime";
-import { readStockRows } from "../../ebay-listing-stock/read-model/store";
+import { readStockRows, readStockRun } from "../../ebay-listing-stock/read-model/store";
 import {
   maximumPhotoCards,
   parsePhotoCommand,
@@ -37,6 +37,7 @@ import {
   saveBroughtPhotos,
   type PhotoClaim,
 } from "../read-model/store";
+import { readSlabDrafts, type SlabDraft } from "../read-model/slab-drafts";
 import { fetchPicture, readListingPhotos, type PictureAnswer } from "./pictures";
 
 type Target = Readonly<{ connectionId: string; accountId: string }>;
@@ -135,7 +136,7 @@ export function createEbayListingPhotos(deps: {
         await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
           const { census } = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
           if (!census) throw new EbaySetupError("read-only");
-          if (!(await requestPhotos(db, target, wanted.listingIds, context)))
+          if (!(await requestPhotos(db, target, wanted.listingIds, await matchedCards(target), context)))
             throw new EbaySetupError("invalid-selection");
         });
       else {
@@ -186,11 +187,22 @@ export function createEbayListingPhotos(deps: {
     };
   }
 
-  const addedCards = async (target: Target) =>
-    (await readStockRows(deps.db, target)).flatMap(({ listingId, listing, status, draftId }) =>
+  /** Cards added one at a time first, then those from the list. */
+  const addedCards = async (target: Target): Promise<readonly SlabDraft[]> => [
+    ...(await matchedCards(target)),
+    ...(await readStockRows(deps.db, target)).flatMap(({ listingId, listing, status, draftId }) =>
       status === "added" && draftId
         ? [{ listingId, title: listing.title, certificate: listing.certificate, draftId }]
         : [],
+    ),
+  ];
+
+  const matchedCards = async (target: Target) =>
+    readSlabDrafts(
+      deps.db,
+      target.accountId,
+      (await readStockRun(deps.db, target))?.list?.choices ?? [],
+      await readStockRows(deps.db, target),
     );
 
   /** Brings in photos for the seller who waits longest. Returns how much was done, so the job asks again until it is none. */
@@ -297,6 +309,11 @@ export function createEbayListingPhotos(deps: {
     const { accountId, draftId } = claim;
     if (!addresses) return giveUp(claim, "not-listed");
     if (!addresses.length) return giveUp(claim, "no-photos");
+    if (
+      claim.matched &&
+      !(await matchedCards(claim)).some((card) => card.listingId === claim.listingId && card.draftId === draftId)
+    )
+      return giveUp(claim, "no-draft");
     // A photo the seller has since removed from the draft can come again, because they asked again.
     const brought: BroughtPhoto[] = claim.brought.filter(({ photoId }) =>
       draft.photos.some((photo) => photo.photoId === photoId),

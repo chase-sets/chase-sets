@@ -216,6 +216,134 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
     expect(s.drafts.get(draftOf(2))!.photos).toEqual([]);
   });
 
+  describe("for a slab added on its own, which the list of slabs never added", () => {
+    const slab = "6037232123";
+    type Change = { account?: string; status?: string; slab?: object | null };
+
+    /** An eBay listing in the seller's last list, and one draft here with the same grading company and number. */
+    async function single() {
+      const s = await shop(1);
+      const list = (card: number) =>
+        s.db.query(
+          `INSERT INTO channels_ebay_stock_runs (connection_id,account_id,stage,list,read_at)
+           VALUES ($1,$2,'ready',$3,now()) ON CONFLICT (connection_id) DO UPDATE SET list=$3`,
+          [
+            s.target.connectionId,
+            owner,
+            JSON.stringify({
+              choices: [{ listingId: number(card), title: "Card " + card, company: "CGC", certificate: slab }],
+            }),
+          ],
+        );
+      const listing = (listingId: string, { account = owner, status = "draft", slab: other = {} }: Change = {}) =>
+        s.db.query(
+          `INSERT INTO channels_listing_publication_facts (listing_id,account_id,inventory_item_id,catalog_item_id,
+             quantity_cap,selected_options,selected_option_key,listing_status,graded_card,updated_at,listing_stream_version)
+           VALUES ($1,$2,$3,'ci_1',1,'[]','',$4,$5,now(),1) ON CONFLICT (listing_id) DO UPDATE SET listing_status=$4`,
+          [
+            listingId,
+            account,
+            "inv_" + listingId,
+            status,
+            other && JSON.stringify({ gradingCompany: "cgc", certificationNumber: "#6037 232123", ...other }),
+          ],
+        );
+      await s.db.query("TRUNCATE channels_listing_publication_facts");
+      await list(9);
+      await listing("lst_goodra");
+      s.listed.set(number(9), [address(9, 1), address(9, 2)]);
+      s.drafts.set("lst_goodra", { open: true, room: 24, photos: [] });
+      const ids = async () => (await s.shown()).cards.map(({ listingId }) => listingId);
+      return { ...s, list, listing, ids };
+    }
+
+    it("offers its draft and brings its photos in", async () => {
+      const s = await single();
+      expect(await s.card(9)).toMatchObject({ draftId: "lst_goodra", certificate: slab, status: "none" });
+      expect(await s.ids()).toEqual([number(9), number(1)]);
+      await s.bring(9, 1);
+      expect(await s.run()).toBe(2);
+      expect(await s.card(9)).toMatchObject({ status: "done", missed: [] });
+      const { photos } = s.drafts.get("lst_goodra")!;
+      expect(photos.map(({ body }) => body)).toEqual([address(9, 1), address(9, 2)]);
+      expect(s.drafts.get(draftOf(1))!.photos.map(({ body }) => body)).toEqual([address(1, 1), address(1, 2)]);
+      const [front, back] = photos.map(({ photoId }) => photoId);
+      expect(await s.ask({ intent: "confirm", cards: [{ listingId: number(9), front, back }] })).toMatchObject({
+        unsaved: [],
+      });
+    });
+
+    it("offers nothing without exactly one listing here, a draft, with the same company and number", async () => {
+      const s = await single();
+      await s.listing("lst_other");
+      expect(await s.ids()).toEqual([number(1)]);
+      await expect(s.bring(9)).rejects.toEqual(refused("invalid-selection"));
+      await s.listing("lst_other", { status: "active" });
+      expect(await s.ids()).toEqual([number(1)]);
+      const changes: Change[] = [
+        { account: "acc_other" },
+        { status: "active" },
+        { slab: { gradingCompany: "PSA" } },
+        { slab: { gradingCompany: null } },
+        { slab: { certificationNumber: null } },
+        { slab: null },
+      ];
+      for (const change of changes) {
+        await s.db.query("TRUNCATE channels_listing_publication_facts");
+        await s.listing("lst_goodra", change);
+        expect(await s.ids(), JSON.stringify(change)).toEqual([number(1)]);
+      }
+      // Another seller's draft with the same number changes nothing, and neither does a withdrawn listing.
+      await s.db.query("TRUNCATE channels_listing_publication_facts");
+      await s.listing("lst_goodra");
+      await s.listing("lst_theirs", { account: "acc_other" });
+      await s.listing("lst_gone", { status: "withdrawn" });
+      expect(await s.ids()).toEqual([number(9), number(1)]);
+    });
+
+    it("shows a card once, with the draft the list gave it", async () => {
+      const s = await single();
+      await s.stock(9, "waiting");
+      expect(await s.ids()).toEqual([number(1)]);
+      await s.stock(9);
+      const { cards } = await s.shown();
+      expect(cards.filter(({ listingId }) => listingId === number(9))).toMatchObject([{ draftId: draftOf(9) }]);
+      // The same slab is on eBay again under another number, and its draft already belongs to the first.
+      await s.list(8);
+      await s.listing("lst_goodra", { status: "withdrawn" });
+      await s.listing(draftOf(9));
+      expect(await s.ids()).not.toContain(number(8));
+    });
+
+    it("adds nothing to a draft that was published, or lost its match, after the seller asked", async () => {
+      const s = await single();
+      await s.bring(9);
+      s.drafts.get("lst_goodra")!.open = false;
+      await s.run();
+      const { rows } = await s.db.query("SELECT status,reason FROM channels_ebay_listing_photos");
+      expect(rows).toEqual([{ status: "failed", reason: "closed" }]);
+      s.drafts.get("lst_goodra")!.open = true;
+      await s.bring(9);
+      await s.listing("lst_other");
+      expect(await s.run()).toBe(1);
+      expect(s.fetched).toEqual([]);
+      expect(s.drafts.get("lst_goodra")!.photos).toEqual([]);
+    });
+
+    it("keeps its request, and can be asked again after an older worker removed it", async () => {
+      const s = await single();
+      await s.bring(9);
+      // Off, the job only removes what is no longer kept.
+      await s.create({ enabled: false }).processListingPhotos();
+      expect(await s.card(9)).toMatchObject({ status: "waiting" });
+      await s.db.query(`DELETE FROM channels_ebay_listing_photos photos WHERE NOT EXISTS (SELECT 1
+        FROM channels_ebay_listing_stock stock WHERE stock.listing_id=photos.listing_id)`);
+      expect(await s.card(9)).toMatchObject({ status: "none" });
+      await s.bring(9);
+      await s.run();
+      expect(await s.card(9)).toMatchObject({ status: "done" });
+    });
+  });
   it("brings the photos of 25 cards in with one read of eBay", async () => {
     const s = await shop(maximumPhotoCards + 1);
     const cards = Array.from({ length: maximumPhotoCards }, (_, index) => index + 1);
