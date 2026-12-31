@@ -3,24 +3,13 @@ use super::{Error, Handler, column, query, whole};
 use crate::{
     selection::choices_json,
     snapshot::{Header, Mode, SourceRow},
+    statements::{COUNTS, shadow},
     validation::Validated,
 };
 use serde_json::{Map, Value, json};
 
 /// `held_reason` of a row that waits until the seller has reviewed its listing.
 const REVIEW: &str = "tcgplayer_listing_review";
-
-/// `isConnectorShadowSql`.
-macro_rules! shadow {
-    ($batch:literal) => {
-        concat!(
-            "EXISTS (
-  SELECT 1 FROM inventory_import_connector_shadows AS shadow_marker WHERE shadow_marker.batch_id = ",
-            $batch,
-            ")"
-        )
-    };
-}
 
 /// A job of the batch, of these kinds and in these states.
 macro_rules! job {
@@ -110,34 +99,6 @@ pub(crate) const COUNTED: &str = "UPDATE inventory_import_batches
          rejected_count = rejected_count + CASE WHEN $2 = 'rejected' THEN 1 ELSE 0 END,
          updated_at = now()
      WHERE batch_id = $1";
-/// `refreshBatchCounts`.
-pub(crate) const COUNTS: &str = concat!(
-    "UPDATE inventory_import_batches AS batch
-     SET total_count = counts.total_count,
-         accepted_count = counts.accepted_count,
-         rejected_count = counts.rejected_count,
-         committed_count = counts.committed_count,
-         status = CASE
-           WHEN ",
-    shadow!("batch.batch_id"),
-    " THEN 'expired'
-           WHEN counts.total_count > 0
-            AND counts.accepted_count > 0
-            AND counts.committed_count = counts.accepted_count THEN 'committed'
-           ELSE 'uploaded'
-         END,
-         updated_at = now()
-     FROM (
-       SELECT
-         COUNT(*)::integer AS total_count,
-         COUNT(*) FILTER (WHERE status IN ('accepted', 'committed'))::integer AS accepted_count,
-         COUNT(*) FILTER (WHERE status = 'rejected')::integer AS rejected_count,
-         COUNT(*) FILTER (WHERE status = 'committed')::integer AS committed_count
-       FROM inventory_import_batch_rows
-       WHERE batch_id = $1
-     ) AS counts
-     WHERE batch.batch_id = $1"
-);
 /// `getImportBatch`, whose status is that of its jobs as well as its rows.
 pub(crate) const BATCH: &str = concat!(
     "SELECT
