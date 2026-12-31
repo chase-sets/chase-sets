@@ -646,7 +646,7 @@ export const nativeApiContexts = {
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement"],
-  settlement: [],
+  settlement: ["identity"],
 };
 
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.

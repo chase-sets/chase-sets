@@ -67,21 +67,29 @@ pub async fn all(db: &Pool, whose: Option<&str>, query: &Query) -> Result<Answer
     ))
 }
 
-/// `GET /sessions/{id}`. One that is somebody else's is answered as one nobody has.
+/// `GET /sessions/{id}`
 pub async fn one(db: &Pool, whose: Option<&str>, id: &str) -> Result<Answer, Failed> {
-    let sql = format!("SELECT {COLUMNS} FROM {FROM} WHERE sessions.session_id = $1");
-    let row = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop();
-    Ok(told(whose, row))
+    let found = found(db, whose, id).await?;
+    Ok(found.map_or_else(missing, |row| Answer::ok(Value::Object(row))))
 }
 
-fn told(whose: Option<&str>, row: Option<Map<String, Value>>) -> Answer {
-    let is_theirs = |row: &Map<String, Value>| {
-        whose.is_none_or(|user| row.get("user_id").and_then(Value::as_str) == Some(user))
-    };
-    match row.filter(is_theirs) {
-        Some(row) => Answer::ok(Value::Object(row)),
-        None => Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND),
-    }
+/// `findManagedSession`: the sign-in a request names. One that is somebody else's is as one nobody has.
+pub async fn found(
+    db: &Pool,
+    whose: Option<&str>,
+    id: &str,
+) -> Result<Option<Map<String, Value>>, Failed> {
+    let sql = format!("SELECT {COLUMNS} FROM {FROM} WHERE sessions.session_id = $1");
+    let row = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop();
+    Ok(row.filter(|row| is_theirs(whose, row)))
+}
+
+pub fn missing() -> Answer {
+    Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND)
+}
+
+fn is_theirs(whose: Option<&str>, row: &Map<String, Value>) -> bool {
+    whose.is_none_or(|user| row.get("user_id").and_then(Value::as_str) == Some(user))
 }
 
 /// What holds a list to its rows, and the texts it binds. An empty text asks for nothing.
@@ -196,26 +204,19 @@ mod tests {
     }
 
     #[test]
-    fn somebody_else_s_sign_in_is_answered_as_one_nobody_has() {
-        let row = || {
-            let row = json!({ "session_id": "ses_2", "user_id": "usr_2" });
-            row.as_object().cloned()
-        };
-        assert_eq!(told(None, row()).status, StatusCode::OK);
-        assert_eq!(told(Some("usr_2"), row()).status, StatusCode::OK);
-        for (whose, row) in [
-            (Some("usr_1"), row()),
-            (Some(""), Some(Map::new())),
-            (Some("usr_1"), None),
-            (None, None),
-        ] {
-            let refused = told(whose, row);
-            assert_eq!(refused.status, StatusCode::NOT_FOUND);
-            assert_eq!(
-                refused.body.to_string(),
-                r#"{"error":{"code":"not_found","message":"Session not found."}}"#
-            );
-        }
+    fn somebody_else_s_sign_in_is_as_one_nobody_has() {
+        let row = json!({ "session_id": "ses_2", "user_id": "usr_2" });
+        let row = row.as_object().unwrap();
+        assert!(is_theirs(None, row));
+        assert!(is_theirs(Some("usr_2"), row));
+        assert!(!is_theirs(Some("usr_1"), row));
+        assert!(!is_theirs(Some(""), &Map::new()));
+        let missing = missing();
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            missing.body.to_string(),
+            r#"{"error":{"code":"not_found","message":"Session not found."}}"#
+        );
     }
 
     #[test]

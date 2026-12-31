@@ -52,6 +52,23 @@ pub fn of_role(role: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, permissions)| permissions)
 }
 
+/// The scopes of `AGENT_OAUTH_OPERATOR_SCOPE_FAMILY`.
+const OPERATOR_SCOPES: [&str; 2] = ["operations:read", "operations:write"];
+
+/// `normalizeAgentOAuthScopes` of what a grant says: each scope Auth knows, once and in order.
+pub fn scopes(granted: &Value) -> Vec<&'static str> {
+    let known = SCOPES.iter().map(|(scope, _)| *scope);
+    let known = known.chain(OPERATOR_SCOPES);
+    let is_granted = |scope: &&str| {
+        granted
+            .as_array()
+            .is_some_and(|all| all.iter().any(|one| one == scope))
+    };
+    let mut scopes: Vec<&str> = known.filter(is_granted).collect();
+    scopes.sort_unstable();
+    scopes
+}
+
 /// A grant's scopes, also those that are none.
 pub fn granted(scopes: &Value) -> impl Iterator<Item = &str> {
     scopes
@@ -82,22 +99,22 @@ pub struct User {
 
 /// The role's permissions, less the ones Auth withholds until the primary email is verified.
 pub fn of_member(role: &str, user: Option<&User>) -> Vec<&'static str> {
+    let mut held = of_role(role).to_vec();
     let withheld = withheld(role, user);
-    let granted = of_role(role).iter().copied();
-    granted
-        .filter(|permission| !withheld.contains(permission))
-        .collect()
+    held.retain(|permission| !withheld.contains(permission));
+    held
 }
 
-/// Those it withholds.
+/// Those of the role's permissions that Auth withholds.
 pub fn withheld(role: &str, user: Option<&User>) -> Vec<&'static str> {
-    if user.is_some_and(has_verified_email) {
-        return Vec::new();
-    }
-    let granted = of_role(role).iter().copied();
-    granted
-        .filter(|permission| NEED_A_VERIFIED_EMAIL.contains(permission))
-        .collect()
+    let mut withheld = of_role(role).to_vec();
+    withheld.retain(|permission| !is_verified(user) && NEED_A_VERIFIED_EMAIL.contains(permission));
+    withheld
+}
+
+/// `hasVerifiedEmailForCommerce`: a User without a row has proven nothing.
+pub fn is_verified(user: Option<&User>) -> bool {
+    user.is_some_and(has_verified_email)
 }
 
 /// `hasVerifiedEmailForCommerce` of a User the projection has. Only their own contact method for the
@@ -174,7 +191,9 @@ mod tests {
             "export const AGENT_OAUTH_OPERATOR_SCOPE_FAMILY = {",
             "} as const",
         );
-        assert_eq!(operator.matches("scope: \"").count(), 2);
+        let operators = operator.split("scope: \"").skip(1);
+        let operators: Vec<&str> = operators.map(|it| it.split('"').next().unwrap()).collect();
+        assert_eq!(operators, OPERATOR_SCOPES);
         assert_eq!(operator.matches("permissions: [],").count(), 2);
         let restricted = between(
             AUTH_CONTEXT_TS,
@@ -264,6 +283,24 @@ mod tests {
     }
 
     #[test]
+    fn a_grant_tells_each_scope_that_is_known_once_and_in_order() {
+        let granted = json!([
+            "offers:write",
+            "operations:read",
+            7,
+            "made:up",
+            "account:read",
+            "offers:write"
+        ]);
+        assert_eq!(
+            scopes(&granted),
+            ["account:read", "offers:write", "operations:read"]
+        );
+        assert!(scopes(&json!({ "0": "account:read" })).is_empty());
+        assert!(scopes(&json!("account:read")).is_empty());
+    }
+
+    #[test]
     fn an_agent_holds_nothing_its_member_does_not() {
         let scopes: Vec<&str> = SCOPES.iter().map(|(scope, _)| *scope).collect();
         let restricted = |user: Option<&User>| {
@@ -311,7 +348,7 @@ mod tests {
                 for permission in of_role(role) {
                     let open = verified || !NEED_A_VERIFIED_EMAIL.contains(permission);
                     assert_eq!(held.contains(permission), open, "{says}: {permission}");
-                    assert_eq!(withheld.contains(permission), !open, "{says}: {permission}");
+                    assert_ne!(withheld.contains(permission), open, "{says}: {permission}");
                 }
             }
         }

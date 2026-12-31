@@ -92,6 +92,12 @@ const crates = {
  * the database and counts them there too, which is what turns its streams on.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
+/**
+ * What the host asks Stripe with. It asks nothing without a secret key of its own, which no environment gives it, and
+ * then reads none of these for that, so giving it the key is what turns those requests on.
+ */
+const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
+const stripe = ["STRIPE_PUBLISHABLE_KEY", "STRIPE_CONNECT_ACCOUNTS_API", "STRIPE_CONNECT_WEBHOOK_SECRET"];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -310,7 +316,11 @@ describe("the platform API's native host in its pod", () => {
       ]),
     );
     expect(shared).toEqual(expect.arrayContaining(streams));
-    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !streams.includes(name))));
+    // Some contexts tell a browser the publishable key whether or not Stripe is asked.
+    const withheld = stripe.filter((name) => !some.includes(name));
+    const apart = [...streams, ...withheld];
+    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
+    expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
     // Streams stay with the TypeScript API, which counts them in that database.
     const isControlRead = Object.values(answered).flat().includes("control");
     expect(native.filter((name) => streams.includes(name)).sort()).toEqual(isControlRead ? streams : []);
