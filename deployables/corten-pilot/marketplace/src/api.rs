@@ -12367,6 +12367,11 @@ pub enum PairingState {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectorPairing {
     pub state: PairingState,
+    /// Which pairing this is, as Unpair names it back.
+    #[serde(default)]
+    pub pairing_id: Option<String>,
+    #[serde(default)]
+    pub revision: Option<u64>,
     /// When the waiting request ends.
     #[serde(default)]
     pub code_expires_at: Option<String>,
@@ -12910,6 +12915,9 @@ pub trait ChannelCalls {
     /// earlier request, a pairing that is no longer live or one whose grantor has left the account,
     /// and Channels refuses it with 409 while someone on the account has the extension paired.
     async fn request_connector_pairing(&self, id: &str) -> Result<PairingRequest, ApiError>;
+    /// End the pairing the seller was shown (`channels.manage`). Channels does nothing when it has
+    /// already ended, and refuses with 409 when another pairing has taken its place.
+    async fn unpair_connector(&self, id: &str, pairing_id: &str, revision: u64) -> Result<(), ApiError>;
     /// The providers this seller may connect in this deployment's environment (none without
     /// `channels.manage`).
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError>;
@@ -13011,6 +13019,13 @@ impl ChannelCalls for Caller<'_> {
         let path = format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing/code", segment(id));
         let body = serde_json::json!({ "keepPaired": true });
         Ok(self.write(self.request(Method::POST, &path, CHANNELS).json(&body)).await?.0)
+    }
+
+    async fn unpair_connector(&self, id: &str, pairing_id: &str, revision: u64) -> Result<(), ApiError> {
+        let path = format!("{CHANNEL_CONNECTIONS}/{}/connector-pairing/unpair", segment(id));
+        let body = serde_json::json!({ "pairingId": pairing_id, "revision": revision });
+        self.write::<serde::de::IgnoredAny>(self.request(Method::POST, &path, CHANNELS).json(&body)).await?;
+        Ok(())
     }
 
     async fn channel_providers(&self) -> Result<Vec<ChannelProvider>, ApiError> {

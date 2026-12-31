@@ -80,6 +80,24 @@ export async function completeReadWindow(
   return changed.rows.length === 1;
 }
 
+/**
+ * Whether a browser unpaired since may still be writing to TCGplayer. Its window outlasts its last lease, and nobody
+ * else can write before then.
+ */
+export async function earlierPairingHoldsWindow(
+  db: PgQueryable,
+  connectionId: string,
+  pairingId: string,
+  at: Date,
+): Promise<boolean> {
+  const held = await db.query(
+    `SELECT 1 FROM channel_connector_dispatch_windows
+     WHERE connection_id=$1 AND pairing_id<>$2 AND NOT completed AND not_before>$3`,
+    [connectionId, pairingId, at],
+  );
+  return held.rows.length > 0;
+}
+
 /** Whether order history held the connection's window last, so card details should go first now. */
 export async function historyReadLast(db: PgQueryable, connectionId: string): Promise<boolean> {
   const held = await db.query(

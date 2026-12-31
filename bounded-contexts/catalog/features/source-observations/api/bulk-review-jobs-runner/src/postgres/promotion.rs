@@ -40,9 +40,7 @@ use tokio::time::{sleep, timeout};
 use tokio_postgres::types::ToSql;
 
 mod alone;
-mod statements;
 pub use alone::keep_aliases;
-use statements::Statements;
 #[cfg(test)]
 mod tests;
 
@@ -345,7 +343,6 @@ impl apply::Fault for Fault {
 pub struct Catalog<'a, 'h> {
     handler: &'a mut Handler<'h>,
     context: &'a Context,
-    statements: Statements,
 }
 
 /// What became of the reference data of an observation.
@@ -368,7 +365,7 @@ pub async fn provide(
     profile: &Value,
     normalized: &Value,
 ) -> Result<Provided, Error> {
-    let mut catalog = Catalog::new(handler, context);
+    let mut catalog = Catalog { handler, context };
     let mut hierarchy = Hierarchy::new(&mut catalog, true);
     let found = hierarchy.resolve(profile, normalized, "").await;
     match (hierarchy.pause, found) {
@@ -407,7 +404,7 @@ impl Catalog<'_, '_> {
         sql: &'static str,
         binds: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<String>, Fault> {
-        let rows = self.read(sql, binds).await?;
+        let rows = self.handler.rows(sql, binds).await?;
         let ids: Result<_, Error> = rows.iter().map(|row| get(row, 0)).collect();
         Ok(ids?)
     }
@@ -444,7 +441,7 @@ impl Catalog<'_, '_> {
 
     async fn own(&self, keys: &BTreeSet<String>) -> Result<(), Fault> {
         for key in keys {
-            self.read(OWNER_LOCK, &[key]).await?;
+            self.handler.rows(OWNER_LOCK, &[key]).await?;
         }
         Ok(())
     }
@@ -467,8 +464,8 @@ impl Catalog<'_, '_> {
         }
         self.own(&keys).await?;
         let streams: Vec<_> = writes.iter().map(|write| write.stream.as_str()).collect();
-        self.run(HOLD_HEADS, &[&streams, &now()?]).await?;
-        let heads = self.read(READ_HEADS, &[&streams]).await?;
+        self.handler.run(HOLD_HEADS, &[&streams, &now()?]).await?;
+        let heads = self.handler.rows(READ_HEADS, &[&streams]).await?;
         if heads.len() != writes.len() {
             return Err(Error::Database.into());
         }
@@ -505,7 +502,7 @@ impl Reads for Catalog<'_, '_> {
         let mut history = Vec::new();
         loop {
             let from = count(history.len())? + 1;
-            let rows = self.read(STREAM, &[&stream, &from, &PAGE]).await?;
+            let rows = self.handler.rows(STREAM, &[&stream, &from, &PAGE]).await?;
             for (at, row) in (0..).zip(&rows) {
                 if let Some(refusal) = gap(stream, from, at, get(row, 0)?) {
                     return Err(refusal.into());
@@ -562,7 +559,7 @@ impl Records for Catalog<'_, '_> {
         open: bool,
     ) -> Result<Vec<(String, Value)>, Fault> {
         let binds: [&(dyn ToSql + Sync); 4] = [&of, &attribute, &value, &open];
-        let rows = self.read(ATTRIBUTED, &binds).await?;
+        let rows = self.handler.rows(ATTRIBUTED, &binds).await?;
         let read = |row| {
             let attributes: Option<Value> = get(row, 1)?;
             Ok((get(row, 0)?, attributes.unwrap_or_else(|| json!({}))))
@@ -602,7 +599,7 @@ impl set_keys::Reads for Catalog<'_, '_> {
             .iter()
             .map(|bind| bind as &(dyn ToSql + Sync))
             .collect();
-        let rows = self.read(sql, &binds).await?;
+        let rows = self.handler.rows(sql, &binds).await?;
         let rows: Result<_, Error> = rows
             .iter()
             .map(|row| Ok(get::<Option<Value>>(row, 0)?.unwrap_or_default()))
@@ -613,7 +610,7 @@ impl set_keys::Reads for Catalog<'_, '_> {
     /// One after another, as a handler sends no message of several.
     async fn batch(&mut self, sql: &'static str) -> Result<(), Fault> {
         for statement in sql.split(';') {
-            self.run(statement, &[]).await?;
+            self.handler.run(statement, &[]).await?;
         }
         Ok(())
     }
@@ -663,7 +660,7 @@ impl Items for Catalog<'_, '_> {
             art,
         } = asked;
         let binds: [&(dyn ToSql + Sync); 5] = [&items, &provider, &item, &link, &art];
-        let rows = self.read(PRINTS, &binds).await?;
+        let rows = self.handler.rows(PRINTS, &binds).await?;
         let read = |row| {
             let art: Option<Value> = get(row, 3)?;
             Ok(Print {
@@ -684,7 +681,7 @@ impl Ids for Catalog<'_, '_> {
     async fn active(&mut self, keys: &[(Table, &str)]) -> Result<Vec<Option<String>>, Fault> {
         let (tables, keys): (Vec<_>, Vec<_>) =
             keys.iter().map(|(table, key)| (table.name(), *key)).unzip();
-        let rows = self.read(ACTIVE, &[&tables, &keys]).await?;
+        let rows = self.handler.rows(ACTIVE, &[&tables, &keys]).await?;
         let ids: Result<_, Error> = rows.iter().map(|row| get(row, 0)).collect();
         Ok(ids?)
     }
@@ -701,14 +698,14 @@ impl Store for Catalog<'_, '_> {
         }
         let asked = Instant::now();
         let mut failures: Vec<String> = Vec::new();
-        let rows = self.read(ENVIRONMENT, &[]).await?;
+        let rows = self.handler.rows(ENVIRONMENT, &[]).await?;
         if !get::<bool>(rows.first().ok_or(Error::Database)?, 0)? {
             failures.push("environment-drift".into());
         }
         for (name, of, body) in FUNCTIONS {
             let signature = format!("{name}({of})");
             let binds: [&(dyn ToSql + Sync); 3] = [&signature, &of, &body];
-            let rows = self.read(FUNCTION, &binds).await?;
+            let rows = self.handler.rows(FUNCTION, &binds).await?;
             let failure = match rows.first() {
                 None => "function-missing",
                 Some(row) if get::<Option<bool>>(row, 0)? != Some(true) => "function-drift",
@@ -720,7 +717,7 @@ impl Store for Catalog<'_, '_> {
             failures.push(format!("{failure}:{name}"));
         }
         for (name, definition) in INDEXES {
-            let rows = self.read(INDEX, &[&name, &definition]).await?;
+            let rows = self.handler.rows(INDEX, &[&name, &definition]).await?;
             let [row] = rows.as_slice() else {
                 failures.push(format!("index-missing:{name}"));
                 continue;
@@ -742,7 +739,7 @@ impl Store for Catalog<'_, '_> {
     }
 
     async fn versions(&mut self, provider: &str) -> Result<Vec<Version>, Fault> {
-        let rows = self.read(VERSIONS, &[&small(provider)]).await?;
+        let rows = self.handler.rows(VERSIONS, &[&small(provider)]).await?;
         let mut versions = Vec::new();
         for row in &rows {
             versions.push(Version::read(Row {
@@ -761,7 +758,7 @@ impl Store for Catalog<'_, '_> {
     }
 
     async fn hold(&mut self) -> Result<(), Fault> {
-        self.run(HOLD, &[]).await?;
+        self.handler.run(HOLD, &[]).await?;
         Ok(())
     }
 
@@ -772,7 +769,7 @@ impl Store for Catalog<'_, '_> {
         parts: usize,
     ) -> Result<Vec<Value>, Fault> {
         let (from, parts) = (count(from)?, count(parts)?);
-        let rows = self.read(PARTS, &[&stream, &from, &parts]).await?;
+        let rows = self.handler.rows(PARTS, &[&stream, &from, &parts]).await?;
         let read = |row| Ok(get::<Option<Value>>(row, 0)?.unwrap_or_default());
         let read: Result<_, Error> = rows.iter().map(read).collect();
         Ok(read?)
@@ -799,12 +796,12 @@ impl Store for Catalog<'_, '_> {
 
     /// Whoever looks again once a stream moved holds none of them. It may wait for other appends.
     async fn write(&mut self, writes: &[Write]) -> Result<bool, Fault> {
-        self.run(LOCKING, &[]).await?;
+        self.handler.run(LOCKING, &[]).await?;
         let is_as_decided = self.lock(writes).await?;
         if !is_as_decided {
-            self.run(UNLOCKED, &[]).await?;
+            self.handler.run(UNLOCKED, &[]).await?;
         }
-        self.run(LOCKED, &[]).await?;
+        self.handler.run(LOCKED, &[]).await?;
         if !is_as_decided {
             return Ok(false);
         }
@@ -1102,7 +1099,10 @@ impl Asked {
         let (true, Ok(context)) = (self.of.is_promotion(), &self.context) else {
             return Ok(None);
         };
-        let mut catalog = Catalog::new(&mut *held, context);
+        let mut catalog = Catalog {
+            handler: &mut *held,
+            context,
+        };
         let told = single::recovered(&mut catalog, &self.id);
         Ok(told.await.map_err(stored)?)
     }
@@ -1123,7 +1123,10 @@ impl Asked {
         if rest.is_none() && settings.windows && !bound(held, &self.job).await? {
             return self.end(lane, held, self.failed(UNBOUND)).await;
         }
-        let mut catalog = Catalog::new(&mut *held, context);
+        let mut catalog = Catalog {
+            handler: &mut *held,
+            context,
+        };
         let rest = rest.as_deref().cloned();
         let step = match &self.of {
             Of::Candidate { reason } => {
