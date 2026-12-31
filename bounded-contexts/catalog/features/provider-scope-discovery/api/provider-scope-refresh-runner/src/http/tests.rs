@@ -221,11 +221,11 @@ async fn one_provider_s_client_asks_nobody_else() {
         (vec![to("/api.scryfall.com/moved"), ok("[]")], Ok(200)),
         (
             vec![to("/cards.example.test/moved")],
-            Err(Unread::Refused(302)),
+            Err(Unread::Refused(302, Duration::ZERO)),
         ),
         (
             vec![to("/api.scryfall.com.example.test/moved")],
-            Err(Unread::Refused(302)),
+            Err(Unread::Refused(302, Duration::ZERO)),
         ),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -340,6 +340,33 @@ async fn no_more_is_read_than_is_kept() {
 }
 
 #[tokio::test]
+async fn a_refusal_says_how_long_the_provider_asks_to_be_left_alone() {
+    for (header, seconds) in [
+        ("", 0),
+        ("Retry-After: 7\r\n", 7),
+        ("Retry-After: 0\r\n", 0),
+        ("Retry-After: 1.5\r\n", 0),
+        ("Retry-After: soon\r\n", 0),
+        ("Retry-After: Sun, 06 Nov 1994 08:49:37 GMT\r\n", 0),
+        ("Retry-After: 99999999999999999999999\r\n", u64::MAX),
+    ] {
+        let (listener, providers) = listening().await;
+        let does = vec![says("503 Service Unavailable", header, "{}")];
+        let (read, _) = tokio::join!(
+            providers.read(SETS, 9, Instant::now() + LIMIT, |_| false),
+            stand_in(listener, does)
+        );
+        let expected = Unread::Refused(503, Duration::from_secs(seconds));
+        assert_eq!(read, Err(expected), "{header}");
+    }
+    let since = |seconds| Some(Duration::from_secs(seconds));
+    assert_eq!(date("Sun, 06 Nov 1994 08:49:37 GMT"), since(784_111_777));
+    assert_eq!(date("Fri, 01 Jan 2100 00:00:00 GMT"), since(4_102_444_800));
+    assert_eq!(date("Sun, 06 Now 1994 08:49:37 GMT"), None);
+    assert_eq!(date("Sun, 06 Nov 1994 08:49:37 CET"), None);
+}
+
+#[tokio::test]
 async fn a_reader_says_how_much_it_takes_and_what_it_asks_for_again() {
     let short = Says("HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n[".into());
     let created = says("201 Created", "", "{}");
@@ -348,7 +375,12 @@ async fn a_reader_says_how_much_it_takes_and_what_it_asks_for_again() {
     for (does, longest, again, expected) in [
         (vec![created], 2, false, Ok((201, b"{}".to_vec()))),
         (vec![ok("{}")], 1, false, Err(Unread::Endless)),
-        (vec![missing], 9, true, Err(Unread::Refused(404))),
+        (
+            vec![missing],
+            9,
+            true,
+            Err(Unread::Refused(404, Duration::ZERO)),
+        ),
         (
             vec![short],
             9,

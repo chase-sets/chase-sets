@@ -42,6 +42,7 @@ const STAGES: ReadonlySet<string> = new Set(["before", "lease", "run", "after", 
 const CAUSES: ReadonlySet<string> = new Set([
   "deadline",
   "overrun",
+  "waiting",
   "refused",
   "host",
   "not-run",
@@ -72,7 +73,7 @@ export function scheduledGroupLine(name: string, dispatch: ProjectionDispatch): 
  * over it what happened. Each group's `pump` hands that to the same functions its dispatch
  * pump would have called, so logs, metrics and alerts read as they did.
  *
- * A connection that ends, for whatever reason, is opened again after a while. The group whose
+ * A connection that ends, for whatever reason, is opened again after a while. Each group whose
  * turn it cut off counts as failed at once, and every group when that takes over a minute:
  * nothing polls them.
  */
@@ -82,6 +83,8 @@ export function createNativeProjectionSchedule(
     /** What the host must attest to be asked. */
     fingerprint: string;
     pollIntervalMs: number;
+    /** `small`: a group with little to do may have its turn beside another's; `one` at a time by default. */
+    turns?: "one" | "small";
     /** Every pass the host ran, including those this worker asked for itself. */
     onRan?: (group: string, run: NativeScheduleRun) => void;
     /**
@@ -113,9 +116,9 @@ export function createNativeProjectionSchedule(
   let running: Promise<void> | undefined;
   let failures = 0;
   let heardAt = clock();
-  // When a schedule last ran, and the group whose pass or recovery step was under way then.
+  // When a schedule last ran, and the groups whose pass or recovery step was under way then.
   let servedAt = clock();
-  let turning: Group | undefined;
+  const turning = new Map<string, Group>();
   let unread: readonly string[] = [];
   // The contexts not yet seen to answer the host's passes, unknown until its first schedule starts,
   // and those its looks have not read yet, unknown until it has looked at each.
@@ -147,12 +150,12 @@ export function createNativeProjectionSchedule(
   }
 
   /** With how far the group got as last told, by which the alert tells a slow one from a stuck one. */
-  function passFailed(group: Group) {
-    tell(() => group.onPass?.("failed", (group.observed?.status ?? group.dispatch.group.getStatus()).subscriptions));
+  function passed(group: Group, step: "completed" | "failed") {
+    tell(() => group.onPass?.(step, (group.observed?.status ?? group.dispatch.group.getStatus()).subscriptions));
   }
 
   function fail(group: Group, failure: PassFailure) {
-    if (failure.stage !== "readiness") passFailed(group);
+    if (failure.stage !== "readiness") passed(group, "failed");
     tell(() => group.onFailure(failure));
   }
 
@@ -166,7 +169,7 @@ export function createNativeProjectionSchedule(
         return tell(() => group.onRecovery?.(outcome, new ProjectionRebuildBlockedError(status)));
       }
       case "failed":
-        passFailed(group);
+        passed(group, "failed");
         return tell(() => group.onRecovery?.(outcome, new Error(String(reason))));
       default:
         throw new Error("Unknown schedule recovery.");
@@ -201,21 +204,19 @@ export function createNativeProjectionSchedule(
         return tell(() => input.onRefused?.(refused, misconfigured));
       }
     }
-    if (event.event === "turn" && event.group === undefined) {
-      turning = undefined;
-      return;
-    }
     const name = String(event.group);
     const group = groups.get(name);
     if (!group) throw new Error("Unknown scheduled group.");
     switch (event.event) {
       case "turn":
-        turning = group;
+        if (event.over === true) turning.delete(name);
+        else if (event.over === false) turning.set(name, group);
+        else throw new Error("Unknown schedule turn.");
         return;
       case "status":
         return observe(group, event.status as ContextProjectionGroupStatus);
       case "completed":
-        return tell(() => group.onPass?.("completed"));
+        return passed(group, "completed");
       case "failed":
         if (!STAGES.has(String(event.stage)) || !CAUSES.has(String(event.cause)))
           throw new Error("Unknown schedule failure.");
@@ -247,7 +248,10 @@ export function createNativeProjectionSchedule(
     heardAt = clock();
     const connection = input.port.run(
       input.fingerprint,
-      [...[...groups.values()].map((group) => group.line), JSON.stringify({ start: { pollMs: input.pollIntervalMs } })],
+      [
+        ...[...groups.values()].map((group) => group.line),
+        JSON.stringify({ start: { pollMs: input.pollIntervalMs, turns: input.turns ?? "one" } }),
+      ],
       (line) => {
         heardAt = clock();
         if (started) {
@@ -295,9 +299,9 @@ export function createNativeProjectionSchedule(
       const [refused, group] = answer?.split(" ", 2) ?? [];
       if (answer === undefined) tell(() => input.onConnection?.("lost"));
       else if (refused === "refused") tell(() => input.onConnection?.("refused", group));
-      // The host ended during its turn, and may have because of it.
-      if (turning) fail(turning, { stage: "run", cause: "host" });
-      turning = undefined;
+      // The host ended during their turns, and may have because of one of them.
+      for (const group of turning.values()) fail(group, { stage: "run", cause: "host" });
+      turning.clear();
       if (refused === "refused" || clock() - servedAt >= UNSERVED_LIMIT_MS)
         for (const group of groups.values())
           fail(group, { stage: "attest", cause: refused === "refused" ? "refused" : "host" });

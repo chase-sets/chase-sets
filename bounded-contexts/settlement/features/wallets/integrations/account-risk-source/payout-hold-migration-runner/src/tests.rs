@@ -107,7 +107,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../api/payout-review-hold-runtime.ts"),
             "",
             "",
-            0xb33a_2953_5393_4c64,
+            0x33c2_c571_2c57_2d46,
         ),
         (
             include_str!("../../../../domain/payout-review-hold.ts"),

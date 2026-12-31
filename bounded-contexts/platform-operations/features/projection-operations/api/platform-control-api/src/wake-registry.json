@@ -433,6 +433,7 @@
           "checkout:checkout.payment-summary-projection",
           "fulfillment:fulfillment-payment-dispute-source-projection",
           "fulfillment:fulfillment-payment-fraud-source-projection",
+          "marketplace:marketplace-seller-metrics-payment-dispute-source-projection",
           "marketplace:marketplace.buyer-payment-instrument-projection",
           "notifications:notifications-payment-dispute-outbox-projection",
           "ordering:ordering-order-money-timeline-projection",
@@ -448,6 +449,7 @@
           "platform-operations:seller-compliance-sales-projection",
           "platform-operations:support-affected-line-amount-projection",
           "platform-operations:support-order-refund-source-projection",
+          "platform-operations:support-payment-dispute-source-projection",
           "pricing:pricing-market-trades-projection",
           "pricing:pricing-shipping-evidence-projection",
           "settlement:settlement-account-risk-source-projection",
@@ -566,9 +568,9 @@
   },
   "migration": {
     "summary": {
-      "projectionCount": 219,
+      "projectionCount": 221,
       "statusCounts": [
-        { "status": "push-enabled", "count": 164 },
+        { "status": "push-enabled", "count": 166 },
         { "status": "push-eligible", "count": 55 },
         { "status": "disabled", "count": 0 },
         { "status": "opted-out", "count": 0 }
@@ -2334,6 +2336,19 @@
         "optOutReviewBy": null
       },
       {
+        "projectionKey": "marketplace:marketplace-seller-metrics-payment-dispute-source-projection",
+        "targetContextName": "marketplace",
+        "projectionName": "marketplace-seller-metrics-payment-dispute-source-projection",
+        "owner": "Marketplace",
+        "status": "push-enabled",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 1,
+        "sourceContextNames": ["payments"],
+        "consumesDurableWakeIntents": true,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
         "projectionKey": "marketplace:marketplace-seller-metrics-shipment-source-projection",
         "targetContextName": "marketplace",
         "projectionName": "marketplace-seller-metrics-shipment-source-projection",
@@ -2975,6 +2990,19 @@
         "sourceContextCount": 1,
         "enabledSourceContextCount": 1,
         "sourceContextNames": ["ordering"],
+        "consumesDurableWakeIntents": true,
+        "optOutReason": null,
+        "optOutReviewBy": null
+      },
+      {
+        "projectionKey": "platform-operations:support-payment-dispute-source-projection",
+        "targetContextName": "platform-operations",
+        "projectionName": "support-payment-dispute-source-projection",
+        "owner": "Platform Operations",
+        "status": "push-enabled",
+        "sourceContextCount": 1,
+        "enabledSourceContextCount": 1,
+        "sourceContextNames": ["payments"],
         "consumesDurableWakeIntents": true,
         "optOutReason": null,
         "optOutReviewBy": null

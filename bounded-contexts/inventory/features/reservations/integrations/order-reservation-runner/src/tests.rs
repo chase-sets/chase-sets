@@ -201,7 +201,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../holds/api/order-dispatch-workflow.ts"),
             "",
             "",
-            0x03a9_0812_17d3_371d,
+            0x1b64_b39c_c552_b701,
         ),
         (
             holding,
@@ -219,7 +219,7 @@ fn the_rules_are_the_incumbent_text() {
             index,
             "\"ordering.inventory-order-reservation-workflow\"",
             "\"fulfillment.inventory-fulfillment-restock-workflow\"",
-            0xbb32_5f6e_3d9e_6327,
+            0xd088_5e2f_a970_ab0a,
         ),
         (workflow, "", "", 0x3e60_8e00_4beb_c0d1),
         (
@@ -733,6 +733,32 @@ fn a_release_keeps_what_the_reservation_confirmed() {
 }
 
 #[test]
+fn only_an_order_lost_to_a_dispute_while_packed_keeps_its_units_out_of_stock() {
+    let packed = |members: Value| {
+        let mut row = order(CANCELLED, json!([asked(json!({}))]));
+        row.payload["cancelledAt"] = AT.into();
+        row.payload = merged(row.payload, members);
+        cancelling(&row, json!({}), |request| request.packed())
+    };
+    let lost =
+        |since: Value| json!({ "reason": "payment-dispute-lost", "packingStartedAt": since });
+    assert_eq!(packed(lost(json!(AT))), Ok(Some(AT.to_owned())));
+    assert_eq!(
+        packed(json!({ "reason": "payment-dispute-lost" })),
+        Ok(None)
+    );
+    for unpacked in [json!(null), json!("")] {
+        assert_eq!(packed(lost(unpacked)), Ok(None));
+    }
+    for reason in ["payment-deadline", "seller-cannot-fulfill"] {
+        let other = json!({ "reason": reason, "packingStartedAt": AT });
+        assert_eq!(packed(other), Ok(None));
+    }
+    let untimed = merged(lost(json!(AT)), json!({ "cancelledAt": "soon" }));
+    assert!(packed(untimed).is_err());
+}
+
+#[test]
 fn stock_that_already_left_opens_one_restock_decision() {
     let mut row = order(CANCELLED, json!([asked(json!({ "quantity": 9 }))]));
     row.payload["orderId"] = "ord_1".into();
@@ -1118,7 +1144,7 @@ fn only_the_sellers_active_order_hold_leaves() {
 fn a_consumption_lowers_the_item_and_ends_the_hold_as_one_pair() {
     let history = [fact(PLACED, for_order(json!({})))];
     let leaving = dispatch::leaving(&history, "acc_1").unwrap().unwrap();
-    let [item, hold] = leaving.consume("hld_1", AT, 7, 3);
+    let [item, hold] = leaving.consume("hld_1", dispatch::Ends::shipped(AT), 7, 3);
     assert_eq!(
         (item.stream.as_str(), item.loaded),
         ("inventory.item-itm_1", 7)

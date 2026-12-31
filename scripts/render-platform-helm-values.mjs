@@ -395,7 +395,6 @@ export const doksProductionNativeProjectionGroups = [
   "listing-picture",
   "policy-terms",
   "seller-evidence",
-  "channel-catalog",
   "channel-stock",
   "channel-listing",
   "channel-state",
@@ -492,10 +491,12 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  // Only staging lists `collision-case`, after the other group of support cases.
-  ...doksProductionNativeProjectionGroups.flatMap((group) =>
-    group === "shipment-source" ? [group, "collision-case"] : group,
-  ),
+  // Only staging lists `collision-case`, after the other group of support cases, and `channel-catalog`: the host
+  // refuses a group whose subscription version was raised until its new checkpoint is there, and production has none.
+  ...doksProductionNativeProjectionGroups.flatMap((group) => {
+    if (group === "channel-stock") return ["channel-catalog", group];
+    return group === "shipment-source" ? [group, "collision-case"] : group;
+  }),
   // Sign-in emails.
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
@@ -578,6 +579,9 @@ export const doksStagingNativeJobs = [
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
 // The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
 export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", value: "native" }];
+// That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
+// sessions than the widest group does alone, so the connection envelope stays.
+export const doksStagingWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -587,6 +591,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
+  ...doksStagingWorkerNativeTurnsEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -641,12 +646,15 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 }
 
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
-// databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
+// databases it reads (`reads` in the context's crate), `control` being the platform's own. Taking one out hands
+// it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
+// host does not start.
 export const nativeApiContexts = {
   channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
+  marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement", "identity"],
@@ -701,9 +709,18 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  // Only its mount `notification-webhooks`, which nothing names yet, reads it.
+  notifications: ["SES_EVENT_TOPIC_ARN"],
+  marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
   ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
+
+/** The setting that says where a context's database is, or the platform's own. */
+const nativeApiDatabase = (context) =>
+  context === "control"
+    ? "PLATFORM_CONTROL_DATABASE_URL"
+    : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
 // Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API
 // (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
@@ -731,7 +748,7 @@ function nativeApiSettings(contexts, more) {
     "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
     "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     ...[...own].sort(),
-    ...[...databases].sort().map((context) => `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`),
+    ...[...databases].sort().map(nativeApiDatabase),
   ];
 }
 
@@ -765,6 +782,8 @@ function nativeApiHostOf(contexts, except = [], more = []) {
       env: {
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
+        // Streams stay with the TypeScript API until they are turned on by themselves.
+        ...(Object.values(contexts).flat().includes("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
       componentEnv: nativeApiSettings(contexts, more),
     },
@@ -1257,6 +1276,12 @@ export function renderPlatformHelmProductionValues(options = {}) {
   return `${renderYaml(buildPlatformHelmProductionValues(options))}\n`;
 }
 
+const previewApiEnvOverrides = {
+  // As on staging and production, so that a preview's smoke can pause an Offer. Admission refuses until the workers of
+  // the preview read those events.
+  CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+};
+
 export function buildPlatformHelmPreviewValues(options = {}) {
   const previewWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
@@ -1278,7 +1303,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
           name,
           {
             resources: previewResources(name),
-            ...(name === "platform-api" ? nativeApiPreviewHost : {}),
+            ...(name === "platform-api" ? { envOverrides: previewApiEnvOverrides, ...nativeApiPreviewHost } : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
           },
         ]),

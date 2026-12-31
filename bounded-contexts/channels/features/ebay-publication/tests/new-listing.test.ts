@@ -50,7 +50,13 @@ function facts(
   offer: Partial<Listing["offer"]> = {},
   changes: Partial<Omit<NewListingFacts, "listing">> & Partial<Listing> = {},
 ): NewListingFacts {
-  const { inventoryItemId = "itm_01-A", storageLocationId = "storage-1", products = ["567"], ...listing } = changes;
+  const {
+    inventoryItemId = "itm_01-A",
+    storageLocationId = "storage-1",
+    products = ["567"],
+    ebayGameCategories,
+    ...listing
+  } = changes;
   const base = synthetic.listing as Listing;
   return {
     listing: {
@@ -70,6 +76,7 @@ function facts(
     inventoryItemId,
     storageLocationId,
     products,
+    ebayGameCategories,
   };
 }
 const graded = (certificationNumber: string | null) =>
@@ -146,6 +153,64 @@ describe("a card eBay does not have yet", () => {
     [categories.lorcanaCardPrints, "Disney Lorcana"],
   ])("names the game Catalog files it under (%s)", (category, game) => {
     expect(ready(facts({ categoryIds: ["another", category] })).aspects.Game).toEqual([game]);
+  });
+
+  it("uses the operator's Catalog game name for a category outside the legacy set", () => {
+    expect(
+      ready(
+        facts(
+          { categoryIds: ["category-flesh-and-blood"] },
+          {},
+          { ebayGameCategories: [{ categoryId: "category-flesh-and-blood", gameName: " Flesh and Blood " }] },
+        ),
+      ).aspects.Game,
+    ).toEqual(["Flesh and Blood"]);
+  });
+
+  it("keeps the legacy game while its category fact has no operator name", () => {
+    expect(
+      ready(
+        facts(
+          { categoryIds: [categories.pokemonTcg] },
+          {},
+          {
+            ebayGameCategories: [{ categoryId: categories.pokemonTcg, gameName: null }],
+          },
+        ),
+      ).aspects.Game,
+    ).toEqual(["Pokémon TCG"]);
+  });
+
+  it("lets an operator's name replace the legacy fallback for that category", () => {
+    expect(
+      ready(
+        facts(
+          { categoryIds: [categories.pokemonTcg] },
+          {},
+          {
+            ebayGameCategories: [{ categoryId: categories.pokemonTcg, gameName: "Pokémon Trading Cards" }],
+          },
+        ),
+      ).aspects.Game,
+    ).toEqual(["Pokémon Trading Cards"]);
+  });
+
+  it("refuses a card whose categories name two different eBay games", () => {
+    expect(
+      judgeNewEbayListing(
+        scope,
+        facts(
+          { categoryIds: ["one", "two"] },
+          {},
+          {
+            ebayGameCategories: [
+              { categoryId: "one", gameName: "Flesh and Blood" },
+              { categoryId: "two", gameName: "Digimon Card Game" },
+            ],
+          },
+        ),
+      ),
+    ).toEqual(problem("game"));
   });
 });
 

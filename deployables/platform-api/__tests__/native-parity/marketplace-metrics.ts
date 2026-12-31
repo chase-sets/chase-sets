@@ -5,7 +5,7 @@ import { everywhere, inForce } from "./marketplace-offer-changes";
 import { agents } from "./marketplace-offers";
 import type { Row } from "./marketplace-words";
 import { expected, unread } from "./payments-reads";
-import { ago, day, hour } from "./times";
+import { ago, day, hour, minute } from "./times";
 
 /** What was counted of the owner is of now, and of the stranger so old that it is counted again. */
 const { owner, stranger, recovery } = accounts;
@@ -108,12 +108,34 @@ const requests: readonly Row[] = (
   updated_at: ago(hour),
 }));
 
+/** What disputes of their payments changed: two sent late were held until then, and one was cancelled while it was. */
+const disputed = (age: number, n: number, state: string, from: number | null, until: number | null): Row => ({
+  order_id: id("ord", 1_100 + age),
+  provider_dispute_id: `dp_${age}_${n}`,
+  state,
+  disputed_at: from === null ? null : ago(from),
+  reported_at: ago(hour),
+  ended_at: until === null ? null : ago(until),
+});
+const disputes: readonly Row[] = [
+  disputed(5, 1, "won", 5 * day, 4 * day - 2 * hour),
+  disputed(6, 1, "won", 6 * day, 5 * day),
+  // An inquiry holds nothing, one that is lost gives no more time, and neither does one that ended after it was sent.
+  disputed(4, 1, "won", null, 3 * day),
+  disputed(3, 1, "lost", 3 * day, 2 * day),
+  disputed(41, 1, "won", 41 * day, 39 * day),
+  // The seller cancelled one while a dispute held it, and another after that was won.
+  disputed(10, 1, "open", 10 * day, null),
+  disputed(42, 1, "won", 42 * day, 42 * day - minute),
+];
+
 export async function seedMetrics(db: PgTransactionalPool) {
   for (const [table, rows] of [
     ["marketplace_seller_metrics_summary_pages", summaries],
     ["marketplace_seller_metrics_order_sources", orders],
     ["marketplace_seller_metrics_shipment_sources", shipments],
     ["marketplace_seller_metrics_support_request_sources", requests],
+    ["marketplace_seller_metrics_payment_disputes", disputes],
   ] as const)
     for (const row of rows) await insert(db, table, row);
 }
@@ -173,16 +195,16 @@ export async function sellerMetrics(bench: Bench) {
   // Without a policy the one compiled in counts, which shows a buyer nothing.
   for (const caller of ["owner", "viewer"] as const)
     await own("by the policy compiled in", caller, [90, 20, "0.0500", 10, "0.9000", 2, "0.0200", 1]);
-  await own("by the policy compiled in", "stranger", [90, 15, "0.1333", 9, "0.6667", 2, "0.1333", 1]);
+  await own("by the policy compiled in", "stranger", [90, 15, "0.0667", 9, "0.7778", 2, "0.1333", 1]);
   await own("by the policy compiled in", "recovery", [0, 0, null, 0, null, 0, null, 0]);
   for (const account of everyone) await shown("by the policy compiled in", account, nothing);
 
   await inForce(bench, policyKey, policy());
   await own("under a shorter policy", "owner", [90, 20, "0.0500", 10, "0.9000", 2, "0.0200", 1]);
-  await own("under a shorter policy", "stranger", [30, 11, "0.0909", 8, "0.2500", 1, "0.0909", 1]);
+  await own("under a shorter policy", "stranger", [30, 11, "0.0000", 8, "0.3750", 1, "0.0909", 1]);
   for (const [account, right] of [
     [owner, [true, true, true]],
-    [stranger, [null, false, false]],
+    [stranger, [null, true, false]],
     [recovery, nothing],
     ["nobody", nothing],
     [sellers.few, nothing],
@@ -195,12 +217,12 @@ export async function sellerMetrics(bench: Bench) {
 
   await inForce(bench, policyKey, policy({ minDisplayOrderCount: 1 }));
   await shown("with a least of one", sellers.few, [true, true, true]);
-  await shown("with a least of one", stranger, [false, false, false]);
+  await shown("with a least of one", stranger, [false, true, false]);
   await inForce(bench, policyKey, policy({ minDisplayOrderCount: 1_000 }));
   for (const account of everyone) await shown("with a least of a thousand", account, nothing);
   await inForce(bench, policyKey, policy({ buyerFacingChipsEnabled: false }));
   for (const account of everyone) await shown("while buyers are told nothing", account, nothing);
-  await own("while buyers are told nothing", "stranger", [30, 11, "0.0909", 8, "0.2500", 1, "0.0909", 1]);
+  await own("while buyers are told nothing", "stranger", [30, 11, "0.0000", 8, "0.3750", 1, "0.0909", 1]);
 
   // Of a policy that cannot be read only what was counted already is told.
   for (const [name, value, typescript] of [

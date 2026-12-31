@@ -44,6 +44,11 @@ runs:
         # the same key; scripts/ci-gate-plan.test.mjs keeps the two equal.
         key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
 
+    # Cargo compares only file times. A build saved after this job's checkout would pass for a build of its files.
+    - name: Make the checked-out files newer than the restored build
+      shell: bash
+      run: git ls-files -z | xargs -0 touch -c -h
+
     - name: Rust toolchain and the Corten CLI at the pinned revision
       shell: bash
       env:

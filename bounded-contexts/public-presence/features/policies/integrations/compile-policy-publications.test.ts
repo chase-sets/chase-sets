@@ -613,6 +613,7 @@ describe("public policy corpus compiler", () => {
     // Re-derived for the moved Wallet Adjustment citations and the review note that an approver's own account is
     // refused too, once each approver approves in their own session.
     // Re-derived for citing the Stripe charge, the transfer and the seller's fees by name instead of by line.
+    // Re-derived for the review note that every account of an operator is refused, not only the signed-in one.
     // Re-derived for citing the rest of the Terms' evidence by name instead of by line. The baseline still reverts
     // the developer-manifest citation, now from its two names, to the stale lines 15 and 25-29.
     // Re-derived for citing the Market-Following Offer Target entry by name inside its open question.
@@ -621,7 +622,7 @@ describe("public policy corpus compiler", () => {
     // in place of the line that imports its type.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:069b9b36286a1d3ee8df127abe721340f91c57f58481629234295b2bbac1da21");
+    ).toBe("sha256:2517559f0ec01665292187d42f9bf9713e38ec46b6bcef4be794e2cbb9566338");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

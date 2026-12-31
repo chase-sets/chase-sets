@@ -323,6 +323,7 @@ pub fn reason(t: Pilot, code: &str) -> &'static str {
         "condition-not-in-catalog" => t.sku_review_reason_condition(),
         "catalog-reference-conflict" => t.sku_review_reason_conflict(),
         "not-found-on-channel" => t.sku_review_reason_gone(),
+        "not-read" => t.sku_review_reason_not_read(),
         "ignored" => t.sku_review_reason_ignored(),
         _ => t.sku_review_reason_unknown(),
     }

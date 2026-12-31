@@ -232,10 +232,10 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
   for (const [name, status, ask] of [
-    ["an email provider's call", 200, { path: "/api/notifications/provider/email/webhooks", body: { id: 1 } }],
+    ["an email provider's call", 400, { path: "/api/notifications/provider/email/webhooks", body: { id: 1 } }],
     [
       "a messaging provider's call",
-      200,
+      400,
       {
         path: "/api/notifications/provider/mobile-messaging/webhooks",
         body: "MessageSid=1",

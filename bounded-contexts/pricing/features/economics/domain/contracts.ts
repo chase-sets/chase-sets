@@ -63,8 +63,6 @@ export type ResolveEconomicsRequest = Readonly<{
   effectiveAt: string;
 }>;
 
-export type ResolveEconomicsInput = Omit<ResolveEconomicsRequest, "accountId">;
-
 export interface ChannelConnectionIdentityReader {
   resolve(input: Readonly<{ accountId: string; connectionId: string }>): Promise<ResolvedChannelConnection | null>;
 }
@@ -183,31 +181,10 @@ const REQUEST_KEYS = [
   "scope",
 ] as const;
 
-const REQUEST_INPUT_KEYS = [
-  "catalogItemId",
-  "effectiveAt",
-  "inventoryItemId",
-  "marketUnitPrice",
-  "quantity",
-  "scope",
-] as const;
-
 export function parseResolveEconomicsRequest(raw: unknown): ResolveEconomicsRequest {
   const record = requireClosedRecord(raw, REQUEST_KEYS, "Economics request");
   return {
     accountId: requireNonEmptyString(record.accountId, "accountId"),
-    ...parseResolveEconomicsFields(record),
-  };
-}
-
-export function parseResolveEconomicsInput(raw: unknown): ResolveEconomicsInput {
-  return parseResolveEconomicsFields(requireClosedRecord(raw, REQUEST_INPUT_KEYS, "Economics input"));
-}
-
-function parseResolveEconomicsFields(
-  record: Record<(typeof REQUEST_INPUT_KEYS)[number], unknown>,
-): ResolveEconomicsInput {
-  return {
     scope: parseEconomicsScope(record.scope),
     catalogItemId: requireNonEmptyString(record.catalogItemId, "catalogItemId"),
     inventoryItemId: requireNonEmptyString(record.inventoryItemId, "inventoryItemId"),

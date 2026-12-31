@@ -8,7 +8,7 @@ use crate::decide::{Member, RanMember, Reset};
 use serde_json::json;
 use tokio::sync::watch;
 
-struct Free;
+pub(super) struct Free;
 
 impl Leases for Free {
     type Held = ();
@@ -122,6 +122,7 @@ impl Host for Storm<'_> {
                     checkpoint: 5,
                     processed: 0,
                 })],
+                waits: false,
             }),
             _ => RunReply::Contended,
         }
@@ -195,7 +196,11 @@ fn scheduled(rebuild: &Rebuild) -> Scheduled {
         }],
     });
     let template = Template::new(&group, status).unwrap();
-    Scheduled { group, template }
+    Scheduled {
+        group,
+        template,
+        share: None,
+    }
 }
 
 fn rebuild(name: String, steps: Option<u32>, takes: u64) -> Rebuild {

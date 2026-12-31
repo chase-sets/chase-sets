@@ -12,6 +12,7 @@ chase-sets-inventory-current-item = { path = "../../../../../inventory/features/
 chase-sets-marketplace-inventory-supply-runner = { path = "../../integrations/supply/inventory-supply-runner" }
 chase-sets-marketplace-listing-command-runner = { path = "../listing-command-runner" }
 chase-sets-marketplace-listing-moderation-runner = { path = "../../integrations/moderation/listing-moderation-runner" }
+chase-sets-marketplace-listing-photos = { path = "../native-listing-photos" }
 chase-sets-marketplace-listing-runner = { path = "../../read-model/listing-runner" }
 chase-sets-marketplace-managed-offer-work-runner = { path = "../../../offers/integrations/managed-work-runner" }
 chase-sets-marketplace-offer-payment-authorization-runner = { path = "../../../offer-payment-authorization/read-model/offer-payment-authorization-runner" }

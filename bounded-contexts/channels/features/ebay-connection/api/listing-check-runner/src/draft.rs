@@ -135,7 +135,7 @@ pub(crate) fn item_body(listing: &New, photos: &Value) -> String {
     });
     let descriptors: Vec<String> = described.chain(certificate).collect();
     let descriptors = descriptors.join(",");
-    let (game, card) = (quoted(listing.game), quoted(&listing.card));
+    let (game, card) = (quoted(&listing.game), quoted(&listing.card));
     let mut aspects = format!(r#""Game":[{game}],"Card Name":[{card}]"#);
     if let Some(number) = &listing.number {
         aspects += &format!(r#","Card Number":[{}]"#, quoted(number));

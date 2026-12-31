@@ -4,6 +4,9 @@ use crate::places::Places;
 use serde_json::json;
 use tokio::time::sleep;
 
+#[path = "second_turn_tests.rs"]
+mod second_turns;
+
 const KEYS: [&str; 3] = ["a:v1", "b:v1", "c:v1"];
 const NAMES: [&str; 3] = ["a", "b", "c"];
 /// Group a reads `one`, the others read `two`. Each has a context of its own.
@@ -38,7 +41,11 @@ fn scheduled(i: usize) -> Scheduled {
         }],
     });
     let template = Template::new(&group, status).unwrap();
-    Scheduled { group, template }
+    Scheduled {
+        group,
+        template,
+        share: None,
+    }
 }
 
 pub(super) fn active(position: i64) -> Stored {
@@ -89,6 +96,8 @@ struct World {
     unrecorded: Cell<bool>,
     /// A group whose passes apply one event each.
     pages: Cell<Option<usize>>,
+    /// A group whose latest event waits for another projection.
+    waiting: Cell<Option<usize>>,
     /// How long a move of checkpoints takes.
     moving: Cell<Duration>,
     /// Group b waits for the checkpoint of c.
@@ -99,10 +108,21 @@ struct World {
     took: Cell<Duration>,
     /// A group whose passes take longer than that.
     slow: Cell<Option<(usize, Duration)>>,
-    running: Cell<bool>,
+    /// What each group needs beside another. Without, one at a time has its turn.
+    shares: RefCell<[Option<Share>; 3]>,
+    running: RefCell<Vec<usize>>,
     log: RefCell<Vec<String>>,
     events: RefCell<Vec<Event>>,
     places: Places,
+}
+
+/// A pass or step of a group, until it is dropped.
+struct Works<'a>(&'a World, usize);
+
+impl Drop for Works<'_> {
+    fn drop(&mut self) {
+        self.0.running.borrow_mut().retain(|i| *i != self.1);
+    }
 }
 
 impl World {
@@ -125,13 +145,15 @@ impl World {
             unanswered: Cell::new(false),
             unrecorded: Cell::new(false),
             pages: Cell::new(None),
+            waiting: Cell::new(None),
             moving: Cell::new(Duration::from_millis(5)),
             awaiting: Cell::new(false),
             runs: RefCell::default(),
             steps: RefCell::default(),
             took: Cell::new(Duration::from_millis(10)),
             slow: Cell::new(None),
-            running: Cell::new(false),
+            shares: RefCell::default(),
+            running: RefCell::default(),
             log: RefCell::default(),
             events: RefCell::default(),
             places: Places::default(),
@@ -144,6 +166,26 @@ impl World {
 
     fn noted(&self) -> Vec<String> {
         self.log.take()
+    }
+
+    fn begins(&self, i: usize, what: &str) -> Works<'_> {
+        let shares = self.shares.borrow();
+        let mut running = self.running.borrow_mut();
+        match running.as_slice() {
+            [] => self.note(format!("{what} {}", NAMES[i])),
+            [other] => {
+                let pair = [&shares[i], &shares[*other]];
+                let [Some(ours), Some(theirs)] = pair else {
+                    panic!("two passes at once");
+                };
+                assert!(ours.beside(theirs), "{ours:?} beside {theirs:?}");
+                assert_eq!(what, "run", "only a pass runs beside another");
+                self.note(format!("run {} beside {}", NAMES[i], NAMES[*other]));
+            }
+            others => panic!("{} beside {others:?}", NAMES[i]),
+        }
+        running.push(i);
+        Works(self, i)
     }
 
     fn count(&self, line: &str) -> usize {
@@ -185,6 +227,10 @@ impl World {
         if self.pages.get() == Some(i) {
             head = head.min(member.position.unwrap_or(0) + 1);
         }
+        let waits = self.waiting.get() == Some(i);
+        if waits {
+            head = (head - 1).max(member.position.unwrap_or(0));
+        }
         let processed = head - member.position.unwrap_or(0);
         if processed > 0 {
             member.position = Some(head);
@@ -199,6 +245,7 @@ impl World {
                 checkpoint: head,
                 processed: processed.unsigned_abs(),
             })],
+            waits,
         }
     }
 
@@ -354,11 +401,10 @@ impl Store for World {
 
 impl Host for World {
     async fn run(&self, i: usize) -> RunReply {
-        assert!(!self.running.replace(true), "two passes at once");
-        self.note(format!("run {}", NAMES[i]));
+        let works = self.begins(i, "run");
         let slow = self.slow.get().filter(|(group, _)| *group == i);
         sleep(slow.map_or(self.took.get(), |(_, takes)| takes)).await;
-        self.running.set(false);
+        drop(works);
         let mut runs = self.runs.borrow_mut();
         match runs.iter().position(|(group, _)| *group == i) {
             Some(at) => runs.remove(at).1,
@@ -370,13 +416,13 @@ impl Host for World {
     }
 
     async fn recover(&self, i: usize) -> StepReply {
-        assert!(!self.running.replace(true), "two passes at once");
-        self.note(format!("step {}", NAMES[i]));
+        let works = self.begins(i, "step");
         sleep(self.took.get()).await;
-        self.running.set(false);
+        drop(works);
         let mut steps = self.steps.borrow_mut();
         let at = steps.iter().position(|(group, _)| *group == i);
         match at.map(|at| steps.remove(at).1).unwrap_or(Step::Failed) {
+            Step::Failed if self.waiting.get() == Some(i) => StepReply::Failed(Cause::Waiting),
             Step::Failed => StepReply::Failed(Cause::Refused),
             Step::Contended => StepReply::Contended,
             step => {
@@ -418,6 +464,9 @@ async fn during(world: &World, script: impl AsyncFnOnce(&[Gate])) {
     let mut groups: Vec<Scheduled> = (0..3).map(scheduled).collect();
     if world.awaiting.get() {
         groups[1].group.awaits = &[KEYS[2]];
+    }
+    for (group, share) in groups.iter_mut().zip(world.shares.borrow().iter()) {
+        group.share.clone_from(share);
     }
     let gates: Vec<Gate> = (0..3).map(|_| Gate::default()).collect();
     let stop = Notify::new();
@@ -667,7 +716,8 @@ async fn an_event_to_handle_that_comes_before_a_move_has_its_turn_without_it() {
 async fn an_event_to_handle_that_comes_during_a_move_has_its_turn_right_after() {
     let world = World::new();
     during(&world, async |_| {
-        seconds(5).await;
+        // The looks are at whole seconds.
+        sleep(Duration::from_millis(5_500)).await;
         world.noted();
         world.moving.set(Duration::from_millis(1_400));
         world.append_a("other", "two");
@@ -851,6 +901,74 @@ async fn a_failing_group_backs_off_and_the_others_go_on() {
         world.runs.borrow_mut().clear();
         seconds(61).await;
         assert!(world.events.borrow().contains(&Event::Completed { group: 0 }));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_with_an_event_that_waits_goes_on_with_the_others_every_few_polls() {
+    let world = World::new();
+    during(&world, async |_| {
+        seconds(3).await;
+        world.noted();
+        world.events.take();
+        world.waiting.set(Some(0));
+        world.append("one");
+        world.append("one");
+        seconds(120).await;
+        // At once after the one that moved it, then after 1, 2 and 4 s, then every 5.
+        let runs = world.count("run a");
+        assert!((23..=28).contains(&runs), "{runs}");
+        // What it did apply is told at once, and that it waits each time nothing else is left.
+        assert_eq!(world.count("ready a 6"), 1);
+        assert_eq!(
+            world.count("publish a 1 \"behind\""),
+            1,
+            "{:?}",
+            world.noted()
+        );
+        let events = world.events.take();
+        let waits = Event::Failed {
+            group: 0,
+            stage: Stage::Run,
+            failure: Cause::Waiting.into(),
+        };
+        let waited = events.iter().filter(|event| **event == waits).count();
+        assert_eq!(waited, runs - 1);
+
+        // What another of its sources appended meanwhile is applied with the next pass, and
+        // the turns start over from there.
+        world.append("one");
+        let before = world.count("run a");
+        seconds(5).await;
+        assert_eq!(world.count("ready a 7"), 1);
+        seconds(8).await;
+        let runs = world.count("run a") - before;
+        assert!((4..=6).contains(&runs), "{runs}");
+        world.waiting.set(None);
+        seconds(6).await;
+        assert_eq!(world.count("ready a 8"), 1);
+        assert!(
+            world
+                .events
+                .borrow()
+                .contains(&Event::Completed { group: 0 })
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recovery_with_an_event_that_waits_takes_a_step_every_few_polls() {
+    let world = World::new();
+    world.stored.borrow_mut()[0] = crashed();
+    world.waiting.set(Some(0));
+    during(&world, async |_| {
+        seconds(60).await;
+        let steps = world.count("step a");
+        assert!((11..=14).contains(&steps), "{steps}");
+        let outcomes = world.recoveries();
+        assert!(outcomes.iter().all(|o| *o == Recovery::Failed(STEP_WAITS)));
     })
     .await;
 }

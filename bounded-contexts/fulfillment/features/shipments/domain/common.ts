@@ -40,6 +40,20 @@ export class FulfillmentDomainError extends Error {
   }
 }
 
+/** What a payment dispute does to an order that has not left yet: the bank is deciding, or it took the money back. */
+export type PaymentHold = "open" | "lost";
+
+export class PaymentDisputedError extends FulfillmentDomainError {
+  public constructor(hold: PaymentHold) {
+    super(
+      hold === "open"
+        ? "Don't pack or ship this order yet. The buyer's bank disputed its payment, and we'll tell you when that has ended."
+        : "Don't ship this order. The buyer's bank took its payment back.",
+    );
+    this.name = "PaymentDisputedError";
+  }
+}
+
 export class ShipmentAdmissionBusyError extends Error {
   public constructor() {
     super("Shipment Group admission is busy; retry after release.");

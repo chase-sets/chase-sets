@@ -419,6 +419,23 @@ export async function categories(bench: Bench) {
     // What is wrong first is told first.
     [400, { parentCategoryId: "x", displayOrder: "1" }],
     [400, { name: " ", displayOrder: "1" }],
+    [201, { marketplaceFacts: undefined }],
+    [201, { marketplaceFacts: {} }],
+    [201, { marketplaceFacts: { ebay: { gameName: " Flesh and Blood\n" } } }],
+    [201, { marketplaceFacts: { ebay: { gameName: "\u{1f409}".repeat(40) } } }],
+    [400, { marketplaceFacts: { ebay: { gameName: "\u{1f409}".repeat(41) } } }],
+    [400, { marketplaceFacts: null }],
+    [400, { marketplaceFacts: [] }],
+    [400, { marketplaceFacts: "eBay" }],
+    [400, { marketplaceFacts: { ebay: 1, tcgplayer: {} } }],
+    [400, { marketplaceFacts: { ebay: null } }],
+    [400, { marketplaceFacts: { ebay: {} } }],
+    [400, { marketplaceFacts: { ebay: { gameName: 7 } } }],
+    [400, { marketplaceFacts: { ebay: { gameName: " " } } }],
+    [400, { marketplaceFacts: { ebay: { gameName: "a", game: "b" } } }],
+    // Both are wrong, and only one is told.
+    [400, { marketplaceFacts: null, displayOrder: "1" }],
+    [400, { marketplaceFacts: null, parentCategoryId: "x" }],
   ] as const)
     await change(`with ${JSON.stringify(own)}`, status, create, {
       ...about,
@@ -444,6 +461,12 @@ export async function categories(bench: Bench) {
   await change("revised without a parent", 200, revise, { key: "cards", name: "Cards" });
   await change("revised with a parent", 200, revise, { ...about, parentCategoryId: category.draft });
   await change("revised with no place", 400, revise, { ...about, displayOrder: 0.5 });
+  // It keeps what it does not name of marketplaces too.
+  const game = { marketplaceFacts: { ebay: { gameName: "Flesh and Blood" } } };
+  await change("revised with a game", 200, revise, { ...about, ...game });
+  await change("revised without a game", 200, revise, about);
+  await change("revised with a game that is nothing", 400, revise, { ...about, marketplaceFacts: null });
+  await change("revised to name no game", 200, revise, { ...about, marketplaceFacts: {} });
   await change("revised at the other host", 200, revise, about, { door: "back" });
 
   // Nothing is under itself, however far down.
