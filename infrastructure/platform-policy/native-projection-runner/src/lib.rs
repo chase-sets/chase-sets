@@ -83,6 +83,7 @@ contexts! {
     Ordering => "ordering",
     Payments => "payments",
     PlatformOperations => "platform-operations",
+    Pricing => "pricing",
     PublicPresence => "public-presence",
     Settlement => "settlement",
 }

@@ -1,7 +1,7 @@
 # Customer Feedback API
 
-What the staff who look after what customers said read, the files they take away, and the two changes they make to
-a case, for the
+What the staff who look after what customers said read, the files they take away, the two changes they make to
+a case, and how long a customer's words are kept, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `customer-feedback`. Both read and write
 the same tables and events, so requests may be split between them.
@@ -17,15 +17,17 @@ the same tables and events, so requests may be split between them.
 | `GET /api/customer-feedback/attention/export` | `customer-feedback.privacy.export-sensitive-feedback` | `exports.rs`, with `attention.rs` |
 | `POST /api/customer-feedback/cases/{caseId}/follow-up` | `support.notify` or `support.platform.manage` | `cases.rs` |
 | `POST /api/customer-feedback/cases/{caseId}/reopen` | `support.platform.manage` | `cases.rs` |
+| `GET /api/customer-feedback/privacy/responses/{invitationId}` | `customer-feedback.privacy.view-comments` | `privacy.rs` |
+| `POST /api/customer-feedback/privacy/responses/{invitationId}/redactions` | `customer-feedback.privacy.redact-feedback` | `privacy.rs` |
+| `POST /api/customer-feedback/privacy/responses/{invitationId}/holds` | `customer-feedback.privacy.manage-feedback-holds` | `privacy.rs` |
+| `POST /api/customer-feedback/privacy/responses/{invitationId}/holds/{holdId}/release` | `customer-feedback.privacy.manage-feedback-holds` | `privacy.rs` |
+| `GET /api/customer-feedback/privacy/audit` | `customer-feedback.privacy.audit-feedback-privacy` | `privacy.rs` |
+| `POST /api/customer-feedback/privacy/retention/runs` | `customer-feedback.privacy.redact-feedback` | `retention.rs`, with `privacy.rs` |
 
-All are for the cases and customers of every account. None tells what a customer wrote.
+All are for the cases and customers of every account. Only the first of those under `/privacy` tells what a
+customer wrote. No log, error or audit holds it.
 
-## What the host relays
-
-Everything under `/privacy`: what one customer wrote, the audit, redactions, holds, their release and runs of
-the retention.
-
-A test reads the TypeScript routes and fails when one is neither served nor in this list.
+The host relays none. A test reads the TypeScript routes and fails when one is not served.
 
 ## How a file is made
 
@@ -53,14 +55,45 @@ A test reads the TypeScript routes and fails when one is neither served nor in t
 1. The page of the case tells which history is its own. What the case is by now is read from that history,
    so a change does not wait for the page.
 2. A follow-up is asked for once, of a case that someone took up. One that is closed, or was found to be a
-   duplicate, spam or redacted, is refused. The customer must have agreed to exactly the `consentVersion` the caller names. It goes to
-   the account that answered, by `web` unless `channel` says `email`, `sms` or `rcs`.
+   duplicate, spam or redacted, is refused. The customer must have agreed to exactly the `consentVersion` the
+   caller names. It goes to the account that answered, by `web` unless `channel` says `email`, `sms` or `rcs`.
 3. Only a closed case is opened again. A second event in the same transaction asks someone to look at it.
 4. There is no key to send with a change. Whoever lost the answer may ask again: a change that was stored is
    refused the second time with 409 `invalid-transition`, and is never stored twice.
 5. When another writer was first the answer is 409 `conflict`, and nothing was stored.
 6. The answer tells the case as it is with the change. The page shows it once the workers applied it, and the
    answer names what to wait for.
+
+## How a customer's words are kept
+
+1. Who reads a response is noted first, with who, when and whether there was one. If the note cannot be stored,
+   nothing is told. A read that is cut off before the note leaves none.
+2. What was redacted is not told from the moment its event is stored, whatever the page of the invitation still
+   says. A redaction takes the comment (`response-content`), what leads to the person
+   (`direct-identifiers`) or both (`all-sensitive`) from the pages. It stores an event, and the workers do the rest.
+3. A redaction needs a reason code and an `idempotencyKey` of up to 200 characters. One whose scope is gone already is
+   answered with 200 and stores nothing, whatever its key. A key that took away less than what is asked now is 409
+   `idempotency_key_reused`.
+4. While a hold is active nothing of the response is redacted, by staff or by the retention: 409
+   `privacy_hold_active`. A response has one hold at a time. Placing the active one again is 201 and releasing the
+   last one again is 200, and neither stores anything. Releasing another is 409 `privacy_hold_mismatch`, and the id
+   of any hold that was released is not used again: 409 `privacy_hold_released`.
+5. What is decided comes from the invitation's own events, and is stored only if none came after them. Otherwise the
+   answer is 409 `conflict`, and nothing was stored.
+6. The audit tells the newest 100 unless `limit` says otherwise, and 500 at most, of the views, the redactions and
+   holds, and the exports. `invitationId` and `action` narrow it.
+
+One step of the retention looks at up to `batchLimit` responses, 100 unless asked and 500 at most:
+
+1. It takes those submitted longer ago than `responseContentDays` of the policy
+   `customer-feedback.retention-schedule` in force says, or 365 days without one, in the order of their ids.
+   `execute` redacts what is left of each, `preview` only counts them.
+2. A run goes on where its last step ended. The answer is 202 while there may be more and 200 at the end. A run
+   keeps its mode and its policy version; with another it is 409 `retention_run_mismatch`.
+3. Only one step runs at a time, whichever host has it: 409 `retention_already_running`. The right to it is a row
+   that lasts a minute and is extended before each redaction. A step that lost it stops with 500. What it redacted
+   stays redacted, but is not counted, and the next step goes on from where this one began.
+4. A response that is held, or that changed at that moment, is passed over. A later run finds it again.
 
 ## Database access
 
@@ -78,6 +111,13 @@ For the files it needs besides:
 1. `SELECT` on `platform_policy_documents`.
 2. `SELECT`, `INSERT` and `UPDATE` on `customer_feedback_csat_export_audits`, and `SELECT` and `INSERT` on
    `customer_feedback_csat_export_artifacts`.
+
+For what is under `/privacy` it needs besides:
+
+1. `SELECT` and `INSERT` on `customer_feedback_privacy_audit`, and `SELECT` on
+   `customer_feedback_response_privacy_audit`, `customer_feedback_csat_export_audits` and `platform_policy_documents`.
+2. `SELECT`, `INSERT` and `UPDATE` on `customer_feedback_retention_runs`, and those and `DELETE` on
+   `customer_feedback_retention_leases`.
 
 For the changes it needs besides:
 
@@ -127,6 +167,15 @@ Of a change:
 5. Where the database limits how long a statement may wait and that limit runs out, a change is 409 `conflict`
    with the words of a change that came second. The TypeScript has other words for it. The parity test does not
    cover this, because neither host sets such a limit.
+
+Of what is under `/privacy`:
+
+1. Without a caller the answer is 401, and without the permission 403, with the TypeScript's text as
+   `application/json`. The TypeScript sends it as `text/plain`.
+2. A body with half of a surrogate pair anywhere is 400 `invalid_request`. The TypeScript reads the members first and
+   answers with the code of the one it is in, and does not mind it in one it does not ask for.
+3. The right to a step of the retention is extended before each redaction, where the TypeScript extends it by a
+   clock. A step with a single redaction of more than a minute ends with 500 here.
 
 ## Proof
 
