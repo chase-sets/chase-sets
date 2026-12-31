@@ -261,14 +261,17 @@ access their READMEs list, even where the environment does not name them:
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list
     allowed at that point, and has the hash it was stored with, if it has one. The TypeScript route says 400
     of it.
-15. A checkout with an event nobody knows is 500 where it is shown. So is a choice for a checkout whose events
-    cannot be read, or that the database does not take. The TypeScript routes say 400 of each.
+15. A checkout with an event nobody knows is 500 where it is shown. The TypeScript route says 400 of it. A choice
+    for a checkout whose events cannot be read, or that the database does not take, is 500 on both.
 16. A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API,
     as the host's README says. It may then be counted by both. One that finds no connection is told to come
     again only where its handler fails with that: taking over a guest's cart is 500 `cart_merge_failed` then, and
     a cart that could not be looked up may be told as closed.
-17. Beginning a checkout, its preview and its cancellation answer 500 where a database does not answer. Of
-    another context's the TypeScript route says 400. Where a hold may or may not be gone, both say 400.
+17. Whatever begins or changes a checkout is 400 or 409 only for a refusal: one of Checkout's own, or one that
+    another context answered with 400 to 499 other than 408, or with one of the codes in `src/others.rs`. A refusal
+    without words has words of its own here. All else is 500, says nothing of the cause and is logged, on both. A
+    value in a request that JavaScript cannot read is such a failure too. Where a hold may or may not be gone, both
+    say 400, and the log says why.
 18. What a cart costs delivered is asked for 3 seconds. After that the cart is told with `quote-timeout`. No
     refusal of Ordering or Payments fails the read: the answer says what is missing.
 19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
@@ -279,7 +282,8 @@ access their READMEs list, even where the environment does not name them:
     preparation that makes no sense is refused alike, and a database that does not answer is 500 on both. What
     cannot be read of another context, of payouts or of terms is no failure on either: the seller is not ready then,
     or the sale has no estimate, and the log says why.
-21. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
+21. An address that is too long for an event is 400 `payload_too_large` here, and a card bought at once or an Offer
+    that is started with too much text is 400 `cart_too_large`. The TypeScript routes say 500.
 22. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
 
 ## Proof
