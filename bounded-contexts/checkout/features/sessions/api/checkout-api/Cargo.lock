@@ -937,6 +937,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-identity-api",
+ "chase-sets-payments-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
