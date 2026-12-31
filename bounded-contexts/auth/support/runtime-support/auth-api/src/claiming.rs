@@ -202,7 +202,7 @@ pub async fn by_passkey(
     let new = asked
         .as_ref()
         .and_then(|asked| asked.answered_by(body, site));
-    let (Some(asked), Some((new, label))) = (asked, new) else {
+    let (Some(asked), Some((new, called))) = (asked, new) else {
         let body = json!({ "error": passkey_sign_in::EXPIRED });
         return Ok(Answer::new(StatusCode::UNAUTHORIZED, body));
     };
@@ -226,7 +226,7 @@ pub async fn by_passkey(
         settles: false,
         selection: None,
     };
-    passkey_making::keep_first(changes, &identity, evidence, (&label, &new), body).await?;
+    passkey_making::keep_first(changes, &identity, evidence, (&called, &new), body).await?;
     let of = (guest.account.as_str(), evidence, "passkey");
     let given = claim(changes, lifetimes, &identity, of).await?;
     guest.end(db).await?;
