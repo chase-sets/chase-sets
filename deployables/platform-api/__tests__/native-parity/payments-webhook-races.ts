@@ -1,7 +1,5 @@
 import { atOnce, type Bench } from "./bench";
-import { id } from "./callers";
 import type { Ask } from "./compare";
-import { payment } from "./payments-fixtures";
 import {
   add,
   askedFor,
@@ -13,7 +11,6 @@ import {
   on,
   refused,
   sessionOf,
-  standings,
   stored,
   succeeded,
   then,
@@ -22,7 +19,7 @@ import {
 import { disputed } from "./payments-webhook-intents";
 import { stripeOf } from "./settlement-stripe";
 import { keys, type Reply } from "./stripe";
-import { event, outcomeOf, type Outcome } from "./stripe-deliveries";
+import { event, outcomeOf } from "./stripe-deliveries";
 import { crowded, deaths, writesIn, type Death } from "./writes";
 
 const method = (n: number): Reply => ({
