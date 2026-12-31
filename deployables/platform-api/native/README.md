@@ -45,7 +45,8 @@ Here, for a route this host owns (`src/native.rs`):
    the caller up is 500, never a caller without a session. A route open to everyone looks up nobody.
 5. The wait for the projections a read names, for `HEAD` as for `GET`.
 6. The handler: its own limits, then the body, up to 1 MiB (413 beyond that), then the command. Each
-   context recognizes a repeated command itself. A write runs to its end when its caller leaves.
+   context recognizes a repeated command itself. A write runs to its end when its caller leaves, and so does a
+   `GET` whose context says that it stores something (`Answers::stores`).
    A handler may leave a `GET` to the TypeScript API after it has read the database
    (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
    A write may only if it has stored nothing, has read its body and said that it changes only databases.
@@ -166,9 +167,11 @@ Per context:
 
 Handing back is configuration: take the context out of `PLATFORM_API_NATIVE_CONTEXTS`, or name
 in `PLATFORM_API_NATIVE_EXCEPT` single routes (`POST /api/collections/account/list-additions`) or
-all writes of a context (`collections:writes`, every route but its `GET`s).
+all writes of a context (`collections:writes`, every route but its `GET`s). A `GET` that stores something is not
+among those and is named by itself.
 There is no data to convert. A name that is not known stops the process at its start, so a
-misspelled hand-back cannot pass for one.
+misspelled hand-back cannot pass for one. An exception for a context that is not named does the same, so
+a context taken out takes its exceptions with it.
 
 ## Configuration
 

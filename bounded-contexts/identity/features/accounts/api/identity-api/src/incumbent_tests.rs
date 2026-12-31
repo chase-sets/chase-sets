@@ -5,7 +5,8 @@
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, activation, addresses, api_keys,
     attempts::Action, capabilities, cohort, consents, fences, hub, invitations, memberships,
-    owners, preference_changes, preferences, reports, user_commands, users,
+    owners, preference_changes, preferences, registering, registration_consent, reports,
+    user_commands, users,
 };
 use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
 use http::Method;
@@ -42,6 +43,16 @@ const ADDRESS_DOMAIN: &str = include_str!("../../../../shipping-addresses/domain
 const SAFEGUARD: &str = include_str!("../../../domain/display-name-safeguard.ts");
 const EPOCHS: &str = include_str!("../../owner-epochs.ts");
 const FRESHNESS: &str = include_str!("../../../../../../../contracts/http/responses.ts");
+const REGISTRATION: &str =
+    include_str!("../../../../../support/runtime-support/registration-operation.ts");
+const LIFECYCLE: &str = include_str!("../../../../../support/request-support/lifecycle-events.ts");
+const BUNDLES: &str = include_str!("../../../../consents/domain/consent-bundle.ts");
+const TERMS: &str = include_str!(
+    "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
+);
+const PRIVACY: &str = include_str!(
+    "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
+);
 const HUB_ROUTES: &str = include_str!("../../../../access-hub/api/route.ts");
 const HUB_RUNTIME: &str = include_str!("../../../../access-hub/api/runtime.ts");
 const HUB_QUERIES: &str = include_str!("../../../../access-hub/read-model/queries.ts");
@@ -56,6 +67,11 @@ const KEY_QUERIES: &str = include_str!("../../../../api-keys/read-model/queries.
 const KEY_SCHEMA: &str = include_str!("../../../../api-keys/read-model/schema.ts");
 const CONSENT_ROUTES: &str = include_str!("../../../../consents/api/route.ts");
 const CONSENT_DOMAIN: &str = include_str!("../../../../consents/domain/domain.ts");
+const CONSENT_SIGNED: &str = include_str!("../../../../consents/domain/registration-consent.ts");
+const SIGNING: &str =
+    include_str!("../../../../../support/runtime-support/registration-consent-signing.ts");
+const PAYLOAD_SIGNING: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/signed-payload.ts");
 const CONSENT_AUTHORITY: &str =
     include_str!("../../../../consents/domain/consent-recording-authorization.ts");
 const CONSENT_PROJECTION: &str = include_str!("../../../../consents/read-model/projection.ts");
@@ -69,6 +85,7 @@ const COHORT_QUERIES: &str = include_str!("../../../../founders-cohort/read-mode
 const INVITATION_ROUTES: &str = include_str!("../../../../invitations/api/route.ts");
 const INVITATION_RUNTIME: &str = include_str!("../../../../invitations/api/runtime.ts");
 const INVITATION_DOMAIN: &str = include_str!("../../../../invitations/domain/domain.ts");
+const ACCEPTANCE: &str = include_str!("../../../../invitations/api/acceptance-operation.ts");
 const INVITATION_QUERIES: &str = include_str!("../../../../invitations/read-model/queries.ts");
 const INVITATION_SCHEMA: &str = include_str!("../../../../invitations/read-model/schema.ts");
 const MEMBERSHIP_ROUTES: &str = include_str!("../../../../memberships/api/route.ts");
@@ -88,6 +105,7 @@ const ADDRESS_ROUTES: &str = include_str!("../../../../shipping-addresses/api/ro
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
+const OWNERSHIP: &str = include_str!("../../../../users/api/social-login-ownership.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
@@ -99,6 +117,8 @@ const COMMANDS: &str =
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const LISTS: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/list-query.ts");
+const EVENT_STORE: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
 const IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const WORDS: &str =
@@ -143,8 +163,38 @@ fn hash(text: &str) -> u64 {
 }
 
 #[test]
+fn a_key_is_made_with_the_same_label() {
+    let named = format!("_KEY_LABEL = \"{}\";", registration_consent::LABEL);
+    assert_eq!(SIGNING.matches(&named).count(), 1);
+}
+
+#[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CONSENT_SIGNED,
+            "export const REGISTRATION_CONSENT_BUNDLE_KEY = ",
+            "",
+            0x4b44_1a55_5edd_caa5,
+        ),
+        (
+            SIGNING,
+            "const REGISTRATION_CONSENT_SIGNING_KEY_LABEL = ",
+            "",
+            0x725a_b216_c4a6_aaef,
+        ),
+        (
+            PAYLOAD_SIGNING,
+            "export type SigningKeySet =",
+            "",
+            0xcbf9_42dc_b645_d1ba,
+        ),
+        (
+            API,
+            "  app.get(\"/internal/auth/registration-consent\",",
+            "\n  });\n",
+            0x44a7_dfa0_568b_9bb4,
+        ),
         (
             API,
             "function requirePermission(",
@@ -162,6 +212,330 @@ fn the_typescript_is_the_one_this_follows() {
             "  app.get(\"/current-actor-display\", async (c) => {",
             "\n  });\n",
             0xfb55_53c2_503d_c5d0,
+        ),
+        (
+            API,
+            "export function normalizeAccountDisplayNameKey(",
+            "\n}\n",
+            0x42d8_15ea_edc9_8fca,
+        ),
+        (
+            API,
+            "async function reservePersonalAccountDisplayName(",
+            "\n}\n",
+            0x2b63_9234_61d4_22b0,
+        ),
+        (
+            API,
+            "async function reclaimStrandedDisplayNameReservation(",
+            "\n}\n",
+            0x6a3b_579b_beca_d12e,
+        ),
+        (
+            API,
+            "async function releaseUnclaimedDisplayNameReservation(",
+            "\n}\n",
+            0x36bf_132f_802c_dd0f,
+        ),
+        (
+            API,
+            "const accountRegistrationHistory: ",
+            "async function readRegistrationParticipant<",
+            0x70fd_a22f_3c0a_3702,
+        ),
+        (
+            API,
+            "async function readRegistrationParticipant<",
+            "\n}\n",
+            0x72a5_0e8c_ed85_d21d,
+        ),
+        (
+            API,
+            "async function createGuestAccountForAuth(",
+            "\n}\n",
+            0x95f0_832c_da4a_4407,
+        ),
+        (
+            API,
+            "async function createUserForAuth(",
+            "\n}\n",
+            0xf1ee_e611_d90f_9370,
+        ),
+        (
+            API,
+            "async function grantGuestAccountForAuth(",
+            "\n}\n",
+            0x20aa_49c1_5941_fbd4,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/guest-accounts\", async (c) => {",
+            "\n  });\n",
+            0x7cf2_cec8_9d18_2c58,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users\", async (c) => {",
+            "\n  });\n",
+            0x4192_2455_92f9_b9a1,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/guest-accounts/:id/claim\", async (c) => {",
+            "\n  });\n",
+            0x7f2e_f765_86c4_4faf,
+        ),
+        (
+            API,
+            "async function createPersonalIdentityForAuth(",
+            "\n}\n",
+            0x00f6_d331_6e1b_ef34,
+        ),
+        (
+            API,
+            "async function planPersonalIdentityRegistration(",
+            "\n}\n",
+            0x6b53_f7a2_07ab_65c6,
+        ),
+        (
+            API,
+            "function registrationUserContactAgrees(",
+            "\n}\n",
+            0xa387_e335_fdf4_4f9a,
+        ),
+        (
+            API,
+            "async function appendPersonalIdentityRegistration(",
+            "\n}\n",
+            0x1782_86ba_3af9_4ae8,
+        ),
+        (
+            API,
+            "async function enableSmsCodeForAuth(",
+            "\n}\n",
+            0x371f_0ab9_0065_1523,
+        ),
+        (
+            API,
+            "async function verifyContactMethodForAuth(",
+            "\n}\n",
+            0xaab7_deae_37d0_93ff,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/personal-identities\", async (c) => {",
+            "\n  });\n",
+            0x1619_a57a_fa00_6b62,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/sms-code\", async (c) => {",
+            "\n  });\n",
+            0xf46f_66b4_aff5_6e63,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/phone-verification\", async (c) => {",
+            "\n  });\n",
+            0xcdcb_e286_7dc0_533e,
+        ),
+        (
+            API,
+            "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
+            "\n  });\n",
+            0x2d0d_a579_0794_18a1,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/agent-grants/end\", async (c) => {",
+            "\n  });\n",
+            0x2efa_d01d_8864_e3e0,
+        ),
+        (
+            REGISTRATION,
+            "export const REGISTRATION_OPERATION_KEY_NAMESPACE = ",
+            "",
+            0x9f2a_6b1f_86ca_8f9e,
+        ),
+        (
+            LIFECYCLE,
+            "export async function appendRegistrationCompleted(",
+            "\n}\n",
+            0x859a_72e9_e26a_19ea,
+        ),
+        (
+            LIFECYCLE,
+            "export async function appendOnboardingCompleted(",
+            "\n}\n",
+            0x621d_a94c_97c8_4e18,
+        ),
+        (
+            LIFECYCLE,
+            "async function appendLifecycleEvent(",
+            "",
+            0x941a_39a8_bec9_8d90,
+        ),
+        (
+            BUNDLES,
+            "export function bindRegistrationConsentSubject(",
+            "\n}\n",
+            0x50fe_290e_c269_7d87,
+        ),
+        (
+            BUNDLES,
+            "export function isConsentActivatablePublication(",
+            "\n}\n",
+            0x4b6a_f10e_bc94_d90d,
+        ),
+        (
+            API,
+            "async function enablePasswordCredentialForAuth(",
+            "\n}\n",
+            0xdae2_b39f_9f2c_72a1,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/password-credential\", async (c) => {",
+            "\n  });\n",
+            0x46a9_bc8d_92f8_6fb8,
+        ),
+        (
+            API,
+            "async function registerPasskeyCredentialForAuth(",
+            "\n}\n",
+            0xed41_8072_21a7_d28e,
+        ),
+        (
+            API,
+            "async function disablePasskeySignInForAuth(",
+            "\n}\n",
+            0xa3bb_6997_1a3f_4fc8,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/passkey-credential\", async (c) => {",
+            "\n  });\n",
+            0x9430_9d14_b1a4_558e,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/passkey-credential/disable\", async (c) => {",
+            "\n  });\n",
+            0x26f7_20eb_7ccb_70bc,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/social-login-subjects/resolve\", async (c) => {",
+            "\n  });\n",
+            0xe11d_40b3_ff38_c348,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/social-login-link\", async (c) => {",
+            "\n  });\n",
+            0xe586_376a_a706_bd4f,
+        ),
+        (
+            OWNERSHIP,
+            "export function parseSocialLoginLinkBody(",
+            "\n}\n",
+            0x3526_b682_2116_a77b,
+        ),
+        (
+            OWNERSHIP,
+            "export async function linkSocialLogin(",
+            "\n}\n",
+            0xf592_2f0b_4688_c3bd,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"LinkSocialLogin\": {\n      requireCreatedUser",
+            "\n    }\n",
+            0x8701_2acf_c8e2_eaeb,
+        ),
+        (
+            OWNERSHIP,
+            "const SOCIAL_LOGIN_LINKED = ",
+            "\nconst SIGNAL_USER_ID_LIMIT",
+            0x4843_4fb2_11fe_818a,
+        ),
+        (
+            OWNERSHIP,
+            "export function socialLoginLinkKey(",
+            "\n}\n",
+            0xe580_8e68_2f96_9b09,
+        ),
+        (
+            OWNERSHIP,
+            "function boundedString(",
+            "\n}\n",
+            0x7be1_f3ed_6209_9eb5,
+        ),
+        (
+            OWNERSHIP,
+            "export function parseSocialLoginResolveBody(",
+            "\n}\n",
+            0xdd27_1536_beee_9a1f,
+        ),
+        (
+            OWNERSHIP,
+            "function stringList(",
+            "\n}\n",
+            0x8926_1772_728e_31e3,
+        ),
+        (
+            OWNERSHIP,
+            "function readClaim(",
+            "\n}\n",
+            0x8a99_5957_1a16_a82f,
+        ),
+        (
+            OWNERSHIP,
+            "function readLinkFact(",
+            "\n}\n",
+            0x1d0d_b073_d3c8_0c1f,
+        ),
+        (
+            OWNERSHIP,
+            "async function readCatchUpHorizon(",
+            "\n}\n",
+            0x8723_5c7a_edca_9ef2,
+        ),
+        (
+            OWNERSHIP,
+            "export async function catchUpSocialLoginOwnership(",
+            "\n}\n",
+            0xcb57_4a36_c34d_3291,
+        ),
+        (
+            OWNERSHIP,
+            "async function hasLinkHistoryPastHorizon(",
+            "\n}\n",
+            0xedf3_a0ca_796c_95d6,
+        ),
+        (
+            OWNERSHIP,
+            "const CATCH_UP_SCOPE = ",
+            "\n",
+            0x886a_9e4a_61d7_78b6,
+        ),
+        (
+            OWNERSHIP,
+            "export async function resolveSocialLoginSubject(",
+            "\n}\n",
+            0x61e1_3038_f130_ab40,
+        ),
+        (
+            EVENT_STORE,
+            "export function gapSafeHeadSql(",
+            "\n}\n",
+            0x4a0f_1039_1bf0_7f65,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"AttachPasswordCredential\":\n",
+            "    case \"LinkSocialLogin\": {\n",
+            0x3770_5c01_50f2_512b,
         ),
         (
             API,
@@ -715,6 +1089,72 @@ fn the_typescript_is_the_one_this_follows() {
             "    case \"CreateInvitation\":\n",
             "    case \"IssueInvitationAcceptanceToken\":\n",
             0xd90f_66cf_b6e7_7f08,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "    case \"IssueInvitationAcceptanceToken\":\n",
+            "    case \"CancelInvitation\":\n",
+            0x6f59_6720_212b_8bdc,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "export function validateInvitationAcceptanceToken(",
+            "\n}\n",
+            0xa8f0_0cbd_5a83_eb4e,
+        ),
+        (
+            DIGESTS,
+            "function isSha256HexDigest(",
+            "",
+            0x6e38_92dc_dce9_47a9,
+        ),
+        (
+            API,
+            "async function requirePendingInvitationForAuth(",
+            "\n}\n",
+            0x19ce_cc96_d6de_a1c3,
+        ),
+        (
+            API,
+            "async function issueInvitationAcceptanceTokenForAuth(",
+            "\n}\n",
+            0x954b_575d_1f94_b1ba,
+        ),
+        (
+            API,
+            "async function verifyInvitationAcceptanceTokenForAuth(",
+            "\n}\n",
+            0x2925_354e_05d7_181b,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/invitations/:id/accept\", async (c) => {",
+            "\n  });\n",
+            0xb2ae_0ddd_54f8_b121,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/invitations/:id/acceptance-authority\", async (c) => {",
+            "\n  });\n",
+            0xecfc_2250_de88_d5b9,
+        ),
+        (
+            ACCEPTANCE,
+            "export type InvitationAcceptanceOperation = ",
+            "",
+            0xa55b_f867_a8f6_d717,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/invitations/:id/acceptance-token\", async (c) => {",
+            "\n  });\n",
+            0x55b4_2286_ffae_ffce,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/invitations/:id/verify-acceptance-token\", async (c) => {",
+            "\n  });\n",
+            0xf5fe_a839_ac7f_0c3d,
         ),
         (
             INVITATION_DOMAIN,
@@ -1951,6 +2391,64 @@ fn what_an_account_is_given_is_declared() {
     let one = declared.find(|one| one["key"] == capabilities::ANY_CASE);
     assert_eq!(one.unwrap()["kind"], "boolean");
     assert_eq!(one.unwrap()["defaultValue"], false);
+}
+
+/// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
+/// that, `registering.rs` has to ask for it.
+#[test]
+fn a_registration_is_refused_in_the_same_words_and_asks_for_no_policy() {
+    for told in [
+        registering::NO_CONTACT,
+        registering::OTHER_CONSENT,
+        registering::DISAGREES,
+    ] {
+        assert_eq!(API.matches(&format!("super(\"{told}\")")).count(), 1);
+    }
+    let line = format!(
+        "\"identity.api.display.name.already.taken\": \"{}\",",
+        registering::TAKEN
+    );
+    assert_eq!(WORDS.matches(&line).count(), 1);
+    let asked = part(BUNDLES, "  registration: Object.freeze({", "\n  }),\n");
+    let members = "members: Object.freeze([\"terms-of-service\", \"privacy-policy\"] as const),";
+    assert_eq!(asked.matches(members).count(), 1);
+    for published in [TERMS, PRIVACY] {
+        assert_eq!(published.matches("  consentActivatable: false,").count(), 1);
+    }
+}
+
+/// What a page sends back is refused in the same words.
+#[test]
+fn what_was_agreed_to_is_refused_in_the_same_words() {
+    use registration_consent as consent;
+    for told in [
+        consent::ABSENT,
+        consent::NO_OBJECT,
+        consent::MORE,
+        consent::NO_ANSWER,
+        consent::NO_RESOLUTION,
+        consent::MORE_RESOLVED,
+        consent::OTHER_BUNDLE,
+        consent::NO_TIME,
+        consent::NO_LIST,
+        consent::NO_REQUIREMENT,
+        consent::MORE_REQUIRED,
+        consent::NOT_WHOLE,
+        consent::NO_TEXT,
+        consent::UNSIGNED,
+        consent::FORGED,
+        consent::STALE,
+        consent::TOO_EARLY,
+        consent::NOT_AFFIRMED,
+    ] {
+        let count = CONSENT_SIGNED.matches(&format!("\"{told}\"")).count();
+        assert_eq!(count, 1, "{told}");
+    }
+    let superseded = format!("message: \"{}\"", consent::SUPERSEDED);
+    assert_eq!(API.matches(&superseded).count(), 1);
+    for code in [consent::NOT_OURS, consent::EXPIRED, consent::UNAFFIRMED] {
+        assert_eq!(CONSENT_SIGNED.matches(&format!("\"{code}\"")).count(), 1);
+    }
 }
 
 /// Who is an administrator, which badges there are, how many founders, and what pages look like to

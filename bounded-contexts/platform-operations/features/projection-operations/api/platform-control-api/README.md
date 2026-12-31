@@ -115,7 +115,8 @@ For the reads over several contexts, `SELECT` on these too:
 - Commercial Terms: `platform_policy_documents`
 - Fulfillment: `fulfillment_shipment_pages`
 - Marketplace: `marketplace_listing_pages`
-- Ordering: `ordering_order_pages` and `ordering_payment_deadline_inputs`
+- Ordering: `ordering_order_pages`, `ordering_payment_deadline_inputs`, `ordering_order_payment_disputes` and
+  `ordering_fulfillment_cancellation_inputs`
 - Payments: `event_store_events`
 - Platform Operations: `event_store_events`, `experience_platform_feedback_pages`,
   `platform_operations_reported_content_queue_pages`, `support_request_pages`, `support_return_label_sources` and

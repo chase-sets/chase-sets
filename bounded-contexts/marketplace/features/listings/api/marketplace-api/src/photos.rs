@@ -1,59 +1,15 @@
-//! A listing's photos as its seller sees them: `hydrateStoredListingPhoto` of `domain.ts`, over a stored
-//! row and over the listing's events.
+//! A listing's photos as its seller sees them, over a stored row and over the listing's events.
 
 use crate::Row;
 use chase_sets_api_mounts::{Failed, rows};
-use chase_sets_marketplace_listing_runner::{
-    Plan, marketplace,
-    photos::{Edit, edit},
-};
+use chase_sets_marketplace_listing_photos::photos;
 use chase_sets_marketplace_public_gallery::{Base, address};
-use chase_sets_projection_runner::{Fact, js};
-use serde_json::{Map, Value};
-
-/// What is told of a photo, in this order.
-const MEMBERS: [&str; 12] = [
-    "photoId",
-    "originalFilename",
-    "altText",
-    "slotId",
-    "viewKind",
-    "status",
-    "sortOrder",
-    "capturedAt",
-    "uploadedAt",
-    "assetRevision",
-    "replacesPhotoId",
-    "assetSet",
-];
+use chase_sets_projection_runner::Fact;
+use serde_json::Value;
 
 /// `hydrateStoredListingPhoto`: a photo as it is stored, with what an older one was stored without.
 pub fn hydrated(stored: &Value) -> Result<Value, Failed> {
-    let stored = stored.as_object().ok_or_else(rows::unread)?;
-    let given = |name: &str| stored.get(name).filter(|value| !value.is_null()).cloned();
-    let mut photo = Map::new();
-    for name in MEMBERS {
-        let value = match name {
-            "photoId" | "sortOrder" | "uploadedAt" | "assetSet" => match stored.get(name) {
-                Some(value) => value.clone(),
-                None => continue,
-            },
-            "status" => given(name).unwrap_or_else(|| "active".into()),
-            "assetRevision" => match given(name) {
-                Some(revision) => revision,
-                None => revision(stored).ok_or_else(rows::unread)?.into(),
-            },
-            name => given(name).unwrap_or(Value::Null),
-        };
-        photo.insert(name.into(), value);
-    }
-    Ok(Value::Object(photo))
-}
-
-/// `listingPhotoAssetRevision`
-fn revision(stored: &Row) -> Option<String> {
-    let hash = js::trim(stored.get("assetSet")?.get("sourceHash")?.as_str()?);
-    Some(format!("rev-{}", hash.chars().take(16).collect::<String>()))
+    photos::hydrated(stored).map_err(|_| rows::unread())
 }
 
 /// `readStoredListingPhotos`: the photos of a stored row, or none where there is no list. What is no
@@ -76,42 +32,7 @@ pub fn stored(list: &Value) -> Vec<Value> {
 
 /// `state.evidence`: every photo a listing was ever given, those it no longer shows included.
 pub fn folded(history: &[Fact]) -> Result<Vec<Value>, Failed> {
-    let unread = || Failed("a listing's photos could not be read".into());
-    let mut photos = Vec::new();
-    for fact in history {
-        let kind = fact.kind.strip_prefix("marketplace.listing.");
-        match kind.ok_or_else(unread)? {
-            // An addition records the whole merged list.
-            "created" | "photos-added" => {
-                let given = fact.payload["evidence"].as_array().into_iter().flatten();
-                photos = given.map(hydrated).collect::<Result<_, _>>()?;
-            }
-            "photo-classified" | "photo-replaced" | "photo-removed" | "photos-reordered" => {
-                let Ok(Some(Plan::Photos { edit: change, .. })) = marketplace(fact) else {
-                    return Err(unread());
-                };
-                let change = match change {
-                    Edit::Replace { photo, with } => Edit::Replace {
-                        photo,
-                        with: hydrated(&with)?,
-                    },
-                    change => change,
-                };
-                let edited = edit(&Value::Array(photos), &change).map_err(|_| unread())?;
-                photos = serde_json::from_str(&edited).map_err(|_| unread())?;
-            }
-            _ => {}
-        }
-    }
-    photos.iter().map(ordered).collect()
-}
-
-/// An edit moves the members it leaves out of their order.
-fn ordered(photo: &Value) -> Result<Value, Failed> {
-    let photo = photo.as_object().ok_or_else(rows::unread)?;
-    let members = MEMBERS.iter();
-    let members = members.filter_map(|name| Some(((*name).to_owned(), photo.get(*name)?.clone())));
-    Ok(Value::Object(members.collect()))
+    photos::folded(history).map_err(|_| Failed("a listing's photos could not be read".into()))
 }
 
 /// Where a picture made of a photo is served from now, by the key it is stored under.
@@ -145,6 +66,8 @@ pub fn delivered(base: &Base, listing: &str, photo: &mut Value) -> Result<(), Fa
 pub mod tests {
     use super::*;
     use crate::listing::tests::{created, facts};
+    use chase_sets_marketplace_listing_photos::photos::MEMBERS;
+    use chase_sets_projection_runner::js;
     use serde_json::json;
 
     pub fn photo(id: &str) -> Value {

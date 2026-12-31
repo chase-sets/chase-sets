@@ -51,7 +51,8 @@ impl Credentials {
         self.session_token().filter(|_| !is_connector)
     }
 
-    pub(crate) fn guest_token(&self) -> Option<String> {
+    /// The token of a checkout as a guest.
+    pub fn guest_token(&self) -> Option<String> {
         self.cookie(GUEST_COOKIE)
     }
 

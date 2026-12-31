@@ -18,7 +18,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{
-    Append, DbError, Expected, NewEvent, Pool, Session, Type, append_all, read_stream,
+    Append, DbError, Expected, NewEvent, Param, Pool, Row, Session, Type, append_all, column,
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -35,6 +35,10 @@ pub const PROVED: &str = "identity.api-key.verifier-recorded";
 const UNMADE: &str = "API key must be created first.";
 const ENDED: &str = "Only active API keys can change.";
 
+/// A page of a key's own stream after a version. Every use of a key is an event, so a stream is folded as it is
+/// read and may be of any length.
+const HISTORY: &str = "SELECT stream_version, event_type, payload FROM event_store_events \
+    WHERE stream_id = $1 AND stream_version > $2 ORDER BY stream_version LIMIT 500";
 /// `upsertApiKeySecret`: only while the key's stream ends where this change left it.
 const KEEP: &str = "WITH current_owner AS MATERIALIZED (\
     SELECT current_version FROM event_store_streams \
@@ -321,6 +325,35 @@ enum Change<'a> {
     End,
 }
 
+/// What a key's whole stream says, and how long it is.
+async fn read(db: &Pool, id: &str, stream: &str) -> Result<(Owner, i64), Ended> {
+    let mut session = db.session().await?;
+    let (mut owner, mut version) = (Owner::ApiKey(ApiKey::default()), 0);
+    loop {
+        let after: i64 = version;
+        let params: [Param<'_>; 2] = [(&stream, Type::TEXT), (&after, Type::INT8)];
+        let take = |rows: Vec<Row>| take(&mut owner, id, rows, after);
+        version = session.query_into(HISTORY, &params, take).await??;
+        if version == after {
+            return Ok((owner, version));
+        }
+    }
+}
+
+/// Adds a page of events, and tells the version of the last. None may be missing between them.
+fn take(owner: &mut Owner, id: &str, rows: Vec<Row>, after: i64) -> Result<i64, Ended> {
+    let mut version = after;
+    for row in rows {
+        let (kind, payload): (String, Value) = (column(&row, 1)?, column(&row, 2)?);
+        version += 1;
+        if column::<i64>(&row, 0)? != version {
+            return Err(Failed("a key's events are not all there".into()).into());
+        }
+        owner.take(id, &kind, &payload)?;
+    }
+    Ok(version)
+}
+
 /// Stores the events of one change of a key and what is kept beside its stream, or nothing. `user` is whose key
 /// it is.
 async fn store<'a>(
@@ -330,8 +363,7 @@ async fn store<'a>(
     decide: impl FnOnce(&ApiKey) -> Result<Change<'a>, Ended>,
 ) -> Result<(Done, Option<Secret>), Ended> {
     let stream = Kind::ApiKey.stream(id);
-    let history = read_stream(&mut commands.db.session().await?, &stream, usize::MAX).await?;
-    let mut owner = Owner::of(Kind::ApiKey, id, history.iter())?;
+    let (mut owner, version) = read(commands.db, id, &stream).await?;
     let Owner::ApiKey(key) = &owner else {
         return Err(Invalid.into());
     };
@@ -349,7 +381,6 @@ async fn store<'a>(
         let taken = owner.take(id, event.kind, &event.payload);
         taken.map_err(|_| refused("The request holds a text that is too long."))?;
     }
-    let version = history.len() as i64;
     let write = Append {
         stream: &stream,
         expected: Expected::Version(version),

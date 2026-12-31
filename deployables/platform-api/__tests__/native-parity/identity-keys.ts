@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { PgPoolClient } from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, refusal, type CallerName } from "./callers";
 import { trap, type Caught } from "./collections-failures";
@@ -247,6 +248,27 @@ async function apart(bench: Bench, name: string, ask: Ask, wanted: readonly [typ
   await align(bench);
 }
 
+/** More than one page of a stream. */
+const uses = 1_001;
+
+/** Says on both sides that programs signed in with a key many times. */
+async function often({ databases }: Bench, of: Of, version: number) {
+  const event = { eventType: "identity.api-key.used", payload: { usedAt: "2026-12-28T00:00:00.000Z" } };
+  for (const side of sides) {
+    const store = createPostgresEventStore({ pool: databases.on(side, "identity") });
+    for (let done = 0; done < uses; done += 91)
+      await store.appendToStream({
+        streamId: `identity.api-key-${of(side)}`,
+        expectedVersion: version + done,
+        context: {
+          tenantId: "tnt_identity",
+          audit: { performedByUserId: own, forAccountId: accounts.owner },
+        } as unknown as EventStoreContext,
+        events: Array(91).fill(event),
+      });
+  }
+}
+
 export async function plain(bench: Bench) {
   const { compare } = bench;
   const good = { userId: own, name: " Made Plainly " };
@@ -303,7 +325,8 @@ export async function plain(bench: Bench) {
   );
   await kept(bench, "an old one, made anew", old, user.wren);
 
-  await plainly(bench, "one that ends", 200, to("revoke", first!), [7, "revoked", 1]);
+  await often(bench, first!, 6);
+  await plainly(bench, "one that ends", 200, to("revoke", first!), [6 + uses + 1, "revoked", 1]);
   for (const what of ["rotate", "revoke"])
     await plainly(bench, `${what} once it ended`, 400, to(what, first!), [], "back");
   await plainly(bench, "one that ends by staff", 200, to("revoke", second!, staff), [3, "revoked", 1], "back");

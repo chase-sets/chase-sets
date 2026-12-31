@@ -311,7 +311,6 @@ refused, as above.
 | Another consent counts for the same subject and policy | 409 | `consent_superseded`, or `conflict` where another was first |
 | Another person has the e-mail address or phone | 409 | `contact_method_in_use` |
 | The invitation, the membership, the consent, the key or the account or person it is for is nobody's | 404 | `not_found` |
-| The secret is of no key, or of one that was made anew or revoked since | 401 | `authentication_required`, the same for each |
 
 1. An account's id is `acc_` and up to 128 letters, digits, `_` and `-`. One without a `displayName` is shown under
    its `name`.
@@ -423,6 +422,66 @@ None is needed for the host to start.
 | `SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON` | Who may say what an account may do beyond its role |
 | `CHASE_SETS_DEPLOYMENT_INSTANCE`, `CHASE_SETS_IMPLEMENTATION_SHA`, `DEPLOYMENT_ENVIRONMENT` or `NODE_ENV` | Whether that is meant for this deployment, and which release says so |
 | `CHASE_SETS_TRUST_FORWARDED_HEADERS` | Whether the proxy says which site was asked |
+
+## What Auth records here
+
+`for_auth.rs` is for the routes of
+[Auth's API](../../../../../auth/support/runtime-support/auth-api/README.md) alone, which run in the same host. They
+call it where Auth's TypeScript asks `/api/identity/internal/auth` with a secret between services. No route leads to
+it, and it does not ask who somebody is: whoever calls it has shown that the person may do this, and has stored what
+Auth keeps of it.
+
+1. The events, their order and their context are those of the internal route: they are the system's, not the
+   person's.
+2. The first password of a person is two events, each in a transaction of its own: that they may sign in with one, and
+   Auth's id of it. So is the first passkey, and any other one is its id alone. What is so already is not stored
+   again, so the same call finishes one that stopped in between.
+3. A change of a person that cannot be made is a failure (500), as Auth's TypeScript has no answer of its own for one
+   either.
+4. Whom a login with another company lets in is told by a stream for each login, `logins.rs`: one person, nobody
+   yet, or nobody any more, because two were linked to it. Before that is read, the streams are brought up to date with
+   the links stored since the last time, in one transaction. Whoever does the same waits up to 2 seconds. To know
+   which links there are it waits for those who are storing events, and lets everybody go on before it stores
+   anything. These events are in no answer of Auth, as in the TypeScript.
+   Whoever links a login to themselves has that, the claim of the login and that such logins let them in stored in one
+   transaction. What is so already is not stored again. Where the login is somebody else's, or in dispute, nothing is
+   stored and Auth is told which.
+5. A login is named by a hash in all of it, but for the one event that says what a person linked. What the company calls it is in no failure and in no other event.
+6. The hash of a link to an invitation is one event. It is stored while the invitation is pending and lasts, and only
+   where the link ends no later than the invitation. Whether what somebody was sent is that of the last link is read
+   from the invitation's own stream, and nothing is stored for it.
+7. Whoever proves an address or a number that nobody has is registered by `registering.rs`: an account, a person and
+   their membership as its owner, in one transaction with the claim of their ids. The claim's stream is named by the
+   hash of what was proved, so the same proof registers the same person however often it is sent, and makes up for what
+   is missing of them. That they are registered is one more event, after that transaction. The account of somebody whom
+   Auth says a wave of the waitlist let in is that of a founder for 60 days from then on, once.
+8. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
+   look alike. One that is not taken after all is let go. One the host left behind when it died stays with the proof it
+   was held for, which takes it again. The row holds what was proved. No event, failure or log does.
+9. A registration agrees to no policy, because none asks for it yet. A test fails when one does. Whoever registers by a
+   page still sends the empty list back that `registration_consent.rs` signed for it: with HMAC-SHA256, by the key of the
+   setting `REGISTRATION_CONSENT_SIGNING_SECRET`, or one made of `PLATFORM_INTERNAL_AUTH_SECRET` as the TypeScript
+   API makes it. Auth's routes hand both over. It is compared with every key we have,
+   in the same time. A list that names a policy all the same registers nobody.
+10. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
+   does not fit what is there is 409 as well.
+11. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
+   that they sign in with codes, and that they sign in with no passkey any more are one event each, stored where it is
+   not so yet.
+12. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
+   the membership and the attempt, all as they were at one moment. It is nothing where one of them does not agree with
+   the others, whatever the reason. Without an attempt the person is whoever registered with the address, or has it in
+   `identity_user_emails`.
+13. An invitation is accepted in one transaction: that it was, the membership, and what the attempt was, in a stream of its
+   own, `identity.invitation-acceptance-<id>`. Nothing is stored where the person or the account changed since they were
+   read. That is tried once more. The same attempt again stores nothing and is told the same. That somebody has
+   joined is one more event, after that transaction, and is not made up for where it is lost.
+14. The host reads the streams of an attempt as they are. The TypeScript also refuses one of another tenant, or one that is
+   longer than any attempt can be. Nothing writes such a one.
+15. A guest at checkout has an account before they are anybody. `guests.rs` stores the account, the person and the membership as
+   its owner, each in a transaction of its own and under a new id every time it is asked. So what was stored before a
+   step that fails stays, and lets nobody in. That a guest has become somebody is one more event, once for the account and
+   the person, and is not made up for where it is lost. Whether somebody else has the address is Auth's to ask.
 
 ## Personal data
 
