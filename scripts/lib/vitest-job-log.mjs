@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 
-// The Platform PR jobs whose failures the weekly digest reads, with the step that runs Vitest. Jobs with
+// The Platform PR jobs whose failures the daily digest reads, with the step that runs Vitest. Jobs with
 // `workspaces` run through scripts/run-workspaces.mjs, which prefixes every line with its workspace.
 // scripts/vitest-job-log.test.mjs checks these names against the workflow.
 export const VITEST_JOBS = Object.freeze([

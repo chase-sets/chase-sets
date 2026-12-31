@@ -27,24 +27,30 @@ pub trait Records {
     type Error;
 
     /// The seller's links of these TCGplayer SKUs, in any order.
-    fn links(&self, skus: &[String]) -> impl Future<Output = Result<Vec<Link>, Self::Error>>;
+    fn links(&mut self, skus: &[String]) -> impl Future<Output = Result<Vec<Link>, Self::Error>>;
     /// The item of a barcode of 14 digits.
-    fn by_barcode(&self, gtin: &str) -> impl Future<Output = Result<Option<String>, Self::Error>>;
+    fn by_barcode(
+        &mut self,
+        gtin: &str,
+    ) -> impl Future<Output = Result<Option<String>, Self::Error>>;
     /// What the seller mapped a SKU of their own to, the latest first.
-    fn by_sku(&self, sku: &str) -> impl Future<Output = Result<Vec<Mapping>, Self::Error>>;
+    fn by_sku(&mut self, sku: &str) -> impl Future<Output = Result<Vec<Mapping>, Self::Error>>;
     fn by_product(
-        &self,
+        &mut self,
         reference: &Reference,
     ) -> impl Future<Output = Result<Option<Mapping>, Self::Error>>;
     fn by_item(
-        &self,
+        &mut self,
         reference: &Reference,
     ) -> impl Future<Output = Result<Option<String>, Self::Error>>;
-    fn item(&self, id: &str) -> impl Future<Output = Result<Option<Item>, Self::Error>>;
+    fn item(&mut self, id: &str) -> impl Future<Output = Result<Option<Item>, Self::Error>>;
     /// The id and name of each storage location the seller has not archived.
-    fn locations(&self) -> impl Future<Output = Result<Vec<(String, String)>, Self::Error>>;
+    fn locations(&mut self) -> impl Future<Output = Result<Vec<(String, String)>, Self::Error>>;
     /// Whether a storage location is archived. None for one that is not the seller's.
-    fn archived(&self, location: &str) -> impl Future<Output = Result<Option<bool>, Self::Error>>;
+    fn archived(
+        &mut self,
+        location: &str,
+    ) -> impl Future<Output = Result<Option<bool>, Self::Error>>;
 }
 
 /// What a row is matched to, and by which of its references.
@@ -66,7 +72,7 @@ impl Target {
         &mut self,
         row: &SourceRow,
         references: &[Reference],
-        records: &R,
+        records: &mut R,
     ) -> Result<Option<String>, R::Error> {
         let mut refusal = None;
         for reference in candidates(references) {
@@ -137,11 +143,13 @@ impl Target {
     }
 }
 
-/// What a row comes to, as its seller's records and the Catalog stand.
+/// What a row comes to, as its seller's records and the Catalog stand. `chosen` are the options its
+/// seller picked for it: then they stand as they are, whatever its columns say.
 pub async fn validate<R: Records>(
     row: &SourceRow,
     import: Import,
-    records: &R,
+    chosen: Option<&[Choice]>,
+    records: &mut R,
 ) -> Result<Validated, R::Error> {
     if let Some(skipped) = Validated::skipped(row) {
         return Ok(skipped);
@@ -157,7 +165,7 @@ pub async fn validate<R: Records>(
             None => Resolution::Unresolved,
         },
         item,
-        choices: choices(row),
+        choices: chosen.map_or_else(|| choices(row), <[Choice]>::to_vec),
     };
     // The seller's own SKU links are exact, so they decide before any looser
     // reference, and a row may name no other product than theirs.
@@ -183,14 +191,15 @@ pub async fn validate<R: Records>(
         Some(id) => records.item(id).await?,
         None => None,
     };
-    let active = item.as_ref().filter(|item| item.active);
+    let active = item.as_ref().filter(|item| item.active && chosen.is_none());
     if let Some(schema) = active.and_then(|item| item.schema.as_ref()) {
         match schema.recognize(&target.choices, row) {
             Ok(choices) => target.choices = choices,
             Err(Malformed) => errors.push(SCHEMA.into()),
         }
     }
-    let product = target.product(item.as_ref(), clean(row, "productId"));
+    let source = clean(row, "productId").filter(|_| chosen.is_none());
+    let product = target.product(item.as_ref(), source);
     let named = product.as_ref().ok().map(|product| product.id.as_str());
     let hold = gate.refuses(target.item.as_deref(), named);
     // The reason of the seller's own link goes before what is said of any product.
