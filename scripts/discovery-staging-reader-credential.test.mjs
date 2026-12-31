@@ -265,6 +265,14 @@ test("confuses neither role nor credential revision and never emits connector er
   assert.deepEqual(f.trace, ["create-secret", "create-role", "open-reader"]);
 });
 
+test("the SCRAM verifier is the one PostgreSQL computes, by the RFC 7677 example", () => {
+  const salt = "W22ZaJ0SNY7soEsUEjb6gQ==";
+  assert.equal(
+    scramSha256Verifier("pencil", Buffer.from(salt, "base64")),
+    `SCRAM-SHA-256$4096:${salt}$WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY=:wfPLwcE6nTWhTAmQ7tl2KeoiWGPlZqQxSrmfPwDl2dU=`,
+  );
+});
+
 test("the SCRAM verifier depends on password and salt and never contains the password", () => {
   const salt = Buffer.alloc(16, 7);
   const verifier = scramSha256Verifier("synthetic-password", salt);

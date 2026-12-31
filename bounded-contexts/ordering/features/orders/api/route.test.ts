@@ -857,6 +857,8 @@ describe("ordering purchase routes", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          // Named by the caller, so it must not decide who buys.
+          buyerAccountId: "acc_other",
           checkoutSessionId: "chk_1",
           sourceType: "cart-checkout",
           shippingOption: "standard",
