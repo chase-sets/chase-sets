@@ -737,7 +737,7 @@ pub fn support_reference(confirmation_id: &str) -> String {
 
 /// The guest sell list the browser presents.
 pub(crate) fn guest_id(headers: &HeaderMap) -> Option<String> {
-    cookie::get(headers, ANONYMOUS_SELL_LIST_COOKIE).filter(|id| id.starts_with("anon_")).map(str::to_owned)
+    cookie::get(headers, ANONYMOUS_SELL_LIST_COOKIE).filter(|id| crate::cart::is_guest(id)).map(str::to_owned)
 }
 
 fn forget_guest(config: &Config) -> corten::http::HeaderValue {
