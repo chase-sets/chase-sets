@@ -11,8 +11,9 @@
 use serde_json::Value;
 
 pub mod admission;
+#[cfg(feature = "ebay")]
 pub mod attempt;
-#[cfg(test)]
+#[cfg(all(test, feature = "ebay"))]
 mod attempt_tests;
 pub mod bound;
 #[cfg(test)]
@@ -25,10 +26,11 @@ pub mod holds;
 pub mod live_export;
 #[cfg(test)]
 mod live_export_tests;
+#[cfg(feature = "ebay")]
 pub mod offer;
 #[cfg(all(test, feature = "native-postgres"))]
 mod pass_tests;
-#[cfg(feature = "native-postgres")]
+#[cfg(feature = "runs")]
 pub mod postgres;
 pub mod settle;
 pub mod sql;

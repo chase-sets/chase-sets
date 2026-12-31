@@ -321,6 +321,14 @@ impl Native {
             ),
             Err(Failed(why)) => failed("handler", &why),
         };
+        for (name, value) in answers.always(rule) {
+            let value = HeaderValue::from_static(value);
+            response.headers_mut().insert(*name, value);
+        }
+        // A read that stored something doesn't tell of it, as in the TypeScript API.
+        if rule.method == Method::GET {
+            return response;
+        }
         for (name, value) in commits.headers() {
             // Percent-escapes, digits and ids: always a header's text.
             if let Ok(value) = HeaderValue::try_from(value) {
@@ -474,6 +482,14 @@ async fn answer_agent_lists(
     matched(signal, request).await
 }
 
+async fn answer_agent_access(
+    _: Params<agent_access::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
 async fn matched(signal: Signal, mut request: Request) -> Answered {
     let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
         tracing::error!(
@@ -485,9 +501,9 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known` and `/mcp`: Corten's are types, one for each
-/// address, while these are data a context's crate lists and configuration turns on. The relay has
-/// matched the rule.
+/// One route for all of them, and others for `/.well-known`, `/mcp` and `/ucp/oauth`: Corten's are
+/// types, one for each address, while these are data a context's crate lists and configuration turns
+/// on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
     #[route("/api")]
@@ -516,6 +532,17 @@ pub mod agents {
     pub struct Talk;
 
     #[route("/mcp/{*rest}", any = answer_agent_lists)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = AccessRoot)]
+pub mod agent_access {
+    #[route("/ucp/oauth")]
+    pub struct AccessRoot;
+
+    #[route("/ucp/oauth/{*rest}", any = answer_agent_access)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }

@@ -74,11 +74,27 @@ pub mod decisions {
         candidate::{joined, member},
         command::{Event, Record},
         counts,
-        item::{About, Command, Fallback, Item, Key},
+        item::{About, Command, Fallback, Item, Key, Target},
         observation::{Unread, status},
         order::{compare, sorted_unique},
         references::{record_created, type_created},
         text::{locale, localized},
+    };
+}
+
+/// What the other crates that answer routes of this context share with this one.
+pub mod requests {
+    pub use crate::{
+        Stop,
+        command::not_stored,
+        impact::Scope,
+        imports::reapplying,
+        item::is_truthy,
+        profile::{IMPORT, Version, stored_mapping},
+        profile_rules::{FLOWS, Fault, contract_faults},
+        profiles::{Named, activate},
+        review_jobs::{Asked, Reapplied, named, promote, scope},
+        sent::{any, id},
     };
 }
 
@@ -105,7 +121,7 @@ fn must(holds: bool, told: &str) -> Result<(), Refused> {
 
 /// Why a request was not carried out: what its caller is told, or a failure that is only logged.
 #[derive(Debug)]
-enum Stop {
+pub enum Stop {
     Told(Answer),
     Failed(Failed),
 }

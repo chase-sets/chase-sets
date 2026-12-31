@@ -19,18 +19,18 @@ type Event = Readonly<{ eventType: string; payload: Readonly<Record<string, Json
 const { align, stored, dies, leaves, crowd, gaps } = writesIn("payments");
 
 const kind = "payments.saved-checkout-instrument-attempt";
-const started = `${kind}.started.v1`;
-const completed = `${kind}.completed.v1`;
-const published = "payments.checkout-affordances-published";
+export const started = `${kind}.started.v1`;
+export const completed = `${kind}.completed.v1`;
+export const published = "payments.checkout-affordances-published";
 /** A change is begun, told and done. */
 const events = 3;
 
-const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const saved = (n: number) => id("sci", n);
 /** The id a caller gives a change. */
-const attempt = (n: number) => `0f4c1b1e-7f1a-4a5e-9b1c-${String(n).padStart(12, "0")}`;
+export const attempt = (n: number) => `0f4c1b1e-7f1a-4a5e-9b1c-${String(n).padStart(12, "0")}`;
 const path = (one: string) => `${methods}/${one}/default`;
-const choose = (
+export const choose = (
   { at }: Bench,
   one: string,
   n: number,
@@ -156,7 +156,7 @@ export async function choices(bench: Bench) {
   await all("every choice", "stranger");
 }
 
-const context = (tenantId: string, account: string) =>
+export const context = (tenantId: string, account: string) =>
   ({
     tenantId,
     audit: { performedByUserId: id("usr", 1), forAccountId: account },
@@ -178,7 +178,7 @@ const history = (one: string, n: number) => {
   };
   return { streamId, begun, done };
 };
-async function tell(
+export async function tell(
   { databases }: Bench,
   streamId: string,
   all: readonly Event[],
