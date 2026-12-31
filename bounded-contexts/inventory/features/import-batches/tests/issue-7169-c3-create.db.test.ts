@@ -700,7 +700,7 @@ describeDb("issue-7169-c3-create-row-recovery", () => {
       );
     const job = await ask([...rows, "cat_c3_synthetic,loc_c3_synthetic,3"]);
     const next = await ask(rows);
-    // Nine workers in a row died with the first row and ten with the second.
+    // Nine workers in a row died with the first row and ten with the second. The heading is row 1.
     await pools.inventory.query(
       "UPDATE inventory_import_batch_jobs SET status = 'running', started_at = created_at WHERE job_id = $1",
       [job.jobId],
@@ -708,9 +708,9 @@ describeDb("issue-7169-c3-create-row-recovery", () => {
     await pools.inventory.query(
       `UPDATE inventory_import_batch_work_units
        SET state = 'running', attempt_count = 10, claim_owner_id = 'lost-worker',
-           claim_token = 'durable-job-claim_lost~' || CASE payload->>'rowNumber' WHEN '2' THEN 9 ELSE 8 END,
+           claim_token = 'durable-job-claim_lost~' || CASE payload->>'rowNumber' WHEN '3' THEN 9 ELSE 8 END,
            claimed_until = now() - interval '1 hour'
-       WHERE job_id = $1 AND payload->>'rowNumber' IN ('1', '2')`,
+       WHERE job_id = $1 AND payload->>'rowNumber' IN ('2', '3')`,
       [job.jobId],
     );
 
@@ -724,9 +724,9 @@ describeDb("issue-7169-c3-create-row-recovery", () => {
     );
     // A file is all or nothing: one row that cannot be checked fails it, as any row that fails does.
     expect(units.rows).toEqual([
-      { row: "1", state: "completed", error_message: null, attempt_count: 11 },
-      { row: "2", state: "failed", error_message: failed, attempt_count: 11 },
-      { row: "3", state: "queued", error_message: null, attempt_count: 0 },
+      { row: "2", state: "completed", error_message: null, attempt_count: 11 },
+      { row: "3", state: "failed", error_message: failed, attempt_count: 11 },
+      { row: "4", state: "queued", error_message: null, attempt_count: 0 },
     ]);
     expect(await inventory.importBatches.getImportBatchJob(job.jobId)).toMatchObject({
       status: "failed",

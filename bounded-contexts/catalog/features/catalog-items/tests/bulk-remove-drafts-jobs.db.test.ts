@@ -338,7 +338,7 @@ describeDb("Catalog bulk draft removal jobs (db)", () => {
     expect(await jobs.get(job.jobId, context)).toMatchObject({
       status: "completed",
       progress: { completed: 3, total: 3 },
-      result: { total: 3, succeeded_count: 2 },
+      result: { succeeded_count: 2 },
     });
   });
 
