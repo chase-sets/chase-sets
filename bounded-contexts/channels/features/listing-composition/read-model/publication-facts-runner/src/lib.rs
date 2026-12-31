@@ -22,7 +22,9 @@ mod state_tests;
 mod tests;
 
 /// The manifest subscriptions' types in its order, which each event page binds.
-pub const CATALOG_EVENT_TYPES: [&str; 6] = [
+pub const CATALOG_EVENT_TYPES: [&str; 8] = [
+    "catalog.category.created",
+    "catalog.category.revised",
     "catalog.catalog-item.category-assigned",
     "catalog.catalog-item.category-removed",
     "catalog.catalog-item.external-product-reference-linked",
@@ -108,8 +110,8 @@ pub const CATALOG_REPLAY: Replay = replay(
     "channels.channel-catalog-publication-facts",
     "channel-catalog-publication-facts",
     "catalog",
-    1,
-    "channel-catalog-publication-facts:catalog:v1",
+    2,
+    "channel-catalog-publication-facts:catalog:v2",
     "projection-group:channels.channel-catalog-publication-facts",
     &CATALOG_EVENT_TYPES,
 );
@@ -166,6 +168,7 @@ impl Group {
         match self {
             Group::Catalog => &[
                 "channels_catalog_item_category_facts",
+                "channels_catalog_category_facts",
                 "channels_external_product_reference_facts",
                 "channels_external_catalog_item_reference_facts",
             ],
@@ -263,6 +266,12 @@ pub const AVAILABILITY_SQL: &str = r#"INSERT INTO channels_seller_availability_f
        available_again_at=EXCLUDED.available_again_at, updated_at=EXCLUDED.updated_at,
        availability_stream_version=EXCLUDED.availability_stream_version
      WHERE channels_seller_availability_facts.availability_stream_version < EXCLUDED.availability_stream_version"#;
+/// `projectCategoryFact`: eBay's name for the game a Category stands for.
+pub const CATEGORY_FACT_SQL: &str = r#"INSERT INTO channels_catalog_category_facts (category_id, ebay_game_name, updated_at, category_stream_version)
+     VALUES ($1,$2,$3,$4)
+     ON CONFLICT (category_id) DO UPDATE SET ebay_game_name=CASE WHEN $5 THEN EXCLUDED.ebay_game_name ELSE channels_catalog_category_facts.ebay_game_name END,
+       updated_at=EXCLUDED.updated_at, category_stream_version=EXCLUDED.category_stream_version
+     WHERE channels_catalog_category_facts.category_stream_version < EXCLUDED.category_stream_version"#;
 /// `projectCategory`.
 pub const CATEGORY_SQL: &str = r#"INSERT INTO channels_catalog_item_category_facts
        (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version)
@@ -388,9 +397,13 @@ pub fn plan(group: Group, row: &Fact) -> Result<Vec<Statement>, Stop> {
         Group::Marketplace => marketplace(row, kind, data)?,
         Group::State => return state::plan(row, kind, data),
     };
-    // Every facts statement binds the fact's recorded time, then its stream version, last.
+    // Every facts statement binds the fact's recorded time, then its stream version, last,
+    // and a Category's whether the fact says anything of marketplaces, after those.
     values.push(Some(row.recorded_at.clone()));
     values.push(Some(row.version.to_string()));
+    if sql == CATEGORY_FACT_SQL {
+        values.push(Some(data.contains_key("marketplaceFacts").to_string()));
+    }
     Ok(vec![Statement { sql, values }])
 }
 
@@ -401,6 +414,27 @@ fn catalog(row: &Fact, kind: &str, data: &Map<String, Value>) -> Result<Write, S
     let item = || row.stream.strip_prefix("catalog.item-").ok_or(Stop::Poison);
     let link = |linked: bool| some(if linked { "linked" } else { "unlinked" });
     Ok(match kind {
+        "catalog.category.created" | "catalog.category.revised" => {
+            let id = match kind {
+                // `String(categoryId)`, which makes text of a member that is not there.
+                "catalog.category.created" => match data.get("categoryId") {
+                    None => some("undefined"),
+                    Some(Value::Null) => some("null"),
+                    Some(_) => bind(data, "categoryId")?,
+                },
+                _ => some(
+                    row.stream
+                        .strip_prefix("catalog.category-")
+                        .ok_or(Stop::Poison)?,
+                ),
+            };
+            let ebay = data
+                .get("marketplaceFacts")
+                .and_then(|facts| facts.get("ebay"));
+            let game = ebay.and_then(|ebay| ebay.get("gameName"));
+            let game = game.and_then(Value::as_str).map(str::to_owned);
+            (CATEGORY_FACT_SQL, vec![id, game])
+        }
         "catalog.catalog-item.category-assigned" | "catalog.catalog-item.category-removed" => {
             let assigned = kind == "catalog.catalog-item.category-assigned";
             let item = item()?;

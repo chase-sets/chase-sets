@@ -104,6 +104,11 @@ fn the_typescript_is_the_one_this_follows() {
             ),
             0xb27a_680d_f285_f4cf,
         ),
+        // `coerce::is_guest`
+        (
+            part(AUTH_CONTEXT, "export function isGuestOwnerId(", "\n}\n"),
+            0xc6af_0608_2f59_2761,
+        ),
         // `Acting::is_platform_admin`
         (
             part(

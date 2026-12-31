@@ -52,14 +52,28 @@ export type Settings = Readonly<Record<string, string>>;
 
 /**
  * What a job's readers were told, in order. A turn says again that its job runs whenever it renews the claim, which
- * goes by the clock. So what is said of a running job twice in a row counts once.
+ * goes by the clock. So what is said of a running job twice in a row counts once. The incumbent then also names the
+ * card of a TCGdex set it is at, where the lane names the set, so that is left out of what the incumbent said.
  */
-export async function heard(db: PgQueryable) {
+export async function heard(db: PgQueryable, isIncumbent = false) {
   const said = await told(db, JOBS, JOB_EVENTS);
   for (const row of said) expect(Object.values(row)).not.toContain(false);
-  const isRunning = (row: (typeof said)[number]) =>
-    (JSON.parse(String(row.snapshot)) as { status?: unknown }).status === "running";
-  return said.filter((row, i) => !(isRunning(row) && isDeepStrictEqual(row, said[i - 1])));
+  const running = (row: (typeof said)[number]) => {
+    const { status, progress, scope } = JSON.parse(String(row.snapshot)) as {
+      status?: unknown;
+      scope?: { provider?: unknown } | null;
+      progress?: { currentName?: unknown } | null;
+    };
+    if (status !== "running") return undefined;
+    return { isTcgdex: scope?.provider === "tcgdex", name: String(progress?.currentName) };
+  };
+  const isWaitedFor = (row: (typeof said)[number]) => {
+    const now = running(row);
+    return !!now?.isTcgdex && now.name.startsWith("Card ");
+  };
+  return said
+    .filter((row) => !(isIncumbent && isWaitedFor(row)))
+    .filter((row, i, kept) => !(running(row) && isDeepStrictEqual(row, kept[i - 1])));
 }
 
 export function configuration() {
@@ -188,8 +202,10 @@ export type Reply = Readonly<{
   /** Where the answer sends the one who asked, for `https://host/path`. */
   to?: string;
   held?: () => Promise<unknown>;
-  /** The answer to the first who asks after a look at what was asked. */
-  first?: Reply;
+  /** How long it asks to be left alone. */
+  retryAfter?: string;
+  /** The answers to those who ask first after a look at what was asked, one each. */
+  before?: readonly Reply[];
 }>;
 export type World = Readonly<Record<string, Reply>>;
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -203,17 +219,17 @@ export async function startProvider() {
     // Only to Scryfall does the incumbent say who asks.
     const says = address.startsWith(SCRYFALL) ? `${request.headers["user-agent"]} ${request.headers.accept} ` : "";
     const said = says + address;
-    const isFirst = !heard.includes(said);
+    const earlier = heard.filter((one) => one === said).length;
     heard.push(said);
     const known = world[address];
-    const reply = (isFirst ? known?.first : null) ??
-      known ?? { status: 404, body: JSON.stringify({ object: "error" }) };
+    const reply = known?.before?.[earlier] ?? known ?? { status: 404, body: JSON.stringify({ object: "error" }) };
     void Promise.resolve(reply.held?.()).then(() => {
       if (reply.hangsUp) return response.destroy();
       const body = Buffer.from(reply.body ?? "");
       response.writeHead(reply.status ?? 200, {
         "content-type": "application/json",
         "content-length": body.length + (reply.cutShort ? 1 : 0),
+        ...(reply.retryAfter && { "retry-after": reply.retryAfter }),
         ...(reply.to && { location: reply.to.replace("https:/", "") }),
       });
       if (!reply.cutShort) return response.end(body);
@@ -238,6 +254,8 @@ export async function startProvider() {
 export type ProbeInput = Readonly<{
   interval?: number;
   owner?: string;
+  /** How many passes it makes one after another. */
+  passes?: number;
   settings?: Settings;
   pictures?: Readonly<Record<string, string>>;
 }>;

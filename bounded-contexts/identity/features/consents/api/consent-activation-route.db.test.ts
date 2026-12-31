@@ -377,8 +377,9 @@ describeDb("consent-activation-route: actual Identity mount and PostgreSQL", () 
   });
   it("replaces the active document at the same version instead of treating it as an exact repeat", async () => {
     expect((await post()).status).toBe(200);
-    const replacement = await policies.createPolicyDocument(
+    const replacement = await policies.createPolicyDocumentWithId(
       identityTermsOfServicePolicy,
+      "pol_synthetic_replacement",
       {
         value: { version: publication.version },
         status: "active",

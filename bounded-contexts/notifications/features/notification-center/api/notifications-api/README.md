@@ -16,7 +16,7 @@ tables, so requests may be split between them.
 
 Each needs a session with `accounts.view`, and reads and changes only what belongs to the session's
 account. The two routes under `/api/notifications/provider`, which email and messaging providers
-call, are not here. The host relays them.
+call, are a mount of their own ("Webhooks" below).
 
 A read waits for the outbox projection of every source the caller's receipt names. A write waits for
 nothing and appends no events: it changes rows, and the same request again changes nothing more.
@@ -42,6 +42,54 @@ The host reads `DATABASE_URL_NOTIFICATIONS`, besides what every context needs. I
    depth the host cannot hold.
 5. A body over 1 MiB is 413. That one and a body that never arrives in full change nothing.
 6. A database that fails and a row that cannot be read are 500.
+
+## Webhooks
+
+`src/webhooks` answers what providers tell us of an email or a message we sent. It is the mount
+`notification-webhooks`. No environment names it in `PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on
+answering both.
+
+| Route                                                       | Who calls it                   |
+| ----------------------------------------------------------- | ------------------------------ |
+| `POST /api/notifications/provider/email/webhooks`            | Amazon SES, through Amazon SNS |
+| `POST /api/notifications/provider/mobile-messaging/webhooks` | Twilio                         |
+
+1. **Nobody signs in.** A request counts with its provider's signature and is refused without it.
+2. **Amazon SNS** sends for one topic, `SES_EVENT_TOPIC_ARN`. A request of another topic is refused before anything is
+   asked for because of it, and the log tells of that at most once an hour. While no topic is set, every one is taken,
+   and the log names each once when its signature was right. SNS signs with a key whose certificate it names. The address
+   has to be `https://sns.<region>.amazonaws.com/SimpleNotificationService-<hex>.pem`, or the same below `.cn`, written
+   just so, and the file one certificate and nothing else. The host asks for a certificate at most four at a time, for at
+   most 5 seconds and 64 KiB, follows no redirect, and keeps the last four keys that signed something for a day. When
+   SNS asks whether it may send, the host confirms it at the address in the signed request.
+   An email's event was when the delivery, bounce or complaint says, else when its mail was sent, else now. A time in
+   another form than ISO 8601 with a zone, or on a day there is not, is passed over.
+3. **Twilio** signs the address it called and the form. The address is the one the caller used: `Host`, or with
+   `CHASE_SETS_TRUST_FORWARDED_HEADERS=true` the first `X-Forwarded-Host` and `X-Forwarded-Proto`. An address with
+   `"`, `<` or `>` as they are, which no address may hold, is 400 before any route sees it.
+4. **An event is kept once**, by the provider's id of it. Told again it is `duplicate`. Events of other kinds are
+   `ignored`, and so is every message where Twilio is not our provider.
+5. **400 or 500.** What the request says wrongly is 400 `validation_failed`, and telling it again changes nothing. The
+   answer does not say what was wrong; the log does, at `debug`. An event that cannot be stored, and a certificate or
+   a confirmation SNS does not give, are 500, or 503 when the host is busy, so that the provider tells it again. So is
+   an event with half a character, a number no double holds or a depth the host cannot read; SNS's own part of the
+   request with one of these is 400. A body over 512 KiB is 413.
+
+| Setting                              | What it holds                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| `MOBILE_MESSAGING_PROVIDER`          | `twilio`, or `noop` as when it is not set                                 |
+| `TWILIO_AUTH_TOKEN`                  | What Twilio signs with, a secret. Needed with `twilio`                    |
+| `TWILIO_WEBHOOK_SIGNATURE_REQUIRED`  | Only `true`. The host does not start with `false`                         |
+| `CHASE_SETS_TRUST_FORWARDED_HEADERS` | As for the TypeScript API, so that both work out the same signed address  |
+| `SES_EVENT_TOPIC_ARN`                | The full ARN of the topic of our email events. The host does not start with anything else in it |
+| `SNS_STAND_IN_ORIGIN`                | For tests: a plain HTTP origin on this machine, asked in place of SNS. The host does not start with it where `DEPLOYMENT_ENVIRONMENT` is `production`, `staging` or `preview` |
+
+The email route needs no setting. In the database of Notifications the login needs `SELECT, INSERT` on
+`notification_email_provider_events` and `notification_mobile_message_provider_events`. The pod has to reach
+`https://sns.<region>.amazonaws.com`.
+
+`deployables/platform-api/__tests__/native-notification-webhooks-parity.test.ts` compares both hosts with a stand-in
+for SNS and keys made for each run. It calls no provider.
 
 ## Proof
 

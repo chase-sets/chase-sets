@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { syntheticSeller, withLocalMarketplace } from "./local-marketplace";
 import { onCortenMarketplace, onDeployedMarketplace } from "./system";
 
@@ -527,6 +527,36 @@ async function withPostage(
   await withLocalMarketplace(page, server, (origin) => run(origin, charges, expire));
 }
 
+// Presses a control once its page has come to rest: loaded, with its fonts, and the control twice in the same place
+// with nothing over it. Without a script Playwright can't try a click again on a control it found moving or covered:
+// it pauses with a timer in the page, which never ends there, so the click would wait until the test's time is up.
+// The waiting is done from here instead, and the control is still clicked once.
+async function press(target: Locator) {
+  await target.waitFor();
+  await target.page().waitForLoadState("load");
+  let before = "";
+  await expect
+    .poll(
+      async () => {
+        const now = await target.evaluate((el) => {
+          const place = () => {
+            const { x, y, width, height } = el.getClientRects()[0] ?? el.getBoundingClientRect();
+            const top = document.elementFromPoint(x + width / 2, y + height / 2);
+            return top !== null && el.contains(top) ? [x, y, width, height].join(" ") : "";
+          };
+          if (!place()) el.scrollIntoView({ block: "center", behavior: "instant" });
+          return document.fonts.status === "loaded" ? place() : "";
+        });
+        const still = now !== "" && now === before;
+        before = now;
+        return still;
+      },
+      { message: "the control is moving or under another element", intervals: [50] },
+    )
+    .toBe(true);
+  await target.click();
+}
+
 // The page's own status line; the layout's live region for announcements stays empty here.
 const status = (page: Page) => page.getByRole("status").filter({ hasText: /\S/ });
 
@@ -656,7 +686,7 @@ async function exerciseLostAnswer(page: Page) {
 async function exerciseWithoutScript(page: Page) {
   await withPostage(page, async (origin, charges) => {
     await page.goto(origin + "/account/sales/shipments/postage");
-    await page.getByRole("button", { name: "Review labels" }).click();
+    await press(page.getByRole("button", { name: "Review labels" }));
     const buy = page.getByRole("button", { name: "Buy 2 labels for $5.72" });
     await expect(buy).toBeInViewport();
     // In reach means on top: the phone's bottom bar does not cover it.
@@ -666,9 +696,9 @@ async function exerciseWithoutScript(page: Page) {
     });
     expect(onTop, "the buy button is under another element").toBe(true);
     expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await buy.click();
+    await press(buy);
     await expect(status(page)).toHaveText("1 of 2 bought");
-    await page.getByRole("button", { name: "Continue" }).click();
+    await press(page.getByRole("button", { name: "Continue" }));
     await expect(status(page)).toHaveText("All 2 labels are bought.");
     await page.getByRole("button", { name: "Continue" }).waitFor({ state: "detached" });
     expect(charges).toEqual([a, c]);
@@ -679,11 +709,11 @@ const anotherRow = (page: Page) => page.getByRole("listitem").filter({ hasText: 
 
 async function buyFirstLabels(page: Page, origin: string, script: boolean) {
   await page.goto(origin + "/account/sales/shipments/postage");
-  await page.getByRole("button", { name: "Review labels" }).click();
-  await page.getByRole("button", { name: "Buy 2 labels for $5.72" }).click();
-  if (!script) await page.getByRole("button", { name: "Continue" }).click();
+  await press(page.getByRole("button", { name: "Review labels" }));
+  await press(page.getByRole("button", { name: "Buy 2 labels for $5.72" }));
+  if (!script) await press(page.getByRole("button", { name: "Continue" }));
   await expect(status(page)).toHaveText("All 2 labels are bought.", { timeout: 15000 });
-  await page.getByRole("link", { name: "Print labels and packing slips" }).click();
+  await press(page.getByRole("link", { name: "Print labels and packing slips" }));
   await expect(page.getByRole("heading", { name: "Labels and packing slips", level: 1 })).toBeVisible();
 }
 
@@ -691,7 +721,7 @@ async function buyFirstLabels(page: Page, origin: string, script: boolean) {
 // without a reason, and leads to a review of its own with the price.
 async function askForAnotherLabel(page: Page, why: string) {
   const row = anotherRow(page);
-  await row.getByText("Buy another label").click();
+  await press(row.getByText("Buy another label"));
   await expect(row.getByText("This is a new purchase, not a retry.")).toBeVisible();
   // It goes where this label goes, and says what to do about a wrong address.
   await expect(
@@ -700,10 +730,10 @@ async function askForAnotherLabel(page: Page, why: string) {
     ),
   ).toBeVisible();
   const see = row.getByRole("button", { name: "See the price" });
-  await see.click();
+  await press(see);
   await expect(page.getByRole("heading", { name: "Labels and packing slips", level: 1 })).toBeVisible();
   await row.getByRole("radio", { name: why }).check();
-  await see.click();
+  await press(see);
   await expect(page.getByText("Another label for order 1251: $4.99")).toBeVisible();
   await expect(page.getByRole("link", { name: "Choose different orders" })).toHaveCount(0);
 }
@@ -745,13 +775,13 @@ async function exerciseAnotherLabelWithoutScript(page: Page) {
     expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     // Reviewing bought nothing.
     expect(charges).toEqual([a, c]);
-    await buy.click();
+    await press(buy);
     await expect(status(page)).toHaveText("Your 1 label is bought.");
     await expect(page.getByText("This is a replacement label for an order that already had one.")).toBeVisible();
     await expect(page.getByText("The label it replaces is still bought.")).toBeVisible();
     expect(charges).toEqual([a, c, c]);
     // The other tab's review was made before that label was bought.
-    await second.getByRole("button", { name: "Buy another label for $4.99" }).click();
+    await press(second.getByRole("button", { name: "Buy another label for $4.99" }));
     await expect(
       second.getByText("Order 1251 has more than one label, so a new one can't replace just one of them."),
     ).toBeVisible();
@@ -767,7 +797,7 @@ async function exerciseAnotherLabelWithoutScript(page: Page) {
     const replaced = anotherRow(page);
     await expect(replaced).toContainText("A newer label replaced this one, so it can’t be marked shipped.");
     await expect(replaced.getByText("Buy another label")).toHaveCount(0);
-    await replaced.getByRole("link", { name: "Open the replacement" }).click();
+    await press(replaced.getByRole("link", { name: "Open the replacement" }));
     await expect(page).toHaveURL(replacement);
     await expect(status(page)).toHaveText("Your 1 label is bought.");
     expect(charges).toEqual([a, c, c]);
@@ -820,7 +850,7 @@ async function exerciseAnotherLabel(page: Page) {
 
 const confirmAnother = async (page: Page) => {
   await askForAnotherLabel(page, "To replace this label. It was lost or damaged.");
-  await page.getByRole("button", { name: "Buy another label for $4.99" }).click();
+  await press(page.getByRole("button", { name: "Buy another label for $4.99" }));
   await expect(status(page)).toHaveText("Nothing was bought");
 };
 
@@ -841,9 +871,9 @@ async function exerciseDroppedAnotherLabel(page: Page) {
       const label = anotherRow(page);
       await expect(label).toContainText("You confirmed a replacement for this label, but it wasn’t bought.");
       await expect(label.getByText("Buy another label")).toHaveCount(0);
-      await label.getByRole("link", { name: "Open the replacement" }).click();
+      await press(label.getByRole("link", { name: "Open the replacement" }));
       await expect(page).toHaveURL(confirmed);
-      await page.getByRole("button", { name: "Don’t buy it" }).click();
+      await press(page.getByRole("button", { name: "Don’t buy it" }));
       await expect(page).toHaveURL(confirmed);
       await expect(page.getByText("This purchase was dropped, so order 1251's label was not bought.")).toBeVisible();
       await expect(page.getByRole("button", { name: /^Buy another label for/ })).toHaveCount(0);
@@ -887,7 +917,7 @@ async function exerciseExpiredAnotherLabel(page: Page) {
 async function exerciseReturnLabel(page: Page) {
   await withPostage(page, async (origin, charges) => {
     await buyFirstLabels(page, origin, false);
-    await page.getByRole("link", { name: "Return label for order 1251" }).click();
+    await press(page.getByRole("link", { name: "Return label for order 1251" }));
     await expect(page.getByRole("heading", { name: "Return label", level: 1 })).toBeVisible();
     await page.getByLabel("Name", { exact: true }).fill("Sam Ortiz");
     await page.getByLabel("Street address", { exact: true }).fill("77 N Wacker Dr");
@@ -896,13 +926,13 @@ async function exerciseReturnLabel(page: Page) {
     await page.getByLabel("ZIP code").fill("60601");
     await expect(page.getByText("2 Shop St")).toBeVisible();
     expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await page.getByRole("button", { name: "See the price" }).click();
+    await press(page.getByRole("button", { name: "See the price" }));
     await expect(page.getByRole("heading", { name: "Return label for $5.12" })).toBeVisible();
     await expect(page.getByText("77 N Wacker Dr")).toBeVisible();
     await expect(page.getByText("is not sent to TCGplayer")).toBeVisible();
     expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(charges).toEqual([a, c]);
-    await page.getByRole("button", { name: "Buy return label for $5.12" }).click();
+    await press(page.getByRole("button", { name: "Buy return label for $5.12" }));
     // The answer was lost, but the order already shows its label: there is nothing to buy again.
     await expect(page.getByText("Tracking 9400100000000000000333")).toBeVisible();
     await expect(page.getByText("This tracking number isn’t sent to TCGplayer.")).toBeVisible();

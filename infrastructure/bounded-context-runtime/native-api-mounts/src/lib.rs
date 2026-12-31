@@ -17,6 +17,7 @@ pub mod instant;
 pub mod job_events;
 mod limits;
 pub mod money;
+pub mod origin;
 mod page;
 pub mod product_selection;
 mod query;
