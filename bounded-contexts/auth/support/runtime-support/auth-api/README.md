@@ -470,8 +470,9 @@ Two things differ from the TypeScript:
     Asking what became of one counts too. The answer after that is 429 `rate_limited`.
 11. One request at a time goes on with an invitation, on both hosts together. They take the same advisory lock. This host
     holds it in a transaction that does nothing else, because a pooler may give the next statement outside of one to
-    another connection. Whoever comes meanwhile is 503. This host works on one acceptance at a time, because each holds
-    a connection while it needs another. The next waits up to 5 seconds for its turn, and is 503 after that.
+    another connection. Whoever comes meanwhile is 503. All native hosts together work on one acceptance at a time,
+    by a second lock, because each holds a connection while it needs another. The next waits up to 5 seconds for its
+    turn, and is 503 after that. A pooler needs two connections for Auth at least.
 12. `auth_invitation_acceptance_attempts` is for retention alone. Nothing here reads what it says.
 
 Unlike in the TypeScript the password is hashed or compared in its turn, as in item 4 of "Signing in". Where the turn does

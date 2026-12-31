@@ -32,7 +32,7 @@ use chase_sets_identity_api::for_auth::{Authority, ForAuth, Named, Person, Sort,
 use chase_sets_owner_writes::{Failure, transaction};
 use http::StatusCode;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 const HOUR: i64 = 60 * 60 * 1000;
@@ -70,6 +70,11 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// connections of this host go through a pooler that hands one on after each transaction.
 const LOCK: &str = "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))";
 const LOCKED: &str = "auth:invitation-acceptance:";
+/// What the native hosts take turns by. Each acceptance holds a connection while it needs another, so two at once
+/// could hold all that a pooler has for Auth. The TypeScript API keeps connections of its own for them.
+const TURN: &str = "auth:native-invitation-acceptance";
+/// How long a host waits before it asks for its turn again.
+const PAUSE: Duration = Duration::from_millis(50);
 const STILL: &str = "SELECT 1";
 /// What retention goes by.
 const BEGUN: &str = "INSERT INTO auth_invitation_acceptance_attempts (attempt_id) VALUES ($1) \
@@ -261,24 +266,31 @@ impl Accepting {
 
     /// `withInvitationAttemptLock`: nobody else goes on with this invitation meanwhile, on either host.
     async fn hold(&self, changes: &Changes<'_>, invitation: &str) -> Result<Held<'_>, Stop> {
+        let until = Instant::now() + PATIENCE;
         let turn = tokio::time::timeout(PATIENCE, self.turn.acquire()).await;
         let Ok(Ok(turn)) = turn else {
             return Err(Stop::Unknown);
         };
-        let mut session = transaction::begin(changes.db).await?;
+        let mut session = loop {
+            let mut session = transaction::begin(changes.db).await?;
+            if locks(&mut session, TURN).await? {
+                break session;
+            }
+            let _ = session.rollback().await;
+            if Instant::now() >= until {
+                return Err(Stop::Unknown);
+            }
+            tokio::time::sleep(PAUSE).await;
+        };
         let key = format!("{LOCKED}{}:{invitation}", changes.context.tenant_id);
-        let locked = session.query(LOCK, &[(&key, Type::TEXT)]).await?;
-        let locked = locked.first().map(|row| column::<bool>(row, 0));
-        match locked.transpose()? {
-            Some(true) => Ok(Held {
+        if locks(&mut session, &key).await? {
+            return Ok(Held {
                 session,
                 _turn: turn,
-            }),
-            _ => {
-                let _ = session.rollback().await;
-                Err(Unfit::Ambiguous.into())
-            }
+            });
         }
+        let _ = session.rollback().await;
+        Err(Unfit::Ambiguous.into())
     }
 
     /// What came of an attempt. Whether there is such a one is not told to somebody whose link is not good.
@@ -309,6 +321,13 @@ impl Accepting {
             Err(_) => nobody_knows(StatusCode::SERVICE_UNAVAILABLE),
         }
     }
+}
+
+/// Whether the transaction has this lock now. It does not wait for one.
+async fn locks(session: &mut Session, key: &str) -> Result<bool, Stop> {
+    let locked = session.query(LOCK, &[(&key, Type::TEXT)]).await?;
+    let locked = locked.first().map(|row| column::<bool>(row, 0));
+    Ok(locked.transpose()?.unwrap_or(false))
 }
 
 struct Held<'a> {
