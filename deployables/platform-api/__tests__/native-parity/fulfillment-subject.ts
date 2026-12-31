@@ -1,4 +1,5 @@
 import type { Subject } from "./bench";
+import { carrierKey } from "./carrier";
 import { seedFulfillment } from "./fulfillment-fixtures";
 
 export const fulfillment: Subject = {
@@ -19,8 +20,8 @@ export const fulfillment: Subject = {
         event_store_events, event_store_streams, event_subscription_checkpoints`,
       // For what a seller changes.
       "INSERT ON event_store_events",
-      // A label is held until its package left.
-      "UPDATE ON fulfillment_postage_label_operations",
+      // What is asked of the carrier for a label. It is held too until its package left.
+      "INSERT, UPDATE ON fulfillment_postage_label_operations",
       "INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
@@ -41,4 +42,14 @@ export const fulfillment: Subject = {
     inventory: ["SELECT ON inventory_channel_sku_links, inventory_storage_locations"],
   },
   seed: seedFulfillment,
+};
+
+/** The same with a carrier to buy labels from. */
+export const fulfillmentLabels: Subject = {
+  ...fulfillment,
+  hasCarrier: true,
+  seed: async (urls) => {
+    const { callers, secrets } = await seedFulfillment(urls);
+    return { callers, secrets: [...secrets, carrierKey] };
+  },
 };

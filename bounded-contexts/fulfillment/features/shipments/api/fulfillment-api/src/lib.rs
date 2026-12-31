@@ -8,6 +8,9 @@ mod command_center;
 #[cfg(test)]
 mod incumbent_tests;
 mod intake;
+mod label_operations;
+mod label_request;
+mod labels;
 mod operator;
 mod package;
 mod packages;

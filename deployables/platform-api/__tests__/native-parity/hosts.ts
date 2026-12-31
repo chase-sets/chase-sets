@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { serve, type ServerType } from "@hono/node-server";
 import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase-sets/auth/server";
 import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
@@ -69,7 +70,7 @@ export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
 
 /** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
-export function composeTypeScriptApi(urls: ContextUrls) {
+export function composeTypeScriptApi(urls: ContextUrls, postageLabelProvider?: PostageLabelProvider) {
   const pools = createPlatformApiPools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
@@ -92,6 +93,7 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       searchEmbeddingConfig,
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
+      ...(postageLabelProvider ? { postageLabelProvider } : {}),
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -122,8 +124,9 @@ export async function startTypeScriptApi(
   projectionInlineApplyEnabled = false,
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
+  postageLabelProvider?: PostageLabelProvider,
 ) {
-  const { pools, runtime, sync, close } = composeTypeScriptApi(urls);
+  const { pools, runtime, sync, close } = composeTypeScriptApi(urls, postageLabelProvider);
   const controlPool = control && pools[control];
   const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   // As `main.ts` does before it takes requests.

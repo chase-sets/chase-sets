@@ -1,0 +1,25 @@
+import { describeParity } from "./native-parity/spec";
+
+const labels = () => import("./native-parity/fulfillment-labels");
+
+describeParity(
+  "the native host buys and voids labels",
+  async () => (await import("./native-parity/fulfillment-subject")).fulfillmentLabels,
+  {
+    "labels that are bought": async () => (await labels()).bought,
+    "what a body may say": async () => (await labels()).bodies,
+    "labels the carrier does not sell": async () => (await labels()).unsold,
+    "labels that are given back": async () => (await labels()).voided,
+    "shipments in every state": async () => (await labels()).everyState,
+    "keys that were used": async () => (await labels()).keys,
+    "purchases that were not finished": async () => (await labels()).unfinished,
+    "every caller": async () => (await labels()).callers,
+    "a host without an account": async () => (await labels()).withoutAccount,
+    "everything stored": async () => (await labels()).stored,
+    "hosts that die": async () => (await labels()).cut,
+    "a database that is away for a moment": async () => (await labels()).away,
+    "many at once": async () => (await labels()).atOnce,
+  },
+  // The end of a purchase's target is a date as the process writes it.
+  { TZ: "UTC" },
+);

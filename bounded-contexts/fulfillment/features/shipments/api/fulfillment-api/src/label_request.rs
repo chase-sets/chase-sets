@@ -1,11 +1,7 @@
 //! What a seller asks a label for: the addresses, the package and the service of a request, or what the
 //! shipment's plan says where it names none. `route.ts`, and the same names in `runtime.ts`.
 
-use crate::{
-    changes::Stop,
-    packing::number,
-    recovery::hex,
-};
+use crate::{changes::Stop, packing::number, recovery::hex};
 use chase_sets_api_mounts::{Failed, coerce};
 use chase_sets_fulfillment_order_source_runner::creation;
 use chase_sets_projection_runner::js;
@@ -83,7 +79,9 @@ impl Asked {
         if body.is_null() {
             return None;
         }
-        let service = body.get("serviceLevel").filter(|service| is_truthy(service));
+        let service = body
+            .get("serviceLevel")
+            .filter(|service| is_truthy(service));
         Some(Self {
             service: match service {
                 Some(service) => Some(coerce::string(service)?),
@@ -100,7 +98,10 @@ impl Asked {
 /// `readAddress`, under the names a shipment keeps. The outer None is what throws.
 fn address(body: &Value, side: &str) -> Option<Option<Value>> {
     let of = |field: &str| body.get(format!("{side}{field}"));
-    if !FIELDS.iter().any(|field| of(field).is_some_and(Value::is_string)) {
+    if !FIELDS
+        .iter()
+        .any(|field| of(field).is_some_and(Value::is_string))
+    {
         return Some(None);
     }
     let text = |field: &str| coerce::text(of(field));
@@ -333,7 +334,9 @@ fn planned_package(plan: &Value) -> Result<Value, Stop> {
         sizes.insert("widthInches".into(), json!(4.125));
         sizes.insert("heightInches".into(), json!(0.25));
     } else {
-        ["lengthInches", "widthInches", "heightInches"].map(&mut keep);
+        ["lengthInches", "widthInches", "heightInches"]
+            .into_iter()
+            .for_each(keep);
     }
     Ok(sizes.into())
 }
@@ -354,4 +357,129 @@ pub fn hash(
         "target": target,
         "request": request,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(name: &str) -> Value {
+        json!({
+            "name": name, "company": null, "line1": "1 Main St", "line2": null, "city": "Austin",
+            "state": "TX", "postalCode": "78701", "country": "US", "phone": null, "email": null,
+        })
+    }
+
+    fn plan(class: &str) -> Value {
+        json!({ "packages": [{
+            "mailpieceClass": class, "weightOunces": 1, "lengthInches": 9, "widthInches": 6,
+            "heightInches": 1, "note": "kept elsewhere",
+        }] })
+    }
+
+    fn wanted(body: Value, plan: &Value) -> Result<Wanted, String> {
+        let (origin, destination) = (place("Seller"), place("Buyer"));
+        let planned = Planned {
+            origin: &origin,
+            destination: &destination,
+            plan,
+        };
+        let asked = Asked::read(&body).expect("a body");
+        let at = "2026-01-02T03:04:05.678Z";
+        Wanted::new("shp_1", &asked, &planned, "usr_1", at).map_err(|stop| stop.words().into())
+    }
+
+    #[test]
+    fn a_request_that_names_nothing_takes_the_plan() {
+        let letter = wanted(json!({}), &plan("letter")).unwrap();
+        assert_eq!(letter.refusal, None);
+        assert_eq!(letter.override_audit, Value::Null);
+        assert_eq!(letter.request["serviceLevel"], "First");
+        assert_eq!(letter.request["labelSize"], "7x3");
+        assert_eq!(
+            letter.request["package"],
+            json!({
+                "mailpieceClass": "letter", "weightOunces": 1, "lengthInches": 9.5,
+                "widthInches": 4.125, "heightInches": 0.25,
+            })
+        );
+        assert_eq!(letter.request["postagePolicySnapshot"], Value::Null);
+        let parcel = wanted(json!({}), &plan("parcel")).unwrap();
+        assert_eq!(parcel.request["serviceLevel"], "USPS_GROUND_ADVANTAGE");
+        assert_eq!(parcel.request["labelSize"], Value::Null);
+        assert_eq!(parcel.request["package"]["lengthInches"], 9);
+        assert_eq!(parcel.request["package"].get("note"), None);
+        assert_eq!(wanted(json!({}), &json!({})).unwrap_err(), NO_PACKAGE);
+    }
+
+    #[test]
+    fn a_parcel_is_taken_before_any_other_package() {
+        let mut two = plan("flat");
+        let parcel = plan("parcel")["packages"][0].clone();
+        two["packages"].as_array_mut().unwrap().push(parcel);
+        let wanted = wanted(json!({}), &two).unwrap();
+        assert_eq!(wanted.request["package"]["mailpieceClass"], "parcel");
+    }
+
+    #[test]
+    fn another_address_needs_a_reason_and_is_recorded() {
+        let mut body = json!({
+            "recipientName": "Somebody", "recipientStreet1": "2 Side St", "recipientCity": "Austin",
+            "recipientState": "TX", "recipientPostalCode": "78702",
+        });
+        let plan = plan("parcel");
+        assert_eq!(wanted(body.clone(), &plan).unwrap_err(), NEEDS_REASON);
+        body["overrideReason"] = "  moved  ".into();
+        let wanted = wanted(body.clone(), &plan).unwrap();
+        assert_eq!(
+            wanted.request["addressOverride"],
+            json!({
+                "changedSide": "recipient", "reason": "moved", "actor": "usr_1",
+                "timestamp": "2026-01-02T03:04:05.678Z",
+            })
+        );
+        assert_eq!(wanted.request["recipient"]["street1"], "2 Side St");
+        assert_eq!(wanted.request["recipient"]["country"], "US");
+        assert_eq!(
+            wanted.override_audit["originalRecipientSnapshot"]["line1"],
+            "1 Main St"
+        );
+        // The same purchase asked again is not another one because time has passed.
+        assert_eq!(wanted.asks()["addressOverride"].get("timestamp"), None);
+        body["recipientCity"] = " ".into();
+        let refused = super::tests::wanted(body, &plan).unwrap_err();
+        assert_eq!(refused, "Address city is required.");
+    }
+
+    #[test]
+    fn the_plans_policy_is_kept() {
+        let mut plan = plan("parcel");
+        plan["postagePolicySnapshot"] =
+            json!({ "parcelRequired": true, "insuranceRequired": true });
+        let refusal = |body: Value, plan: &Value| wanted(body, plan).unwrap().refusal;
+        assert_eq!(refusal(json!({}), &plan), Some(NEEDS_INSURANCE));
+        plan["postagePolicySnapshot"]["insuredValueAmount"] = "250.00".into();
+        plan["postagePolicySnapshot"]["signatureRequired"] = true.into();
+        assert_eq!(refusal(json!({}), &plan), None);
+        let letter = json!({ "serviceLevel": " First " });
+        assert_eq!(refusal(letter, &plan), Some(NEEDS_PARCEL));
+        let request = wanted(json!({}), &plan).unwrap().request;
+        assert_eq!(request["insuranceAmount"], "250.00");
+        assert_eq!(request["deliveryConfirmation"], "signature");
+    }
+
+    #[test]
+    fn a_body_is_read_as_javascript_reads_it() {
+        assert_eq!(Asked::read(&Value::Null), None);
+        assert_eq!(Asked::read(&json!([])), Some(Asked::default()));
+        let asked =
+            Asked::read(&json!({ "packageWeightOunces": "3", "serviceLevel": "" })).unwrap();
+        assert_eq!(asked.service, None);
+        assert_eq!(
+            asked.package,
+            Some(json!({
+                "lengthInches": null, "widthInches": null, "heightInches": null, "weightOunces": 3,
+            }))
+        );
+    }
 }

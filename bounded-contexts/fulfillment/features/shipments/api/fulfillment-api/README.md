@@ -1,16 +1,17 @@
 # Fulfillment API
 
 Fifteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and nineteen changes: eight of a
+comes back to a facility, and of what an operator asks about a seller, and twenty-one changes: ten of a
 shipment, two of the lists a seller picks from, three of the packages of a label batch, three of how one
 ships, what an operator lets a seller do, and two of what a facility took in, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all nineteen changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all twenty-one changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
-Nothing here sends a file, asks a carrier, or buys, prices or voids postage. Where the TypeScript API
+Two changes ask EasyPost: a shipment's label is bought or voided. Nothing here sends a file, prices postage,
+or buys a label for a channel's order or a return. Where the TypeScript API
 writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
 
 | Route | Handler |
@@ -32,7 +33,8 @@ writes while it reads, this leaves the request to it (points 9 and 15 of what it
 | `GET /operations/accounts/{accountId}/unshipped-orders` | `unshipped.rs` |
 
 The changes of a shipment are below `/account/sales/shipments/{id}`. Their handler is `changes.rs`, and
-`packing.rs` decides them.
+`packing.rs` decides them. The two of its label have `labels.rs`, with `label_request.rs` for what is asked
+for and `label_operations.rs` for the row that says who may ask the carrier.
 
 | Route | What it asks for |
 | --- | --- |
@@ -44,6 +46,8 @@ The changes of a shipment are below `/account/sales/shipments/{id}`. Their handl
 | `POST /return` | It came back, with a `reason` |
 | `POST /exception` | It is held up: an `exceptionType` with `notes` |
 | `POST /cancel` | It is not sent, because its order was cancelled |
+| `POST /label/purchase` | Its label is bought, by the shipment's plan or by the `serviceLevel`, addresses and package sizes in the body |
+| `POST /label/void` | Its label is voided, and its refund asked for |
 
 The other changes are these.
 
@@ -121,6 +125,32 @@ A test compares the columns kept from a buyer with those the TypeScript names.
 
 What other contexts do about a change follows from its event alone, so it does not depend on which host
 stored it.
+
+## How a label is bought and voided
+
+1. The host needs `EASYPOST_API_KEY`, and `EASYPOST_MODE` where the key is not a test key. `EASYPOST_API_BASE_URL` is for
+   tests. Without a key both routes are left to the TypeScript API. The key is only sent to EasyPost.
+2. The `Idempotency-Key` names one operation of the seller's, a row of `fulfillment_postage_label_operations`.
+   It is stored as `invoking` and committed before EasyPost is asked. When that commit is not certain, nothing is
+   asked.
+3. A label's place has one operation at a time: a purchase that is under way, or whose outcome is not known, keeps
+   every other key out. Its row says so in the database, whichever host or worker made it.
+4. EasyPost is asked once. An answer that is not known for certain, such as one that never came, leaves the
+   operation `ambiguous`. No request asks again: the [reconciliation](../postage-operation-runner/README.md) looks
+   up what became of it.
+5. Only a clear refusal before anything was sold ends the operation, and the seller may then buy with a new
+   key. The shipment records why.
+6. What was bought is stored first, and then recorded on the shipment in one transaction with the end of the
+   operation. When the second step does not happen, a repeat with the same key does it, or the reconciliation does.
+7. A label without the insurance its postage policy asks for is not used. Its operation is closed and its void
+   reserved in one statement, and the seller is told to buy again.
+8. A repeat with the same key is told what became of the first request, and asks nothing. The key with another
+   request is refused, and so is a key that made another step of the shipment.
+9. An address other than the shipment's own needs an `overrideReason`. The shipment records both addresses, the
+   reason, who asked and when. What the plan's postage policy does not allow is refused before the carrier is
+   asked.
+10. A label is voided with the account it was bought with. One of another account or mode is refused.
+11. What the seller pays for postage is not decided here. Nothing here reads or changes a balance.
 
 ## What a seller picks
 
@@ -212,8 +242,7 @@ For the changes it needs besides:
 1. `SELECT` on `fulfillment_payment_fraud_review_holds`.
 2. `INSERT` on `event_store_events`, and `INSERT` and `UPDATE` on `event_store_streams`.
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
-4. `UPDATE` on `fulfillment_postage_label_operations`. Nothing here changes it: PostgreSQL asks for the right
-   to lock a row.
+4. `INSERT` and `UPDATE` on `fulfillment_postage_label_operations`.
 
 ## What it refuses and what it keeps
 
@@ -276,6 +305,18 @@ Of a change of a shipment:
 4. A history nobody writes, such as a shipment without lines, is told as a failure on our side. The TypeScript
    repeats the rule that was broken.
 5. A body of more than the host's limit is 413.
+
+Of a label:
+
+1. What a purchase is refused for is 400 `label_purchase_failed`, and what a void is refused for 400
+   `label_void_failed`. That holds for a failure on our side too, whose cause only the log has.
+2. JSON that only JavaScript reads is left to the TypeScript API, before anything is stored.
+3. After EasyPost answered, a step that meets a failing database or another writer is tried again for up to 20
+   seconds. The TypeScript tries once and leaves the rest to the reconciliation.
+4. The refund of a label without its insurance is asked for by the reconciliation. The TypeScript asks at
+   once too.
+5. The end of an operation and what the shipment records of it are stored together. The TypeScript stores
+   one after the other.
 
 Of the others:
 

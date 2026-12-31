@@ -138,6 +138,126 @@ fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
             ROUTES,
+            "function readAddress(",
+            "\nfunction parseShipmentIds(",
+            0xa58a_a595_f7ee_001a,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/label/purchase\"",
+            "\n  });\n",
+            0x8ad1_cdac_dd3c_dc5a,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/label/void\"",
+            "\n  });\n",
+            0x86f8_320b_f509_7dee,
+        ),
+        (
+            RUNTIME,
+            "function postageAddressFromSnapshot(",
+            "\nfunction normalizePackagePlanSnapshot(",
+            0xa853_7bac_e8b2_4a8c,
+        ),
+        (
+            RUNTIME,
+            "function postagePackageFromShippingPlan(",
+            "\nfunction postageProviderErrorCode(",
+            0x6992_3744_4750_00a4,
+        ),
+        (
+            RUNTIME,
+            "function postageProviderErrorCode(",
+            "\nfunction assertPostagePolicyCompliance(",
+            0x8f7e_5135_8e9b_21ea,
+        ),
+        (
+            RUNTIME,
+            "function assertPostagePolicyCompliance(",
+            "\n}\n",
+            0xe297_7f7c_7bae_422a,
+        ),
+        (
+            RUNTIME,
+            "  async function requireStoredShipmentAcceptsLabelPurchase(",
+            "\n  /",
+            0x905e_f052_e3c0_ad05,
+        ),
+        (
+            RUNTIME,
+            "  function unfinishedPostageOperation(",
+            "\n  }\n",
+            0xeb50_2e2c_e984_4016,
+        ),
+        (
+            RUNTIME,
+            "  async function attachPurchasedLabelForOperation(",
+            "\n  }\n",
+            0xeb9b_4c65_0ac8_7457,
+        ),
+        (
+            RUNTIME,
+            "  async function closeUnboughtPurchase(",
+            "\n  }\n",
+            0xac49_c455_bf36_18ed,
+        ),
+        (
+            RUNTIME,
+            "  async function giveBackUninsuredLabel(",
+            "\n  }\n",
+            0x001c_8863_4a73_5d56,
+        ),
+        (
+            RUNTIME,
+            "    purchaseUspsLabel: async (params, context) => {",
+            "\n    },\n",
+            0xfd7a_8c1a_79aa_e31d,
+        ),
+        (
+            RUNTIME,
+            "    voidLabel: async (params, context) => {",
+            "\n    },\n",
+            0xfc92_3a98_733e_2605,
+        ),
+        (
+            LABEL_WORK,
+            "function opaqueProviderKey(",
+            "\n}\n",
+            0x4cfd_7970_6f11_5375,
+        ),
+        (
+            LABEL_WORK,
+            "export async function reservePostageOperation(",
+            "\n}\n",
+            0x0a93_c8fa_585d_eaf4,
+        ),
+        (
+            LABEL_WORK,
+            "export async function claimReservedPostageOperation(",
+            "\n}\n",
+            0xa644_b035_76ec_0819,
+        ),
+        (
+            LABEL_WORK,
+            "export async function takeOverBoughtPostageOperation(",
+            "\n}\n",
+            0x62b3_7bb5_b747_3aa7,
+        ),
+        (
+            LABEL_WORK,
+            "export async function transitionPostageOperation(",
+            "\n}\n",
+            0xe05f_9924_5026_8da9,
+        ),
+        (
+            LABEL_WORK,
+            "export async function voidUnusedPurchasedLabel(",
+            "\n}\n",
+            0xe35c_9f74_d0d4_896b,
+        ),
+        (
+            ROUTES,
             "function requireShipmentAccess(",
             "\n}\n",
             0x05a2_1941_cdd6_c18a,
@@ -1181,7 +1301,7 @@ fn what_can_happen_to_a_return_is_named() {
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 23] = [
+const LEFT: [&str; 21] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-postage/batch",
     "POST /api/marketplace/account/sales/channel-postage/buy",
@@ -1200,8 +1320,6 @@ const LEFT: [&str; 23] = [
     "POST /api/marketplace/account/sales/channel-postage/ship-to",
     "POST /api/marketplace/account/sales/channel-postage/ship-to/correct",
     "POST /api/marketplace/account/sales/channel-postage/void",
-    "POST /api/marketplace/account/sales/shipments/{id}/label/purchase",
-    "POST /api/marketplace/account/sales/shipments/{id}/label/void",
     "POST /api/marketplace/operations/return-intake/evidence",
     "POST /api/marketplace/operations/return-intake/unidentified",
     "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",

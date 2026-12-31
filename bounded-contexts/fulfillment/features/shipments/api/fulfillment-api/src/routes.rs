@@ -4,7 +4,9 @@
 use crate::{
     NAME,
     changes::{self, Step},
-    command_center, intake, operator, packages, pick_session,
+    command_center, intake,
+    labels::{self, Act},
+    operator, packages, pick_session,
     pick_sources::Sources,
     preferences, recovery, returns,
     setup::{self, Owner},
@@ -13,8 +15,9 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount,
-    Projection, Refusals, Rule, Subscription, Waits, coerce,
+    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
+use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{Pool, room::changes_only_databases};
 use http::{Method, StatusCode};
 use std::sync::Arc;
@@ -29,6 +32,8 @@ const RECOVERY: &str = "/api/marketplace/account/sales/shipments/{id}/mutation-r
 const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
 const LINE: &str = "/api/marketplace/account/sales/shipments/{id}/packing/lines/{lineId}";
 const PACK: &str = "/api/marketplace/account/sales/shipments/{id}/pack";
+const BUY_LABEL: &str = "/api/marketplace/account/sales/shipments/{id}/label/purchase";
+const VOID_LABEL: &str = "/api/marketplace/account/sales/shipments/{id}/label/void";
 const DISPATCH: &str = "/api/marketplace/account/sales/shipments/{id}/dispatch";
 const DELIVER: &str = "/api/marketplace/account/sales/shipments/{id}/deliver";
 const EXCEPTION: &str = "/api/marketplace/account/sales/shipments/{id}/exception";
@@ -181,6 +186,8 @@ pub static CONTEXT: Context = Context {
             post(START),
             post(LINE),
             post(PACK),
+            post(BUY_LABEL),
+            post(VOID_LABEL),
             post(DISPATCH),
             post(DELIVER),
             post(EXCEPTION),
@@ -231,12 +238,32 @@ pub static CONTEXT: Context = Context {
     // For the cards and the places a pick list names, the orders a channel shows, who is an operator, and
     // the postage policy in force.
     reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING],
-    settings: &[],
+    settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
+/// The secret key of the carrier's account. Nothing says it, in an answer or a log.
+const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
+const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
+const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
+/// The account the environment names, or None where it names none that can be used.
+fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost> {
+    let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
+    EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
+}
+
 struct Routes {
     db: Pool,
+    /// The account that labels are bought with, where this host has it.
+    easypost: Option<EasyPost>,
     ordering: Pool,
     identity: Pool,
     sources: Sources,
@@ -246,6 +273,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            easypost: account(|setting| hosted.setting(setting.name)),
             ordering: hosted.database(ORDERING),
             identity: hosted.database(IDENTITY),
             sources: Sources {
@@ -337,6 +365,14 @@ impl Routes {
         };
         if let Some(refused) = MANAGES.refuse(call.caller.as_ref()) {
             return Ok(refused);
+        }
+        let act = match rule.path {
+            BUY_LABEL => Some(Act::Buy),
+            VOID_LABEL => Some(Act::Void),
+            _ => None,
+        };
+        if let Some(act) = act {
+            return labels::make(&self.db, self.easypost.as_ref(), call, &key, act).await;
         }
         let step = match rule.path {
             START => Step::Start,

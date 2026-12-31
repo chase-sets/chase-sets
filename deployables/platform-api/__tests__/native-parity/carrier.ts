@@ -1,0 +1,99 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage";
+
+/** What the hosts sign in to the stand-in with. No log holds it. */
+export const carrierKey = "parity-carrier-account";
+
+/** What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, or take one back. */
+type Act = "rate" | "buy" | "refund";
+type Reply = Readonly<{
+  status?: number;
+  body?: unknown;
+  /** Changes what it says when nothing goes wrong. */
+  more?: Readonly<Record<string, unknown>>;
+  hangsUp?: true;
+  /** What it waits for before it answers. */
+  first?: () => Promise<void>;
+}>;
+export type Script = Readonly<Partial<Record<Act, Reply>>>;
+export type Asked = Readonly<{ act: string; about: string; body: unknown }>;
+export type Carrier = Awaited<ReturnType<typeof startCarrier>>;
+
+type Parcel = Readonly<{ shipment?: Readonly<{ to_address?: Readonly<{ name?: string }> }>; insurance?: string }>;
+
+const service = (name: string, rate: string) => ({ id: `rate_${name}`, carrier: "USPS", service: name, rate, currency: "USD" });
+const services = [
+  { ...service("GroundAdvantage", "0.01"), id: "rate_other", carrier: "UPS" },
+  service("GroundAdvantage", "4.63"),
+  service("First", "1.01"),
+  service("Priority", "9.10"),
+];
+
+/**
+ * Stands in for EasyPost on this machine. It sells whatever it is asked for unless its script says otherwise, and
+ * calls a parcel by the number its recipient's name ends with, so both sides get the same names.
+ */
+export async function startCarrier() {
+  const asked: Asked[] = [];
+  const strangers: string[] = [];
+  const times = new Map<string, number>();
+  let script: Script = {};
+  const usual = (act: Act, about: string, sent: Parcel | null) => {
+    if (act === "rate") return { id: about, mode: "test", rates: services };
+    if (act === "refund") return { id: about, mode: "test", refund_status: "submitted" };
+    return {
+      id: about,
+      mode: "test",
+      tracking_code: about.replace("eps_", "9400"),
+      postage_label: { id: about.replace("eps_", "pl_"), label_pdf_url: `https://labels.example.test/${about}.pdf` },
+      selected_rate: services[1],
+      tracker: { public_url: `https://track.easypost.com/${about}` },
+      insurance: sent?.insurance ?? null,
+    };
+  };
+  const server = createServer((request, response) => {
+    void (async () => {
+      let text = "";
+      for await (const chunk of request.setEncoding("utf8")) text += String(chunk);
+      const body = text ? (JSON.parse(text) as Parcel) : null;
+      const [, id, last] = /^\/v2\/shipments(?:\/([^/]+)\/(buy|refund))?$/u.exec(request.url ?? "") ?? [];
+      const isKnown = request.method === "POST" && request.url?.startsWith("/v2/shipments") === true;
+      const authorization = `Basic ${Buffer.from(`${carrierKey}:`).toString("base64")}`;
+      if (request.headers.authorization !== authorization) strangers.push(`${request.url}`);
+      const act = isKnown ? ((last as Act | undefined) ?? "rate") : null;
+      let about = id ?? "";
+      if (act === "rate") {
+        const parcel = /\d+$/u.exec(body?.shipment?.to_address?.name ?? "")?.[0] ?? "nobody";
+        const time = (times.get(parcel) ?? 0) + 1;
+        times.set(parcel, time);
+        about = `eps_${parcel}_${time}`;
+      }
+      asked.push({ act: act ?? `${request.method} ${request.url}`, about, body });
+      if (act === null) return void response.writeHead(404, { "content-type": "application/json" }).end("{}");
+      const reply = script[act];
+      await reply?.first?.();
+      if (reply?.hangsUp) return void response.destroy();
+      const says = reply?.body === undefined ? { ...usual(act, about, body), ...reply?.more } : reply.body;
+      response.writeHead(reply?.status ?? 200, { "content-type": "application/json" });
+      response.end(typeof says === "string" ? says : JSON.stringify(says));
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v2`;
+  return {
+    /** What a native host is told of it. */
+    settings: { EASYPOST_API_KEY: carrierKey, EASYPOST_MODE: "test", EASYPOST_API_BASE_URL: base },
+    /** The TypeScript API's way to it. */
+    provider: () => createEasyPostPostageLabelProvider({ apiKey: carrierKey, apiBaseUrl: base, mode: "test" }),
+    says: (next: Script = {}) => void (script = next),
+    /** What it was asked since the last look. */
+    asked: () => asked.splice(0),
+    /** What it was asked without its key. */
+    strangers,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}

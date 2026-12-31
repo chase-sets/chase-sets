@@ -5,6 +5,7 @@ import {
 import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
+import { startCarrier, type Carrier } from "./carrier";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
@@ -38,6 +39,8 @@ export type Subject = Readonly<{
   seed: (urls: ContextUrls) => Promise<Fixture>;
   /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
   hasStreams?: boolean;
+  /** Whether some of its routes ask the carrier, for whom each side has a stand-in of its own. */
+  hasCarrier?: boolean;
 }>;
 
 /** What the native host's login needs whichever context it answers. The host's README lists the same. */
@@ -91,6 +94,8 @@ export type Bench = Readonly<{
   fixture: Fixture;
   databases: Databases;
   hosts: NativeHosts;
+  /** Each side's carrier, for a subject that has one. */
+  carriers?: Readonly<Record<Side, Carrier>>;
   /** Where each side is asked now. */
   ports: () => Ports;
   /** The native host that is in front now. */
@@ -114,7 +119,7 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const { native: owned = control ?? mount, hasStreams = false } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, hasCarrier = false } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -123,7 +128,16 @@ export async function openBench(
   try {
     let fixture: Fixture | undefined;
     const { handledEvents } = config;
-    const setting = (only: boolean) => ({ ...shared, READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
+    let carriers: Readonly<Record<Side, Carrier>> | undefined;
+    if (hasCarrier) {
+      carriers = { typescript: await startCarrier(), native: await startCarrier() };
+      for (const { close: end } of Object.values(carriers)) opened.push(end);
+    }
+    const setting = (only: boolean) => ({
+      ...shared,
+      ...carriers?.native.settings,
+      READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
+    });
     const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
     const needed = neededFor(grants);
     const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
@@ -160,6 +174,7 @@ export async function openBench(
         false,
         false,
         places,
+        carriers?.[side].provider(),
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
@@ -183,6 +198,7 @@ export async function openBench(
       fixture: { callers, secrets },
       databases,
       hosts,
+      carriers,
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {
