@@ -66,7 +66,7 @@ The native `/mcp` bridge is intentionally narrower than UCP. Its production cont
 
 ## Trusted Checkout
 
-Agents may prepare purchase intent. Checkout completion always hands off to trusted UI. `complete_checkout` reads the Checkout Session and changes nothing: while the checkout can still be paid it answers `requires_escalation` with a `continue_url` to the web checkout, where the buyer reviews and pays.
+Agents may prepare purchase intent. Checkout completion always hands off to trusted UI. `complete_checkout` reads the Checkout Session and changes nothing: while the checkout can still be paid it answers `requires_escalation` with a `continue_url` to the web checkout, where the buyer reviews and pays. No payment is made there, so nothing counts against the spending mandate of an agent grant.
 
 No Payment Handler is declared, so `payment_handlers` is empty in the UCP profile and in every checkout answer. A saved checkout instrument or an agent-provided payment instrument in a completion request never reaches a processor payment.
 
