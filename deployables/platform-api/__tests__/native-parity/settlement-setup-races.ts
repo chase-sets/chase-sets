@@ -2,10 +2,12 @@ import { atOnce, type Bench } from "./bench";
 import { accounts, type CallerName } from "./callers";
 import type { Ask } from "./compare";
 import { sides } from "./databases";
-import { refusal } from "./settlement-preview";
+import { ready } from "./settlement-changes";
+import { recorded, refusal } from "./settlement-preview";
 import {
   account,
   align,
+  before,
   begin,
   does,
   dies,
@@ -16,6 +18,7 @@ import {
   leaves,
   made,
   manage,
+  none,
   notify,
   oddName,
   on,
@@ -28,7 +31,7 @@ import {
   stored,
   stream,
 } from "./settlement-setup";
-import { stripeOf } from "./settlement-stripe";
+import { asking, stripeOf } from "./settlement-stripe";
 import { everywhere, type Row } from "./settlement-webhook";
 import type { Reply } from "./stripe";
 import { minute } from "./times";
@@ -36,6 +39,7 @@ import { deaths, times } from "./writes";
 
 /** What each interface says to anything that is asked of the seller's account. */
 const says = (path: string): Reply => {
+  if (path.startsWith("/v1/accounts?")) return none;
   if (path === "/v2/core/accounts" || path === "/v1/accounts") return made;
   if (path === "/v1/balance_settings") return kept;
   if (path === "/v1/account_sessions") return shown();
@@ -107,7 +111,7 @@ export async function managed(bench: Bench) {
   }
   // An account whose page has not heard of it.
   await has(bench);
-  await does(bench, "a first account", 201, post(bench, begin), [made, is("v2"), kept, is("v2"), shown()], 2);
+  await does(bench, "a first account", 201, post(bench, begin), [none, made, is("v2"), kept, is("v2"), shown()], 2);
   for (const path of [manage, notify])
     await does(bench, `${path} before the page knows`, 201, post(bench, path), [is("v2"), shown()], 2);
 
@@ -221,7 +225,7 @@ export async function interruptions(bench: Bench) {
   // Stripe makes the account and nobody hears of it.
   await has(bench);
   await align(bench);
-  stripe.answers([{ ends: "unsaid" }], says);
+  stripe.answers([none, { ends: "unsaid" }], says);
   await compare.same("an account nobody heard of", 400, ask);
   await compare.same("an account nobody heard of, again", 201, ask);
   compare.note("an account nobody heard of", stripe.difference(undefined, { twins: compare.twins }));
@@ -242,6 +246,47 @@ export async function interruptions(bench: Bench) {
     2,
     201,
   );
+  await gaps(bench);
+}
+
+/** Somebody else stores how the account is while Stripe is asked. Then what it says is old, and it is asked again. */
+export async function overtaken(bench: Bench) {
+  const { compare } = bench;
+  const stripe = stripeOf(bench);
+  await signedIn(bench, 0);
+  await bench.keepAccountsWith("v1");
+  const other: Row = { ...ready, account_id: account, payout_destination_fingerprint: "ba_0" };
+  const case_ = async (
+    name: string,
+    status: number,
+    path: string,
+    /** After how many questions somebody else is first, each time. */
+    after: readonly number[],
+    asked: number,
+    events: number,
+    letters: number,
+  ) => {
+    await has(bench, {}, before);
+    await align(bench);
+    stripe.answers([], (asked) => ({ ...(asked === "/v1/account_sessions" ? shown() : is("v1")), after: 700 }));
+    const answers = compare.same(name, status, post(bench, path));
+    for (const times of after) {
+      await asking(bench, times);
+      await recorded(bench, other);
+    }
+    await answers;
+    compare.note(name, stripe.difference(asked, { twins: compare.twins }));
+    await same(bench, name, events, letters);
+  };
+  await case_("a refresh, and somebody is first", 200, refresh, [1], 2, 3, 2);
+  await case_("a refresh, and somebody is first four times", 200, refresh, [1, 2, 3, 4], 5, 6, 2);
+  await case_("a refresh, and somebody is always first", 400, refresh, [1, 2, 3, 4, 5], 5, 6, 0);
+  await case_("a form, and somebody is first", 201, begin, [1], 4, 4, 2);
+  // The form is shown once, and the account is asked for again.
+  await case_("a form, and somebody is first behind it", 201, begin, [3], 4, 4, 2);
+  await case_("a form, and somebody is always first behind it", 400, begin, [3, 4, 5, 6, 7], 7, 7, 0);
+  compare.note("forms", askedFor(bench, "/account_sessions").length === 1 ? null : "were asked for again");
+  await bench.keepAccountsWith("v2");
   await gaps(bench);
 }
 

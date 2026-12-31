@@ -29,7 +29,7 @@ use chase_sets_stripe::{
 };
 
 /// How often a change is made anew because somebody else wrote first.
-const TRIES: usize = 5;
+pub const TRIES: usize = 5;
 /// The largest payload the event store takes.
 const PAYLOAD_LIMIT: usize = 65_536;
 

@@ -62,6 +62,8 @@ pub enum Trouble {
     Stripe(Error),
     /// Stripe has another account for its owner.
     Owner,
+    /// Stripe may have an account for the seller already, and which one cannot be told.
+    Unclear,
     /// It is not the account that is on record.
     Moved,
     /// The database did not take it.
@@ -126,6 +128,7 @@ impl Trouble {
     pub fn category(&self) -> String {
         let known = match self {
             Self::Owner => "provider_account_owner_mismatch",
+            Self::Unclear => "provider_account_owner_unclear",
             Self::Moved | Self::Stripe(Error::Refused(400 | 409)) => "provider_validation",
             Self::Stripe(Error::Refused(401 | 403)) => "provider_authentication",
             Self::Stripe(Error::Refused(429)) => "provider_rate_limited",
@@ -272,8 +275,11 @@ fn status(history: &[Stored]) -> Result<&str, Trouble> {
 impl Books<'_> {
     /// How Stripe says the payout account `reference` is.
     pub async fn look(&self, reference: &str) -> Result<Account, Trouble> {
-        let answer = self.stripe.account(reference).await?;
-        Account::read(&answer, self.stripe.accounts())
+        self.read(&self.stripe.account(reference).await?)
+    }
+
+    pub fn read(&self, answer: &Value) -> Result<Account, Trouble> {
+        Account::read(answer, self.stripe.accounts())
             .map_err(|_| Trouble::Stripe(Error::Unreadable))
     }
 

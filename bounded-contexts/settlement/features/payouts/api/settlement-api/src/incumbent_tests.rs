@@ -111,6 +111,7 @@ const DURABLE_JOBS: &str =
 const WORK_UNITS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const MONEY_WORDS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/settlement.ts");
@@ -973,6 +974,20 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    },\n",
             0x46e0_b69a_2812_6244,
         ),
+        (STRIPE, "const HOUR_MS = ", "\n", 0),
+        (STRIPE, "const CREATION_KEY_KEPT_MS", "\n};\n", 0),
+        (
+            STRIPE,
+            "    async ensurePayoutAccount(input) {\n      const readiness = await ensureOneAccount(",
+            "\n    },\n",
+            0,
+        ),
+        (STRIPE, "async function ensureOneAccount(", "\n}\n", 0),
+        (STRIPE, "async function findOwnersAccount(", "\n}\n", 0),
+        (STRIPE, "async function listOwnersAccounts(", "\n}\n", 0),
+        (STRIPE, "const ACCOUNT_LOOKUP_TIME_LIMIT_MS", "\n", 0),
+        (STRIPE, "const ACCOUNT_LOOKUP_PAGE_LIMIT", "\n", 0),
+        (TYPED_IDS, "export function typedUlidTime(", "\n}\n", 0),
         (
             STRIPE,
             "function reportedPayoutMoney(",

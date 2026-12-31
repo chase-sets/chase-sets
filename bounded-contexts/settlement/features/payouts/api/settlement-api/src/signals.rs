@@ -34,6 +34,8 @@ pub enum Signal {
     ManagementNotShown,
     /// The same of what Stripe still wants to know.
     BannerNotShown,
+    /// A payout account was made although not every one at Stripe was looked at.
+    AccountsCutShort,
     /// Stripe did not say what the platform has there.
     BalanceUnavailable,
     /// Stripe reported something that is not kept here, or that was taken in before.
@@ -75,6 +77,7 @@ impl Signal {
             Self::ManagementShown => "payout-account-management-session-created",
             Self::ManagementNotShown => "payout-account-management-session-failed",
             Self::BannerNotShown => "payout-notification-banner-session-failed",
+            Self::AccountsCutShort => "payout-account-lookup-incomplete",
             Self::BalanceUnavailable => "platform-balance-unavailable",
             Self::MoneyWebhookIgnored => "money-movement-webhook-ignored",
             Self::PayoutCompleted => "payout-completed",
@@ -99,6 +102,7 @@ impl Signal {
             | Self::ManagementShown
             | Self::ManagementNotShown
             | Self::BannerNotShown
+            | Self::AccountsCutShort
             | Self::BalanceUnavailable
             | Self::MoneyWebhookIgnored
             | Self::PayoutCompleted

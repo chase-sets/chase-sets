@@ -100,7 +100,7 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
 /// account there is one for tests they need [the database](proofs::CONTROL) that says so.
 pub const SESSIONS: [&str; 3] = [BEGIN, MANAGE, NOTIFY];
 
-/// The accounts that were closed are in its database.
+/// The accounts that were closed and those an operator belongs to are in its database.
 const IDENTITY: &str = "identity";
 
 /// Opens an operator's reads, and every account's payouts in them.
@@ -305,9 +305,6 @@ pub static CONTEXT: Context = Context {
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
-/// The accounts an operator belongs to are in its database.
-const IDENTITY: &str = "identity";
-
 struct Routes {
     settlement: Pool,
     identity: Pool,
@@ -474,17 +471,21 @@ impl Routes {
     }
 }
 
+/// Under whose name something is stored.
+fn context(caller: &Caller, call: &Call) -> chase_sets_event_store::Context {
+    chase_sets_event_store::Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace: call.trace.clone(),
+    }
+}
+
 impl Routes {
     /// What a payout would cost a seller, and what is in its way.
     async fn quote(&self, call: Call) -> Result<Answer, Stop> {
         let caller = call.signed_in()?.clone();
-        let context = chase_sets_event_store::Context {
-            tenant_id: caller.tenant_id.clone(),
-            performed_by_user_id: caller.user_id.clone(),
-            for_account_id: caller.account_id.clone(),
-            trace: call.trace.clone(),
-        };
-        let commits = call.commits.clone();
+        let (context, commits) = (context(&caller, &call), call.commits.clone());
         let body = call.body.read().await?;
         let body = coerce::parse(&body)
             .ok_or_else(|| Failed("a body is no request for a payout".into()))?;

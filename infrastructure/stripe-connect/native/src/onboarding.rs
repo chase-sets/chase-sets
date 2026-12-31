@@ -132,7 +132,7 @@ impl Stripe {
             query.extend(after.as_deref().map(|after| ("starting_after", after)));
             let mut url = self.address(&["v1", "accounts"])?;
             url.query_pairs_mut().extend_pairs(query);
-            let listed = match self.page(self.client.get(url).timeout(left)).await {
+            let listed = match self.accounts_page(self.client.get(url).timeout(left)).await {
                 Err(Error::Unreachable) if Instant::now() >= end => break,
                 listed => listed?,
             };
@@ -167,7 +167,7 @@ impl Stripe {
         }))
     }
 
-    async fn page(&self, request: RequestBuilder) -> Result<Value, Error> {
+    async fn accounts_page(&self, request: RequestBuilder) -> Result<Value, Error> {
         let reply = self.ask(request).await?;
         if !reply.status().is_success() {
             return Err(Error::Refused(reply.status().as_u16()));

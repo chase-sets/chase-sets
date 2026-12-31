@@ -227,21 +227,27 @@ Of a seller's payout account:
    page names none. Where there is none, one is made for them. Every request to make it has the same idempotency key
    and, for the same address, the same words, so asking again after a lost answer finds the account that was made. Its
    name is stored before a form for it is asked for, and from then on that account is used.
-2. An account that names another owner at Stripe is refused, and so is a first one that names nobody. An account
+2. Stripe forgets such a key. Once the seller's id is 23 hours old, or 29 days for the second interface, the accounts at
+   Stripe are read first, and an open one that names the seller is theirs. For a newer seller they are read only when
+   Stripe refuses to make one. Several open ones, one that names somebody else when it is asked for, and a list that
+   cannot be understood are refusals, and none is made. The list is read for 4 seconds and 100 pages at most. If there
+   was more, one is made, and `payout-account-lookup-incomplete` is logged.
+3. An account that names another owner at Stripe is refused, and so is a first one that names nobody. An account
    that names nobody counts for the seller who has it on record. An id in the body of a refresh can only confirm the
    one on record: another one is 400, and Stripe is not asked.
-3. The seller's address is the one Identity shows them, or else `contactEmail` of the body. Stripe is told of it
+4. The seller's address is the one Identity shows them, or else `contactEmail` of the body. Stripe is told of it
    before a form is shown. An address that Identity cannot read is as none, and no log holds one.
-4. How the account is, as Stripe says it, is appended to the seller's own stream at the version that was read, once
-   for a refresh, and before and after the address is told for a form. Another writer who was first is a refusal, and
-   it is safe to ask again.
-5. A form is shown by a secret that Stripe gives out, which is answered and neither stored nor logged. Each has an
+5. How the account is, as Stripe says it, is appended to the seller's own stream at the version that was read before
+   Stripe was asked, once for a refresh, and before and after the address is told for a form. When another writer was
+   first, Stripe is asked again, five times in all, and no second form is made for it. After that it is a refusal, and it
+   is safe to ask again.
+6. A form is shown by a secret that Stripe gives out, which is answered and neither stored nor logged. Each has an
    idempotency key of its own.
-6. Whoever changes their account in Stripe's form has to have signed in within 15 minutes. Otherwise it is 400
+7. Whoever changes their account in Stripe's form has to have signed in within 15 minutes. Otherwise it is 400
    `step_up_required`, whether they have an account or not. An agent never signed in.
-7. While a proof of Stripe's test mode is under way, or when that cannot be found out, a request for a form is left to
+8. While a proof of Stripe's test mode is under way, or when that cannot be found out, a request for a form is left to
    the TypeScript API. One that began before the proof did is 400. A refresh shows no form and is answered here.
-8. Everything that fails is 400 `validation_failed` with one sentence, which says neither what Stripe said nor what
+9. Everything that fails is 400 `validation_failed` with one sentence, which says neither what Stripe said nor what
    failed. The log and the count say which kind it was. No connection to the database waits for Stripe.
 
 Of a kept fact, which is a report from Payments that could not be applied to a wallet yet:
