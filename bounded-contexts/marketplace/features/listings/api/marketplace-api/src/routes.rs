@@ -8,14 +8,16 @@ use crate::{
     listing_photo_changes, listing_stock, listings, metrics, offer_acceptance, offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
+    recovery::{self, Sent, Whose},
     reports::{self, Reporter},
     reviews,
     seller_settings::{self, Step},
     supply, targets, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit,
-    Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Context, Failed, Hosted,
+    Limit, Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription,
+    Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -96,6 +98,7 @@ const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
 const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
 const UNLISTED_PRICES: &str = "/api/marketplace/account/unlisted-stock/prices";
 const UNLISTED_CONFIRM: &str = "/api/marketplace/account/unlisted-stock/confirm";
+const ATTEMPT: &str = "/api/marketplace/mutation-attempts/{attemptId}";
 const GATE: &str = "/api/marketplace/listing-gate-policy";
 const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 
@@ -293,6 +296,15 @@ const fn standing_change(path: &'static str) -> Rule {
     }
 }
 
+/// What became of a change, which the handler tells only to who may send it.
+const ATTEMPTED: Rule = Rule {
+    method: Method::GET,
+    path: ATTEMPT,
+    access: Access::SignedIn,
+    refusals: SILENT,
+    waits: Waits::All,
+};
+
 const SILENT: Refusals = Refusals {
     signed_out: None,
     forbidden: None,
@@ -415,6 +427,7 @@ pub static CONTEXT: Context = Context {
             REPORTING_LISTING,
             open(RATED),
             for_anyone(REVIEWS, Access::Optional),
+            ATTEMPTED,
             read(METRICS, Waits::All),
             open(CHIPS),
             unlisted_read(UNLISTED),
@@ -708,6 +721,7 @@ impl Routes {
             CHIPS => return metrics::chips(db, named("accountId")).await,
             SUBMIT | UPDATE | WITHDRAW | REPLY => return self.write(rule, call).await,
             REPORT | REPORT_LISTING => return self.report(rule, call, acting).await,
+            ATTEMPT => return self.became(call, acting.as_ref()).await,
             _ => {}
         }
         let caller = call.signed_in()?;
@@ -765,19 +779,9 @@ impl Routes {
         let caller = call.signed_in()?;
         let may = match rule.path {
             DECLINE | ACCEPT => caller.may(LISTINGS_VIEW),
-            SUBMITTED => match &acting {
-                Some(acting) if acting.role_key == GUEST => return Ok(unregistered()),
-                // A person needs no more than an account to make an offer, and an agent does.
-                acting => {
-                    let is_person = acting.as_ref().is_some_and(|by| by.session_id.is_some());
-                    is_person || caller.may(OFFERS_MANAGE)
-                }
-            },
-            // Those who made one before their email was verified may change it as well.
-            _ => {
-                let is_withheld = |by: &Acting| by.withheld.contains(&OFFERS_MANAGE);
-                caller.may(OFFERS_MANAGE) || acting.as_ref().is_some_and(is_withheld)
-            }
+            SUBMITTED if acting.as_ref().is_some_and(is_guest) => return Ok(unregistered()),
+            SUBMITTED => may_submit(caller, acting.as_ref()),
+            _ => may_change_own(caller, acting.as_ref()),
         };
         if !may {
             return Ok(forbidden());
@@ -829,6 +833,24 @@ impl Routes {
             _ => return Err(unhandled()),
         };
         offer_lifecycle::change(db, admission, &maker, step, id).await
+    }
+
+    /// What became of a change, for whoever may send it.
+    async fn became(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?;
+        let sent = Sent::asked(&call.query);
+        let may = match sent.map_or(Whose::Anyone, Sent::whose) {
+            Whose::Submitter if acting.is_some_and(is_guest) => return Ok(unregistered()),
+            Whose::Submitter => may_submit(caller, acting),
+            Whose::Seller => caller.may(OFFERS_MANAGE),
+            Whose::Buyer => may_change_own(caller, acting),
+            Whose::Anyone => true,
+        };
+        if !may {
+            return Ok(forbidden());
+        }
+        let (account, id) = (&caller.account_id, call.params.get("attemptId"));
+        Ok(recovery::single(&self.db, account, id, sent, &call.query).await)
     }
 
     /// What an operator changes of the policies.
@@ -964,7 +986,21 @@ const GUEST: &str = "guest-buyer";
 
 /// `sessionProvenance` of `guest-checkout`: a person in that role has a session, and a checkout has none.
 fn is_checkout(acting: &Acting) -> bool {
-    acting.role_key == GUEST && acting.session_id.is_none()
+    is_guest(acting) && acting.session_id.is_none()
+}
+
+fn is_guest(acting: &Acting) -> bool {
+    acting.role_key == GUEST
+}
+
+/// A person needs no more than an account to make an offer, and an agent does.
+fn may_submit(caller: &Caller, acting: Option<&Acting>) -> bool {
+    acting.is_some_and(|by| by.session_id.is_some()) || caller.may(OFFERS_MANAGE)
+}
+
+/// Those who made an offer before their email was verified may change it as well.
+fn may_change_own(caller: &Caller, acting: Option<&Acting>) -> bool {
+    caller.may(OFFERS_MANAGE) || acting.is_some_and(|by| by.withheld.contains(&OFFERS_MANAGE))
 }
 
 fn unregistered() -> Answer {
@@ -992,7 +1028,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Query};
+    use chase_sets_api_mounts::{Body, Commits, Query};
     use http::HeaderMap;
     use serde_json::Value;
     use std::{collections::HashMap, time::Duration};
@@ -1100,7 +1136,7 @@ mod tests {
                 | DRAFT | CLAIM | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE
                 | DECLINE | ACCEPT | ACCEPT_TERMS | BULK | COMMAND | PAYMENT_COMMAND | PRICE
                 | PURCHASE_LIMITS | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY
-                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY => {
+                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY | ATTEMPT => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -1120,6 +1156,7 @@ mod tests {
             (TARGETS, "targets={}", "invalid_input"),
             (TARGETS, "targets=", "invalid_input"),
             (BATCH, "family=listing.pause", "invalid_attempt"),
+            (ATTEMPT, "kind=listing.pause", "invalid_attempt"),
             (SUBMITTED, "limit=ten", "invalid_query"),
             (MATCHES, "offset=1.5", "invalid_query"),
             (POLICIES, "after=a%20b", "invalid_authority"),
@@ -1182,6 +1219,35 @@ mod tests {
             let answers = (CONTEXT.answers)(&hosted(&[]));
             let told = answers.answer_acting(rule, call, Some(acting)).await;
             assert_eq!(told.unwrap().status, status, "{path}");
+        }
+        // What became of one is told to who may send it, and of anything else to every account.
+        for (kind, acting, permissions, status) in [
+            ("offer.submit", acting(GUEST, Some("ses_1")), manage(), 403),
+            ("offer.submit", acting("viewer", Some("ses_1")), none(), 400),
+            ("offer.submit", acting("owner", None), none(), 403),
+            ("offer.decline", withheld(), none(), 403),
+            ("offer.accept", withheld(), manage(), 400),
+            ("offer.update-price", withheld(), none(), 400),
+            (
+                "offer-policy.command",
+                acting("viewer", Some("ses_1")),
+                none(),
+                403,
+            ),
+            (
+                "listing.pause",
+                acting("viewer", Some("ses_1")),
+                none(),
+                400,
+            ),
+            ("nothing", acting("viewer", Some("ses_1")), none(), 400),
+        ] {
+            let call = call(rule(ATTEMPT), &format!("kind={kind}"), permissions);
+            let answers = (CONTEXT.answers)(&hosted(&[]));
+            let told = answers
+                .answer_acting(rule(ATTEMPT), call, Some(acting))
+                .await;
+            assert_eq!(told.unwrap().status, status, "{kind}");
         }
         let call = call(changing(SUBMITTED), "", Vec::new());
         let answers = (CONTEXT.answers)(&hosted(&[]));

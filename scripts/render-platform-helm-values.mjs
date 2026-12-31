@@ -697,6 +697,10 @@ export const manualSyncRoutes = [
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
   ...manualSyncRoutes,
+  // From which places a new connection sells. Tried in previews first.
+  "POST /api/channels/connections/{id}/activate",
+  // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
+  "POST /api/channels/connections/{id}/disconnect",
   "catalog:writes",
   "checkout:writes",
   "commercial-terms:writes",

@@ -35,7 +35,8 @@ caller against its own limit first. A write runs to its end even when its caller
 
 A handler answers an `Answer`, or `Failed` for what its caller should learn nothing about: the host
 logs the text and answers 500. It records what it commits in `Call::commits`, after the commit, and
-the host turns that into the `Chase-Sets-Commit-*` headers.
+the host turns that into the `Chase-Sets-Commit-*` headers, except on the answer of a `GET`. A `GET` that tells what became
+of an earlier request names what that stored with `Answer::telling`.
 
 An answer is JSON, or a `File` that its caller saves under a name. `File::whole` is for one that is
 small. `File::in_chunks` is for one that grows with what an account has: it is given what the first

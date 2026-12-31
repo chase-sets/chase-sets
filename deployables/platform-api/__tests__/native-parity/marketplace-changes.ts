@@ -416,7 +416,6 @@ export async function relayed(bench: Bench) {
       at(`${evidencePolicy}/drafts/${id("pol", 1)}/validate`, "nobody", post),
     ],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
-    ["what became of an attempt", 401, at("/mutation-attempts/parity", "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at(`${all}/no%2Dlisting`, "owner")],

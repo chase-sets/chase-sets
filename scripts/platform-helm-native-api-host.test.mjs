@@ -217,7 +217,9 @@ describe("the platform API's native host in its pod", () => {
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
-    expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...manualSyncRoutes, ...writes]);
+    const connections = ["activate", "disconnect"].map((what) => `POST /api/channels/connections/{id}/${what}`);
+    const except = ["GET /api/marketplace/items", ...manualSyncRoutes, ...connections, ...writes];
+    expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
