@@ -43,6 +43,7 @@ const fn tool(name: &'static str, path: &'static str) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, path),
+        answers_once: false,
     }
 }
 
@@ -222,6 +223,7 @@ mod tests {
             caller: None,
             acting: None,
             is_operators: true,
+            is_repeat: false,
             origin: String::new(),
             trace: None,
         }

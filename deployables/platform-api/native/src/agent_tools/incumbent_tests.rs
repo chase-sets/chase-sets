@@ -176,7 +176,12 @@ fn the_typescript_is_the_one_this_follows() {
             function(MCP, "acquireMcpToolCallLease("),
             0x6d84_d09b_8000_8b7e,
         ),
-        (function(MCP, "callTool("), 0xeba3_0ca8_a9da_0d1f),
+        (function(MCP, "callTool("), 0xe176_18de_1580_7057),
+        (
+            part(MCP, "const ANSWER_NOT_KEPT", ";\n"),
+            0x8d80_9cf8_c19f_fe35,
+        ),
+        (function(MCP, "saysItSucceeded("), 0xd601_7577_c211_cc6e),
         (
             function(MCP, "idempotencyKeyRefusal("),
             0x94f8_6974_ef17_aab5,
