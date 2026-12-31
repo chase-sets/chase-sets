@@ -734,11 +734,11 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
     let dispute = Dispute::of(clock, p, facts);
     // A paid sale says to pack it. While its payment is disputed, or once that is lost, the dispute
     // takes that place.
-    let stopped = dispute.as_ref().filter(|d| d.stop);
-    let leads = stopped.filter(|_| matches!(facts.state, State::Paid | State::Preparing));
-    let (headline, sentence) = match leads {
-        Some(dispute) => (dispute.title.to_owned(), Some(dispute.text.to_owned())),
-        None => said(clock, t, p, facts),
+    let stopped = dispute.as_ref().is_some_and(|d| d.stop);
+    let leads = stopped && matches!(facts.state, State::Paid | State::Preparing);
+    let (headline, sentence) = match &dispute {
+        Some(dispute) if leads => (dispute.title.to_owned(), Some(dispute.text.to_owned())),
+        _ => said(clock, t, p, facts),
     };
     // Pay now needs orders.manage, as Payments' start does; a buyer without it is told why
     // instead of being sent to a refusal.
@@ -775,7 +775,7 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
     let follow = matches!(
         (facts.side, facts.state),
         (_, State::Started) | (Side::Seller, State::Paid) | (Side::Buyer, State::PartDelivered)
-    ) && stopped.is_none();
+    ) && !stopped;
     let open = facts.cases().iter().find(|c| !closed(c));
     let problem = (facts.side == Side::Seller && facts.state != State::Cancelled).then_some("seller-cannot-fulfill");
     // Past cancelling here, a buyer asks for it; once the shipment is cancelled, either side does, and
@@ -799,7 +799,7 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
                 }
             </div>
             if let Some(dispute) = &dispute {
-                if leads.is_none() {
+                if !leads {
                     <Alert
                         variant={if dispute.over && !dispute.stop { AlertVariant::Info } else { AlertVariant::Warning }}
                         emphasis={AlertEmphasis::Soft}
