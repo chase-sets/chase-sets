@@ -18,7 +18,7 @@ mod orders;
 mod payments;
 mod routes;
 
-pub use routes::CONTEXT;
+pub use routes::{ASKED_OF_STRIPE, CONTEXT};
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};

@@ -5,20 +5,24 @@ use crate::{
     NAME, Stop,
     adjusting::Adjuster,
     adjustments::{self, Asked},
-    asking, attention, collections,
+    asking, attention, collections, health,
     holds::{self, Decision},
     jobs, kept, milliseconds, operations,
     operator::Operator,
     page, payouts,
     policies::{self, Policy},
-    prepaid, readiness, reconciliation, status, wallet,
+    prepaid, preview, readiness, reconciliation,
+    reported::Books,
+    setup::Seller,
+    status, wallet,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page,
-    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce, job_events,
+    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce, job_events,
 };
 use chase_sets_event_store::{Pool, now};
 use chase_sets_policy_documents::{self as documents, reads};
+use chase_sets_stripe::Stripe;
 use http::{Method, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
@@ -33,12 +37,19 @@ const PAYOUTS: &str = "/api/settlement/payouts";
 const PAYOUT: &str = "/api/settlement/payouts/{id}";
 const TIMELINE: &str = "/api/settlement/payouts/{id}/timeline";
 const QUICK_AMOUNTS: &str = "/api/settlement/payouts/quick-amounts";
+const QUOTE: &str = "/api/settlement/payouts/preview";
 const UNFINISHED: &str = "/api/settlement/payouts/reconciliation";
 const RUNS: &str = "/api/settlement/payouts/reconciliation/runs";
 const RUN: &str = "/api/settlement/payouts/reconciliation/run";
 const JOB: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}";
 const JOB_EVENTS: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}/events";
 const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
+const FORECAST: &str = "/api/settlement/payouts/platform-balance-forecast";
+const MONEY: &str = "/api/settlement/money-health";
+const PROVIDER: &str = "/api/settlement/provider-health";
+/// Where Stripe reports payouts and payout accounts. The host leaves it to the TypeScript API unless it was also
+/// told how those reports are signed ([`Stripe::hearing`]).
+pub const WEBHOOK: &str = "/api/settlement/provider/money-movement/webhooks";
 const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
 const ADJUSTMENTS: &str = "/api/settlement/wallet-adjustments";
 const ADJUSTMENT: &str = "/api/settlement/wallet-adjustments/{adjustmentId}";
@@ -61,6 +72,18 @@ const CLEARANCES: &str = "/api/settlement/clearance-policy";
 const CLEARANCE: &str = "/api/settlement/clearance-policy/{id}";
 const BOUNDS: &str = "/api/settlement/payout-bounds-policy";
 const BOUND: &str = "/api/settlement/payout-bounds-policy/{id}";
+
+/// The routes that ask Stripe, or say how it is connected. The host leaves them to the TypeScript API unless it was
+/// given an account of its own there (`chase_sets_stripe::keep`).
+pub const ASKING_STRIPE: &[(Method, &str)] = &[
+    (Method::GET, FORECAST),
+    (Method::GET, MONEY),
+    (Method::GET, PROVIDER),
+    (Method::POST, QUOTE),
+];
+
+/// The accounts that were closed are in its database.
+const IDENTITY: &str = "identity";
 
 /// Where the money that accounts add by card waits for a person.
 const PAYMENTS: &str = "payments";
@@ -149,7 +172,7 @@ const fn of_adjustments(path: &'static str) -> Rule {
 /// The routes [`EVERY_ACCOUNT`] opens as well as a permission of their own.
 fn own_permission(path: &str) -> Option<&'static str> {
     match path {
-        UNFINISHED | RUNS | JOB | JOB_EVENTS => Some(RECONCILE),
+        UNFINISHED | RUNS | JOB | JOB_EVENTS | FORECAST | MONEY | PROVIDER => Some(RECONCILE),
         HOLD => Some(HOLDS),
         _ => None,
     }
@@ -183,12 +206,23 @@ pub static CONTEXT: Context = Context {
             own(PAYOUT, PAYOUT_PAGES),
             own(TIMELINE, Waits::All),
             own(QUICK_AMOUNTS, PAYOUT_PAGES),
+            change(Method::POST, QUOTE, "payouts.request"),
             read(UNFINISHED, Access::SignedIn, PAYOUT_PAGES),
             read(RUNS, Access::SignedIn, Waits::All),
             reconcile(RUN),
             read(JOB, Access::SignedIn, Waits::All),
             read(JOB_EVENTS, Access::SignedIn, Waits::All),
             read(KEYS, Access::Permission(RECONCILE), PAYOUT_PAGES),
+            read(FORECAST, Access::SignedIn, PAYOUT_PAGES),
+            read(MONEY, Access::SignedIn, Waits::All),
+            read(PROVIDER, Access::SignedIn, Waits::All),
+            Rule {
+                method: Method::POST,
+                path: WEBHOOK,
+                access: Access::Open,
+                refusals: UNSAID,
+                waits: Waits::None,
+            },
             Rule {
                 method: Method::GET,
                 path: HOLD,
@@ -225,12 +259,7 @@ pub static CONTEXT: Context = Context {
             set(Method::POST, BOUNDS),
             set(Method::PUT, BOUND),
         ],
-        // It asks Stripe for the platform's balance.
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: "/api/settlement/payouts/platform-balance-forecast",
-            asked: None,
-        }],
+        relayed: &[],
         projections: projections! {
             "settlement-wallet-projection": "settlement" "v1";
             "settlement-protection-coverage-projection": "settlement" "v1";
@@ -249,7 +278,7 @@ pub static CONTEXT: Context = Context {
             "settlement-support-hold-lifecycle-projection": "platform-operations" "v1";
         },
     },
-    reads: &[PAYMENTS],
+    reads: &[IDENTITY, PAYMENTS],
     settings: &[Setting {
         name: PREPAID_BALANCE,
         is_needed: false,
@@ -259,6 +288,7 @@ pub static CONTEXT: Context = Context {
 
 struct Routes {
     settlement: Pool,
+    identity: Pool,
     payments: Pool,
     is_prepaid_on: bool,
 }
@@ -267,6 +297,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             settlement: hosted.database(NAME),
+            identity: hosted.database(IDENTITY),
             payments: hosted.database(PAYMENTS),
             is_prepaid_on: hosted.setting(PREPAID_BALANCE) == Some("true"),
         }
@@ -341,6 +372,9 @@ impl Routes {
                 let limit = Page::limit(query, 25.0, 100.0)?;
                 operations::keys(&mut pool.session().await?, of, limit).await?
             }
+            FORECAST => health::forecast(pool, stripe()?).await?,
+            MONEY => health::money(pool, &self.identity, stripe()?, of).await?,
+            PROVIDER => health::provider(),
             HOLD => holds::read(&mut pool.session().await?, given("accountId")).await?,
             ADJUSTMENTS => {
                 let asked = Asked::among_all(query)?;
@@ -389,6 +423,11 @@ impl Routes {
     }
 }
 
+/// The account these routes are here for.
+fn stripe() -> Result<&'static Stripe, Failed> {
+    chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
+}
+
 impl Routes {
     /// What a policy is, one document of it, or a change to either.
     async fn policy(&self, policy: Policy, rule: &Rule, call: Call) -> Result<Answer, Failed> {
@@ -412,6 +451,46 @@ impl Routes {
 }
 
 impl Routes {
+    /// What a payout would cost a seller, and what is in its way.
+    async fn quote(&self, call: Call) -> Result<Answer, Stop> {
+        let caller = call.signed_in()?.clone();
+        let maker = documents::Maker::new(&caller, call.trace.clone(), call.commits.clone());
+        let body = call.body.read().await?;
+        let body = coerce::parse(&body)
+            .ok_or_else(|| Failed("a body is no request for a payout".into()))?;
+        let seller = Seller {
+            db: &self.settlement,
+            stripe: stripe()?,
+            account: &caller.account_id,
+            maker: &maker,
+        };
+        let asked = preview::Amount::read(&body)?;
+        Ok(Answer::ok(seller.preview(&asked).await?))
+    }
+
+    /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.
+    async fn hear(&self, call: Call) -> Result<Answer, Stop> {
+        let signature = call.header("stripe-signature");
+        let body = call.body.read().await?;
+        let stripe = stripe()?;
+        let secrets = stripe
+            .connect()
+            .ok_or_else(|| Failed("nothing says how Stripe signs its reports".into()))?;
+        let context = chase_sets_event_store::Context {
+            tenant_id: "tnt_identity".into(),
+            performed_by_user_id: "usr_identity_system".into(),
+            for_account_id: "acc_identity_system".into(),
+            trace: None,
+        };
+        let books = Books {
+            db: &self.settlement,
+            stripe,
+            context: &context,
+            commits: &call.commits,
+        };
+        Ok(books.hear(secrets, &body, signature.as_deref()).await)
+    }
+
     /// What an operator does about payouts, about accounts that owe money, and about facts that wait to be
     /// applied to a wallet.
     async fn operate(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
@@ -522,6 +601,8 @@ impl Answers for Routes {
             }
             let told = match (&rule.method, rule.path) {
                 (&Method::GET, _) => self.handle(rule, call).await,
+                (_, QUOTE) => self.quote(call).await,
+                (_, WEBHOOK) => self.hear(call).await,
                 (_, PREVIEW | ADJUSTMENTS | APPROVE | REJECT | REVERSE) => {
                     self.adjust(rule, call, acting).await
                 }
@@ -569,7 +650,11 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone()), (PAYMENTS, pool.clone())]),
+            HashMap::from([
+                (NAME, pool.clone()),
+                (IDENTITY, pool.clone()),
+                (PAYMENTS, pool.clone()),
+            ]),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -612,7 +697,16 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let told = answered(rule, &filled(rule), "", &[EVERY_ACCOUNT]).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            assert!(told.is_err(), "{}", rule.path);
+            // The first tells what is always so.
+            assert_eq!(told.is_ok(), rule.path == PROVIDER, "{}", rule.path);
+        }
+    }
+
+    #[test]
+    fn what_asks_stripe_is_a_route_here() {
+        for (method, path) in ASKING_STRIPE {
+            let mut rules = CONTEXT.mount.rules.iter();
+            assert!(rules.any(|rule| rule.method == method && rule.path == *path));
         }
     }
 
@@ -652,7 +746,13 @@ mod tests {
             assert_eq!(words, rule.refusals.forbidden, "{}", rule.path);
             for permission in [own, EVERY_ACCOUNT] {
                 let told = answered(rule, &filled(rule), "", &[permission]).await;
-                assert!(told.is_err(), "{} with {permission}", rule.path);
+                let is_always_so = rule.path == PROVIDER;
+                assert_eq!(
+                    told.is_ok(),
+                    is_always_so,
+                    "{} with {permission}",
+                    rule.path
+                );
             }
             opened.push((rule.path, own));
         }
@@ -663,6 +763,9 @@ mod tests {
                 (RUNS, "payouts.reconcile"),
                 (JOB, "payouts.reconcile"),
                 (JOB_EVENTS, "payouts.reconcile"),
+                (FORECAST, "payouts.reconcile"),
+                (MONEY, "payouts.reconcile"),
+                (PROVIDER, "payouts.reconcile"),
                 (HOLD, "payout-review-holds.manage"),
             ]
         );
