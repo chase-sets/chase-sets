@@ -155,6 +155,7 @@ async fn whoever_may_not_run_beside_another_waits_and_nobody_passes_it() {
     for (name, share) in [
         ("the same database", Some(("x", 3))),
         ("too many sessions", Some(("y", 6))),
+        ("a pass that needs the host to itself", None),
     ] {
         let (plane, stop) = (Plane::new(), watch::Sender::new(false));
         let host = Host::new(&plane, &stop);
@@ -165,6 +166,9 @@ async fn whoever_may_not_run_beside_another_waits_and_nobody_passes_it() {
         );
         assert_eq!(host.began("b"), 20, "{name}");
         assert!(host.began("c") >= 20, "{name}");
+        if share.is_none() {
+            assert_eq!(host.most.get(), 1);
+        }
         assert!(!plane.held.get());
     }
 }
