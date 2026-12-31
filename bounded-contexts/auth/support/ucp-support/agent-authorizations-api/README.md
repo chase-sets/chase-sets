@@ -27,7 +27,9 @@ The host relays everything else below `/ucp`: `POST /token` with an `authorizati
 One thing is asked of another server. A client may be known by an `https` address instead of registering, and then what
 is there is read, for `/authorize` and `/consent`. The rule of where that may go is the one for webhooks, no redirect is
 followed, and it takes five seconds and 32,768 bytes at the most. A host reads 16 at a time, and one that finds no place
-in the five seconds is answered as if nothing were there. No database connection is held meanwhile.
+in the five seconds is answered as if nothing were there. No database connection is held meanwhile. Such an address with
+a user name, a password or a fragment is no client's here, though the TypeScript API takes one. Of several addresses a
+name stands for each is tried, not only the first.
 
 ## What it refuses and what it keeps
 
@@ -61,7 +63,8 @@ in the five seconds is answered as if nothing were there. No database connection
 
 Registering is counted by address, 120 an hour. `GET` and `POST /authorize` are counted together by address, 60 a minute,
 and `GET /consent` by person, 30 a minute. The count is a row of `auth_attempt_counts`, so every process of both hosts
-counts together. It comes before anything is parsed, looked up or fetched. One too many is 429 with `Retry-After`.
+counts together. It comes before anything of the request is parsed, a client is looked up or a document is fetched. One
+too many is 429 with `Retry-After`. While the host is short of room it may begin a `GET` again, and then counts it twice.
 
 ## Settings
 

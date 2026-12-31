@@ -220,6 +220,13 @@ export async function wishes(bench: Bench) {
         return place(to);
       },
     });
+  // The way it usually is: a page of the platform sends the browser here.
+  const sent = { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+  for (const caller of ["owner", "nobody"] as const) {
+    const plain = at(bench, wish(), caller);
+    const ask = { ...plain, headers: { ...plain.headers, ...sent } };
+    await compare.same(`a wish from the platform's page, by ${caller}`, 302, ask, { place });
+  }
   await everywhere(bench, `DELETE FROM ${consents_}`);
   await compare.same("a wish and more", 302, at(bench, `${wish()}&a=%zz&a='&&b`, "nobody"));
 
