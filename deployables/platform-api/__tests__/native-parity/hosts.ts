@@ -232,7 +232,7 @@ export function composeTypeScriptApi(
     await runtimeLifecycle.stopAll();
     await closePlatformApiPools(runtimePools);
   };
-  return { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore };
+  return { runtime, sync, close, controlPool, controlPlane, workSignalStore };
 }
 
 export async function startTypeScriptApi(
@@ -250,7 +250,7 @@ export async function startTypeScriptApi(
   registrationAdmission?: Admission,
   logins?: Logins,
 ) {
-  const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
+  const { runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
     embeddingKey,
