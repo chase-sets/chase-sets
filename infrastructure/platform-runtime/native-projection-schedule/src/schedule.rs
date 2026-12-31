@@ -265,6 +265,11 @@ struct Track {
     /// Waits for its turn, or has it.
     queued: bool,
     due: Option<Instant>,
+    /// Where the checkpoints that it awaits were when its turn began. Kept until the next one
+    /// if an event waited.
+    waited: Option<Vec<Awaited>>,
+    /// It has its turn before it was due, because one of those has moved.
+    early: bool,
     /// Since when it has been queued.
     since: Option<Instant>,
     /// Its place, and when it was given it, by `Schedule::clock`.
@@ -287,6 +292,10 @@ struct Track {
     /// Its checkpoints may be past the readiness that is recorded of them.
     unready: bool,
 }
+
+/// A checkpoint of another group: its source, and how far it was as last read, if it was. One that
+/// another worker moved since then brings a turn that finds nothing new, once.
+type Awaited = (&'static str, Option<i64>);
 
 /// The part of a status that an alert reads and that a pass need not have changed.
 #[derive(PartialEq, Eq)]
@@ -508,8 +517,18 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             0 => self.ahead(i).into(),
             _ => Work::None,
         };
+        // An event that still waits after an early turn may wait for something else, so the
+        // next turn is due as usual, however often the checkpoints move until then.
+        if std::mem::take(&mut track.early) || !matches!(ended, Ended::Waits) {
+            track.waited = None;
+        }
         if wait == 0 {
             self.enqueue(i, &mut track);
+        }
+        if track.waited.is_some() {
+            drop(track);
+            // What the event waits for may have been done during the turn.
+            self.consider(i);
         }
         self.beside.notify_one();
     }
@@ -700,7 +719,8 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         advanced.ok()
     }
 
-    /// Takes these for the group's rows until its context is looked at again.
+    /// Takes these for the group's rows until its context is looked at again, and asks those
+    /// again whose event may have waited for them.
     fn keep(&self, i: usize, stored: &Stored) {
         let at = &self.contexts[self.groups[i].group.context];
         let place = at.groups.iter().position(|group| *group == i);
@@ -708,6 +728,56 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         if let Some(row) = place.and_then(|place| rows.get_mut(place)) {
             row.clone_from(stored);
         }
+        drop(rows);
+        self.consider_waiting(i);
+    }
+
+    /// Considers those that wait for the group's checkpoints, whose event may go on now.
+    fn consider_waiting(&self, i: usize) {
+        for by in (0..self.groups.len()).filter(|by| self.awaits(*by, i)) {
+            if self.tracks[by].borrow().waited.is_some() {
+                self.consider(by);
+            }
+        }
+    }
+
+    /// Where a checkpoint of the group is, as last read.
+    fn position(&self, i: usize, member: usize) -> Option<i64> {
+        let at = &self.contexts[self.groups[i].group.context];
+        let place = at.groups.iter().position(|group| *group == i)?;
+        let rows = at.rows.borrow();
+        let member = rows.get(place)?.members.get(member)?;
+        Some(member.position.unwrap_or(0))
+    }
+
+    /// The checkpoints of this host's other groups that the group's handlers ask for.
+    fn awaited(&self, i: usize) -> Vec<Awaited> {
+        let awaits = self.groups[i].group.awaits;
+        let others = (0..self.groups.len()).filter(|other| self.awaits(i, *other));
+        let members = others.flat_map(|other| {
+            let members = self.groups[other].group.members.iter().enumerate();
+            members.map(move |(at, member)| (other, at, member))
+        });
+        members
+            .filter(|(.., member)| awaits.contains(&member.checkpoint))
+            .map(|(other, at, member)| (member.source, self.position(other, at)))
+            .collect()
+    }
+
+    /// Whether the event that waited in the group's last turn may be applied now: a checkpoint
+    /// it awaits has moved since, past where the group itself is in that source. Only then, so
+    /// that no turn is taken for one that has not moved or is still behind the event.
+    fn waited_enough(&self, i: usize, track: &Track) -> bool {
+        let Some(waited) = &track.waited else {
+            return false;
+        };
+        let members = &self.groups[i].group.members;
+        let own = |source: &str| {
+            let of_source = (0..members.len()).filter(|at| members[*at].source == source);
+            of_source.filter_map(|at| self.position(i, at)).min()
+        };
+        let mut awaited = self.awaited(i).into_iter().zip(waited);
+        awaited.any(|((source, now), (_, was))| was.is_some() && now > *was && now > own(source))
     }
 
     fn enqueue(&self, i: usize, track: &mut Track) {
@@ -775,6 +845,8 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             }
             for i in &at.groups {
                 self.consider(*i);
+                // Of any context, which may have been looked at before this one.
+                self.consider_waiting(*i);
             }
             at.looks.set(at.looks.get() + 1);
             sleep_until(next).await;
@@ -952,7 +1024,8 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             track.pace = Pace::default();
             track.due = None;
         }
-        if track.due.is_some_and(|due| Instant::now() < due) {
+        let early = track.due.is_some_and(|due| Instant::now() < due);
+        if early && !self.waited_enough(i, track) {
             return;
         }
         if self.unread(group).is_none() {
@@ -983,6 +1056,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 return;
             }
         }
+        track.early = early;
         self.enqueue(i, track);
     }
 
@@ -1131,6 +1205,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             return Ended::Contended { recovering: false };
         };
         let group = &self.groups[i].group;
+        self.tracks[i].borrow_mut().waited = Some(self.awaited(i));
         // Asking a context that does not answer again would keep every other group waiting.
         if self.tracks[i].borrow().recovering.is_some() {
             return match self.silent(group) {
