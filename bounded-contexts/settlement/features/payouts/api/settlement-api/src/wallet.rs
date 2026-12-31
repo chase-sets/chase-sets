@@ -8,22 +8,30 @@ use chase_sets_projection_runner::js;
 use chase_sets_settlement_fulfillment_source_runner::wallet::{Wallet, stream};
 use serde_json::{Value, json};
 
+/// A wallet as it is stored: `walletSelect`.
+macro_rules! wallet {
+    () => {
+        object!(
+            account_id,
+            currency_code,
+            pending_balance_amount text,
+            available_balance_amount text,
+            prepaid_balance_amount text,
+            total_credited_amount text,
+            total_debited_amount text,
+            negative_balance_status,
+            negative_balance_started_at time,
+            collections_escalated_at time,
+            opened_at time,
+            updated_at time,
+        )
+    };
+}
+pub(crate) use wallet;
+
 const WALLET: &str = concat!(
     "SELECT ",
-    object!(
-        account_id,
-        currency_code,
-        pending_balance_amount text,
-        available_balance_amount text,
-        prepaid_balance_amount text,
-        total_credited_amount text,
-        total_debited_amount text,
-        negative_balance_status,
-        negative_balance_started_at time,
-        collections_escalated_at time,
-        opened_at time,
-        updated_at time,
-    ),
+    wallet!(),
     " FROM settlement_wallet_pages WHERE account_id = $1"
 );
 

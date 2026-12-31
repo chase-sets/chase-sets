@@ -20,7 +20,7 @@ const written = async ({ databases }: Bench, table: string, row: Row) => {
 };
 
 /** An account that has everything it needs to be paid, once it has a wallet. */
-const ready: Row = {
+export const ready: Row = {
   account_id: accounts.recovery,
   status: "ready",
   missing_requirements: "[]",

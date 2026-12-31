@@ -7,6 +7,11 @@ use chase_sets_api_mounts::{
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{Pool, Type, read_stream};
+use chase_sets_projection_runner::{js, time};
+use chase_sets_stripe::{
+    Stripe,
+    payments::{Deposits, Payment},
+};
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -164,9 +169,11 @@ async fn provider_events(db: &Pool, payment: &Row) -> Result<Vec<Row>, Failed> {
     all(db, PROVIDER_EVENTS, &binds).await
 }
 
-/// `publishable_key` is what a browser needs to confirm a payment with the provider.
+/// `publishable_key` is what a browser needs to confirm a payment with the provider. `stripe` is asked how a payment
+/// stands that its buyer may still have to do something for.
 pub async fn single(
     db: &Pool,
+    stripe: Option<&Stripe>,
     publishable_key: Option<&str>,
     account: &str,
     id: &str,
@@ -175,12 +182,108 @@ pub async fn single(
         Some(payment) => Some(payment),
         None => recorded(db, account, id).await?,
     };
-    let Some(payment) = payment else {
+    let Some(mut payment) = payment else {
         return Ok(not_found());
     };
     let events = provider_events(db, &payment).await?;
-    let told = exposed(payment, publishable_key, events);
+    let mut action = None;
+    if let (Some(stripe), Some(waits), Some(reference)) =
+        (stripe, Waits::of(&payment), reference(&payment))
+    {
+        // What Stripe does not say is not told, and what is recorded stays as it is.
+        let standing = Standing::of(stripe, reference).await;
+        action = waits.shown(&mut payment, standing);
+    }
+    let mut told = exposed(payment, publishable_key, events);
+    told.extend(action.map(|action| ("buyer_action".into(), action)));
     Ok(Answer::ok(Value::Object(told)))
+}
+
+fn reference(payment: &Row) -> Option<&str> {
+    let reference = payment.get("processor_payment_reference")?.as_str();
+    reference.filter(|reference| !reference.is_empty())
+}
+
+/// What its buyer may still have to do for a payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Waits {
+    /// `isDeferredCheckoutPayment`: it was confirmed without a form of the provider's, which may send its buyer on.
+    is_deferred: bool,
+    /// It is by bank account, which its buyer may have to confirm.
+    is_by_bank: bool,
+}
+
+impl Waits {
+    fn of(payment: &Row) -> Option<Self> {
+        let is = |name: &str, word: &str| payment.get(name).is_some_and(|told| told == word);
+        let has = |name: &str| {
+            let told = payment.get(name).and_then(Value::as_str);
+            told.is_some_and(|told| !told.is_empty())
+        };
+        let waits = Self {
+            is_deferred: is("source_context", "checkout")
+                && is("processor_payment_kind", "payment-intent")
+                && !has("processor_client_secret")
+                && !has("saved_checkout_instrument_id"),
+            is_by_bank: is("payment_method_category", "bank-account")
+                && is("status", "pending-confirmation"),
+        };
+        (waits.is_deferred || waits.is_by_bank).then_some(waits)
+    }
+
+    /// Tells how the payment stands at Stripe, and returns what its buyer has to do. Whatever is of another payment
+    /// counts for nothing.
+    fn shown(self, payment: &mut Row, standing: Option<Standing>) -> Option<Value> {
+        let standing = standing.filter(|Standing { payment: told, .. }| {
+            payment.get("payment_id").and_then(Value::as_str) == told.payment_id.as_deref()
+                && reference(payment) == Some(&told.reference)
+        });
+        if self.is_deferred {
+            let url = standing.as_ref().and_then(|Standing { payment, .. }| {
+                let url = payment.redirect_url.as_ref()?;
+                (payment.status == "requires_action").then(|| url.0.clone())
+            });
+            payment.insert("processor_redirect_url".into(), url.into());
+            if let Some(standing) = &standing {
+                let status = standing.payment.status.as_str();
+                payment.insert("processor_status".into(), status.into());
+            }
+        }
+        standing?.action.filter(|_| self.is_by_bank)
+    }
+}
+
+/// How a payment stands at Stripe, and what it waits for its buyer to do.
+struct Standing {
+    payment: Payment,
+    action: Option<Value>,
+}
+
+impl Standing {
+    /// None when Stripe does not say it.
+    async fn of(stripe: &Stripe, reference: &str) -> Option<Self> {
+        let told = stripe.standing_and_deposits(js::trim(reference)).await;
+        let (payment, deposits) = told.ok()??;
+        let action = match deposits {
+            Some(deposits) => Some(confirming(&deposits)?),
+            None => None,
+        };
+        Some(Self { payment, action })
+    }
+}
+
+/// None for deposits that arrive after the year 9999.
+fn confirming(Deposits { kind, arrive, url }: &Deposits) -> Option<Value> {
+    let at = match arrive {
+        Some(seconds) => Some(time::iso((seconds * 1_000.0).trunc() as i64)?),
+        None => None,
+    };
+    Some(json!({
+        "kind": "confirm-bank-deposits",
+        "deposit_type": kind,
+        "arrives_at": at,
+        "url": url.0,
+    }))
 }
 
 /// `exposePayment`: what confirms a payment is only told while it can be confirmed.
@@ -367,12 +470,163 @@ fn progress(page: Option<&Row>, payment: Option<&Row>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_stripe::payments::{Hidden, Kind, Outcome};
 
     fn row(value: Value) -> Row {
         let Value::Object(row) = value else {
             unreachable!()
         };
         row
+    }
+
+    /// One that was confirmed without a form, and is still open.
+    fn sent(change: Value) -> Row {
+        let mut payment = row(json!({
+            "payment_id": "pay_1",
+            "source_context": "checkout",
+            "processor_payment_kind": "payment-intent",
+            "processor_payment_reference": "pi_1",
+            "processor_client_secret": null,
+            "processor_redirect_url": "https://then.example.test",
+            "processor_status": "processing",
+            "saved_checkout_instrument_id": null,
+            "payment_method_category": "card",
+            "status": "pending-confirmation",
+        }));
+        payment.extend(row(change));
+        payment
+    }
+
+    fn standing(status: &str, reference: &str, payment_id: Option<&str>) -> Standing {
+        Standing {
+            payment: Payment {
+                kind: Kind::Intent,
+                reference: reference.into(),
+                outcome: Outcome::Pending,
+                status: status.into(),
+                payment_id: payment_id.map(str::to_owned),
+                amount: None,
+                currency: None,
+                failure_code: None,
+                failure_message: None,
+                redirect_url: Some(Hidden("https://now.example.test".into())),
+                client_secret: None,
+                declined: false,
+                liability: None,
+                returned: None,
+            },
+            action: Some(json!("act")),
+        }
+    }
+
+    #[test]
+    fn stripe_is_asked_only_where_a_buyer_may_still_have_to_do_something() {
+        let by_bank = json!({ "payment_method_category": "bank-account" });
+        let waits = |change: Value| {
+            Waits::of(&sent(change)).map(|waits| (waits.is_deferred, waits.is_by_bank))
+        };
+        assert_eq!(waits(json!({})), Some((true, false)));
+        assert_eq!(waits(by_bank.clone()), Some((true, true)));
+        for (name, value) in [
+            ("source_context", json!("order")),
+            ("source_context", Value::Null),
+            ("processor_payment_kind", json!("checkout-session")),
+            ("processor_client_secret", json!("secret")),
+            ("saved_checkout_instrument_id", json!("sci_1")),
+        ] {
+            let mut change = row(by_bank.clone());
+            change.insert(name.into(), value.clone());
+            assert_eq!(waits(Value::Object(change)), Some((false, true)), "{name}");
+            assert_eq!(waits(json!({ name: value })), None, "{name}");
+        }
+        let empty = json!({ "processor_client_secret": "", "status": "captured" });
+        assert_eq!(waits(empty), Some((true, false)));
+    }
+
+    #[test]
+    fn only_what_stripe_says_of_this_payment_is_told() {
+        let told = |standing: Option<Standing>, change: Value| {
+            let mut payment = sent(change);
+            let waits = Waits::of(&payment).unwrap();
+            let action = waits.shown(&mut payment, standing);
+            let (status, url) = (
+                &payment["processor_status"],
+                &payment["processor_redirect_url"],
+            );
+            json!([status, url, action])
+        };
+        let (now, then) = ("https://now.example.test", "https://then.example.test");
+        let by_bank = json!({ "payment_method_category": "bank-account" });
+        let form = json!({ "payment_method_category": "bank-account", "processor_client_secret": "secret" });
+        let right = |status: &str| Some(standing(status, "pi_1", Some("pay_1")));
+        for (standing, change, expected) in [
+            (
+                right("requires_action"),
+                json!({}),
+                json!(["requires_action", now, null]),
+            ),
+            (
+                right("succeeded"),
+                json!({}),
+                json!(["succeeded", null, null]),
+            ),
+            (None, json!({}), json!(["processing", null, null])),
+            (
+                Some(standing("requires_action", "pi_2", Some("pay_1"))),
+                by_bank.clone(),
+                json!(["processing", null, null]),
+            ),
+            (
+                Some(standing("requires_action", "pi_1", Some("pay_2"))),
+                by_bank.clone(),
+                json!(["processing", null, null]),
+            ),
+            (
+                Some(standing("requires_action", "pi_1", None)),
+                by_bank.clone(),
+                json!(["processing", null, null]),
+            ),
+            (
+                right("requires_action"),
+                by_bank,
+                json!(["requires_action", now, "act"]),
+            ),
+            // One with a form keeps what is recorded of it.
+            (
+                right("requires_action"),
+                form.clone(),
+                json!(["processing", then, "act"]),
+            ),
+            (None, form, json!(["processing", then, null])),
+        ] {
+            assert_eq!(told(standing, change), expected);
+        }
+    }
+
+    #[test]
+    fn deposits_say_when_they_arrive() {
+        let told = |arrive| {
+            confirming(&Deposits {
+                kind: "amounts",
+                arrive,
+                url: Hidden("https://bank.example.test".into()),
+            })
+        };
+        let at = |time: Value| {
+            Some(json!({
+                "kind": "confirm-bank-deposits",
+                "deposit_type": "amounts",
+                "arrives_at": time,
+                "url": "https://bank.example.test",
+            }))
+        };
+        assert_eq!(told(None), at(Value::Null));
+        assert_eq!(told(Some(1.5)), at(json!("1970-01-01T00:00:01.500Z")));
+        let last = json!("9999-12-31T23:59:59.000Z");
+        assert_eq!(told(Some(253_402_300_799.0)), at(last));
+        for later in [253_402_300_800.0, f64::MAX] {
+            assert_eq!(told(Some(later)), None);
+        }
     }
 
     #[test]

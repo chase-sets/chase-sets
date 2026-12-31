@@ -3,8 +3,9 @@
 //! key, the address or anything Stripe wrote.
 use reqwest::{Client, RequestBuilder, Response, Url, redirect::Policy};
 use serde_json::Value;
-use std::{sync::OnceLock, time::Duration};
+use std::{fmt, sync::OnceLock, time::Duration};
 
+pub mod accounts;
 pub mod creation;
 pub mod disputes;
 pub mod payments;
@@ -32,6 +33,29 @@ pub enum Error {
     Refused(u16),
     /// The reply does not say what was asked.
     Unreadable,
+}
+
+/// What a secret key is for, by the beginning Stripe gives it: `classifyStripeKeys`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyKind {
+    pub is_live: bool,
+    pub is_restricted: bool,
+}
+
+/// None for a text that is no secret key of Stripe's.
+pub fn key_kind(key: &str) -> Option<KeyKind> {
+    let kind = |is_live, is_restricted| KeyKind {
+        is_live,
+        is_restricted,
+    };
+    [
+        ("sk_test_", kind(false, false)),
+        ("sk_live_", kind(true, false)),
+        ("rk_test_", kind(false, true)),
+        ("rk_live_", kind(true, true)),
+    ]
+    .into_iter()
+    .find_map(|(start, kind)| key.starts_with(start).then_some(kind))
 }
 
 /// Why Stripe did not do or say something, and the incumbent's fixed name for that kind of
@@ -121,6 +145,14 @@ pub struct Stripe {
     client: Client,
     base: Url,
     key: String,
+    accounts: accounts::AccountsApi,
+}
+
+impl fmt::Debug for Stripe {
+    /// Without the key.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Stripe").finish_non_exhaustive()
+    }
 }
 
 impl Stripe {
@@ -141,6 +173,7 @@ impl Stripe {
             client,
             base: origin(base.unwrap_or(LIVE))?,
             key: key.to_owned(),
+            accounts: accounts::AccountsApi::default(),
         })
     }
 
@@ -148,6 +181,12 @@ impl Stripe {
     /// units. A balance that names no such currency has none of it.
     pub async fn available_balance(&self, currency: &str) -> Result<i64, Error> {
         available(&self.get("/v1/balance").await?, currency).ok_or(Error::Unreadable)
+    }
+
+    /// The same for a request that shows the balance, as `retrievePlatformBalance` reads it: a balance
+    /// without the list, or an entry without an amount, has nothing.
+    pub async fn balance_shown(&self, currency: &str) -> Result<i64, Error> {
+        shown(&self.get("/v1/balance").await?, currency).ok_or(Error::Unreadable)
     }
 
     async fn get(&self, path: &str) -> Result<Value, Error> {
@@ -222,6 +261,29 @@ fn available(balance: &Value, currency: &str) -> Option<i64> {
         .try_fold(0, |sum: i64, entry| {
             sum.checked_add(entry.get("amount")?.as_i64()?)
         })
+}
+
+/// The same sum for a balance as it is shown. None for no balance at all, for a list that is none, and
+/// for a null entry or one in that currency whose amount is not whole.
+fn shown(balance: &Value, currency: &str) -> Option<i64> {
+    if balance.is_null() {
+        return None;
+    }
+    let entries = match &balance["available"] {
+        Value::Null => return Some(0),
+        entries => entries.as_array()?,
+    };
+    entries.iter().try_fold(0, |sum: i64, entry| {
+        if entry.is_null() {
+            return None;
+        }
+        match &entry["amount"] {
+            amount if entry["currency"] == currency && !amount.is_null() => {
+                sum.checked_add(amount.as_i64()?)
+            }
+            _ => Some(sum),
+        }
+    })
 }
 
 static KEPT: OnceLock<Stripe> = OnceLock::new();

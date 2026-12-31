@@ -20,11 +20,14 @@ import {
   UCP_MCP_CART_REVIEW_RESOURCE_URI,
   UCP_MCP_PRODUCT_CARDS_RESOURCE_URI,
 } from "@chase-sets/platform-runtime/ucp-contracts";
+import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
+import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { keys } from "./stripe";
 
 /** The name both hosts are called by. */
 export const publicHost = "api.test";
@@ -68,8 +71,12 @@ export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
  */
 const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
 
-/** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
-export function composeTypeScriptApi(urls: ContextUrls) {
+/**
+ * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `stripe` is where a
+ * stand-in for Stripe listens, which it then asks as it would Stripe. `accountsApi` is which of Stripe's interfaces
+ * payout accounts are kept with.
+ */
+export function composeTypeScriptApi(urls: ContextUrls, stripe?: string, accountsApi?: StripeConnectAccountsApi) {
   const pools = createPlatformApiPools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
@@ -77,7 +84,14 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     port: 6182,
   });
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
-  const processorGateway = createFakePaymentProcessorGateway();
+  const processorGateway = stripe
+    ? createStripePaymentProcessorGateway({
+        secretKey: keys.secret,
+        publishableKey: keys.publishable,
+        webhookSecret: keys.webhook,
+        apiBaseUrl: stripe,
+      })
+    : createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
   const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
@@ -87,7 +101,14 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
-      moneyMovementGateway: createFakeMoneyMovementGateway(),
+      moneyMovementGateway: stripe
+        ? createStripeConnectMoneyMovementGateway({
+            secretKey: keys.secret,
+            webhookSecret: keys.webhook,
+            apiBaseUrl: stripe,
+            accountsApi,
+          })
+        : createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       searchEmbeddingConfig,
@@ -122,8 +143,10 @@ export async function startTypeScriptApi(
   projectionInlineApplyEnabled = false,
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
+  stripe?: string,
+  accountsApi?: StripeConnectAccountsApi,
 ) {
-  const { pools, runtime, sync, close } = composeTypeScriptApi(urls);
+  const { pools, runtime, sync, close } = composeTypeScriptApi(urls, stripe, accountsApi);
   const controlPool = control && pools[control];
   const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   // As `main.ts` does before it takes requests.

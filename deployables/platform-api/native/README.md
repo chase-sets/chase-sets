@@ -203,7 +203,13 @@ misspelled hand-back cannot pass for one.
 11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database or a setting of
    its own ("What agents find" below). It finds the built widgets in the `build` directory of
    `deployables/agent-apps`, from where the process is started, as the TypeScript API does.
-12. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+12. `NATIVE_STRIPE_SECRET_KEY`: a secret key of the platform's account at Stripe. Without it every route that asks
+   Stripe stays with the TypeScript API. As there, the host does not start with a text that is no such key, with one
+   whose mode is not that of `STRIPE_PUBLISHABLE_KEY`, with a live key where `DEPLOYMENT_ENVIRONMENT` is not
+   `production`, or with a test or a restricted key where it is. `NATIVE_STRIPE_API_BASE_URL`: another address than
+   Stripe's own, over HTTPS or on this machine. `STRIPE_CONNECT_ACCOUNTS_API`: which of Stripe's interfaces payout
+   accounts are kept with, `v1` or `v2`, and `v2` unless it is set. It has to be what the TypeScript API is told.
+13. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed

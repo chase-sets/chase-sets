@@ -10,9 +10,10 @@ use crate::{
     wakes::Wakes,
 };
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience};
+use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
+use chase_sets_stripe::{Stripe, accounts::AccountsApi, key_kind};
 use corten::http::Method;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -44,6 +45,19 @@ const RENEWAL_MS: &str = "REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS";
 /// With it the TypeScript API signs what a page names as the last it had. This host reads no signature,
 /// so those streams then stay with that API.
 const CURSOR_SECRET: &str = "REALTIME_CURSOR_SIGNING_SECRET";
+
+/// The secret key of the platform's account at Stripe, under the name the native worker reads it by, and another
+/// address than Stripe's own, for a stand-in on this machine. Without a key the routes that ask Stripe stay with
+/// the TypeScript API.
+const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
+const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
+/// What browsers are told of the same account.
+const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
+/// Which of Stripe's interfaces the payout accounts are kept with, as the TypeScript API is told it.
+const STRIPE_ACCOUNTS: &str = "STRIPE_CONNECT_ACCOUNTS_API";
+const ASKING_STRIPE: &[&[(Method, &str)]] = &[chase_sets_settlement_api::ASKING_STRIPE];
+/// The same of requests that are set apart by what they ask.
+const ASKED_OF_STRIPE: &[&Relayed] = &[&chase_sets_payments_api::ASKED_OF_STRIPE];
 
 /// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
 /// against the certificate authority the chart mounts for that release.
@@ -90,6 +104,8 @@ pub struct Config {
     pub wakes: Wakes,
     /// None where streams stay with the TypeScript API.
     pub streams: Option<Control>,
+    /// None where the routes that ask Stripe stay with the TypeScript API.
+    pub stripe: Option<Stripe>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -108,6 +124,71 @@ pub enum ConfigRefused {
     NotBoolean(&'static str),
     /// A place would end before it is renewed.
     RenewedTooLate,
+    /// The keys of a Stripe account, or its address, cannot be used here.
+    Stripe(StripeRefused),
+}
+
+/// Why, without a word of the key: `stripeKeyRefusal`.
+#[derive(Debug, Eq, PartialEq)]
+pub enum StripeRefused {
+    NoSecretKey,
+    NoPublishableKey,
+    /// One is for tests and the other is live.
+    Mismatch,
+    LiveOutsideProduction,
+    TestInProduction,
+    RestrictedInProduction,
+    Address,
+    Accounts,
+}
+
+impl fmt::Display for StripeRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSecretKey => write!(f, "{STRIPE_KEY} is no secret key of Stripe's"),
+            Self::NoPublishableKey => {
+                write!(f, "{PUBLISHABLE_KEY} is no publishable key of Stripe's")
+            }
+            Self::Mismatch => write!(
+                f,
+                "one of {STRIPE_KEY} and {PUBLISHABLE_KEY} is for tests and the other is live"
+            ),
+            Self::LiveOutsideProduction => write!(f, "{STRIPE_KEY} is live outside production"),
+            Self::TestInProduction => write!(f, "{STRIPE_KEY} is for tests in production"),
+            Self::RestrictedInProduction => write!(f, "{STRIPE_KEY} is restricted in production"),
+            Self::Address => write!(f, "{STRIPE_BASE} is no address a key may be sent to"),
+            Self::Accounts => write!(f, "{STRIPE_ACCOUNTS} must be v1 or v2"),
+        }
+    }
+}
+
+/// The account a key is for, where it may be used: as `loadStripeProviderConfig` refuses them, in its order.
+fn stripe(
+    key: &str,
+    base: Option<&str>,
+    publishable: Option<&str>,
+    is_production: bool,
+) -> Result<Stripe, StripeRefused> {
+    let kind = key_kind(key).ok_or(StripeRefused::NoSecretKey)?;
+    if let Some(publishable) = publishable {
+        let is_live = publishable.starts_with("pk_live_");
+        if !is_live && !publishable.starts_with("pk_test_") {
+            return Err(StripeRefused::NoPublishableKey);
+        }
+        if is_live != kind.is_live {
+            return Err(StripeRefused::Mismatch);
+        }
+    }
+    match (is_production, kind.is_live) {
+        (false, true) => Err(StripeRefused::LiveOutsideProduction),
+        (true, false) => Err(StripeRefused::TestInProduction),
+        (true, true) if kind.is_restricted => Err(StripeRefused::RestrictedInProduction),
+        _ => match Stripe::new(key, base) {
+            Some(stripe) => Ok(stripe),
+            None if Stripe::new(key, None).is_none() => Err(StripeRefused::NoSecretKey),
+            None => Err(StripeRefused::Address),
+        },
+    }
 }
 
 impl fmt::Display for ConfigRefused {
@@ -126,6 +207,7 @@ impl fmt::Display for ConfigRefused {
             Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
             Self::NotBoolean(name) => write!(f, "{name} must be true or false"),
             Self::RenewedTooLate => write!(f, "{RENEWAL_MS} must be less than {PLACE_MS}"),
+            Self::Stripe(refused) => write!(f, "{refused}"),
         }
     }
 }
@@ -188,8 +270,32 @@ impl Config {
             ownership.hand_back(&Method::GET, realtime::PUBLIC);
         }
 
+        let environment = set("DEPLOYMENT_ENVIRONMENT");
+        let stripe = set(STRIPE_KEY)
+            .map(|key| {
+                let (base, publishable) = (set(STRIPE_BASE), set(PUBLISHABLE_KEY));
+                let is_production = environment.as_deref() == Some("production");
+                let accounts = match set(STRIPE_ACCOUNTS) {
+                    None => AccountsApi::default(),
+                    Some(name) => AccountsApi::named(&name).ok_or(StripeRefused::Accounts)?,
+                };
+                let stripe = stripe(&key, base.as_deref(), publishable.as_deref(), is_production)?;
+                Ok(stripe.with_accounts(accounts))
+            })
+            .transpose()
+            .map_err(ConfigRefused::Stripe)?;
+        if stripe.is_none() {
+            for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
+                ownership.hand_back(method, path);
+            }
+        } else {
+            for asked in ASKED_OF_STRIPE {
+                ownership.take_over(asked);
+            }
+        }
+
         // The connector still refuses every server but the preview's own.
-        let is_preview = set("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("preview");
+        let is_preview = environment.as_deref() == Some("preview");
         let verified = |url: String| match url.strip_suffix(PREVIEW_PLAINTEXT) {
             Some(target) if is_preview => format!("{target}{PREVIEW_VERIFIED}"),
             _ => url,
@@ -287,6 +393,7 @@ impl Config {
             patience,
             wakes: Wakes::from(var),
             streams,
+            stripe,
         })
     }
 }
@@ -618,6 +725,124 @@ mod tests {
         for wrong in ["0", "-1", "many", "0.5"] {
             let refused = told(&[(CONTROL, URL), (PLACE_MS, wrong)]).unwrap_err();
             assert_eq!(refused, ConfigRefused::NotPositive(PLACE_MS), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn what_asks_stripe_is_native_only_with_an_account_there() {
+        const TEST: &str = "sk_test_fixture";
+        const LIVE: &str = "sk_live_fixture";
+        let told = |more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, "settlement,payments")], more].concat();
+            let var = |name: &str| {
+                let mut set = vars.iter().rev();
+                let found = set.find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let is_native = |config: &Config, method: &Method, path: &str| {
+            let none = HeaderMap::new();
+            config.ownership.route(method, path, None, &none).is_some()
+        };
+        let key = (STRIPE_KEY, TEST);
+        for (more, has_account) in [
+            (&[][..], false),
+            (&[(STRIPE_KEY, " ")], false),
+            (&[(PUBLISHABLE_KEY, "pk_seed_offline")], false),
+            (&[key], true),
+            (&[key, (PUBLISHABLE_KEY, "pk_test_fixture")], true),
+            (&[key, (STRIPE_BASE, "http://127.0.0.1:12111")], true),
+            (&[key, (STRIPE_ACCOUNTS, "v1")], true),
+            // Without a key nobody asks which interface it is.
+            (&[(STRIPE_ACCOUNTS, "v3")], false),
+            (&[(STRIPE_KEY, "rk_test_fixture")], true),
+            (
+                &[
+                    (STRIPE_KEY, LIVE),
+                    (PUBLISHABLE_KEY, "pk_live_fixture"),
+                    ("DEPLOYMENT_ENVIRONMENT", "production"),
+                ],
+                true,
+            ),
+        ] {
+            // Payments' routes tell browsers the key.
+            let more = [&[(PUBLISHABLE_KEY, "pk_test_fixture")], more].concat();
+            let config = told(&more).unwrap();
+            assert_eq!(config.stripe.is_some(), has_account, "{more:?}");
+            let accounts = if more.contains(&(STRIPE_ACCOUNTS, "v1")) {
+                AccountsApi::V1
+            } else {
+                AccountsApi::V2
+            };
+            assert!(
+                config
+                    .stripe
+                    .as_ref()
+                    .is_none_or(|stripe| stripe.accounts() == accounts)
+            );
+            for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
+                assert_eq!(is_native(&config, method, path), has_account, "{path}");
+            }
+            let payment = "/api/marketplace/account/payments/pay_1";
+            let asked = |query| {
+                let none = HeaderMap::new();
+                let route = config.ownership.route(&Method::GET, payment, query, &none);
+                route.is_some()
+            };
+            assert_eq!(asked(Some("readProcessorStatus=1")), has_account);
+            assert!(asked(Some("readProcessorStatus=0")) && asked(None));
+            // No broader route of the context answers for one that was handed back.
+            assert!(is_native(
+                &config,
+                &Method::GET,
+                "/api/settlement/payouts/pay_1"
+            ));
+            // The publishable key is for everybody.
+            let said = format!("{config:?}");
+            assert!(
+                !["sk_", "rk_"].iter().any(|key| said.contains(key)),
+                "{more:?}"
+            );
+        }
+        let production = ("DEPLOYMENT_ENVIRONMENT", "production");
+        for (more, refused) in [
+            (
+                &[(STRIPE_KEY, "fixture-key")][..],
+                StripeRefused::NoSecretKey,
+            ),
+            (
+                &[(STRIPE_KEY, "sk_test_fixture two")],
+                StripeRefused::NoSecretKey,
+            ),
+            (
+                &[key, (PUBLISHABLE_KEY, "pk_seed_offline")],
+                StripeRefused::NoPublishableKey,
+            ),
+            (
+                &[key, (PUBLISHABLE_KEY, "pk_live_fixture")],
+                StripeRefused::Mismatch,
+            ),
+            (&[(STRIPE_KEY, LIVE)], StripeRefused::LiveOutsideProduction),
+            (
+                &[(STRIPE_KEY, LIVE), ("DEPLOYMENT_ENVIRONMENT", "staging")],
+                StripeRefused::LiveOutsideProduction,
+            ),
+            (&[key, production], StripeRefused::TestInProduction),
+            (
+                &[(STRIPE_KEY, "rk_live_fixture"), production],
+                StripeRefused::RestrictedInProduction,
+            ),
+            (&[key, (STRIPE_ACCOUNTS, "v3")], StripeRefused::Accounts),
+            (
+                &[key, (STRIPE_BASE, "http://stripe.example.test")],
+                StripeRefused::Address,
+            ),
+        ] {
+            let error = told(more).unwrap_err();
+            let said = error.to_string();
+            assert!(!said.contains("fixture"), "{said}");
+            assert_eq!(error, ConfigRefused::Stripe(refused), "{more:?}");
         }
     }
 

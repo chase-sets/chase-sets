@@ -155,6 +155,108 @@ fn only_the_currency_asked_for_counts() {
 }
 
 #[test]
+fn a_balance_is_shown_without_what_stripe_leaves_out() {
+    let of = |available: Value| shown(&json!({ "available": available }), "usd");
+    let five = json!({ "currency": "usd", "amount": 500 });
+    let less = json!({ "currency": "usd", "amount": -720 });
+    assert_eq!(of(json!([five, less])), Some(-220));
+    let nothing = json!({ "currency": "usd", "amount": null });
+    let unsaid = json!({ "currency": "usd" });
+    let euros = json!({ "currency": "eur", "amount": "7" });
+    assert_eq!(
+        of(json!([five, nothing, unsaid, euros, "usd", {}])),
+        Some(500)
+    );
+    for none in [json!(null), json!([])] {
+        assert_eq!(of(none), Some(0));
+    }
+    assert_eq!(shown(&json!({}), "usd"), Some(0));
+    assert_eq!(shown(&json!([]), "usd"), Some(0));
+    for wrong in [json!({}), json!("usd"), json!([five, null])] {
+        assert_eq!(of(wrong), None);
+    }
+    for amount in [json!("500"), json!(5.5), json!(true)] {
+        assert_eq!(of(json!([{ "currency": "usd", "amount": amount }])), None);
+    }
+    assert_eq!(shown(&json!(null), "usd"), None);
+}
+
+#[tokio::test]
+async fn a_balance_that_is_shown_is_asked_for_once() {
+    let body = json!({ "available": [{ "currency": "usd", "amount": 1 }] });
+    for (reply, told) in [
+        (ok(body), Ok(1)),
+        (reply("200 OK", ""), Err(Error::Unreadable)),
+        (
+            reply("429 Too Many Requests", "{}"),
+            Err(Error::Refused(429)),
+        ),
+    ] {
+        let ask = async |stripe: &Stripe| stripe.balance_shown("usd").await;
+        let (balance, requests) = asking(&[reply], ask).await;
+        assert_eq!(balance, told);
+        assert!(requests[0].starts_with("GET /v1/balance HTTP/1.1\r\n"));
+    }
+}
+
+#[tokio::test]
+async fn an_account_is_read_by_the_interface_it_was_created_with() {
+    use crate::accounts::AccountsApi;
+    for (accounts, address) in [
+        (AccountsApi::V1, "/v1/accounts/acct_1%2F2"),
+        (
+            AccountsApi::V2,
+            "/v2/core/accounts/acct_1%2F2?include%5B0%5D=configuration.recipient&include%5B1%5D=requirements&include%5B2%5D=defaults",
+        ),
+    ] {
+        let account = json!({ "id": "acct_1/2" });
+        let ask = async |stripe: &Stripe| {
+            let stripe = Stripe {
+                client: stripe.client.clone(),
+                base: stripe.base.clone(),
+                key: stripe.key.clone(),
+                accounts: AccountsApi::default(),
+            }
+            .with_accounts(accounts);
+            assert_eq!(stripe.accounts(), accounts);
+            stripe.account("acct_1/2").await
+        };
+        let (told, requests) = asking(&[ok(account.clone())], ask).await;
+        assert_eq!(told, Ok(account));
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with(&format!("GET {address} HTTP/1.1\r\n")));
+        assert!(requests[0].ends_with("\r\n\r\n"));
+    }
+    for (name, accounts) in [
+        ("v1", Some(AccountsApi::V1)),
+        ("v2", Some(AccountsApi::V2)),
+        ("V1", None),
+        ("", None),
+    ] {
+        assert_eq!(AccountsApi::named(name), accounts, "{name}");
+    }
+}
+
+#[test]
+fn a_key_says_what_it_is_for_and_is_never_printed() {
+    let kind = |key| key_kind(key).map(|kind| (kind.is_live, kind.is_restricted));
+    for (key, told) in [
+        ("sk_test_fixture", Some((false, false))),
+        ("sk_live_fixture", Some((true, false))),
+        ("rk_test_fixture", Some((false, true))),
+        ("rk_live_fixture", Some((true, true))),
+        ("pk_test_fixture", None),
+        ("SK_TEST_fixture", None),
+        ("fixture-key", None),
+        ("", None),
+    ] {
+        assert_eq!(kind(key), told, "{key}");
+    }
+    let stripe = Stripe::new("sk_test_fixture", None).unwrap();
+    assert_eq!(format!("{stripe:?}"), "Stripe { .. }");
+}
+
+#[test]
 fn a_key_goes_only_to_an_https_origin_or_this_machine() {
     let taken = |base| Stripe::new("fixture-key", base).is_some();
     for base in [
@@ -194,6 +296,15 @@ fn the_api_version_is_the_incumbent_s() {
     let gateway = include_str!("../../index.ts");
     assert!(gateway.contains(&format!("|| \"{LIVE}\"")));
     assert!(gateway.contains("stripeRequest<StripeBalanceResponse>(\"/v1/balance\", {"));
+    let sum = "(balance.available ?? [])
+        .filter((entry) => entry.currency === input.currencyCode)
+        .reduce((sum, entry) => sum + (entry.amount ?? 0), 0);";
+    assert!(gateway.replace('\r', "").contains(sum));
+    let schema = include_str!("../../../platform-runtime/config-schema.ts");
+    for start in ["sk_test_", "sk_live_", "rk_test_", "rk_live_"] {
+        assert!(schema.contains(&format!("secretKey.startsWith(\"{start}\")")));
+    }
+    assert_eq!(schema.matches("secretKey.startsWith(").count(), 4);
 }
 
 fn intent(more: Value) -> Value {

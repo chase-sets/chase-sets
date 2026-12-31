@@ -1,5 +1,5 @@
-//! What is counted and logged of a wallet adjustment: `recordSignal` of `wallet-adjustment-runtime.ts`, and
-//! `createSettlementOperationsRecorder` behind it.
+//! What is counted and logged: `recordSignal` of `wallet-adjustment-runtime.ts`, `recordOperation` of
+//! `payout-primitives.ts`, and `createSettlementOperationsRecorder` behind both.
 
 use chase_sets_event_store::now;
 use opentelemetry::{KeyValue, global, metrics::Counter};
@@ -21,6 +21,13 @@ pub enum Signal {
     Overdrawn,
     Halted,
     OverLimit,
+    /// An operator looked at how Stripe is connected.
+    ProviderChecked,
+    /// Stripe was asked how a seller's payout account is, and what it said was stored.
+    SetupChecked,
+    SetupNotChecked,
+    /// Stripe did not say what the platform has there.
+    BalanceUnavailable,
 }
 
 impl Signal {
@@ -37,13 +44,38 @@ impl Signal {
             Self::Overdrawn => "wallet-adjustment-negative-balance-effect",
             Self::Halted => "wallet-adjustment-halted",
             Self::OverLimit => "wallet-adjustment-limit-exceeded",
+            Self::ProviderChecked => "provider-health-checked",
+            Self::SetupChecked => "payout-readiness-refresh-succeeded",
+            Self::SetupNotChecked => "payout-readiness-refresh-failed",
+            Self::BalanceUnavailable => "platform-balance-unavailable",
+        }
+    }
+
+    /// Who did it, where it is something a provider does.
+    const fn provider(self) -> Option<&'static str> {
+        match self {
+            Self::ProviderChecked
+            | Self::SetupChecked
+            | Self::SetupNotChecked
+            | Self::BalanceUnavailable => Some("stripe"),
+            _ => None,
         }
     }
 
     /// `category` is one of a few words, never an id and never what somebody wrote.
     pub fn record(self, account: Option<&str>, category: Option<&str>) {
+        self.record_with(account, category, None);
+    }
+
+    /// `readiness` is how a payout setup is, in one word.
+    pub fn record_with(
+        self,
+        account: Option<&str>,
+        category: Option<&str>,
+        readiness: Option<&str>,
+    ) {
         static OPERATIONS: OnceLock<Counter<u64>> = OnceLock::new();
-        let kind = self.kind();
+        let (kind, provider) = (self.kind(), self.provider());
         let operations = OPERATIONS.get_or_init(|| {
             global::meter("@chase-sets/observability")
                 .u64_counter("chase_sets_settlement_operations_total")
@@ -53,17 +85,22 @@ impl Signal {
             1,
             &[
                 KeyValue::new("kind", kind),
-                KeyValue::new("provider", "unknown"),
+                KeyValue::new("provider", provider.unwrap_or("unknown")),
                 KeyValue::new("setup_surface", "none"),
                 KeyValue::new("safe_category", category.unwrap_or("none").to_owned()),
-                KeyValue::new("readiness_status", "unknown"),
+                KeyValue::new(
+                    "readiness_status",
+                    readiness.unwrap_or("unknown").to_owned(),
+                ),
             ],
         );
         tracing::info!(
             r#type = "settlement.operation",
             kind,
             accountId = account,
+            providerName = provider,
             safeCategory = category,
+            readinessStatus = readiness,
             occurredAt = now(),
             "Settlement operation recorded."
         );
