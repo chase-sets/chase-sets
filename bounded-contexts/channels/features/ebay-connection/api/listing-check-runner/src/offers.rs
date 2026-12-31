@@ -57,7 +57,10 @@ pub enum Blocker {
     Grade,
     Certificate,
     Price,
+    /// A quantity is there and can't be read.
     Quantity,
+    /// The Inventory API gave none, for the offer or for its item.
+    QuantityMissing,
     SoldOut,
     /// More than one of a card that one certificate names.
     Copies,
@@ -67,6 +70,64 @@ pub enum Blocker {
     Grading,
     /// The listing search says something else than the Inventory API.
     Contradiction,
+}
+
+/// Whether a quantity is there (`EbayQuantityPart`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Part {
+    Absent,
+    Unreadable,
+    Read,
+}
+
+/// What the Inventory API said of a quantity that is not known (`EbayUnknownQuantity`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnknownQuantity {
+    pub offer: Part,
+    pub item: Part,
+    /// Other quantities the item has, which are not read here.
+    pub beside: Vec<String>,
+}
+
+impl UnknownQuantity {
+    fn of(item: &Fields, offered: &Value) -> Self {
+        let part = |value: &Value| match whole(value) {
+            _ if value.is_null() => Part::Absent,
+            Some(0..) => Part::Read,
+            _ => Part::Unreadable,
+        };
+        let availability = member(item, "availability");
+        let general = availability
+            .get("shipToLocationAvailability")
+            .unwrap_or(&NOTHING);
+        let said = |name: &str| general.get(name).unwrap_or(&NOTHING);
+        // Something else in the place of eBay's containers is not a quantity left out.
+        let misshapen = [availability, general]
+            .iter()
+            .any(|it| !it.is_null() && !it.is_object());
+        let beside = ["availabilityDistributions", "allocationByFormat"];
+        Self {
+            offer: part(offered),
+            item: if misshapen {
+                Part::Unreadable
+            } else {
+                part(said("quantity"))
+            },
+            beside: beside
+                .into_iter()
+                .filter(|name| !said(name).is_null())
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
+    fn blocker(&self) -> Blocker {
+        match (self.offer, self.item) {
+            (Part::Absent, Part::Absent) => Blocker::QuantityMissing,
+            _ => Blocker::Quantity,
+        }
+    }
 }
 
 /// One offer as it was read.
@@ -88,6 +149,9 @@ pub struct Observed {
     /// certificate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub undescribed: bool,
+    /// Which quantities the Inventory API left out, while the one eBay shows is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_quantity: Option<UnknownQuantity>,
     /// Why it can't be managed, the first reason first. What an earlier release kept has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blockers: Vec<Blocker>,
@@ -433,7 +497,9 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
         Some(value.to_owned())
     };
     let stated = stated(item)?;
-    let quantity = shown_quantity(item, member(row, "availableQuantity"));
+    let offered = member(row, "availableQuantity");
+    let quantity = shown_quantity(item, offered);
+    let unknown = matches!(quantity, None | Some(..0)).then(|| UnknownQuantity::of(item, offered));
     let status = member(listing, "listingStatus");
     // eBay gives a size for lots only, so none, zero and one are all a single item.
     let lot = member(row, "lotSize");
@@ -461,7 +527,7 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
         blockers.push(Blocker::Price);
     }
     blockers.extend(match quantity {
-        None | Some(..0) => Some(Blocker::Quantity),
+        None | Some(..0) => unknown.as_ref().map(UnknownQuantity::blocker),
         Some(0) => Some(Blocker::SoldOut),
         Some(2..) if stated.certificate.is_some() => Some(Blocker::Copies),
         Some(_) => None,
@@ -471,6 +537,7 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
         sold_out: false,
         ended,
         undescribed: stated.undescribed,
+        unknown_quantity: unknown,
         blockers,
         offer: Offer {
             listing_id,

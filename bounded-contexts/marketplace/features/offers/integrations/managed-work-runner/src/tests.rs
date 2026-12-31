@@ -760,7 +760,7 @@ fn the_rules_are_the_incumbent_text() {
             CODEC_TS,
             "const id = z",
             "\n} satisfies",
-            0xfa9b_0da2_02e1_aaa7,
+            0xbba5_8d47_fd45_416a,
         ),
         (
             OFFER_TS,

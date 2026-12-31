@@ -1,12 +1,11 @@
 //! `POST /wallet/negative-balances/evaluate-collections`: collections open for the accounts that have owed too much
 //! for too long. `evaluateNegativeBalanceCollections` of `wallets/api/runtime.ts`.
 
-use crate::{NAME, Stop, cents, operator::Operator};
-use chase_sets_api_mounts::{Answer, Failed, coerce};
+use crate::{NAME, Stop, cents, operator::Operator, refused};
+use chase_sets_api_mounts::{Failed, coerce};
 use chase_sets_event_store::{DbError, NewEvent, Type, column, now};
 use chase_sets_projection_runner::js;
 use chase_sets_settlement_fulfillment_source_runner::wallet::stream;
-use http::StatusCode;
 use serde_json::{Value, json};
 
 /// `defaultNegativeBalancePolicy`
@@ -93,15 +92,6 @@ fn text(number: f64) -> String {
     }
 }
 
-/// Every error of this route is answered as a wrong request.
-fn refused(message: &str) -> Stop {
-    Stop::Refused(Answer::error(
-        StatusCode::BAD_REQUEST,
-        "validation_failed",
-        message,
-    ))
-}
-
 impl Operator {
     async fn candidates(&self, asked: &Asked, at: &str) -> Result<Vec<String>, Stop> {
         let unread = |error| match error {
@@ -170,6 +160,7 @@ impl Operator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http::StatusCode;
 
     fn read(body: Value) -> Asked {
         Asked::read(&body).unwrap()

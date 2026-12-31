@@ -24,7 +24,12 @@ const CASE: &str = include_str!("../../../../cases/domain/feedback-case-decider.
 const CASE_QUERIES: &str = include_str!("../../../../cases/read-model/queries.ts");
 const CASE_WORDS: &str = include_str!("../../../../cases/domain/feedback-case.ts");
 const PRIVACY_ROUTES: &str = include_str!("../../../../privacy/api/route.ts");
+const PRIVACY_RUNTIME: &str = include_str!("../../../../privacy/api/runtime.ts");
 const PRIVACY: &str = include_str!("../../../../privacy/domain/policy.ts");
+const INVITATION: &str = include_str!("../../../domain/invitation-decider.ts");
+const LEASE: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/row-lease.ts");
+const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
 const POLICIES: &str =
     include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
 const RESOLVER: &str =
@@ -102,6 +107,78 @@ fn the_typescript_is_the_one_this_follows() {
             "function csvCell(",
             FUNCTION,
             0x46e5_0333_e761_1b8f,
+        ),
+        (
+            PRIVACY_ROUTES,
+            "export function buildCustomerFeedbackPrivacyApi(",
+            "",
+            0xb830_c3cf_96ea_3cfc,
+        ),
+        (
+            PRIVACY_RUNTIME,
+            "const retentionLeaseTtlMs =",
+            "",
+            0xad26_aff6_f343_86ad,
+        ),
+        (
+            PRIVACY,
+            "export const customerFeedbackPrivacyPolicyVersion =",
+            "\n\n",
+            0x9687_4ca6_6398_8bea,
+        ),
+        (
+            PRIVACY,
+            "export const customerFeedbackRedactionScopes =",
+            "\n\n",
+            0xd982_50c5_a3b0_fedb,
+        ),
+        (
+            INVITATION,
+            "    case \"PlaceCsatResponsePrivacyHold\": {",
+            "\n    default:",
+            0x55b0_6719_4f43_9f9b,
+        ),
+        (
+            INVITATION,
+            "    case \"customer-feedback.invitation.eligible\":",
+            "\n    default:",
+            0x2a1d_fbf5_12df_bf73,
+        ),
+        (
+            INVITATION,
+            "function requireInvitation(",
+            FUNCTION,
+            0x6639_c921_d258_1c18,
+        ),
+        (
+            INVITATION,
+            "function scopeAlreadyRedacted(",
+            "\nfunction requireTimestamp(",
+            0x38bc_83b0_e21e_f48a,
+        ),
+        (
+            DASHBOARD,
+            "    executePrivacyByInvitationId: async (",
+            "\n    recordPresentation:",
+            0x4b1e_b9e7_4cb6_1f4a,
+        ),
+        (
+            QUEUE,
+            "export async function getCsatInvitationStreamIdByInvitationId(",
+            FUNCTION,
+            0xff82_d189_49e4_ffba,
+        ),
+        (
+            LEASE,
+            "export async function tryWithRowLease",
+            "",
+            0x1ad0_9dc6_d839_4034,
+        ),
+        (
+            COMMAND_KEY,
+            "export const COMMAND_KEY_MAX_LENGTH =",
+            "",
+            0x5f95_0a37_38a3_e36e,
         ),
         (
             PRIVACY,
@@ -383,18 +460,6 @@ const PARTS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-/// What is left to the TypeScript: what one customer wrote, everything that takes it away or keeps it, and
-/// the audit of both.
-const LEFT: [&str; 6] = [
-    "GET /api/customer-feedback/privacy/audit",
-    "GET /api/customer-feedback/privacy/responses/{invitationId}",
-    "POST /api/customer-feedback/privacy/responses/{invitationId}/holds",
-    "POST /api/customer-feedback/privacy/responses/{invitationId}/holds/{holdId}/release",
-    "POST /api/customer-feedback/privacy/responses/{invitationId}/redactions",
-    "POST /api/customer-feedback/privacy/retention/runs",
-];
-
-
 /// What a function registers, each with its method, and with its parameters as a rule writes them.
 fn routes(code: &str) -> Vec<String> {
     let registered = code.split("\n  app.").skip(1);
@@ -415,9 +480,9 @@ fn routes(code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here.
 #[test]
-fn every_route_is_here_or_left_on_purpose() {
+fn every_route_is_here() {
     let mounts = part(API, "export function buildCustomerFeedbackApi(", FUNCTION);
     let mounts: String = mounts.split_whitespace().collect();
     let mut offered = Vec::new();
@@ -437,8 +502,9 @@ fn every_route_is_here_or_left_on_purpose() {
     assert_eq!(mounted, PARTS.map(|(name, ..)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules.iter();
-    let here = rules.map(|rule| format!("{} {}", rule.method, rule.path));
-    let mut known: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
+    let mut known: Vec<String> = rules
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .collect();
     known.sort_unstable();
     assert_eq!(known, offered);
 }
