@@ -59,10 +59,14 @@ pub async fn remove(
 
     let mut held = transaction::begin(changes.db).await?;
     let is_left = async {
+        changes::still_in(&mut held, user, session).await?;
         let is_only_way = take(&mut held, user, passkey, has_login).await?;
         if is_only_way == Some(false) {
             let trace = changes.context.trace.as_ref();
             notice::keep(&mut held, user, Notice::PasskeyRemoved, site, trace).await?;
+        }
+        if is_only_way != Some(true) {
+            others::stop(&mut held, user, session).await?;
         }
         Ok::<_, Ended>(is_only_way == Some(true))
     };
@@ -89,7 +93,6 @@ async fn take(
     passkey: &str,
     has_login: bool,
 ) -> Result<Option<bool>, Ended> {
-    changes::hold(session, changes::REMOVAL, user).await?;
     let of = [(&user as _, Type::TEXT), (&passkey as _, Type::TEXT)];
     if session.query(IS_THERE, &of).await.map_err(late)?.is_empty() {
         return Ok(None);

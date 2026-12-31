@@ -24,6 +24,7 @@ const SESSION_QUERIES: &str = include_str!("../../../../features/sessions/read-m
 const PASSKEY_LIST: &str = include_str!("../../../../features/sign-in/api/passkey-removal.ts");
 const FIRST_PROOF: &str = include_str!("../../../../features/sign-in/api/first-proof.ts");
 const STORE: &str = include_str!("../../../auth-support/store.ts");
+const AUTHORITY: &str = include_str!("../../../../features/sessions/api/session-authority.ts");
 const USERS: &str = include_str!("../../../auth-support/identity-projection.ts");
 const PROVIDERS: &str = include_str!("../../../social-login-support/providers.ts");
 const PAGES: &str = include_str!("../../../social-login-support/admin-destination.ts");
@@ -289,7 +290,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEY_LIST,
             "export async function removePasskey(",
             "\n}\n",
-            0x965d_c37a_803d_8217,
+            0xa504_5589_7a5f_a23c,
         ),
         (
             PASSKEY_LIST,
@@ -1029,7 +1030,7 @@ fn the_typescript_is_the_one_this_follows() {
             CHANGE,
             "export const PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES = ",
             "",
-            0x2417_6cb7_6b4f_cb2d,
+            0xa3a0_4144_046f_8612,
         ),
         (
             STRENGTH,
@@ -1075,9 +1076,27 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             STORE,
+            "export async function requireLiveSession(",
+            "\n}\n",
+            0x59b7_cadc_70d5_1e3d,
+        ),
+        (
+            STORE,
+            "export async function stopOtherSignIns(",
+            "\n}\n",
+            0xd1d8_eff0_ab68_729c,
+        ),
+        (
+            AUTHORITY,
+            "export async function isSessionLive(",
+            "\n}\n",
+            0xa737_c1d5_9b56_81c3,
+        ),
+        (
+            STORE,
             "export async function listOtherLiveSessionIds(",
             "\n}\n",
-            0xcf3b_9aa9_6b5a_5271,
+            0x4d38_a6fa_21f9_5f42,
         ),
         (
             STORE,
