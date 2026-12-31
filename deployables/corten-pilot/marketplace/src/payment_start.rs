@@ -8,7 +8,7 @@
 //! quotes the chosen method and wallet credit again and starts a payment at that quote, and the
 //! buyer goes on to the payment's page, read after the write. A refusal is the page again with
 //! Payments' words and the choices kept. When the orders already have a payment, the page says so in
-//! its own words and links to it, or to the purchase when the order does not name it.
+//! its own words instead of the form, and links to it when the order names it.
 //!
 //! Marketplace computes the wallet's maximum from the total and balance it drew the page with,
 //! which the form carries; the pilot reads the orders and the wallet again when the form is posted,
@@ -497,7 +497,11 @@ fn draw(req: &Req, viewer: &Viewer, screen: &StartScreen, status: StatusCode) ->
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.start_payment_marketplace()} head={head}>
-                <views::PaymentStartPage t={t} p={p} screen={screen} />
+                if let Some((held, payment)) = &screen.held {
+                    <views::PaymentStartHeld t={t} p={p} screen={screen} held={*held} payment={payment.as_deref()} />
+                } else {
+                    <views::PaymentStartPage t={t} p={p} screen={screen} />
+                }
             </Layout>
         },
     )

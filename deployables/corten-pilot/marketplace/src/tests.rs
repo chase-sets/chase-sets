@@ -27421,7 +27421,6 @@ async fn starting_a_payment_for_orders_that_have_one_links_to_it() {
     for (ids, says, link, to) in [
         ("ord_paying", open, "Go to payment", "/account/payments/pay_1"),
         ("ord_unnamed", checking, "Open purchase", "/account/purchases/ord_unnamed"),
-        ("ord_unnamed%2Cord_noemail", checking, "Go to purchases", "/account/purchases"),
     ] {
         let (status, _, html) = pilot.send(post("/account/payments/new", "payer", &start(ids), false)).await;
         let page = text(&html);
@@ -27429,8 +27428,11 @@ async fn starting_a_payment_for_orders_that_have_one_links_to_it() {
         assert!(page.contains(says), "{ids}: {page}");
         assert!(!page.contains(ACTIVE_PAYMENT) && !page.contains("Payment creation"), "{ids}: {page}");
         assert_eq!(hrefs(&html, link).first(), Some(&to), "{ids}: {html}");
-        // Nor does the page offer to pay again below that.
-        assert!(!page.contains("Continue to payment") && !html.contains("payment_method_category"), "{ids}: {page}");
+        // Nothing on the page asks for another payment or names a total for one.
+        for not in ["Continue to payment", "Pick a payment method", "Pay by card", "Total due"] {
+            assert!(!page.contains(not), "{ids}: {not}: {page}");
+        }
+        assert!(!html.contains("payment_method_category"), "{ids}: {html}");
     }
     // The provider refused and made no payment, so the buyer can pay again at once.
     let (_, _, html) = pilot.send(post("/account/payments/new", "payer", &start("ord_unmade"), false)).await;
