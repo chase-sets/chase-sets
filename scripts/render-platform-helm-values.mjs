@@ -395,6 +395,7 @@ export const doksProductionNativeProjectionGroups = [
   "listing-picture",
   "policy-terms",
   "seller-evidence",
+  "channel-catalog",
   "channel-stock",
   "channel-listing",
   "channel-state",
@@ -466,7 +467,7 @@ export const doksProductionNativeProjectionGroups = [
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
   // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
-  // notification dispatchers and two groups that are not listed yet work on. The host opens only what is listed.
+  // notification dispatchers, `case-delivery` and `notice-facts` work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
@@ -491,12 +492,10 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  // Only staging lists `collision-case`, after the other group of support cases, and `channel-catalog`: the host
-  // refuses a group whose subscription version was raised until its new checkpoint is there, and production has none.
-  ...doksProductionNativeProjectionGroups.flatMap((group) => {
-    if (group === "channel-stock") return ["channel-catalog", group];
-    return group === "shipment-source" ? [group, "collision-case"] : group;
-  }),
+  // Only staging lists `collision-case`, after the other group of support cases.
+  ...doksProductionNativeProjectionGroups.flatMap((group) =>
+    group === "shipment-source" ? [group, "collision-case"] : group,
+  ),
   // Sign-in emails.
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
@@ -514,6 +513,13 @@ export const doksStagingNativeProjectionGroups = [
   "quantity-claims",
   // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
   "desired-state",
+  // The stock an order asks for, and Pricing's own copy of the platform policies.
+  "order-reserve",
+  "policy-pricing",
+  // The typed quantity a channel sale takes, the postage of labels, and what became of the reports on feedback cases.
+  "channel-sold",
+  "label-postage",
+  "case-delivery",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [

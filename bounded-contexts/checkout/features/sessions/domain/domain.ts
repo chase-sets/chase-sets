@@ -547,10 +547,15 @@ function normalizeSplitGroupHandoff(
     coveredLineIds.push(...group.lineIds);
 
     const groupLines = lines.filter((line) => line.cartLineId && group.lineIds.includes(line.cartLineId));
+    // A group names each Listing once, also when several of its lines are of it. The lines are counted by their ids below.
     assertSameTextSet(
-      groupLines
-        .map((line) => line.lockedListingId ?? line.listingId)
-        .filter((listingId): listingId is string => Boolean(listingId)),
+      [
+        ...new Set(
+          groupLines
+            .map((line) => line.lockedListingId ?? line.listingId)
+            .filter((listingId): listingId is string => Boolean(listingId)),
+        ),
+      ],
       group.listingIds,
       "Cart readiness split groups must match checkout line listings.",
     );

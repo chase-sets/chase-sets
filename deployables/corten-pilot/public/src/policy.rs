@@ -27,9 +27,10 @@ pub struct Policy {
     pub title: String,
     pub description: String,
     /// When it takes effect, only once it is published: ready for publication and dated
-    /// (the export's `policies()` decides). Otherwise the page says counsel review is
-    /// pending.
+    /// (the export's `policies()` decides). Otherwise the page says it is not in effect.
     pub effective_at: Option<String>,
+    /// The text is approved, by Chase Sets or by counsel. Without `effective_at` it is there to read and not in effect.
+    pub approved: bool,
     pub sections: Vec<Section>,
 }
 
@@ -63,6 +64,17 @@ pub enum Doc {
     PaymentsTerms,
     AgentTerms,
     AuthenticityTerms,
+}
+
+impl Policy {
+    /// What the page's metadata says of it.
+    pub fn status(&self) -> &'static str {
+        match (&self.effective_at, self.approved) {
+            (Some(_), _) => "published",
+            (None, true) => "not-in-effect",
+            (None, false) => "counsel-review-required",
+        }
+    }
 }
 
 impl Doc {
@@ -174,7 +186,7 @@ fn render(req: &Req, config: &Shared, doc: Doc, promos: &[crate::presence::Promo
     let policy = doc.policy();
     let (title, description) = doc.meta(t);
     let published = policy.effective_at.as_deref();
-    let status = if published.is_some() { "published" } else { "counsel-review-required" };
+    let status = policy.status();
     let canonical = format!("{}{}", config.origin, policy.href);
     // The founders' terms are shared, so they carry the founders' social card
     // (`buildPublicSocialMeta`).

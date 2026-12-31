@@ -18,7 +18,7 @@ import { accounts, id } from "./callers";
 import { strike, trap } from "./collections-failures";
 import { readable, type Answers, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
-import { publicHost } from "./hosts";
+import { proxiedHost, publicHost } from "./hosts";
 
 const ask = "/passkeys/challenge";
 const signIn = "/passkeys/sign-in";
@@ -195,8 +195,8 @@ export async function byPasskey(bench: Bench) {
   await letIn(bench, "one that begins to count", plain, { count: 1 });
 
   // As a browser reaches it, behind a proxy that says for which site.
-  const proxied = { "x-forwarded-host": "Shop.example.test, api.test", "x-forwarded-proto": "https" };
-  const shop = { host: "shop.example.test", client: { origin: "https://shop.example.test" } };
+  const proxied = { "x-forwarded-host": `${proxiedHost.replace("s", "S")}, api.test`, "x-forwarded-proto": "https" };
+  const shop = { host: proxiedHost, client: { origin: `https://${proxiedHost}` } };
   process.env.CHASE_SETS_TRUST_FORWARDED_HEADERS = "true";
   try {
     await letIn(bench, "behind a proxy", one, shop, { headers: proxied });

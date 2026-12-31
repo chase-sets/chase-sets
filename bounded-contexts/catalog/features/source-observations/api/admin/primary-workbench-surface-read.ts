@@ -164,16 +164,70 @@ export type CatalogPrimaryWorkbenchSurfaceSources = Readonly<{
   ) => Promise<readonly string[]>;
 }>;
 
+// The parts of the read model each surface's pages draw. The rest is composed
+// only where these need it, and is not sent.
+export const catalogPrimaryWorkbenchSurfaceParts = {
+  daily: [
+    "routeContext",
+    "readiness",
+    "catalogSync",
+    "importJobs",
+    "sourceObservationReview",
+    "mergeCandidateReview",
+    "promotionPreview",
+    "promotionResult",
+    "actions",
+    "providerScope",
+    "sourceScopeWorkset",
+    "sourceOptions",
+    "flow",
+    "dailyStatus",
+    "auditEvidence",
+    "healthTriage",
+  ],
+  governance: [
+    "sourceObservationReview",
+    "importJobs",
+    "promotionPreview",
+    "healthTriage",
+    "governanceControls",
+    "auditEvidence",
+  ],
+  health: [
+    "generatedAt",
+    "routeContext",
+    "readiness",
+    "providerScope",
+    "healthTriage",
+    "profileAuthoring",
+    "validationReadiness",
+    "lifecycleRecovery",
+    "governanceControls",
+    "auditEvidence",
+    "importJobs",
+    "sourceObservationReview",
+    "promotionPreview",
+  ],
+} as const satisfies Record<CatalogPrimaryWorkbenchSurfaceKey, readonly (keyof CatalogPrimaryWorkbenchReadModel)[]>;
+
+export type CatalogPrimaryWorkbenchSurfaceReadModel = Readonly<
+  Partial<
+    Pick<
+      CatalogPrimaryWorkbenchReadModel,
+      (typeof catalogPrimaryWorkbenchSurfaceParts)[CatalogPrimaryWorkbenchSurfaceKey][number]
+    >
+  >
+>;
+
 export type CatalogPrimaryWorkbenchSurfaceRead = Readonly<{
   aliasReview?: CatalogAliasReviewReadModel | null;
-  readModel: CatalogPrimaryWorkbenchReadModel;
+  readModel: CatalogPrimaryWorkbenchSurfaceReadModel;
   /** Every projection the read model was built without. */
   readModelFailures: readonly CatalogPrimaryWorkbenchReadModelFailure[];
   /** The Catalog sync scope the surface's "Sync scope" action submits, when the selection names one. */
   catalogSyncScope: CatalogSyncScope | null;
   providerRefreshSchedules: readonly ProviderRefreshScheduleRecord[] | null;
   operatorSession: boolean;
-  operatorSessionActorKey: string | null;
 }>;
 
 // Provider profiles + the control plane overview are the shared baseline every
@@ -228,18 +282,15 @@ export async function readCatalogPrimaryWorkbenchSurface(
     canManageCatalog: baseline.canManageCatalog,
   });
   const actor = sources.actor;
-  const operatorSessionActorKey =
-    pathProviderKey === operatorSessionProviderKey &&
-    actor?.roleKey === "platform-admin" &&
-    actor.userId &&
-    actor.membershipId
-      ? `${actor.userId}:${actor.membershipId}`
-      : null;
   return {
     ...result,
     providerRefreshSchedules: await schedules,
-    operatorSession: operatorSessionActorKey !== null,
-    operatorSessionActorKey,
+    operatorSession: Boolean(
+      pathProviderKey === operatorSessionProviderKey &&
+      actor?.roleKey === "platform-admin" &&
+      actor.userId &&
+      actor.membershipId,
+    ),
   };
 }
 
@@ -450,13 +501,19 @@ async function finalizeSurfaceRead(
   }
 
   return {
-    readModel: built.readModel,
+    readModel: surfaceParts(input.surface, built.readModel),
     readModelFailures: built.readModelFailures,
     catalogSyncScope: catalogSyncScopeFromReadModel(built.readModel.catalogSync),
     providerRefreshSchedules: [],
     operatorSession: false,
-    operatorSessionActorKey: null,
   };
+}
+
+function surfaceParts(
+  surface: CatalogPrimaryWorkbenchSurfaceKey,
+  readModel: CatalogPrimaryWorkbenchReadModel,
+): CatalogPrimaryWorkbenchSurfaceReadModel {
+  return Object.fromEntries(catalogPrimaryWorkbenchSurfaceParts[surface].map((part) => [part, readModel[part]]));
 }
 
 function normalizedDailyRouteContext(

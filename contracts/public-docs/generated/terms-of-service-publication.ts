@@ -4,25 +4,26 @@ import type { PublicPolicyPublicationRecord, PublicTermsOfServicePublicationMeta
 
 export const publicTermsOfServicePublicationRecord = {
   policyKey: "terms-of-service",
-  version: "v1",
+  version: "v2",
   locale: "en",
   href: "/terms",
-  publicationStatus: "counsel-review-required",
+  publicationStatus: "approved-not-in-effect",
   effectiveAt: null,
   counselApprovalReference: null,
-  rolloutJurisdictionsOrProductLimits: [],
+  ownerApprovalReference: "todd-ruling-4388-6115402920",
+  rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
   launchRequired: true,
-  contentFingerprint: "sha256:3aa014fd04e1da39ade83a0b0ba1064cfd0e31938125d4e284ee08c79adc36cf",
+  contentFingerprint: "sha256:caf90b89d780b295d7a9933ee6eba681c9c841db817a787e470f02b04a753323",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"terms-of-service">;
 
 export const publicTermsOfServicePublicationMetadata = {
   policyKey: "terms-of-service",
-  version: "v1",
+  version: "v2",
   locale: "en",
   href: "/terms",
-  publicationStatus: "counsel-review-required",
+  publicationStatus: "approved-not-in-effect",
   effectiveAt: null,
   counselApprovalReference: null,
-  rolloutJurisdictionsOrProductLimits: [],
+  rolloutJurisdictionsOrProductLimits: ["Orders shipped within the United States, before general availability."],
 } as const satisfies PublicTermsOfServicePublicationMetadata;

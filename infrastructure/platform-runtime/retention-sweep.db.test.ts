@@ -147,4 +147,39 @@ describe("retention sweep Postgres integration", () => {
     );
     expect(rows.rows).toEqual([{ row_count: "3", preserved_count: "2", remaining_old_count: "1" }]);
   });
+
+  it("deletes the stream counters of keys without a lease in bounded batches, and keeps the others", async () => {
+    await bootstrapPlatformControlPlane(pools.retention);
+    await pools.retention.query(
+      `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
+       SELECT 'connection:ip:' || value, 1, now() - interval '25 hours' FROM generate_series(1, 501) AS fixture(value)
+       UNION ALL
+       VALUES ('global', 1, now() - interval '25 hours'),
+              ('connection:account:open', 1, now() - interval '25 hours'),
+              ('connection:account:expired', 1, now() - interval '25 hours'),
+              ('connection:account:recent', 0, now() - interval '23 hours')`,
+    );
+    await pools.retention.query(
+      `INSERT INTO platform_realtime_stream_leases (lease_id, connection_key, expires_at, acquired_at)
+       VALUES ('open', 'account:open', now() + interval '30 seconds', now() - interval '25 hours'),
+              ('expired', 'account:expired', now() - interval '24 hours', now() - interval '25 hours')`,
+    );
+    const counterSweep = platformControlRetentionSweeps.find(
+      (candidate) => candidate.tableName === "platform_realtime_stream_counters",
+    );
+    expect(counterSweep).toBeDefined();
+
+    await expect(executeRetentionSweepBatch(pools.retention, counterSweep!)).resolves.toBe(500);
+    await expect(executeRetentionSweepBatch(pools.retention, counterSweep!)).resolves.toBe(1);
+
+    const rows = await pools.retention.query<{ counter_key: string }>(
+      "SELECT counter_key FROM platform_realtime_stream_counters ORDER BY counter_key",
+    );
+    expect(rows.rows.map((row) => row.counter_key)).toEqual([
+      "connection:account:expired",
+      "connection:account:open",
+      "connection:account:recent",
+      "global",
+    ]);
+  });
 });

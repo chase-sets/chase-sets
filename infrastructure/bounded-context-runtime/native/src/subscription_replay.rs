@@ -87,6 +87,7 @@ impl<'a> PreparedSubscriptionReplay<'a> {
             replay: self,
             page_head: head,
             limit: selection.limit,
+            cut: false,
             events,
         })
     }
@@ -97,10 +98,17 @@ pub struct SubscriptionReplayPage<'a, T> {
     replay: PreparedSubscriptionReplay<'a>,
     page_head: GapSafeEventStoreHead,
     limit: u16,
+    cut: bool,
     events: Vec<T>,
 }
 
 impl<'a, T> SubscriptionReplayPage<'a, T> {
+    /// The source holds more events up to its head than the reader took for this page, so
+    /// a page below its limit does not mean that the subscription is caught up.
+    pub fn cut_short(self) -> Self {
+        Self { cut: true, ..self }
+    }
+
     pub fn into_events(self) -> Vec<T> {
         self.events
     }
@@ -630,7 +638,7 @@ impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
         use ApplySubscriptionPageError::{LeaseLost, Tail};
         let lease = settings.lease;
         let start = self.replay.after_global_position();
-        let page_is_short = self.events.len() < usize::from(self.limit);
+        let page_is_short = !self.cut && self.events.len() < usize::from(self.limit);
         if !lease_active() {
             return Err(LeaseLost);
         }

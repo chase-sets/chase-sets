@@ -885,6 +885,7 @@ describe("durable job store", () => {
     const throwIfCancelled = vi.fn();
     const checkpoint = createDurableJobProgressCheckpoint<{ completed: number; phase: string }, { done: number }>(
       {
+        claimTtlMs: 120_000,
         throwIfCancelled,
         renew,
         checkpointProgress,
@@ -942,6 +943,7 @@ describe("durable job store", () => {
       };
       const checkpoint = createDurableJobProgressCheckpoint<Step, number>(
         {
+          claimTtlMs: 120_000,
           throwIfCancelled: () => record("cancel"),
           renew: async () => record("renew"),
           checkpointProgress: async (progress, result) => {
@@ -981,6 +983,7 @@ describe("durable job store", () => {
       .mockRejectedValueOnce(new Error("Durable job claim was lost before renewal completed."));
     const sideEffect = runDurableJobSideEffect(
       {
+        claimTtlMs: 120_000,
         throwIfCancelled: vi.fn(),
         renew,
         checkpointProgress: vi.fn(),
@@ -1008,6 +1011,7 @@ describe("durable job store", () => {
     await expect(
       runDurableJobSideEffect(
         {
+          claimTtlMs: 120_000,
           throwIfCancelled: vi.fn(),
           renew,
           checkpointProgress: vi.fn(),
@@ -1016,6 +1020,39 @@ describe("durable job store", () => {
       ),
     ).rejects.toBeInstanceOf(DurableJobHandoffError);
     expect(work).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { renewal: "before the work", answered: 0, sentAt: 0, workMs: 60_000 },
+    { renewal: "during the work", answered: 2, sentAt: 5_000, workMs: 60_000 },
+    { renewal: "after the work", answered: 1, sentAt: 0, workMs: 1_000 },
+  ])("hands a job off when a renewal $renewal gives no answer before the claim ends", async (scenario) => {
+    vi.useFakeTimers();
+    try {
+      const renew = vi.fn<() => Promise<void>>().mockReturnValue(new Promise<never>(() => {}));
+      for (let index = 0; index < scenario.answered; index += 1) renew.mockResolvedValueOnce(undefined);
+      const work = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, scenario.workMs));
+        return "done";
+      });
+      let outcome: unknown = "pending";
+      void runDurableJobSideEffect(
+        { claimTtlMs: 30_000, throwIfCancelled: vi.fn(), renew, checkpointProgress: vi.fn() },
+        work,
+        { renewIntervalMs: 5_000 },
+      ).then(
+        (result) => (outcome = result),
+        (error: unknown) => (outcome = error),
+      );
+
+      await vi.advanceTimersByTimeAsync(scenario.sentAt + 29_998);
+      expect(outcome).toBe("pending");
+      await vi.advanceTimersByTimeAsync(2);
+      expect(outcome).toBeInstanceOf(DurableJobHandoffError);
+      expect(work).toHaveBeenCalledTimes(scenario.answered === 0 ? 0 : 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
