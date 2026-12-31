@@ -242,14 +242,10 @@ pub async fn picture(db: &Pool, bucket: Option<&Bucket>, call: Call) -> Result<A
     Ok(answer)
 }
 
-/// A picture is for whoever asked for it, and no page of ours.
-fn shown() -> [(HeaderName, HeaderValue); 3] {
+/// A picture is for whoever asked for it. The host adds that nothing in it may run.
+fn shown() -> [(HeaderName, HeaderValue); 2] {
     [
         (header::CACHE_CONTROL, "private, no-store"),
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox",
-        ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ]
     .map(|(name, value)| (name, HeaderValue::from_static(value)))

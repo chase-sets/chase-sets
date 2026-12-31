@@ -249,21 +249,23 @@ export async function pictures(bench: Bench) {
     ["a large one", pictureOf("large"), 200],
     ["one kept as something else", pictureOf("other-type"), 200],
     ["one without an end", pictureOf("undated"), 200],
-    ["one with an odd end", pictureOf("some-day"), 200],
     ["spaces around the facility", pictureOf("ready", `\u00a0${facilities.fresh}\n`), 200],
     ["one that is over", pictureOf("passed"), 410],
     ["one that is not there", pictureOf("gone"), 404],
     ["no such picture", pictureOf("🐉"), 404],
     ["another facility's", pictureOf("ready", facilities.tidy), 404],
     ["one the bucket refuses", pictureOf("denied"), 500],
-    ["a zero byte", pictureOf("\0"), 500],
     ["a blank facility", pictureOf("ready", " "), 400],
     ["no facility", `${base}/evidence/ready`, 400],
   ] as const) {
     const { native } = await compare.same(`a picture: ${name}`, status, by(path));
     if (name === "a large one") compare.note(`a picture: ${name}`, native.text === large ? null : "is cut");
   }
-  await compare.alone("a picture of an odd kind", "native", by(pictureOf("odd-type")), "front", 500);
+  for (const of of ["odd-type", "some-day"]) {
+    await compare.alone(`a picture nothing stores: ${of}`, "typescript", by(pictureOf(of)), "front", 200);
+    await compare.alone(`a picture nothing stores: ${of}`, "native", by(pictureOf(of)), "front", 500);
+  }
+  await compare.same("a picture: a zero byte", 500, by(pictureOf("\0")), { relayed: true });
 
   // Without a bucket of its own the native host leaves what needs one to the TypeScript API.
   await bench.restart({ MARKETPLACE_LISTING_PHOTO_STORAGE_KIND: "filesystem" });

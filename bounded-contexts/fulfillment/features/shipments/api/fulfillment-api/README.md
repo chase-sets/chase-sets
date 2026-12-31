@@ -338,8 +338,10 @@ Of the others:
    come.
 10. A picture is named by an id and a digest of letters and digits, as the TypeScript API names it. One with
     anything else in either, or for a facility without a name, is told as one that is not there.
-11. A picture that a page has without its type, or with one that is none of JPEG, PNG and WebP, is 500. The
-    TypeScript API sends it with that type. Nothing stores one.
+11. A picture that a page has without its type, or with one that is none of JPEG, PNG and WebP, is 500, and so
+    is one whose end is no time. The TypeScript API sends both. Nothing stores one. The policy a picture comes
+    with is the one of every answer here, `default-src 'none'; frame-ancestors 'none'`, which allows nothing in it
+    to run. The TypeScript API's says `sandbox` instead of the second half.
 12. The time of a picture without a zone, which nothing writes, is left to the TypeScript API.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
