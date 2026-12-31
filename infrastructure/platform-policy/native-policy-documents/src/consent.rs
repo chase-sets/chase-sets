@@ -9,6 +9,9 @@ use chase_sets_projection_runner::{
 };
 use serde_json::{Map, Value, json};
 
+mod putting;
+pub use putting::{Asked, Unforced};
+
 type Row = Map<String, Value>;
 
 /// Before the key of the text.

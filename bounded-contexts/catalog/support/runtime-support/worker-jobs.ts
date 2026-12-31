@@ -318,6 +318,8 @@ type CreateCatalogBulkJobRunnersConfig = Readonly<{
   catalogAuthoringBulkJobWorkflowMaxActiveClaims: number;
   catalogAuthoringBulkJobMaxActiveClaimsPerJob: number;
 }>;
+const SOURCE_OBSERVATION_BULK_PASS_MS = 2_000;
+
 export function createCatalogBulkJobRunners({
   services,
   config: input,
@@ -338,18 +340,28 @@ export function createCatalogBulkJobRunners({
       ...createDurableJobLaneRunners({
         workflowName: "catalog.source-observation-bulk-jobs",
         laneCount: input.sourceObservationBulkJobLaneCount,
-        runLane: async (lane) => ({
-          processed: await processNextBulkReviewJob({
-            claimOwnerId: `${input.workerId}:${lane.laneName}`,
-            claimTtlMs: input.leaseTtlMs * 4,
-            workflowMaxActiveClaims: input.sourceObservationBulkJobWorkflowMaxActiveClaims,
-            jobMaxActiveClaims: input.sourceObservationBulkJobMaxActiveClaimsPerJob,
-            laneName: lane.laneName,
-            signal: lane.runnerContext?.signal,
-            throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
-          }),
-          lastGlobalPosition: "0" as never,
-        }),
+        runLane: async (lane) => {
+          // Between two passes every other lane of the group takes a turn, so a pass works through
+          // several units, each under its own claim. The runner loop keeps renewing the lane's lease
+          // meanwhile and aborts the signal when it is lost.
+          const signal = lane.runnerContext?.signal;
+          const passEndsAt = performance.now() + Math.min(SOURCE_OBSERVATION_BULK_PASS_MS, input.leaseTtlMs / 2);
+          let processed = 0;
+          let handled: number;
+          do {
+            handled = await processNextBulkReviewJob({
+              claimOwnerId: `${input.workerId}:${lane.laneName}`,
+              claimTtlMs: input.leaseTtlMs * 4,
+              workflowMaxActiveClaims: input.sourceObservationBulkJobWorkflowMaxActiveClaims,
+              jobMaxActiveClaims: input.sourceObservationBulkJobMaxActiveClaimsPerJob,
+              laneName: lane.laneName,
+              signal,
+              throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
+            });
+            processed += handled;
+          } while (handled > 0 && !signal?.aborted && performance.now() < passEndsAt);
+          return { processed, lastGlobalPosition: "0" as never };
+        },
       }),
     );
   }
