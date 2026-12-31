@@ -585,7 +585,8 @@ describe("stalled projection pass alert proof", () => {
     try {
       for (const [fleet, generationAt] of Object.entries(fleets)) {
         const positions = Object.fromEntries(Object.keys(cases).map((name) => [name, [at(0, 9), at(0, 9)]]));
-        const groups = Object.keys(cases).map((name) => projectionGroup(fleet, name, positions[name]!, cases[name]!.independent),
+        const groups = Object.keys(cases).map((name) =>
+          projectionGroup(fleet, name, positions[name]!, cases[name]!.independent),
         );
         let worker: (ReturnType<typeof projectionWorker> & { generation: number; since: number }) | null = null;
         for (let minute = 0; minute <= 120; minute += 1) {

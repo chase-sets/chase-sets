@@ -1299,17 +1299,17 @@ it.skipIf(!config)(
         await written(factsKeys[1], (await head("catalog.item-catalog-unknown")) - 1);
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[1]]);
-        const held = async (tag: string) => {
+        const heldOpen = async (tag: string) => {
           note(tag, (await recoverUntilSettled()) + " | " + (await news()));
           note(tag + "-incumbent", await incumbentSync());
           for (const db of [native, inc])
             expect(await generation(db)).toMatchObject({ state: "rebuilding", rebuilding: true });
           await parity();
         };
-        await held("p-waits");
+        await heldOpen("p-waits");
         await stocked("item-l-a", 2);
         await inventory("item.adjusted", { itemId: "item-l-a" });
-        await held("p-goes-on");
+        await heldOpen("p-goes-on");
         await written(factsKeys[1], everything);
         note("p-completes", await recoverUntilSettled());
         note("p-completes-incumbent", await incumbentSync());
