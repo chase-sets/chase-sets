@@ -53,12 +53,13 @@ describeDb("Retiring a provider profile version", () => {
     const response = await app.request(path(providerKey, profile, "lifecycle-impact?operation=retire"));
     return { status: response.status, body: await response.json() };
   };
-  const retire = (providerKey = "tcgdex", profile = version) =>
-    app.request(path(providerKey, profile, "retire"), {
+  const command = (action: "deprecate" | "retire" | "rollback", providerKey: string, profile: string) =>
+    app.request(path(providerKey, profile, action), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ lifecycleConfirmation: `confirm:provider-profile.retire:${providerKey}:${profile}` }),
+      body: JSON.stringify({ lifecycleConfirmation: `confirm:provider-profile.${action}:${providerKey}:${profile}` }),
     });
+  const retire = (providerKey = "tcgdex", profile = version) => command("retire", providerKey, profile);
   const lifecycle = async () =>
     (
       await pool.query<{ lifecycle: string }>(
@@ -150,6 +151,26 @@ describeDb("Retiring a provider profile version", () => {
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject(refused);
   });
+
+  it.each([version.toLowerCase(), "2026.01.Unknown", " "])(
+    "answers every command on the unknown version %j alike",
+    async (profile) => {
+      const retired = await retire("tcgdex", profile);
+      const refusal = await retired.json();
+
+      for (const action of ["rollback", "deprecate"] as const) {
+        const response = await command(action, "tcgdex", profile);
+        expect([action, response.status, await response.json()]).toEqual([action, 404, refusal]);
+      }
+      const dryRun = await app.request(path("tcgdex", profile, "dry-run"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ payload: {} }),
+      });
+      expect([dryRun.status, await dryRun.json()]).toEqual([404, refusal]);
+      expect(await lifecycle()).toEqual(["deprecated"]);
+    },
+  );
 
   it("counts another person's job without saying whose or which it is", async () => {
     await addJob("integration", { id: "job_private" });

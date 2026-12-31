@@ -1890,7 +1890,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_REVIEW,
             "export async function deprecateCatalogProviderProfileVersionForReview(",
             "\n}\n",
-            0x2fa3_dd27_6b0b_87ee,
+            0x55e5_b5b2_85f9_436a,
         ),
         (
             PROFILE_REVIEW,
@@ -1902,7 +1902,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROFILE_REVIEW,
             "export async function rollbackCatalogProviderProfileVersionForReview(",
             "\n}\n",
-            0x30a4_22ea_17e5_61b0,
+            0x5e4e_6b10_5410_9e4c,
         ),
         (
             PROFILE_REVIEW,
