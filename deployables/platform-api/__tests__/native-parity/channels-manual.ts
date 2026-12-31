@@ -299,7 +299,12 @@ export async function files(bench: Bench) {
   const statuses = both.flatMap((answers) => sides.map((side) => answers[side].status));
   compare.note("two large files at once", statuses.every((status) => status === 200) ? null : `are ${statuses}`);
   const most = 8 << 20;
-  await taken(bench, "as many bytes as this host reads", upload(bench, own.live, "a".repeat(most)), "empty-export");
+  await taken(
+    bench,
+    "as many bytes as this host reads",
+    upload(bench, own.live, `${"a".repeat(1_023)}\n`.repeat(most >> 10)),
+    "header-missing-required-column",
+  );
   await compare.same("a byte more", 200, upload(bench, own.live, "a".repeat(most + 1)), relayed);
   await compare.same("more than anybody reads", 413, upload(bench, own.live, "a".repeat((16 << 20) + 1)), relayed);
   await alike(bench, "after what was left to the other host");
