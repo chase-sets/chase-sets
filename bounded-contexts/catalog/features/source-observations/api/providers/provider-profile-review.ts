@@ -457,14 +457,12 @@ export async function dryRunCatalogProviderProfileVersion(input: {
   observedAt?: string;
   fixtureFlow?: CatalogProviderProfileFixtureCase["flow"] | null;
 }): Promise<CatalogProviderProfileDryRunResult> {
-  const version = await input.store.getProfileVersion(
+  const version = await requireProfileVersion(
+    input.store,
     input.providerKey,
     input.profileVersion,
     profileVersionSelectorFromInput(input),
   );
-  if (!version) {
-    throw new Error(`Catalog provider profile version ${input.providerKey}@${input.profileVersion} was not found.`);
-  }
 
   const contract = version.executableMappingContract;
   if (!isSourceObservationContract(contract)) {
@@ -589,11 +587,9 @@ export async function deprecateCatalogProviderProfileVersionForReview(input: {
   activeJobs?: ProfileLifecycleBlockingJobs;
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
-  const deprecated = await input.store.deprecateProfileVersion(
-    input.providerKey,
-    input.profileVersion,
-    profileVersionSelectorFromInput(input),
-  );
+  const selector = profileVersionSelectorFromInput(input);
+  await requireProfileVersion(input.store, input.providerKey, input.profileVersion, selector);
+  const deprecated = await input.store.deprecateProfileVersion(input.providerKey, input.profileVersion, selector);
   return toProfileVersionReview(deprecated);
 }
 
@@ -825,11 +821,9 @@ export async function rollbackCatalogProviderProfileVersionForReview(input: {
   activeJobs?: ProfileLifecycleBlockingJobs;
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
-  const rolledBack = await input.store.rollbackProfileVersion(
-    input.providerKey,
-    input.profileVersion,
-    profileVersionSelectorFromInput(input),
-  );
+  const selector = profileVersionSelectorFromInput(input);
+  await requireProfileVersion(input.store, input.providerKey, input.profileVersion, selector);
+  const rolledBack = await input.store.rollbackProfileVersion(input.providerKey, input.profileVersion, selector);
   return toProfileVersionReview(rolledBack);
 }
 

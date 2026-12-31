@@ -423,6 +423,7 @@ export async function readAfterWrite(bench: Bench) {
     ["owner", `${aPayout}/timeline`],
     ["owner", "/wallet/prepaid-funding-candidates"],
     ["platform admin", `/wallet/prepaid/accounts/${accounts.owner}`],
+    ["platform admin", "/wallet/prepaid/attention"],
     ["platform admin", "/payouts/reconciliation/runs"],
     ["platform admin", job(jobs.completed)],
     ["platform admin", hold(held.placed)],

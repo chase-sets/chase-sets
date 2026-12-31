@@ -8,6 +8,7 @@ export {
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
   readIdentityOperatorMemberships,
+  readIdentityUsers,
 } from "./support/runtime-support/services";
 export { isDisplayNameRejectionCode } from "./features/accounts/domain/display-name-safeguard";
 export { createIdentityListingActivationAuthority } from "./features/accounts/api/listing-activation-authority";

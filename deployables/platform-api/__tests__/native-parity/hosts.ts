@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -351,9 +351,12 @@ export async function nativeHosts(
   for (const { file, html } of widgets) await writeFile(join(built, file), html);
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+  // A host that is told it is in production trusts no CA of a development stack, only one where a CI runner has it.
+  const ca = join(dir, "digitalocean-managed-postgres-ca.pem");
+  await copyFile(certificates.caA, ca);
   const collector = await startCollector();
   const standIn = await startCompanies();
-  const addresses = databases.nativeUrls(proxy.port, certificates.caA);
+  const addresses = databases.nativeUrls(proxy.port, ca);
   const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
   const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
     const port = await freePort();
@@ -369,7 +372,9 @@ export async function nativeHosts(
         RUST_LOG: "info",
         DEPLOYMENT_ENVIRONMENT: "test",
         OTEL_EXPORTER_OTLP_ENDPOINT: collector.url,
-        CHASE_SETS_DEV_POSTGRES_CA: certificates.caA,
+        CHASE_SETS_DEV_POSTGRES_CA: ca,
+        GITHUB_ACTIONS: "true",
+        RUNNER_TEMP: dir,
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
