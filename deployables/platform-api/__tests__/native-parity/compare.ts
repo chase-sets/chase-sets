@@ -82,20 +82,25 @@ const hour = 60 * minute;
 const month = 30 * 24 * hour;
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
- * or two days, what the platform bears is reserved for a day, a return is refunded after five days, a decided
- * request closes after seven, a checkout keeps stock for 15 minutes and then for 5 more, and a sync by hand is its
- * seller's for half an hour. A time that only one side puts ahead still differs, because the two may not be `apart`.
+ * or two days, a support request after twelve hours, three days or 14, what the platform bears is reserved for a
+ * day, a return is refunded after five days, a decided request closes after seven, a checkout keeps stock for 15
+ * minutes and then for 5 more, and a sync by hand is its seller's for half an hour. A time that only one side puts
+ * ahead still differs, because the two may not be `apart`.
  */
+const day = 24 * hour;
 const ahead = [
   0,
   5 * minute,
   15 * minute,
   30 * minute,
   4 * hour,
-  24 * hour,
-  2 * 24 * hour,
-  5 * 24 * hour,
-  7 * 24 * hour,
+  12 * hour,
+  day,
+  2 * day,
+  3 * day,
+  5 * day,
+  7 * day,
+  14 * day,
   month,
 ];
 /** The two sides are asked at the same time. */
@@ -167,8 +172,9 @@ export class Twins {
         if (this.#there.get(left.text) === right.text) minted = true;
         else hashed ??= told;
       } else if (left.text.length !== right.text.length) return told;
-      if ((this.#there.get(left.text) ?? right.text) !== right.text) return `${told}, and already had a twin`;
-      if ((this.#back.get(right.text) ?? left.text) !== left.text) return `${told}, which already had a twin`;
+      const [there, back] = [this.#there.get(left.text), this.#back.get(right.text)];
+      if ((there ?? right.text) !== right.text) return `${told}, and already had the twin ${there}`;
+      if ((back ?? left.text) !== left.text) return `${told}, which already had the twin ${back}`;
       this.#there.set(left.text, right.text);
       this.#back.set(right.text, left.text);
     }

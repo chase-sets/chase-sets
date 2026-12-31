@@ -169,6 +169,7 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
             "/api/settlement/wallet/prepaid-funding-candidates",
             "/api/settlement/wallet/prepaid-funding-candidates/{fundingId}",
             "/api/settlement/wallet/prepaid/accounts/{accountId}",
+            "/api/settlement/wallet/prepaid/attention",
         ],
     ),
 ];

@@ -197,6 +197,8 @@ describe("the platform API's native host in its pod", () => {
     expect(native.DATABASE_URL_NOTIFICATIONS.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_NOTIFICATIONS");
     // Discovery's search asks Voyage with the key the TypeScript API has, from the same Secret.
     expect(native.VOYAGE_API_KEY.valueFrom.secretKeyRef.key).toBe("VOYAGE_API_KEY");
+    // Both say the same of Prepaid Balance, and only staging says that it is on.
+    expect(native.SETTLEMENT_PREPAID_BALANCE_ENABLED?.value).toBe(environment === "staging" ? "true" : undefined);
 
     // It connects verified only, so it needs the authority of the server it reaches.
     const mount = { name: `${authority}-ca`, mountPath: `/var/run/secrets/chase-sets/${authority}`, readOnly: true };

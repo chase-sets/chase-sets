@@ -188,14 +188,53 @@ pub async fn matched(db: &Pool, seller: &str, query: &Query) -> Result<Answer, F
 
 /// `GET /account/offers/matches/{id}`
 pub async fn matched_one(db: &Pool, seller: &str, id: &str) -> Result<Answer, Failed> {
-    // The seller is `$1` there.
-    let sql = format!("{} AND offer.offer_id = $2", *MATCHES);
-    let id = match named(id) {
+    let id = match named(id, "offerId") {
         Ok(id) => id,
         Err(refused) => return Ok(refused),
     };
+    let found = match_of(db, seller, id).await?;
+    first(found.into_iter().collect(), offer_match, MATCH_MISSING)
+}
+
+/// What the seller could fill an offer with, as its row says: a listing before stock.
+pub async fn match_of(db: &Pool, seller: &str, id: &str) -> Result<Option<Row>, Failed> {
+    // The seller is `$1` there.
+    let sql = format!("{} AND offer.offer_id = $2", *MATCHES);
     let found = rows::all(db, &sql, &[Bind::Text(seller), Bind::Text(id)]).await?;
-    first(found, offer_match, MATCH_MISSING)
+    Ok(found.into_iter().next())
+}
+
+/// The same with one listing of the seller's, whoever made the offer: `getOfferMatchForListing`.
+static MATCHED: LazyLock<[String; 2]> = LazyLock::new(|| {
+    let (offers, listed) = halves(&MATCHES, "WHERE listing.account_id = $1");
+    let (open, rest) = halves(listed, "AND NOT EXISTS (");
+    let (away, rest) = halves(rest, "AND offer.buyer_account_id <> $1");
+    let of = |away: &str| {
+        format!(
+            "{offers}WHERE listing.account_id = $1 AND listing.listing_id = $3{open}{away}{rest} \
+             AND matched_listing.listing_id IS NOT NULL AND offer.offer_id = $2"
+        )
+    };
+    [of(""), of(&format!("AND NOT EXISTS ({away}"))]
+});
+
+/// What one listing of the seller's could fill an offer with, as its row says. The offers of a buyer who is away
+/// are left out where that is asked.
+pub async fn match_for(
+    db: &Pool,
+    seller: &str,
+    id: &str,
+    listing: &str,
+    is_present: bool,
+) -> Result<Option<Row>, Failed> {
+    let binds = [Bind::Text(seller), Bind::Text(id), Bind::Text(listing)];
+    let found = rows::all(db, &MATCHED[usize::from(is_present)], &binds).await?;
+    Ok(found.into_iter().next())
+}
+
+/// A match as its seller is told of it.
+pub fn told(found: Row) -> Result<Row, Failed> {
+    offer_match(found).map_err(|_| rows::unread())
 }
 
 /// The products a caller names, each once.
@@ -206,15 +245,15 @@ fn products(given: &str) -> Vec<&str> {
     named.filter(|product| seen.insert(*product)).collect()
 }
 
-/// An offer's identity as `parseTypedIdBoundary` takes it.
-fn named(id: &str) -> Result<&str, Answer> {
+/// An offer's identity as `parseTypedIdBoundary` takes it from the field called so.
+pub fn named<'a>(id: &'a str, field: &str) -> Result<&'a str, Answer> {
     let id = js::trim(id);
     match id.starts_with("off_") {
         true => Ok(id),
         false => Err(Answer::error(
             StatusCode::BAD_REQUEST,
             "validation_failed",
-            "offerId must start with off_.",
+            &format!("{field} must start with off_."),
         )),
     }
 }
@@ -230,7 +269,7 @@ async fn one(
     told: Told,
     missing: &str,
 ) -> Result<Answer, Failed> {
-    let id = match named(id) {
+    let id = match named(id, "offerId") {
         Ok(id) => id,
         Err(refused) => return Ok(refused),
     };
@@ -305,6 +344,41 @@ mod tests {
         assert!(!plain.contains(" OR "), "{plain}");
     }
 
+    /// `sellerExactListingJoinSql`, with the seller and the listing put in.
+    #[test]
+    fn one_listing_is_matched_by_the_rule_of_the_incumbent() {
+        let words = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        let queries = include_str!("../../../../offers/read-model/queries.ts");
+        let (_, exact) = queries
+            .split_once("function sellerExactListingJoinSql(")
+            .unwrap();
+        let (_, exact) = exact.split_once("INNER JOIN LATERAL (").unwrap();
+        let (exact, _) = exact.split_once("LIMIT 1").unwrap();
+        let exact = words(exact)
+            .replace("${sellerAccountSql}", "$1")
+            .replace("${listingIdSql}", "$3");
+        assert!(!exact.contains("${"), "{exact}");
+        let open = "offer.status = 'submitted' AND offer.price_currency_code IS NOT NULL \
+                    AND offer.last_stream_version > 0 AND buyer.status = 'active'";
+        let away = " AND NOT EXISTS ( SELECT 1 FROM marketplace_seller_listing_availability_pages \
+                    AS buyer_availability WHERE buyer_availability.account_id = offer.buyer_account_id \
+                    AND buyer_availability.offers_status = 'unavailable' )";
+        for (sql, away) in MATCHED.iter().zip(["", away]) {
+            let sql = words(sql);
+            let (_, listed) = sql.split_once("LEFT JOIN LATERAL ( ").unwrap();
+            let (listed, _) = listed.split_once(" ORDER BY").unwrap();
+            assert_eq!(listed, exact);
+            // Whose offer it is is the acceptance's to ask.
+            let chosen = format!(
+                " WHERE {open}{away} AND (matched_listing.listing_id IS NOT NULL \
+                 OR matched_inventory.inventory_item_id IS NOT NULL) \
+                 AND seller_offer_decline.offer_id IS NULL \
+                 AND matched_listing.listing_id IS NOT NULL AND offer.offer_id = $2"
+            );
+            assert!(sql.ends_with(&chosen), "{sql}");
+        }
+    }
+
     #[test]
     fn an_offer_is_open_to_all_by_the_rule_of_the_runner() {
         let visible = VISIBLE.trim();
@@ -326,10 +400,12 @@ mod tests {
 
     #[test]
     fn an_offer_is_named_by_its_kind() {
-        assert_eq!(named(" off_1 "), Ok("off_1"));
-        assert_eq!(named("off_"), Ok("off_"));
+        assert_eq!(named(" off_1 ", "offerId"), Ok("off_1"));
+        assert_eq!(named("off_", "offerId"), Ok("off_"));
         for id in ["", "lst_1", "OFF_1", "off-1"] {
-            let refused = named(id).unwrap_err();
+            let refused = named(id, "offerIds[3]").unwrap_err();
+            let words = "offerIds[3] must start with off_.";
+            assert_eq!(refused.body["error"]["message"], words, "{id}");
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{id}");
             assert_eq!(refused.body["error"]["code"], "validation_failed", "{id}");
         }
