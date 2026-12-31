@@ -119,7 +119,8 @@ export async function lettingNobodyIn(bench: Bench) {
     await refused(bench, name("a guest's link"), 401, noLink, guests.follows(bench, claim), door);
 
     const invited = await invitations.known(bench, plain);
-    await without(bench, invited, "password");
+    // An acceptance takes no history in which a way that is on is switched on.
+    await happened(bench, invited.user, [off("password")]);
     const accepting = invitations.by(await invitations.invite(bench, invited), invited.password);
     const accepted = invitations.accept(bench, accepting);
     await refused(bench, name("accepting with a password"), 403, unavailable, accepted, door);
@@ -241,7 +242,13 @@ export async function askedInVain(bench: Bench) {
     await companies.away(bench, "a login, asked in vain", "provider_failed", login);
     await fails(bench, "a choice", choosing);
     await refused(bench, "a guest's link, asked in vain", 500, `"error"`, claim);
-    await refused(bench, "accepting, asked in vain", 503, `"ambiguous"`, invitations.accept(bench, attempt));
+    await refused(
+      bench,
+      "accepting, asked in vain",
+      503,
+      code("invitation_attempt_ambiguous"),
+      invitations.accept(bench, attempt),
+    );
     await fails(bench, "a password that is added", adding);
     await refused(bench, "a passkey that is added", 500, `"error"`, making);
     await companies.away(bench, "a login that is added", "provider_failed", linking);
