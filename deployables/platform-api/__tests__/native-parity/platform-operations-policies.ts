@@ -177,6 +177,8 @@ export async function set(bench: Bench) {
     bench,
     "UPDATE platform_policy_documents SET effective_until = '2028-01-01' WHERE effective_until IS NULL",
   );
+  // None of them has an event.
+  await everywhere(bench, "UPDATE platform_policy_documents SET stream_version = 0");
   const rule = { max: 3, windowMs: 5_000, disabled: true };
   for (const [kind, body] of [
     ["limits", { ...window, incidentMultiplier: 2, surfaces: { "parity.one": rule } }],

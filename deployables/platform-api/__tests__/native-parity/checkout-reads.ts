@@ -248,6 +248,7 @@ export async function attempts(bench: Bench) {
   await asks("another's cart", anothers, ["not-observed"]);
   for (const [name, path, headers] of [
     ["a cart by nobody", attempt(anonymousCart, "guest"), {}],
+    ["a cart by a guest without a name", attempt(anonymousCart, "guest"), named(cartOwner, "anon_ ")],
     ["a cart by the owner of a list", attempt(anonymousCart, "guest"), named(listOwner, anonymous.one)],
     ["a list by the owner of a cart", attempt(anonymousList, "guest"), named(cartOwner, anonymous.one)],
     ["a cart of an account", attempt(committed, "guest"), named(cartOwner, committed.owner)],

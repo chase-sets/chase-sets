@@ -264,7 +264,8 @@ Of a change to a policy:
    from when, and is in force unless `status` is `inactive`.
 2. The value is checked before it is stored, and stored as it was asked for: days as numbers and amounts as
    the text that was given. A currency is not asked for; it is always `usd`.
-3. No two documents of one policy may be in force at one time, which the table is asked.
+3. No two documents of one policy may be in force at one time, which the table is asked. One is put in force, or
+   changed while it is, only while every other document of its policy is still as the table shows it.
 4. A document is changed by the route of its own policy. Any other id is refused like one that does not
    exist, but for the document of the staging proof credit, which has a refusal of its own.
 5. There is no key to send with a change, so one that is sent twice is stored twice. When another writer was

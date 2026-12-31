@@ -230,6 +230,95 @@ describeDb("Listing Evidence Policy drafts on a real database", () => {
     expect(await events()).toHaveLength(before + (inForce ? 3 : 2));
   });
 
+  it("lets one of two people creating a policy at once through", async () => {
+    const create = (by: PolicyRuntime, effectiveFrom = startsAt, status: "active" | "inactive" = "active") =>
+      by.createPolicyDocument(
+        marketplaceListingEvidencePolicy,
+        {
+          value: { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, lifecycle: "active" },
+          status,
+          effectiveFrom,
+          effectiveUntil: null,
+          actorUserId: "usr_admin",
+        },
+        context,
+      );
+
+    const outcomes = await Promise.allSettled([create(staffMember().policies), create(staffMember().policies)]);
+
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = outcomes.find((outcome) => outcome.status === "rejected") as PromiseRejectedResult;
+    expect(refused.reason.message).toContain("changed a moment ago");
+    // The read model does not show the first one yet, and a second try still cannot get past it.
+    await expect(create(policies)).rejects.toThrow("changed a moment ago");
+    expect(await events()).toHaveLength(1);
+    await project();
+    await expect(create(policies)).rejects.toThrow("already covers policy");
+    // Policies that are not in force may be stored side by side.
+    await Promise.all([create(policies, startsAt, "inactive"), create(policies, startsAt, "inactive")]);
+    expect(await events()).toHaveLength(3);
+  });
+
+  it.each(["a revision and a create", "two revisions"])("lets one of %s at once through", async (pair) => {
+    const value = { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, lifecycle: "active" as const };
+    const params = { value, effectiveFrom: startsAt, effectiveUntil: null, actorUserId: "usr_admin" };
+    const create = (by: PolicyRuntime, status: "active" | "inactive") =>
+      by.createPolicyDocument(marketplaceListingEvidencePolicy, { ...params, status }, context);
+    const revise = (by: PolicyRuntime, documentId: string) =>
+      by.revisePolicyDocument(marketplaceListingEvidencePolicy, documentId, { ...params, status: "active" }, context);
+    const first = await create(policies, "inactive");
+    const second = await create(policies, "inactive");
+    await project();
+    const rival = (by: PolicyRuntime) =>
+      pair === "two revisions" ? revise(by, second.documentId) : create(by, "active");
+    const attempts = [(by: PolicyRuntime) => revise(by, first.documentId), rival];
+
+    const outcomes = await Promise.allSettled(attempts.map((attempt) => attempt(staffMember().policies)));
+
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = outcomes.findIndex((outcome) => outcome.status === "rejected");
+    expect((outcomes[refused] as PromiseRejectedResult).reason.message).toContain("changed a moment ago");
+    await expect(attempts[refused]!(policies)).rejects.toThrow("changed a moment ago");
+    await project();
+    await expect(attempts[refused]!(policies)).rejects.toThrow("already covers policy");
+    expect(await events()).toHaveLength(3);
+    expect([...(await rows()).values()].filter((row) => row.status === "active")).toHaveLength(1);
+  });
+
+  it("refuses a create that read the policy before another one was stored, shown and put in force", async () => {
+    const value = { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, lifecycle: "active" as const };
+    const params = { value, effectiveFrom: startsAt, effectiveUntil: null, actorUserId: "usr_admin" };
+    const create = (by: PolicyRuntime, status: "active" | "inactive") =>
+      by.createPolicyDocument(marketplaceListingEvidencePolicy, { ...params, status }, context);
+    let resume: () => void = () => {};
+    const stored = new Promise<void>((resolve) => (resume = resolve));
+    let hasRead: () => void = () => {};
+    const read = new Promise<void>((resolve) => (hasRead = resolve));
+    const slow = createPolicyRuntime({
+      eventStore: store(),
+      db: {
+        query: async (sql: string, values: readonly unknown[]) => {
+          const result = await db().query(sql, values as never);
+          hasRead();
+          await stored;
+          return result;
+        },
+      } as never,
+      commitSourceContextName: "marketplace",
+    });
+
+    const late = expect(create(slow, "active")).rejects.toThrow("changed a moment ago");
+    await read;
+    const { documentId } = await create(policies, "inactive");
+    await project();
+    const active = { ...params, status: "active" as const };
+    await policies.revisePolicyDocument(marketplaceListingEvidencePolicy, documentId, active, context);
+    resume();
+    await late;
+
+    expect(await events()).toHaveLength(2);
+  });
+
   it("replaces a policy an earlier release ended without a successor", async () => {
     const old = await policyInForce(startsAt);
     const draft = await validatedDraft("Successor");
