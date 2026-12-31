@@ -182,7 +182,8 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     // product's id and not among its selected options.
     expect(forms!.measures).toHaveLength(2);
     expect(forms!.measures).toEqual(expect.arrayContaining([shared(raw), shared(graded)]));
-    const place = (measure: Product) => forms!.measures.findIndex((kept) => kept.unitWeightOunces === measure.unitWeightOunces);
+    const place = (measure: Product) =>
+      forms!.measures.findIndex((kept) => kept.unitWeightOunces === measure.unitWeightOunces);
     expect(forms!.products).toEqual({
       "ci_forms::form:raw|grade:-": [place(raw), [{ dimensionId: "form", optionId: "raw" }]],
       "ci_forms::form:sleeved|grade:-": [place(raw), [{ dimensionId: "form", optionId: "sleeved" }]],
@@ -246,7 +247,9 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
        VALUES ('bp_card', 'card', 'Card', 'active', $1, '["form"]')`,
       [JSON.stringify([{ dimensionId: "form", required: true, allowedOptionIds: ["raw", "sleeved"] }])],
     );
-    await pool.query("UPDATE catalog_items SET status = 'active', blueprint_id = 'bp_card' WHERE catalog_item_id = 'ci_whole'");
+    await pool.query(
+      "UPDATE catalog_items SET status = 'active', blueprint_id = 'bp_card' WHERE catalog_item_id = 'ci_whole'",
+    );
     await saveTestProfile(pool, {
       profileId: "p_card",
       key: "card",
@@ -269,9 +272,9 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
     await pool.query("ALTER TABLE catalog_item_product_measures DROP CONSTRAINT refused");
     await runtime().resolveCatalogItemMeasures("ci_whole");
     expect(await productIds("ci_whole")).toEqual(["ci_whole::form:raw", "ci_whole::form:sleeved"]);
-    expect((await itemRows()).map((row) => [Object.keys(row.products).sort(), row.measures.length, row.stamped])).toEqual([
-      [["ci_whole::form:raw", "ci_whole::form:sleeved"], 1, true],
-    ]);
+    expect(
+      (await itemRows()).map((row) => [Object.keys(row.products).sort(), row.measures.length, row.stamped]),
+    ).toEqual([[["ci_whole::form:raw", "ci_whole::form:sleeved"], 1, true]]);
     expect(await compared()).toEqual(level(2));
   });
 
@@ -435,7 +438,9 @@ describeDb("a Catalog Item's Product Measures in one row", () => {
 
     // Every reader of that release, and of this one, reads the product rows, which are whole.
     const reader = runtime();
-    expect((await reader.listResolvedProductMeasures("ci_back_1")).map((row) => row.measure_snapshot)).toEqual(replaced);
+    expect((await reader.listResolvedProductMeasures("ci_back_1")).map((row) => row.measure_snapshot)).toEqual(
+      replaced,
+    );
     expect(await reader.listResolvedProductMeasures("ci_back_2")).toEqual([]);
     expect(await reader.listResolvedProductMeasures("ci_back_3")).toHaveLength(2);
     expect(await reader.listResolvedProductMeasures("ci_back_4")).toHaveLength(1);
