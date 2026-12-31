@@ -480,6 +480,13 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           contactEmail: params.contactEmail,
           countryCode: "US",
           idempotencyKey: `settlement:payout-account:${params.accountId}`,
+          // The provider may now have two accounts for this seller. This one is recorded and used.
+          onAccountLookupIncomplete: () =>
+            recordOperation({
+              kind: "payout-account-lookup-incomplete",
+              accountId: params.accountId,
+              safeCategory: "provider_account_lookup_incomplete",
+            }),
         });
   }
 

@@ -162,7 +162,7 @@ export type MoneyMovementGateway = Readonly<{
   providerName: string;
   /**
    * The provider account of an account that has none on record: the one the provider already has for it, or a new one.
-   * Refuses with `ProviderAccountOwnerError` when it can't be told whether there is one.
+   * Refuses with `ProviderAccountOwnerError` when the provider has several for it, or lists them unreadably.
    */
   ensurePayoutAccount: (
     input: Readonly<{
@@ -171,6 +171,8 @@ export type MoneyMovementGateway = Readonly<{
       contactEmail?: string | null;
       countryCode?: PayoutAccountCountryCode | null;
       idempotencyKey: string;
+      /** Runs before a new account is made although the provider's accounts could not all be read in time. */
+      onAccountLookupIncomplete?: () => void | Promise<void>;
     }>,
   ) => Promise<ProviderPayoutReadiness>;
   createPayoutSetupSession: (

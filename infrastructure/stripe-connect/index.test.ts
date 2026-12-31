@@ -2377,7 +2377,14 @@ describe("one payout account per seller", () => {
       apiBaseUrl: "https://stripe.test",
     });
     const ensure = (accountId: AccountId) =>
-      gateway.ensurePayoutAccount({ accountId, currencyCode: "usd", idempotencyKey: "account-key" });
+      gateway.ensurePayoutAccount({
+        accountId,
+        currencyCode: "usd",
+        idempotencyKey: "account-key",
+        onAccountLookupIncomplete: () => {
+          requests.push("lookup incomplete");
+        },
+      });
     return { ensure, requests, queries, created: () => requests.includes(`POST ${created[api]}`) };
   }
 
@@ -2450,32 +2457,71 @@ describe("one payout account per seller", () => {
     ["does not say whether there is more", [{ data: [] }]],
     ["answers without a list", [{}]],
     ["has more but no place to go on from", [listPage([], true)]],
-    ["never ends its list", Array.from({ length: 200 }, () => listPage([ownedBy("acct_other", newSeller)], true))],
   ])("creates nothing when Stripe %s", async (_case, pages) => {
     const fake = stripe("v2", { pages });
 
     await expect(fake.ensure(oldSeller)).rejects.toMatchObject({ code: "provider_account_owner_unclear" });
     expect(fake.created()).toBe(false);
-    expect(fake.queries.length).toBeLessThanOrEqual(100);
   });
 
-  it("creates nothing when the list takes longer than a seller can wait", async () => {
-    vi.useFakeTimers();
-    const fake = stripe("v2", {
-      pages: Array.from({ length: 5 }, () => listPage([ownedBy("acct_other", newSeller)], true)),
-      // Each page takes four seconds, unless the request is given up.
-      list: (_page, signal) =>
-        new Promise((resolve, reject) => {
-          setTimeout(resolve, 4_000);
-          signal?.addEventListener("abort", () => reject(signal.reason));
-        }),
+  describe("when the seller can't wait for the rest of the list", () => {
+    const strangers = listPage([ownedBy("acct_other", newSeller)], true);
+    const own = listPage([ownedBy("acct_own", oldSeller)], true);
+    const pages = (first: unknown) => [first, ...Array.from({ length: 199 }, () => strangers)];
+    /** Each page takes three seconds, unless the request is given up. */
+    const slow = (_page: number, signal: AbortSignal | null | undefined) =>
+      new Promise<void>((resolve, reject) => {
+        setTimeout(resolve, 3_000);
+        signal?.addEventListener("abort", () => reject(signal.reason));
+      });
+    const limits = [
+      ["time", slow, 2],
+      ["pages", undefined, 100],
+    ] as const;
+
+    it.each(limits)("creates an account and reports it when the %s ran out", async (_limit, list, read) => {
+      vi.useFakeTimers();
+      const fake = stripe("v2", { pages: pages(strangers), list });
+
+      const ensured = fake.ensure(oldSeller);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(ensured).resolves.toMatchObject({ providerReference: "acct_new" });
+      expect(fake.queries).toHaveLength(read);
+      // Reported first, so it is known even if the creation fails.
+      expect(fake.requests.filter((request) => request !== "GET /v1/accounts").slice(0, 2)).toEqual([
+        "lookup incomplete",
+        "POST /v2/core/accounts",
+      ]);
     });
 
-    const refused = expect(fake.ensure(oldSeller)).rejects.toMatchObject({ code: "provider_account_owner_unclear" });
-    await vi.advanceTimersByTimeAsync(6_000);
-    await refused;
-    expect(fake.queries).toHaveLength(2);
-    expect(fake.created()).toBe(false);
+    it.each(limits)("uses the one account it had found when the %s ran out", async (_limit, list, read) => {
+      vi.useFakeTimers();
+      const fake = stripe("v2", { pages: pages(own), list });
+
+      const ensured = fake.ensure(oldSeller);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(ensured).resolves.toMatchObject({ providerReference: "acct_own" });
+      expect(fake.queries).toHaveLength(read);
+      expect(fake.created()).toBe(false);
+      expect(fake.requests).not.toContain("lookup incomplete");
+    });
+
+    it("creates nothing when it had found two", async () => {
+      const two = listPage([ownedBy("acct_a", oldSeller), ownedBy("acct_b", oldSeller)], true);
+      const fake = stripe("v2", { pages: pages(two) });
+
+      await expect(fake.ensure(oldSeller)).rejects.toMatchObject({ code: "provider_account_owner_unclear" });
+      expect(fake.created()).toBe(false);
+    });
+
+    it("keeps Stripe's refusal of a creation when it had found none", async () => {
+      const refused = () => Response.json({ error: { message: "Keys must match." } }, { status: 400 });
+      const fake = stripe("v2", { create: refused, pages: pages(own).fill(own) });
+
+      await expect(fake.ensure(newSeller)).rejects.toThrow("Keys must match.");
+      expect(fake.queries).toHaveLength(100);
+      expect(fake.requests).not.toContain("lookup incomplete");
+    });
   });
 
   it.each([["another owner", { chase_sets_account_id: newSeller }] as const, ["no owner", null] as const])(
