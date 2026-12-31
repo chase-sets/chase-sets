@@ -317,12 +317,14 @@ export async function unfitPasskeys(bench: Bench) {
   };
   const before = await events();
   await change(bench, "UPDATE identity_passkey_credentials SET sign_count = 9 WHERE user_id = $1", [user]);
-  for (const [name, said, sent] of copies) {
-    const asking = await asked(bench, name, holder);
-    const ask = signing(bench, holder, asking, { count: 10, ...said }, { sent });
-    await refused(bench, name, 401, unfit, ask, doors[turn % 2]);
-    await refused(bench, `${name}, put right`, 401, over, signing(bench, holder, asking, { count: 10 }));
-  }
+  // The native host judges each of them. What is behind it judges a few, which shows that it is asked the same.
+  for (const [n, [name, said, sent]] of copies.entries())
+    for (const door of n % 8 === 0 ? doors : (["front"] as const)) {
+      const asking = await asked(bench, name, holder);
+      const ask = signing(bench, holder, asking, { count: 10, ...said }, { sent });
+      await refused(bench, `${name}, ${door}`, 401, unfit, ask, door);
+      await refused(bench, `${name}, put right`, 401, over, signing(bench, holder, asking, { count: 10 }));
+    }
   const tls = await anew(bench, "from the site with TLS", holder, {}, { headers: { origin: "https://api.test" } });
   await refused(bench, "from the site with TLS", 401, unfit, tls);
   for (const [name, origin] of [
