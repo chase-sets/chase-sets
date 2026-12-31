@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, checkout, orders, postage};
+use crate::{CONTEXT, checkout, cleanup, orders, postage};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -11,6 +11,9 @@ use std::collections::BTreeSet;
 const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const CLEANUP: &str = include_str!("../../cleanup-authority.ts");
+const GIVEN_BACK: &str =
+    include_str!("../../../../../../inventory/features/holds/api/cleanup-authority.ts");
 const CAPACITY: &str = include_str!("../../order-capacity.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const LIMITS: &str = include_str!("../../purchase-limits.ts");
@@ -576,6 +579,43 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x9175_e3b4_9fce_8c98,
         ),
+        (
+            ROUTES,
+            "app.post(\"/purchases/:id/cleanup-authority\"",
+            "\n    });\n",
+            0xf55b_28d1_3913_0849,
+        ),
+        (
+            ROUTES,
+            "function parseCleanupAuthorityWindow(",
+            "\n}\n",
+            0x0f73_4c85_5a7f_869c,
+        ),
+        (
+            ROUTES,
+            "function cleanupAuthorityValidationResponse(",
+            "\n}\n",
+            0xce7f_da48_a35d_5e91,
+        ),
+        (
+            ROUTES,
+            "function cleanupAuthorityResponseBody(",
+            "\n}\n",
+            0xa67a_54f7_55c6_5f6b,
+        ),
+        // Every rule of the two histories, to the end of each file.
+        (
+            CLEANUP,
+            "export const ORDER_CLEANUP_AUTHORITY_ORDER_MAX_EVENTS",
+            "",
+            0x58c2_c973_0166_8413,
+        ),
+        (
+            GIVEN_BACK,
+            "export const INVENTORY_RESERVATION_AUTHORITY_MAX_EVENTS",
+            "",
+            0x793d_4c83_ebb1_dbbe,
+        ),
         (HOST, "publicDelivery: {", "\n    },", 0xebc9_36e9_3c5c_db49),
         (
             HOST_CONFIG,
@@ -592,6 +632,13 @@ fn the_typescript_is_the_one_this_follows() {
         })
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+#[test]
+fn the_holds_of_an_order_are_looked_for_as_the_typescript_does() {
+    let sql = part(GIVEN_BACK, "SELECT stream_id, MIN(", "`");
+    let rows = "${INVENTORY_HOLD_SOURCE_LOOKUP_FETCH_ROWS}";
+    assert_eq!(sql.replace(rows, "65"), cleanup::HOLDS);
 }
 
 #[test]
@@ -668,24 +715,16 @@ fn mounted(api: &str, build: &str, prefixes: &[&str]) -> Vec<Route> {
     sorted(offered)
 }
 
-/// What the TypeScript still answers.
-const LEFT: [&str; 1] = ["/api/marketplace/account/purchases/{id}/cleanup-authority"];
-
 /// Whether a rule would take a request.
 fn is_taken((method, path): &Route) -> bool {
     let mut rules = CONTEXT.mount.rules.iter();
     rules.any(|rule| rule.method == *method && takes(rule.path, path))
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here.
 #[test]
 fn every_route_is_here() {
-    let mut offered = mounted(API, "export function buildOrderingApi(", &[""]);
-    for left in LEFT {
-        let left = (Method::POST, left.to_owned());
-        assert!(offered.contains(&left) && !is_taken(&left));
-        offered.retain(|route| *route != left);
-    }
+    let offered = mounted(API, "export function buildOrderingApi(", &[""]);
     let rules = CONTEXT.mount.rules.iter();
     let here = rules.map(|rule| (rule.method.clone(), rule.path.to_owned()));
     assert_eq!(sorted(here.collect()), offered);
@@ -940,6 +979,18 @@ fn a_caller_reads_the_same_words() {
         (
             "orders.api.route.checkout.body.invalid",
             checkout::NO_OBJECT,
+        ),
+        (
+            "orders.api.route.cleanup.authority.invalid",
+            cleanup::INVALID,
+        ),
+        (
+            "orders.api.route.cleanup.authority.not.found",
+            cleanup::NOT_FOUND,
+        ),
+        (
+            "orders.api.route.cleanup.authority.incomplete",
+            cleanup::INCOMPLETE,
         ),
     ] {
         said(WORDS, key, told);
