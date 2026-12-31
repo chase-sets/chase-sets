@@ -78,7 +78,9 @@ export async function person(bench: Bench, how: Reached = {}): Promise<Person> {
     ...(how.logins ?? []).map((login) => ["social-login-linked", login] as const),
   ];
   begun.set(who.user, events.length);
-  const by = { "an operator": operator, "themselves as an operator": who.user, nobody: system }[how.saidBy ?? "nobody"];
+  const by = { "an operator": operator, "themselves as an operator": who.user, nobody: system }[
+    how.saidBy ?? "nobody"
+  ] as `usr_${string}`;
   for (const side of sides) {
     const [auth, identity] = [bench.databases.on(side, "auth"), bench.databases.on(side, "identity")];
     await auth.query(
