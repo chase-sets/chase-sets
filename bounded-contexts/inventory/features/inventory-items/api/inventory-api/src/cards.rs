@@ -14,7 +14,7 @@ const CARD: &str = "SELECT catalog_item_id, language_code, title, subtitle, blue
         updated_at, card_variant, card_number \
     FROM inventory_catalog_items WHERE catalog_item_id = $1";
 
-const CARDS: &str = "SELECT catalog_item_id, status, product_schema \
+pub const CARDS: &str = "SELECT catalog_item_id, status, product_schema \
     FROM inventory_catalog_items WHERE catalog_item_id = ANY($1::text[])";
 
 /// Several items together can hold more than an integer does.

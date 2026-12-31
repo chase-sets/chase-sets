@@ -6,8 +6,13 @@ const changes = () => import("./native-parity/inventory-changes");
 const locations = () => import("./native-parity/inventory-locations");
 const adjustments = () => import("./native-parity/inventory-adjustments");
 const sales = () => import("./native-parity/inventory-offline-sales");
+const rows = () => import("./native-parity/inventory-import-rows");
+const commits = () => import("./native-parity/inventory-import-commits");
+const creates = () => import("./native-parity/inventory-import-creates");
 const added = () => import("./native-parity/inventory-new-items");
+const counted = () => import("./native-parity/inventory-stock-intake");
 const holds = () => import("./native-parity/inventory-holds");
+const buyers = () => import("./native-parity/inventory-checkouts");
 const returned = () => import("./native-parity/inventory-returns");
 const recovered = () => import("./native-parity/inventory-recovered");
 const channel = () => import("./native-parity/inventory-channel-skus");
@@ -62,6 +67,14 @@ describeParity(
     "new items that wait for each other": async () => (await added()).heldUp,
     "listing stock others decide on": async () => (await added()).decided,
     "new items that are cut off": async () => (await added()).failures,
+    "cards nobody may count in": async () => (await counted()).refused,
+    "cards that are counted in by every caller": async () => (await counted()).callers,
+    "what a cost comes to": async () => (await counted()).previewed,
+    "cards that are counted in": async () => (await counted()).countedIn,
+    "receipts of cards that are damaged": async () => (await counted()).damaged,
+    "cards that wait for each other": async () => (await counted()).heldUp,
+    "counting in on stock others decide on": async () => (await counted()).decided,
+    "counting in that is cut off": async () => (await counted()).failures,
     "holds nobody may make": async () => (await holds()).refused,
     "a hold by every caller": async () => (await holds()).callers,
     "stock that is set aside": async () => (await holds()).kept,
@@ -70,6 +83,16 @@ describeParity(
     "choices that are damaged": async () => (await holds()).damaged,
     "holds that wait for each other": async () => (await holds()).heldUp,
     "holds that are cut off": async () => (await holds()).failures,
+    "stock no checkout may have": async () => (await buyers()).refused,
+    "a checkout by every caller": async () => (await buyers()).callers,
+    "stock that is kept for a checkout": async () => (await buyers()).kept,
+    "more time for a checkout": async () => (await buyers()).extended,
+    "stock that a checkout lets go": async () => (await buyers()).returned,
+    "checkouts nobody came back to": async () => (await buyers()).lapsed,
+    "checkouts of stock others decide on": async () => (await buyers()).decided,
+    "receipts of checkouts that are damaged": async () => (await buyers()).damaged,
+    "checkouts that wait for each other": async () => (await buyers()).heldUp,
+    "checkouts that are cut off": async () => (await buyers()).failures,
     "decisions nobody may make": async () => (await returned()).refused,
     "a decision by every caller": async () => (await returned()).callers,
     "what becomes of what came back": async () => (await returned()).recordedOnce,
@@ -88,6 +111,27 @@ describeParity(
     "what is said of all listings": async () => (await channel()).statements,
     "answers that wait for each other": async () => (await channel()).heldUp,
     "answers that are cut off": async () => (await channel()).failures,
+    "fixes nobody may make": async () => (await rows()).refused,
+    "a fix by every caller": async () => (await rows()).callers,
+    "a row of every kind of file": async () => (await rows()).read,
+    "rows that set stock": async () => (await rows()).planned,
+    "what a SKU names": async () => (await rows()).mapped,
+    "a fix that is sent again": async () => (await rows()).repeated,
+    "fixes that wait for each other": async () => (await rows()).heldUp,
+    "fixes that are cut off": async () => (await rows()).failures,
+    "files nobody may put into stock": async () => (await commits()).refused,
+    "a file put into stock by every caller": async () => (await commits()).callers,
+    "files that are put into stock": async () => (await commits()).asked,
+    "files that set stock": async () => (await commits()).planned,
+    "a file that is asked for again": async () => (await commits()).repeated,
+    "files that wait for each other": async () => (await commits()).heldUp,
+    "files that are cut off": async () => (await commits()).failures,
+    "files nobody can send": async () => (await creates()).refused,
+    "a file sent by every caller": async () => (await creates()).callers,
+    "files that are sent": async () => (await creates()).taken,
+    "a file that is sent again": async () => (await creates()).repeated,
+    "uploads that wait for each other": async () => (await creates()).heldUp,
+    "uploads that are cut off": async () => (await creates()).failures,
     "records nobody may hand in": async () => (await switched()).refused,
     "a record by every caller": async () => (await switched()).callers,
     "a record that is taken in parts": async () => (await switched()).taken,
@@ -101,10 +145,15 @@ describeParity(
     "changes of stock at one time": async () => (await adjustments()).races,
     "sales at one time": async () => (await sales()).races,
     "new items at one time": async () => (await added()).races,
+    "cards at one time": async () => (await counted()).races,
     "holds at one time": async () => (await holds()).races,
+    "checkouts at one time": async () => (await buyers()).races,
     "decisions at one time": async () => (await returned()).races,
     "actions at one time": async () => (await recovered()).races,
     "answers at one time": async () => (await channel()).races,
+    "fixes at one time": async () => (await rows()).races,
+    "files at one time": async () => (await commits()).races,
+    "uploads at one time": async () => (await creates()).races,
     "records at one time": async () => (await switched()).races,
   },
 );

@@ -296,18 +296,14 @@ impl Wallet {
                 Asked::Existing(own)
             };
         }
-        let mut disputes = self.added.disputes.iter();
         let (Some(USD), Some(lot), false) = (
             self.currency.as_deref(),
             self.added.lot(refund.funding),
-            disputes.any(|dispute| dispute.funding == refund.funding),
+            self.added.disputed(refund.funding),
         ) else {
             return Asked::Refused(Refusal::Unavailable);
         };
-        // `prepaidRefundableAmount`: money the account owes stays in the lots.
-        let owed = (self.held - self.available).max(0);
-        let refundable = (self.open_lots() - owed).max(0).min(self.unreserved(lot));
-        if refundable < refund.cents {
+        if self.refundable().min(self.unreserved(lot)) < refund.cents {
             return Asked::Refused(Refusal::InsufficientUnspent);
         }
         Asked::Grant
@@ -352,6 +348,29 @@ impl Wallet {
             return mismatch;
         }
         credited
+    }
+
+    /// Whether the wallet has what this report of a paid refund does, or its record of a
+    /// report that matched nothing.
+    pub fn shows_paid(&self, report: &Report<'_>) -> bool {
+        self.shows(report, &self.paid(report))
+    }
+
+    /// The same of a paid refund that failed.
+    pub fn shows_returned(&self, report: &Report<'_>) -> bool {
+        self.shows(report, &self.returned_by(report))
+    }
+
+    fn shows(&self, report: &Report<'_>, matched: &Matched) -> bool {
+        match matched {
+            Matched::Moves => false,
+            Matched::Moved => true,
+            Matched::Exception(reason) => self.added.exceptions.iter().any(|own| {
+                own.reservation == report.reservation
+                    && own.fact == report.fact
+                    && own.reason == *reason
+            }),
+        }
     }
 
     /// A report is never dropped: a wallet nobody opened is opened to keep it.

@@ -1,15 +1,18 @@
-//! The payment methods an account saved: `listSavedCheckoutInstruments`.
+//! The payment methods an account saved: `listSavedCheckoutInstruments` and `getSavedCheckoutInstrument`.
 
 use crate::Row;
 use chase_sets_api_mounts::{
     Answer, Failed,
-    rows::{Bind, all},
+    rows::{Bind, all, unread},
 };
-use chase_sets_event_store::Pool;
-use chase_sets_projection_runner::js;
+use chase_sets_event_store::{Param, Pool, Session, Type};
+use chase_sets_projection_runner::{js, postgres::row::node_row};
 use serde_json::{Value, json};
 
-const SAVED: &str = "\
+macro_rules! methods {
+    ($rest:literal) => {
+        concat!(
+            "\
 SELECT
   instrument_id,
   account_id,
@@ -25,13 +28,23 @@ SELECT
   consent_id,
   removed_at,
   provider_customer_reference,
-  provider_reference
+  provider_reference,
+  provider_fingerprint
 FROM payments_saved_checkout_instruments
-WHERE account_id = $1
-ORDER BY is_default DESC, readiness ASC, updated_at DESC, instrument_id ASC";
+WHERE account_id = $1",
+            $rest
+        )
+    };
+}
 
-/// Not told on either page: the provider's names for the account and the method.
+const SAVED: &str =
+    methods!("\nORDER BY is_default DESC, readiness ASC, updated_at DESC, instrument_id ASC");
+const ONE: &str = methods!("\n  AND instrument_id = $2");
+
+/// The provider's names for the account and the method. Without them there is nothing to pay with.
 const REFERENCES: [&str; 2] = ["provider_customer_reference", "provider_reference"];
+/// Not told on either page.
+const PRIVATE: [&str; 3] = [REFERENCES[0], REFERENCES[1], "provider_fingerprint"];
 /// Only told to who manages the methods.
 const MANAGED: [&str; 3] = ["allow_redisplay", "consent_id", "removed_at"];
 
@@ -49,22 +62,41 @@ pub async fn list(db: &Pool, account: &str, view: View) -> Result<Answer, Failed
     Ok(Answer::ok(json!({ "items": items.collect::<Vec<_>>() })))
 }
 
+/// The same rows, as a transaction sees them.
+pub async fn saved(session: &mut Session, account: &str) -> Result<Vec<Row>, Failed> {
+    rows(session, SAVED, &[(&account, Type::TEXT)]).await
+}
+
+pub async fn one(session: &mut Session, account: &str, id: &str) -> Result<Option<Row>, Failed> {
+    let of: [Param<'_>; 2] = [(&account, Type::TEXT), (&id, Type::TEXT)];
+    Ok(rows(session, ONE, &of).await?.into_iter().next())
+}
+
+async fn rows(session: &mut Session, sql: &str, of: &[Param<'_>]) -> Result<Vec<Row>, Failed> {
+    let rows = session.query(sql, of).await?;
+    let rows = rows.iter().map(|row| node_row(row).map_err(|_| unread()));
+    rows.collect()
+}
+
+/// Whether the provider knows the account and the method.
+pub fn is_backed(row: &Row) -> bool {
+    REFERENCES.iter().all(|field| {
+        let reference = row.get(*field).and_then(Value::as_str);
+        reference.is_some_and(|reference| !js::trim(reference).is_empty())
+    })
+}
+
 impl View {
     /// `savedCheckoutInstrumentSnapshot`
-    fn shown(self, mut row: Row) -> Option<Row> {
-        let is_named = |field: &str| {
-            let reference = row.get(field).and_then(Value::as_str);
-            reference.is_some_and(|reference| !js::trim(reference).is_empty())
-        };
+    pub fn shown(self, mut row: Row) -> Option<Row> {
         let is_ready = row.get("readiness").is_some_and(|told| told == "ready");
-        let is_usable = is_ready && REFERENCES.iter().all(|field| is_named(field));
-        if self == Self::Checkout && !is_usable {
+        if self == Self::Checkout && !(is_ready && is_backed(&row)) {
             return None;
         }
         row.retain(|field, _| {
             let field = field.as_str();
             let is_managed = self == Self::Checkout && MANAGED.contains(&field);
-            !REFERENCES.contains(&field) && !is_managed
+            !PRIVATE.contains(&field) && !is_managed
         });
         Some(row)
     }
@@ -78,6 +110,7 @@ mod tests {
         let row = json!({
             "instrument_id": "sci_1", "readiness": readiness, "consent_id": "cst_1",
             "provider_customer_reference": customer, "provider_reference": reference,
+            "provider_fingerprint": "print",
         });
         let Value::Object(row) = row else {
             unreachable!()
