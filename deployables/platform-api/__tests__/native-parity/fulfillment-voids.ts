@@ -216,7 +216,8 @@ export async function voided(bench: Bench) {
   const one = { prices: 1, states: "bought", acts: sale(1) };
   await buying(bench, "voids three", of(...three), one);
   const batch = await bench.compare.same("three", 200, post(bench, "batch", { attempt: attemptOf("voids three") }));
-  const [{ recordId }] = batch.native.json<Readonly<{ packages: readonly [Readonly<{ recordId: string }>] }>>().packages;
+  const [{ recordId }] =
+    batch.native.json<Readonly<{ packages: readonly [Readonly<{ recordId: string }>] }>>().packages;
   for (const order of three.filter((order) => recordOf(order) !== recordId))
     await refused(bench, "void by another", 409, unvoidable, about(bench, "void", "voids three", order));
   acted(bench, "void by another", {});
@@ -238,10 +239,20 @@ export async function unvoided(bench: Bench) {
 
   await labelled(bench, "sent");
   const member = { recordId: recordOf("sent"), kind: "tracking", attemptKey: "first", state: "pending" };
-  const left = { packageId: recordOf("sent"), labelReference: "label of sent", occurredAt: ago(hour), members: [member] };
+  const left = {
+    packageId: recordOf("sent"),
+    labelReference: "label of sent",
+    occurredAt: ago(hour),
+    members: [member],
+  };
   for (const side of sides)
     await seedStreams(databases.on(side, context), [
-      { stream: packageStream(recordOf("sent")), events: [[dispatched, left]], tenant: "tnt_identity", account: seller },
+      {
+        stream: packageStream(recordOf("sent")),
+        events: [[dispatched, left]],
+        tenant: "tnt_identity",
+        account: seller,
+      },
     ]);
   await no("void of one that was sent", "sent", "sent");
 
@@ -268,7 +279,10 @@ export async function asked(bench: Bench) {
   await opened(bench);
   for (const name of ["asked about", "asked without an account"]) await labelled(bench, name);
   const [attempt, recordId] = [attemptOf("asked about"), recordOf("asked about")];
-  const [usual, nobodys] = [{ attempt, recordId }, { attempt: attemptOf("nobody confirmed this"), recordId }];
+  const [usual, nobodys] = [
+    { attempt, recordId },
+    { attempt: attemptOf("nobody confirmed this"), recordId },
+  ];
   for (const step of ["check", "void"] as const) {
     for (const body of noObject) await refused(bench, `${step} with ${body}`, 400, invalid, post(bench, step, body));
     for (const [what, body] of [
@@ -298,7 +312,13 @@ export async function asked(bench: Bench) {
   for (const withoutRefund of [true, false])
     await refused(bench, `check, ${withoutRefund}`, 400, invalid, post(bench, "check", { ...usual, withoutRefund }));
   acted(bench, "what is no check and no void", {});
-  await does(bench, "void with its refund", post(bench, "void", { ...usual, withoutRefund: false }), notBought, refunding);
+  await does(
+    bench,
+    "void with its refund",
+    post(bench, "void", { ...usual, withoutRefund: false }),
+    notBought,
+    refunding,
+  );
 
   await bench.restart({ EASYPOST_API_KEY: "" });
   const name = "asked without an account";
@@ -385,7 +405,13 @@ export async function charged(bench: Bench) {
     ["money for one that was sold", lost, {}, "bought", { look: 1 }],
     ["money for one that was not sold", failed, {}, "bought", { look: 2, buy: 1 }],
     ["money for one that is refunded", lost, { look: { more: { refund_status: "refunded" } } }, notBought, { look: 1 }],
-    ["money for one whose refund waits", lost, { look: { more: { refund_status: "submitted" } } }, "checking", { look: 1 }],
+    [
+      "money for one whose refund waits",
+      lost,
+      { look: { more: { refund_status: "submitted" } } },
+      "checking",
+      { look: 1 },
+    ],
     [
       "money for one without insurance",
       lost,
