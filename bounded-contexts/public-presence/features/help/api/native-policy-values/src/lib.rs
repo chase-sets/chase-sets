@@ -1,18 +1,15 @@
-//! The Public Presence projection and uninstalled read route. Policy storage
-//! and decoding remain with the policy owners.
+//! What Public Presence tells everyone of the policies of other contexts. Policy storage and
+//! decoding remain with the policy owners, and the route with the context's API crate.
 
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, sync::OnceLock};
 
-mod http;
 mod owner_read;
-pub use http::{POLICY_VALUES_PATH, app};
 pub use owner_read::{
     CommercialTermsPolicy, FreshPolicyWindow, OwnedPolicyWindows, OwnerReadError,
     PlatformOperationsPolicy, PublicPolicyReadError, SettlementPolicy, read,
 };
 
-pub const CACHE_CONTROL: &str = "no-store";
 const PROPAGATION_SECONDS: u16 = 360;
 const CHANGE_CALLOUT_DAYS: u8 = 30;
 
@@ -87,12 +84,12 @@ fn project(snapshots: &Map<String, Value>, resolved_at: &str) -> Result<Value, P
         let mut entry = Map::from_iter([
             ("type".into(), json!(permission.kind)),
             ("value".into(), current_value),
-            ("effectiveFrom".into(), current_at),
-            ("upcoming".into(), json!(upcoming)),
         ]);
         if let Some(currency) = &permission.currency {
             entry.insert("currency".into(), json!(currency));
         }
+        entry.insert("effectiveFrom".into(), current_at);
+        entry.insert("upcoming".into(), json!(upcoming));
         values.insert(permission.key.clone(), Value::Object(entry));
     }
     Ok(json!({
