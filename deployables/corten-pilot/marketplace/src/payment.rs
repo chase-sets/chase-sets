@@ -215,7 +215,8 @@ impl PaymentScreen {
     }
 
     /// The small bank deposits the buyer has to confirm before the money is taken. The buyer has
-    /// already paid by then, so the page asks for these and not for the payment again.
+    /// given Stripe the bank account by then, so the page asks for these and not for the payment
+    /// details again. Payments refuses another payment for the same orders while this one waits.
     pub fn deposits(&self) -> Option<&BuyerAction> {
         self.payment.buyer_action.as_ref().filter(|action| {
             self.payment.status == "pending-confirmation"
