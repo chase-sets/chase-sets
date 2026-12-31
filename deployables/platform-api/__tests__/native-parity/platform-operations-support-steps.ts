@@ -4,7 +4,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
-import type { Answer, Ask } from "./compare";
+import type { Answer, Ask, AskOf } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import * as held from "./identity-attempts";
@@ -15,14 +15,14 @@ import { operator, paths } from "./platform-operations-reads";
 import { ago, day, hour } from "./times";
 import { deaths, times } from "./writes";
 
-type Line = Readonly<Record<string, unknown>>;
-type Data = Readonly<Record<string, JsonValue>>;
-type Event = readonly [kind: string, data?: Data, metadata?: Data];
-type Door = "front" | "back";
+export type Line = Readonly<Record<string, unknown>>;
+export type Data = Readonly<Record<string, JsonValue>>;
+export type Event = readonly [kind: string, data?: Data, metadata?: Data];
+export type Door = "front" | "back";
 
 const context = "platform-operations";
-const at = (before: number) => ago(before).replace("456Z", "Z");
-const doors = ["front", "back"] as const;
+export const at = (before: number) => ago(before).replace("456Z", "Z");
+export const doors = ["front", "back"] as const;
 
 /** What either party can do here: the last part of its path, and what an answer calls it when it is done. */
 const steps = {
@@ -36,7 +36,7 @@ type Step = keyof typeof steps;
 const all = Object.keys(steps) as readonly Step[];
 
 /** What a page signs: the step, with what it asks for as both hosts write it down. */
-const signed = (step: Step, payload: Line) =>
+export const signed = (step: string, payload: Line) =>
   createHash("sha256")
     .update(JSON.stringify({ version: 1, actionKind: step, payload }))
     .digest("hex");
@@ -53,30 +53,38 @@ const payloadOf = (step: Step, body: Line = asked[step]): Line =>
 
 let tried = 0;
 /** The name of an attempt nobody made yet. */
-const attempt = () => `parity_attempt-${String((tried += 1)).padStart(12, "0")}`;
-type Of = Readonly<{ key?: string; hash?: string; body?: unknown; path?: string; caller?: CallerName }>;
-/** One step of the buyer, or of the seller where only one can do it. */
-const party = (
+export const attempt = () => `parity_attempt-${String((tried += 1)).padStart(12, "0")}`;
+export type Of = Readonly<{ key?: string; hash?: string; body?: unknown; path?: string; caller?: CallerName }>;
+/** An attempt of a party, which has a name and a hash. */
+export const tries = (
   { at: ask }: Bench,
   one: string,
-  step: Step,
-  { key = attempt(), hash = signed(step, payloadOf(step)), body = asked[step], path = steps[step][0], caller }: Of = {},
+  { key = attempt(), hash, body, path, caller }: Of & Readonly<{ path: string; caller: CallerName }>,
 ): Ask =>
-  ask(`${paths.cases}/${one}/${path}`, caller ?? (step === "return-condition-dispute" ? "stranger" : "owner"), {
+  ask(`${paths.cases}/${one}/${path}`, caller, {
     method: "POST",
     body,
     headers: { ...(key && { "Idempotency-Key": key }), ...(hash && { "X-Support-Request-Hash": hash }) },
   });
-const staff = ({ at: ask }: Bench, one: string, step: string, body?: unknown) =>
+/** One step of the buyer, or of the seller where only one can do it. */
+const party = (bench: Bench, one: string, step: Step, { caller, ...of }: Of = {}): Ask =>
+  tries(bench, one, {
+    hash: signed(step, payloadOf(step)),
+    body: asked[step],
+    path: steps[step][0],
+    caller: caller ?? (step === "return-condition-dispute" ? "stranger" : "owner"),
+    ...of,
+  });
+export const staff = ({ at: ask }: Bench, one: string, step: string, body?: unknown) =>
   ask(`${paths.queue}/${one}/${step}`, operator, { method: "POST", ...(body === undefined ? {} : { body }) });
 const late = ({ at: ask }: Bench, body?: unknown) =>
   ask(`${paths.queue}/escalate-overdue`, operator, { method: "POST", ...(body === undefined ? {} : { body }) });
 
-const audit = {
+export const audit = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
 } as unknown as EventStoreContext;
-const streamOf = (one: string) => `support.support-request-${one}`;
+export const streamOf = (one: string) => `support.support-request-${one}`;
 const told = (one: string, events: readonly Event[]) =>
   events.map(([kind, data, metadata]) => ({
     eventType: `support.support-request.${kind}`,
@@ -85,7 +93,7 @@ const told = (one: string, events: readonly Event[]) =>
   }));
 
 /** Stores events of one request on both sides. */
-async function tell({ databases }: Bench, one: string, events: readonly Event[], expectedVersion = 0) {
+export async function tell({ databases }: Bench, one: string, events: readonly Event[], expectedVersion = 0) {
   for (const side of sides)
     await createPostgresEventStore({ pool: databases.on(side, context) }).appendToStream({
       streamId: streamOf(one),
@@ -97,7 +105,7 @@ async function tell({ databases }: Bench, one: string, events: readonly Event[],
 
 /** How many were opened here. Each has a number of its own. */
 let made = 40_000;
-const opened = (change: Data = {}): Event => [
+export const opened = (change: Data = {}): Event => [
   "opened",
   {
     orderId: id("ord", made),
@@ -155,14 +163,17 @@ const offered = (): Event => [
     },
   },
 ];
-const resolved = (resolutionType: string): Event => [
+export const resolved = (
+  resolutionType: string,
+  refundAmount = resolutionType === "no-action" ? null : "40.00",
+): Event => [
   "resolved",
   {
     orderId: id("ord", made),
     flowType: "product-damaged",
     resolution: {
       resolutionType,
-      refundAmount: resolutionType === "no-action" ? null : "40.00",
+      refundAmount,
       summary: caseWords,
       resolvedByAccountId: accounts.platform,
       resolvedByRole: "support",
@@ -176,9 +187,12 @@ const resolved = (resolutionType: string): Event => [
 ];
 const back = () => resolved("return-for-refund");
 const over = () => resolved("no-action");
-const closed = (): Event => ["closed", { orderId: id("ord", made), closedAt: at(hour) }];
-const cancelled = (): Event => ["cancelled", { orderId: id("ord", made), cancelledAt: at(hour), reason: caseWords }];
-const delivered = (): Event => [
+export const closed = (): Event => ["closed", { orderId: id("ord", made), closedAt: at(hour) }];
+export const cancelled = (): Event => [
+  "cancelled",
+  { orderId: id("ord", made), cancelledAt: at(hour), reason: caseWords },
+];
+export const delivered = (): Event => [
   "return-delivered",
   {
     orderId: id("ord", made),
@@ -189,10 +203,15 @@ const delivered = (): Event => [
   },
 ];
 
-/** A request of its own with these events after the one that opens it, which its page has by now. */
-async function begun(bench: Bench, change: Data, ...events: readonly (() => Event)[]) {
+/** A request of its own with these events after the one that opens it. */
+export async function begins(bench: Bench, change: Data, ...events: readonly (() => Event)[]) {
   const one = caseId((made += 1));
   await tell(bench, one, [opened(change), ...events.map((event) => event())]);
+  return one;
+}
+/** One whose page has it by now. */
+export async function begun(bench: Bench, change: Data, ...events: readonly (() => Event)[]) {
+  const one = await begins(bench, change, ...events);
   await bench.sync();
   return one;
 }
@@ -212,16 +231,24 @@ const refusedAs = ({ compare }: Bench, name: string, answer: Answer, message: st
   compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
 };
 /** Both refuse it with the same status and words, which are these. */
-async function refused(bench: Bench, name: string, status: number, message: string, ask: Ask, door: Door = "front") {
+export async function refused(
+  bench: Bench,
+  name: string,
+  status: number,
+  message: string,
+  ask: AskOf,
+  door: Door = "front",
+) {
   const { native } = await bench.compare.same(name, status, ask, { door });
   refusedAs(bench, name, native, message);
 }
 /** Each has words of its own for it, or another status. */
-async function each({ compare }: Bench, name: string, typescript: number, native: number, ask: Ask) {
-  await compare.alone(name, "typescript", ask, "front", typescript);
-  await compare.alone(name, "native", ask, "front", native);
+export async function each({ compare }: Bench, name: string, typescript: number, native: number, ask: AskOf) {
+  const statuses = { typescript, native };
+  for (const side of sides)
+    await compare.alone(name, side, typeof ask === "function" ? ask(side) : ask, "front", statuses[side]);
 }
-async function nothing(bench: Bench, name: string, during: () => Promise<void>) {
+export async function nothing(bench: Bench, name: string, during: () => Promise<void>) {
   const before = await stored(bench);
   await during();
   bench.compare.note(name, (await stored(bench)) === before ? null : "was stored");
@@ -351,11 +378,10 @@ export async function writers(bench: Bench) {
 }
 
 /** Asks what became of an attempt, which only the TypeScript API tells. */
-const look = ({ at: ask }: Bench, one: string, step: Step, key: string, caller: CallerName) =>
-  ask(
-    `${paths.cases}/${one}/participant-attempts/${key}?actionKind=${step}&requestHash=${signed(step, payloadOf(step))}`,
-    caller,
-  );
+export const looks = ({ at: ask }: Bench, one: string, step: string, hash: string, key: string, caller: CallerName) =>
+  ask(`${paths.cases}/${one}/participant-attempts/${key}?actionKind=${step}&requestHash=${hash}`, caller);
+const look = (bench: Bench, one: string, step: Step, key: string, caller: CallerName) =>
+  looks(bench, one, step, signed(step, payloadOf(step)), key, caller);
 /** What the other party is told who then tries the same. */
 const tooLate: Readonly<Record<Step, number>> = {
   escalate: 409,
@@ -366,7 +392,7 @@ const tooLate: Readonly<Record<Step, number>> = {
 };
 
 /** What is told, whatever the order: a receipt that was read again has the order of the database. */
-const members = (answer: Answer) => Object.entries(answer.json<Line>()).sort();
+export const members = (answer: Answer) => Object.entries(answer.json<Line>()).sort();
 /** What a party did at one host is known at the other, before and after the page has it. */
 export async function across(bench: Bench) {
   const { compare, databases } = bench;
@@ -553,7 +579,7 @@ export async function staffAcross(bench: Bench) {
 }
 
 /** Somebody else's event of a request, after so many. */
-const beside =
+export const beside =
   ({ databases }: Bench, one: string, expectedVersion: number) =>
   (client: PgPoolClient, side: Side) =>
     createPostgresEventStore({ pool: databases.on(side, context) }).appendToStreamsInTransaction(client, [
@@ -565,7 +591,11 @@ const beside =
       },
     ]);
 /** Asks while somebody else has the request, and until they let it go. */
-const during = async (bench: Bench, hold: Parameters<typeof held.blocking>[1], answers: () => Promise<unknown>) => {
+export const during = async (
+  bench: Bench,
+  hold: Parameters<typeof held.blocking>[1],
+  answers: () => Promise<unknown>,
+) => {
   await held.blocking(
     bench,
     hold,
@@ -800,6 +830,9 @@ export async function races(bench: Bench) {
     const alike = times(() => same);
     await crowd(bench, `support, ${step} many times`, [200, 400], alike, () => 1);
   }
+  // One call looks at no more than 250 requests, and more than that are open by now.
+  await bench.sync();
+  for (const side of sides) await bench.databases.on(side, context).query("DELETE FROM support_request_pages");
   const some = 3;
   for (let n = 0; n < some; n += 1) await begun(bench, { sellerResponseDueAt: at(hour) });
   const lots = times(() => late(bench, { limit: 250 }));
