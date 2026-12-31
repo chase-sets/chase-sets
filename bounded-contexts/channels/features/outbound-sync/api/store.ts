@@ -567,7 +567,13 @@ async function reserveClaimedOutboundOperations(
              AND operation.operation_kind = ANY($4::text[])
              AND operation.status = 'pending'
              AND (operation.next_attempt_at <= $2 OR ($5 = 'manual' AND operation.staged_hold_count > 0)
-               OR (operation.last_rejection_code = $7 AND ($5 = 'manual' OR $8)))
+               OR (operation.last_rejection_code = $7 AND ($5 = 'manual' OR $8))
+               -- It waited for a newer read of Live, which has come.
+               OR (operation.last_rejection_code = 'staged-liveSnapshot'
+                 AND operation.staged_hold_revision = operation.revision
+                 AND EXISTS (SELECT 1 FROM channel_inventory_snapshots AS live
+                   WHERE live.connection_id = operation.connection_id AND live.provider_key = 'tcgplayer'
+                     AND live.surface = 'live' AND live.captured_at > operation.staged_hold_at)))
              AND ($5 <> 'connector' OR NOT EXISTS (
                SELECT 1 FROM channel_outbound_operations AS pause
                WHERE pause.connection_id=$1 AND pause.status='pending' AND pause.next_attempt_at > $2
