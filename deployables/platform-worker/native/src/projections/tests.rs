@@ -3289,6 +3289,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
     use chase_sets_catalog_bulk_review_jobs_runner::postgres as catalog_reviews;
     use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
+    use chase_sets_catalog_recompute_jobs_runner::postgres as catalog_recomputes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_drift_runner::postgres as channel_drift;
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
@@ -3309,9 +3310,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_discovery_google_shopping_sync_runner::postgres::{
         self as google_shopping, lanes as google_lanes,
     };
+    use chase_sets_fulfillment_carrier_event_retry_runner::postgres as carrier_events;
     use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
     use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
     use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
+    use chase_sets_inventory_checkout_hold_expiry_runner::postgres as checkout_holds;
     use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -3510,6 +3513,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "fulfillment.postage-operation-reconciliation.run"
             ),
             (
+                carrier_events::CarrierEventRetry::SCHEDULE.name,
+                "fulfillment.carrier-event-retry.run"
+            ),
+            (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
                 "channels.connector-liveness-sweep.run"
             ),
@@ -3598,12 +3605,24 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "inventory.channel-sku-rematch.run"
             ),
             (
+                checkout_holds::CheckoutHoldExpiry::SCHEDULE.name,
+                "inventory.checkout-hold-expiry.run"
+            ),
+            (
                 import_batches::ImportBatches::SCHEDULE.name,
                 "job:inventory.import-batch-jobs.lane-1.run"
             ),
             (
                 provider_scopes::ScopeRefresh::SCHEDULE.name,
                 "catalog.provider-scope-refresh.run"
+            ),
+            (
+                catalog_recomputes::ProductMeasureSweep::SCHEDULE.name,
+                "catalog.product-measure-sweep.run"
+            ),
+            (
+                catalog_recomputes::DisplayIdentityRecompute::SCHEDULE.name,
+                "catalog.display-identity-recompute.run"
             ),
             (
                 <catalog_authoring::Authoring as Lane>::SCHEDULE.name,

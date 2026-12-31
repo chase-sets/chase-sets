@@ -471,6 +471,12 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: tries the carrier's events again that found no shipment or return when they came.
+  "fulfillment.carrier-event-retry": Object.freeze({
+    targetContextName: "fulfillment",
+    intervalMs: 300_000,
+    long: true,
+  }),
   // Channels: pauses a connection whose connector has stopped polling and lets it go on once it polls again.
   "channels.connector-liveness-sweep": Object.freeze({
     targetContextName: "channels",
@@ -648,6 +654,14 @@ export const NATIVE_JOBS = Object.freeze({
     lane: true,
     long: true,
   }),
+  // Inventory: ends the holds of checkouts nobody came back to, so that their stock is for sale again.
+  "inventory.checkout-hold-expiry": Object.freeze({
+    targetContextName: "inventory",
+    // Marketplace says how a repricing that holds an item's stock ended.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 60_000,
+    long: true,
+  }),
   // Inventory: works through the imports sellers ask for, a row at a time, and hands Marketplace the draft
   // listings they make.
   "job:inventory.import-batch-jobs.lane-1": Object.freeze({
@@ -678,6 +692,11 @@ export const NATIVE_JOBS = Object.freeze({
     asksCatalogProviders: true,
     long: true,
   }),
+  // Catalog: publishes the measures a changed Blueprint, Option or measure profile gives to published items.
+  "catalog.product-measure-sweep": Object.freeze({ targetContextName: "catalog", intervalMs: 60_000, long: true }),
+  // Catalog: works out the titles and aliases that a change of a Field, Display Template or alias may have moved. A
+  // worker that has the job turned off does not compose it, so the host does not get it there either.
+  "catalog.display-identity-recompute": Object.freeze({ targetContextName: "catalog", intervalMs: 60_000, long: true }),
   // Catalog: works through the jobs operators queue to publish, retire, edit or remove many records at once.
   "job:catalog.authoring-bulk-jobs.lane-1": Object.freeze({
     targetContextName: "catalog",

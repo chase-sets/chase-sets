@@ -834,6 +834,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "platform-policy-document-projection",
     sourceContextName: "platform-operations",
   }),
+  "policy-pricing": Object.freeze({
+    targetContextName: "pricing",
+    projectionName: "platform-policy-document-projection",
+    sourceContextName: "pricing",
+  }),
   "policy-presence": Object.freeze({
     targetContextName: "public-presence",
     projectionName: "platform-policy-document-projection",

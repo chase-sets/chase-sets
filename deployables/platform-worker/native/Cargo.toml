@@ -46,6 +46,7 @@ discovery-projections = [
     "dep:chase-sets-catalog-product-contents-runner",
     "dep:chase-sets-catalog-provider-scope-mapping-runner",
     "dep:chase-sets-catalog-provider-scope-refresh-runner",
+    "dep:chase-sets-catalog-recompute-jobs-runner",
     "dep:chase-sets-catalog-reference-data-runner",
     "dep:chase-sets-catalog-scope-registry-runner",
     "dep:chase-sets-catalog-source-observation-runner",
@@ -114,6 +115,7 @@ discovery-projections = [
     "dep:chase-sets-discovery-voyage",
     "dep:chase-sets-easypost",
     "dep:chase-sets-fulfillment-account-runner",
+    "dep:chase-sets-fulfillment-carrier-event-retry-runner",
     "dep:chase-sets-fulfillment-channel-record-runner",
     "dep:chase-sets-fulfillment-fraud-source-runner",
     "dep:chase-sets-fulfillment-group-admission-runner",
@@ -141,6 +143,7 @@ discovery-projections = [
     "dep:chase-sets-inventory-catalog-item-runner",
     "dep:chase-sets-inventory-channel-allocation-runner",
     "dep:chase-sets-inventory-channel-sku-rematch-runner",
+    "dep:chase-sets-inventory-checkout-hold-expiry-runner",
     "dep:chase-sets-inventory-fulfillment-workflow-runner",
     "dep:chase-sets-inventory-hold-collision-runner",
     "dep:chase-sets-inventory-hold-runner",
@@ -341,6 +344,7 @@ chase-sets-catalog-measures-runner = { path = "../../../bounded-contexts/catalog
 chase-sets-catalog-product-contents-runner = { path = "../../../bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-provider-scope-mapping-runner = { path = "../../../bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-provider-scope-refresh-runner = { path = "../../../bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner", features = ["native-postgres"], optional = true }
+chase-sets-catalog-recompute-jobs-runner = { path = "../../../bounded-contexts/catalog/support/runtime-support/recompute-jobs-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-reference-data-runner = { path = "../../../bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-scope-registry-runner = { path = "../../../bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner", features = ["native-postgres"], optional = true }
 chase-sets-catalog-source-observation-runner = { path = "../../../bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner", features = ["native-postgres"], optional = true }
@@ -428,6 +432,7 @@ chase-sets-discovery-saved-list-picker-runner = { path = "../../../bounded-conte
 chase-sets-discovery-search-runner = { path = "../../../bounded-contexts/discovery/features/search/read-model/search-projection-runner", features = ["native-postgres"], optional = true }
 chase-sets-discovery-voyage = { path = "../../../bounded-contexts/discovery/features/search/integrations/voyage-embeddings", optional = true }
 chase-sets-fulfillment-account-runner = { path = "../../../bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner", features = ["native-postgres"], optional = true }
+chase-sets-fulfillment-carrier-event-retry-runner = { path = "../../../bounded-contexts/fulfillment/features/shipments/api/carrier-event-retry-runner", features = ["native-postgres"], optional = true }
 chase-sets-fulfillment-postage-operation-runner = { path = "../../../bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner", features = ["native-postgres"], optional = true }
 chase-sets-fulfillment-return-label-runner = { path = "../../../bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner", features = ["native-postgres"], optional = true }
 chase-sets-fulfillment-return-shipment-runner = { path = "../../../bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner", features = ["native-postgres"], optional = true }
@@ -445,6 +450,7 @@ chase-sets-identity-user-runner = { path = "../../../bounded-contexts/identity/f
 chase-sets-inventory-catalog-item-runner = { path = "../../../bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner", features = ["native-postgres"], optional = true }
 chase-sets-inventory-channel-allocation-runner = { path = "../../../bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner", features = ["native-postgres"], optional = true }
 chase-sets-inventory-channel-sku-rematch-runner = { path = "../../../bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner", features = ["native-postgres"], optional = true }
+chase-sets-inventory-checkout-hold-expiry-runner = { path = "../../../bounded-contexts/inventory/features/holds/api/checkout-hold-expiry-runner", features = ["native-postgres"], optional = true }
 chase-sets-inventory-fulfillment-workflow-runner = { path = "../../../bounded-contexts/inventory/features/restock-decisions/integrations/fulfillment-workflow-runner", features = ["native-postgres"], optional = true }
 chase-sets-inventory-hold-runner = { path = "../../../bounded-contexts/inventory/features/holds/read-model/hold-runner", features = ["native-postgres"], optional = true }
 chase-sets-inventory-hold-collision-runner = { path = "../../../bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner", features = ["native-postgres"], optional = true }
