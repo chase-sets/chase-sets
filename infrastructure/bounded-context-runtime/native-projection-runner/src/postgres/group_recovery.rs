@@ -96,10 +96,7 @@ pub async fn recover_group_fenced<M: Members>(
     owner: &str,
     request: Request,
 ) -> Result<Option<GroupRecovered>, Error> {
-    if !declared::<M>()
-        || sources.len() != M::REPLAYS.len()
-        || common_reset::<M>().is_none()
-    {
+    if !declared::<M>() || sources.len() != M::REPLAYS.len() || common_reset::<M>().is_none() {
         return Err(Error::Identity);
     }
     let members = members.members();
