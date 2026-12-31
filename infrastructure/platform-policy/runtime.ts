@@ -7,7 +7,6 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { JsonValue } from "@chase-sets/primitives/json";
-import { createId } from "@chase-sets/primitives/typed-ids";
 import {
   buildCreatePolicyDocumentCommand,
   buildRevisePolicyDocumentCommand,
@@ -41,7 +40,12 @@ import {
 } from "./domain";
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
 import { getPolicyDocument, listPolicyDocumentHistory, listPolicyRegistry } from "./queries";
-import { replacePolicyDocument, revisePolicyDocumentInForce, type ReplacePolicyDocumentParams } from "./replacement";
+import {
+  createPolicyDocumentOutOfForce,
+  replacePolicyDocument,
+  revisePolicyDocumentInForce,
+  type ReplacePolicyDocumentParams,
+} from "./replacement";
 import { createPolicyResolver, type ResolvedPolicy } from "./resolver";
 /**
  * Policy document streams are keyed by document id under this fixed,
@@ -178,7 +182,8 @@ export type PolicyRuntime = Readonly<{
   commandHandler: CommandHandler<PolicyDocumentCommand, PolicyDocumentState, PolicyDocumentEvent>;
   /**
    * An active document goes through `replacePolicyDocument` with nothing to
-   * replace, so two created at the same moment cannot both be in force.
+   * replace, so two created at the same moment cannot both be in force. Any
+   * other goes through `createPolicyDocumentOutOfForce`.
    */
   createPolicyDocument: <Value>(
     definition: PolicyDefinition<Value>,
@@ -423,14 +428,7 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
       if (params.status === "active") {
         return replacePolicyDocument(deps, definition, { ...params, replacesDocumentId: null }, context);
       }
-      const documentId = createId("pol");
-      const command = buildCreatePolicyDocumentCommand(definition, { ...params, documentId });
-      const result = await commandHandler({
-        streamId: policyDocumentStreamId(documentId),
-        command,
-        context,
-      });
-      return { documentId, version: result.version };
+      return createPolicyDocumentOutOfForce(deps, definition, params, context);
     },
     async createPolicyDocumentWithId(definition, documentId, params, context) {
       if (documentId.trim() !== documentId) {
