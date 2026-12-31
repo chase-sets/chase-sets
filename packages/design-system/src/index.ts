@@ -17,7 +17,7 @@ export {
   observeEmbeddedSurfaceTheme,
   type EmbeddedSurfaceThemeOptions,
 } from "./theme/embedded-surface-theme";
-export type { EmbeddedSurfaceTheme } from "@chase-sets/embedded-surface-theme";
+export type { EmbeddedSurfaceTheme } from "./theme/embedded-surface-theme-contract";
 export {
   chaseTheme,
   resolveTheme,

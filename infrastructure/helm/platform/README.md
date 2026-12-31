@@ -19,12 +19,6 @@ pnpm exec vitest run scripts/render-platform-helm-values.test.mjs
 
 The renderer must not read Terraform application configuration. Database endpoints and credentials enter Kubernetes through the environment-specific Secret exporter in the deployment workflow.
 
-Services with their own image can set `useImageDefaultCommand: true` and omit
-`command`. The pod then inherits the image's entrypoint and arguments without
-a shell. This is not available to workers or bootstrap jobs and cannot be
-combined with a command override. Existing components still use their
-configured command.
-
 A service on the platform image can set `nativeHost.enabled`. Its pod then runs a
 second container, `<component>-native`, with that service's Rust host: today only
 [platform-api's](../../../deployables/platform-api/native/README.md), in every environment.

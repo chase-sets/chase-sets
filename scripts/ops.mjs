@@ -205,7 +205,7 @@ export const SUBCOMMANDS = {
   },
   "release-health:flake-digest": {
     script: "release-health-flake-digest.mjs",
-    description: "Weekly CI flake digest from GitHub Actions retry telemetry.",
+    description: "Daily CI flake digest from GitHub Actions retry telemetry.",
   },
   "release-health:db-duration-drift": {
     script: "release-health-db-duration-drift.mjs",
