@@ -8,12 +8,15 @@ use std::{fmt, sync::OnceLock, time::Duration};
 pub mod accounts;
 pub mod creation;
 pub mod disputes;
+mod keys;
 pub mod payments;
 pub mod payouts;
 pub mod refunds;
 #[cfg(test)]
 mod tests;
 pub mod webhooks;
+
+pub use keys::{KeyKind, is_live_publishable, key_kind};
 
 /// `STRIPE_API_VERSION` of infrastructure/stripe-config.
 pub const VERSION: &str = "2026-10-28.endive";
@@ -34,29 +37,6 @@ pub enum Error {
     Refused(u16),
     /// The reply does not say what was asked.
     Unreadable,
-}
-
-/// What a secret key is for, by the beginning Stripe gives it: `classifyStripeKeys`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyKind {
-    pub is_live: bool,
-    pub is_restricted: bool,
-}
-
-/// None for a text that is no secret key of Stripe's.
-pub fn key_kind(key: &str) -> Option<KeyKind> {
-    let kind = |is_live, is_restricted| KeyKind {
-        is_live,
-        is_restricted,
-    };
-    [
-        ("sk_test_", kind(false, false)),
-        ("sk_live_", kind(true, false)),
-        ("rk_test_", kind(false, true)),
-        ("rk_live_", kind(true, true)),
-    ]
-    .into_iter()
-    .find_map(|(start, kind)| key.starts_with(start).then_some(kind))
 }
 
 /// Why Stripe did not do or say something, and the incumbent's fixed name for that kind of

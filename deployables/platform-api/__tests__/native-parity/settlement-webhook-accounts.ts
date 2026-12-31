@@ -146,7 +146,7 @@ export async function accounts(bench: Bench) {
     await hears(bench, name, n, report, "taken", [is("v1", n, change)]);
     const { rows } = await bench.databases.on("native", "settlement").query<{
       letters: number;
-    }>("SELECT count(*)::int AS letters FROM notification_outbox WHERE idempotency_key LIKE $1", [`%${namesOf(n).account}%`]);
+    }>("SELECT count(*)::int AS letters FROM notification_outbox WHERE strpos(idempotency_key, $1) > 0", [namesOf(n).account]);
     bench.compare.note(name, rows[0]!.letters === letters ? null : `told ${rows[0]!.letters} times`);
   };
   const elsewhere = { external_accounts: { data: [{ ...bank, last4: "1" }] } };
@@ -172,7 +172,7 @@ export async function accounts(bench: Bench) {
 const count = async (bench: Bench, n: number, kind: string) => {
   const { rows } = await bench.databases.on("native", "settlement").query<{
     events: number;
-  }>("SELECT count(*)::int AS events FROM event_store_events WHERE stream_id LIKE $1 AND event_type = $2", [`%${namesOf(n).account.slice("acc_".length)}%`, kind]);
+  }>("SELECT count(*)::int AS events FROM event_store_events WHERE strpos(stream_id, $1) > 0 AND event_type = $2", [namesOf(n).account.slice("acc_".length), kind]);
   return rows[0]!.events;
 };
 
@@ -309,7 +309,7 @@ export async function crowds(bench: Bench) {
   await crowd("moved", [newsOf("v2", namesOf(n).connected)], {});
   const letters = await bench.databases
     .on("native", "settlement")
-    .query("SELECT FROM notification_outbox WHERE idempotency_key LIKE $1", [`%${namesOf(n).account}%`]);
+    .query("SELECT FROM notification_outbox WHERE strpos(idempotency_key, $1) > 0", [namesOf(n).account]);
   bench.compare.note("moved", letters.rows.length === 2 ? null : `told ${letters.rows.length} times`);
   const recorded = await count(bench, n, "settlement.payout-readiness.recorded");
   bench.compare.note("moved", recorded > 0 ? null : "is not recorded");
