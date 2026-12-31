@@ -4,7 +4,7 @@
 //! that, also when it is refused.
 
 use crate::{attempts::digest_of, changes, owners::event};
-use chase_sets_api_mounts::{Acting, Answer, Body, coerce};
+use chase_sets_api_mounts::{Acting, Answer, Body, Failed, coerce};
 use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Pool, Session, StoreError, Stored, append, append_all,
     create_id, read_recorded, read_stream,
@@ -355,33 +355,63 @@ impl Administration<'_> {
         if !is_here.map_err(|_| UNAVAILABLE)? {
             return Err("target_account_outside_tenant");
         }
-        let wanted = &authority.recorded;
-        for _ in 0..3 {
-            let events = read_stream(session, AUTHORITIES, MOST_EVENTS).await;
-            let events = events.map_err(|_| NO_AUTHORITY)?;
-            let version = events.len() as i64;
-            let last = last_recorded(&events).ok_or(NO_AUTHORITY)?;
-            if let Some(last) = last.filter(|last| last.revision >= wanted.revision) {
-                return match last.revision == wanted.revision {
-                    _ if last == *wanted => Ok(version),
-                    true => Err(NO_AUTHORITY),
-                    false => Err("authority_receipt_stale"),
-                };
-            }
-            let write = Append {
-                stream: AUTHORITIES,
-                expected: Expected::Version(version),
-                context: &nobody(),
-                events: &[authority.event()],
-            };
-            match append(session, write).await {
-                Ok(_) => return Ok(version + 1),
-                Err(StoreError::Conflict) => {}
-                Err(_) => return Err(NO_AUTHORITY),
-            }
+        match receipt(session, authority).await {
+            Ok((Receipt::New | Receipt::Known, version)) => Ok(version),
+            Ok((Receipt::Later, _)) => Err("authority_receipt_stale"),
+            Err(_) => Err(NO_AUTHORITY),
         }
-        Err(NO_AUTHORITY)
     }
+}
+
+/// What the authorities' stream says of the one this program was told.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Receipt {
+    /// It is the last one, and was recorded now.
+    New,
+    /// It was the last one already.
+    Known,
+    /// There is a later one, so this one counts no more.
+    Later,
+}
+
+/// `compareAndRecord`: records it where it is the latest, and the version of the stream then.
+async fn receipt(session: &mut Session, authority: &Authority) -> Result<(Receipt, i64), Failed> {
+    let wanted = &authority.recorded;
+    for _ in 0..3 {
+        let events = read_stream(session, AUTHORITIES, MOST_EVENTS).await?;
+        let version = events.len() as i64;
+        let last = last_recorded(&events)
+            .ok_or_else(|| Failed("the authorities' history cannot be read".into()))?;
+        if let Some(last) = last.filter(|last| last.revision >= wanted.revision) {
+            return match last.revision == wanted.revision {
+                _ if last == *wanted => Ok((Receipt::Known, version)),
+                true => Err(Failed(
+                    "another authority was recorded with this revision".into(),
+                )),
+                false => Ok((Receipt::Later, version)),
+            };
+        }
+        let write = Append {
+            stream: AUTHORITIES,
+            expected: Expected::Version(version),
+            context: &nobody(),
+            events: &[authority.event()],
+        };
+        match append(session, write).await {
+            Ok(_) => return Ok((Receipt::New, version + 1)),
+            Err(StoreError::Conflict) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(Failed(
+        "others kept recording authorities at the same time".into(),
+    ))
+}
+
+/// `initializeAdministrationAuthority`: records who may at the start of a release, before anybody asks for it.
+pub async fn record(db: &Pool, authority: &Authority) -> Result<Receipt, Failed> {
+    let told = receipt(&mut db.session().await?, authority).await?;
+    Ok(told.0)
 }
 
 impl Administration<'_> {

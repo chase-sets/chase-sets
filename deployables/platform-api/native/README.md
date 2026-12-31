@@ -295,13 +295,29 @@ there are for it. No environment names it, so the TypeScript API goes on answeri
 changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
 [the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
 
+## The platform's administrator
+
+`chase-sets-platform-api platform-admin` is no host either. It does, in this order, what the TypeScript bootstrap and the
+start of the TypeScript API do, and ends, with 1 when a step fails. Nothing runs it yet.
+
+1. It records who may say what an account may do beyond its role, where the settings name them. See
+   [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
+2. It makes the account, the user and the membership that `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_DISPLAY_NAME` and
+   `PLATFORM_ADMIN_ACCOUNT_NAME` describe, where they are missing. Without an address and a password there is nothing to
+   make; one without the other is a problem.
+3. It stores `PLATFORM_ADMIN_PASSWORD` for them, with each run.
+
+It needs `DATABASE_URL_IDENTITY`, `DATABASE_URL_AUTH` and `DATABASE_URL_MARKETPLACE`, and changes nothing when one is
+missing. A run that is cut off is finished by the next one. Its lines name no setting.
+`native-platform-admin-parity.test.ts` compares it with TypeScript, each going on with what the other made.
+
 ## Before the TypeScript API goes
 
 Besides the routes that are left to it, this host needs first:
 
 1. The rest of `/mcp`, as [above](#what-agents-find).
-2. To record at its start who may say what an account may do beyond its role, as the TypeScript API does at its own.
-   See [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
+2. A release that runs `platform-admin`, so that who may say what an account may do beyond its role is recorded before
+   anybody asks, as the TypeScript API does at its start. See [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
 
 ## Database access
 

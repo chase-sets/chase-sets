@@ -426,8 +426,8 @@ or with one that is not whole and meant for this deployment, nobody may.
    came of it. Where it cannot be stored, nothing is given.
 3. Who may is recorded whenever it changes, with a higher revision. A host that was told less than what is recorded gives
    nothing: 403 `authority_receipt_stale`. A change and the event of its attempt are stored in one transaction,
-   which holds only while the record is the same. The TypeScript records who may when it starts, and this host at the
-   first change that gets that far. Before the TypeScript API goes, this host has to record it when it starts as well.
+   which holds only while the record is the same. The TypeScript API records who may when it starts, this host at the
+   first change that gets that far, and its command `platform-admin` before anybody asks (`record_authority`).
 4. The same request again is 200 with `appended` false.
 5. Only `platform-admin` in a session reads whether an account has it. That answer is kept in no cache.
 
@@ -452,6 +452,19 @@ None is needed for the host to start.
 | `SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON` | Who may say what an account may do beyond its role |
 | `CHASE_SETS_DEPLOYMENT_INSTANCE`, `CHASE_SETS_IMPLEMENTATION_SHA`, `DEPLOYMENT_ENVIRONMENT` or `NODE_ENV` | Whether that is meant for this deployment, and which release says so |
 | `CHASE_SETS_TRUST_FORWARDED_HEADERS` | Whether the proxy says which site was asked |
+
+## The platform's own administrator
+
+`platform_admin::ensure` makes the account, the user and the membership of whoever runs the platform, under ids that
+never change, where one of them is missing. No route leads there: the
+[host's command](../../../../../../deployables/platform-api/native/README.md#the-platforms-administrator) does.
+
+1. The address counts as proven, because it comes from the settings. What is there already stays as it is, also when the
+   settings name another address or another name.
+2. A membership with another role is given back the role of an administrator. One that was revoked with another role is
+   refused; one that was revoked as an administrator's stays revoked.
+3. The user is made in one append, where the TypeScript bootstrap needs three, so no run leaves somebody who cannot sign
+   in. The events are the same.
 
 ## What Auth records here
 

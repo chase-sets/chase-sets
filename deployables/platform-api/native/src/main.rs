@@ -2,7 +2,9 @@
 
 #[cfg(unix)]
 use chase_sets_platform_api::caller::bound;
-use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config, schema_look};
+use chase_sets_platform_api::{
+    CONTEXTS, app, caller::caller, config::Config, platform_admin, schema_look,
+};
 use std::{env, io, process::ExitCode};
 
 /// The TypeScript API's own default. `PORT` overrides it.
@@ -38,16 +40,21 @@ fn raise_open_files() {
 #[tokio::main]
 async fn main() -> ExitCode {
     let arguments: Vec<_> = env::args().skip(1).collect();
-    if let Some((schema_look::COMMAND, arguments)) = arguments
+    let command = arguments
         .split_first()
-        .map(|(command, arguments)| (command.as_str(), arguments))
-    {
-        let is_fine = schema_look::run(
-            arguments,
-            |name| env::var(name).ok(),
-            |line| println!("{line}"),
-        )
-        .await;
+        .map(|(command, arguments)| (command.as_str(), arguments));
+    let (setting, say) = (
+        |name: &str| env::var(name).ok(),
+        |line: String| println!("{line}"),
+    );
+    let done = match command {
+        Some((schema_look::COMMAND, arguments)) => {
+            Some(schema_look::run(arguments, setting, say).await)
+        }
+        Some((platform_admin::COMMAND, [])) => Some(platform_admin::run(setting, say).await),
+        _ => None,
+    };
+    if let Some(is_fine) = done {
         return if is_fine {
             ExitCode::SUCCESS
         } else {

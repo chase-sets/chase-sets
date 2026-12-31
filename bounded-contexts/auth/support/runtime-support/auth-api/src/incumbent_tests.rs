@@ -113,6 +113,7 @@ const MIDDLEWARE: &str =
     include_str!("../../../../../../deployables/platform-api/src/middleware/auth-context.ts");
 const APP: &str = include_str!("../../../../../../deployables/platform-api/src/app.ts");
 const SCHEMA: &str = include_str!("../../schema.ts");
+const ADMINISTRATOR: &str = include_str!("../../production-bootstrap.ts");
 const ALLOWED: &str = include_str!("../../../../../../infrastructure/platform-runtime/auth.ts");
 const LISTS: &str =
     include_str!("../../../../../../infrastructure/event-core-postgres/list-query.ts");
@@ -184,6 +185,12 @@ fn the_typescript_is_the_one_this_follows() {
             "async function upsertMembershipMirror(",
             "\n}\n",
             0x3e50_46c7_e7da_adbd,
+        ),
+        (
+            ADMINISTRATOR,
+            "export async function bootstrapPlatformAdminPassword(",
+            "",
+            0xed96_af65_d7e6_a947,
         ),
         (
             STORE,
