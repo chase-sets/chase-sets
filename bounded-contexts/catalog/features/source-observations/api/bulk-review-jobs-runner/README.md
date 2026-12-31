@@ -145,6 +145,31 @@ title, the name and what readers are shown, all in one append. An Item that neve
 identity is shown by its own words. One that had gets its template's, and keeps its old name while
 that template lacks something.
 
+### What follows for a Japanese Pokemon card
+
+Two more steps follow once a candidate of a TCGdex card in Japanese is applied, also when another job
+or the same unit comes to it again. Each is a transaction of its own, so a unit that ended before one
+does it when it is claimed again. An Item that was only linked is left alone. A unit that changed the
+Item in either says that it promoted.
+
+1. `src/promotion/apply/backfill/rarity.rs`: a card of the sets in `src/promotion/artwork.rs` whose
+   record has no rarity gets the one of the English print of the same artwork. Every card of the
+   English set has to be stored, the prints that match have to agree, and nobody may have set, cleared
+   or reviewed the rarity. The event names the English record. The card's own rarity replaces it once
+   its record has one, and is not replaced by an English one after that. A card count written as text
+   counts as none.
+2. `src/promotion/apply/english.rs`: a card whose record settles its species, and nothing else but a
+   suffix such as "ex", gets the species' English name as an accepted alias, and is shown by it with the
+   Japanese name behind. The alias, its candidate row and what readers are shown are one
+   transaction. A name that the record does not settle any more is taken back. One that a person took back is
+   not proposed again, and an Item that somebody retitled keeps its title. An Item shown by its
+   template keeps the template's words, and stays as it is while they are not whole. An Item that moves
+   meanwhile is read again, three times in all.
+
+`species.json` has the names. It is a copy of
+[`pokemon-species-names.json`](../providers/tcgdex/pokemon-species-names.json), because an image is
+built from the crates alone, and a test holds the two together.
+
 ### One observation by itself
 
 A `promote` job goes through the same steps for each observation. `src/promotion/single.rs` says
@@ -241,8 +266,8 @@ include Items that Catalog has and has not, candidates that cannot be promoted, 
 incumbent began, histories that a plan does not go on from, stopped promotions, workers that die,
 stop or lose their lease, two at once, candidates and profiles that others change, reserved
 categories, provider send windows, jobs that end early, pictures that can and cannot be made or
-kept or that an operator chose, sets whose keys others hold, and published cards whose printed names
-nobody can read.
+kept or that an operator chose, sets whose keys others hold, published cards whose printed names
+nobody can read, and Japanese cards that get an English name or the rarity of an English print.
 `src/promotion/text.rs` pins the TypeScript that all this follows.
 
 `../observation-promotion-jobs-native-runner-parity.db.test.ts` does so for `promote` and
