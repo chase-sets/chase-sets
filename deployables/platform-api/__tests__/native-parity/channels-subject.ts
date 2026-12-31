@@ -16,7 +16,27 @@ export const channels: Subject = {
       `SELECT ON channel_reconciliation_state, channel_reconciliation_items, channel_reconciliation_findings,
         channel_drift_decisions, channel_outbound_lanes, channel_outbound_operations`,
       `SELECT ON channel_order_absorption, channel_order_attention, channel_order_history,
-        channel_order_history_members, channel_order_history_scans, channel_order_observations`,
+        channel_order_history_scans, channel_order_observations`,
+      // What the seller turns on and off, and what they answer of an order.
+      "INSERT, UPDATE ON channel_order_absorption",
+      // What they answer to a difference, and what is sent for it. An answer only locks the first three.
+      "UPDATE ON channel_reconciliation_state, channel_reconciliation_items, channels_channel_listing_links",
+      `INSERT, UPDATE ON channel_drift_decisions, channel_outbound_lanes, channel_outbound_operations,
+        channels_ebay_listing_looks`,
+      "SELECT, INSERT ON channel_drift_decision_operations",
+      "UPDATE ON channel_order_attention, channel_order_history_scans, channel_order_observations",
+      "SELECT, UPDATE ON channel_order_consumer, channel_order_history_members",
+      // The files of orders they upload.
+      "INSERT ON channel_order_history",
+      "SELECT, INSERT ON channel_order_history_revisions",
+      "SELECT, INSERT, UPDATE ON channel_order_history_files, channel_tcgplayer_seller_binding_accounts",
+      // What they answer to what waits, by the health policy in force, whose table the answer locks.
+      "INSERT, UPDATE ON channel_connection_health, channel_connection_attention",
+      "SELECT, UPDATE ON platform_policy_documents",
+      "SELECT ON channel_health_observations, platform_policy_document_history",
+      // The grants that end before a connection changes.
+      "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+      "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
       "SELECT ON channel_fulfillment_orders, channel_order_lines, channels_ebay_order_lines",
       "SELECT ON channels_ebay_listing_looks, channels_ebay_sale_links",
       `SELECT ON channel_connection_health, channel_connection_attention, channel_live_export_operations,
@@ -29,11 +49,18 @@ export const channels: Subject = {
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "INSERT ON event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     fulfillment: [
       `SELECT ON fulfillment_channel_fulfillment_record_tenant_resolutions, fulfillment_postage_label_operations`,
     ],
     inventory: ["SELECT ON event_store_events, inventory_holds"],
+    marketplace: [
+      "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
+      "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
+    ],
     ordering: ["SELECT ON ordering_order_line_pages, ordering_order_pages"],
     settlement: [
       `SELECT ON settlement_ledger_entry_pages, settlement_marketplace_label_postage,

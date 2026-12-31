@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashSet};
 
 pub const ALL: &str = "/api/catalog/dimensions";
 pub const PREVIEW: &str = "/api/catalog/dimensions/bulk-lifecycle/preview";
+pub const CONFIRM: &str = "/api/catalog/dimensions/bulk-lifecycle/confirm";
 pub const ONE: &str = "/api/catalog/dimensions/{id}";
 pub const OPTIONS: &str = "/api/catalog/dimensions/{id}/options";
 pub const ORDER: &str = "/api/catalog/dimensions/{id}/options/order";

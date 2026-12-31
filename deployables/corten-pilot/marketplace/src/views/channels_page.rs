@@ -3078,6 +3078,8 @@ fn unsupported_words(t: ChannelsMsg, blocker: Option<&str>) -> &str {
     match blocker {
         Some("ended" | "inactive") => t.ebay_matches_blocker_inactive(),
         Some("format") => t.ebay_matches_blocker_format(),
+        // eBay's own answer has no number we can use, which nothing in Seller Hub changes.
+        Some("quantity" | "quantity-missing") => t.ebay_matches_blocker_quantity(),
         Some("sold-out" | "copies") => t.ebay_matches_legacy_blocker_quantity(),
         Some("grader" | "grade" | "certificate") => t.ebay_matches_legacy_blocker_grading(),
         Some("descriptors" | "unreadable") => t.ebay_matches_blocker_details(),
@@ -3201,7 +3203,12 @@ fn EbayLegacyPanel<'a>(
                                 <section class={Card}>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <LegacyFacts t={t} row={row} />
-                                    <p class={Muted}>{blocker_words(t, row.blocker.as_deref().unwrap_or_default())}</p>
+                                    <p class={Muted}>
+                                        {match row.blocker.as_deref() {
+                                            Some("quantity") if row.quantity.is_none() => t.ebay_matches_blocker_quantity(),
+                                            blocker => blocker_words(t, blocker.unwrap_or_default()),
+                                        }}
+                                    </p>
                                     // One still to identify has this above, with the question about it.
                                     if row.identity != "unknown" || !screen.can_review {
                                         <AddSlab p={p} id={id} row={row} adding={adding} />
