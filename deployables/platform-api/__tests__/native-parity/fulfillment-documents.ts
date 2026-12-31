@@ -540,11 +540,9 @@ export async function addresses(bench: Bench) {
   });
   const lines = (await told(bench, "read by the connector")).packages.map(({ shipTo }) => shipTo?.line1 ?? null);
   expects(bench, "the addresses that were read", lines, [market.line1, fixed.line1, null]);
-  const { rows } = await databases
-    .on("native", context)
-    .query<{
-      is_renewed: boolean;
-    }>(`SELECT original_received_at > now() - interval '1 day' AS is_renewed FROM ${table} WHERE record_id = $1`, [recordOf(renewed)]);
+  const { rows } = await databases.on("native", context).query<{
+    is_renewed: boolean;
+  }>(`SELECT original_received_at > now() - interval '1 day' AS is_renewed FROM ${table} WHERE record_id = $1`, [recordOf(renewed)]);
   expects(bench, "a correction whose address was read again", rows[0]?.is_renewed, true);
 }
 

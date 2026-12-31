@@ -31,7 +31,12 @@ const reviewOf = (name: string) => `fulfillment.channel-postage-review-${batchOf
 type Review = Readonly<{
   attempt: string;
   digest: string;
-  packages: readonly Readonly<{ service: string; mailpiece: string; orders: readonly Data[]; notes: readonly string[] }>[];
+  packages: readonly Readonly<{
+    service: string;
+    mailpiece: string;
+    orders: readonly Data[];
+    notes: readonly string[];
+  }>[];
   excluded: readonly Readonly<{ recordId: string; code: string }>[];
   separate: readonly string[];
   combinedOrderCount: number;
@@ -82,7 +87,8 @@ async function reviewed(bench: Bench, name: string, body: Data, prices: number |
   looked(bench);
   const { native } = await bench.compare.same(name, 200, ask);
   priced(bench, name, prices);
-  for (const door of ["back", "front"] as const) await bench.compare.same(`${name}, at the ${door}`, 200, ask, { door });
+  for (const door of ["back", "front"] as const)
+    await bench.compare.same(`${name}, at the ${door}`, 200, ask, { door });
   priced(bench, `${name}, again`, 0);
   const review = native.json<Review>();
   expects(bench, `the attempt of ${name}`, review.attempt, attemptOf(name));
@@ -91,7 +97,12 @@ async function reviewed(bench: Bench, name: string, body: Data, prices: number |
 
 let houses = 100;
 /** An order that goes to a house of its own, unless its record says another. */
-async function sells(bench: Bench, name: string, record: Data = {}, change: Omit<Parameters<typeof sold>[2], "record"> = {}) {
+async function sells(
+  bench: Bench,
+  name: string,
+  record: Data = {},
+  change: Omit<Parameters<typeof sold>[2], "record"> = {},
+) {
   houses += 1;
   await sold(bench, name, { ...change, record: { shipTo: { ...market, line1: `${houses} Main St` }, ...record } });
 }
@@ -177,7 +188,10 @@ export async function offered(bench: Bench) {
   };
   const heavy = await reviewed(bench, "all of them, weighed", weighed, names.length);
   await reviewed(bench, "all of them", weighed, 4);
-  bench.compare.note("a letter over its weight", services(heavy)[3] === "GroundAdvantage" ? null : services(heavy).join());
+  bench.compare.note(
+    "a letter over its weight",
+    services(heavy)[3] === "GroundAdvantage" ? null : services(heavy).join(),
+  );
   for (const service of ["First", "GroundAdvantage", "Priority"]) {
     const chosen = Object.fromEntries(names.map((name) => [recordOf(name), service]));
     const seen = await reviewed(bench, `all by ${service}`, { ...of(...names), services: chosen }, names.length);
@@ -376,7 +390,11 @@ export async function unpriced(bench: Bench) {
       [reviewOf(old), new Date(Date.now() - age).toISOString()],
     );
     looked(bench);
-    const { native } = await bench.compare.same(`${old}, ${age / minute} minutes later`, 200, post(bench, { attempt: attemptOf(old), ...all }));
+    const { native } = await bench.compare.same(
+      `${old}, ${age / minute} minutes later`,
+      200,
+      post(bench, { attempt: attemptOf(old), ...all }),
+    );
     priced(bench, `${old}, ${age / minute} minutes later`, prices);
     const { length } = native.json<Review>().excluded;
     bench.compare.note(`${old}, later`, (length === 0) === prices > 0 ? null : `leaves ${length} out`);
@@ -417,7 +435,10 @@ export async function another(bench: Bench) {
     "with one that was not taken back": ["both", [{}], { ...box, status: "failed-safe" }],
     "with one that was taken back": ["both", [{}], { ...box, status: "effect-applied" }],
   } as const satisfies Readonly<Record<string, readonly [string | null, readonly Data[], Data?]>>;
-  for (const [name, [, labels, voided]] of Object.entries(cases) as [string, readonly [unknown, readonly Data[], Data?]][]) {
+  for (const [name, [, labels, voided]] of Object.entries(cases) as [
+    string,
+    readonly [unknown, readonly Data[], Data?],
+  ][]) {
     const order = `more ${name}`;
     await sells(bench, order);
     for (const [n, change] of labels.entries()) await buys(bench, purchaseOf(`${order} ${n}`), order, change);
@@ -439,7 +460,8 @@ export async function another(bench: Bench) {
     }
 
   await buys(bench, "a label of eBay", "eBay 2", {});
-  for (const reason of ["replacement", "second-box"]) await reviewed(bench, `${reason} on eBay`, more("eBay 2", reason), null);
+  for (const reason of ["replacement", "second-box"])
+    await reviewed(bench, `${reason} on eBay`, more("eBay 2", reason), null);
   await sells(bench, "more, labelled there", {}, { then: [did("label-attached")] });
   await reviewed(bench, "another of one labelled there", more("more, labelled there", "replacement"), 0);
 
@@ -547,7 +569,10 @@ export async function asked(bench: Bench) {
     await compare.same(
       `a weight written ${weight}`,
       200,
-      post(bench, `{"attempt":"${attemptOf(weight)}","recordIds":["${one}"],"weights":{"${one}":9,"${one}":${weight}}}`),
+      post(
+        bench,
+        `{"attempt":"${attemptOf(weight)}","recordIds":["${one}"],"weights":{"${one}":9,"${one}":${weight}}}`,
+      ),
     );
   priced(bench, "weights in other writings", names.length);
   await compare.same("without an attempt", 200, post(bench, usual));
@@ -683,7 +708,12 @@ export async function crowd(bench: Bench) {
   const names = ["one of a crowd", "two of a crowd"];
   for (const name of names) await sells(bench, name);
   const ask = post(bench, { attempt: attemptOf("a crowd"), ...of(...names) });
-  const answers = await atOnce(bench, "a crowd", [200], Array.from({ length: crowded }, () => ask));
+  const answers = await atOnce(
+    bench,
+    "a crowd",
+    [200],
+    Array.from({ length: crowded }, () => ask),
+  );
   const digests = new Set(answers.map((answer) => answer.json<Review>().digest));
   bench.compare.note("the digests of a crowd", digests.size === 1 ? null : `are ${digests.size}`);
   looked(bench);
@@ -719,7 +749,12 @@ export async function paid(bench: Bench) {
   await reviewed(
     bench,
     short,
-    { ...of(...names), weights: { [first!]: 9.5, [third!]: 4 }, services: { [second!]: "Priority" }, separate: [third!] },
+    {
+      ...of(...names),
+      weights: { [first!]: 9.5, [third!]: 4 },
+      services: { [second!]: "Priority" },
+      separate: [third!],
+    },
     3,
   );
   priced(bench, "a wallet for one", 0);

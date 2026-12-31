@@ -105,7 +105,8 @@ export async function startCarrier(mode: Mode, isLive = false) {
       ...(isLive ? { CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true" } : {}),
     },
     /** The TypeScript API's way to it. */
-    provider: () => createEasyPostPostageLabelProvider({ apiKey: carrierKey, apiBaseUrl: base, mode, liveShipments: isLive }),
+    provider: () =>
+      createEasyPostPostageLabelProvider({ apiKey: carrierKey, apiBaseUrl: base, mode, liveShipments: isLive }),
     says: (next: Script = {}) => void (script = next),
     /** What it was asked since the last look. */
     asked: () => asked.splice(0),
