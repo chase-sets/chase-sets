@@ -1516,7 +1516,7 @@
     "photo_edit": "Edit photo {index}",
     "photo_shows_label": "What this photo shows",
     "name_photos": "Say what your photos show",
-    "name_photos_hint": "Choose which photo shows each view buyers need, then save them all at once.",
+    "name_photos_hint": "Choose what each photo shows, then save them all at once.",
     "name_photos_none": "Choose what at least one photo shows, then save.",
     "name_photos_changed": "The photos this listing needs have changed, so nothing was saved. Choose again, then save.",
     "photo_else": "Something else",
