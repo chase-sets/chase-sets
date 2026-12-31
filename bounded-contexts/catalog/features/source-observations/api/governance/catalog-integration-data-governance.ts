@@ -1015,6 +1015,7 @@ export type CatalogAliasSourceCategoryKey =
   | "official-english-source"
   | "curated-operator-mapping"
   | "species-reference"
+  | "species-card-name"
   | "machine-translation"
   | "romanization";
 
@@ -1142,6 +1143,20 @@ export const catalogAliasSourceGovernancePolicies = [
     retentionPolicy: "retain-audit-summary",
     notes:
       "English species/creature name from a reference dictionary. Improves recall for many cards but is not the official printed card name and does not apply to Trainer/Energy cards.",
+  }),
+  aliasSourcePolicy({
+    category: "species-card-name",
+    displayName: "Species card name",
+    canProvideOfficialEnglish: true,
+    acceptancePolicy: "auto-accept",
+    producibleAliasTypes: ["official-equivalent"],
+    officialEnglishPrecedence: 4,
+    evidenceMarkedLowConfidence: false,
+    requiresLegalSourceApproval: false,
+    evidenceDataClass: "audit-evidence",
+    retentionPolicy: "retain-audit-summary",
+    notes:
+      "English name of a card whose own facts settle it: one Pokedex number, and a printed name that is exactly that species' name with a known suffix or none. Recorded by the system without a person, with its rule version as evidence. Never used for Trainer/Energy cards, forms, or cards of more than one species.",
   }),
   aliasSourcePolicy({
     category: "machine-translation",

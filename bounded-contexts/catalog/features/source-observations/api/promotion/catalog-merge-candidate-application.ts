@@ -116,6 +116,7 @@ import {
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
 import { operatorRemovedAddress, showsOperatorPicture } from "./operator-picture";
+import { publishPokemonEnglishName, statesPokemonSpecies } from "./pokemon-english-name-publication";
 import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
 import {
@@ -232,6 +233,7 @@ type ResolvedMember = ItemAuthor &
  *   fill a missing picture, card back or card variant on the bound Item, cut the corners of a
  *   card picture made before Catalog did, carry over a fact its provider has since corrected,
  *   replace a printed name nobody can read, or point it at its scope's Set, without replaying promotion.
+ *   Every unit also gives a Japanese Pokemon card the English name its record settles, once.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -248,15 +250,18 @@ export async function applyCatalogMergeCandidatePromotion(
   }
   const { promotionApplication: application, promotionPlan: plan } = state;
   if (application) {
-    if (application.jobId === unit.jobId && application.unitId === unit.unitId)
+    if (application.jobId === unit.jobId && application.unitId === unit.unitId) {
+      if (plan) await publishEnglishName(ports, unit, state.snapshot, plan);
       return promotedOutcome(unit.candidateId, state.snapshot, application, plan?.assetPlan);
+    }
     const backfill = plan
       ? await backfillAppliedCandidateItem(ports, unit, loaded, state.snapshot, plan).catch((error: unknown) => {
           if (isCandidateAssetReplayRefusal(error)) return null;
           throw error;
         })
       : null;
-    return backfill?.changed
+    const named = plan ? await publishEnglishName(ports, unit, state.snapshot, plan) : false;
+    return backfill?.changed || named
       ? promotedOutcome(unit.candidateId, state.snapshot, application, backfill)
       : unappliedOutcome(
           unit.candidateId,
@@ -1014,7 +1019,47 @@ async function executeBoundPlan(
     const reloaded = await loadCandidateApplication(ports.deps.eventStore, unit.candidateId);
     if (!isDeepStrictEqual(reloaded.state.promotionApplication, application)) throw error;
   }
+  await publishEnglishName(ports, unit, snapshot, plan);
   return promotedOutcome(unit.candidateId, snapshot, application, plan.assetPlan);
+}
+
+/**
+ * Follows the completed application, so a unit that stops in between publishes the name when it is
+ * claimed again, and an Item promoted before this rule gets its name when its candidate is applied again.
+ */
+async function publishEnglishName(
+  ports: CatalogMergeCandidateApplicationPorts,
+  unit: ApplicationUnit,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+): Promise<boolean> {
+  // Promotion leaves a linked Item's own presentation alone, so this does too.
+  if (
+    plan.mode === "link-existing" ||
+    !sameKey(snapshot.identity.languageCode, "ja") ||
+    !snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "tcgdex"))
+  )
+    return false;
+  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot, statesPokemonSpecies).catch(
+    (error: unknown): readonly MemberRevisions[] => {
+      // The application is complete. A record that can't be read settles no name.
+      if (error instanceof CatalogMergeCandidateApplicationError) return [];
+      throw error;
+    },
+  );
+  const authors = await resolveCurrentAuthors(
+    ports,
+    members.filter(
+      ({ approved, current }) =>
+        statesPokemonSpecies(current) && identifiesSameProduct(approved.normalized, current.normalized),
+    ),
+  );
+  return publishPokemonEnglishName({
+    deps: ports.deps,
+    catalogItemId: plan.catalogItemId,
+    cards: authors.map(({ revision }) => revision),
+    context: unit.context,
+  });
 }
 
 /**
@@ -1845,6 +1890,7 @@ type MemberRevisions = Readonly<{ approved: SourceObservationState; current: Sou
 async function resolveMemberRevisions(
   eventStore: EventStore,
   snapshot: CatalogMergeCandidateReviewSnapshot,
+  readsPayload: (revision: SourceObservationState) => boolean = () => false,
 ): Promise<readonly MemberRevisions[]> {
   const revisions: MemberRevisions[] = [];
   for (const member of snapshot.membership) {
@@ -1875,8 +1921,8 @@ async function resolveMemberRevisions(
     if (!folded.revisions[approvedIndex]?.normalized) throw blocked("member-revision-missing", member.observationId);
     const revisionAt = async (index: number): Promise<SourceObservationState> => {
       const revision = folded.revisions[index]!;
-      // Only a Magic card's finish is read from the provider payload. See `cardVariantLabel`.
-      if (revision.normalized?.kind !== "magic-card-print") return revision;
+      // Only a Magic card's finish is read from the provider payload here. See `cardVariantLabel`.
+      if (revision.normalized?.kind !== "magic-card-print" && !readsPayload(revision)) return revision;
       try {
         const version = folded.revisionVersions[index]!;
         return { ...revision, sourcePayload: await readPromotionTargetSourcePayload(eventStore, history, version) };

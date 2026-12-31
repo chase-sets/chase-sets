@@ -438,9 +438,9 @@
       "alias_type": "name-equivalent",
       "confidence": "exact",
       "review_status": "accepted",
-      "normalized_alias_text": "unused",
+      "normalized_alias_text": "cacnea",
       "catalog_item_id": "i_alias_ja",
-      "alias_text": "Unused"
+      "alias_text": "Cacnea"
     },
     {
       "alias_language_code": "en",
@@ -949,7 +949,7 @@
     {
       "catalogItemId": "i_alias_ja",
       "languageCode": "ja",
-      "title": "サボネア",
+      "title": "Cacnea (サボネア)",
       "subtitle": "sub",
       "templateKey": "fallback",
       "templateTargetKind": "global",
