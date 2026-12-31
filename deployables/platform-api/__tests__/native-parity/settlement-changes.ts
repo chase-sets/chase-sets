@@ -1,3 +1,4 @@
+import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import type { Ask } from "./compare";
@@ -38,6 +39,24 @@ export const ready: Row = {
   fees_collector: "application",
   requirements_collector: "stripe",
   updated_at: ago(hour),
+};
+
+/** What the setup's own stream says when its page is this. */
+export const recordedAs = (page: Row) => {
+  const { missing_requirements: missing, advisory_requirements: advisory, updated_at: recordedAt, ...rest } = page;
+  const named = Object.entries(rest).map(([name, value]) => [
+    name.replace(/_(?<letter>[a-z])/gu, (_, letter: string) => letter.toUpperCase()),
+    value,
+  ]);
+  return {
+    ...(Object.fromEntries(named) as JsonObject),
+    missingRequirements: JSON.parse(String(missing)) as string[],
+    advisoryRequirements: JSON.parse(String(advisory)) as string[],
+    previousStatus: "not-started",
+    disabledReason: null,
+    requirementsDeadline: null,
+    recordedAt: String(recordedAt),
+  };
 };
 
 /** The setup of one account through every state, on the pages that tell of it. */

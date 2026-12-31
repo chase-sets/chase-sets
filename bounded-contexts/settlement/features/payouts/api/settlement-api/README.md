@@ -68,8 +68,8 @@ An adjustment is read from a body in `asking.rs`, decided in `adjustment.rs` and
 policies in `rules.rs`. The wallet it moves money in is folded and decided by
 [`fulfillment-source-runner`](../../../wallets/integrations/fulfillment-source/fulfillment-source-runner).
 `signals.rs` counts and logs what was done, as the TypeScript does. A seller's payout account is read from what
-Stripe says in `account.rs`, and looked at again in `setup.rs`. What Stripe reports is read in `webhook.rs` and
-taken in by `reported.rs`, with the rules of
+Stripe says in `account.rs`, and looked at again and stored in `setup.rs`. What Stripe reports is read in
+`webhook.rs` and taken in by `reported.rs`, with the rules of
 [`payout-reconciliation-runner`](../payout-reconciliation-runner), which asks Stripe about the same payouts.
 `notice.rs` tells a seller that their payouts go somewhere else.
 
@@ -140,11 +140,12 @@ For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on tha
 `settlement_payout_reconciliation_job_events` and `settlement_payout_reconciliation_work_units`. Kept
 facts need `SELECT` and `UPDATE` on
 `settlement_wallet_funding_kept_facts`, `INSERT` on `settlement_wallet_funding_kept_fact_actions` and
-`USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`. What Stripe reports
-needs `SELECT`, `INSERT` and `UPDATE` on `settlement_provider_operations`,
-`settlement_provider_idempotency_keys` and `notification_outbox`, `SELECT` and `INSERT` on
-`settlement_money_movement_webhook_events`, `SELECT` on `settlement_work_claims`, and `USAGE` on the sequence
-`notification_outbox_outbox_id_seq`.
+`USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`. Whatever looks at a
+payout account at Stripe, which a preview and a report may do, needs `SELECT`, `INSERT` and `UPDATE` on
+`notification_outbox` and `USAGE` on the sequence `notification_outbox_outbox_id_seq`. What Stripe reports also
+needs `SELECT`, `INSERT` and `UPDATE` on `settlement_provider_operations` and
+`settlement_provider_idempotency_keys`, `SELECT` and `INSERT` on `settlement_money_movement_webhook_events`,
+and `SELECT` on `settlement_work_claims`.
 
 ## What it refuses and what it keeps
 
@@ -203,8 +204,9 @@ Of what a payout would cost:
 3. A setup that is whole but was not looked at for 30 days is looked at first, unless something else about it is
    in the way. Which account Stripe is asked for comes from the seller's own record alone. It has to be the one
    on record and, where Stripe names an owner, the seller's; otherwise nothing is stored.
-4. What Stripe says of it is appended to the seller's own stream at the version that was read, and is what the
-   answer goes by. When Stripe cannot say it, or when another writer was first, the answer has the reason
+4. What Stripe says of it is appended to the seller's own stream, and is what the answer goes by. The version is
+   read before Stripe is asked. When another writer is first, what Stripe said is older than what is on record, so
+   Stripe is asked again, five times in all. After that, or when Stripe cannot say it, the answer has the reason
    `payout-setup-refresh-required`, and it is safe to ask again.
 5. Stored rows, a policy or a month that cannot be read are 500, where the TypeScript answers 400.
 6. Another bank account or card than before starts the day in which no payout may be asked for. No log holds the
@@ -335,13 +337,14 @@ Without either it leaves every report to the TypeScript API, which may know the 
 6. The return is on record before Stripe is asked for it, under one key for good, so that an answer that was lost
    does not return it twice. When Stripe does not return it, or while a worker may still be sending the payout,
    the report is taken in and the wallet waits. The next report or the scheduled check finishes it.
-7. Of an account Stripe is asked how it is now, before anything else. That is stored for the seller who has the
-   account on record, and only when Stripe names nobody else as its owner. When it does, nothing is stored and
-   the report is not wanted again.
-8. Payouts that go somewhere else than before are stored in one transaction with a notice to the seller, by email
-   where there is an address and on the site.
-9. Every append names the version that was read. Whoever was overtaken reads and decides again, five times, but
-   for an account, where Stripe has to send the event again.
+7. Of an account Stripe is asked twice. The first answer only tells whose it is: the seller's who has it on record,
+   unless Stripe names somebody else as its owner. Then nothing is stored and the report is not wanted again. How
+   the account is comes from the second, which is asked for and stored as for a refresh. Reports come in any order,
+   so nothing else that a report says of an account is used, nor when it was sent.
+8. Every append names the version that was read. Whoever was overtaken reads and decides again, five times.
+
+Payouts that go somewhere else than the seller's own events say are stored in one transaction with a notice to the
+seller, by email where there is an address and on the site. Whoever sees it first sends it: a report or a preview.
 
 ## Proof
 

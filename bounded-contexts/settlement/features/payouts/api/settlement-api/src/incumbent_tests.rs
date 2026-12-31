@@ -71,6 +71,7 @@ const ADJUSTMENT_REPORT: &str =
 const READINESS_ROUTES: &str = include_str!("../../../../payout-readiness/api/route.ts");
 const READINESS_QUERIES: &str = include_str!("../../../../payout-readiness/read-model/queries.ts");
 const SETUP_PROGRESS: &str = include_str!("../../../../payout-readiness/domain/setup-progress.ts");
+const READINESS_COMMIT: &str = include_str!("../../../../payout-readiness/api/readiness-commit.ts");
 const READINESS_RUNTIME: &str = include_str!("../../../../payout-readiness/api/runtime.ts");
 const READINESS_DOMAIN: &str = include_str!("../../../../payout-readiness/domain/domain.ts");
 const PAYOUT: &str = include_str!("../../../domain/domain.ts");
@@ -698,19 +699,25 @@ fn the_typescript_is_the_one_this_follows() {
             READINESS_RUNTIME,
             "  function payoutDestinationChange(",
             "\n  }\n",
-            0xbe7a_963d_c3a1_589e,
+            0xf3f8_82ee_d773_3d1d,
         ),
         (
             READINESS_RUNTIME,
-            "  async function recordProviderReadiness(",
-            "\n  }\n",
-            0xb0d2_3746_1575_6c1c,
+            "  function askProvider(",
+            "\n  return {\n    commandHandler,",
+            0x4fb7_1bd7_273a_1eb9,
+        ),
+        (
+            READINESS_COMMIT,
+            "export function createPayoutReadinessCommit(",
+            "",
+            0xf85a_3371_142e_d757,
         ),
         (
             READINESS_RUNTIME,
             "    async refreshProviderReadiness(",
             "\n    async recordProviderReadinessFromWebhook(",
-            0x2eb3_af36_bfea_4791,
+            0xba52_7e3a_8329_e15f,
         ),
         (
             READINESS_RUNTIME,
@@ -788,7 +795,7 @@ fn the_typescript_is_the_one_this_follows() {
             PROVIDER_EVENTS,
             "  async function getCommittedPayout(",
             "\n    async getProviderHealth() {",
-            0xdd65_33bb_087d_6830,
+            0xd18a_3023_76ca_d625,
         ),
         (
             PROVIDER_EVENTS,
@@ -866,19 +873,19 @@ fn the_typescript_is_the_one_this_follows() {
             READINESS_RUNTIME,
             "  async function findCommittedPayoutReadinessByProviderReference(",
             "\n  }\n",
-            0xcc8f_f4a8_f1ca_4f39,
+            0x31cf_59f6_4f32_ba2e,
         ),
         (
             READINESS_RUNTIME,
-            "  async function notifyPayoutDestinationChanged(",
+            "  function payoutDestinationNotice(",
             "\n  }\n",
-            0xa976_e8e3_e05b_c656,
+            0x9de5_2816_ae09_ee81,
         ),
         (
             READINESS_RUNTIME,
             "    async recordProviderReadinessFromWebhook(",
             "\n    },\n",
-            0x9b2a_c83d_c178_8eda,
+            0x9c25_75b2_b63d_9b9c,
         ),
         (
             STRIPE,
