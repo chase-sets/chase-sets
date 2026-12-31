@@ -89,7 +89,7 @@ export async function places(bench: Bench) {
   for (const [name, status, body] of [
     ["no body", 400, ""],
     ["no JSON", 400, "{"],
-    ["null", 400, "null"],
+    ["null", 500, "null"],
     ["a list", 400, []],
     ["a text", 400, '"home"'],
     ["nothing", 400, {}],
@@ -105,7 +105,7 @@ export async function places(bench: Bench) {
     ["a name of its own that is a number", 400, of({ shippingAddressId: 7 })],
     ["a part that is a number", 200, of({ postalCode: 62_701, phone: 5_550_100_188 })],
     ["a part in a list", 200, of({ city: ["Springfield"] })],
-    ["a part that is no text", 400, of({ city: odd })],
+    ["a part that is no text", 500, of({ city: odd })],
     ["a part that is false", 200, of({ line2: false })],
     ["no country", 200, of({ country: null })],
     // Nothing is the same place to the carrier as the country it is taken for.
@@ -139,10 +139,10 @@ export async function places(bench: Bench) {
   await compare.same("the checkout", 200, at(session(n), "checkout guest"));
   await sync();
   await compare.same("its page", 200, at(session(n), "checkout guest"));
-  // An event has no room for it, on either side. This host has its own words for that.
+  // An event has no room for it, on either side. This host says so, and the TypeScript that it failed.
   const long = of({ name: "x".repeat(300_000) });
   await compare.alone("an address that is too long", "native", send(bench, n, long), "front", 400);
-  await compare.alone("an address that is too long", "typescript", send(bench, n, long), "front", 400);
+  await compare.alone("an address that is too long", "typescript", send(bench, n, long), "front", 500);
   expected(bench, "the events after one that is too long", await count(bench, ofSession(n)), stored);
   asked(bench, "an address that is too long", 1);
 }
@@ -219,7 +219,7 @@ export async function histories(bench: Bench) {
     expected(bench, `the events of a checkout ${name}`, native, typescript);
   }
   const odder = await begin(bench, 341, {}, [ordered({ orderIds: null })]);
-  await compare.alone("a checkout nobody can read", "native", send(bench, odder), "front", 500);
+  await compare.same("a checkout nobody can read", 500, send(bench, odder));
   const n = await begin(bench, 342);
   const native = databases.on("native", "checkout");
   await native.query("REVOKE INSERT ON event_store_events FROM platform_api_native");

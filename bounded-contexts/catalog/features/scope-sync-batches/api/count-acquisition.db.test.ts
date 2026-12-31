@@ -115,6 +115,39 @@ describeDb("AC2/AC4 count acquisition durable caps and replica claims", () => {
     });
     return { store, query, send, engine };
   }
+  it("still counts in its billing period what an earlier count capture sent", async () => {
+    const store = createCountStore(pools.catalog, slot, () => now);
+    const startsAt = usagePeriod.startsAt;
+    await store.retainUsage({
+      remainingCredits: 100,
+      totalCredits: 100,
+      observedAt: now,
+      attemptState: "checked",
+      billingPeriod: usagePeriod,
+    } as ProviderUsageSnapshot);
+    const moved = (from: string, by: number) => new Date(Date.parse(from) + by).toISOString();
+    const send = (debitedAt: string, own: object = {}) => ({ category: "usage", debitedAt, status: 200, ...own });
+    const unresolved = { status: undefined };
+    const recent = send(moved(now, -60_000));
+    const save = (runId: string, sends: readonly object[]) =>
+      pools.catalog.query(
+        "INSERT INTO catalog_scope_sync_count_capture_history (run_id,owner_hash,payload) VALUES ($1,'synthetic',$2::jsonb)",
+        [runId, JSON.stringify({ sends })],
+      );
+    // Only what a run said last counts.
+    await save("run-synthetic", [recent, recent, recent]);
+    await save("run-synthetic", [
+      recent,
+      send(startsAt, unresolved),
+      send(moved(startsAt, -1), unresolved),
+      send(moved(startsAt, 1)),
+      send(moved(now, -60_000), { category: "count" }),
+    ]);
+    expect((await store.periodLedger("run-next")).durableCredits).toBe(2);
+    expect((await store.periodLedger("run-synthetic")).durableCredits).toBe(0);
+    await save("run-other", [recent]);
+    expect((await store.periodLedger("run-next")).durableCredits).toBe(3);
+  });
   it("AC4 concurrent staging acquisitions crossing the period cap admit only the in-cap one; U counts each commitment once", async () => {
     const period = {
       startsAt: new Date(Date.parse(now) - 86_400_000).toISOString(),
