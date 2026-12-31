@@ -44,6 +44,15 @@ const CHANGES: &[&str] = &[
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
     "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/channels/connections/{connectionId}/manual-sync/compose",
+    "POST /api/channels/connections/{connectionId}/manual-sync/ingest",
+    "POST /api/channels/connections/{connectionId}/manual-sync/resume-listings",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify",
     "POST /api/marketplace/account/cart",
     "POST /api/marketplace/account/cart/bulk",
     "POST /api/marketplace/account/cart/commands",

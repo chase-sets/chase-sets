@@ -645,8 +645,21 @@ export const nativeApiStagingContexts = {
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
-// there before its entry here goes.
+// there before its entry here goes. A sync by hand is one piece: who reads how it stands may end a pairing.
+export const manualSyncRoutes = [
+  "GET ",
+  "POST /compose",
+  "POST /ingest",
+  "POST /resume-listings",
+  "POST /runs/{runId}/download",
+  "POST /runs/{runId}/release",
+  "POST /runs/{runId}/retry-clamp",
+  "POST /runs/{runId}/upload-attempt",
+  "POST /runs/{runId}/validation-cancelled",
+  "POST /runs/{runId}/verify",
+].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
+  ...manualSyncRoutes,
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",

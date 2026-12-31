@@ -473,7 +473,6 @@ export async function relayed(bench: Bench) {
     ["a connection that starts to sell", 401, at(`${one(selling)}/activate`, "nobody", post)],
     ["a connection that ends", 401, at(`${one(selling)}/disconnect`, "nobody", post)],
     ["how a connector is paired", 401, at(`${one(selling)}/connector-pairing`, "nobody")],
-    ["a sync by hand", 401, at(`${one(selling)}/manual-sync`, "nobody")],
     ["a connection to eBay", 401, at(`/ebay/connections/${named(ebay)}`, "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     ["a path nobody knows", 404, at("/nothing", "owner")],

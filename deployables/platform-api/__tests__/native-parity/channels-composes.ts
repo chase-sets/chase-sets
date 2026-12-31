@@ -44,7 +44,7 @@ type Change = Readonly<{
 }>;
 
 let last = 20_000;
-let made = 5_000;
+let made = 6_000;
 /** Changes that wait for a connection, of which the last one here has waited longest. */
 async function wants(bench: Bench, connection: number, changes: readonly Change[]) {
   const listings: number[] = [];
@@ -68,11 +68,6 @@ async function wants(bench: Bench, connection: number, changes: readonly Change[
         ...change.own,
       },
     });
-    for (const side of sides)
-      await insert(bench.databases.on(side, context), "channel_outbound_lanes", {
-        connection_id: named(connection),
-        channel_listing_id: onChannel(n),
-      });
   }
   await align(bench);
   return listings;

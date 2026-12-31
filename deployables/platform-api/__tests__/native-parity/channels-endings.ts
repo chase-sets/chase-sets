@@ -57,6 +57,10 @@ export async function wished(bench: Bench, connection: number, n: number, { chan
       source_global_position: row.global_position,
     }));
     await insert(db, "channel_outbound_operations", { ...own, ...first });
+    await insert(db, "channel_outbound_lanes", {
+      connection_id: named(connection),
+      channel_listing_id: onChannel(n),
+    });
     if (next === "waits") await insert(db, "channel_outbound_operations", { ...waiting, ...second });
     await insert(
       db,

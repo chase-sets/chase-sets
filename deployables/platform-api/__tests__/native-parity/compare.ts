@@ -198,6 +198,8 @@ const parse = JSON.parse as (
  */
 export function readable(text: string): string {
   const revive = (key: string, value: unknown, { source }: Readonly<{ source?: string }>) => {
+    // How long a claim still lasts, which goes on between two answers.
+    if (key === "leaseCountdownMs" && Number(value) > 0) return "some time left";
     if (typeof value === "number") return `number ${source}`;
     if (key === "nextCursor" && typeof value === "string")
       return parse(Buffer.from(value, "base64url").toString("utf8"), revive);

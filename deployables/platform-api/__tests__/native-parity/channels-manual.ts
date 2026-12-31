@@ -139,10 +139,11 @@ export async function connect(bench: Bench, n: number, then: readonly string[] =
   const createdAt = "2026-06-01T12:00:00.000Z";
   const connectionId = named(n);
   const base = { providerKey: "tcgplayer", environment: "production", createdAt } as const;
+  const bindings = [{ storageLocationId: id("loc", 1), revision: 1 }];
   const events: readonly Event[] = [
     ["channels.connection.connected", { ...base, connectionId, accountId: accounts.owner }],
     ...then.map((kind) => {
-      const more = kind === "activated" ? { credentialReference: null, bindings: [] } : {};
+      const more = kind === "activated" ? { credentialReference: null, bindings } : {};
       return [`channels.connection.${kind}`, { connectionId, ...more }] as const;
     }),
   ];
@@ -155,7 +156,7 @@ export async function connect(bench: Bench, n: number, then: readonly string[] =
     created_at: createdAt,
     created_at_instant: createdAt,
     credential_reference: null,
-    bindings: [],
+    bindings,
     projection_updated_at: ago(day),
     last_stream_version: events.length,
   };

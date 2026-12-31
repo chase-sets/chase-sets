@@ -23,6 +23,7 @@ const back = (
 
 type Panel = Readonly<{
   actions: readonly string[];
+  leaseCountdownMs: number | null;
   listingsPaused: boolean;
   inboundCoverage: Readonly<{ reason: string | null }>;
   verificationCandidate: Readonly<{ parsedRowCount: number }> | null;
@@ -38,6 +39,8 @@ async function shows<Told>(
 ): Promise<Answers> {
   const answers = await bench.compare.same(`${name}, ${door}`, 200, ask, { door });
   expected(bench, name, answers.native, () => told(answers.native.json<Panel>()), right);
+  const [one, other] = sides.map((side) => answers[side].json<Panel>().leaseCountdownMs);
+  if (Math.abs(Number(one) - Number(other)) > 5_000) bench.compare.note(name, `has ${one} and ${other} ms left`);
   return answers;
 }
 const actions = ({ actions }: Panel) => actions;
@@ -409,9 +412,9 @@ export async function races(bench: Bench) {
   await crowd(bench, "many who put listings back", [200], asks, () => 0);
   await paused.holds(bench, "many who put listings back", of, "released", 0);
   await align(bench);
-  const { selling, ebay, setup, gone, quiet, elsewhere } = connections;
-  for (const connection of [ebay, setup, gone, quiet, elsewhere])
+  const { selling, ebay, setup, gone, quiet, elsewhere, resting } = connections;
+  for (const connection of [selling, ebay, setup, gone, quiet, elsewhere])
     await bench.compare.same(`the sync of connection ${connection}`, 200, panel(bench, connection));
   // Its pairing is over, and has no events to end it by.
-  await bench.compare.same("a pairing without its events", 503, panel(bench, selling));
+  await bench.compare.same("a pairing without its events", 503, panel(bench, resting));
 }
