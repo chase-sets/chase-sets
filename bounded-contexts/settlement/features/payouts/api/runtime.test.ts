@@ -1404,12 +1404,12 @@ describe("settlement payout runtime", () => {
     expect(preview.can_request).toBe(false);
     expect(preview.unavailable_reasons).toContain("payout-destination-cooling-period");
     await expect(payouts.requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context)).rejects.toThrow(
-      "Confirm it is you before requesting a payout",
+      "You can request a payout once the waiting period ends.",
     );
     // Requests used to accept a token here. A client that still sends one waits like everybody else.
     const oldClient = { accountId: "acc_seller", amount: "12.50", sensitiveActionToken: "synthetic" } as never;
     await expect(payouts.requestPayout(oldClient, context)).rejects.toThrow(
-      "Confirm it is you before requesting a payout",
+      "You can request a payout once the waiting period ends.",
     );
     vi.setSystemTime(new Date("2026-06-03T09:00:00.000Z"));
     await expect(payouts.requestPayout(oldClient, context)).resolves.toMatchObject({

@@ -798,7 +798,7 @@ export function createPayoutRequestLifecycle(
           reason: `Payout destination changed within cooling period ending ${coolingWindowEndsAt}.`,
         });
         throw new SettlementDomainError(
-          "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
+          "Your payout destination changed recently. You can request a payout once the waiting period ends.",
         );
       }
       const riskSummary = await getAccountPayoutRiskSummary(deps.db, params.accountId);

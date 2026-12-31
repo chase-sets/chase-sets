@@ -60,7 +60,7 @@ function errorMessage(error: unknown) {
 
 function validationErrorCode(error: unknown) {
   const message = errorMessage(error);
-  return message.includes("Confirm it is you before requesting a payout") ? "step_up_required" : "validation_failed";
+  return message.includes("Your payout destination changed recently.") ? "step_up_required" : "validation_failed";
 }
 
 function validationErrorMessage(error: unknown) {
