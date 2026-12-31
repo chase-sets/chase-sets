@@ -381,8 +381,8 @@ The four texts are the terms of service, the privacy policy, the seller agreemen
    authority. The body is `{}`. A text that is not in force is 409 `invalid_transition`, and one that somebody else
    changed meanwhile `activation_concurrency_conflict`.
 3. Neither a guest nor the system agrees to anything: 403 `consent_shared_principal_forbidden`.
-4. A history of a text that cannot be read is 503 `activation_unavailable`. The TypeScript names in some cases what is
-   wrong with it, with 409.
+4. A history of a text that cannot be read is 503 `activation_unavailable`, and one that is too long is 409
+   `history_too_long`. Nothing is stored then.
 
 ## What an account may do beyond its role
 
