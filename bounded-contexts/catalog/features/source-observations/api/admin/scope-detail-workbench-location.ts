@@ -229,15 +229,15 @@ function setScopeHierarchy(searchParams: URLSearchParams, scope: CatalogScopeDet
   }
 }
 
-// A stored name is only trimmed, and the workbench refuses a line break inside one. Other
-// repeated spaces stay, because provider rows are matched to the set by its exact name.
-function onOneLine(value: string): string {
-  return value.trim().replace(/\s*[\r\n]\s*/g, " ");
-}
-
 function setNullable(searchParams: URLSearchParams, key: string, value: string | null | undefined): void {
   const normalized = value ? onOneLine(value) : null;
   if (normalized) {
     searchParams.set(key, normalized);
   }
+}
+
+// A stored name is only trimmed, and the workbench refuses a line break inside one. Other
+// repeated spaces stay, because provider rows are matched to the set by its exact name.
+function onOneLine(value: string): string {
+  return value.trim().replace(/\s*[\r\n]\s*/g, " ");
 }
