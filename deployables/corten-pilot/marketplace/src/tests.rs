@@ -39166,7 +39166,7 @@ async fn ebay_stock_suggests_the_card_of_the_set_and_language_a_title_says() {
         assert!(text(&html).contains(line), "{key}: {}", text(&html));
         assert!(stock_chosen(&html).is_empty(), "nothing is chosen for the seller: {html}");
         // The sets are read once, and not at all when no result has the title's number.
-        let reads = pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path == CARD_SETS).count();
+        let reads = pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path.starts_with(CARD_SETS)).count();
         assert_eq!(reads, usize::from(key != "number"), "{key}");
     }
     // The seller's own words are searched as they are.
