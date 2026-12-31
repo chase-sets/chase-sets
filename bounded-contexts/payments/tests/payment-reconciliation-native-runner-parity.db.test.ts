@@ -1422,8 +1422,8 @@ it.skipIf(!config)(
         await begin("typedcard", card);
         expect(types(create()[3]!)).toEqual(["card", "link"]);
         await begin("untyped", card);
-        const [, endpoint, , named] = create();
-        const bodyText = named!.replace(/&allowed_payment_method_types[^&]*/gu, "");
+        const [, endpoint, , typed] = create();
+        const bodyText = typed!.replace(/&allowed_payment_method_types[^&]*/gu, "");
         expect(types(bodyText)).toEqual([]);
         await recorded(
           "untyped",
