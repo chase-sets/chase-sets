@@ -222,7 +222,7 @@ async fn a_charge_says_which_payment_it_was_and_what_became_of_it() {
     });
     let warning = json!({ "id": "issfr_1", "charge": "ch_1", "actionable": false });
     let kind = "radar.early_fraud_warning.created";
-    let (event, asked) = completed(kind, warning, &[charge.clone()]).await;
+    let (event, asked) = completed(kind, warning, std::slice::from_ref(&charge)).await;
     assert_eq!(asked, ["GET /v1/charges/ch_1"]);
     assert_eq!(
         (&*event.reference, event.payment.as_deref()),
@@ -231,7 +231,7 @@ async fn a_charge_says_which_payment_it_was_and_what_became_of_it() {
     assert_eq!(event.suspicion.unwrap().is_disputed, Some(true));
 
     let refund = json!({ "id": "re_1", "charge": "ch_1", "payment_intent": "pi_1" });
-    let (event, _) = completed("refund.created", refund, &[charge.clone()]).await;
+    let (event, _) = completed("refund.created", refund, std::slice::from_ref(&charge)).await;
     assert_eq!(event.refund.unwrap().total, Some(300.0));
     let whole =
         json!({ "id": "re_1", "charge": "ch_1", "payment_intent": "pi_1", "amount_refunded": 5 });
@@ -241,7 +241,12 @@ async fn a_charge_says_which_payment_it_was_and_what_became_of_it() {
     );
 
     let dispute = json!({ "id": "dp_1", "charge": "ch_1" });
-    let (event, _) = completed("charge.dispute.created", dispute, &[charge.clone()]).await;
+    let (event, _) = completed(
+        "charge.dispute.created",
+        dispute,
+        std::slice::from_ref(&charge),
+    )
+    .await;
     assert_eq!((event.kind, &*event.reference), (Kind::Intent, "pi_1"));
 
     let paid = json!({ "id": "pi_1", "latest_charge": "ch_1", "metadata": { "saved_payment_consent_id": "con_1" } });
