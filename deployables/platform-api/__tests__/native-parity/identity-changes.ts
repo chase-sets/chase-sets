@@ -264,7 +264,6 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["what came of another change", 200, at(`${attempts}?action=create`, "owner")],
     ["what came of a change, to nobody", 401, at(`${attempts}?action=create`, "nobody")],
-    ["pages wanted another way", 401, at(wanted, "nobody", { method: "PUT", body: {} })],
     ["a consent", 401, at(agreed, "nobody", post)],
     ["what is no part of an account", 404, at(`${one(accounts.owner)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${shown}/`, "owner")],

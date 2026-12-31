@@ -10,6 +10,7 @@ import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase
 import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { parseCapabilityAdministrationAuthority } from "@chase-sets/identity/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
@@ -107,7 +108,14 @@ export function composeTypeScriptApi(
     controlPlane,
     workSignalStore,
     hostPorts: {
-      capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+      capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(
+        process.env.SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON,
+        {
+          environment: "test",
+          deploymentInstance: process.env.CHASE_SETS_DEPLOYMENT_INSTANCE,
+          implementationSha: process.env.CHASE_SETS_IMPLEMENTATION_SHA,
+        },
+      ),
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: stripe
