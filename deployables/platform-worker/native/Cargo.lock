@@ -3365,6 +3365,7 @@ dependencies = [
  "chase-sets-support-request-page-runner",
  "chase-sets-support-return-label-runner",
  "chase-sets-support-shipment-source-runner",
+ "chase-sets-worker-settings",
  "getrandom 0.4.4",
  "libc",
  "serde_json",
@@ -4166,6 +4167,10 @@ dependencies = [
  "tokio-postgres",
  "url",
 ]
+
+[[package]]
+name = "chase-sets-worker-settings"
+version = "0.1.0"
 
 [[package]]
 name = "chrono"

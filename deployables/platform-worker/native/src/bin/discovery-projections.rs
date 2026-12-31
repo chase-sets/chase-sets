@@ -73,6 +73,8 @@ mod pipe;
 mod reach;
 #[path = "../projections/schedule.rs"]
 mod schedule;
+#[path = "../projections/worker.rs"]
+mod worker;
 use chase_sets_platform_worker::{jobs, shared};
 #[cfg(test)]
 #[path = "../projections/tests.rs"]

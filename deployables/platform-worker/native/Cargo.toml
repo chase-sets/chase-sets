@@ -280,6 +280,7 @@ discovery-projections = [
     "dep:chase-sets-support-request-page-runner",
     "dep:chase-sets-support-return-label-runner",
     "dep:chase-sets-support-shipment-source-runner",
+    "dep:chase-sets-worker-settings",
     "dep:getrandom",
     "dep:libc",
     "dep:tokio",
@@ -587,6 +588,7 @@ chase-sets-google-merchant = { path = "../../../infrastructure/google-merchant/n
 chase-sets-object-storage = { path = "../../../infrastructure/object-storage/native", optional = true }
 chase-sets-ses-email = { path = "../../../infrastructure/ses-email/native", optional = true }
 chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native", optional = true }
+chase-sets-worker-settings = { path = "../../../infrastructure/platform-runtime/native-worker-settings", optional = true }
 serde_json = "1"
 
 # A Windows development machine serves the host on owner-only named pipes.
