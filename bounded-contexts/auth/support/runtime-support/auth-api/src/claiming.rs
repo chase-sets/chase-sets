@@ -15,6 +15,7 @@ use crate::{
     secrets,
     sites::Site,
     starting::{Given, Lifetimes, Proven, is_unavailable},
+    switched_off,
 };
 use chase_sets_api_mounts::{
     Answer, Commits, Failed, coerce,
@@ -29,6 +30,8 @@ use url::Url;
 
 pub const NO_LINK: &str = "Claim link is invalid or expired.";
 pub const OTHER_EMAIL: &str = "Passkey challenge does not match this email.";
+/// What a sign-in with a link to an address begins with.
+const BY_LINK: &str = "magic-link";
 /// Where a link leads whose page names no site.
 const SITE: &str = "https://chasesets.com";
 const PROJECTION: &str = "auth-guest-checkout-claim-link-notification-intent";
@@ -174,7 +177,7 @@ pub async fn by_token(
         settles: false,
         selection: None,
     };
-    let of = (guest.account.as_str(), evidence, "magic-link");
+    let of = (guest.account.as_str(), evidence, BY_LINK);
     let given = claim(changes, lifetimes, &identity, of).await?;
     guest.end(db).await?;
     changes.commits.put_first(&theirs);
@@ -258,6 +261,11 @@ pub async fn by_link(
     {
         return Ok(passwords::unavailable());
     }
+    if let Some(known) = &known
+        && switched_off::is_off(with.identity, &known.id, BY_LINK).await?
+    {
+        return Ok(no_link());
+    }
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
     let identity = ForAuth::new(with.identity, changes.marketplace, trace, &theirs);
     let (user, stands) = match known {
@@ -286,7 +294,7 @@ pub async fn by_link(
         settles: stands.has_ended,
         selection: None,
     };
-    let of = (account, evidence, "magic-link");
+    let of = (account, evidence, BY_LINK);
     let given = claim(changes, lifetimes, &identity, of).await?;
     guests::end_all(db, account).await?;
     changes.commits.put_first(&theirs);
