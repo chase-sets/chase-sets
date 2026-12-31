@@ -253,8 +253,9 @@ impl Items for World {
 impl Ids for World {
     type Error = Refusal;
 
-    async fn id(&mut self, _: Table, key: &str) -> Result<Option<String>, Refusal> {
-        Ok(Some(format!("id-{key}")))
+    async fn active(&mut self, keys: &[(Table, &str)]) -> Result<Vec<Option<String>>, Refusal> {
+        let ids = keys.iter().map(|(_, key)| Some(format!("id-{key}")));
+        Ok(ids.collect())
     }
 }
 
