@@ -672,12 +672,12 @@ describe("product measure runtime", () => {
 
     // A game's own form has a size only where its maker states one.
     const listed = ["commander-deck", "bundle", "starter-kit", "starter-deck", "trove", "gift-set"];
-    for (const [game, blueprintId, categoryId, sized] of [
-      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts, []],
+    for (const [game, blueprintId, categoryId, sized = [] as string[]] of [
+      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts],
       ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, listed.slice(0, 3)],
-      ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts, []],
+      ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts],
       ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts, listed.slice(3)],
-      ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts, []],
+      ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts],
     ] as const) {
       const other = { fieldId: fields.releaseYear, value: 2024 };
       const fieldId = fields.sealedProductForm;
