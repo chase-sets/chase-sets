@@ -56,10 +56,12 @@ describe("product measure seed", () => {
           })),
         name,
       ).toEqual(
-        [["booster-pack", 0.9] as const, ["booster-box", 27] as const, ...(listed[name] ?? [])].map(([value, weight]) => ({
-          matchFieldValues: [{ fieldId: fields.sealedProductForm, value }],
-          unitWeightOunces: weight,
-        })),
+        [["booster-pack", 0.9] as const, ["booster-box", 27] as const, ...(listed[name] ?? [])].map(
+          ([value, weight]) => ({
+            matchFieldValues: [{ fieldId: fields.sealedProductForm, value }],
+            unitWeightOunces: weight,
+          }),
+        ),
       );
       // A profile that asked for the Blueprint alone would size every sealed product alike.
       for (const { key, matchFieldValues, matchCategoryIds } of matching)

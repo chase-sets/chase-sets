@@ -685,7 +685,13 @@ describe("product measure runtime", () => {
         expect(await measured(blueprintId, categoryId, [other, { fieldId, value: form }]), `${game} ${form}`).toEqual([
           `${game}-${form}:v1`,
         ]);
-      for (const form of ["deck", "theme-deck", "sealed-product", null, ...listed.filter((form) => !sized.includes(form))])
+      for (const form of [
+        "deck",
+        "theme-deck",
+        "sealed-product",
+        null,
+        ...listed.filter((form) => !sized.includes(form)),
+      ])
         expect(await measured(blueprintId, categoryId, [{ fieldId, value: form }]), `${game} ${form}`).toEqual([]);
       expect(await measured(blueprintId, categoryId, [other]), game).toEqual([]);
     }
