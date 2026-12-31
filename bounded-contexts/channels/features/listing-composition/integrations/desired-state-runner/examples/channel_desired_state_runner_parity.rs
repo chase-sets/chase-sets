@@ -109,6 +109,7 @@ async fn probe(data: Value) -> Option<String> {
                     GroupRecovery::Completed { members: m } => format!("completed{}", members(m)),
                 },
                 Err(Error::State) => "recovery stalled".into(),
+                Err(Error::Waiting) => "recovery waits".into(),
                 Err(Error::Database) => "recovery database error".into(),
                 Err(Error::Generation) => "recovery generation refused".into(),
                 Err(_) => "recovery refused".into(),

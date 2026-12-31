@@ -150,12 +150,12 @@ export function createNativeProjectionSchedule(
   }
 
   /** With how far the group got as last told, by which the alert tells a slow one from a stuck one. */
-  function passFailed(group: Group) {
-    tell(() => group.onPass?.("failed", (group.observed?.status ?? group.dispatch.group.getStatus()).subscriptions));
+  function passed(group: Group, step: "completed" | "failed") {
+    tell(() => group.onPass?.(step, (group.observed?.status ?? group.dispatch.group.getStatus()).subscriptions));
   }
 
   function fail(group: Group, failure: PassFailure) {
-    if (failure.stage !== "readiness") passFailed(group);
+    if (failure.stage !== "readiness") passed(group, "failed");
     tell(() => group.onFailure(failure));
   }
 
@@ -169,7 +169,7 @@ export function createNativeProjectionSchedule(
         return tell(() => group.onRecovery?.(outcome, new ProjectionRebuildBlockedError(status)));
       }
       case "failed":
-        passFailed(group);
+        passed(group, "failed");
         return tell(() => group.onRecovery?.(outcome, new Error(String(reason))));
       default:
         throw new Error("Unknown schedule recovery.");
@@ -216,7 +216,7 @@ export function createNativeProjectionSchedule(
       case "status":
         return observe(group, event.status as ContextProjectionGroupStatus);
       case "completed":
-        return tell(() => group.onPass?.("completed"));
+        return passed(group, "completed");
       case "failed":
         if (!STAGES.has(String(event.stage)) || !CAUSES.has(String(event.cause)))
           throw new Error("Unknown schedule failure.");
