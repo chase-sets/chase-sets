@@ -1,6 +1,7 @@
 use super::*;
 use crate::tests::{bind_test, connect, unbind};
 use chase_sets_projection_schedule::postgres::{Address, Context, Control};
+use std::collections::HashSet;
 use tokio::io::{AsyncRead, ReadHalf, WriteHalf};
 
 const ATTESTED: &str = "fingerprint fixture\n";
