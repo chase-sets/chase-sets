@@ -26,6 +26,7 @@ export const paths = {
   file: "experience/platform-feedback/export",
   prompt: "experience/platform-feedback/prompt",
   terms: "platform/commercial-terms-attention",
+  docs: "platform/public-doc-reviews",
   runs: "platform/insights/ops/reconciliation-runs",
   limits: "platform/rate-limit-policy",
   deadlines: "platform/support-deadline-policy",

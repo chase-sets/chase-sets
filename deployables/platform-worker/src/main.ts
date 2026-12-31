@@ -18,7 +18,11 @@ import {
 } from "@chase-sets/marketplace/server";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
+import {
+  createChannelsWorkerExternalChannelSaleCanceller,
+  createChannelsWorkerExternalChannelSaleRecorder,
+  isChannelsServices,
+} from "@chase-sets/channels/server";
 import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
   collectNotificationOutboxContextNames,
@@ -456,7 +460,10 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       // Closing an account here ends its TCGplayer extension's grant in Auth.
       connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
-        ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
+        ? {
+            channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace),
+            channelSaleCanceller: createChannelsWorkerExternalChannelSaleCanceller(pools.inventory, pools.marketplace),
+          }
         : {}),
       // Each automatic TCGplayer Live export is checked as an Inventory import that is never applied,
       // and the SKUs it lists are linked once the seller's connector can read them.
@@ -698,9 +705,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
   // only with the job that settles wallet fundings.
   prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
-  // Whether sellers may ask for custom labels on their eBay listings, as this worker's own Channels
-  // is told; the host is told only with the job that gives them.
-  ebayListingLabels: config.ebayListingLabelsEnabled,
+  // What sellers may do with the eBay listings they have, as this worker's own Channels is told;
+  // the host is told each only with the job that works by it.
+  ebayListings: { labels: config.ebayListingLabelsEnabled, stock: config.ebayListingStockEnabled },
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,

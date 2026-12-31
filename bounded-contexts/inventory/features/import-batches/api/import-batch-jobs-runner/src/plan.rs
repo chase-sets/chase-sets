@@ -5,7 +5,11 @@
 use crate::{commit::made, snapshot::Mode};
 use chase_sets_inventory_order_reservation_runner::stock::whole;
 use chase_sets_projection_runner::Fact;
-use std::{collections::HashMap, fmt::Display, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Display,
+    sync::Arc,
+};
 
 /// The item, Product and location that a row stocks.
 pub type Target = [String; 3];
@@ -187,6 +191,52 @@ fn together(rows: &[&Setting], file: usize, mut entries: Vec<Entry>) -> Plan {
     }
 }
 
+/// A row that its plan refuses, and the plan's words for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unclear {
+    pub row: String,
+    pub message: String,
+    pub graded: Option<String>,
+}
+
+impl Unclear {
+    /// The row and what its seller reads, given which rows are of graded cards.
+    pub fn said(self, graded: &HashSet<String>) -> (String, String) {
+        let own = self.graded.filter(|_| graded.contains(&self.row));
+        (self.row, own.unwrap_or(self.message))
+    }
+}
+
+/// The rows not imported yet that can't say how much stock to set, given a file's rows
+/// by their numbers. The stocks are in the order the file first names them.
+pub fn unclear(file: &[(Target, Setting)], stock: &HashMap<Target, Vec<Entry>>) -> Vec<Unclear> {
+    let mut targets = Vec::new();
+    let mut settings: HashMap<&Target, Vec<Setting>> = HashMap::new();
+    for (target, setting) in file {
+        let same = settings.entry(target).or_default();
+        if same.is_empty() {
+            targets.push(target);
+        }
+        same.push(setting.clone());
+    }
+    let mut unclear = Vec::new();
+    for target in targets {
+        let rows = &settings[target];
+        let stock = stock.get(target).map(Vec::as_slice).unwrap_or_default();
+        let mut plans = plan(rows, stock);
+        for row in rows.iter().filter(|row| !row.imported) {
+            if let Some(Plan::Refuse { message, graded }) = plans.remove(&row.id) {
+                unclear.push(Unclear {
+                    row: row.id.clone(),
+                    message,
+                    graded,
+                });
+            }
+        }
+    }
+    unclear
+}
+
 /// The entry an Add row changes, or none for one that makes its own, or what the
 /// seller reads where it can do neither.
 pub fn add(entries: &[Entry], delta: i64, card: bool) -> Result<Option<&Entry>, String> {
@@ -277,7 +327,7 @@ pub fn current(history: &[Fact], item: &str, account: &str) -> Option<Current> {
 const ONE_CARD_OF_SEVERAL: &str = "This row is one graded card, but your stock entry holds more than one. This row was not imported. Change the stock from the item's stock page.";
 const SEVERAL_ENTRIES: &str = "You have more than one stock entry for this item at this location, and they don't add up to what this file says. This row was not imported. Change each entry from its stock page.";
 const SEVERAL_ENTRIES_TO_REDUCE: &str = "You have more than one stock entry for this item at this location, and no single one has enough for this row to take away. This row was not imported. Change each entry from its stock page.";
-pub(crate) const NOTHING_ADDED: &str = "This row was not imported, and nothing was added for it.";
+pub const NOTHING_ADDED: &str = "This row was not imported, and nothing was added for it.";
 pub const UNREADABLE: &str = "We can't read this item's stock history, so its stock can't change. This row was not imported. Contact support.";
 const STOCK_CHANGED: &str =
     "Stock changed while this row was importing. It was not imported. Upload this row again.";

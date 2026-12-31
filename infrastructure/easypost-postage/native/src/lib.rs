@@ -207,6 +207,27 @@ pub struct Label {
     pub currency: String,
 }
 
+/// The label on a shipment that a purchase named before it bought (`mapBoughtShipment`).
+/// It is bought whether or not EasyPost has its document or its number yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sold {
+    pub mode: Mode,
+    pub shipment_id: String,
+    pub label_id: String,
+    pub carrier: String,
+    pub service: String,
+    pub document_url: Option<String>,
+    pub tracking: Option<String>,
+    pub tracking_url: Option<String>,
+    /// Its postage and its insurance. None when the postage is no exact amount.
+    pub amount_cents: Option<i64>,
+    pub currency: Option<String>,
+    /// How a refund stands that was asked for since.
+    pub refund: Option<RefundStatus>,
+    /// Whether it has the insurance that was asked for.
+    pub insured: bool,
+}
+
 /// How a label's refund stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refund {
@@ -294,6 +315,16 @@ impl EasyPost {
         }
         let label = label(&shipment, &Value::Null, self.mode)?;
         Ok(label.map_or(Found::Nothing, Found::Label))
+    }
+
+    /// The label on one shipment, if it was bought (`retrieveUspsShipment`). Asking buys
+    /// nothing.
+    pub async fn sold(&self, id: &str, insurance: Option<&str>) -> Result<Option<Sold>, Error> {
+        let (status, body) = self.ask(Method::GET, id, "").await?;
+        if !(200..=299).contains(&status) {
+            return Err(Error::Refused(status));
+        }
+        sold(&body.ok_or(Error::Unreadable)?, insurance, self.mode)
     }
 
     /// The shipment an earlier purchase under this key bought a label for, if there is one.
@@ -620,6 +651,60 @@ fn label(shipment: &Value, chosen: &Value, asked: Mode) -> Result<Option<Label>,
         amount_cents: amount[0].or(amount[1]).and_then(cents),
         currency: of_rate("currency")?.unwrap_or("USD").to_owned(),
     }))
+}
+
+fn sold(shipment: &Value, insurance: Option<&str>, asked: Mode) -> Result<Option<Sold>, Error> {
+    let id = shipment_id(shipment)?;
+    let none = Value::Null;
+    let field = |name| shipment.get(name).unwrap_or(&none);
+    let (label, rate) = (field("postage_label"), field("selected_rate"));
+    if label.is_null() {
+        return Ok(None);
+    }
+    let own = |text: Option<&str>| text.map(str::to_owned);
+    let document_url = match text(label, "label_pdf_url")? {
+        Some(url) => Some(url),
+        None => text(label, "label_url")?,
+    };
+    Ok(Some(Sold {
+        mode: mode(shipment, asked)?,
+        shipment_id: id.to_owned(),
+        label_id: text(label, "id")?.unwrap_or(id).to_owned(),
+        carrier: text(rate, "carrier")?.unwrap_or("USPS").to_owned(),
+        service: text(rate, "service")?.unwrap_or("USPS").to_owned(),
+        document_url: own(document_url),
+        tracking: own(text(shipment, "tracking_code")?.filter(|code| !code.is_empty())),
+        tracking_url: tracking_url(shipment),
+        amount_cents: whole_price(rate.get("rate"), text(shipment, "insurance")?),
+        currency: own(text(rate, "currency")?),
+        refund: refund(shipment)?.map(|refund| refund.status),
+        insured: insurance.is_none_or(|asked| order::insured(asked, shipment)),
+    }))
+}
+
+/// `labelCents`: a label's postage, which has to be an exact amount, and the price of
+/// what it is insured for.
+fn whole_price(rate: Option<&Value>, insured: Option<&str>) -> Option<i64> {
+    let rate = match rate? {
+        Value::String(text) => text.trim().to_owned(),
+        Value::Number(number) => number.to_string(),
+        _ => return None,
+    };
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let (dollars, part) = rate.split_once('.').unwrap_or((&rate, "0"));
+    if dollars.is_empty() || !digits(dollars) || !matches!(part.len(), 1 | 2) || !digits(part) {
+        return None;
+    }
+    let dollars: i64 = dollars.parse().ok()?;
+    let postage = dollars.checked_mul(100)? + format!("{part:0<2}").parse::<i64>().ok()?;
+    let insured = insured.and_then(|text| text.trim().parse::<f64>().ok());
+    let insured = insured.map_or(0.0, |amount| (amount * 100.0).round());
+    let insurance = if insured == 0.0 || !insured.is_finite() {
+        0
+    } else {
+        ((insured / 100.0).ceil() as i64).max(100)
+    };
+    (postage <= 9_007_199_254_740_991).then_some(postage + insurance)
 }
 
 /// An amount in cents, rounded as the incumbent rounds it. None for anything

@@ -7,13 +7,17 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+mod adapters;
 mod commits;
+mod intake;
 mod plans;
 mod rows;
 mod slabs;
 
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const SNAPSHOT: &str = include_str!("../../safe-snapshot.ts");
+const CSV: &str = include_str!("../../../domain/csv.ts");
+const CONFLICTS: &str = include_str!("../../../domain/ebay-import-conflicts.ts");
 const KINDS: &str = include_str!("../../../domain/job-kinds.ts");
 const PROFILES: &str = include_str!("../../../domain/import-source-profiles.ts");
 const PRODUCT: &str = include_str!("../../../domain/product-validation.ts");
@@ -142,6 +146,21 @@ fn the_rules_are_the_incumbent_text() {
             "",
             0xe99d_2a48_c231_c17a,
         ),
+        (SNAPSHOT, "function safeRow", "\n}\n", 0x8682_ad35_6849_32c2),
+        (
+            SNAPSHOT,
+            "export function prepareInventoryImportSnapshot",
+            "export async function loadInventoryImportSnapshotHeader",
+            0x3a3a_79f8_499c_15e7,
+        ),
+        (
+            CSV,
+            "export class ImportCsvError",
+            "function nativeInventoryExportOptionColumns",
+            0x066e_9f01_8e9c_fbee,
+        ),
+        (CSV, "function parseRecords", "", 0x0bc6_a864_dadb_d39a),
+        (CONFLICTS, "", "", 0x9720_112c_52fa_ac16),
         (KINDS, "", "", 0x6b2a_cc1d_2ef0_4dad),
         (PRODUCT, "", "", 0x862e_fc81_2967_b769),
         (REVIEW, "", "", 0x4be1_3a0d_6fb4_2e06),
@@ -241,12 +260,15 @@ fn flat(text: &str) -> String {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn a_query_is_the_incumbent_one() {
-    use crate::postgres::{batch, create, cutover, records, source};
+    use crate::{
+        postgres::{batch, create, cutover, source},
+        statements,
+    };
     let store = batch::STORE
         .replace("::text::numeric", "")
         .replace("::text::timestamptz", "");
     // Of a mapping, the incumbent reads columns that nothing uses.
-    let mapped = &records::BY_SKU[records::BY_SKU.find("FROM").unwrap()..];
+    let mapped = &statements::BY_SKU[statements::BY_SKU.find("FROM").unwrap()..];
     for (text, sql) in [
         (RUNTIME, batch::KEPT),
         (RUNTIME, store.as_str()),
@@ -265,10 +287,10 @@ fn a_query_is_the_incumbent_one() {
     }
     // The incumbent puts these together from parts, so its whole text was hashed. Of
     // its links, all but the columns it reads.
-    let links = &records::LINKS[records::LINKS.find("(state <> 'matching'").unwrap()..];
+    let links = &statements::LINKS[statements::LINKS.find("(state <> 'matching'").unwrap()..];
     for (sql, hash) in [
         (batch::BEGIN, 0x26c9_867d_6fc5_53a6),
-        (batch::COUNTS, 0x9bcc_8d7d_fd5a_7d8f),
+        (statements::COUNTS, 0x9bcc_8d7d_fd5a_7d8f),
         (batch::BATCH, 0x84b6_108c_8f6a_7614),
         (links, 0xa4b7_8f63_4840_1adc),
     ] {
