@@ -4,6 +4,7 @@
 //!
 //! Most of it is personal data. Nothing here may put a value it has read into a failure or a log.
 
+mod accepting;
 mod account_commands;
 mod accounts;
 mod addresses;
@@ -17,17 +18,22 @@ mod commands;
 mod consents;
 mod display;
 mod fences;
+pub mod for_auth;
+mod guests;
 mod history;
 mod hub;
 #[cfg(test)]
 mod incumbent_tests;
 mod invitations;
 mod list;
+mod logins;
 mod members;
 mod memberships;
 mod names;
 mod owners;
 mod preferences;
+mod registering;
+mod registration_consent;
 mod reports;
 mod routes;
 mod shapes;

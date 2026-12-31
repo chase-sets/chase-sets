@@ -266,6 +266,7 @@ export function createOperatorSessionGrants(
             return { outcome: "revoked" as const };
           });
         });
+        if (result instanceof Response) return result;
         return Response.json(result, { headers: { "Cache-Control": "no-store" } });
       } catch (error) {
         const failure =

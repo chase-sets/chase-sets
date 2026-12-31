@@ -575,6 +575,8 @@ export type ProjectionPassStep = "started" | "completed" | "failed" | "ended";
 type ProjectionPassGroup = Readonly<{
   targetContextName: string;
   projectionName: string;
+  /** Its sources do not wait for one another, so a completed pass may leave one of them stuck. */
+  independentSources?: boolean;
   subscriptionRunners: readonly Readonly<{
     order: number;
     getStatus: () => SubscriptionPosition;
@@ -585,6 +587,7 @@ export type SubscriptionPosition = Readonly<{
   initialized: boolean;
   lastGlobalPosition: string;
   sourceHeadGlobalPosition: string;
+  blockedStreamCount?: number;
 }>;
 
 // A failing group is tried again within its backoff (60 s at most) plus one native pass or
@@ -609,13 +612,26 @@ function heldSubscriptionMoved(before: readonly SubscriptionPosition[], after: r
 }
 
 /**
+ * Whether a source of a group with independent sources is stuck: it has a blocked stream,
+ * or did not move between two looks though it was behind. Without an earlier look, being
+ * behind is enough: a pass says nothing about the source it left there.
+ */
+function sourceStuck(before: SubscriptionPosition | undefined, now: SubscriptionPosition) {
+  if ((now.blockedStreamCount ?? 0) > 0) return true;
+  const reached = now.initialized ? BigInt(now.lastGlobalPosition) : 0n;
+  if (!before?.initialized || !now.initialized) return reached < BigInt(now.sourceHeadGlobalPosition);
+  return reached < BigInt(before.sourceHeadGlobalPosition) && reached <= BigInt(before.lastGlobalPosition);
+}
+
+/**
  * Publishes, for each projection group, whether this worker is trying to complete a pass
- * and when it last saw the group progress: a completed pass, or a moved checkpoint. Both
- * are read at export, so a pass that never ends still shows. How long a group has gone
- * without progress is for the alert to work out from their history, which outlives a
- * worker. Call once, after observability has started; the result takes each step of a
- * group's passes by its runner name, and with a failed one where its subscriptions are, in
- * their order, when it is not this worker's runners that read them.
+ * and when it last saw the group progress: a completed pass, or a moved checkpoint. A
+ * group with independent sources completes none and makes no progress while one of them is
+ * stuck, however far the others get. Both are read at export, so a pass that never ends
+ * still shows. How long a group has gone without progress is for the alert to work out from
+ * their history, which outlives a worker. Call once, after observability has started; the
+ * result takes each step of a group's passes by its runner name, and where its subscriptions
+ * are after it, in their order, when it is not this worker's runners that read them.
  */
 export function trackProjectionPasses(
   groups: readonly ProjectionPassGroup[],
@@ -630,6 +646,7 @@ export function trackProjectionPasses(
           target_context: boundedMetricLabel(group.targetContextName),
           projection: boundedMetricLabel(group.projectionName),
         },
+        independentSources: group.independentSources === true,
         subscriptions: [...group.subscriptionRunners].sort((left, right) => left.order - right.order),
         positions: undefined as readonly SubscriptionPosition[] | undefined,
         running: false,
@@ -653,15 +670,22 @@ export function trackProjectionPasses(
     const pass = passes.get(runnerName);
     if (!pass) return;
     pass.running = step === "started";
-    if (step === "completed") {
+    if (step !== "completed" && step !== "failed") return;
+    const before = pass.positions;
+    const look = () => read ?? pass.subscriptions.map((subscription) => subscription.getStatus());
+    let stuck = false;
+    if (pass.independentSources) {
+      pass.positions = look();
+      stuck = pass.positions.some((now, index) => sourceStuck(before?.[index], now));
+    }
+    if (step === "completed" && !stuck) {
       pass.failedAt = Number.NEGATIVE_INFINITY;
       pass.progressedAt = Date.now();
-    } else if (step === "failed") {
-      pass.failedAt = Date.now();
-      const positions = read ?? pass.subscriptions.map((subscription) => subscription.getStatus());
-      if (pass.positions && heldSubscriptionMoved(pass.positions, positions)) pass.progressedAt = Date.now();
-      pass.positions = positions;
+      return;
     }
+    pass.failedAt = Date.now();
+    if (!pass.independentSources) pass.positions = look();
+    if (!stuck && before && heldSubscriptionMoved(before, pass.positions!)) pass.progressedAt = Date.now();
   };
 }
 
