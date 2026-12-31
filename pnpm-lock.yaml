@@ -1225,9 +1225,6 @@ importers:
       '@chase-sets/bounded-context-runtime':
         specifier: workspace:*
         version: link:../../infrastructure/bounded-context-runtime
-      '@chase-sets/catalog-product-line':
-        specifier: workspace:*
-        version: link:../../contracts/catalog-product-line
       '@chase-sets/channels':
         specifier: workspace:*
         version: link:../channels
@@ -1461,8 +1458,6 @@ importers:
         specifier: workspace:*
         version: link:../event-core
 
-  contracts/catalog-product-line: {}
-
   contracts/catalog-seed:
     dependencies:
       '@chase-sets/event-core':
@@ -1490,8 +1485,6 @@ importers:
       vitest:
         specifier: ^4.1.4
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@25.6.2)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1)(vite@8.3.7(@types/node@25.6.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))
-
-  contracts/embedded-surface-theme: {}
 
   contracts/event-core: {}
 
@@ -2535,9 +2528,6 @@ importers:
       '@base-ui/react':
         specifier: ^1.4.1
         version: 1.4.1(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
-      '@chase-sets/embedded-surface-theme':
-        specifier: workspace:*
-        version: link:../../contracts/embedded-surface-theme
       '@chase-sets/primitives':
         specifier: workspace:*
         version: link:../../contracts/primitives
