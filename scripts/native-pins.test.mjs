@@ -62,7 +62,7 @@ const commit = () => {
 const tests = () => readFileSync(path.join(root, TESTS), "utf8");
 function run(...argv) {
   const lines = [];
-  const status = main(argv, { root, log: (line) => lines.push(line) });
+  const status = main(argv, { cwd: path.join(root, "crate"), log: (line) => lines.push(line) });
   return { status, output: lines.join("\n") };
 }
 
@@ -82,10 +82,9 @@ it("hashes as the crates do", () => {
 });
 
 it("says nothing about pins that hold, in each way they are written", () => {
-  expect(run()).toEqual({
-    status: 0,
-    output: "3 pins read, 0 stale. 0 hashes in other shapes are left to the crates' own tests.",
-  });
+  const { status, output } = run();
+  expect(status).toBe(0);
+  expect(output).toMatch(/^3 pins read, 0 stale\.\nNot read: 0 hashes in other shapes, and every SHA-256 pin\./);
 });
 
 it("shows what changed in a pinned passage and writes only the pin that is named", () => {
@@ -93,7 +92,7 @@ it("shows what changed in a pinned passage and writes only the pin that is named
   commit();
   const { status, output } = run();
   expect(status).toBe(1);
-  expect(output).toContain(`${TESTS}:${TOTAL} (line 16)`);
+  expect(output).toContain(`${TESTS}:16:${TOTAL}`);
   expect(output).toContain('rules.ts, from "export function total(" to "\\n}\\n"');
   expect(output).toContain("-  return a + b;\n");
   expect(output).toContain("+  return a - b;");
@@ -144,5 +143,46 @@ it("writes nothing for a hash that never held, or for a pin that is not stale", 
 
 it("counts the hashes it cannot read", () => {
   write(TESTS, crate(`${PINS}\n        ("total", 42, 0x1111_2222_3333_4444),`));
-  expect(run()).toMatchObject({ status: 0, output: expect.stringContaining("3 pins read, 0 stale. 1 hashes") });
+  expect(run()).toMatchObject({
+    status: 0,
+    output: expect.stringContaining("3 pins read, 0 stale.\nNot read: 1 hashes"),
+  });
+});
+
+it("fails when it reads no pin", () => {
+  write(TESTS, crate(""));
+  expect(() => run()).toThrow("No pin was read");
+});
+
+it.each([
+  ["the source", "rules.ts", (text) => write("rules.ts", RULES.replace("a + b", text))],
+  ["the test", TESTS, (text) => write(TESTS, crate(PINS.replace("part(", `${text}(`)))],
+])("reads each pin once and writes nothing while %s is unmerged", (_, file, change) => {
+  git("checkout", "-q", "-b", "branch");
+  change("ours");
+  commit();
+  git("checkout", "-q", "main");
+  change("theirs");
+  write("rules.ts", readFileSync(path.join(root, "rules.ts"), "utf8").replace("a * 2", "a * 3"));
+  commit();
+  git("checkout", "-q", "branch");
+  expect(() => git("merge", "-q", "main")).toThrow();
+  const before = tests();
+  const names = run().output.match(/^crate\S+$/gm);
+  expect(new Set(names).size).toBe(names.length);
+  expect(() => run("--accept", names[0])).toThrow(`${file} has unresolved conflicts. Nothing was written.`);
+  expect(tests()).toBe(before);
+});
+
+it("asks for the line when one hash is pinned twice", () => {
+  const twice = crate(`${PINS}\n        (RULES, "export function total(", "\\n}\\n", ${TOTAL}),`);
+  write(TESTS, twice);
+  write("rules.ts", RULES.replace("a + b", "a - b"));
+  commit();
+  const names = [`${TESTS}:16:${TOTAL}`, `${TESTS}:24:${TOTAL}`];
+  expect(() => run("--accept", `${TESTS}:${TOTAL}`)).toThrow(`Name one:\n${names.join("\n")}`);
+  expect(tests()).toBe(twice);
+  expect(run("--accept", names[1]).output).toBe("Wrote 1 of 2 stale pins.");
+  expect(tests().indexOf(TOTAL)).toBe(twice.indexOf(TOTAL));
+  expect(tests().split(TOTAL)).toHaveLength(2);
 });

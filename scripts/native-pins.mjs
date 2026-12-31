@@ -3,8 +3,9 @@
 // text it ends before, and the FNV-1a 64 hash of what lies between. A stale pin says that TypeScript changed and that
 // the Rust beside it may need the same change, so nothing is written unless a pin is named.
 //
-//   node ./scripts/native-pins.mjs                          report; exit 1 when a pin does not hold
-//   node ./scripts/native-pins.mjs --accept <file>:<hash>   write the new hash of that pin, may be repeated
+//   node ./scripts/native-pins.mjs                                 report; exit 1 when a pin does not hold
+//   node ./scripts/native-pins.mjs --accept <file>:<line>:<hash>   write the new hash of that pin, may be repeated;
+//                                                                  the line may be left out when the hash is there once
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -109,9 +110,9 @@ function createReader(root) {
 
 /** Every pin that can be read, and how many hashes beside them are written in another way. */
 export function readPins(root) {
-  const files = readGitText({ cwd: root, args: ["ls-files", "-z", "--", "*.rs"] })
-    .split("\0")
-    .filter(Boolean);
+  const list = (...args) => readGitText({ cwd: root, args }).split("\0").filter(Boolean);
+  const files = list("ls-files", "-z", "--deduplicate", "--", "*.rs");
+  const unmerged = new Set(list("diff", "-z", "--name-only", "--diff-filter=U"));
   const { read, constant } = createReader(root);
   const pins = [];
   let unread = 0;
@@ -138,6 +139,8 @@ export function readPins(root) {
       const now = found.text === undefined ? undefined : pinHash(found.text);
       // Some whole-file pins carry a label in place of the text they end before.
       const held = now === hash || (start === "" && current !== undefined && pinHash(current) === hash);
+      const conflict = [target, file].find((name) => unmerged.has(name));
+      if (conflict) found.problem = `${conflict} has unresolved conflicts`;
       pins.push({ file, line, at, hash, source: target, from: start, to: end, now, held, ...found });
     }
     if (pins.length > before || text.includes("include_str!")) unread += hashes.length - (pins.length - before);
@@ -149,24 +152,40 @@ function git(root, args, options = {}) {
   return spawnSync("git", args, gitListingOptions({ cwd: root, encoding: "utf8", windowsHide: true, ...options }));
 }
 
-/** The passage as it was in the latest version of its file for which the pin held, also during an unfinished merge. */
-function heldPassage(root, { source, from, to, hash }) {
-  const heads = ["HEAD", "MERGE_HEAD"].filter((head) => git(root, ["rev-parse", "-q", "--verify", head]).status === 0);
-  const log = git(root, ["log", "--full-history", "--format=%H", ...heads, "--", source]).stdout;
-  const commits = log.split("\n").filter(Boolean);
-  const input = commits.map((commit) => `${commit}:${source}\n`).join("");
-  const versions = git(root, ["cat-file", "--batch"], { input, encoding: null, maxBuffer: 2 ** 30 }).stdout;
-  let offset = 0;
-  for (const commit of commits) {
-    const line = versions.indexOf("\n", offset);
-    const size = / blob (\d+)$/.exec(versions.toString("utf8", offset, line))?.[1];
-    offset = line + 1;
-    if (size === undefined) continue;
-    const { text } = passage(versions.toString("utf8", offset, offset + Number(size)).replaceAll("\r", ""), from, to);
-    if (text !== undefined && pinHash(text) === hash) return { commit, text };
-    offset += Number(size) + 1;
-  }
-  return undefined;
+/** Finds a stale pin's passage in the latest version of its file for which it held, also in an unfinished merge. */
+function createHistory(root) {
+  const has = (head) => git(root, ["rev-parse", "-q", "--verify", head]).status === 0;
+  const heads = ["HEAD", "MERGE_HEAD"].filter(has);
+  const shallow = git(root, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true";
+  const histories = new Map();
+  const versionsOf = (source) => {
+    if (histories.has(source)) return histories.get(source);
+    const log = git(root, ["log", "--full-history", "--format=%H", ...heads, "--", source]).stdout;
+    const commits = log.split("\n").filter(Boolean);
+    const input = commits.map((commit) => `${commit}:${source}\n`).join("");
+    const output = git(root, ["cat-file", "--batch"], { input, encoding: null, maxBuffer: 2 ** 30 }).stdout;
+    const versions = [];
+    let offset = 0;
+    for (const commit of commits) {
+      const line = output.indexOf("\n", offset);
+      const size = / blob (\d+)$/.exec(output.toString("utf8", offset, line))?.[1];
+      offset = line + 1;
+      if (size === undefined) continue;
+      versions.push({ commit, source: output.toString("utf8", offset, offset + Number(size)).replaceAll("\r", "") });
+      offset += Number(size) + 1;
+    }
+    histories.set(source, versions);
+    return versions;
+  };
+  return ({ source, from, to, hash, problem }) => {
+    for (const version of versionsOf(source)) {
+      const { text } = passage(version.source, from, to);
+      if (text !== undefined && pinHash(text) === hash) return { commit: version.commit, text, problem };
+    }
+    // Its test may read the passage in another way than this script, so the hash has to come from that test.
+    const never = "no version of that file in this history gives the pinned hash";
+    return { problem: problem ?? (shallow ? `${never}, but this clone is shallow` : never) };
+  };
 }
 
 function difference(before, after) {
@@ -181,30 +200,30 @@ function difference(before, after) {
   }
 }
 
-// Its test may read the passage in another way than this script, so the hash has to come from that test.
-const NEVER_HELD = "no version of that file in this history gives the pinned hash";
-const nameOf = (pin) => `${pin.file}:${pin.hash}`;
+const nameOf = (pin) => `${pin.file}:${pin.line}:${pin.hash}`;
 
-function describe(root, pin) {
+function describe(pin, held) {
   const bounds = `from ${JSON.stringify(pin.from)} to ${pin.to ? JSON.stringify(pin.to) : "the end"}`;
-  const lines = [`${nameOf(pin)} (line ${pin.line})`, `  ${pin.source}, ${bounds}`];
-  const held = heldPassage(root, pin);
-  const problem = pin.problem ?? (held ? undefined : NEVER_HELD);
-  lines.push(problem ? `  ${problem}` : `  now ${pin.now}`);
-  if (held) lines.push(`  last held at ${held.commit.slice(0, 10)}`, difference(held.text, pin.text ?? "").trimEnd());
+  const lines = [nameOf(pin), `  ${pin.source}, ${bounds}`, `  ${held.problem ?? `now ${pin.now}`}`];
+  if (held.commit) {
+    lines.push(`  last held at ${held.commit.slice(0, 10)}`, difference(held.text, pin.text ?? "").trimEnd());
+  }
   return lines.join("\n");
 }
 
 /** Writes the hashes of the named pins, or nothing at all when one of them cannot be taken. */
 export function acceptPins(root, stale, names) {
-  const chosen = names.flatMap((name) => {
-    const named = stale.filter((pin) => nameOf(pin) === name.replaceAll("\\", "/"));
-    if (named.length === 0) throw new Error(`No stale pin is called ${name}.`);
-    for (const pin of named) {
-      const problem = pin.problem ?? (heldPassage(root, pin) ? undefined : NEVER_HELD);
-      if (problem) throw new Error(`${name}: ${problem}. Nothing was written.`);
+  const history = createHistory(root);
+  const chosen = names.map((name) => {
+    const wanted = name.replaceAll("\\", "/");
+    const named = stale.filter((pin) => wanted === nameOf(pin) || wanted === `${pin.file}:${pin.hash}`);
+    if (named.length === 0) throw new Error(`No stale pin is called ${name}. Nothing was written.`);
+    if (named.length > 1) {
+      throw new Error(`${name} is several pins. Nothing was written. Name one:\n${named.map(nameOf).join("\n")}`);
     }
-    return named;
+    const { problem } = history(named[0]);
+    if (problem) throw new Error(`${name}: ${problem}. Nothing was written.`);
+    return named[0];
   });
   for (const file of new Set(chosen.map((pin) => pin.file))) {
     const absolute = path.join(root, file);
@@ -214,21 +233,23 @@ export function acceptPins(root, stale, names) {
     }
     writeFileSync(absolute, text);
   }
-  return chosen.length;
+  return new Set(chosen).size;
 }
 
-export function main(argv, { root = process.cwd(), log = console.log } = {}) {
+export function main(argv, { cwd = process.cwd(), log = console.log } = {}) {
+  const root = readGitText({ cwd, args: ["rev-parse", "--show-toplevel"] }).trim();
   const { accept = [] } = parseArgs({ args: argv, options: { accept: { type: "string", multiple: true } } }).values;
   const { pins, unread } = readPins(root);
+  if (pins.length === 0) throw new Error(`No pin was read in ${root}.`);
   const stale = pins.filter((pin) => !pin.held);
   if (accept.length > 0) {
     log(`Wrote ${acceptPins(root, stale, accept)} of ${stale.length} stale pins.`);
     return 0;
   }
-  for (const pin of stale) log(`${describe(root, pin)}\n`);
-  log(
-    `${pins.length} pins read, ${stale.length} stale. ${unread} hashes in other shapes are left to the crates' own tests.`,
-  );
+  const history = createHistory(root);
+  for (const pin of stale) log(`${describe(pin, history(pin))}\n`);
+  log(`${pins.length} pins read, ${stale.length} stale.`);
+  log(`Not read: ${unread} hashes in other shapes, and every SHA-256 pin. The crates' own tests remain the check.`);
   return stale.length > 0 ? 1 : 0;
 }
 
