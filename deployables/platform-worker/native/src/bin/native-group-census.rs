@@ -11,6 +11,9 @@
 //! reference table it copied with its row count, and each kind of stream it
 //! copied with its event count and how many events the source has gained since
 //! (`later`, null if it could not be counted). No URL, payload, stream or event identifier is ever written.
+// As in the library.
+#![recursion_limit = "256"]
+
 use chase_sets_projection_runner::postgres::{
     Endpoint, Endpoints, Error, GroupRecovered, GroupRecovery, Recovered, Recovery, Request,
     contexts, copy_reference_rows, copy_stream_history, count_stream_history, read_only_sources,
@@ -46,6 +49,10 @@ const REFERENCE: &[(&str, &[&str])] = &[
     ),
     // Its items and their Blueprints come from their own groups, named first.
     ("measure-publish", &["catalog_product_measure_profiles"]),
+    // Which evidence was sent. A report has no account at Stripe, so it stops at a dispute
+    // whose evidence was not. What it is made of comes from payment-orders and
+    // dispute-evidence, which go first.
+    ("dispute-submit", &["payments_provider_idempotency_keys"]),
     // When the worker started label postage.
     (
         "label-postage",
@@ -85,6 +92,22 @@ const HISTORY: &[(&str, &[&str])] = &[
     ),
     (
         "inventory-supply",
+        &[
+            "marketplace.listing-",
+            "marketplace.inventory-listing-capacity-",
+            "marketplace.seller-listing-availability-",
+        ],
+    ),
+    (
+        "channel-sold",
+        &[
+            "marketplace.listing-",
+            "marketplace.inventory-listing-capacity-",
+            "marketplace.seller-listing-availability-",
+        ],
+    ),
+    (
+        "sold-quantity",
         &[
             "marketplace.listing-",
             "marketplace.inventory-listing-capacity-",
@@ -193,6 +216,7 @@ const HISTORY: &[(&str, &[&str])] = &[
     // first. A decision that misses either waits, and is no failure.
     ("cancel-refund", &["payments.payment-", "payments.refund-"]),
     ("support-refund", &["payments.payment-", "payments.refund-"]),
+    ("dispute-submit", &["payments.payment-"]),
 ];
 
 fn history(name: &str) -> &'static [&'static str] {
@@ -562,6 +586,32 @@ async fn census(input: Value) -> Option<Value> {
     )
 }
 
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut input = Vec::new();
+    if io::stdin()
+        .take(INPUT_LIMIT + 1)
+        .read_to_end(&mut input)
+        .is_err()
+        || input.len() as u64 > INPUT_LIMIT
+    {
+        return ExitCode::FAILURE;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(&input) else {
+        return ExitCode::FAILURE;
+    };
+    drop(input);
+    let Some(report) = census(value).await else {
+        return ExitCode::from(2);
+    };
+    let mut out = io::stdout().lock();
+    if serde_json::to_writer(&mut out, &report).is_err() || out.write_all(b"\n").is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -609,7 +659,8 @@ mod tests {
         for name in names.chain(MULTI_GROUPS.iter().map(|g| g.name)) {
             let appends = Selected::find(name).expect(name).appends();
             // These reactions write rows and append no event.
-            let rows_only = ["evidence-erasure", "repricing-signal"].contains(&name);
+            let rows_only =
+                ["evidence-erasure", "repricing-signal", "quantity-claims"].contains(&name);
             assert_eq!(
                 appends && history(name).is_empty(),
                 rows_only,
@@ -678,32 +729,7 @@ mod tests {
         assert_eq!(reference("product-contents").len(), 2);
         assert_eq!(reference("label-postage").len(), 1);
         assert_eq!(reference("measure-publish").len(), 1);
+        assert_eq!(reference("dispute-submit").len(), 1);
         assert!(reference("catalog-item").is_empty());
     }
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
-    std::panic::set_hook(Box::new(|_| {}));
-    let mut input = Vec::new();
-    if io::stdin()
-        .take(INPUT_LIMIT + 1)
-        .read_to_end(&mut input)
-        .is_err()
-        || input.len() as u64 > INPUT_LIMIT
-    {
-        return ExitCode::FAILURE;
-    }
-    let Ok(value) = serde_json::from_slice::<Value>(&input) else {
-        return ExitCode::FAILURE;
-    };
-    drop(input);
-    let Some(report) = census(value).await else {
-        return ExitCode::from(2);
-    };
-    let mut out = io::stdout().lock();
-    if serde_json::to_writer(&mut out, &report).is_err() || out.write_all(b"\n").is_err() {
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
 }

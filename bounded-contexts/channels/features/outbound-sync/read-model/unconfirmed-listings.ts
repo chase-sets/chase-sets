@@ -77,7 +77,7 @@ export type StoppedListing = Readonly<{
   pending: boolean;
   /** Whether it may be sent now. A listing that is not due can still be found applied on Live. */
   due: boolean;
-  /** Where Live would show the stopped change, when it is still the change wanted. */
+  /** Where Live would show a change nobody could confirm, when it is still the change wanted. */
   proof: Readonly<{ operationId: string; externalListingId: string; snapshotId: string }> | null;
 }>;
 
@@ -113,6 +113,7 @@ export async function readStoppedListings(db: PgQueryable, at: string): Promise<
      LEFT JOIN live ON live.connection_id=stopped.connection_id
      LEFT JOIN channel_outbound_operations AS wanted ON wanted.operation_id=stopped.blocked_operation_id
        AND wanted.source_desired_state_sequence=stopped.last_desired_state_sequence
+       AND stopped.blocked_reason='outcome-unknown'
      WHERE ${canContinue} AND (stopped.blocked_reason<>'outcome-unknown'
        OR live.captured_at>=stopped.blocked_at+make_interval(secs=>$6))
      ORDER BY due DESC,md5(stopped.channel_listing_id||$3::timestamptz::text) LIMIT 200`,

@@ -11,9 +11,10 @@ import {
   confirmPasswordCredential,
   getPasswordCredentialByUserId,
   isEndedByFirstProof,
-  lockSignInCredentials,
   readPasswordCredentialForChange,
   replacePasswordCredential,
+  requireLiveSession,
+  stopOtherSignIns,
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { endOtherSignIns } from "./other-sign-ins";
@@ -61,7 +62,8 @@ type PasswordChangeInput = Readonly<{
 /**
  * Sets or changes the password of the person signed in with `actor`'s own
  * Session, then ends their other Sessions. Every step can run again, so the
- * same request finishes a change that stopped part way.
+ * same request finishes a change that stopped part way. Throws
+ * `SessionEndedError` when that Session is no longer signed in.
  */
 export async function changePassword(
   services: Pick<AuthServices, "auth" | "db" | "pool" | "sessions">,
@@ -93,26 +95,31 @@ export async function changePassword(
   }
 
   const credentialId = stored?.credential_id ?? createId("crd");
+  let secretHash: string | null = null;
   if (!alreadyChanged) {
     const weakness = passwordWeakness(input.newPassword);
     if (weakness) return refused(weakness);
-    const secretHash = await services.auth.hashPassword(input.newPassword);
-    const verifiedHash = stored?.secret_hash ?? null;
-    const replaced = await withPgTransaction(
-      services.pool,
-      async (db) => {
+    secretHash = await services.auth.hashPassword(input.newPassword);
+  }
+  const verifiedHash = stored?.secret_hash ?? null;
+  const replaced = await withPgTransaction(
+    services.pool,
+    async (db) => {
+      await requireLiveSession(db, { userId, sessionId });
+      if (secretHash !== null) {
         const signedInAt = input.actor.authenticatedAt ?? null;
         if (!(await replacePasswordCredential(db, { userId, verifiedHash, credentialId, secretHash, signedInAt })))
           return false;
         const change = stored ? "password-changed" : "password-set";
         await enqueueSignInMethodChanged(db, { userId, change, pageOrigin: input.pageOrigin, context: input.context });
-        return true;
-      },
-      // Each statement sees what the change or the first proof it waited for committed.
-      { isolationLevel: "read committed" },
-    );
-    if (!replaced) return refused("password_change_conflict");
-  }
+      }
+      await stopOtherSignIns(db, { userId, sessionId });
+      return true;
+    },
+    // Each statement sees what the change or the first proof it waited for committed.
+    { isolationLevel: "read committed" },
+  );
+  if (!replaced) return refused("password_change_conflict");
 
   const endedSessionCount = await endOtherSignIns(services, { userId, sessionId, context: input.context });
   const credential = await input.identity.enablePasswordCredential({ userId, credentialId });
@@ -126,12 +133,14 @@ function refused(code: PasswordChangeRefusal): PasswordChangeResult {
 /**
  * Puts the password a first proof set aside back in use, for the person signed
  * in with `actor`'s own Session who still knows it. Nothing else changes.
+ * Throws `SessionEndedError` when that Session is no longer signed in.
  */
 export async function confirmPassword(
   services: Pick<AuthServices, "auth" | "db" | "pool">,
   input: Readonly<{ actor: ResolvedActor; password: string }>,
 ): Promise<"confirmed" | "session_required" | "current_password_incorrect"> {
-  if (!currentAuthSessionIdOf(input.actor) || input.actor.agentGrant) return "session_required";
+  const sessionId = currentAuthSessionIdOf(input.actor);
+  if (!sessionId || input.actor.agentGrant) return "session_required";
   const { userId } = input.actor;
   const stored = await getPasswordCredentialByUserId(services.db, userId);
   if (!(await services.auth.verifyPassword(input.password, stored?.secret_hash ?? null)).valid || !stored) {
@@ -141,7 +150,7 @@ export async function confirmPassword(
   const confirmed = await withPgTransaction(
     services.pool,
     async (db) => {
-      await lockSignInCredentials(db, userId);
+      await requireLiveSession(db, { userId, sessionId });
       return (
         !(await isEndedByFirstProof(db, userId, input.actor.authenticatedAt ?? null)) &&
         (await confirmPasswordCredential(db, { userId, verifiedHash: stored.secret_hash }))

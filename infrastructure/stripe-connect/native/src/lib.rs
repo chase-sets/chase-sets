@@ -6,7 +6,9 @@ use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
 
 pub mod creation;
+pub mod disputes;
 pub mod payments;
+pub mod payouts;
 pub mod refunds;
 #[cfg(test)]
 mod tests;
@@ -30,6 +32,88 @@ pub enum Error {
     Refused(u16),
     /// The reply does not say what was asked.
     Unreadable,
+}
+
+/// Why Stripe did not do or say something, and the incumbent's fixed name for that kind of
+/// failure (`payoutReconciliationErrorCode`), which is read from Stripe's words and never
+/// has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fault {
+    pub error: Error,
+    pub class: String,
+}
+
+impl Fault {
+    /// No whole reply came in time (`ProviderTimeoutError`).
+    fn late() -> Self {
+        Self {
+            error: Error::Unreachable,
+            class: LATE.to_owned(),
+        }
+    }
+
+    /// Stripe answered with this status and error
+    /// (`providerFailureCategoryFromStripeError`).
+    fn refused(status: u16, error: &Value) -> Self {
+        let said = ["code", "message"].map(|field| error[field].as_str().unwrap_or_default());
+        let said = said.join(" ").to_lowercase();
+        let named = [
+            ("provider_declined", ["rejected", "rejected"]),
+            ("balance_insufficient", ["balance", "insufficient"]),
+            ("capability_missing", ["capability", "requirement"]),
+            ("authentication", ["api key", "auth"]),
+            ("configuration", ["config", "url"]),
+        ];
+        let named = named
+            .into_iter()
+            .find(|(_, words)| words.iter().any(|word| said.contains(word)));
+        let category = named.map_or_else(|| category(status), |(category, _)| category);
+        Self {
+            error: Error::Refused(status),
+            class: format!("provider:{category}:{status}"),
+        }
+    }
+}
+
+impl From<reqwest::Error> for Fault {
+    fn from(error: reqwest::Error) -> Self {
+        if error.is_timeout() {
+            return Self::late();
+        }
+        Error::Unreachable.into()
+    }
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Refused(status) => Self::refused(status, &Value::Null),
+            Error::Unreachable | Error::Unreadable => Self {
+                error,
+                class: "internal".to_owned(),
+            },
+        }
+    }
+}
+
+impl From<Fault> for Error {
+    fn from(fault: Fault) -> Self {
+        fault.error
+    }
+}
+
+const LATE: &str = "provider:timeout";
+
+/// `providerFailureCategoryFromHttpStatus`.
+fn category(status: u16) -> &'static str {
+    match status {
+        401 | 403 => "authentication",
+        400 | 404 => "configuration",
+        402 => "provider_declined",
+        409 => "capability_missing",
+        429 | 500.. => "provider_unavailable",
+        _ => "unknown",
+    }
 }
 
 /// One Stripe account, by its secret key.
@@ -82,25 +166,36 @@ impl Stripe {
 
     /// Sends a request with the account's key. The reply, not yet read.
     async fn ask(&self, request: RequestBuilder) -> Result<Response, Error> {
-        request
-            .basic_auth(&self.key, Some(""))
-            .header("Stripe-Version", VERSION)
-            .send()
-            .await
-            .map_err(|_| Error::Unreachable)
+        Ok(self.sent(request).await?)
+    }
+
+    /// `ask`, which also tells a reply that came too late from a lost connection.
+    async fn sent(&self, request: RequestBuilder) -> Result<Response, Fault> {
+        let request = request.basic_auth(&self.key, Some(""));
+        Ok(request.header("Stripe-Version", VERSION).send().await?)
     }
 }
 
+/// `String.prototype.trim`: Unicode White_Space without U+0085, plus U+FEFF.
+fn trim(text: &str) -> &str {
+    text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+}
+
 /// Reads a reply to its end.
-async fn whole(mut reply: Response) -> Result<Value, Error> {
+async fn whole(reply: Response) -> Result<Value, Error> {
+    Ok(read(reply).await?)
+}
+
+/// `whole`, which also tells a reply that came too late from a lost connection.
+async fn read(mut reply: Response) -> Result<Value, Fault> {
     let mut body = Vec::new();
-    while let Some(part) = reply.chunk().await.map_err(|_| Error::Unreachable)? {
+    while let Some(part) = reply.chunk().await? {
         if body.len() + part.len() > LARGEST_REPLY {
-            return Err(Error::Unreadable);
+            return Err(Error::Unreadable.into());
         }
         body.extend_from_slice(&part);
     }
-    serde_json::from_slice(&body).map_err(|_| Error::Unreadable)
+    Ok(serde_json::from_slice(&body).map_err(|_| Error::Unreadable)?)
 }
 
 fn origin(text: &str) -> Option<Url> {
