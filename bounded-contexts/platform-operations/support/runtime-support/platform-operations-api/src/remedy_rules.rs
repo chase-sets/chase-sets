@@ -1026,9 +1026,11 @@ mod tests {
         let made = after(&history).propose(&whole, two(), act("usr_1", "p", &proof));
         assert_eq!(add(&mut history, made), [PROPOSED]);
         let approve = |history: &History, user: &str, account: &str| {
+            // A key that was used is a repeat, whoever sends it.
+            let key = format!("{user} for {account}");
             let act = Act {
                 account,
-                ..act(user, "k", &proof)
+                ..act(user, &key, &proof)
             };
             after(history).approve(APPROVE_ELEVATED, act)
         };
