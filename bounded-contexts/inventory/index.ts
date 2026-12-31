@@ -1,5 +1,4 @@
 import {
-  createInventoryCertificateRecordRunners,
   createInventoryChannelSkuRematchRunners,
   createInventoryCheckoutHoldExpiryRunners,
   createInventoryJobRunners,
@@ -348,7 +347,6 @@ const contextModule = { ...baseModule, buildProjectionGroups: buildInventoryProj
 export const module = {
   ...contextModule,
   workerJobFactories: {
-    createInventoryCertificateRecordRunners,
     createInventoryChannelSkuRematchRunners,
     createInventoryCheckoutHoldExpiryRunners,
     createInventoryJobRunners,

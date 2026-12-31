@@ -279,15 +279,21 @@ async function pairReceipts({ compare, databases }: Bench, attempt: string) {
 
 type Entry = Readonly<{ stream_id: string; stream_version: number }>;
 
-/** An item with its ledger by stream: what one change did at the same moment has no order of its own. */
+/** An item with its ledger by stream and its holds by id: what happened at the same moment has no order of its own. */
 const inOrder = ({ text }: Answer) => {
-  const shown = JSON.parse(text) as Readonly<{ ledger: readonly Entry[] }>;
+  const shown = JSON.parse(text) as Readonly<{
+    ledger: readonly Entry[];
+    holds: readonly Readonly<{ hold_id: string }>[];
+  }>;
   const ledger = [...shown.ledger].sort(
     (one, other) =>
       Number(one.stream_id > other.stream_id) - Number(one.stream_id < other.stream_id) ||
       one.stream_version - other.stream_version,
   );
-  return readable(JSON.stringify({ ...shown, ledger }));
+  const holds = [...shown.holds].sort(
+    (one, other) => Number(one.hold_id > other.hold_id) - Number(one.hold_id < other.hold_id),
+  );
+  return readable(JSON.stringify({ ...shown, ledger, holds }));
 };
 
 export const shown = async (bench: Bench, name: string, n: number, total: number) => {

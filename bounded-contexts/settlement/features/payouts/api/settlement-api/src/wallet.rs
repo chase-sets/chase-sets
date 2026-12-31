@@ -3,7 +3,7 @@
 
 use crate::{Stop, count, list, not_found, objects, one};
 use chase_sets_api_mounts::{Failed, Page, money};
-use chase_sets_event_store::{DbError, Session, Type, column};
+use chase_sets_event_store::{DbError, Param, Row, Session, StoreError, Type, column};
 use chase_sets_projection_runner::js;
 use chase_sets_settlement_fulfillment_source_runner::wallet::{Wallet, stream};
 use serde_json::{Value, json};
@@ -126,24 +126,34 @@ pub async fn spendable(db: &mut Session, wallet: &Value) -> Result<String, Stop>
     if money::stored(text("prepaid_balance_amount"))? <= 0 {
         return Ok(text("available_balance_amount").to_owned());
     }
-    let stream = stream(text("account_id"));
+    let (wallet, _) = folded(db, text("account_id")).await.map_err(Failed::from)?;
+    Ok(wallet.spendable())
+}
+
+/// `loadWalletState`: a wallet as its own stream has it, with the version of its last event. Nobody has opened
+/// one without events.
+pub async fn folded(db: &mut Session, account: &str) -> Result<(Wallet, i64), StoreError> {
+    let stream = stream(account);
     let (mut wallet, mut version) = (Wallet::default(), 0_i64);
     loop {
         let after = version;
-        let events = db
-            .query(HISTORY, &[(&stream, Type::TEXT), (&after, Type::INT8)])
-            .await?;
-        for event in events {
-            version = column(&event, 0)?;
-            let (kind, payload): (String, Value) = (column(&event, 1)?, column(&event, 2)?);
+        let params: [Param<'_>; 2] = [(&stream, Type::TEXT), (&after, Type::INT8)];
+        let events = db.query(HISTORY, &params).await.map_err(StoreError::Db)?;
+        for row in events {
+            let (next, kind, payload) = event(&row).map_err(StoreError::Db)?;
             wallet
                 .apply(&kind, &payload)
-                .map_err(|_| Failed("a wallet's events could not be read".into()))?;
+                .map_err(|_| StoreError::History)?;
+            version = next;
         }
         if version == after {
-            return Ok(wallet.spendable());
+            return Ok((wallet, version));
         }
     }
+}
+
+fn event(row: &Row) -> Result<(i64, String, Value), DbError> {
+    Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?))
 }
 
 /// `listWalletEntries`: as operators read them.

@@ -4,7 +4,8 @@
 use crate::{
     CATALOG, MARKETPLACE, NAME, TERMS, activity, attention, authoring, budget, bulk, cancel,
     categories, changes, drafts, dry_runs, economics::Economics, health, maker::Maker, market,
-    market_pages, overrides, policies, recommendations, requests, upload, writer::Writer,
+    market_pages, overrides, policies, recommendations, requests, results, streams, upload,
+    writer::Writer,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
@@ -16,6 +17,9 @@ use std::sync::Arc;
 
 pub const BULK: &str = "/api/marketplace/account/bulk-reprice";
 pub const BULK_JOB: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}";
+pub const TEMPLATE: &str = "/api/marketplace/account/bulk-reprice/template.csv";
+pub const RESULTS: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}/results.csv";
+pub const BULK_EVENTS: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events";
 const CANCEL: &str = "/api/marketplace/account/bulk-reprice/jobs/{jobId}/cancel";
 const POLICIES: &str = "/api/marketplace/account/repricing-policies";
 const POLICY: &str = "/api/marketplace/account/repricing-policies/{policyId}";
@@ -37,6 +41,9 @@ const DRY_RUNS: &str = "/api/marketplace/account/repricing-policies/dry-runs";
 const DRY_RUN: &str = "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}";
 const TRACES: &str = "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/traces";
 
+const DRY_RUN_EVENTS: &str =
+    "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events";
+
 const HEALTH: &str = "/api/marketplace/account/pricing-health";
 const COMPUTE: &str = "/api/marketplace/account/pricing-health/{policyId}/compute";
 const COMPARE: &str = "/api/marketplace/account/pricing-health/{policyId}/compare";
@@ -44,6 +51,7 @@ const APPLY_GOAL: &str = "/api/marketplace/account/pricing-health/{policyId}/app
 const RECOMMENDATIONS: &str = "/api/marketplace/account/recommendations";
 const RECOMMENDATION: &str = "/api/marketplace/account/recommendations/{id}";
 const RECOMMENDATION_JOB: &str = "/api/marketplace/account/recommendation-jobs/{jobId}";
+const RECOMMENDATION_EVENTS: &str = "/api/marketplace/account/recommendation-jobs/{jobId}/events";
 const REFRESH: &str = "/api/marketplace/account/recommendations/refresh";
 const APPLY: &str = "/api/marketplace/account/recommendations/apply";
 const DISMISS: &str = "/api/marketplace/account/recommendations/dismiss";
@@ -122,6 +130,9 @@ pub static CONTEXT: Context = Context {
             // Whether bulk prices are on is asked before who asks.
             read(BULK, Access::Optional, Waits::All),
             read(BULK_JOB, Access::Optional, Waits::All),
+            read(TEMPLATE, Access::Optional, Waits::All),
+            read(RESULTS, Access::Optional, Waits::All),
+            read(BULK_EVENTS, Access::Optional, Waits::All),
             read(POLICIES, VIEW, FOLLOWED),
             read(HALT, VIEW, FOLLOWED),
             read(REQUESTS, VIEW, FOLLOWED),
@@ -134,11 +145,13 @@ pub static CONTEXT: Context = Context {
             // Before the activity of a policy: `dry-runs/activity` is a dry run by that name.
             read(DRY_RUN, VIEW, Waits::All),
             read(TRACES, VIEW, Waits::All),
+            read(DRY_RUN_EVENTS, VIEW, Waits::All),
             read(ACTIVITY, VIEW, Waits::All),
             read(HEALTH, VIEW, Waits::All),
             told(RECOMMENDATIONS),
             told(RECOMMENDATION),
             told(RECOMMENDATION_JOB),
+            told(RECOMMENDATION_EVENTS),
             read(SERIES, Access::Open, Waits::All),
             read(STATS, Access::Open, Waits::All),
             read(MARKET_PAGES, Access::Open, Waits::All),
@@ -231,6 +244,11 @@ impl Routes {
         match rule.path {
             BULK => return bulk::is_on(db, caller).await,
             BULK_JOB => return bulk::job(db, caller, call.params.get("jobId")).await,
+            TEMPLATE => return results::template(db).await,
+            RESULTS => return results::results(db, caller, call.params.get("jobId")).await,
+            BULK_EVENTS => return streams::bulk_job(db, call).await,
+            DRY_RUN_EVENTS => return streams::dry_run(db, call).await,
+            RECOMMENDATION_EVENTS => return streams::recommendation_job(db, call).await,
             SERIES => return market::series(db, product(&call), query).await,
             STATS => return market::stats(db, product(&call)).await,
             MARKET_PAGES => return market_pages::all(db, query).await,
