@@ -17,6 +17,9 @@
 //!
 //! What is made after an answer has begun to go out, such as the next chunk of a file, has a part of
 //! its own. Nobody else can answer that, so it must not wait behind requests that somebody else can.
+//!
+//! The files a caller sends have one too, and nobody waits for it: a request that finds none there is
+//! left to the other API with its body unread.
 
 use crate::pool::{DbError, Param};
 use std::{
@@ -62,9 +65,12 @@ pub struct Sizes {
     pub most: usize,
     /// For what is made after an answer has begun to go out.
     pub later: usize,
+    /// For files that callers send. It comes on top of all others.
+    pub files: usize,
 }
 
-/// Half of what the container has. The rest is for the process, the relay and what is not counted.
+/// Half of what the container has, and what files take. The rest is for the process, the relay and what
+/// is not counted.
 pub const SIZES: Sizes = Sizes {
     small: 16 * MIB,
     small_each: 2 * MIB,
@@ -73,6 +79,7 @@ pub const SIZES: Sizes = Sizes {
     large: 32 * MIB,
     most: 24 * MIB,
     later: 16 * MIB,
+    files: 64 * MIB,
 };
 
 /// What a row costs, by its columns and their bytes.
@@ -216,6 +223,7 @@ struct Parts {
     small: Arc<Semaphore>,
     large: Arc<Semaphore>,
     later: Arc<Semaphore>,
+    files: Arc<Semaphore>,
 }
 
 impl Room {
@@ -226,6 +234,7 @@ impl Room {
             small: Arc::new(Semaphore::new(pieces(sizes.small))),
             large: Arc::new(Semaphore::new(pieces(sizes.large))),
             later: Arc::new(Semaphore::new(pieces(sizes.later))),
+            files: Arc::new(Semaphore::new(pieces(sizes.files))),
         }))
     }
 
@@ -287,7 +296,10 @@ impl Room {
             parts: self.0.clone(),
             is_read,
             used: AtomicUsize::new(0),
-            taken: Mutex::new(Taken { small: None, large }),
+            taken: Mutex::new(Taken {
+                large,
+                ..Taken::default()
+            }),
             read: Mutex::default(),
             waiting: sync::Mutex::default(),
             short: Notify::new(),
@@ -300,6 +312,8 @@ impl Room {
 struct Taken {
     small: Option<OwnedSemaphorePermit>,
     large: Option<OwnedSemaphorePermit>,
+    /// Of the files it came with, beside what is counted.
+    files: Option<OwnedSemaphorePermit>,
 }
 
 impl Taken {
@@ -521,7 +535,7 @@ impl Share {
             return false;
         };
         let mut all = self.taken();
-        let Taken { small, large } = &mut *all;
+        let Taken { small, large, .. } = &mut *all;
         add(if is_little { small } else { large }, taken);
         true
     }
@@ -691,6 +705,21 @@ pub async fn takes_in(bytes: usize) -> bool {
     cost <= share.parts.sizes.large && share.waits(cost).await
 }
 
+/// Takes room for a body of `bytes` that is files, before it is read, once for a request. It counts as
+/// much as it is long, since a handler looks at it where it is. False is one for which there is no room
+/// now. Outside a [`Room`] there always is.
+pub fn takes_files(bytes: usize) -> bool {
+    let Ok(share) = SHARE.try_with(Arc::clone) else {
+        return true;
+    };
+    let room = share.parts.files.clone();
+    let Ok(taken) = room.try_acquire_many_owned(count(pieces(bytes))) else {
+        return false;
+    };
+    share.taken().files = Some(taken);
+    true
+}
+
 /// Why a body that was read may not be made into anything.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Full {
@@ -748,8 +777,13 @@ impl Held {
     pub fn keep(self, bytes: usize) -> Kept {
         // An answer without rows was not counted. It is there now, so it goes out either way.
         self.0.has(bytes);
-        let Taken { small, large } = std::mem::take(&mut *self.0.taken());
-        Kept::of([small, large].into_iter().flatten().collect(), bytes)
+        let Taken {
+            small,
+            large,
+            files,
+        } = std::mem::take(&mut *self.0.taken());
+        let all = [small, large, files].into_iter().flatten();
+        Kept::of(all.collect(), bytes)
     }
 }
 
@@ -793,6 +827,7 @@ mod tests {
         large: 16 * PIECE,
         most: 8 * PIECE,
         later: 4 * PIECE,
+        files: 4 * PIECE,
     };
     const WAIT: Duration = Duration::from_millis(200);
 
@@ -1309,6 +1344,30 @@ mod tests {
         assert_eq!((later(), free(&room)), (4, (8, 16)));
     }
 
+    #[tokio::test]
+    async fn files_have_room_of_their_own_at_once_or_not_at_all() {
+        let room = room();
+        assert!(takes_files(usize::MAX));
+        let files = || room.0.files.available_permits();
+        let takes = |bytes: usize| async move { takes_files(bytes) };
+        let (is_there, one) = room.write(takes(2 * PIECE + 1)).await;
+        assert!(is_there);
+        assert_eq!((files(), free(&room)), (1, (8, 16)));
+        let from = Instant::now();
+        let (is_there, other) = room.write(takes(2 * PIECE)).await;
+        assert!(!is_there && from.elapsed() < WAIT);
+        assert!(!other.had_no_room());
+        drop(other);
+        // A body that goes on to somebody else keeps its room, and a short answer gives it back.
+        let kept = one.keep(2 * PIECE + 1);
+        assert_eq!(files(), 1);
+        drop(kept);
+        let (_, one) = room.write(takes(4 * PIECE)).await;
+        assert_eq!(files(), 0);
+        let _kept = one.keep(1);
+        assert_eq!(files(), 3);
+    }
+
     #[test]
     fn the_parts_leave_half_of_the_container_to_the_rest() {
         let Sizes {
@@ -1319,6 +1378,7 @@ mod tests {
             large,
             most,
             later,
+            files: _,
         } = SIZES;
         assert_eq!(small + large + later, 64 * MIB);
         assert!(first < small_each && 8 * first <= kept && 2 * kept < small);

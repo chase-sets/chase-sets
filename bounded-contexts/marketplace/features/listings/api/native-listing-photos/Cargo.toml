@@ -9,10 +9,10 @@ native-postgres = [
   "chase-sets-marketplace-inventory-supply-runner/native-postgres",
   "chase-sets-marketplace-listing-runner/native-postgres",
   "chase-sets-projection-runner/native-postgres",
-  "dep:chase-sets-object-storage",
-  "dep:futures-util",
-  "dep:tokio",
+  "studio",
 ]
+# Making photos and keeping them, for whoever records them by other means than a job.
+studio = ["dep:chase-sets-object-storage", "dep:futures-util", "dep:tokio"]
 
 [dependencies]
 # What a listing is, from its events.
