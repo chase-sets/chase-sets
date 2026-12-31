@@ -233,8 +233,6 @@
       "subscriptionVersion": 1,
       "checkpointKey": "channel-listing-desired-state-reaction:catalog:v1",
       "handlers": {
-        "catalog.category.created": "<function>",
-        "catalog.category.revised": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",
         "catalog.catalog-item.category-removed": "<function>",
         "catalog.catalog-item.external-product-reference-linked": "<function>",
@@ -249,8 +247,6 @@
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
-        "catalog.category.created",
-        "catalog.category.revised",
         "catalog.catalog-item.category-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.external-product-reference-linked",
@@ -609,8 +605,10 @@
       "handlerKind": "projection",
       "sourceContextName": "catalog",
       "projectionName": "channel-catalog-publication-facts",
-      "subscriptionVersion": 1,
+      "subscriptionVersion": 2,
       "handlers": {
+        "catalog.category.created": "<function>",
+        "catalog.category.revised": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",
         "catalog.catalog-item.category-removed": "<function>",
         "catalog.catalog-item.external-product-reference-linked": "<function>",
@@ -619,6 +617,8 @@
         "catalog.catalog-item.external-catalog-item-reference-unlinked": "<function>"
       },
       "eventTypes": [
+        "catalog.category.created",
+        "catalog.category.revised",
         "catalog.catalog-item.category-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.external-product-reference-linked",
@@ -736,8 +736,6 @@
       "reactionName": "channel-listing-desired-state-reaction",
       "subscriptionVersion": 1,
       "handlers": {
-        "catalog.category.created": "<function>",
-        "catalog.category.revised": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",
         "catalog.catalog-item.category-removed": "<function>",
         "catalog.catalog-item.external-product-reference-linked": "<function>",
@@ -746,8 +744,6 @@
         "catalog.catalog-item.external-catalog-item-reference-unlinked": "<function>"
       },
       "eventTypes": [
-        "catalog.category.created",
-        "catalog.category.revised",
         "catalog.catalog-item.category-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.external-product-reference-linked",

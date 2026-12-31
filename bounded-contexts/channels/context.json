@@ -540,8 +540,6 @@
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
       "eventTypes": [
-        "catalog.category.created",
-        "catalog.category.revised",
         "catalog.catalog-item.category-assigned",
         "catalog.catalog-item.category-removed",
         "catalog.catalog-item.external-product-reference-linked",

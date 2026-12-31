@@ -54,8 +54,6 @@ const inventoryEvents = [
 
 export const CHANNEL_STOCK_ALLOCATION_SUBSCRIPTION_VERSION = 2;
 const catalogEvents = [
-  "catalog.category.created",
-  "catalog.category.revised",
   "catalog.catalog-item.category-assigned",
   "catalog.catalog-item.category-removed",
   "catalog.catalog-item.external-product-reference-linked",
@@ -176,33 +174,23 @@ export function buildChannelCatalogDesiredStateReactionHandlers(
       eventType,
       async (value: unknown) => {
         const event = value as SignalEvent;
-        const isCategory = event.type === "catalog.category.created" || event.type === "catalog.category.revised";
-        const identity = extractIdFromStreamId(
-          event.streamId,
-          isCategory ? "catalog.category-" : CATALOG_ITEM_STREAM_PREFIX,
-        );
-        const result = await db.query<{ connection_id: string; listing_id?: string }>(
-          isCategory
-            ? `SELECT DISTINCT connection.connection_id, listing.listing_id FROM channels_connection_facts AS connection
-       JOIN channels_listing_publication_facts AS listing ON listing.account_id=connection.account_id
-       JOIN channels_catalog_item_category_facts category ON category.catalog_item_id=listing.catalog_item_id
-       WHERE category.category_id=$1 AND category.assigned ORDER BY connection.connection_id, listing.listing_id`
-            : `SELECT DISTINCT connection.connection_id FROM channels_connection_facts AS connection
+        const catalogItemId = extractIdFromStreamId(event.streamId, CATALOG_ITEM_STREAM_PREFIX);
+        const result = await db.query<{ connection_id: string }>(
+          `SELECT DISTINCT connection.connection_id FROM channels_connection_facts AS connection
        JOIN channels_listing_publication_facts AS listing ON listing.account_id=connection.account_id
        WHERE listing.catalog_item_id=$1 ORDER BY connection.connection_id`,
-          [identity],
+          [catalogItemId],
         );
         for (const row of result.rows) {
           requireChannelListingWrite(
-            isCategory && row.listing_id
-              ? await services.recordChannelListingDesiredState(
-                  { connectionId: row.connection_id, listingId: row.listing_id },
-                  context(event),
-                )
-              : await services.enqueueChannelListingDesiredStateReconciliation(
-                  { connectionId: row.connection_id, scope: "catalog-item", scopeKey: identity },
-                  context(event),
-                ),
+            await services.enqueueChannelListingDesiredStateReconciliation(
+              {
+                connectionId: row.connection_id,
+                scope: "catalog-item",
+                scopeKey: catalogItemId,
+              },
+              context(event),
+            ),
           );
         }
       },
