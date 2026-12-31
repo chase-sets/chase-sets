@@ -1,7 +1,7 @@
-//! What Public Presence tells visitors of the waitlist and the promo bar and what they tell it of
-//! themselves, what it tells the staff who look after both, the messages they put up and the waves
-//! they let in, for the platform API's native host. README.md lists the routes, those left to the
-//! TypeScript, and the database access they need.
+//! What Public Presence tells visitors of the waitlist, the promo bar and the policies its help pages
+//! cite, and what they tell it of themselves, what it tells the staff who look after the first two, the
+//! messages they put up and the waves they let in, for the platform API's native host. README.md lists
+//! the routes, those left to the TypeScript, and the database access they need.
 
 mod addresses;
 mod admission;
@@ -10,6 +10,7 @@ mod cohort;
 #[cfg(test)]
 mod incumbent_tests;
 mod message;
+mod policy_values;
 mod promo;
 mod routes;
 mod signup;
