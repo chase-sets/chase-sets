@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -584,6 +584,10 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       const side = await empty();
       const url = (name: string) => addressOf(side.database(name));
       const cwd = join(older!, "deployables/platform-api");
+      // Every address the example has leads to this side's control database, so that no other server is asked.
+      const example = await readFile(join(cwd, ".env.example"), "utf8");
+      const addresses = [...example.matchAll(/^(\w+)=postgres(?:ql)?:/gmu)].map(([, name]) => name!);
+      expect(addresses).toContain("PLATFORM_CONTROL_DATABASE_URL");
       const child = spawn("npx", ["--no-install", "tsx", "--env-file=.env.example", "src/bootstrap.ts"], {
         cwd,
         stdio: ["ignore", "pipe", "pipe"],
@@ -595,9 +599,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
           LOG_FILE_PATH: join(directory, "older.jsonl"),
           CATALOG_ASSET_LOCAL_ROOT: join(directory, "older-assets"),
           MARKETPLACE_LISTING_PHOTO_LOCAL_ROOT: join(directory, "older-photos"),
-          DATABASE_URL: url(CONTROL_DATABASE),
-          PLATFORM_CONTROL_DATABASE_URL: url(CONTROL_DATABASE),
-          PLATFORM_WORK_SIGNAL_DATABASE_URL: url(CONTROL_DATABASE),
+          ...Object.fromEntries(addresses.map((name) => [name, url(CONTROL_DATABASE)])),
           ...Object.fromEntries(
             apiContextRegistry.map(({ contextName }) => [
               `DATABASE_URL_${contextName.replaceAll("-", "_").toUpperCase()}`,
