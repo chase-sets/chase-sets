@@ -1301,6 +1301,9 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
               ),
             }
           : {}),
+        ...(Array.isArray(paymentObject.balance_transactions)
+          ? { disputeFundsWithdrawn: paymentObject.balance_transactions.length > 0 }
+          : {}),
         disputeEvidenceDueAt: stripeTimestampToIso(paymentObject.evidence_details?.due_by),
         occurredAt,
       };

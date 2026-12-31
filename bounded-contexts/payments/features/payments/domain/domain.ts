@@ -89,6 +89,10 @@ export type PaymentDispute = Readonly<{
   lifecycleState: PaymentDisputeLifecycleState;
   amount: string;
   reportedAt: string;
+  /** The newest report is an inquiry: the bank only asks about the payment and has taken nothing. */
+  isInquiry: boolean;
+  /** The bank asked about the payment under this id at some time, whatever became of it. */
+  beganAsInquiry: boolean;
 }>;
 export type PaymentDisputeEvidenceStatus = "submitted" | "unavailable";
 
@@ -380,6 +384,8 @@ export type RecordPaymentDisputeCommand = Readonly<{
   disputeEvidenceDueAt?: string | null;
   amount: string | null;
   disputedAt: string;
+  /** Whether the processor has withdrawn money for it. Null or absent when it does not say. */
+  fundsWithdrawn?: boolean | null;
 }>;
 
 export type RecordPaymentDisputeEvidenceSubmittedCommand = Readonly<{
@@ -628,6 +634,8 @@ export type PaymentDisputedEvent = DomainEvent<
     disputeEvidenceDueAt: string | null;
     sellerPayouts: SellerPayoutComponent[];
     disputedAt: string;
+    /** Only on a dispute after a full refund: the processor took nothing for it, so nobody is debited. */
+    fundsWithdrawn?: false;
   }>
 >;
 
@@ -808,6 +816,8 @@ function disputeLifecycleStateFromProviderStatus(status: string | null): Payment
 const disputeIsDecided = (dispute: PaymentDispute) =>
   dispute.lifecycleState === "won" || dispute.lifecycleState === "lost";
 
+const isDisputeInquiry = (disputeMessage: string | null) => disputeMessage?.startsWith("warning_") ?? false;
+
 /**
  * Keeps the newest report of each dispute. Reports can arrive out of order, so one from before the outcome never
  * reopens a decided dispute; only a later one does.
@@ -816,16 +826,23 @@ function withReportedDispute(
   disputes: readonly PaymentDispute[],
   data: PaymentDisputedEvent["data"],
 ): readonly PaymentDispute[] {
+  const providerDisputeId = data.providerDisputeId ?? `${data.paymentId}-dispute`;
+  const known = disputes.find((dispute) => dispute.providerDisputeId === providerDisputeId);
+  const isInquiry = isDisputeInquiry(data.disputeMessage);
+  const beganAsInquiry = isInquiry || known?.beganAsInquiry === true;
   const reported: PaymentDispute = {
-    providerDisputeId: data.providerDisputeId ?? `${data.paymentId}-dispute`,
+    providerDisputeId,
     lifecycleState: data.disputeLifecycleState ?? disputeLifecycleStateFromProviderStatus(data.disputeMessage),
     amount: data.amount,
     reportedAt: data.disputedAt,
+    isInquiry,
+    beganAsInquiry,
   };
-  const known = disputes.find((dispute) => dispute.providerDisputeId === reported.providerDisputeId);
   if (known) {
     const newer = Date.parse(reported.reportedAt) - Date.parse(known.reportedAt);
-    if (newer < 0 || (newer === 0 && disputeIsDecided(known) && !disputeIsDecided(reported))) return disputes;
+    if (newer < 0 || (newer === 0 && disputeIsDecided(known) && !disputeIsDecided(reported))) {
+      return disputes.map((dispute) => (dispute === known ? { ...known, beganAsInquiry } : dispute));
+    }
   }
   return [...disputes.filter((dispute) => dispute !== known), reported];
 }
@@ -835,9 +852,32 @@ export const PAYMENT_DISPUTE_OPEN = "payment_dispute_open";
 /** The code of a refund that is never made because the bank returned the money in a dispute. */
 export const PAYMENT_DISPUTE_LOST = "payment_dispute_lost";
 
-/** A dispute that is won or withdrawn leaves the payment as refundable as it was before. */
-function assertNoDisputeHoldsRefunds(state: PaymentState) {
-  if (!state.disputes.every(disputeIsDecided)) {
+/**
+ * Whether the payment became a dispute after an inquiry and was refunded in full, so that the processor took nothing
+ * more for it. A refund whose own report is still to come counts only when the processor says it withdrew nothing.
+ */
+function disputeTookNothingAfterFullRefund(
+  state: PaymentState,
+  providerDisputeId: string,
+  fundsWithdrawn: boolean | null | undefined,
+): boolean {
+  const known = state.disputes.find((dispute) => dispute.providerDisputeId === providerDisputeId);
+  if (!known?.beganAsInquiry || fundsWithdrawn === true) return false;
+  const onTheWay = fundsWithdrawn === false ? state.refundRequests.map((request) => request.amount) : [];
+  return compareMoney(addMoney(state.refundedAmount, sumMoneyAmounts(onTheWay)), state.amount!) >= 0;
+}
+
+/**
+ * A dispute that is won or withdrawn leaves the payment as refundable as it was before. While the bank only asks about
+ * the payment, a refund may return all of it: the processor then takes nothing more, whatever the bank decides. A part
+ * has to wait, because the bank can still take back the whole payment for the buyer.
+ */
+function assertNoDisputeHoldsRefunds(state: PaymentState, refundId: string, amount: string) {
+  const undecided = state.disputes.filter((dispute) => !disputeIsDecided(dispute));
+  const returnsAll =
+    compareMoney(amount, subtractMoney(state.amount!, state.refundedAmount)) === 0 &&
+    state.refundRequests.every((request) => request.refundId === refundId);
+  if (undecided.some((dispute) => !dispute.isInquiry) || (undecided.length > 0 && !returnsAll)) {
     throw new PaymentsDomainError(
       "This payment is disputed, so it can only be refunded once the bank has decided the dispute.",
       PAYMENT_DISPUTE_OPEN,
@@ -1307,12 +1347,12 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         state.status === "captured" || state.status === "partially-refunded" || state.status === "disputed",
         "Only captured payments can be refunded.",
       );
-      assertNoDisputeHoldsRefunds(state);
-      const orderIds = normalizeOrderIds(command.orderIds);
-      assertRefundOrdersBelongToPayment(state, orderIds);
       const amount = normalizeMoneyAmount(command.amount, {
         fieldName: "Refund amount",
       });
+      assertNoDisputeHoldsRefunds(state, command.refundId, amount);
+      const orderIds = normalizeOrderIds(command.orderIds);
+      assertRefundOrdersBelongToPayment(state, orderIds);
       const existingRequest = state.refundRequests.find((request) => request.refundId === command.refundId);
       if (existingRequest) {
         assert(
@@ -1475,6 +1515,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
           state.status === "disputed",
         "Only captured payments can be disputed.",
       );
+      const providerDisputeId = normalizeOptionalText(command.providerDisputeId) ?? `${state.paymentId}-dispute`;
       return [
         {
           type: "payments.payment-disputed",
@@ -1491,7 +1532,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
             processorName: state.processorName!,
             processorPaymentReference: state.processorPaymentReference!,
             providerEventId,
-            providerDisputeId: normalizeOptionalText(command.providerDisputeId) ?? `${state.paymentId}-dispute`,
+            providerDisputeId,
             providerChargeReference: normalizeOptionalText(command.providerChargeReference),
             processorStatus,
             disputeStatus,
@@ -1503,6 +1544,10 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
               : null,
             sellerPayouts: [...state.sellerPayouts],
             disputedAt: ensureIsoTimestamp(command.disputedAt, "Payment dispute must include a timestamp."),
+            ...(!isDisputeInquiry(disputeMessage) &&
+            disputeTookNothingAfterFullRefund(state, providerDisputeId, command.fundsWithdrawn)
+              ? { fundsWithdrawn: false as const }
+              : {}),
           },
         },
       ];

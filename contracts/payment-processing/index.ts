@@ -497,6 +497,8 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   disputeStatus?: string | null;
   disputeReason?: string | null;
   disputeFeeAmount?: string | null;
+  /** Whether the processor has withdrawn money for the dispute. Absent when it does not say. */
+  disputeFundsWithdrawn?: boolean;
   disputeEvidenceDueAt?: string | null;
   fraudType?: string | null;
   fraudReviewReason?: string | null;

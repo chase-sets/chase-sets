@@ -3235,6 +3235,7 @@ describe("Stripe payment processor gateway", () => {
             amount,
             currencyCode,
             disputeFeeAmount: feeAmount,
+            disputeFundsWithdrawn: object.balance_transactions.length > 0,
             disputeLifecycleState: lifecycleState,
           });
         }
