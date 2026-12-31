@@ -138,8 +138,5 @@
   },
   "name:Mark production release": {
     "DIGITALOCEAN_ACCESS_TOKEN": "terraform-infra"
-  },
-  "name:Say whether Prometheus has the production native API's series": {
-    "PROMETHEUS_QUERY_TOKEN": "release-evidence"
   }
 }

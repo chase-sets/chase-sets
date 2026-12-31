@@ -169,8 +169,6 @@ count by (deployment_environment, k8s_cluster_name) (kube_node_status_condition{
 
 Also query one application metric, log stream, and trace from each environment using `deployment_environment` / `deployment.environment`. Test the provisioned email contact path once with an `environment=staging` test alert and once with `environment=production`; retain the Grafana notification result and SMTP acceptance timestamp without recording recipient addresses or credentials.
 
-After each release to staging and to production, the release workflow asks Prometheus how many request and freshness series the two API hosts, `platform-api` and `platform-api-native`, had in the last hour (`scripts/native-api-series.mjs`). It writes the counts to the job summary. A warning there means that alerts and dashboards may not see the reads the native host answers; it does not stop the release.
-
 The scrape keeps the `deployment_environment` that each environment's collector sent (`honor_labels` in `prometheus.yml`). On the shared host, a change to that file takes effect only after `docker compose restart prometheus`, because `docker compose up -d` does not restart a container when only a mounted file changed. Samples stored before `honor_labels` was applied carry the environment as `exported_deployment_environment` and `deployment_environment="shared"`.
 
 ### Shared Host Reconciliation

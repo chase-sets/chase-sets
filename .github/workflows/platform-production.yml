@@ -2186,21 +2186,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         run: echo "completed_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
 
-      # It only asks and only warns: a release does not fail for want of these numbers.
-      - name: Say whether Prometheus has the staging native API's series
-        if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
-        continue-on-error: true
-        timeout-minutes: 4
-        env:
-          PROMETHEUS_QUERY_TOKEN: ${{ secrets.PROMETHEUS_QUERY_TOKEN }}
-        run: |
-          set -euo pipefail
-          # The release can be older than this script, so it comes from the workflow's commit.
-          checker="$RUNNER_TEMP/native-api-series"
-          mkdir -p "$checker"
-          git archive "$GITHUB_SHA" scripts/native-api-series.mjs | tar -x -C "$checker"
-          node "$checker/scripts/native-api-series.mjs" staging
-
   notify-staging-advisory-dispatch-failure:
     name: Notify Staging Advisory Dispatch Failure
     runs-on: ubuntu-latest
@@ -3523,21 +3508,6 @@ jobs:
           path: artifacts/agent-grant-revocation/production
           if-no-files-found: error
           retention-days: 30
-
-      # It only asks and only warns: a release does not fail for want of these numbers.
-      - name: Say whether Prometheus has the production native API's series
-        if: ${{ !cancelled() && steps.production_kubernetes_deploy.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 4
-        env:
-          PROMETHEUS_QUERY_TOKEN: ${{ secrets.PROMETHEUS_QUERY_TOKEN }}
-        run: |
-          set -euo pipefail
-          # The release can be older than this script, so it comes from the workflow's commit.
-          checker="$RUNNER_TEMP/native-api-series"
-          mkdir -p "$checker"
-          git archive "$GITHUB_SHA" scripts/native-api-series.mjs | tar -x -C "$checker"
-          node "$checker/scripts/native-api-series.mjs" production
 
       - name: Resolve terminal release state
         id: release_state
