@@ -279,7 +279,7 @@ export async function startTypeScriptApi(
   mcpAudit?: McpAuditSink,
   carrier?: CarrierPorts,
 ) {
-  const { runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
+  const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
     embeddingKey,
