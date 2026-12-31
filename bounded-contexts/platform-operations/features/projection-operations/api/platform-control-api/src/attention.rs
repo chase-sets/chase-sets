@@ -294,6 +294,35 @@ impl Item {
     }
 }
 
+/// Why a source has no items to give: in the words the queue has for it, and as the log tells it.
+#[derive(Debug)]
+struct Lost {
+    reason: &'static str,
+    why: Failed,
+}
+
+/// `OperationsAttentionSourceReason`. It also has words for a host without a source's database and for one
+/// without the state of the wakes. This one does not start without them.
+const UNAVAILABLE: &str = "source unavailable";
+const MISSHAPEN: &str = "source returned a non-conforming item";
+
+impl From<Failed> for Lost {
+    fn from(why: Failed) -> Self {
+        Self {
+            reason: UNAVAILABLE,
+            why,
+        }
+    }
+}
+
+/// Of a row that gives no item, because nothing names it.
+fn misshapen() -> Lost {
+    Lost {
+        reason: MISSHAPEN,
+        why: Failed(MISSHAPEN.into()),
+    }
+}
+
 /// The items of a source, and how many it has if it knows.
 struct Loaded(Vec<Item>, Option<usize>);
 
@@ -343,12 +372,12 @@ impl Attention {
                     match (&stuck, source.of) {
                         (Some(Ok(stuck)), Origin::Poison) => poison(stuck, &now),
                         (Some(Ok(stuck)), _) => blocked(stuck, &now),
-                        (Some(Err(Failed(why))), _) => Err(Failed(why.clone())),
-                        (None, _) => Err(unread()),
+                        (Some(Err(Failed(why))), _) => Err(Failed(why.clone()).into()),
+                        (None, _) => Err(unread().into()),
                     }
                     .map(|items| Loaded(items, None))
                 }
-                Origin::Wakes => stalled(control, &now).await,
+                Origin::Wakes => stalled(control, &now).await.map_err(Lost::from),
                 Origin::Reported => Ok(self.reported(&now).await),
                 Origin::Cases => self.cases(&now).await,
                 Origin::Orders => self.orders(LATE, SETTLING, &now, late).await,
@@ -402,10 +431,10 @@ impl Attention {
     }
 
     /// `mapSupportRequestsToItems`
-    async fn cases(&self, now: &Now) -> Result<Loaded, Failed> {
+    async fn cases(&self, now: &Now) -> Result<Loaded, Lost> {
         let (rows, total) = waiting_cases(&self.own, &now.text, MOST).await?;
         let items = rows.iter().map(|row| case(row, now));
-        let items = items.collect::<Result<_, _>>()?;
+        let items = items.collect::<Result<_, Lost>>()?;
         Ok(Loaded::of(items, total, rows.len()))
     }
 
@@ -415,8 +444,8 @@ impl Attention {
         list: &str,
         settling: i64,
         now: &Now,
-        told: fn(&Row, &Now) -> Result<Item, Failed>,
-    ) -> Result<Loaded, Failed> {
+        told: fn(&Row, &Now) -> Result<Item, Lost>,
+    ) -> Result<Loaded, Lost> {
         let before = now.before(settling)?;
         let binds = [Bind::Text(&before), Bind::Whole(MOST + 1)];
         let mut rows = rows::all(&self.ordering, list, &binds).await?;
@@ -429,7 +458,7 @@ impl Attention {
     }
 
     /// `mapPaymentFraudSignalsToItems`
-    async fn fraud(&self, now: &Now) -> Result<Loaded, Failed> {
+    async fn fraud(&self, now: &Now) -> Result<Loaded, Lost> {
         let since = [now.before(SIGNALS)?, now.before(REVIEWS)?];
         let binds = [
             Bind::Text(&since[0]),
@@ -459,12 +488,12 @@ impl Attention {
     }
 
     /// `mapPlatformFeedbackToItems`
-    async fn feedback(&self, now: &Now) -> Result<Loaded, Failed> {
+    async fn feedback(&self, now: &Now) -> Result<Loaded, Lost> {
         let query = format!("status=new&limit={MOST}&offset=0");
         let answer = platform_feedback(&self.own, &Query::parse(Some(&query))).await?;
         let (rows, total) = listed(&answer)?;
         let items = rows.iter().map(|row| {
-            let id = row["feedback_id"].as_str().ok_or_else(unread)?;
+            let id = row["feedback_id"].as_str().ok_or_else(misshapen)?;
             Ok(Item {
                 id: id.into(),
                 severity: Severity::Info,
@@ -476,7 +505,7 @@ impl Attention {
                 observed: now.unless(row.get("submitted_at")).into(),
             })
         });
-        let items = items.collect::<Result<_, Failed>>()?;
+        let items = items.collect::<Result<_, Lost>>()?;
         Ok(Loaded::of(items, total, rows.len()))
     }
 }
@@ -507,14 +536,14 @@ fn referred(reference: &str) -> String {
 }
 
 /// `mapPoisonEventsToItems`
-fn poison(stuck: &[Value], now: &Now) -> Result<Vec<Item>, Failed> {
+fn poison(stuck: &[Value], now: &Now) -> Result<Vec<Item>, Lost> {
     let events = stuck.iter().flat_map(|one| {
         let events = one["poisonEvents"].as_array().into_iter().flatten();
         events.map(|event| (&one["projectionKey"], event))
     });
     let items = events.map(|(key, event)| {
         Ok(Item {
-            id: event["eventId"].as_str().ok_or_else(unread)?.into(),
+            id: event["eventId"].as_str().ok_or_else(misshapen)?.into(),
             severity: Severity::Critical,
             code: "poisonEvent",
             params: json!({
@@ -532,14 +561,14 @@ fn poison(stuck: &[Value], now: &Now) -> Result<Vec<Item>, Failed> {
 }
 
 /// `mapBlockedStreamsToItems`. Nothing says since when a stream is stuck.
-fn blocked(stuck: &[Value], now: &Now) -> Result<Vec<Item>, Failed> {
+fn blocked(stuck: &[Value], now: &Now) -> Result<Vec<Item>, Lost> {
     let streams = stuck.iter().flat_map(|one| {
         let streams = one["blockedStreams"].as_array().into_iter().flatten();
         streams.map(|stream| (&one["projectionKey"], stream))
     });
     let items = streams.map(|(key, stream)| {
         let name = key.as_str().zip(stream["streamId"].as_str());
-        let (projection, id) = name.ok_or_else(unread)?;
+        let (projection, id) = name.ok_or_else(misshapen)?;
         Ok(Item {
             id: format!("{projection}:{id}"),
             severity: Severity::Warning,
@@ -639,7 +668,7 @@ fn report(row: &Value, now: &Now) -> Result<Option<Item>, Failed> {
     }))
 }
 
-fn case(row: &Row, now: &Now) -> Result<Item, Failed> {
+fn case(row: &Row, now: &Now) -> Result<Item, Lost> {
     let due = [
         row.get("seller_response_due_at"),
         row.get("support_review_due_at"),
@@ -648,7 +677,7 @@ fn case(row: &Row, now: &Now) -> Result<Item, Failed> {
     let due = due.into_iter().filter_map(date).min_by_key(|(at, _)| *at);
     let is_late = due.is_some_and(|(at, _)| at <= now.ms);
     let presentation = row.get("case_presentation").and_then(Value::as_str);
-    let id = row["support_request_id"].as_str().ok_or_else(unread)?;
+    let id = row["support_request_id"].as_str().ok_or_else(misshapen)?;
     Ok(Item {
         id: id.into(),
         severity: Severity::of(is_late || presentation == Some("action-required")),
@@ -662,8 +691,8 @@ fn case(row: &Row, now: &Now) -> Result<Item, Failed> {
 }
 
 /// An order that waits since the time in `column`.
-fn order(row: &Row, now: &Now, column: &str, code: &'static str) -> Result<Item, Failed> {
-    let id = row["order_id"].as_str().ok_or_else(unread)?;
+fn order(row: &Row, now: &Now, column: &str, code: &'static str) -> Result<Item, Lost> {
+    let id = row["order_id"].as_str().ok_or_else(misshapen)?;
     let reference = row["display_reference"].as_str().unwrap_or_default();
     // One without a readable time fails the source, as in the TypeScript API.
     let (since, text) = date(row.get(column)).ok_or_else(unread)?;
@@ -680,7 +709,7 @@ fn order(row: &Row, now: &Now, column: &str, code: &'static str) -> Result<Item,
 }
 
 /// `mapOrdersPastPaymentDeadlineToItems`
-fn late(row: &Row, now: &Now) -> Result<Item, Failed> {
+fn late(row: &Row, now: &Now) -> Result<Item, Lost> {
     let item = order(row, now, "payment_deadline_at", "orderPaymentOverdue")?;
     Ok(Item {
         due: Some(item.observed.clone()),
@@ -689,7 +718,7 @@ fn late(row: &Row, now: &Now) -> Result<Item, Failed> {
 }
 
 /// `mapOrdersHeldAfterLostDisputeToItems`
-fn lost(row: &Row, now: &Now) -> Result<Item, Failed> {
+fn lost(row: &Row, now: &Now) -> Result<Item, Lost> {
     order(row, now, "dispute_lost_at", "orderDisputeLost")
 }
 
@@ -708,8 +737,8 @@ fn of_payment(row: &Row) -> Option<(&'static str, &str, Vec<&str>)> {
     is_whole.then_some((*code, row["payment_id"].as_str()?, orders))
 }
 
-fn signal(row: &Row, now: &Now) -> Result<Item, Failed> {
-    let event = row["event_id"].as_str().ok_or_else(unread)?;
+fn signal(row: &Row, now: &Now) -> Result<Item, Lost> {
+    let event = row["event_id"].as_str().ok_or_else(misshapen)?;
     let received = date(row.get("occurred_at"));
     let is_recent = received.is_none_or(|(at, _)| now.ms - at < SIGNAL_IS_CRITICAL);
     let observed = now.unless(row.get("occurred_at")).into();
@@ -758,8 +787,9 @@ fn signalled() -> String {
     SIGNALLED.replace("{KINDS}", &kinds.join(" UNION ALL "))
 }
 
-/// What is told of a source: how many items it has, or that it could not be read. The log says why.
-fn health(source: &Source, loaded: &Result<Loaded, Failed>) -> Value {
+/// What is told of a source: how many items it has, or in fixed words that it has none to give. The log says
+/// why.
+fn health(source: &Source, loaded: &Result<Loaded, Lost>) -> Value {
     match loaded {
         Ok(Loaded(items, total)) => json!({
             "id": source.id,
@@ -767,14 +797,14 @@ fn health(source: &Source, loaded: &Result<Loaded, Failed>) -> Value {
             "itemCount": items.len(),
             "total": total.map_or_else(|| "unknown".into(), Value::from),
         }),
-        Err(why) => {
+        Err(Lost { reason, why }) => {
             log(source.id, why);
             json!({
                 "id": source.id,
                 "status": "unavailable",
                 "itemCount": 0,
                 "total": "unknown",
-                "reason": "source unavailable",
+                "reason": reason,
             })
         }
     }
@@ -902,7 +932,7 @@ mod tests {
 
     #[test]
     fn a_source_that_cannot_be_read_says_no_reason() {
-        let failed = health(of(Origin::Orders), &Err(Failed("a secret".into())));
+        let failed = health(of(Origin::Orders), &Err(Failed("a secret".into()).into()));
         assert_eq!(failed["status"], "unavailable");
         assert_eq!(failed["reason"], "source unavailable");
         assert_eq!(told(Vec::new(), vec![failed])["degraded"], true);
@@ -910,6 +940,42 @@ mod tests {
         let health = |loaded| health(of(Origin::Cases), &Ok(loaded))["total"].clone();
         assert_eq!(health(Loaded::of(one(), 1, 1)), 1);
         assert_eq!(health(Loaded::of(one(), 2, 1)), "unknown");
+    }
+
+    #[test]
+    fn a_row_that_names_nothing_is_told_apart_from_a_source_that_cannot_be_read() {
+        let now = at_noon();
+        let stuck = [json!({
+            "projectionKey": "orders:ordering",
+            "poisonEvents": [{}],
+            "blockedStreams": [{}],
+        })];
+        let unnamed = row(json!({
+            "support_request_id": null,
+            "order_id": null,
+            "event_id": null,
+            "payment_deadline_at": NOW,
+            "dispute_lost_at": NOW,
+        }));
+        for (origin, lost) in [
+            (Origin::Poison, poison(&stuck, &now).err()),
+            (Origin::Blocked, blocked(&stuck, &now).err()),
+            (Origin::Cases, case(&unnamed, &now).err()),
+            (Origin::Orders, late(&unnamed, &now).err()),
+            (Origin::Lost, super::lost(&unnamed, &now).err()),
+            (Origin::Fraud, signal(&unnamed, &now).err()),
+        ] {
+            let told = health(of(origin), &Err(lost.unwrap()));
+            assert_eq!(told["status"], "unavailable", "{origin:?}");
+            assert_eq!(
+                told["reason"], "source returned a non-conforming item",
+                "{origin:?}"
+            );
+        }
+        // An order whose time nobody can read fails as it is read, before there is an item.
+        let timeless = row(json!({"order_id": "ord_1", "payment_deadline_at": "infinity"}));
+        let lost = late(&timeless, &now).err().unwrap();
+        assert_eq!(lost.reason, "source unavailable");
     }
 
     #[test]
