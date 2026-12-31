@@ -88,24 +88,6 @@ export const inParts =
     ];
   };
 
-/** A confirmation as it is stored when it is too large for one event. Each package holds one order. */
-export const inParts =
-  (change: (parts: readonly Data[]) => readonly Data[], size = 1) =>
-  ([[, whole]]: readonly Stored[]): readonly Stored[] => {
-    const { recordIds, separate, packages, ...head } = whole as unknown as Readonly<
-      Record<"recordIds" | "separate" | "packages", readonly unknown[]> & { batch: string }
-    >;
-    const parts = Array.from({ length: Math.ceil(packages.length / size) }, (_, n) => {
-      const of = (all: readonly unknown[]) => all.slice(n * size, (n + 1) * size);
-      return { recordIds: of(recordIds), separate: of(separate), packages: of(packages) };
-    });
-    const rest = change(parts.slice(1).map((part, n) => ({ batch: head.batch, part: n + 1, ...part })));
-    return [
-      [step("confirmed-in-parts"), { ...head, parts: parts.length, ...parts[0] }],
-      ...rest.map((part): Stored => [step("confirmed-part"), part]),
-    ];
-  };
-
 /** A batch the seller confirmed, on both sides, with what became of each package. */
 export async function confirmed(
   { databases }: Bench,
