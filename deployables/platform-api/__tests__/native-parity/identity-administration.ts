@@ -20,7 +20,11 @@ const { align, stored, dies, crowd } = writesIn("identity");
 const named: readonly string[] = ["owner", "owner by bearer", "owner beside cookies nobody can decode", staff];
 
 type Coded = Readonly<{ error?: Readonly<{ code: string }> }>;
-type Assigned = Readonly<{ state: Readonly<{ assignmentId: string; status: string }>; version: number; appended: boolean }>;
+type Assigned = Readonly<{
+  state: Readonly<{ assignmentId: string; status: string }>;
+  version: number;
+  appended: boolean;
+}>;
 
 /** Both sides answer this, and store so many events. */
 async function told(
@@ -92,7 +96,11 @@ export async function given(bench: Bench) {
   ] as const)
     await told(bench, `giving ${name}`, 400, change(bench, "grant", body), { code: input, events: 1 });
   for (const [name, ask, code] of [
-    ["another thing", change(bench, "grant", asked(0, accounts.stranger, "support.evidence")), "invalid_capability_key"],
+    [
+      "another thing",
+      change(bench, "grant", asked(0, accounts.stranger, "support.evidence")),
+      "invalid_capability_key",
+    ],
     ["to nobody", change(bench, "revoke", asked(0, account.nobody)), "target_account_outside_tenant"],
   ] as const)
     await told(bench, `giving ${name}`, 403, ask, { code, events: 1 });
@@ -180,7 +188,11 @@ async function altered(
     await db.query(`UPDATE event_store_events SET ${column} = ${value} WHERE ${at}`, [stream, version]);
     const type = column === "payload" ? "jsonb" : "text";
     back.push(() =>
-      db.query(`UPDATE event_store_events SET ${column} = $3::text::${type} WHERE ${at}`, [stream, version, rows[0]!.was]),
+      db.query(`UPDATE event_store_events SET ${column} = $3::text::${type} WHERE ${at}`, [
+        stream,
+        version,
+        rows[0]!.was,
+      ]),
     );
   }
   await during();
@@ -288,7 +300,12 @@ export async function fought(bench: Bench) {
   const { compare } = bench;
   await bench.restart({ [authoritySetting]: authorityOf(3) });
   const ask = change(bench, "grant", asked(0, accounts.owner));
-  const answers = await atOnce(bench, "many that give one thing", [200, 403, 409, 503], Array(crowded).fill(ask) as Ask[]);
+  const answers = await atOnce(
+    bench,
+    "many that give one thing",
+    [200, 403, 409, 503],
+    Array(crowded).fill(ask) as Ask[],
+  );
   const done = answers.filter(({ status }) => status === 200).filter((answer) => answer.json<Assigned>().appended);
   compare.note("many that give one thing", done.length === 1 ? null : `${done.length} gave it`);
   await bench.restart();
@@ -443,7 +460,7 @@ async function misread(bench: Bench) {
   const before = await stored(bench);
   for (const [name, version, column, value] of [
     ["an event nobody knows", 2, "event_type", `'${facts}.renamed'`],
-    ["another text", 2, "payload", "payload || '{\"policyKey\": \"identity.other\"}'"],
+    ["another text", 2, "payload", 'payload || \'{"policyKey": "identity.other"}\''],
     ["more", 1, "payload", "payload || '{\"more\": 1}'"],
     ["no document", 2, "payload", "jsonb_set(payload, '{activation,documentId}', '\"\"')"],
     ["a time that is none", 2, "payload", "jsonb_set(payload, '{activation,activatedAt}', '\"2026-13-01T00:00:00Z\"')"],

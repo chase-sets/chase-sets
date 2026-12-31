@@ -25,7 +25,11 @@ const by: CallerName = "manager";
 const own = `identity.user-preferences-${id("usr", 7)}`;
 
 const put = ({ at }: Bench, key: string | null, body: unknown, caller: CallerName = by, headers = {}): Ask =>
-  at(wanted, caller, { method: "PUT", body, headers: { ...headers, ...(key === null ? {} : { "Idempotency-Key": key }) } });
+  at(wanted, caller, {
+    method: "PUT",
+    body,
+    headers: { ...headers, ...(key === null ? {} : { "Idempotency-Key": key }) },
+  });
 
 /** Both sides answer this, and store so many events. */
 async function told(
@@ -81,14 +85,18 @@ export async function refused(bench: Bench) {
 export async function changed(bench: Bench) {
   const { compare } = bench;
   const first = put(bench, "one", { density: "compact", colorMode: "dark" });
-  await told(bench, "pages wanted another way", 200, first, 2, { is: { status: "updated", replayed: false, version: 1 } });
+  await told(bench, "pages wanted another way", 200, first, 2, {
+    is: { status: "updated", replayed: false, version: 1 },
+  });
   for (const door of ["front", "back"] as const) {
     const is = { status: "updated", replayed: true };
     await told(bench, `the same again, ${door}`, 200, first, 0, { door, is });
     const other = put(bench, "one", { density: "compact" });
     await told(bench, `the same key for less, ${door}`, 409, other, 0, { door });
   }
-  await told(bench, "what is so already", 200, put(bench, "two", { colorMode: "dark" }), 1, { is: { status: "unchanged" } });
+  await told(bench, "what is so already", 200, put(bench, "two", { colorMode: "dark" }), 1, {
+    is: { status: "unchanged" },
+  });
   await told(bench, "what is so already, again", 200, put(bench, "two", { colorMode: "dark" }), 0, {
     is: { status: "unchanged", replayed: true },
   });
@@ -100,13 +108,24 @@ export async function changed(bench: Bench) {
   compare.note("the first again", preferences.reducedMotion === "always" ? null : "tells what was so then");
   await compare.same("how pages are wanted now", 200, bench.at(wanted, by));
   for (const [n, caller] of ["checkout guest", "agent", "stranger"].entries())
-    await told(bench, `pages wanted by the ${caller}`, 200, put(bench, `by-${n}`, { density: "compact", colorMode: "light" }, caller as CallerName), 2);
+    await told(
+      bench,
+      `pages wanted by the ${caller}`,
+      200,
+      put(bench, `by-${n}`, { density: "compact", colorMode: "light" }, caller as CallerName),
+      2,
+    );
 
   // Every language and time zone this host writes itself is written the same way by the other.
   const code = "../../../../bounded-contexts/identity/features/accounts/api/identity-api/src/preference_changes.rs";
   const source = readFileSync(new URL(code, import.meta.url), "utf8");
   const listed = (name: string) =>
-    [...source.split(`pub const ${name}: `)[1]!.split("];")[0]!.matchAll(/"([^"]+)"/gu)].map(([, one]) => one!);
+    [
+      ...source
+        .split(`pub const ${name}: `)[1]!
+        .split("];")[0]!
+        .matchAll(/"([^"]+)"/gu),
+    ].map(([, one]) => one!);
   const [languages, zones] = [listed("LANGUAGES"), listed("ZONES")];
   compare.note("languages and time zones", languages.length === 34 && zones.length === 43 ? null : "are others");
   for (const [n, timeZone] of zones.entries()) {
@@ -152,12 +171,12 @@ export async function damaged(bench: Bench) {
   const before = await stored(bench);
   for (const [name, what, column, value] of [
     ["a receipt that says more", 0, "payload", "payload || '{\"more\": 1}'"],
-    ["a receipt of another key", 0, "payload", "payload || '{\"keyHash\": \"x\"}'"],
+    ["a receipt of another key", 0, "payload", 'payload || \'{"keyHash": "x"}\''],
     ["a receipt of another version", 0, "payload", "payload || '{\"preferenceVersion\": 1}'"],
-    ["a receipt of what was so already", 0, "payload", "payload || '{\"outcome\": \"unchanged\"}'"],
+    ["a receipt of what was so already", 0, "payload", 'payload || \'{"outcome": "unchanged"}\''],
     ["a receipt that is none", 0, "event_type", `'${updated}'`],
-    ["a color nobody knows", 1, "payload", "payload || '{\"colorMode\": \"x\"}'"],
-    ["another color than was asked for", 1, "payload", "payload || '{\"colorMode\": \"light\"}'"],
+    ["a color nobody knows", 1, "payload", 'payload || \'{"colorMode": "x"}\''],
+    ["another color than was asked for", 1, "payload", 'payload || \'{"colorMode": "light"}\''],
     ["an event nobody knows", 1, "event_type", "'identity.user-preferences.forgotten'"],
   ] as const)
     await broken(bench, what, column, value, async () => {
@@ -180,7 +199,10 @@ export async function died(bench: Bench) {
     const undo = await trap(databases.on("native", "identity"), true, inserted(kind));
     const before = await stored(bench);
     await compare.alone(`pages from a database without ${kind}`, "native", ask(0), "front", 500);
-    compare.note(`pages from a database without ${kind}`, (await stored(bench)) === before ? null : "are stored in part");
+    compare.note(
+      `pages from a database without ${kind}`,
+      (await stored(bench)) === before ? null : "are stored in part",
+    );
     await undo();
     await align(bench);
     for (const [m, death] of deaths(kind).entries()) {
@@ -205,7 +227,10 @@ export async function crowds(bench: Bench) {
       const asked = compare.ask(late);
       await waiting(bench);
       await release();
-      for (const [side, { status, text }] of Object.entries(await asked) as [Side, Readonly<{ status: number; text: string }>][])
+      for (const [side, { status, text }] of Object.entries(await asked) as [
+        Side,
+        Readonly<{ status: number; text: string }>,
+      ][])
         compare.note(`pages that waited on ${side}`, status === 200 ? null : `answered ${status} ${text}`);
     },
   );
@@ -224,10 +249,9 @@ export async function crowds(bench: Bench) {
   compare.note("many changes", isRight ? null : `${JSON.stringify(done)} stored ${added}`);
   const { rows } = await databases
     .on("native", "identity")
-    .query<{ count: number }>(
-      "SELECT count(*)::int AS count FROM event_store_events WHERE stream_id = $1 AND metadata->>'preferenceWriteKeyHash' IS NULL",
-      [own],
-    );
+    .query<{
+      count: number;
+    }>("SELECT count(*)::int AS count FROM event_store_events WHERE stream_id = $1 AND metadata->>'preferenceWriteKeyHash' IS NULL", [own]);
   compare.note("many changes", rows[0]!.count === 0 ? null : "are of no request");
 }
 
