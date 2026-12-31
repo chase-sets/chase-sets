@@ -83,6 +83,7 @@ import {
   createProjectionGroupRunnerName,
   createProjectionReceiptPublisher,
   createWorkerHost,
+  createWorkerRunnerLeaseName,
   createWorkerRunnerLoop,
   createNativeProjectionDispatchRecovery,
   createNativeProjectionDispatchRetry,
@@ -140,6 +141,7 @@ import { attributeProjectionHotLag } from "@chase-sets/platform-runtime/projecti
 
 import {
   bootstrapPlatformControlPlane,
+  createDueScheduledRunnersRead,
   createNullEvidenceWindowCorrelation,
   createPostgresEvidenceWindowProviderWrite,
   createPostgresPlatformControlPlane,
@@ -999,6 +1001,11 @@ const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) =>
   }),
 }));
 nativeSchedule?.start();
+// Those that take turns with the projections. A host with a schedule gives them their turns, so
+// all that are due wait there together, the latest first. Were they to ask one after another,
+// each would wait only once the last had run, and the longer a turn takes to come the later
+// all of them would be.
+const turnTakingJobRunners = nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName));
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
@@ -1008,13 +1015,22 @@ const runnerGroups = [
   createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
   // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
   // the host's admissions, which must not hold back the TypeScript jobs. Each
-  // admission lets one pass in at a time, so one slot serves the jobs under it. Those that
-  // deliver have the third admission and stay in the dispatch group, so no long job is ahead
-  // of them there.
+  // admission lets one pass in at a time, so where this worker asks for it one slot serves the
+  // jobs under it. Those that deliver have the third admission and stay in the dispatch group,
+  // so no long job is ahead of them there.
   createRunnerGroup(
     NATIVE_JOBS_RUNNER_GROUP,
-    nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName)),
-    1,
+    turnTakingJobRunners,
+    nativeSchedule ? turnTakingJobRunners.length : 1,
+    undefined,
+    undefined,
+    nativeSchedule
+      ? createDueScheduledRunnersRead(
+          pools.control,
+          config.workerId,
+          turnTakingJobRunners.map((runner) => ({ name: runner.name, leaseName: createWorkerRunnerLeaseName(runner) })),
+        )
+      : undefined,
   ),
   createRunnerGroup(
     APART_NATIVE_JOBS_RUNNER_GROUP,
@@ -1045,6 +1061,7 @@ const runnerLoops = runnerGroups.map((group) => ({
     leaseTtlMs: config.leaseTtlMs,
     leaseRenewIntervalMs: config.leaseRenewIntervalMs,
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
+    dueRunners: group.dueRunners,
     // These lanes finish one unit of a long job per pass, or one slice of it natively.
     skipIdleWaitAfterWork: ["jobs", "inventory-jobs", APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),
     observer: observeProjectionPasses(
@@ -1223,9 +1240,10 @@ void projectionWakeRelaySupervisor?.done.catch((error: unknown) => {
 const runnerCount = runnerGroups.reduce((total, group) => total + group.runners.length, 0);
 // Producers of event types newly added to existing subscriptions admit writes only once every live worker reads them.
 const consumedEventTypes = listConsumedEventTypes(runtime.subscriptionRunners);
-// A native job runs on the host's own sessions. Each slot holds at most one of this
-// worker's pooled connections, briefly: for a control query or, for a job that defines
-// one, its pending query on its own database. So neither is counted.
+// A native job runs on the host's own sessions. Of each of the two groups at most one job at a
+// time asks this worker's pools before it is sent to the host, briefly: for a control query or,
+// for a job that defines one, its pending query on its own database. The jobs that wait for
+// their turn ask nothing. So neither is counted.
 const runnerCapacity = summarizeRunnerCapacity(
   config.pool.max,
   runnerGroupCapacityInputs(
@@ -1594,6 +1612,7 @@ type RunnerGroup = Readonly<{
   maxConcurrentRunners: number;
   pollIntervalMs?: number;
   reservedRunnerSlots?: number;
+  dueRunners?: () => Promise<readonly string[]>;
 }>;
 
 function createRunnerGroup(
@@ -1602,6 +1621,7 @@ function createRunnerGroup(
   maxConcurrentRunners: number,
   pollIntervalMs?: number,
   reservedRunnerSlots?: number,
+  dueRunners?: () => Promise<readonly string[]>,
 ): RunnerGroup {
   return {
     name,
@@ -1609,6 +1629,7 @@ function createRunnerGroup(
     maxConcurrentRunners,
     pollIntervalMs,
     reservedRunnerSlots,
+    dueRunners,
   };
 }
 

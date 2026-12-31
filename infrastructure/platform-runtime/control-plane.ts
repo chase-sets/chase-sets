@@ -920,6 +920,35 @@ export function createScheduledRunnerDueProbe(db: PgQueryable) {
   };
 }
 
+/**
+ * Which of these scheduled runners are due by the database clock, the one that has been due
+ * longest first; one never enrolled is due before those. One whose lease another owner holds
+ * is that owner's to run and is left out.
+ */
+export function createDueScheduledRunnersRead(
+  db: PgQueryable,
+  ownerId: string,
+  runners: readonly Readonly<{ name: string; leaseName: string }>[],
+) {
+  const names = runners.map(({ name }) => name);
+  const leaseNames = runners.map(({ leaseName }) => leaseName);
+  return async (): Promise<readonly string[]> => {
+    const result = await db.query<{ name: string }>(
+      `SELECT listed.name
+       FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS listed (name, lease_name, place)
+       LEFT JOIN platform_scheduled_runners AS scheduled ON scheduled.runner_name = listed.name
+       WHERE (scheduled.next_run_at IS NULL OR scheduled.next_run_at <= now())
+         AND NOT EXISTS (
+           SELECT 1 FROM platform_control_leases AS held
+           WHERE held.lease_name = listed.lease_name AND held.owner_id <> $3 AND held.expires_at > now()
+         )
+       ORDER BY scheduled.next_run_at NULLS FIRST, listed.place`,
+      [names, leaseNames, ownerId],
+    );
+    return result.rows.map(({ name }) => name);
+  };
+}
+
 export function createPostgresPlatformControlPlane(
   db: PgTransactionalPool,
   options: Readonly<{
