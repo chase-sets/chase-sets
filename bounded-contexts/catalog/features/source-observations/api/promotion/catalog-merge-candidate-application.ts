@@ -55,6 +55,7 @@ import {
 } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
 import { BoundedHttpObjectError, type BoundedHttpObjectErrorCode } from "../providers/bounded-http-object";
+import { englishSetIdsOf } from "../providers/tcgdex/english-print-rarity";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
@@ -136,6 +137,7 @@ import {
   type CatalogProviderDuplicatePreventionResult,
 } from "./provider-duplicate-prevention-resolver";
 import { promotionImageFallbackCommand } from "./promotion-image-fallback";
+import { findEnglishPrintRarity } from "./english-print-rarity-source";
 import { unreadableScryfallName } from "./provider-source-observation-normalizer";
 import { promotionCurrentItem } from "./source-observation-target-exclusion";
 
@@ -232,6 +234,7 @@ type ResolvedMember = ItemAuthor &
  *   fill a missing picture, card back or card variant on the bound Item, cut the corners of a
  *   card picture made before Catalog did, carry over a fact its provider has since corrected,
  *   replace a printed name nobody can read, or point it at its scope's Set, without replaying promotion.
+ * - every promoting or later unit also fills a Japanese Pokemon card's missing rarity. See `fillMissingRarity`.
  * - planned, not applied: resume the bound plan under the original target.
  * - no item-producing member: skip as reference-only before any write.
  * - ready: preflight, approve at the checked version, then bind the plan.
@@ -248,15 +251,18 @@ export async function applyCatalogMergeCandidatePromotion(
   }
   const { promotionApplication: application, promotionPlan: plan } = state;
   if (application) {
-    if (application.jobId === unit.jobId && application.unitId === unit.unitId)
+    if (application.jobId === unit.jobId && application.unitId === unit.unitId) {
+      if (plan) await fillMissingRarity(ports, unit, loaded.resolvedConflicts, state.snapshot, plan);
       return promotedOutcome(unit.candidateId, state.snapshot, application, plan?.assetPlan);
+    }
     const backfill = plan
       ? await backfillAppliedCandidateItem(ports, unit, loaded, state.snapshot, plan).catch((error: unknown) => {
           if (isCandidateAssetReplayRefusal(error)) return null;
           throw error;
         })
       : null;
-    return backfill?.changed
+    const filledRarity = plan && (await fillMissingRarity(ports, unit, loaded.resolvedConflicts, state.snapshot, plan));
+    return backfill?.changed || filledRarity
       ? promotedOutcome(unit.candidateId, state.snapshot, application, backfill)
       : unappliedOutcome(
           unit.candidateId,
@@ -268,7 +274,9 @@ export async function applyCatalogMergeCandidatePromotion(
         );
   }
   if (plan) {
-    return resumeBoundPlan(ports, unit, loaded, state.snapshot, plan);
+    const resumed = await resumeBoundPlan(ports, unit, loaded, state.snapshot, plan);
+    await fillMissingRarity(ports, unit, loaded.resolvedConflicts, state.snapshot, plan);
+    return resumed;
   }
   if (state.status !== "ready" && state.status !== "promoted") {
     return unappliedOutcome(unit.candidateId, "skipped-not-eligible", `Catalog Merge Candidate is ${state.status}.`);
@@ -311,7 +319,9 @@ export async function applyCatalogMergeCandidatePromotion(
     expectedVersion: version,
     context: unit.context,
   });
-  return executeBoundPlan(ports, unit, state.snapshot, prepared.plan, prepared.session, version + 1);
+  const promoted = await executeBoundPlan(ports, unit, state.snapshot, prepared.plan, prepared.session, version + 1);
+  await fillMissingRarity(ports, unit, loaded.resolvedConflicts, state.snapshot, prepared.plan);
+  return promoted;
 }
 
 /**
@@ -1240,6 +1250,163 @@ async function backfillAppliedCandidateItem(
     context: unit.context,
   });
   return { changed: true, ...diagnostic };
+}
+
+/**
+ * TCGdex gives no rarity for many Japanese art rares. Give the Item the one the English print of the same
+ * artwork has, after its bound plan is complete, so the plan stays only what the approved evidence says.
+ *
+ * Only a rarity nobody has set or cleared is filled. The card's own rarity always wins, and replaces a
+ * filled one once TCGdex adds it. The event names the English observation it came from.
+ */
+async function fillMissingRarity(
+  ports: CatalogMergeCandidateApplicationPorts,
+  unit: ApplicationUnit,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+): Promise<boolean> {
+  const field = missingRarityField(snapshot, plan, resolvedConflicts);
+  if (!field) return false;
+  try {
+    return await writeMissingRarity(ports, unit, snapshot, plan, field);
+  } catch (error) {
+    // The promotion itself is complete; a target this may not write now keeps its missing field.
+    if (isCandidateAssetReplayRefusal(error)) return false;
+    throw error;
+  }
+}
+
+/** The rarity Field of a card English prints can fill, or null when the plan or a reviewer settled its rarity. */
+function missingRarityField(
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+  resolvedConflicts: readonly CatalogMergeCandidateConflictResolution[],
+): CorrectableField | null {
+  const fieldPath = "catalogItem.rarity";
+  if (
+    plan.mode === "link-existing" ||
+    !Array.isArray(plan.catalogMapping.fields) ||
+    !sameLanguage("ja", snapshot.identity.languageCode) ||
+    !snapshot.membership.some(isFilledFromEnglish) ||
+    approvedFact(snapshot.proposedCatalogItemFacts, "rarity") !== null ||
+    isReviewed(fieldPath, snapshot, resolvedConflicts)
+  )
+    return null;
+  const fieldId = plan.catalogMapping.fields.map(toJsonObject).find((entry) => entry.fieldPath === fieldPath)?.fieldId;
+  return typeof fieldId === "string" ? { factKey: "rarity", fieldId } : null;
+}
+
+function isFilledFromEnglish({ providerKey, externalKey }: Readonly<{ providerKey: string; externalKey: string }>) {
+  return sameKey(providerKey, "tcgdex") && englishSetIdsOf(externalKey).length > 0;
+}
+
+/** Names the English observation a filled rarity came from, beside `correctionMetadataKey`. */
+const englishPrintMetadataKey = "rarityFromEnglishObservationId";
+
+async function writeMissingRarity(
+  ports: CatalogMergeCandidateApplicationPorts,
+  unit: ApplicationUnit,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+  plan: CatalogMergeCandidatePromotionPlan,
+  field: CorrectableField,
+): Promise<boolean> {
+  const streamId = `catalog.item-${plan.catalogItemId}`;
+  const codec = createPassthroughDomainEventCodec<CatalogItemEvent>();
+  const history = await readCompleteStream(ports.deps.eventStore, { streamId });
+  const item = history.map(codec.decode).reduce(evolveCatalogItem, initialCatalogItemState);
+  if (!acceptsRarity(item, history, field.fieldId, unit.candidateId, "own")) return false;
+
+  const members = await resolveMemberRevisions(ports.deps.eventStore, snapshot);
+  const authors = await resolveCurrentAuthors(
+    ports,
+    members.filter(({ approved, current }) => identifiesSameProduct(approved.normalized, current.normalized)),
+  );
+  if (authors.length === 0) return false;
+  const statesRarity = authors.some((author) => statedFact("rarity", author, snapshot) !== null);
+  const own = correctedFields([field], snapshot, authors)[0]?.value;
+  // Authors that disagree state a rarity too, so nothing is taken from elsewhere.
+  const lacking = statesRarity ? undefined : authors.map(({ revision }) => revision).find(isFilledFromEnglish);
+  const english = lacking?.id
+    ? await findEnglishPrintRarity(ports.deps.db, {
+        observationId: lacking.id,
+        externalKey: lacking.externalKey,
+        sourceRecordHash: lacking.sourceRecordHash,
+      })
+    : null;
+  const value = own ?? english?.rarity;
+  if (value === undefined || holdsValue(item, field.fieldId, value)) return false;
+
+  const session = await acquireCandidateTarget(ports, {
+    candidateId: unit.candidateId,
+    snapshot,
+    boundTargetId: plan.catalogItemId,
+    reuseCandidates: [],
+    blueprintId: String(plan.catalogMapping.blueprintId),
+    validateAuthority: pinnedProfileAuthority(uniqueProfiles(authors.map(({ version }) => version))),
+    context: unit.context,
+  });
+  const target = session.evidence.items.get(plan.catalogItemId)!;
+  const baseline = session.evidence.histories.get(streamId) ?? [];
+  if (
+    target.blueprintId !== plan.catalogMapping.blueprintId ||
+    !sameLanguage(target.languageCode, snapshot.identity.languageCode) ||
+    !acceptsRarity(target, baseline, field.fieldId, unit.candidateId, own === undefined ? "english" : "own") ||
+    holdsValue(target, field.fieldId, value)
+  )
+    return false;
+  verifyBoundTargetHistory(baseline, plan, "applied-prefix");
+  const metadata: JsonObject = {
+    [correctionMetadataKey]: unit.candidateId,
+    ...(english
+      ? {
+          [englishPrintMetadataKey]: english.observationId,
+          rarityFromEnglishExternalKey: english.externalKey,
+          rarityFromEnglishRecordHash: english.sourceRecordHash,
+        }
+      : {}),
+  };
+  await session.append({
+    streamId,
+    expectedVersion: baseline.at(-1)!.streamVersion,
+    events: decideCatalogItem(target, {
+      type: "SetCatalogItemFieldValue",
+      fieldId: field.fieldId as FieldId,
+      value,
+    }).map((event) => ({ ...codec.encode(event), metadata })),
+    context: unit.context,
+  });
+  return true;
+}
+
+/**
+ * A rarity nobody has set or cleared yet, or one this candidate filled in before. An English print's never
+ * replaces the card's own.
+ */
+function acceptsRarity(
+  item: CatalogItemState,
+  history: readonly StoredEvent[],
+  fieldId: string,
+  candidateId: string,
+  source: "own" | "english",
+): boolean {
+  if (needsFieldValue(item, history, fieldId)) return true;
+  const last = history
+    .filter(
+      ({ eventType, payload }) =>
+        eventType === "catalog.catalog-item.field-value-set" && toJsonObject(payload).fieldId === fieldId,
+    )
+    .at(-1);
+  return (
+    acceptsBackfill(item) &&
+    item.fieldValues.some((entry) => entry.fieldId === fieldId) &&
+    last?.metadata[correctionMetadataKey] === candidateId &&
+    (source === "own" || englishPrintMetadataKey in last.metadata)
+  );
+}
+
+function holdsValue(item: CatalogItemState, fieldId: string, value: JsonValue): boolean {
+  return item.fieldValues.some((entry) => entry.fieldId === fieldId && isDeepStrictEqual(entry.value, value));
 }
 
 /**
