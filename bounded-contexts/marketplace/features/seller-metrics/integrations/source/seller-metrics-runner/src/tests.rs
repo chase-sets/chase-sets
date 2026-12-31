@@ -43,6 +43,12 @@ fn the_recompute_statements_are_the_incumbents() {
 }
 
 #[test]
+fn the_sellers_of_a_dispute_are_the_incumbents() {
+    let incumbent = include_str!("../../payment-dispute-source.ts").replace("\r\n", "\n");
+    assert!(incumbent.contains(&format!("`{DISPUTED_SELLERS_SQL}`")));
+}
+
+#[test]
 fn an_order_creation_upserts_and_refreshes_its_seller_at_the_recorded_time() {
     let step = plan(&fact(
         ORDER_CREATED,

@@ -136,9 +136,10 @@ export const channelsEnglishTranslations = {
   "channels.ebay.matches.deferred.seller-cooldown":
     "You checked eBay a moment ago, so these are your latest results. Check again in a few minutes.",
   "channels.ebay.matches.deferred.seller-daily":
-    "You’ve used today’s eBay checks for this account, so these are your latest results. Check again tomorrow.",
+    "You’ve used the available eBay checks for this account, so these are your latest results. Check again later.",
   "channels.ebay.matches.deferred.app-daily":
-    "Chase Sets has reached today’s eBay request limit, so these are your latest results. Check again tomorrow.",
+    "Chase Sets has reached the available eBay request limit, so these are your latest results. Check again later.",
+  "channels.ebay.matches.deferred.after": "You can check again after {time}.",
   "channels.ebay.matches.legacy.needs_access":
     "Reconnect eBay so Chase Sets can check listings made in Seller Hub or other tools. Until then, only stock Chase Sets already manages is published.",
   "channels.ebay.matches.legacy.reconnect": "Reconnect eBay",

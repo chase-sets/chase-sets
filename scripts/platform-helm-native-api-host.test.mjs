@@ -93,6 +93,11 @@ const crates = {
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 /**
+ * The account that labels are bought and addresses checked with, and what its reports are signed with. Without its key
+ * the host leaves all of it to the TypeScript API.
+ */
+const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "EASYPOST_WEBHOOK_SECRET"];
+/**
  * What the host asks Stripe with. It asks nothing without a secret key of its own, which no environment gives it, and
  * then reads none of these for that, so giving it the key is what turns those requests on.
  */
@@ -339,7 +344,7 @@ describe("the platform API's native host in its pod", () => {
     );
     expect(shared).toEqual(expect.arrayContaining(streams));
     // Some contexts tell a browser the publishable key whether or not Stripe is asked.
-    const withheld = stripe.filter((name) => !some.includes(name));
+    const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
     const apart = [...streams, ...withheld];
     expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
     expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);
