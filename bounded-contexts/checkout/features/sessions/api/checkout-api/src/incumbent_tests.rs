@@ -50,6 +50,7 @@ const CART_QUERIES: &str = include_str!("../../../../cart/read-model/queries.ts"
 const CART_SIGNALS: &str = include_str!("../../../../cart/api/cart-readiness-observability.ts");
 const READINESS: &str = include_str!("../../../../cart/domain/readiness.ts");
 const QUOTE: &str = include_str!("../../../../cart/api/delivered-quote.ts");
+const SERVICEABILITY: &str = include_str!("../../../domain/delivery-serviceability.ts");
 const DECISIONS: &str =
     include_str!("../../../../../support/request-support/readiness-decision-parser.ts");
 const PROFILES: &str = include_str!("../../checkout-observability-contract.ts");
@@ -213,11 +214,18 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport function applyCartReadinessToLines<",
             0x1c98_7f43_5d09_6b0b,
         ),
+        (QUOTE, "type Figure = Readonly<", "", 0x7f13_da51_cd20_06f6),
         (
-            QUOTE,
-            "export function publicCartSnapshot(",
+            SERVICEABILITY,
+            "const unsupportedDeliveryRegions",
             "",
-            0x385d_1d10_d21c_1b2c,
+            0x3a80_4174_f0d8_543f,
+        ),
+        (
+            CONFIRMING,
+            "export function previewCartFulfillmentThroughOrdering(",
+            "\nexport async function previewBuyNowCheckoutSupplyThroughOrdering(",
+            0x428d_5855_61e0_f237,
         ),
         (
             DECISIONS,
@@ -1777,6 +1785,8 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_start::NO_CURRENCY),
         (SESSION_DOMAIN, session_start::NO_PRICE),
         (SESSION_DOMAIN, session_start::REGROUPED),
+        (SESSION_RUNTIME, session_cancel::TOO_FAR),
+        (CONFIRMING, session_cancel::UNCERTAIN),
         (SESSION_DOMAIN, session_cancel::PAID),
         (SESSION_DOMAIN, session_cancel::ORDERED),
         (SESSION_DOMAIN, session_cancel::OFFERED),
