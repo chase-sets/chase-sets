@@ -560,6 +560,9 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-inventory-api",
+ "chase-sets-ordering-api",
+ "chase-sets-payments-api",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",
@@ -567,6 +570,7 @@ dependencies = [
  "opentelemetry",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
 ]
 
@@ -614,6 +618,7 @@ dependencies = [
  "chase-sets-identity-account-state",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
+ "opentelemetry",
  "serde_json",
 ]
 
@@ -818,6 +823,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-object-storage",
  "chase-sets-projection-runner",
  "futures-util",
  "getrandom 0.4.4",
@@ -861,6 +867,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "chase-sets-settlement-fulfillment-source-runner",
+ "getrandom 0.4.4",
  "hmac",
  "http",
  "icu_normalizer",
@@ -1250,6 +1257,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-object-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "hmac",
+ "md-5",
+ "reqwest 0.12.28",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-observability"
 version = "0.1.0"
 dependencies = [
@@ -1302,6 +1322,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

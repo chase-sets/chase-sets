@@ -94,17 +94,18 @@ impl Projection for MeasureResolution {
     // rows as they are now and appends only what they changed.
     const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     const REACTION: bool = true;
+    const ONLY_READS: bool = true;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         if !subscribed(row).map_err(stopped)? {
             return Ok(());
         }
-        // Each `Error::Source` below is the incumbent's dependency wait, which
+        // Each `Error::Waiting` below is the incumbent's dependency wait, which
         // its group retries as transient.
         if !handler
             .target_projection_applied(ITEM_PROJECTION_KEY)
             .await?
         {
-            return Err(Error::Source);
+            return Err(Error::Waiting);
         }
         let id = item_id(&row.stream).map_err(stopped)?;
         if ready(handler, id).await?.is_none() {
@@ -155,7 +156,7 @@ async fn ready(handler: &Handler<'_>, id: &str) -> Result<Option<Item>, Error> {
     };
     let projected: Option<String> = get(row, 2)?;
     if projected.is_none_or(|status| status == "draft") || !get::<bool>(row, 3)? {
-        return Err(Error::Source);
+        return Err(Error::Waiting);
     }
     Ok(Some(Item {
         id: id.to_owned(),

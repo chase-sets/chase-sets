@@ -615,6 +615,21 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
     );
 }
 
+#[test]
+fn the_launch_policy_takes_a_cgc_number_of_seven_to_thirteen_digits() {
+    let cgc = [("dim_seed_grading_company", "chc_seed_grading_company_cgc")];
+    let graded = Facts {
+        graded: true,
+        options: Some(&cgc),
+        ..facts()
+    };
+    let snapshot = asked(&launch(), &graded);
+    let format = Digits {
+        minimum_digits: 7,
+        maximum_digits: 13,
+    };
+    assert_eq!(snapshot.certificates, [format]);
+}
 /// A policy of rules, each this selector and outcome over an empty one.
 fn policy(rules: Value) -> Result<Policy, Stop> {
     let rules: Vec<Value> = rules
@@ -1157,4 +1172,39 @@ fn a_seller_is_trusted_by_reviews_or_a_badge() {
     let none = [created(json!({}))];
     assert!(!proves(json!([]), &none, 2));
     assert!(proves(json!([]), &none, 3));
+}
+
+#[test]
+fn the_requirements_on_record_are_the_last_ones() {
+    let requirements = |hash: &str| json!({ "requirementHash": hash });
+    let recorded = |kind: &str, hash: &str| {
+        let payload = json!({ "evidenceRequirements": requirements(hash) });
+        fact(kind, payload)
+    };
+    let mut history = vec![];
+    assert_eq!(listing::required(&history), None);
+    history.push(fact("marketplace.listing.created", json!({})));
+    assert_eq!(listing::required(&history), None);
+    history[0] = recorded("marketplace.listing.created", "a");
+    history.push(fact(listing::PUBLISHED, json!({})));
+    assert_eq!(listing::required(&history), Some("a"));
+    history.push(recorded(listing::REFRESHED, "b"));
+    history.push(recorded(listing::REFRESHED, "c"));
+    history.push(fact(listing::PAUSED, json!({})));
+    assert_eq!(listing::required(&history), Some("c"));
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn the_same_requirements_are_recorded_once() {
+    let requirements = |hash: Value| json!({ "requirementHash": hash });
+    let on_record = json!({ "evidenceRequirements": requirements("a".into()) });
+    let history = [fact(listing::REFRESHED, on_record)];
+    let is_recorded = |history: &[Fact], hash: Value| {
+        postgres::refreshed_once(history, requirements(hash)).is_some()
+    };
+    assert!(!is_recorded(&history, "a".into()));
+    assert!(is_recorded(&history, "b".into()));
+    assert!(is_recorded(&[], "a".into()));
+    assert!(is_recorded(&[], Value::Null));
 }

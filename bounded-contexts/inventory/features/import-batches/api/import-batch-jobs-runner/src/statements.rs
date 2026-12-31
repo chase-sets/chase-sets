@@ -41,6 +41,7 @@ macro_rules! links {
     ($lock:literal) => {
         concat!(
             "SELECT sku_id, state, reason, ignored, catalog_item_id, product_id, selected_options,
+  (state = 'matching' AND facts IS NULL AND attempts >= 8) AS unread,
   (state <> 'matching' OR facts IS NOT NULL OR ((SELECT count(*) = 1 AND bool_and(named_product.external_key ~ '^product:[1-9][0-9]{0,15}$')
     FROM inventory_catalog_external_product_references AS named_sku
     JOIN inventory_catalog_external_catalog_item_references AS named_product

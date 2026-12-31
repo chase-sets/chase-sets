@@ -64,9 +64,8 @@ none at all.
 | `POST /account/economics/overrides/clear` | `overrides.rs` |
 | `POST /account/economics/overrides/clear-all` | `overrides.rs` |
 
-The host relays the rest: `POST /account/economics/resolve`, which works something out. It also relays the three
-`/events`, which tell where a job stands as it goes on, unless it is told where streams are counted
-(`PLATFORM_CONTROL_DATABASE_URL`).
+The host answers every change. It relays the three `/events`, which tell where a job stands as it goes on,
+unless it is told where streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as relayed.
 `PLATFORM_API_NATIVE_EXCEPT` hands a single route back to the TypeScript.

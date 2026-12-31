@@ -122,6 +122,13 @@ export class ConsentActivationAuthorityError extends PlatformPolicyDomainError {
   }
 }
 
+/**
+ * The stored history of a policy key could not be read, so nothing can be
+ * decided about it. A command that is refused on a good history raises the
+ * plain error instead: only that one is an answer to the request.
+ */
+export class ConsentActivationHistoryError extends ConsentActivationAuthorityError {}
+
 function fail(code: ConsentActivationAuthorityErrorCode, message: string): never {
   throw new ConsentActivationAuthorityError(code, message);
 }

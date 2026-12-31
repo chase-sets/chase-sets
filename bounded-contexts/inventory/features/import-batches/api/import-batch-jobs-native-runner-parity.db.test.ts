@@ -5,6 +5,7 @@ import {
   file,
   files,
   good,
+  askedOftenSkus,
   linkedSkus,
   live,
   many,
@@ -66,6 +67,14 @@ async function links({ native, ask, both, note, rowStates }: Jobs) {
   await both("c-links");
   note("c-mine", await rowStates(native, mine));
   note("c-theirs", await rowStates(native, theirs));
+  const often = await ask(
+    file(
+      "tcgplayer-csv",
+      askedOftenSkus.map((SKU) => ({ SKU, ...priced })),
+    ),
+  );
+  await both("c-asked-often");
+  note("c-says", await rowStates(native, often));
 }
 
 /** Numbers from 0 to 1 that are the same in every run. */
@@ -974,6 +983,8 @@ const RECEIPTS: string[] = [
   "c-links=ran 58 58 5 0 | processed 58",
   "c-mine=2 accepted resolved cat_card::dim_condition:opt_nm|dim_printing:opt_normal; 3 accepted resolved cat_sealed::; 4, 11 rejected unresolved tcgplayer_listing_review You chose to ignore this item, so it isn't stocked. Catalog item id is required.; 5 rejected resolved cat_card::dim_condition:opt_nm|dim_printing:opt_normal This TCGplayer listing is matched to a different product. Correct this import row's product to stock it.; 6 rejected unresolved This TCGplayer listing is matched to a different product. Correct this import row's product to stock it. Catalog item must be active.; 7, 20, 26 rejected unresolved tcgplayer_listing_review This item isn'...'t stocked. Catalog item id is required.; 8, 9, 10 rejected unresolved tcgplayer_listing_review We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes. Catalog item id is required.; 12 rejected unresolved This TCGplayer listing is matched to a different product. Correct this import row's product to stock it. Catalog item was not found.; 13 rejected unresolved tcgplayer_listing_review Confirm this item's condition in your TCGplayer listing review to stock it. Catalog item id is required.; 14 rejected unresolved tcgplayer_listing_review Confirm which printing this is in your TCGplayer listing review to stock it. Catalog item id is required.; 15 rejected unresolved tcgplayer_listing_review Confirm this item's language in your TCGplayer listing review to stock it. Catalog item id is required.; 16, 19 rejected unresolved tcgplayer_listing_review Confirm this item's details in your TCGplayer listing review to stock it. Catalog item id is required.; 17 rejected unresolved tcgplayer_listing_review Confirm whether this is a raw card or a graded slab in your TCGplayer listing review to stock it. Catalog item id is required.; 18 rejected unresolved tcgplayer_listing_review Confirm whether your TCGplayer listings are raw cards in your TCGplayer listing review to stock them. Catalog item id is required.; 21 rejected unresolved tcgplayer_listing_review This language isn'...'t stocked. Catalog item id is required.; 22 rejected unresolved tcgplayer_listing_review This printing isn'...'t stocked. Catalog item id is required.; 23 rejected unresolved tcgplayer_listing_review This condition isn'...'t stocked. Catalog item id is required.; 24 rejected unresolved tcgplayer_listing_review TCGplayer'...'t match the Chase Sets catalog, so it isn't stocked. Catalog item id is required.; 25 rejected unresolved tcgplayer_listing_review TCGplayer no longer lists this item, so it isn't stocked. Catalog item id is required.; 27 rejected native cat_sealed:: This TCGplayer listing is matched to a different product. Correct this import row's product to stock it.; 28 rejected native cat_card::dim_condition:opt_lp|dim_printing:opt_normal This TCGplayer listing is matched to a different product. Correct this import row's product to stock it.; 29 rejected unresolved This TCGplayer listing is matched to a different product. Correct this import row's product to stock it. The source Product no longer matches the current Catalog selection.; 30 rejected unresolved External product reference is not mapped to a Chase Sets catalog item. Catalog item id is required.",
   "c-theirs=2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 30 rejected unresolved External product reference is not mapped to a Chase Sets catalog item. Catalog item id is required.; 9 accepted resolved cat_sealed::; 27 accepted native cat_sealed::; 28 accepted native cat_card::dim_condition:opt_lp|dim_printing:opt_normal; 29 rejected unresolved External product references are not mapped to Chase Sets catalog items: ... Catalog item id is required.",
+  "c-asked-often=ran 5 5 0 0 | processed 5",
+  "c-says=2, 4 rejected unresolved tcgplayer_listing_review We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes. Catalog item id is required.; 3 rejected unresolved tcgplayer_listing_review We couldn'...'s details from TCGplayer yet, so it isn't stocked. We keep trying. Catalog item id is required.; 5 rejected unresolved tcgplayer_listing_review You chose to ignore this item, so it isn't stocked. Catalog item id is required.; 6 rejected unresolved tcgplayer_listing_review This item isn'...'t stocked. Catalog item id is required.",
   "d-items=ran 60 60 0 0 | processed 60",
   "d-says=completed completed 60/60 attempt 0 Import validation completed. | 60 rejected unresolved",
   "d-terms=ran 150 150 80 0 | processed 150",
@@ -1168,6 +1179,7 @@ const REFUSALS: string[] = [
   "This price needs a currency. Put a code such as USD in the file's Currency column.",
   "This printing isn'...'t stocked.",
   "We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00.",
+  "We couldn'...'s details from TCGplayer yet, so it isn't stocked. We keep trying.",
   "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
   "You chose to ignore this item, so it isn't stocked.",
   "acquisitionCostAmount and acquisitionCostCurrencyCode must be supplied together.",

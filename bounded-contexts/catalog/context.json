@@ -1961,24 +1961,6 @@
       }
     },
     {
-      "id": "catalog.scope-sync-batch-no-provider-send-diagnostic",
-      "owner": "catalog",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /diagnostics/no-provider-send"
-      ],
-      "visibleDestination": {
-        "description": "The caller receives a one-scope planning diagnostic or a provider-send-required refusal directly, not a batch or confirmation token."
-      },
-      "proof": {
-        "authoritativeResponse": "The guarded planner supplies the status, counts, and blocker codes for the requested scope. A required provider send stops the diagnostic; neither outcome can confirm a batch.",
-        "tests": [
-          "bounded-contexts/catalog/features/scope-sync-batches/api/no-provider-send.test.ts"
-        ]
-      }
-    },
-    {
       "id": "catalog.provider-scope-discovery-refresh-schedule-commands",
       "owner": "catalog",
       "risk": "important",
@@ -2216,18 +2198,15 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-defer/jobs",
-        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-promote",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-promote/jobs",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-reject",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-reject/jobs",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /merge-candidate-bulk-jobs",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /merge-candidate-bulk-jobs/:jobId/cancel",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /reapply",
-        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /catalog-sync-scope/preview",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /catalog-sync-scope/runs",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /catalog-sync-scope/state",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs",
-        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs/preview",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs/:jobId/cancel",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs/:jobId/resume",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /integration-jobs/:jobId/retry",
@@ -2247,11 +2226,9 @@
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/promotion-review-routes.ts:POST /reapply/impact",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/promotion-review-routes.ts:POST /reapply/preview",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:PATCH /provider-profiles/:providerKey/:profileVersion/sections/:section",
-        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/activate",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/clone",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/deprecate",
-        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/dry-run",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/retire",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/provider-profile-routes.ts:POST /provider-profiles/:providerKey/:profileVersion/rollback",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/source-observation-review-routes.ts:POST /:id/promote",
@@ -2259,10 +2236,10 @@
       ],
       "visibleDestination": {
         "routeId": "integrations",
-        "description": "Source Observation workbench mutations return scoped job, review, Catalog sync scope preview/run/state, candidate generation, merge-candidate command payload preview, import preview, impact, and provider-profile snapshots to the same operator workflow; durable job event streams correct later progress without requiring an immediate projection-backed refresh."
+        "description": "Source Observation workbench mutations return scoped job, review, Catalog sync scope run/state, candidate generation, merge-candidate command payload preview, impact, and provider-profile snapshots to the same operator workflow; durable job event streams correct later progress without requiring an immediate projection-backed refresh."
       },
       "proof": {
-        "authoritativeResponse": "Bulk review, integration job, promotion review, provider profile, candidate generation, merge-candidate review command payload preview, and observation review routes return the durable job/profile/review/preview/candidate snapshot produced by the command service in the same request. Catalog sync scope preview returns the computed provider participation preview snapshot without enqueuing a provider job. Catalog sync scope run enqueue returns the durable parent run snapshot with selected provider-unit snapshots and child fan-out links. Catalog sync scope state returns the durable per-scope-per-provider-unit sync state snapshot read directly from catalog_scope_sync_state, the same table the fan-out and worker completion/failure hooks upsert into, so the response is never behind the write it reflects. Candidate generation returns the generated merge-candidate snapshot correlated to the requested sync run or scope. Merge-candidate review command previews return the exact promote/split/update route and body payload from the candidate review row, and the submitted command routes return the command-owned candidate snapshot. Route tests cover Catalog sync scope preview/run/state, job enqueue/lifecycle snapshots, provider profile lifecycle responses, review command snapshots, candidate generation service wiring, merge-candidate command payload previews, and preview/impact responses.",
+        "authoritativeResponse": "Bulk review, integration job, promotion review, provider profile, candidate generation, merge-candidate review command payload preview, and observation review routes return the durable job/profile/review/preview/candidate snapshot produced by the command service in the same request. Catalog sync scope run enqueue returns the durable parent run snapshot with selected provider-unit snapshots and child fan-out links. Catalog sync scope state returns the durable per-scope-per-provider-unit sync state snapshot read directly from catalog_scope_sync_state, the same table the fan-out and worker completion/failure hooks upsert into, so the response is never behind the write it reflects. Candidate generation returns the generated merge-candidate snapshot correlated to the requested sync run or scope. Merge-candidate review command previews return the exact promote/split/update route and body payload from the candidate review row, and the submitted command routes return the command-owned candidate snapshot. Route tests cover Catalog sync scope run/state, job enqueue/lifecycle snapshots, provider profile lifecycle responses, review command snapshots, candidate generation service wiring, merge-candidate command payload previews, and preview/impact responses.",
         "tests": [
           "bounded-contexts/catalog/features/source-observations/api/promotion/catalog-merge-candidate-review-command-payloads.test.ts",
           "bounded-contexts/catalog/features/source-observations/api/runtime-service-facets.test.ts",
@@ -2271,21 +2248,6 @@
           "bounded-contexts/catalog/features/source-observations/api/route-modules/route-provider-profile-admin.test.ts",
           "bounded-contexts/catalog/features/source-observations/api/route-modules/route-review-controls.test.ts"
         ]
-      }
-    },
-    {
-      "id": "catalog.source-observation-control-plane-telemetry",
-      "owner": "catalog",
-      "risk": "informational",
-      "strategy": "non-user-visible",
-      "surfaces": [
-        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/control-plane-telemetry-routes.ts:POST /control-plane-events"
-      ],
-      "exception": {
-        "owner": "catalog",
-        "reviewBy": "2026-09-30",
-        "issue": "#1816",
-        "reason": "Source Observation control-plane telemetry records redaction-safe operator evidence and returns only an acknowledgement; no user-visible workbench read depends on the POST result. bounded-contexts/catalog/features/source-observations/api/route-modules/route-review-controls.test.ts proves supported telemetry is recorded and unsupported/private telemetry labels are rejected before recording."
       }
     },
     {

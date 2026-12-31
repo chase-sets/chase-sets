@@ -12,7 +12,7 @@ use super::{
     statements::{self, Statements},
     steps::Steps,
 };
-use crate::{Cascades, Fact, recovery};
+use crate::{Cascades, Fact, pass::Transactions, recovery};
 use chase_sets_bounded_context_runtime::*;
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -125,6 +125,11 @@ impl<'a> Target<'a> {
         if member.reaction
             && (member.replay.checkpoint_stride.get() != 1
                 || !matches!(member.replay.cascades, Cascades::Disabled))
+        {
+            return Err(Error::Identity);
+        }
+        // What it wrote or locked would be held for the events after it.
+        if member.only_reads && (!member.reaction || member.transactions() != Transactions::Output)
         {
             return Err(Error::Identity);
         }
@@ -582,6 +587,7 @@ impl<'a> Target<'a> {
         .with_allowance(allowance)
         .with_source(self.source.map(|s| (s, row)))
         .reacting(self.member.reaction)
+        .only_reading(self.member.only_reads)
         .signalling(self.member.signals);
         let applied = self.member.apply(&mut handler, row).await;
         let applied = applied.map_err(|error| self.clock.fault(error));

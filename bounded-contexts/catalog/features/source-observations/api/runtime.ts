@@ -50,7 +50,6 @@ import { readBatchImportRefusal } from "../../scope-sync-batches/read-model/impo
 import { createPgCatalogProviderOptionQueryCacheStore } from "./providers/provider-option-query-cache";
 import { runProviderSendRequest } from "./providers/provider-send-admission";
 import { fetchTcgdexSetFacts } from "./providers/tcgdex-client";
-import { normalizeCatalogControlPlaneTelemetryEvent } from "./governance/catalog-integration-observability";
 import { staticCatalogProviderIntegrationProfileVersions } from "./source-observation-runtime-contracts";
 import type {
   CatalogProviderIntegrationProfileVersionReader,
@@ -171,7 +170,6 @@ export type {
   SourceObservationSelectedOptionAuthoringSchema,
   SourceObservationPromotionTargetAuthoringSchema,
   SourceObservationPromotionTargetAuthoringRecord,
-  SourceObservationDuplicatePreventionCandidatePreview,
   CatalogIntegrationControlPlaneReadiness,
   CatalogIntegrationControlPlaneUnitReadiness,
   CatalogIntegrationControlPlaneDiagnostic,
@@ -196,7 +194,6 @@ export type {
   CatalogMergeCandidateGenerationResult,
   CatalogMergeCandidateActionResult,
   CatalogMergeCandidateServices,
-  ControlPlaneTelemetryServices,
   SourceObservationRetentionServices,
   SourceObservationProjectorServices,
   SourceObservationServices,
@@ -691,9 +688,6 @@ export function createSourceObservationRuntime(
             },
           }
         : {}),
-      recordControlPlaneTelemetry: (event) => {
-        deps.sourceObservationTelemetry?.recordControlPlaneEvent?.(normalizeCatalogControlPlaneTelemetryEvent(event));
-      },
       projectors,
     },
     deps.providerSendRuntime ?? null,

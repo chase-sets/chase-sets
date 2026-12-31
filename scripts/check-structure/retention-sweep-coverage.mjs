@@ -67,7 +67,10 @@ export const retentionCoverageExemptions = new Map([
     "The Catalog TCGplayer shared-budget admission statement reclaims expired leases and release removes settled leases; this coordination table is not age-swept.",
   ],
   ["platform_ucp_agent_profiles", "Agent profile expiry is authorization state, not disposable request history."],
-  ["platform_ucp_idempotency_records", "The UCP idempotency store has its own expiry pruning path."],
+  [
+    "platform_ucp_idempotency_records",
+    "A used key stays recorded for at least 90 days so that it never runs its call again; no cleanup exists yet.",
+  ],
   [
     "pricing_market_state_snapshots",
     "Daily market-state history is product data retained forever, like the Trades Tape it derives from (#4303); never age-swept (#4305).",

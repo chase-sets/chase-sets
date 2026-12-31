@@ -7,6 +7,7 @@ pub mod caller;
 pub mod config;
 mod errors;
 mod files;
+mod freshness;
 #[cfg(test)]
 mod incumbent_tests;
 mod native;
@@ -64,6 +65,7 @@ pub fn app(config: config::Config) -> App {
             "A route of an enabled context stays with the TypeScript API."
         );
     }
+    chase_sets_event_store::watch(observe::stored);
     let native = Native::new(&config);
     if let Some(stripe) = config.stripe {
         chase_sets_stripe::keep(stripe);
