@@ -1520,7 +1520,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPORT_ROUTES,
             "function visitorReporterKey(",
             "\nexport function createMarketplaceReportRoutes(",
-            0x743d_1ef0_184b_6532,
+            0x5af3_403a_906c_a938,
         ),
         (
             REPORT_ROUTES,
@@ -1724,7 +1724,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function requireAnonymousListingDraftOwnerId(",
             "\n}\n",
-            0x1ec8_8298_3ee7_5933,
+            0x38a5_6df6_4337_615b,
         ),
         (
             ROUTES,
@@ -1850,7 +1850,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function normalizeAnonymousListingDraftRow(",
             "\nexport function createMarketplaceListingRuntime(",
-            0x3827_c713_09fb_d8b3,
+            0xa25b_9a59_ce8b_3dd1,
         ),
         (
             RUNTIME,

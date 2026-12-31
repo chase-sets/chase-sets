@@ -122,7 +122,7 @@ fn the_typescript_is_the_one_this_follows() {
             CART_ROUTES,
             "function requireAnonymousCartId(",
             "\n}\n",
-            0x73ce_94d5_c961_10ba,
+            0x7599_19da_fc0c_c552,
         ),
         (
             CART_ROUTES,
@@ -134,7 +134,7 @@ fn the_typescript_is_the_one_this_follows() {
             CART_CONTRACTS,
             "export function normalizePresentedAnonymousCartId(",
             "\n}\n",
-            0xeb7f_eb1b_d59f_a816,
+            0x9485_f5f9_2e76_e220,
         ),
         (
             CART_CONTRACTS,
@@ -321,7 +321,7 @@ fn the_typescript_is_the_one_this_follows() {
             LIST_ROUTES,
             "function requireAnonymousSellListId(",
             "\n}\n",
-            0xee8f_a1c1_2e6a_d95f,
+            0x3bb5_60b4_e1dd_d107,
         ),
         (
             LIST_ROUTES,
@@ -405,7 +405,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_ROUTES,
             "const requireLookupAccess",
             "",
-            0x1a80_a4bb_e58e_67fc,
+            0xefab_1267_3eae_5a14,
         ),
         (
             ATTEMPTS,
@@ -1376,14 +1376,10 @@ fn an_attempt_is_named_in_the_same_words() {
         let line = format!("export const {name} = {value};");
         assert_eq!(source.matches(&line).count(), 1, "{name}");
     }
-    for word in [
-        routes::LIST_OWNER,
-        routes::CART_OWNER,
-        attempts::SELL_LIST,
-        attempts::ANONYMOUS,
-    ] {
+    for word in [routes::LIST_OWNER, routes::CART_OWNER, attempts::SELL_LIST] {
         assert!(ATTEMPT_ROUTES.contains(&format!("\"{word}\"")), "{word}");
     }
+    assert!(HISTORY.contains(&format!("\"{}\"", attempts::ANONYMOUS)));
     assert!(GUARD.contains(&format!("\"{}\"", routes::GUEST)));
 }
 

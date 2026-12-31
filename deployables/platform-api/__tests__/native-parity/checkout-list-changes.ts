@@ -76,7 +76,7 @@ export async function writers(bench: Bench) {
     await compare.same(`${path} of an account, by a guest`, 403, post(bench, `${list}${path}`, one, "checkout guest"));
   for (const caller of ["nobody", "owner", "stranger", "checkout guest", "expired session", "agent"] as const)
     await compare.same(`a guest's list, by ${caller}`, 201, guests(bench, "anon_by-callers", "", one, caller));
-  for (const owner of ["", "acc_1", accounts.owner, "ANON_1", "line_1"])
+  for (const owner of ["", "acc_1", accounts.owner, "ANON_1", "line_1", "anon_", "anon_ 1"])
     await compare.same(`the list of ${owner}`, 400, guests(bench, owner, "", one));
   await compare.same("a list in spaces", 201, guests(bench, "\t anon_by-callers ", "", one));
 }

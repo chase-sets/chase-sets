@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono, type Context } from "hono";
 import type { RateLimitRuleResolver } from "@chase-sets/http/rate-limit";
@@ -572,7 +573,7 @@ export function createAccountCartRoutes(
 
 function requireAnonymousCartId(c: { req: { header: (name: string) => string | undefined } }) {
   const ownerId = c.req.header("x-checkout-anonymous-cart-id")?.trim() ?? "";
-  if (!ownerId.startsWith("anon_")) {
+  if (!isGuestOwnerId(ownerId)) {
     return null;
   }
 
