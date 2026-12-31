@@ -220,11 +220,12 @@ impl<'a, L: Leases> Admission<'a, L> {
         false
     }
 
-    /// Whether the lease outlasts a pass that begins now.
+    /// Whether the lease outlasts a pass that begins now. One that was lost does not, whatever
+    /// time it had: a renewal may learn that while `join` asks who else waits.
     fn lasts(&self) -> bool {
         let shared = self.shared.borrow();
-        let until = shared.as_ref().map(|shared| shared.until);
-        until.is_some_and(|until| Instant::now() + LONGEST_PASS < until)
+        let shared = shared.as_ref().filter(|shared| !shared.lost);
+        shared.is_some_and(|shared| Instant::now() + LONGEST_PASS < shared.until)
     }
 
     /// One of the passes has ended. The last gives the lease back. `took`: it is the one that
