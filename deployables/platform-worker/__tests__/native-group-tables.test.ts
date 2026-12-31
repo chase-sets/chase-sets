@@ -85,7 +85,10 @@ describe("the tables the native groups read and write", () => {
     };
     const unbound: Record<string, readonly string[]> = {};
     for (const name of names) {
-      const bound = new Set<string>([NATIVE_SHARED_GROUPS[name].targetContextName, ...sharedGroupFurtherContexts(name)]);
+      const bound = new Set<string>([
+        NATIVE_SHARED_GROUPS[name].targetContextName,
+        ...sharedGroupFurtherContexts(name),
+      ]);
       const words = [...runners.get(name)!.files].flatMap(([file, source]) => namedIn(file, source));
       const known = new Set(contexts.filter((context) => bound.has(context.name)).flatMap(({ tables }) => [...tables]));
       const found = words.filter((table) => !known.has(table));
@@ -93,7 +96,9 @@ describe("the tables the native groups read and write", () => {
     }
     expect(unbound).toEqual(NAMED_ONLY);
     // Both reach another context's rows, so the search above finds what there is.
-    expect(contexts.find(({ name }) => name === "commercial-terms")!.tables).toContain("commercial_terms_account_pages");
+    expect(contexts.find(({ name }) => name === "commercial-terms")!.tables).toContain(
+      "commercial_terms_account_pages",
+    );
     expect(runners.get("listing-stock")!.files.size).toBeGreaterThan(1);
   });
 

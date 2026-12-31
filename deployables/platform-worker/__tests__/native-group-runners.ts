@@ -36,9 +36,7 @@ function sourceFiles(directory: string): readonly string[] {
 }
 
 const withoutTests = (source: string) =>
-  source
-    .replace(/^#\[cfg\(test\)\]\s*(#\[[^\]]*\]\s*)*mod \w+ \{[\s\S]*?^\}/gmu, "")
-    .replace(/^\s*\/\/.*$/gmu, "");
+  source.replace(/^#\[cfg\(test\)\]\s*(#\[[^\]]*\]\s*)*mod \w+ \{[\s\S]*?^\}/gmu, "").replace(/^\s*\/\/.*$/gmu, "");
 
 /** What each native group runs, by the name the host has it under. */
 export function nativeRunners(): ReadonlyMap<string, Runner> {
