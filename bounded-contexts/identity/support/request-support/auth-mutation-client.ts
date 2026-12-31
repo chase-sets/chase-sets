@@ -184,15 +184,20 @@ export type IdentityAuthMutationClient = Readonly<{
       phone: string;
     }>,
   ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
-  /** Whether a User has proven any contact method yet, from the User's own stream rather than a projection. */
+  /** What is known of a User's contact methods, from the User's own stream rather than a projection. */
   readContactProof: (params: Readonly<{ userId: string }>) => Promise<
     Readonly<{
+      /** Whether any contact method is verified, whoever confirmed it. */
       proven: boolean;
+      /** Whether the person proved one. An Identity API from before this field leaves it out. */
+      provenByPerson?: boolean;
       contactMethods: readonly Readonly<{
         contactMethodId: string;
         type: string;
         value: string;
         verified: boolean;
+        /** When it was last confirmed. An Identity API from before this field leaves it out. */
+        confirmedAt?: string | null;
       }>[];
       /** The methods somebody switched off. An Identity API from before this field leaves it out. */
       switchedOffAuthMethods?: readonly string[];

@@ -571,20 +571,20 @@ fn stock_message(order: &Js, stock: &Stock, copy: &StockCopy) -> Result<Message,
     }))
 }
 
-struct Seller<'a> {
-    account: &'a Js,
-    message_type: &'static str,
-    criticality: &'static str,
-    title: String,
-    body: String,
-    href: String,
-    template_id: &'static str,
-    template_data: String,
-    key: String,
+pub(crate) struct Seller<'a> {
+    pub account: &'a Js,
+    pub message_type: &'static str,
+    pub criticality: &'static str,
+    pub title: String,
+    pub body: String,
+    pub href: String,
+    pub template_id: &'static str,
+    pub template_data: String,
+    pub key: String,
 }
 
 /// `sellerWebNotification`.
-fn seller_message(seller: Seller<'_>) -> Message {
+pub(crate) fn seller_message(seller: Seller<'_>) -> Message {
     Message {
         message_type: seller.message_type,
         criticality: seller.criticality,

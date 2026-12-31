@@ -2680,6 +2680,7 @@ name = "chase-sets-marketplace-seller-metrics-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-payment-dispute-report-runner",
  "chase-sets-projection-runner",
  "chrono",
  "serde_json",
@@ -2884,6 +2885,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-payments-payment-outcome-runner",
+ "chase-sets-payments-refund-effect-runner",
  "chase-sets-projection-runner",
  "chase-sets-stripe",
  "serde_json",
@@ -2933,6 +2935,18 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+]
+
+[[package]]
+name = "chase-sets-payment-dispute-report-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -3360,6 +3374,7 @@ dependencies = [
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",
+ "chase-sets-payment-dispute-report-runner",
  "chase-sets-payments-account-risk-runner",
  "chase-sets-payments-api",
  "chase-sets-payments-dispute-evidence-runner",

@@ -241,6 +241,14 @@ export async function comingBack(bench: Bench) {
       door: other(door),
     });
 
+    // Also where an operator confirmed it before they did.
+    const said = { ...unproven, address: true, saidBy: "an operator" } as const;
+    const [stated, theirStated] = [await person(bench, said), subject()];
+    const stating = `a first proof by a company of what an operator confirmed, ${door}`;
+    const shows = await backNew(bench, google(theirStated, stated.email));
+    await lets(bench, stating, shows, { ...theirs(stated), door, to: details });
+    await recorded(bench, stating, stated.user, [noPasskeys, ...linking]);
+
     // Whoever is signed in links whatever login they show.
     const [linker, own] = [await person(bench, plain), subject()];
     const row = { journey: "link", return_to: "/account/security" };

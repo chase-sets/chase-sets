@@ -1,4 +1,5 @@
 import type { Subject } from "./bench";
+import { carrierKey } from "./carrier";
 import { seedCheckoutEntry } from "./checkout-entry-fixtures";
 import { seedCheckout } from "./checkout-fixtures";
 import { inventory } from "./inventory-subject";
@@ -9,7 +10,16 @@ export const checkout: Subject = {
   context: "checkout",
   prefix: "marketplace",
   // What it follows, and whose policies say what buying costs.
-  others: ["marketplace", "settlement", "catalog", "ordering", "inventory", "payments", "commercial-terms"],
+  others: [
+    "marketplace",
+    "settlement",
+    "catalog",
+    "ordering",
+    "inventory",
+    "payments",
+    "commercial-terms",
+    "fulfillment",
+  ],
   grants: {
     checkout: [
       `SELECT ON checkout_sell_list_line_pages, checkout_sell_list_confirmation_pages,
@@ -32,6 +42,13 @@ export const checkout: Subject = {
     "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
     identity: ["SELECT ON event_store_events"],
     inventory: inventory.grants.inventory,
+    fulfillment: [
+      "SELECT ON fulfillment_account_pages, event_store_events",
+      "INSERT ON event_store_events",
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
+    settlement: ["SELECT ON settlement_account_risk_sources"],
     marketplace: [
       ...inventory.grants.marketplace!,
       `SELECT ON marketplace_account_pages, marketplace_listing_pages, marketplace_offer_pages,
@@ -47,8 +64,8 @@ export const checkout: Subject = {
 /** The same, with offers and listings as Marketplace has them. The spec puts what Checkout has heard beside them. */
 export const checkoutReview: Subject = {
   ...checkout,
-  // Marketplace's projections follow these two as well.
-  others: [...(checkout.others ?? []), "fulfillment", "pricing"],
+  // Marketplace's projections follow this one as well.
+  others: [...(checkout.others ?? []), "pricing"],
   seed: seedMarketplace,
 };
 
@@ -58,4 +75,14 @@ export const checkoutEntry: Subject = {
   // Inventory's projections follow these two as well.
   others: [...(checkout.others ?? []), "fulfillment", "pricing"],
   seed: seedCheckoutEntry,
+};
+
+/** The same with an account at the carrier, which is asked about addresses. */
+export const checkoutAddresses: Subject = {
+  ...checkout,
+  carrier: "test",
+  seed: async (urls) => {
+    const { callers, secrets } = await seedCheckout(urls);
+    return { callers, secrets: [...secrets, carrierKey] };
+  },
 };

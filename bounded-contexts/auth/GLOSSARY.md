@@ -40,7 +40,7 @@ The continuation step used when one authenticated user can act for more than one
 
 ## First Proof
 
-The moment a User proves an email or phone and had none proven before. Unless the browser is already signed in as that User, it ends the ways to sign in, Sessions and agents set up earlier and sets the password aside until the person confirms or replaces it. Auth records it once per User in `auth_first_contact_proofs`. See [Flexible Sign-In](./docs/flexible-sign-in.md#the-first-proof-of-an-email-or-phone).
+The moment a person proves an email or phone of their User and had proven none before. A confirmation by an operator is not a proof by the person. Unless the browser is already signed in as that User, it ends the ways to sign in, Sessions and agents set up earlier and sets the password aside until the person confirms or replaces it. Auth records it once per User in `auth_first_contact_proofs`. See [Flexible Sign-In](./docs/flexible-sign-in.md#the-first-proof-of-an-email-or-phone).
 
 ## Pending Registration
 

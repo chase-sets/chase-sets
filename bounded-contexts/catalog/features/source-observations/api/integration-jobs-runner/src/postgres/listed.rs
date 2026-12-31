@@ -1,7 +1,8 @@
 //! The sets that the marketplace listed when an operator's extension last read them.
-use super::at;
+use super::{Reads, at};
 use chase_sets_catalog_sync_scope_planner::mapping::{Listed, Mapping};
-use chase_sets_projection_runner::postgres::{Error, Handler};
+use chase_sets_projection_runner::postgres::Error;
+use tokio_postgres::types::Type;
 
 /// `listNamedSets`
 const SETS: &str = "SELECT unit_key, external_id, label, metadata->>'productLineId',
@@ -16,14 +17,23 @@ const SETS: &str = "SELECT unit_key, external_id, label, metadata->>'productLine
        AND (external_id = ANY($2) OR label = ANY($2) OR metadata->>'setNameId' = ANY($3))";
 
 /// Those that any of these mappings may name.
-pub async fn listed(handler: &Handler<'_>, mappings: &[&Mapping]) -> Result<Vec<Listed>, Error> {
+pub async fn listed(db: &impl Reads, mappings: &[&Mapping]) -> Result<Vec<Listed>, Error> {
     let units: Vec<&str> = mappings.iter().map(|of| of.unit_key.as_str()).collect();
     let of = |said: fn(&Mapping) -> Option<&str>| -> Vec<&str> {
         mappings.iter().filter_map(|of| said(of)).collect()
     };
     let names = of(|of| of.set_name.as_deref());
     let ids = of(|of| of.set_id.as_deref());
-    let rows = handler.rows(SETS, &[&units, &names, &ids]).await?;
+    let rows = db
+        .read(
+            SETS,
+            &[
+                (&units, Type::TEXT_ARRAY),
+                (&names, Type::TEXT_ARRAY),
+                (&ids, Type::TEXT_ARRAY),
+            ],
+        )
+        .await?;
     let read = |row| {
         Ok(Listed {
             unit: at(row, 0)?,

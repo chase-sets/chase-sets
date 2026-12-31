@@ -26,7 +26,7 @@ const choose = (bench: Bench, n: number, way: Way, body: unknown = good[way], ca
 const ofSession = (n: number) => `stream_id = 'checkout.session-${sessionId(n)}'`;
 
 /** Stores a session on both sides, begun by the guest unless it says otherwise. */
-async function begin({ databases }: Bench, n: number, change: Row = {}, more: readonly Fact[] = []) {
+export async function begin({ databases }: Bench, n: number, change: Row = {}, more: readonly Fact[] = []) {
   for (const side of sides)
     await append(databases.on(side, "checkout"), `checkout.session-${sessionId(n)}`, [started(n, change), ...more]);
   return n;
@@ -66,7 +66,7 @@ export async function choices(bench: Bench) {
   const unread = [
     ["no body", 500, ""],
     ["no JSON", 500, "{"],
-    ["null", 400, "null"],
+    ["null", 500, "null"],
   ] as const;
   const shipped = [
     ["a list", 200, []],
@@ -82,7 +82,7 @@ export async function choices(bench: Bench) {
     ["an option that is false", 400, { shippingOption: false }],
     ["an option nobody offers", 400, { shippingOption: "drone" }],
     ["an option that is an object", 400, { shippingOption: {} }],
-    ["an option that is no text", 400, { shippingOption: odd }],
+    ["an option that is no text", 500, { shippingOption: odd }],
   ] as const;
   const checked = [
     ["nothing", 200, {}],
@@ -159,10 +159,9 @@ export async function histories(bench: Bench) {
     );
   }
 
-  // What this host cannot read it does not change, and it says that it failed.
+  // What nobody can read is not changed, and both say that they failed.
   const odder = await begin(bench, 241, {}, [ordered({ orderIds: null })]);
-  for (const way of ways)
-    await compare.alone(`${way} of a checkout nobody can read`, "native", choose(bench, odder, way), "front", 500);
+  for (const way of ways) await compare.same(`${way} of a checkout nobody can read`, 500, choose(bench, odder, way));
   expected(bench, "the events of a checkout nobody can read", await count(bench, ofSession(odder)), 2);
   const n = await begin(bench, 242);
   const native = databases.on("native", "checkout");
@@ -234,13 +233,10 @@ export async function crowds(bench: Bench) {
   expected(bench, "the events of many choices", await count(bench, ofSession(n)), 1 + stored);
   const codes = answers
     .filter(({ status }) => status === 400)
-    .map((answer) => answer.json<Readonly<{ error: Readonly<{ code: string }> }>>().error.code);
-  expected(
-    bench,
-    "why the others are refused",
-    [...new Set(codes)].join() || "concurrency_conflict",
-    "concurrency_conflict",
-  );
+    .map((answer) => answer.json<Readonly<{ error: Readonly<{ code: string; message: string }> }>>().error)
+    .map(({ code, message }) => `${code}: ${message}`);
+  const overtaken = "concurrency_conflict: Your checkout changed at the same time. Check it, then try again.";
+  expected(bench, "why the others are refused", [...new Set(codes)].join() || overtaken, overtaken);
 }
 
 /** The host dies before a choice is committed, or as it is, and the buyer chooses again. */
