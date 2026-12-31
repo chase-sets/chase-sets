@@ -419,8 +419,9 @@ fn OpenReturn<'a>(
         (ReturnStage::Back, _) if waits == Some(ReturnCheck::Refused) => p.support_check_refused_title(),
         (ReturnStage::Back, _) => t.shipping_back(),
     };
-    // No refund is left to take the return's postage from, so its line goes.
     let refused = waits == Some(ReturnCheck::Refused);
+    // The buyer's postage comes off a refund, and a refused one leaves none.
+    let no_postage = stage == ReturnStage::MakingLabel || (refused && shipping.cost_payer == "buyer");
     // What the refund waits for once the item is back.
     let refund_after = request.return_refund_release_due_at.as_deref().map(|at| clock.moment(at));
     // While a proposed remedy that ran out holds the refund, its carrier's delivery isn't recorded, so the item
@@ -470,7 +471,7 @@ fn OpenReturn<'a>(
             if buyer && stage != ReturnStage::MakingLabel && check.is_none() {
                 <p>{request.customer_remedy_status.as_ref().map_or(t.shipping_buyer_refund_after(), |s| refund_timing(t, s))}</p>
             }
-            if stage != ReturnStage::MakingLabel && !refused {
+            if !no_postage {
                 <p class={Muted}>{postage(t, shipping)}</p>
             }
         </section>

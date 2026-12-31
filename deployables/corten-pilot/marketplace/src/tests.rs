@@ -32324,7 +32324,7 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         // Support recorded its delivery, so its carrier's own word is an old one.
         "sup_unscanned" => ("expired", "ready", "awaiting-return-inspection"),
         "sup_refunded" => ("delivered", "ready", "return-refund-released"),
-        "sup_declined" => ("delivered", "ready", "return-refund-declined"),
+        "sup_declined" | "sup_declined_own" => ("delivered", "ready", "return-refund-declined"),
         _ => return None,
     };
     let mut row = ended_return("sup_failed", buyer)?;
@@ -32340,6 +32340,9 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
     let shipping = &mut row["return_shipping"];
     shipping["status"] = json!(status);
     shipping["label_status"] = json!(label);
+    if base == "sup_declined_own" {
+        shipping["cost_payer"] = json!("buyer");
+    }
     shipping["ship_by_deadline_at"] = json!("2099-01-20 00:00:00+00");
     if label == "pending" {
         for field in ["tracking_identifier", "label_document_url", "postage_amount_cents", "postage_currency"] {
@@ -32648,7 +32651,12 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
         assert!(shown.contains("support decided against a refund") && shown.contains("No refund"), "{shown}");
         assert!(shown.contains("unless the refund was refused because of a mistake by us"), "{shown}");
         assert!(shown.contains("we look at the refund again") && shown.contains("Contact support"), "{shown}");
-        assert!(!shown.contains("has to decide") && !shown.contains("will be deducted"), "{shown}");
+        assert!(!shown.contains("has to decide") && shown.contains("deducted from the seller balance"), "{shown}");
+    }
+    // The return's postage that the buyer pays comes off a refund, and there is none.
+    for session in ["case_ended", "case_ended_seller"] {
+        let shown = case("sup_declined_own", session).await;
+        assert!(shown.contains("against a refund") && !shown.contains("will be deducted"), "{session}: {shown}");
     }
     // A refund that goes with a remedy is sent on the remedy's terms, so no day is promised for it.
     for (id, progress) in [
