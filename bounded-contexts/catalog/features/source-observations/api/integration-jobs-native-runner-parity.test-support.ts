@@ -53,20 +53,26 @@ export type Settings = Readonly<Record<string, string>>;
 /**
  * What a job's readers were told, in order. A turn says again that its job runs whenever it renews the claim, which
  * goes by the clock. So what is said of a running job twice in a row counts once. The incumbent then also names the
- * card of a set it is at, where the lane names the set, so that is left out of what the incumbent said.
+ * card of a TCGdex set it is at, where the lane names the set, so that is left out of what the incumbent said.
  */
 export async function heard(db: PgQueryable, isIncumbent = false) {
   const said = await told(db, JOBS, JOB_EVENTS);
   for (const row of said) expect(Object.values(row)).not.toContain(false);
   const running = (row: (typeof said)[number]) => {
-    const { status, progress } = JSON.parse(String(row.snapshot)) as {
+    const { status, progress, scope } = JSON.parse(String(row.snapshot)) as {
       status?: unknown;
+      scope?: { provider?: unknown } | null;
       progress?: { currentName?: unknown } | null;
     };
-    return status === "running" ? { name: String(progress?.currentName) } : undefined;
+    if (status !== "running") return undefined;
+    return { isTcgdex: scope?.provider === "tcgdex", name: String(progress?.currentName) };
+  };
+  const isWaitedFor = (row: (typeof said)[number]) => {
+    const now = running(row);
+    return !!now?.isTcgdex && now.name.startsWith("Card ");
   };
   return said
-    .filter((row) => !(isIncumbent && running(row)?.name.startsWith("Card ")))
+    .filter((row) => !(isIncumbent && isWaitedFor(row)))
     .filter((row, i, kept) => !(running(row) && isDeepStrictEqual(row, kept[i - 1])));
 }
 
