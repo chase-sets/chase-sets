@@ -160,11 +160,13 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "chase-sets-settlement-fulfillment-source-runner",
+ "getrandom 0.4.4",
  "http",
  "icu_normalizer",
  "icu_properties",
  "serde_json",
  "sha2",
+ "subtle",
  "tokio",
  "url",
 ]

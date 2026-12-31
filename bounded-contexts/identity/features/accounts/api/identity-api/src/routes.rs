@@ -2,7 +2,7 @@
 //! mounts.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
+    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts, addresses, api_key_changes, api_keys,
     attempts::{Action, Key},
     changes::{self, Changes, Outcome},
     closing::MARKETPLACE,
@@ -59,6 +59,9 @@ const CANCEL: &str = "/api/identity/invitations/{id}/cancel";
 const DECLINE: &str = "/api/identity/invitations/{id}/decline";
 const KEYS: &str = "/api/identity/api-keys";
 const KEY: &str = "/api/identity/api-keys/{id}";
+const ROTATE_KEY: &str = "/api/identity/api-keys/{id}/rotate";
+const REVOKE_KEY: &str = "/api/identity/api-keys/{id}/revoke";
+const RESOLVE: &str = "/api/identity/api-keys/resolve";
 const HUB: &str = "/api/identity/access-hub";
 const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
 const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
@@ -202,14 +205,12 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, REACTIVATE_USER, SECURITY),
             command(Method::POST, MEMBERSHIPS, INVITE),
             command(Method::POST, DECLINE, INVITE),
+            command(Method::POST, KEYS, SECURITY),
+            command(Method::POST, ROTATE_KEY, SECURITY),
+            command(Method::POST, REVOKE_KEY, SECURITY),
+            command(Method::POST, RESOLVE, SECURITY),
         ],
-        relayed: &[
-            look("create"),
-            look("update"),
-            look("create-api-key"),
-            look("rotate-api-key"),
-            look("revoke-api-key"),
-        ],
+        relayed: &[look("create"), look("update")],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "identity-account-projection": "identity" "v1";
@@ -477,6 +478,20 @@ impl Routes {
                 let id = invitation()?;
                 invitations::decline(&commands, &caller.account_id, is_admin, id).await
             }
+            KEYS => {
+                let body = json_of(body).await?;
+                api_key_changes::create(&commands, &caller.user_id, is_admin, &body).await
+            }
+            ROTATE_KEY | REVOKE_KEY => {
+                let id = crate::id(params.get("id"), "key", "apiKeyId")?;
+                let user = &caller.user_id;
+                if path == ROTATE_KEY {
+                    api_key_changes::rotate(&commands, user, is_admin, id).await
+                } else {
+                    api_key_changes::revoke(&commands, user, is_admin, id).await
+                }
+            }
+            RESOLVE => api_key_changes::resolve(&commands, &json_of(body).await?).await,
             _ => Err(unhandled().into()),
         }
     }
@@ -557,6 +572,9 @@ fn takes_a_key(path: &str) -> Option<Action> {
         ACCOUNT => Action::UpdateProfile,
         USE => Action::UseAddress,
         ARCHIVE => Action::ArchiveAddress,
+        KEYS => Action::CreateApiKey,
+        ROTATE_KEY => Action::RotateApiKey,
+        REVOKE_KEY => Action::RevokeApiKey,
         _ => return None,
     })
 }
@@ -1478,6 +1496,74 @@ mod tests {
                 400,
                 "invitationId must",
             ),
+            // The body, whose key it is to be, then who asks. A key has only its id to be looked at.
+            ("POST", "api-keys", "owner", UNREAD, 413, LARGE),
+            ("POST", "api-keys", "owner", Ok("[]"), 400, "userId must"),
+            (
+                "POST",
+                "api-keys",
+                staff,
+                Ok(r#"{"userId":"acc_1"}"#),
+                400,
+                "userId must",
+            ),
+            (
+                "POST",
+                "api-keys",
+                "owner",
+                Ok(r#"{"userId":"usr_2"}"#),
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "api-keys/usr_1/rotate",
+                "owner",
+                UNREAD,
+                400,
+                "apiKeyId must",
+            ),
+            (
+                "POST",
+                "api-keys/usr_1/revoke",
+                staff,
+                UNREAD,
+                400,
+                "apiKeyId must",
+            ),
+            ("POST", "api-keys/resolve", "owner", UNREAD, 413, LARGE),
+            (
+                "POST",
+                "api-keys/resolve",
+                "owner",
+                Ok("{}"),
+                401,
+                api_key_changes::NO_KEY,
+            ),
+            (
+                "POST",
+                "api-keys/resolve",
+                staff,
+                Ok("null"),
+                401,
+                api_key_changes::NO_KEY,
+            ),
+            (
+                "POST",
+                "api-keys/resolve",
+                "owner",
+                Ok(r#"{"secret":7}"#),
+                401,
+                api_key_changes::NO_KEY,
+            ),
+            (
+                "POST",
+                "api-keys/resolve",
+                "owner",
+                Ok(r#"{"secret":"a\u0000"}"#),
+                401,
+                api_key_changes::NO_KEY,
+            ),
         ] {
             let method: Method = method.parse().unwrap();
             let path = format!("/api/identity/{path}");
@@ -1571,6 +1657,11 @@ mod tests {
             ("POST", "users/usr_2/reactivate", PLATFORM_ADMIN, ""),
             ("POST", "memberships", "owner", granted),
             ("POST", "invitations/ivt_1/decline", "owner", ""),
+            ("POST", "api-keys", "owner", r#"{"userId":"usr_1"}"#),
+            ("POST", "api-keys", PLATFORM_ADMIN, r#"{"userId":"usr_2"}"#),
+            ("POST", "api-keys/key_1/rotate", "owner", "{"),
+            ("POST", "api-keys/key_1/revoke", "owner", "{"),
+            ("POST", "api-keys/resolve", "owner", r#"{"secret":"key_1"}"#),
         ] {
             let method: Method = method.parse().unwrap();
             let path = format!("/api/identity/{path}");
@@ -1619,13 +1710,27 @@ mod tests {
             ("action=cancel-invitation", KEY),
             ("action=withdraw", KEY),
             ("action=withdraw&target=usr_1", KEY),
+            ("action=create-api-key&target=key_1", KEY),
+            ("action=rotate-api-key", KEY),
+            ("action=revoke-api-key&target=usr_1", KEY),
         ] {
             let told = look(query, key).await;
             assert_eq!(told, (200, true, nothing.into()), "{query}");
         }
         // Whether it was theirs to do depends on whose it was.
-        let told = look("action=withdraw&target=cns_1", KEY).await;
-        assert_eq!(told, (200, true, unknown.into()));
+        for asked in [
+            "action=withdraw&target=cns_1",
+            "action=create-api-key",
+            "action=create-api-key&target=",
+            "action=rotate-api-key&target=key_1",
+            "action=revoke-api-key&target=key_1",
+        ] {
+            assert_eq!(
+                look(asked, KEY).await,
+                (200, true, unknown.into()),
+                "{asked}"
+            );
+        }
     }
 
     async fn posted(
@@ -1669,6 +1774,27 @@ mod tests {
             let path = format!("{CONSENTS}/{id}/withdraw");
             let told = posted(&path, key, UNREAD).await;
             assert_eq!(told, (status, is_uncached, text.into()), "{id} {key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_of_a_program_is_asked_for_in_the_order_the_typescript_looks() {
+        const UNREAD: Result<&str, Unread> = Err(Unread::TooLarge);
+        const GOOD: &str = r#"{"userId":"usr_1","name":"x"}"#;
+        for (path, key, body, status, text) in [
+            ("", "", UNREAD, 413, "payload_too_large"),
+            ("", "usr_1", Ok("[]"), 400, "interruption-safe"),
+            ("", KEY, Ok("[]"), 400, "validation-failed"),
+            ("", KEY, Ok(GOOD), 503, "INDETERMINATE"),
+            ("/usr_1/rotate", "", UNREAD, 400, "apiKeyId must"),
+            ("/key_1/rotate", "", UNREAD, 400, "interruption-safe"),
+            ("/key_1/rotate", KEY, UNREAD, 503, "INDETERMINATE"),
+            ("/usr_1/revoke", KEY, UNREAD, 400, "apiKeyId must"),
+            ("/key_1/revoke", KEY, UNREAD, 503, "INDETERMINATE"),
+        ] {
+            let (found, _, told) = posted(&format!("{KEYS}{path}"), key, body).await;
+            assert_eq!(found, status, "{path} {text}");
+            assert!(told.contains(text), "{path} {text}");
         }
     }
 

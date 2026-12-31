@@ -6,6 +6,7 @@
 
 use crate::{
     NAME,
+    api_key_changes::ApiKey,
     attempts::MOST,
     books::Book,
     changes::{self, KEEP, TAKE_BACK},
@@ -135,7 +136,7 @@ macro_rules! told {
     )+};
 }
 
-told!(Account Account, User User, Invitation Invitation, Membership Member, Book Book);
+told!(Account Account, User User, Invitation Invitation, Membership Member, Book Book, ApiKey ApiKey);
 
 impl Told for Consent {
     const KIND: Kind = Kind::Consent;
@@ -377,7 +378,7 @@ pub async fn json_of(body: Body) -> Result<Value, Ended> {
 }
 
 /// Whether a text of it holds what no column takes.
-fn holds_null(value: &Value) -> bool {
+pub fn holds_null(value: &Value) -> bool {
     match value {
         Value::String(text) => text.contains('\0'),
         Value::Array(values) => values.iter().any(holds_null),
