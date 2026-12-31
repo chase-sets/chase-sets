@@ -2015,6 +2015,7 @@ jobs:
           retention-days: 30
 
       - name: Staging Stripe money smoke
+        id: staging_money_smoke
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
@@ -2043,6 +2044,7 @@ jobs:
           SMOKE_REQUEST_PAYOUT: ${{ vars.STAGING_SMOKE_REQUEST_PAYOUT || '' }}
         run: |
           set -euo pipefail
+          echo "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           marketplace_domain="$(terraform output -json marketplace_domains | jq -r '.[0] // empty')"
           if [ -z "$marketplace_domain" ]; then
             echo "Required staging marketplace domain was not present in Terraform outputs." >&2
@@ -2053,22 +2055,25 @@ jobs:
             PLATFORM_AUTH_BASE_URL="https://${marketplace_domain}" \
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
-      # Only the host that answers a request logs it. The smoke's seller is the one who sets an open order limit here.
+      # Only the host that answers a request logs it. The smoke's seller sets the open order limit once and clears it once.
       - name: Say which API host answered the staging seller changes
-        if: env.SHOULD_DEPLOY != 'false'
+        if: ${{ !cancelled() && steps.staging_money_smoke.outputs.started_at != '' }}
         continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SMOKE_STARTED_AT: ${{ steps.staging_money_smoke.outputs.started_at }}
         run: |
           set -euo pipefail
           answered() {
             kubectl logs --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" -l app.kubernetes.io/component=platform-api \
-              -c "$1" --since=15m --tail=-1 |
+              -c "$1" --since-time="$SMOKE_STARTED_AT" --tail=-1 |
               { grep -F 'http.request.completed' || true; } |
               { grep -F '/api/marketplace/account/order-capacity' || true; } |
               { grep -cE 'method=(POST|DELETE)|"method":"(POST|DELETE)"' || true; }
           }
           native="$(answered platform-api-native)"
           typescript="$(answered platform-api)"
-          echo "Changes of the open order limit in the last 15 minutes: $native answered by the native host, $typescript by the TypeScript API." |
+          echo "Changes of the open order limit since the money smoke began (2 expected): $native answered by the native host, $typescript by the TypeScript API." |
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Promote staging Argo Rollouts
