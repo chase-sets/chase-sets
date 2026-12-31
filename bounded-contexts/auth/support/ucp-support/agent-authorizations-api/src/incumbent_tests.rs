@@ -47,7 +47,7 @@ const APP: &str = include_str!("../../../../../../deployables/platform-api/src/a
 const LEFT: [&str; 2] = ["post /revoke", "post /authorizations/{id}/revoke"];
 
 type Pin = (&'static str, &'static str, &'static str, u64);
-const PINS: [Pin; 83] = [
+const PINS: [Pin; 85] = [
     (
         OAUTH,
         "function isInteractiveSessionActor(",
