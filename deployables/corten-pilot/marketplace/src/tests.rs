@@ -32593,7 +32593,7 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
         ),
         (
             "sup_back",
-            ["The item is back", "We send your refund after Jan 25, 2099, 12:00 AM UTC."],
+            ["The seller has the item back", "We send your refund after Jan 25, 2099, 12:00 AM UTC."],
             ["The item is back", "The buyer gets the refund after Jan 25, 2099, 12:00 AM UTC."],
         ),
     ] {
@@ -32616,7 +32616,8 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
     // Once the refund is on its way the return is done, and the order's page has the refund.
     for session in ["case_ended", "case_ended_seller"] {
         let shown = text(&case("sup_refunded", session).await);
-        assert!(!shown.contains("The item is back") && !shown.contains("Waiting for the item"), "{shown}");
+        assert!(!shown.contains("item is back") && !shown.contains("has the item back"), "{shown}");
+        assert!(!shown.contains("Waiting for the item"), "{shown}");
         assert!(shown.contains("The order page shows the refund as it goes through."), "{shown}");
     }
 }
@@ -32642,19 +32643,21 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
     let buyer = case("sup_objected", "case_ended").await;
     assert!(buyer.contains("Your refund waits until support has decided.") && !buyer.contains("We send your refund"), "{buyer}");
     for shown in [&seller, &buyer] {
-        assert!(shown.contains("The item is back, and support has to decide"), "{shown}");
         assert!(shown.contains("Waiting for support to decide") && !shown.contains("item to be checked"), "{shown}");
         assert!(shown.contains("If support decides against a refund, the item is still"), "{shown}");
     }
+    assert!(seller.contains("The item is back, and support has to decide"), "{seller}");
+    assert!(buyer.contains("The seller has the item back, and support has to decide"), "{buyer}");
     // Support decided against a refund: the item is still the buyer's.
     let seller = case("sup_declined", "case_ended_seller").await;
     assert!(seller.contains("The item is still the buyer’s, so you must offer to send it back."), "{seller}");
     let buyer = case("sup_declined", "case_ended").await;
-    assert!(buyer.contains("The item is still yours, so the seller must offer to send it back."), "{buyer}");
+    assert!(buyer.contains("The seller has the item, but it’s still yours, so they must offer to send it back."), "{buyer}");
     for shown in [&seller, &buyer] {
-        assert!(shown.contains("support decided against a refund") && shown.contains("No refund"), "{shown}");
+        assert!(shown.contains("Support will tell you who pays.") && !shown.contains("item is back"), "{shown}");
+        assert!(shown.contains("Support decided against a refund") && shown.contains("No refund"), "{shown}");
         assert!(shown.contains("unless the refund was refused because of a mistake by us"), "{shown}");
-        assert!(shown.contains("we look at the refund again") && shown.contains("Contact support"), "{shown}");
+        assert!(shown.contains("we’ll look at the refund again") && shown.contains("Contact support"), "{shown}");
         assert!(!shown.contains("has to decide") && shown.contains("deducted from the seller balance"), "{shown}");
     }
     // The return's postage that the buyer pays comes off a refund, and there is none.

@@ -409,14 +409,19 @@ fn OpenReturn<'a>(
     let buyer = role == Role::Buyer;
     // A remedy sends its refund on its own terms, which `refund_timing` says.
     let waits = request.return_check().filter(|_| !request.remedy_decides());
+    // A remedy can have the item sent to Chase Sets instead of the seller.
+    let to_platform =
+        request.customer_remedy_status.as_ref().is_some_and(|s| s.return_directive.as_deref() == Some("return-to-platform"));
     let title = match (stage, buyer) {
         (ReturnStage::MakingLabel, true) => t.shipping_buyer_making(),
         (ReturnStage::MakingLabel, false) => t.shipping_seller_making(),
         (ReturnStage::ToSend, true) => t.shipping_buyer_send(),
         (ReturnStage::ToSend, false) => t.shipping_seller_waiting(),
         (ReturnStage::OnItsWay, _) => t.shipping_on_its_way(),
-        (ReturnStage::Back, _) if waits == Some(ReturnCheck::Disputed) => p.support_check_reported_title(),
+        (ReturnStage::Back, true) if waits == Some(ReturnCheck::Disputed) => p.support_check_reported_title_buyer(),
+        (ReturnStage::Back, false) if waits == Some(ReturnCheck::Disputed) => p.support_check_reported_title(),
         (ReturnStage::Back, _) if waits == Some(ReturnCheck::Refused) => p.support_check_refused_title(),
+        (ReturnStage::Back, true) if !to_platform => p.support_check_back_buyer(),
         (ReturnStage::Back, _) => t.shipping_back(),
     };
     let refused = waits == Some(ReturnCheck::Refused);

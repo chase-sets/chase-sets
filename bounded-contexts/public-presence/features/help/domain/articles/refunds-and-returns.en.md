@@ -62,7 +62,7 @@ A return starts as a return request on the order. The buyer selects a reason and
 
 The refund itself is gated on the return: it is held until return delivery is confirmed, then a five-day inspection window runs. If the seller says nothing, the refund releases automatically; if the seller disputes the returned item's condition within the window, the case converts to a support investigation and only support can release the refund. Returns on orders of $250 or more always require support review before the refund releases.
 
-If support decides against a refund after the item came back, the item is still the buyer's, and the seller must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by Chase Sets or the seller. If the seller won't send the item back, support looks at the refund again.
+If support decides against a refund after the item came back, the item is still the buyer's. The seller must offer to send it back. The buyer pays that postage, unless the refund was refused because of a mistake by Chase Sets or the seller. If the seller won't send the item back, support looks at the refund again.
 
 ## What refunds do on the seller side
 
