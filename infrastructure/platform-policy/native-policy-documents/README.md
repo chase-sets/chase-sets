@@ -33,7 +33,12 @@ Terms does with its schedules and agreements.
 
 `consent::version` tells which version of a consent text is in force, by the events of its activation authority
 and never by a policy document. A history that no command writes is a failure (500). It needs `SELECT` on
-`event_store_events` only.
+`event_store_events` only. `consent::Authority` is the whole of what those events say, and has the event that takes the
+version in force out of it. Whoever stores that asks who may, and names the version they read.
+
+`Maker::put_in_force` (`consent/putting.rs`) puts a version in force that a policy document approves, if its number is
+higher than that of the one in force. The context asks who may and whether the text was published, and says which
+version a document's value names. The text is registered first, by itself. A refusal is a code of the TypeScript's.
 
 `body` reads a request as JavaScript does. One that is no JSON fails (500), and so does one with half of a
 surrogate pair. `instant` reads the forms of a time that `isIsoInstant` takes and PostgreSQL reads the same way.
