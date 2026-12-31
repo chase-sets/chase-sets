@@ -52,7 +52,10 @@ const nodeOnly = {
       "PRICING_BULK_REPRICE_JOB",
       "SETTLEMENT_PAYOUT_RECONCILIATION_JOB",
     ].flatMap((job) =>
-      ["LANE_COUNT", "WORKFLOW_MAX_ACTIVE_CLAIMS", "MAX_ACTIVE_CLAIMS_PER_JOB"].map((name) => [`${job}_${name}`, lanes]),
+      ["LANE_COUNT", "WORKFLOW_MAX_ACTIVE_CLAIMS", "MAX_ACTIVE_CLAIMS_PER_JOB"].map((name) => [
+        `${job}_${name}`,
+        lanes,
+      ]),
     ),
   ),
   INVENTORY_IMPORT_BATCH_JOB_MAX_CONCURRENT_RUNNERS: lanes,
@@ -414,7 +417,7 @@ const written = {
     CHASE_SETS_IMPLEMENTATION_SHA: "b",
   },
   "a wake cleanup each half second": { ...dev, WORK_SIGNAL_CLEANUP_INTERVAL_MS: "500" },
-  "Voyage": {
+  Voyage: {
     ...dev,
     VOYAGE_API_KEY: "a",
     VOYAGE_EMBEDDING_MODEL: "voyage-5",
@@ -447,11 +450,11 @@ Object.assign(written, {
   "test keys in production": { ...live, STRIPE_SECRET_KEY: "sk_test_a", STRIPE_PUBLISHABLE_KEY: "pk_test_a" },
   "a restricted key in production": { ...live, STRIPE_SECRET_KEY: "rk_live_a" },
   "no Stripe in production": without(live, "STRIPE_CONNECT_WEBHOOK_SECRET"),
-  "production": live,
+  production: live,
   "no labels in production": without(live, "EASYPOST_API_KEY"),
-  "labels": { ...dev, EASYPOST_API_KEY: "a", EASYPOST_MODE: "production", EASYPOST_API_BASE_URL: "http://localhost:2" },
+  labels: { ...dev, EASYPOST_API_KEY: "a", EASYPOST_MODE: "production", EASYPOST_API_BASE_URL: "http://localhost:2" },
   "labels in another mode": { ...dev, EASYPOST_API_KEY: "a", EASYPOST_MODE: "live" },
-  "email": { ...dev, ...ses },
+  email: { ...dev, ...ses },
   "email without a sender": { ...dev, ...without(ses, "SES_FROM_EMAIL") },
   "email that is kept": { ...dev, NOTIFICATION_EMAIL_PROVIDER: "local-capture" },
   "email that is kept elsewhere": {
@@ -464,7 +467,7 @@ Object.assign(written, {
   "text messages": { ...dev, ...texts },
   "text messages without a token": { ...dev, ...without(texts, "TWILIO_AUTH_TOKEN") },
   "text messages by somebody else": { ...dev, MOBILE_MESSAGING_PROVIDER: "smtp" },
-  "folders": {
+  folders: {
     ...dev,
     CATALOG_ASSET_LOCAL_ROOT: "a",
     PLATFORM_API_URL: "http://localhost:3/",
@@ -496,7 +499,10 @@ Object.assign(written, {
         ],
         [`a bucket without a place: ${prefix}`, kind],
         [`half a key: ${prefix}`, { ...kind, ...bucket(prefix), [`${prefix}_S3_ACCESS_KEY_ID`]: "a" }],
-        [`a path style that is none: ${prefix}`, { ...kind, ...bucket(prefix), [`${prefix}_S3_FORCE_PATH_STYLE`]: "x" }],
+        [
+          `a path style that is none: ${prefix}`,
+          { ...kind, ...bucket(prefix), [`${prefix}_S3_FORCE_PATH_STYLE`]: "x" },
+        ],
         [`another store: ${prefix}`, { ...dev, [`${prefix}_STORAGE_KIND`]: "S3" }],
       ];
     }),
@@ -672,9 +678,7 @@ function buildCases() {
 
 /** What no longer holds, in a sentence each. */
 function problems({ file, asked }) {
-  const names = new Set(
-    Object.values(deployedEntries()).flatMap((entries) => entries.map(({ name }) => name)),
-  );
+  const names = new Set(Object.values(deployedEntries()).flatMap((entries) => entries.map(({ name }) => name)));
   const isElsewhere = (name) => elsewhere.some((pattern) => pattern.test(name));
   const all = (names, why) => names.map((name) => `${name} ${why}`);
   return [

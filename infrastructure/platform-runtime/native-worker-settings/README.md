@@ -1,0 +1,38 @@
+# Settings of the native worker
+
+`Settings::read` reads the platform worker's environment variables by the rules of
+`deployables/platform-worker/src/config.ts`: the same names, defaults and refusals. A worker without Node uses it, so
+the one worker Deployment can start either program with the same variables.
+
+It has no dependency, opens no connection and logs nothing. A refusal names the variable, never the value of a secret.
+What holds a secret has no `Debug`.
+
+## Kept in step
+
+`cases.json` holds 137 environments with what the TypeScript worker makes of each: its settings, or the words of its
+refusal. Among them are the rendered variables of production, staging and preview, with made-up secrets and one group
+and one job in place of the long lists.
+
+- `scripts/native-worker-settings.test.mjs` runs the TypeScript reader and fails when the file is out of date.
+- The crate's tests hold `Settings::read` to the file, value by value and word by word.
+- Both record which variables are asked for. A variable that only one side reads fails one of the two, unless
+  `nodeOnly` in `scripts/native-worker-settings.mjs` names it with the reason. So does a variable that a deployed worker
+  is given and nobody knows.
+
+After a change to `config.ts` or to a deployed value:
+
+```sh
+node --import tsx ./scripts/native-worker-settings.mjs --write
+cargo test --locked --manifest-path infrastructure/platform-runtime/native-worker-settings/Cargo.toml
+```
+
+## Differences
+
+- `PORT` has to be the number of a port. TypeScript takes any text and fails when it listens.
+- Lists without an order of their own are sorted by bytes, not by the rules of a language.
+- `WORKER_NATIVE_TURNS` counts by itself. In TypeScript it has no effect unless the host has the schedule, which a
+  worker without Node always has.
+- What needs a registry or a parser of its own is handed on as it was given: whether a group or job exists, the keyring
+  of sales channels, and what allows evidence files to be deleted. Who uses it refuses it.
+- Only the Node process needs the sizes of its pools, the number of its lanes and loops, and how it starts the native
+  host. They are not read, so a wrong value there stops only the Node worker.
