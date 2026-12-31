@@ -728,7 +728,7 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     path: "/api/customer-feedback",
     needs: "platform-feedback.view",
     status: 200,
-    answerKey: "windows",
+    answerKey: "analytics",
   },
   {
     id: "SMOKE-READ-IDENTITY-PREFERENCES",
