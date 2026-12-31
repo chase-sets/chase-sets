@@ -1658,14 +1658,14 @@ it.skipIf(!config)(
 
         // A title that the Inventory API leaves out, or that can't be shown, is the search's.
         await connected("c-title");
-        const called: Readonly<Record<string, readonly [own: Row | undefined, found?: string | null]>> = {
+        const naming: Readonly<Record<string, readonly [own: Row | undefined, found?: string | null]>> = {
           garbled: [{ product: { title: "garbled\t" } }, "garbled found"],
           lone: [{ product: {} }],
           nameless: [{ product: {} }, null],
           titled: [undefined, "titled found"],
           untitled: [{ product: {} }, "untitled found"],
         };
-        for (const [name, [item, found]] of Object.entries(called)) {
+        for (const [name, [item, found]] of Object.entries(naming)) {
           await stocks("c-title", name);
           lists("c-title", name, { item });
           const sku = skuIn("c-title", name);
