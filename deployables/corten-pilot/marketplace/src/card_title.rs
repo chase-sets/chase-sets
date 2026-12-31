@@ -165,7 +165,7 @@ pub struct Card {
     /// The one of them that looks like a code, in lower case.
     code: Option<String>,
     language: Option<&'static str>,
-    /// The year the title begins with.
+    /// The year the title begins with: the card's, or that of its grading or of the listing.
     year: Option<u16>,
 }
 
@@ -246,6 +246,13 @@ impl Card {
         }
     }
 
+    /// Whether a result's set came out in about the year the title begins with. This only puts a card before others:
+    /// a title may begin with the year the card was graded or listed.
+    pub fn of_year(&self, found: &Suggestion, sets: &CardSets) -> bool {
+        let released = sets.of(&found.catalog_item_id).and_then(|set| set.release_year);
+        self.year.zip(released).is_some_and(|(said, known)| said.abs_diff(known) <= 1)
+    }
+
     /// Whether the title has all of a result's name, and its number when the result states one.
     fn may_be(&self, found: &Suggestion) -> bool {
         has_all(&self.said, &plain(&found.title)) && stated(found).is_none_or(|number| self.has_number(number))
@@ -299,7 +306,7 @@ impl Card {
     }
 
     /// Whether the title says something a result's set is not. A title that says that set as well may have another
-    /// beside it, or a year of its own: a promo in a box of Crown Zenith.
+    /// beside it: a promo in a box of Crown Zenith.
     fn contradicts(&self, found: &Suggestion, set: &CardSet, sets: &CardSets) -> bool {
         // Catalog tells Traditional from Simplified Chinese, and a title seldom does.
         let language = self.language.is_some_and(|said| !set.language_code.starts_with(said));
@@ -316,11 +323,8 @@ impl Card {
                 && !name.starts_with(&words)
                 && !has_all(&title, &words)
         });
-        // A promo set goes on for years, so its cards are often newer than it is.
-        let promos = promo(&name);
-        let star = !promos && self.said.windows(3).any(|words| words[0] == "black" && words[1] == "star" && promo(&words[2..]));
-        let year = !promos && self.year.zip(set.release_year).is_some_and(|(said, known)| said.abs_diff(known) > 1);
-        !name.is_empty() && (another || star || year)
+        let star = !promo(&name) && self.said.windows(3).any(|words| words[0] == "black" && words[1] == "star" && promo(&words[2..]));
+        !name.is_empty() && (another || star)
     }
 }
 
@@ -519,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn a_set_of_another_size_or_year_is_not_the_titles() {
+    fn a_set_of_another_size_is_not_the_titles() {
         let weavile = "2007 Pokemon Secret Wonders Weavile 40/132 Countdown Calendar Promo PSA 8 POP 6";
         assert_eq!(means(weavile, "Weavile", "40", DIAMOND, &[]), Match::No);
         // A series' name says no one set of it, and its size does.
@@ -531,11 +535,29 @@ mod tests {
         // A lettered count is a gallery's, and not compared.
         let palkia = "2023 Pokemon Crown Zenith Palkia VSTAR GG67/GG70 Secret PSA 9";
         assert_eq!(means(palkia, "Origin Forme Palkia VSTAR", "GG67", LOST_GALLERY, &[]), Match::Near);
-        let haunter = "2025 Pokemon Haunter 027 Mega Gengar ex Mega Battle Deck PSA 9";
-        assert_eq!(means(haunter, "Haunter", "27", DIAMOND, &[]), Match::No);
-        assert_eq!(means(haunter, "Haunter", "27", PHANTASMAL, &[]), Match::Whole);
         let espathra = "2023 Pokemon Paradox Rift Espathra 081 Two Pack Blister PSA 8";
         assert_eq!(means(espathra, "Espathra", "81", PARADOX_RIFT, &["Paradox Rift"]), Match::Sure);
+    }
+
+    #[test]
+    fn the_year_a_title_begins_with_never_rules_a_card_out() {
+        // A year of grading or listing, and one the card is of.
+        for title in ["2025 Gengar #27 PSA 9", "2007 Gengar #27 PSA 9", "Gengar #27 PSA 9"] {
+            assert_eq!(means(title, "Gengar", "27", DIAMOND, &[]), Match::Whole, "{title}");
+        }
+        // So another name in the title, of a card of long before, stays for the seller to turn down.
+        let haunter = "2025 Pokemon Haunter 027 Mega Gengar ex Mega Battle Deck PSA 9";
+        assert_eq!(means(haunter, "Gengar", "27", DIAMOND, &[]), Match::Whole);
+        let of_year = |title: &str, release_year: Option<u16>| {
+            let set = CardSet { catalog_item_id: "cat".into(), release_year, ..CardSet::default() };
+            let sets = CardSets { items: vec![set], title_sets: Vec::new() };
+            Card::read(title).unwrap().of_year(&result("Gengar", Some("Diamond & Pearl #27")), &sets)
+        };
+        assert!(of_year("2007 Gengar #27 PSA 9", Some(2007)));
+        assert!(of_year("2006 Gengar #27 PSA 9", Some(2007)), "a set of January has cards of the year before");
+        assert!(!of_year("2025 Gengar #27 PSA 9", Some(2007)));
+        assert!(!of_year("2025 Gengar #27 PSA 9", None));
+        assert!(!of_year("Gengar #27 PSA 9 2007", Some(2007)), "only a year at the start");
     }
 
     #[test]

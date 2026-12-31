@@ -520,8 +520,8 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
     }
 }
 
-/// The cards a listing's title can mean, those of the set it says first. One it names only in part is offered when
-/// no search finds one with its whole name.
+/// The cards a listing's title can mean, those of the set it says first, then those of the year it begins with. One
+/// it names only in part is offered when no search finds one with its whole name.
 async fn titled(caller: &crate::api::Caller<'_>, title: &str, card: &Card) -> Result<Vec<Suggestion>, ApiError> {
     let (mut whole, mut near) = (Vec::<Suggestion>::new(), Vec::new());
     // A read of the sets that failed once is not worth waiting for with every search.
@@ -531,7 +531,7 @@ async fn titled(caller: &crate::api::Caller<'_>, title: &str, card: &Card) -> Re
         if !whole.is_empty() && !search.by_code {
             continue;
         }
-        let found = match caller.suggest(&search.words).await {
+        let mut found = match caller.suggest(&search.words).await {
             Err(error) if !whole.is_empty() => {
                 tracing::warn!("the search by a set's code failed: {error}");
                 continue;
@@ -541,6 +541,7 @@ async fn titled(caller: &crate::api::Caller<'_>, title: &str, card: &Card) -> Re
         let read = if readable { card_sets(caller, &found, title).await } else { None };
         readable = read.is_some();
         let sets = read.unwrap_or_default();
+        found.sort_by_key(|result| !card.of_year(result, &sets));
         let (mut sure, mut parts) = (Vec::new(), Vec::new());
         for result in found.into_iter().map(|result| in_language(result, &sets)) {
             match card.is(&result, &sets) {
