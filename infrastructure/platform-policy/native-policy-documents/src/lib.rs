@@ -520,11 +520,14 @@ pub fn overtaken(stop: Stop) -> Stop {
     }
 }
 
+/// `decodeValue` of a policy: a value as it is stored from now on.
+pub type Decode = fn(&Value) -> Result<Value, Stop>;
+
 /// What a document in force is made instead of.
 #[derive(Clone, Copy)]
 pub struct Instead<'a> {
-    /// The one that ends where the new one begins, and what its value is stored as then: `decodeValue` of the policy.
-    pub ends: Option<(&'a str, fn(&Value) -> Result<Value, Stop>)>,
+    /// The one that ends where the new one begins, and what its value is stored as then.
+    pub ends: Option<(&'a str, Decode)>,
     /// Another document of the policy that is changed with it, at the version that was read.
     pub with: Option<(&'a str, usize, &'a Change<'a>)>,
 }

@@ -15,11 +15,10 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{Pool, now};
 use chase_sets_marketplace_inventory_supply_runner::policy::{Facts, KEY, Policy, hash};
 use chase_sets_policy_documents::{
-    CHANGED, Change, Document, Instead, Maker, Stated, Stop,
+    CHANGED, Change, Decode, Document, Instead, Maker, Stated, Stop,
     body::{Fields, Window, Words},
     history, overtaken, replace, stated, stream,
 };
-use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
@@ -127,8 +126,11 @@ async fn revise(
         value,
     };
     let event = maker.document(&Document::held(id, KEY.to_owned()), &change);
-    let stored = maker.append(db, NAME, &[(&stream(id), draft.version, event)]);
-    stored.await.map_err(overtaken)?;
+    let stream = stream(id);
+    let stored = maker
+        .append(db, NAME, &[(&stream, draft.version, event)])
+        .await;
+    stored.map_err(overtaken)?;
     Ok(draft.version + 1)
 }
 
@@ -231,9 +233,7 @@ pub async fn activate(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<
             value: &at_step(&draft, "superseded"),
         };
         let instead = Instead {
-            ends: ends
-                .as_deref()
-                .map(|ends| (ends, decoded as fn(&Value) -> _)),
+            ends: ends.as_deref().map(|ends| (ends, decoded as Decode)),
             with: Some((id, draft.version, &closed)),
         };
         let made = replace(db, POLICY, instead, &change, maker).await?;
@@ -436,6 +436,7 @@ fn asked_otherwise<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_projection_runner::js;
 
     fn policy(rules: Value) -> Value {
         let policy =
