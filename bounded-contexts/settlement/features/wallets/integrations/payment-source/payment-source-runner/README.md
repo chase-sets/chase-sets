@@ -43,7 +43,9 @@ countable reviews. Some facts move money:
   their wallet say it took, whatever amount the last report names. An inquiry, which is a
   bank's question before a dispute, moves nothing. When it closes in the sellers' favour,
   each gets back what was taken for it, and nothing when none was or when the debit is of
-  a later time than the report.
+  a later time than the report. The same goes for a dispute whose report says that nothing
+  was withdrawn for it (`fundsWithdrawn: false`), however it ends. Any other report of a
+  dispute debits.
 
 `src/liability.rs` decides a refund's allocation. The wallet comes from the label
 postage runner and the reserve's settlement from the coverage command runner, so

@@ -1279,6 +1279,34 @@ it.skipIf(!config)(
         await decide("x-left");
         await dispute("xother", "won", 3);
         await decide("x-last");
+        // While the bank only asks about a payment, a refund of all of it is made at once, and one of a part waits
+        // for the answer. What was made stays the only one when the bank then takes the payment.
+        const asked = { disputeMessage: "warning_needs_response" };
+        await pay("yall", { yall: "10.00" });
+        await pay("ytwo", { ytwo: "10.00", ytwoother: "5.00" });
+        await pay("yturns", { yturns: "10.00", yturnsother: "5.00" });
+        await pay("yboth", { yboth: "10.00" });
+        for (const of of ["yall", "ytwo", "yturns", "yboth"]) await dispute(of, "created", 1, asked);
+        await dispute("yboth", "created", 1, { providerDisputeId: "dp_yboth_2" });
+        await cancel("yall", "ytwo", "ytwoother", "yturns", "yturnsother", "yboth");
+        await both("y-cancelled", "cancellation");
+        for (const of of ["yfull", "ypart"]) {
+          await pay(of, { [of]: "10.00" });
+          await dispute(of, "created", 1, asked);
+        }
+        await resolve("yfull", "full-refund");
+        await resolve("ypart", "partial-refund", "4.00");
+        for (const side of sides) await pass("support", side);
+        note("y-supported", ...(await news()));
+        await parity();
+        for (const of of ["yall", "yturns", "yfull"]) await dispute(of, "created", 2);
+        await decide("y-turned");
+        for (const of of ["ytwo", "ypart"]) await dispute(of, "won", 3, { disputeMessage: "warning_closed" });
+        for (const of of ["yall", "yturns", "yfull"]) await dispute(of, "lost", 3);
+        await dispute("yboth", "won", 3, { providerDisputeId: "dp_yboth_2" });
+        await decide("y-answered");
+        await recordCancellation("yall");
+        await both("y-again", "cancellation");
         // Told again, and all of it told again, nothing is refunded or told an operator twice.
         await recordCancellation("xlost");
         await recordCancellation("xpart");
