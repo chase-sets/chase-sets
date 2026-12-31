@@ -9,7 +9,7 @@ use super::{
 use serde_json::{Value, json};
 
 /// What is kept with an address nobody could ask EasyPost about.
-pub const UNASKED: &str =
+const UNASKED: &str =
     "Address verification was unavailable; accepted without provider confirmation.";
 const PROVIDER: &str = "easypost";
 

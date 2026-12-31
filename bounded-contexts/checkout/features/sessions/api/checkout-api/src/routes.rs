@@ -1027,7 +1027,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_begins_is_changed_in_five_ways_and_read_in_two() {
+    fn a_session_begins_is_changed_in_six_ways_and_read_in_two() {
         let of_sessions = CONTEXT.mount.rules.iter();
         let of_sessions = of_sessions.filter(|rule| rule.path.starts_with(SESSIONS));
         let changes = of_sessions
@@ -1036,7 +1036,15 @@ mod tests {
         let changes: Vec<&str> = changes.map(|rule| rule.path).collect();
         assert_eq!(
             changes,
-            [SESSIONS, SHIPPING, AUTHENTICITY, GOAL, PREVIEW, CANCEL]
+            [
+                SESSIONS,
+                SHIPPING,
+                DESTINATION,
+                AUTHENTICITY,
+                GOAL,
+                PREVIEW,
+                CANCEL
+            ]
         );
         assert_eq!(of_sessions.count(), changes.len() + 2);
     }

@@ -9,7 +9,6 @@ use crate::{
     session_state, sessions, support,
 };
 use chase_sets_api_mounts::Waits;
-use chase_sets_easypost::choice;
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -1955,7 +1954,6 @@ fn a_caller_reads_the_same_words() {
         (SESSION_ROUTES, session_preview::NO_REVISION),
         (SESSION_ADDRESS, session_address::UNDELIVERABLE),
         (SESSION_ADDRESS, session_address::NOT_DELIVERED),
-        (SESSION_ADDRESS, choice::UNASKED),
         (SESSION_DOMAIN, session_address::ORDERED),
         (SESSION_DOMAIN, session_address::OFFERED),
         (SESSION_ROUTES, routes::OFFERS),
