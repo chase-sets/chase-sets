@@ -4,8 +4,9 @@
 use super::{Error, Handler, batch, column, commit::Undone, execute, query, whole};
 use crate::{
     input::setting,
-    plan::{Entry, Plan, Setting, Target, current, plan},
+    plan::{Entry, Setting, Target, Unclear, current, unclear},
     selection::{Schema, read_choices},
+    statements::{ENTRIES, GRADED, REFUSE, SHARED},
 };
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -13,29 +14,6 @@ use std::collections::{HashMap, HashSet};
 use tokio_postgres::Row;
 
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
-/// `listStockEntries`.
-pub(crate) const ENTRIES: &str = "SELECT
-       item.item_id,
-       item.catalog_catalog_item_id AS catalog_item_id,
-       item.product_id,
-       item.storage_location_id,
-       item.total_quantity,
-       COALESCE(active_holds.held_quantity, 0)::integer AS held_quantity,
-       item.graded_card->>'certificationNumber' IS NOT NULL AS names_card
-     FROM jsonb_to_recordset($2::jsonb) AS target(catalog_item_id text, product_id text, storage_location_id text)
-     JOIN inventory_items AS item
-       ON item.account_id = $1
-      AND item.catalog_catalog_item_id = target.catalog_item_id
-      AND item.product_id = target.product_id
-      AND item.storage_location_id = target.storage_location_id
-     LEFT JOIN LATERAL (
-       SELECT SUM(quantity)::integer AS held_quantity
-       FROM inventory_holds
-       WHERE inventory_holds.item_id = item.item_id
-         AND status = 'active'
-     ) AS active_holds
-       ON true
-     ORDER BY item.created_at ASC, item.item_id ASC";
 /// `listItemIdsAheadOfStockList`.
 pub(crate) const AHEAD: &str = "SELECT item.item_id, NULL::timestamptz AS written_at
      FROM inventory_items AS item
@@ -65,37 +43,6 @@ pub(crate) const AHEAD: &str = "SELECT item.item_id, NULL::timestamptz AS writte
 pub(crate) const IMPORTED: &str = "SELECT 1 FROM inventory_import_batch_rows
        WHERE batch_id = $1 AND row_id = ANY($2::text[]) AND status = 'committed'
        LIMIT 1";
-/// `listSharedStockRows`.
-pub(crate) const SHARED: &str = "WITH replacing AS (
-       SELECT row_id, catalog_item_id, product_id, storage_location_id,
-         count(*) OVER (PARTITION BY catalog_item_id, product_id, storage_location_id) AS rows_for_stock
-       FROM inventory_import_batch_rows
-       WHERE batch_id = $1 AND quantity_mode = 'replace' AND status IN ('accepted', 'committed')
-         AND catalog_item_id IS NOT NULL AND product_id IS NOT NULL AND storage_location_id IS NOT NULL
-     ), several AS (
-       SELECT catalog_catalog_item_id, product_id, storage_location_id
-       FROM inventory_items
-       WHERE account_id = $2
-       GROUP BY catalog_catalog_item_id, product_id, storage_location_id
-       HAVING count(*) > 1
-     )
-     SELECT import_row.row_id, import_row.row_number, import_row.status, import_row.quantity_mode,
-       import_row.raw_row, import_row.set_quantity, import_row.catalog_item_id, import_row.product_id,
-       import_row.storage_location_id
-     FROM replacing
-     LEFT JOIN several ON several.catalog_catalog_item_id = replacing.catalog_item_id
-       AND several.product_id = replacing.product_id
-       AND several.storage_location_id = replacing.storage_location_id
-     JOIN inventory_import_batch_rows AS import_row ON import_row.row_id = replacing.row_id
-     WHERE replacing.rows_for_stock > 1 OR several.product_id IS NOT NULL
-       OR (import_row.set_quantity = 0 AND import_row.raw_row->>'namesOneCard' = 'true')
-     ORDER BY import_row.row_number";
-/// `findGradedEbayRows`, of as many rows as it asks for at a time.
-pub(crate) const GRADED: &str = "SELECT import_row.row_id, import_row.selected_options, item.product_schema
-       FROM inventory_import_batches AS batch
-       JOIN inventory_import_batch_rows AS import_row ON import_row.batch_id = batch.batch_id
-       JOIN inventory_catalog_items AS item ON item.catalog_item_id = import_row.catalog_item_id
-       WHERE batch.batch_id = $1 AND batch.source_key = 'ebay-csv' AND import_row.row_id = ANY($2::text[])";
 const PAGE: usize = 500;
 
 /// The seller's entries of these stocks as their list has them, oldest first.
@@ -186,13 +133,6 @@ pub(super) async fn imported_meanwhile(
     Ok(!imported.is_empty())
 }
 
-/// A row that its plan refuses, and the plan's words for it.
-pub(super) struct Unclear {
-    pub row: String,
-    pub message: String,
-    pub graded: Option<String>,
-}
-
 /// `planRefusalMessages`: what the seller reads on each of these rows.
 pub(super) async fn told(
     handler: &Handler<'_>,
@@ -210,11 +150,7 @@ pub(super) async fn told(
             }
         }
     }
-    let said = |of: Unclear| {
-        let own = of.graded.filter(|_| graded.contains(&of.row));
-        (of.row, own.unwrap_or(of.message))
-    };
-    Ok(rows.into_iter().map(said).collect())
+    Ok(rows.into_iter().map(|row| row.said(&graded)).collect())
 }
 
 fn slab(row: &Row) -> Result<bool, Error> {
@@ -232,42 +168,21 @@ pub(super) async fn refuse_unclear(
     batch: &str,
     account: &str,
 ) -> Result<(), Error> {
-    let mut settings: HashMap<Target, Vec<Setting>> = HashMap::new();
-    for row in query(handler, SHARED, &[&batch, &account]).await? {
-        if let Some((target, setting)) = setting(&whole(&row)?)? {
-            settings.entry(target).or_default().push(setting);
-        }
-    }
+    let rows = query(handler, SHARED, &[&batch, &account]).await?;
+    let settings = rows.iter().map(|row| Ok(setting(&whole(row)?)?));
+    let settings = settings.collect::<Result<Vec<_>, Error>>()?;
+    let settings: Vec<_> = settings.into_iter().flatten().collect();
     if settings.is_empty() {
         return Ok(());
     }
-    let entries = entries(handler, account, settings.keys()).await?;
-    let mut unclear = Vec::new();
-    for (target, rows) in &settings {
-        let stock = entries.get(target).map(Vec::as_slice).unwrap_or_default();
-        let mut plans = plan(rows, stock);
-        for row in rows.iter().filter(|row| !row.imported) {
-            if let Some(Plan::Refuse { message, graded }) = plans.remove(&row.id) {
-                unclear.push(Unclear {
-                    row: row.id.clone(),
-                    message,
-                    graded,
-                });
-            }
-        }
-    }
+    let targets: HashSet<_> = settings.iter().map(|(target, _)| target).collect();
+    let entries = entries(handler, account, targets.into_iter()).await?;
+    let unclear = unclear(&settings, &entries);
     if unclear.is_empty() {
         return Ok(());
     }
     refuse(handler, batch, &told(handler, batch, unclear).await?).await
 }
-
-/// `refuseAcceptedRows`.
-pub(crate) const REFUSE: &str = "UPDATE inventory_import_batch_rows AS import_row
-     SET status = 'rejected', validation_errors = jsonb_build_array(refusal.message), held_reason = NULL,
-         commit_claim_token = NULL, commit_claimed_until = NULL, updated_at = clock_timestamp()
-     FROM jsonb_to_recordset($2::jsonb) AS refusal(row_id text, message text)
-     WHERE import_row.batch_id = $1 AND import_row.row_id = refusal.row_id AND import_row.status = 'accepted'";
 
 /// Refuses these rows, which were accepted, in these words.
 pub(super) async fn refuse(

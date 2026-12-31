@@ -183,7 +183,7 @@ fn flow_of(name: &str) -> Option<&'static Flow> {
 }
 
 /// `isRefundReleaseResolution`.
-fn refunds(resolution: &str) -> bool {
+pub fn refunds(resolution: &str) -> bool {
     ["full-refund", "partial-refund", RETURN_FOR_REFUND].contains(&resolution)
 }
 
@@ -208,7 +208,7 @@ pub struct Basis {
 impl Basis {
     /// `fullSupportRefundAmount`, in cents, of these lines of the case. Their sum
     /// is only asked for where the refund is of items.
-    fn refund(
+    pub fn refund(
         &self,
         flow: &str,
         lines: &[Value],
@@ -233,7 +233,7 @@ impl Basis {
 
 /// Why a command appends nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Halt {
+pub enum Halt {
     /// `SupportDomainError`: the case has moved on since its page was read, and
     /// the sweep passes over it.
     Refused,
@@ -257,41 +257,54 @@ fn null(value: Js<'_>) -> bool {
     value == Some(NULL)
 }
 
-/// The members of the folded case the sweep's commands read.
+/// The members of the folded case that the sweep's commands read, and those of the parties and of support.
 #[derive(Clone, Debug)]
-struct Case<'a> {
-    id: Js<'a>,
-    order: Js<'a>,
-    total: Js<'a>,
-    buyer: Js<'a>,
-    seller: Js<'a>,
-    flow: Js<'a>,
-    status: &'a str,
+pub struct Case<'a> {
+    pub id: Js<'a>,
+    pub order: Js<'a>,
+    pub total: Js<'a>,
+    pub buyer: Js<'a>,
+    pub seller: Js<'a>,
+    /// The account that opened it.
+    pub opener: Js<'a>,
+    pub flow: Js<'a>,
+    pub status: &'a str,
+    /// The offer that waits for an answer.
+    pub offer: Js<'a>,
     seller_due: Js<'a>,
     review_due: Js<'a>,
-    lines: Js<'a>,
+    /// The lines of the order it is about, each with its amount.
+    pub lines: Js<'a>,
     checklist: Js<'a>,
-    /// The type of the last decision.
-    decided: Js<'a>,
-    escalated_at: Js<'a>,
+    /// The last decision, with its finding.
+    pub resolution: Value,
+    /// Whether the seller sent evidence against it.
+    pub is_challenged: bool,
+    pub escalated_at: Js<'a>,
     response_reminded: Js<'a>,
     review_reminded: Js<'a>,
-    gate: &'a str,
+    pub gate: &'a str,
     release_due: Js<'a>,
     /// The remedy's id and whether it is completed. A fact or a waiver never
     /// changes that: only `remedy-completed.v1` completes one.
-    remedy: Option<(Js<'a>, bool)>,
+    pub remedy: Option<(Js<'a>, bool)>,
     /// The workflow of the last proposal, null without one.
-    approval: Value,
+    pub approval: Value,
     /// The keys of the effect facts that were not the case's own remedy's.
     deferred: Vec<Js<'a>>,
 }
 
 const EMPTY: &Value = &Value::Array(Vec::new());
 
+impl Default for Case<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<'a> Case<'a> {
     /// `initialSupportRequestState`.
-    fn new() -> Self {
+    pub fn new() -> Self {
         let null = Some(NULL);
         Self {
             id: null,
@@ -299,13 +312,16 @@ impl<'a> Case<'a> {
             total: null,
             buyer: null,
             seller: null,
+            opener: null,
             flow: null,
             status: "",
+            offer: null,
             seller_due: null,
             review_due: null,
             lines: Some(EMPTY),
             checklist: Some(EMPTY),
-            decided: null,
+            resolution: Value::Null,
+            is_challenged: false,
             escalated_at: null,
             response_reminded: null,
             review_reminded: null,
@@ -320,20 +336,20 @@ impl<'a> Case<'a> {
     fn fold(history: &'a [Fact]) -> Result<Self, Halt> {
         let mut case = Self::new();
         for fact in history {
-            case.evolve(fact)?;
+            case.evolve(&fact.kind, &fact.payload)?;
         }
         Ok(case)
     }
 
     /// `evolveSupportRequest`.
-    fn evolve(&mut self, fact: &'a Fact) -> Result<(), Halt> {
-        if !fact.payload.is_object() {
+    pub fn evolve(&mut self, kind: &str, payload: &'a Value) -> Result<(), Halt> {
+        if !payload.is_object() {
             return Err(Stop::Data.into());
         }
-        let of = |name: &str| fact.payload.get(name);
+        let of = |name: &str| payload.get(name);
         // Only ever compared with the statuses a case can have.
         let status = || of("status").and_then(Value::as_str).unwrap_or("");
-        match fact.kind.as_str() {
+        match kind {
             OPENED => {
                 *self = Self {
                     id: of("supportRequestId"),
@@ -341,6 +357,7 @@ impl<'a> Case<'a> {
                     total: of("orderTotalAmount"),
                     buyer: of("buyerAccountId"),
                     seller: of("sellerAccountId"),
+                    opener: of("openedByAccountId"),
                     flow: of("flowType"),
                     status: status(),
                     seller_due: of("sellerResponseDueAt"),
@@ -354,8 +371,20 @@ impl<'a> Case<'a> {
                 self.status = status();
                 self.checklist = of("updatedChecklist");
             }
-            RESPONSE | OFFER_DECLINED => self.status = status(),
+            RESPONSE => {
+                self.status = status();
+                let response = of("response").and_then(|response| response.get("responseType"));
+                self.is_challenged |= is(response, "challenge-with-evidence");
+                if !nullish(of("offer")) {
+                    self.offer = of("offer");
+                }
+            }
+            OFFER_DECLINED => {
+                self.status = status();
+                self.offer = Some(NULL);
+            }
             OFFER_ACCEPTED => {
+                self.offer = Some(NULL);
                 if !nullish(of("status")) {
                     self.status = status();
                 }
@@ -372,12 +401,12 @@ impl<'a> Case<'a> {
                         stop => Halt::Stop(stop),
                     })?;
                 self.status = "resolved";
-                self.decided = member(of("resolution"), "resolutionType")?;
                 self.gate = if is(kept.get("resolutionType"), RETURN_FOR_REFUND) {
                     AWAITING_DELIVERY
                 } else {
                     ""
                 };
+                self.resolution = kept;
             }
             CLOSED => self.status = "closed",
             CANCELLED => self.status = "cancelled",
@@ -394,11 +423,9 @@ impl<'a> Case<'a> {
             REMEDY_APPROVED | RETRY_REQUESTED | CORRECTION_REQUESTED => {
                 if self.proposes(of("remedyId"))? {
                     let approval = Some(&self.approval);
-                    self.follow(match fact.kind.as_str() {
+                    self.follow(match kind {
                         REMEDY_APPROVED => approve(approval, of("approval"))?,
-                        kind => {
-                            request(approval, Some(&fact.payload), kind == CORRECTION_REQUESTED)?
-                        }
+                        kind => request(approval, Some(payload), kind == CORRECTION_REQUESTED)?,
                     });
                 }
             }
@@ -455,10 +482,31 @@ impl<'a> Case<'a> {
         }
     }
 
+    /// Whether the refund goes with a remedy, or with a proposal that can still become one.
+    pub fn waits_for_remedy(&self) -> bool {
+        let status = self.approval.get("status");
+        self.remedy.is_some() || PENDING.iter().any(|pending| is(status, pending))
+    }
+
     /// `assertRefundWaitsForNoRemedy`.
     fn without_remedy(&self) -> Result<(), Halt> {
-        let status = self.approval.get("status");
-        check(self.remedy.is_none() && !PENDING.iter().any(|pending| is(status, pending)))
+        check(!self.waits_for_remedy())
+    }
+
+    /// `requiredChecklistSatisfied`
+    pub fn has_evidence(&self) -> Result<bool, Stop> {
+        for item in list(self.checklist)? {
+            let is_required = truthy(member(Some(item), "required")?);
+            if is_required && null(member(Some(item), "satisfiedAt")?) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// `isHighValueReturnAmount` of the order.
+    pub fn is_high_value(&self) -> Result<bool, Stop> {
+        Ok(!null(self.total) && signed_cents(self.total)? >= HIGH_VALUE_CENTS)
     }
 
     fn opened(&self) -> Result<(), Halt> {
@@ -506,14 +554,13 @@ impl<'a> Case<'a> {
         check(null(self.escalated_at))?;
         let refunds = refunds(flow.default);
         if own.name == "return-request" && refunds {
-            for item in list(self.checklist)? {
-                let required = truthy(member(Some(item), "required")?);
-                check(!required || !null(member(Some(item), "satisfiedAt")?))?;
-            }
-            check(null(self.total) || signed_cents(self.total)? < HIGH_VALUE_CENTS)?;
+            check(self.has_evidence()?)?;
+            check(!self.is_high_value()?)?;
         }
         // The same decision stands, and its amount is not worked out again.
-        check(self.status != "resolved" || !is(self.decided, flow.default))?;
+        check(
+            self.status != "resolved" || !is(self.resolution.get("resolutionType"), flow.default),
+        )?;
         let most = self.most(own, basis)?;
         let refund = if refunds {
             // Nothing is left to refund on the order.
@@ -706,7 +753,7 @@ impl<'a> Case<'a> {
 }
 
 /// `tryMoneyToCents`.
-pub(crate) fn cents(text: &str) -> Option<i64> {
+pub fn cents(text: &str) -> Option<i64> {
     let text = js::trim(text);
     let (whole, fraction) = text
         .split_once('.')
@@ -726,7 +773,7 @@ pub(crate) fn cents(text: &str) -> Option<i64> {
 }
 
 /// `signedMoneyToCents`, which throws a plain error.
-fn signed_cents(value: Js<'_>) -> Result<i64, Stop> {
+pub fn signed_cents(value: Js<'_>) -> Result<i64, Stop> {
     let text = value.and_then(Value::as_str).map(js::trim);
     let text = text.ok_or(Stop::Poison)?;
     match text.strip_prefix('-') {

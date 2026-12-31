@@ -153,7 +153,7 @@ fn bind_lists(source: &str, sql: &str) -> Vec<String> {
 fn the_statements_are_the_incumbent_text() {
     let source = include_str!("../../source-projection.ts");
     let start = source
-        .find("async function refreshProductLineInputs")
+        .find("async function refreshItemProductLine")
         .unwrap();
     let end = source
         .find("async function markPricingInventoryHoldTerminal")
@@ -164,8 +164,13 @@ fn the_statements_are_the_incumbent_text() {
     for (text, sql, binds) in [
         (
             inputs,
+            ITEM_REFRESH,
+            vec!["[catalogItemId,recordedAt],".to_owned()],
+        ),
+        (
+            inputs,
             REFRESH,
-            vec!["[\"catalogItemId\"inscope?scope.catalogItemId:null,\"referenceId\"inscope?scope.referenceId:null,recordedAt,],".to_owned()],
+            vec!["[referenceId,recordedAt],".to_owned()],
         ),
         (
             inputs,
@@ -259,9 +264,9 @@ fn the_statements_are_the_incumbent_text() {
         "\"catalog.reference-record.published\": referenceStatus(\"active\"),",
         "\"catalog.reference-record.deprecated\": referenceStatus(\"deprecated\"),",
         "\"catalog.reference-record.archived\": referenceStatus(\"archived\"),",
-        "await refreshProductLineInputs(db, event.timing.recordedAt, { referenceId });\n}\n\nexport function",
-        "    );\n      await refreshProductLineInputs(db, event.timing.recordedAt, { referenceId });\n    };",
-        "    );\n    await refreshProductLineInputs(db, recordedAt, { catalogItemId });\n  };",
+        "await refreshProductLineInputs(db, event.timing.recordedAt, referenceId);\n}\n\nexport function",
+        "    );\n      await refreshProductLineInputs(db, event.timing.recordedAt, referenceId);\n    };",
+        "    );\n    await refreshItemProductLine(db, recordedAt, catalogItemId);\n  };",
         "await setReferenceInput(catalogItemId, data.fieldId, null, event.timing.recordedAt, event.streamVersion);",
         "        referenceIdFromValue(data.value),\n",
         "  const referenceId = data.referenceRecordId ?? extractIdFromStreamId(event.streamId, \"catalog.reference-record-\");",
@@ -476,7 +481,7 @@ fn a_display_identity_updates_the_item() {
 
 #[test]
 fn field_values_write_a_reference_input_then_refresh_the_item() {
-    let refresh = run(REFRESH, vec![s("ci_1"), None, s(AT)]);
+    let refresh = run(ITEM_REFRESH, vec![s("ci_1"), s(AT)]);
     for (value, reference) in [
         (json!({"referenceId": "ref_9"}), s("ref_9")),
         (json!({"reference_record_id": "ref_8"}), s("ref_8")),
@@ -556,7 +561,7 @@ fn item_status_and_categories_update_the_item() {
 
 #[test]
 fn reference_records_write_then_refresh_their_scope() {
-    let refresh = |id: &str| run(REFRESH, vec![None, s(id), s(AT)]);
+    let refresh = |id: &str| run(REFRESH, vec![s(id), s(AT)]);
     let data = json!({
         "typeKey": "product-line",
         "name": "Scarlet & Violet",

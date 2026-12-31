@@ -174,10 +174,10 @@ pub struct Config {
     pub jobs: Vec<Scheduled>,
     pub idle: Option<Idle>,
     pub schedule: Option<Scheduling>,
-    /// The account the jobs that ask Stripe use: present exactly with one of them.
+    /// The account the groups and jobs that ask Stripe use: present exactly with one of them.
     pub stripe: Option<Stripe>,
-    /// Whether Settlement holds added funds: present exactly with the job that settles
-    /// wallet fundings.
+    /// Whether Settlement holds added funds: present exactly with a job or the group that
+    /// works by it.
     pub prepaid_balance: Option<bool>,
     /// The account the jobs that ask EasyPost use: present exactly with one of them.
     pub easypost: Option<EasyPost>,
@@ -191,8 +191,9 @@ pub struct Config {
     /// The eBay application and the keyring of the jobs that work with sellers' eBay
     /// accounts, as far as the worker has them: present exactly with one of them.
     pub ebay: Option<Custody>,
-    /// Whether sellers may ask for custom labels: present exactly with the job that sends them.
-    pub listing_labels: Option<bool>,
+    /// Whether sellers may ask for what each of these jobs does with their eBay listings, custom
+    /// labels or a list to choose stock from: each present exactly with its job.
+    pub on_request: [Option<bool>; jobs::ON_REQUEST.len()],
     /// How the job that asks Catalog's providers may ask them: present exactly with it.
     pub catalog_providers: Option<provider_scopes::Settings>,
     /// What the lane that promotes the providers' records may promote and where it keeps their
@@ -639,13 +640,14 @@ impl Config {
                 _ => return None,
             }
         }
-        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()));
+        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()))
+            || shared.iter().any(|s| shared::PAID.contains(&s.group.name));
         let stripe = match (get(jobs::STRIPE_KEY), get(jobs::STRIPE_BASE)) {
             (Some(key), base) if paid => Some(Stripe::new(&key, base.as_deref())?),
             (None, None) if !paid => None,
             _ => return None,
         };
-        let funding = jobs.iter().any(|j| j.job.name() == jobs::FUNDING)
+        let funding = jobs.iter().any(|j| jobs::FUNDED.contains(&j.job.name()))
             || shared.iter().any(|s| s.group.name == jobs::FUNDING_GROUP);
         let prepaid_balance = match get(jobs::PREPAID_BALANCE).as_deref() {
             Some("on") if funding => Some(true),
@@ -720,13 +722,16 @@ impl Config {
         let merchant = merchant_account(jobs.iter().any(asks), &get)?;
         let sells = jobs.iter().any(|j| jobs::SELLING.contains(&j.job.name()));
         let ebay = ebay_custody(sells, &get)?;
-        let labelling = jobs.iter().any(|j| j.job.name() == jobs::LABELLING);
-        let listing_labels = match get(jobs::LISTING_LABELS).as_deref() {
-            Some("on") if labelling => Some(true),
-            Some("off") if labelling => Some(false),
-            None if !labelling => None,
-            _ => return None,
-        };
+        let mut on_request = [None; jobs::ON_REQUEST.len()];
+        for (kept, asked) in on_request.iter_mut().zip(&jobs::ON_REQUEST) {
+            let listed = jobs.iter().any(|j| j.job.name() == asked.job);
+            *kept = match get(asked.variable).as_deref() {
+                Some("on") if listed => Some(true),
+                Some("off") if listed => Some(false),
+                None if !listed => None,
+                _ => return None,
+            };
+        }
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
             (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
@@ -948,7 +953,7 @@ impl Config {
             google_shopping,
             merchant,
             ebay,
-            listing_labels,
+            on_request,
             catalog_providers,
             catalog_reviews,
             ses,

@@ -1,9 +1,15 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
+use chase_sets_catalog_bulk_review_jobs_runner::postgres::pictures::{
+    BucketSettings, Studio, StudioSettings,
+};
 use chase_sets_catalog_integration_jobs_runner::postgres::*;
-use chase_sets_projection_runner::postgres::{append::commit_wakes, lane::worker_stopping};
+use chase_sets_projection_runner::postgres::{
+    append::commit_wakes, contexts::keep, lane::worker_stopping,
+};
 use serde_json::Value;
 use std::{
     io::{self, BufRead, Read, Write},
+    sync::Arc,
     thread,
 };
 use url::Url;
@@ -35,6 +41,26 @@ fn endpoint<'a>(
     })
 }
 
+/// A studio that asks and keeps everything on this machine.
+fn studio(of: &Value) -> Option<Studio> {
+    let text = |member: &str| of.get(member)?.as_str();
+    let here = text("here")?;
+    Studio::new(StudioSettings {
+        maker: text("maker")?.into(),
+        library: text("library")?.into(),
+        bucket: BucketSettings {
+            bucket: text("bucket")?,
+            region: "fixture",
+            endpoint: Some(here),
+            access_key_id: "fixture",
+            secret_access_key: "fixture",
+            path_style: true,
+        },
+        public_url: text("publicUrl")?,
+        stand_in: Some(here),
+    })
+}
+
 async fn probe(data: Value) -> Option<String> {
     let marker = data.get("marker")?.as_str()?;
     if marker.len() != 64 || !marker.bytes().all(|v| v.is_ascii_hexdigit()) {
@@ -55,6 +81,17 @@ async fn probe(data: Value) -> Option<String> {
         "integration_jobs_lease_writer",
         &comment,
     )?;
+    let terminals = endpoint(
+        &data,
+        "terminals",
+        "integration_jobs_terminals",
+        "integration_jobs_terminal_writer",
+        &comment,
+    )?;
+    // The host names it once, before its first pass.
+    if !keep([("marketplace", terminals)]) {
+        return None;
+    }
     // The stand-in answers for every provider and is on this machine.
     let base = data.get("base")?.as_str()?;
     if !base.starts_with("http://127.0.0.1:") {
@@ -69,7 +106,10 @@ async fn probe(data: Value) -> Option<String> {
     let owner = data.get("owner")?.as_str()?;
     let setting = |name: &str| Some(data.get("settings")?.get(name)?.as_str()?.to_owned());
     let settings = match Settings::read(setting, Some(base)) {
-        Ok(settings) => settings,
+        Ok(settings) => match data.get("pictures") {
+            None => settings,
+            Some(of) => settings.with_pictures(Arc::new(studio(of)?)),
+        },
         Err("stand-in") => return None,
         Err(_) => return Some("settings refused".into()),
     };

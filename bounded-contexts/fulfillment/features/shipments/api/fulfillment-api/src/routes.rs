@@ -223,6 +223,7 @@ pub static CONTEXT: Context = Context {
             "fulfillment-order-group-admission-subscription": "ordering" "v1";
             "fulfillment-order-source-projection": "ordering" "v1";
             "fulfillment-payment-fraud-source-projection": "payments" "v1";
+            "fulfillment-payment-dispute-source-projection": "payments" "v1";
             "fulfillment-support-return-source-projection": "platform-operations" "v2";
             "fulfillment-channel-observation-subscription": "channels" "v1";
             "fulfillment-channel-tracking-writeback-subscription": "channels" "v1";
@@ -542,6 +543,9 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: role.into(),
             session_id: Some("ses_1".into()),
+            grant_id: None,
+            signed_in_at: None,
+            scopes: None,
         }
     }
 

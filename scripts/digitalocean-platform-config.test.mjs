@@ -21,7 +21,7 @@ import { runtimeSecretEnv } from "./apply-runtime-secret.mjs";
 import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
-import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
+import { GIT_LISTING_MAX_BUFFER, gitListingOptions } from "./lib/git-listing.mjs";
 import { JOB_DELETE_SECONDS, JOB_WAIT_SECONDS } from "./staging-scenario-seed-cleanup.mjs";
 import { classifyPlatformDeployRun, parsePlatformDeployIncidentOptions } from "./platform-deploy-incident.mjs";
 import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
@@ -1625,7 +1625,7 @@ describe("Platform Deploy staging recovery", () => {
     "record-staging-release-health": jobResult("skipped"),
     "reconcile-managed-postgres-ca-staging": jobResult("success"),
   };
-  const evalExpression = (expression, selectedInputs, results = needs, steps = {}, env = {}) =>
+  const evalExpression = (expression, selectedInputs, results = needs, steps = {}, env = {}, runAttempt = "1") =>
     Function(
       "inputs",
       "github",
@@ -1643,7 +1643,7 @@ describe("Platform Deploy staging recovery", () => {
         .replaceAll(/needs\.([\w-]+)/g, "needs['$1']")});`,
     )(
       selectedInputs,
-      { event_name: "workflow_dispatch" },
+      { event_name: "workflow_dispatch", run_attempt: runAttempt },
       // GitHub resolves absent output properties to the empty string.
       Object.fromEntries(
         Object.entries(results).map(([id, job]) => [
@@ -1659,12 +1659,12 @@ describe("Platform Deploy staging recovery", () => {
       () => false,
       env,
     );
-  const admitted = (name, selectedInputs, results = needs) => {
+  const admitted = (name, selectedInputs, results = needs, runAttempt = "1") => {
     const job = jobs[name];
     const dependencies = [job.needs ?? []].flat();
     return (
       (/\b(?:always|cancelled)\(\)/.test(job.if) || dependencies.every((id) => results[id].result === "success")) &&
-      evalExpression(job.if, selectedInputs, results)
+      evalExpression(job.if, selectedInputs, results, {}, {}, runAttempt)
     );
   };
   const matrixEnvironments = (selectedInputs) =>
@@ -2414,6 +2414,17 @@ describe("Platform Deploy staging recovery", () => {
     const promoted = { ...needs, "deploy-production": jobResult("success") };
     expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
     expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
+    for (const [deploy_incident_open, closes] of [
+      ["true", true],
+      ["unknown", true],
+      ["false", false],
+    ]) {
+      const asked = jobResult("success", { deployment_required: "true", deploy_incident_open });
+      const results = { ...promoted, "resolve-release": asked };
+      expect(admitted("close-resolved-deploy-incidents", inputs, results), deploy_incident_open).toBe(closes);
+      // A rerun of failed jobs keeps the first attempt's answer, from before that attempt filed an incident.
+      expect(admitted("close-resolved-deploy-incidents", inputs, results, "2"), deploy_incident_open).toBe(true);
+    }
   });
 
   const buildJobs = ["build-image", "build-corten-pilot-images"];
@@ -3421,6 +3432,67 @@ describe("DigitalOcean platform configuration", () => {
     const preview = parse(platformPrWorkflow).jobs["terraform-preview-plan"].steps;
     expect(preview.some((step) => step.run?.includes("provider-cache-proof.sh acquire"))).toBe(true);
     expect(preview.some((step) => step.run?.includes("provider-cache-proof.sh prove"))).toBe(true);
+  });
+
+  it("keeps the Terraform state settings that the roots share", () => {
+    const lines = readFileSync(resolve("infrastructure/digitalocean/spaces.s3.tfbackend"), "utf8").split(/\r?\n/);
+    const settings = lines.filter((line) => line && !line.startsWith("#")).map((line) => line.replace(/\s+=/, " ="));
+    expect(settings).toEqual([
+      'bucket = "chase-sets-terraform-state"',
+      'region = "us-east-1"',
+      'endpoints = { s3 = "https://nyc3.digitaloceanspaces.com" }',
+      "skip_credentials_validation = true",
+      "skip_metadata_api_check = true",
+      "skip_region_validation = true",
+      "skip_requesting_account_id = true",
+      "use_path_style = true",
+      "use_lockfile = true",
+    ]);
+  });
+
+  it("gives each init with the shared state settings its own root's key and a checkout that has the file", () => {
+    const stateKeys = {
+      "infrastructure/digitalocean/catalog-assets": /^catalog-assets\//,
+      "infrastructure/digitalocean/doks": /^doks\//,
+      "infrastructure/digitalocean/environment-dns": /^environment-dns\//,
+      "infrastructure/digitalocean/platform": /^(?:landing|platform\/previews)\//,
+    };
+    // The preview cleanup worker refuses a matrix.checkout_ref other than its own commit.
+    const ownCommitRefs = [undefined, "${{ github.sha }}", "${{ matrix.checkout_ref }}"];
+    const files = execFileSync(
+      "git",
+      ["ls-files", "--", ".github/workflows", ".github/actions"],
+      gitListingOptions({ encoding: "utf8" }),
+    );
+    let mentions = 0;
+    let inits = 0;
+    for (const file of files.split("\n").filter((path) => /\.ya?ml$/.test(path))) {
+      const source = readFileSync(resolve(file), "utf8");
+      mentions += source.split("spaces.s3.tfbackend").length - 1;
+      const { jobs, runs } = parse(source);
+      for (const { steps = [], defaults } of runs ? [runs] : Object.values(jobs)) {
+        const text = JSON.stringify(steps);
+        for (const step of steps) {
+          for (const command of (step.run ?? "").replace(/\\\r?\n/g, " ").split("\n")) {
+            if (!command.includes("spaces.s3.tfbackend")) continue;
+            inits += 1;
+            const where = `${file}: ${step.name}`;
+            const directory =
+              command.match(/ -chdir=(\S+)/)?.[1] ?? step["working-directory"] ?? defaults?.run?.["working-directory"];
+            const keys = [...command.matchAll(/-backend-config=["']?key=["']?([^\s"']+)/g)].map((match) => match[1]);
+            expect(keys, where).toEqual([expect.stringMatching(stateKeys[directory])]);
+            // A chosen release can be older than the file.
+            for (const { uses, with: input } of steps)
+              if (uses?.startsWith("actions/checkout@")) expect(ownCommitRefs, where).toContain(input?.ref);
+            if (text.includes("git checkout ")) expect(text, where).toContain('--release-ref \\"$GITHUB_SHA\\"');
+            // How resolve-release-commit.mjs is told to check out the release it resolved.
+            expect(text, where).not.toMatch(/--checkout|RESOLVE_RELEASE_CHECKOUT/);
+          }
+        }
+      }
+    }
+    expect(inits).toBeGreaterThan(0);
+    expect(inits).toBe(mentions);
   });
 
   it("keeps marker recovery admitted only on immutable main and shares initialized DOKS context", () => {

@@ -1,7 +1,0 @@
-{
-  "uses:./.github/actions/export-managed-postgres-authority": {
-    "DIGITALOCEAN_ACCESS_TOKEN": "managed-postgres-boundary",
-    "SPACES_ACCESS_ID": "managed-postgres-boundary",
-    "SPACES_SECRET_KEY": "managed-postgres-boundary"
-  }
-}

@@ -343,8 +343,6 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["what is to be sent", 401, at("/account/sales/shipments", "nobody")],
     ["how channels ship", 401, at("/account/sales/channel-shipping-preferences", "nobody")],
-    ["what a checkout would cost", 401, at("/account/purchases/checkout/preview", "nobody", post)],
-    ["a checkout", 401, at("/account/purchases/checkout", "nobody", post)],
     ["what is left of a purchase", 401, at(`${purchase(1)}/cleanup-authority`, "nobody", post)],
     ["a path with a slash at its end", 404, at(`${bySide.purchases}/`, "owner")],
     ["policies with a slash at their end", 404, at(`${postage}/`, "platform admin")],
@@ -374,6 +372,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["ordering_order_line_pages", "line_id"],
     ["ordering_order_hold_pages", "hold_id"],
     ["ordering_payment_deadline_inputs", "order_id"],
+    ["ordering_order_payment_disputes", "order_id, provider_dispute_id"],
     ["ordering_offer_acceptance_inputs", "offer_id"],
     ["ordering_seller_open_order_claims", "order_id"],
     ["ordering_order_review_opportunity_pages", "order_id"],

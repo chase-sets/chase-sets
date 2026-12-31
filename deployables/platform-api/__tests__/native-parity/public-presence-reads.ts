@@ -22,7 +22,9 @@ export const operator: CallerName = "platform admin";
 export const paths = {
   count: "/waitlist/count",
   bar: "/promo-bar-messages",
+  policies: "/policy-values",
   list: "/admin/waitlist",
+  file: "/admin/waitlist/export",
   metrics: "/admin/waitlist/metrics",
   campaign: "/admin/waitlist/campaign-analytics",
   messages: "/admin/promo-bar-messages",
@@ -130,6 +132,25 @@ export async function signups(bench: Bench) {
   expected(bench, "a release check", check, () => check.json<Told>().items[0]!.referral_count, 4);
 }
 
+/** The file has what the list would show, but for its pages. */
+export async function exported(bench: Bench) {
+  const { compare, at } = bench;
+  for (const [query, count] of [
+    ["", people.length],
+    ["?limit=1&offset=ten", people.length],
+    ["?role=buy&sort=referrals", those(({ role }) => role === "buy")],
+    ["?interest=a%22b", 1],
+    ["?search=o_dd%25%5C", 1],
+    ["?role=nobody", 0],
+    [`?search=${encodeURIComponent(checks[0])}`, 1],
+    ["?search=%20OPS", 4],
+  ] as const) {
+    const name = `the file of signups${query}`;
+    const { native } = await compare.same(name, 200, at(`${paths.file}${query}`, operator));
+    expected(bench, name, native, () => native.text.split("\n").length, count + 1);
+  }
+}
+
 /** A visitor is told of whole buckets, for a minute. */
 export async function counted(bench: Bench) {
   const { compare, at } = bench;
@@ -228,10 +249,12 @@ export async function callers(bench: Bench) {
   await everyCaller(bench, "nothing", [
     ["GET", paths.count, 200],
     ["GET", paths.bar, 200],
+    ["GET", paths.policies, 200],
     ["GET", standing("wls_nobody"), 404],
   ]);
   await everyCaller(bench, "public-presence.view", [
     ["GET", `${paths.list}?limit=1`, 200],
+    ["GET", paths.file, 200],
     ["GET", paths.metrics, 200],
     ["GET", paths.campaign, 200],
     ["GET", paths.messages, 200],

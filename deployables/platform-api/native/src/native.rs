@@ -3,17 +3,18 @@
 
 use crate::{
     config::{AUTH, Config, IDENTITY, PLATFORM_OPERATIONS},
-    errors,
+    errors, files,
     ownership::Owned,
+    streams::{self, Reader, Streams, known},
 };
 use chase_sets_api_mounts::{
-    self as mounts, Access, Acting, Answers, Call, Caller, Commits, Context, Failed, Hosted,
-    Limits, Patience, Query, Rule, Unfresh, Unread, wait,
+    self as mounts, Access, Answers, Call, Commits, Context, Failed, Hosted, LARGEST_BODY, Limits,
+    Patience, Query, Rule, Unfresh, Unread, wait,
 };
-use chase_sets_auth_request_actor::{Actors, Credentials, Provenance};
+use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{
     Pool, Trace,
-    room::{Full, Held, Kept, Room, SIZES, holds, takes_in},
+    room::{self, Full, Held, Kept, Room, SIZES, holds, takes_in},
 };
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -27,7 +28,7 @@ use corten::{
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -45,6 +46,8 @@ struct Shared {
     hosted: Option<Hosted>,
     actors: Option<Actors>,
     patience: Patience,
+    /// None where no stream can be counted.
+    streams: Option<Streams>,
     room: Room,
     turns: Arc<Semaphore>,
 }
@@ -86,9 +89,18 @@ impl Native {
             hosted,
             actors,
             patience: config.patience,
+            streams: config.streams.as_ref().map(|control| {
+                let contexts = config.ownership.contexts().iter();
+                let names = contexts.map(|context| context.mount.name);
+                Streams::new(control, config.databases.limits, names)
+            }),
             room: Room::new(SIZES, config.databases.limits.wait),
             turns: Arc::new(Semaphore::new(TURNS)),
         }))
+    }
+
+    pub fn streams(&self) -> Option<Streams> {
+        self.0.streams.clone()
     }
 
     /// Leaves a request that needs more than it may have here to the TypeScript API, when it is its
@@ -128,6 +140,15 @@ impl Native {
             );
             errors::internal()
         };
+        let busy = || {
+            tracing::warn!(
+                r#type = "platform-api.native.no-connection",
+                method = %rule.method,
+                route = rule.path,
+                "Native API request found every database connection in use."
+            );
+            errors::response(mounts::Answer::busy())
+        };
         let shared = &self.0;
         let (Some(answers), Some(hosted), Some(actors)) = (
             shared.contexts.get(mount.name),
@@ -141,34 +162,21 @@ impl Native {
         let actor = match rule.access {
             Access::Open => None,
             Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
-                match actors.resolve(&credentials(&parts.headers)).await {
-                    Ok(actor) => actor,
-                    Err(why) => return failed("caller", &why),
+                let credentials = credentials(&parts.headers);
+                match room::looks(actors.resolve(&credentials)).await {
+                    (Ok(actor), _) => actor,
+                    (Err(_), true) => return busy(),
+                    (Err(why), false) => return failed("caller", &why),
                 }
             }
         };
-        let (caller, acting) = actor
-            .map(|actor| {
-                let caller = Caller {
-                    tenant_id: actor.tenant_id,
-                    user_id: actor.user_id,
-                    account_id: actor.account_id,
-                    permissions: actor.permissions,
-                };
-                let acting = Acting {
-                    membership_id: actor.membership_id,
-                    role_key: actor.role_key,
-                    session_id: (actor.provenance == Provenance::Session)
-                        .then_some(actor.session_id),
-                };
-                (caller, acting)
-            })
-            .unzip();
+        let (caller, acting) = actor.map(known).unzip();
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
         let started = Instant::now();
-        let waited = wait(mount, rule, &parts.headers, hosted, shared.patience).await;
+        let looking = wait(mount, rule, &parts.headers, hosted, shared.patience);
+        let (waited, found_no_connection) = room::looks(looking).await;
         if waited.has_looked {
             let handled = waited.handled;
             let outcome = match &waited.outcome {
@@ -194,10 +202,18 @@ impl Native {
         match waited.outcome {
             Ok(()) => {}
             Err(Unfresh::Told(answer)) => return errors::response(answer),
+            Err(Unfresh::Failed(_)) if found_no_connection => return busy(),
             Err(Unfresh::Failed(why)) => return failed("wait", &why),
         }
 
         let commits = Commits::default();
+        let reader = || Reader {
+            actors: actors.clone(),
+            credentials: credentials(&parts.headers),
+            rule,
+            caller: caller.clone(),
+        };
+        let reader = streams::ROUTES.contains(&rule.path).then(reader);
         let params = rule.params(parts.uri.path());
         let query = Query::parse(parts.uri.query());
         let begin = |body, headers| {
@@ -213,6 +229,7 @@ impl Native {
             answers.clone().answer_acting(rule, call, acting.clone())
         };
         let has_stored = || !commits.headers().is_empty();
+        let mut sent_body = None;
         let (answered, held) = if rule.method == Method::GET {
             // No read has a body to look at.
             let begin = || begin(mounts::Body::empty(), parts.headers.clone());
@@ -224,11 +241,14 @@ impl Native {
                 None => return self.too_large(rule, None).await,
             }
         } else {
-            let size = size(&parts.headers);
-            let sent = Arc::new(OnceLock::new());
-            let keeps = sent.clone();
+            let size = mounts::body_length(&parts.headers);
+            let (sent, costly) = (Arc::new(OnceLock::new()), Arc::new(OnceLock::new()));
+            let (keeps, refuses) = (sent.clone(), costly.clone());
+            let unread = Arc::new(Mutex::new(Some(body)));
+            let still = unread.clone();
             let body = mounts::Body::up_to(async move |most| {
-                let body = read(body, size, most).await?;
+                let body = take(&still).ok_or(Unread::Broken)?;
+                let body = read(body, size, most, &refuses).await?;
                 Ok(keeps.get_or_init(|| body).clone())
             });
             // What a write has begun it also ends, so its caller's leaving never leaves it between
@@ -238,34 +258,62 @@ impl Native {
             let (answered, held) = signal
                 .finish(|_| async move { room.write(answering).await })
                 .await;
-            if held.had_no_room()
-                && held.left_nothing()
-                && !has_stored()
-                && let Some(body) = sent.get()
-            {
-                drop(answered);
-                let kept = held.keep(body.len());
-                return self.too_large(rule, Some((body.clone(), kept))).await;
+            // What is in a body can need too much too, whatever its handler made of that.
+            if held.left_nothing() && !has_stored() {
+                // A handler that needs nothing of a body leaves it unread.
+                let body = match (held.had_no_room(), take(&unread)) {
+                    (false, _) => costly.get().cloned(),
+                    (true, None) => sent.get().cloned(),
+                    (true, Some(body)) => bytes_up_to(body, LARGEST_BODY).await.ok().flatten(),
+                };
+                if let Some(body) = body {
+                    drop(answered);
+                    let kept = held.keep(body.len());
+                    return self.too_large(rule, Some((body, kept))).await;
+                }
             }
+            sent_body = sent.get().cloned();
             (answered, held)
         };
         let mut response = match answered {
             Ok(answer) if answer.is_relayed() => {
-                if rule.method == Method::GET && !has_stored() {
-                    return handed_over(HandedOver::default());
+                let may_go = !has_stored() && held.left_nothing();
+                match (rule.method == Method::GET, sent_body) {
+                    (true, _) if may_go => return handed_over(HandedOver::default()),
+                    (false, Some(body)) if may_go => {
+                        return handed_over(HandedOver {
+                            kept: Some(Arc::new(held.keep(body.len()))),
+                            body: Some(body),
+                            turn: None,
+                        });
+                    }
+                    _ => failed(
+                        "handler",
+                        &"only what stored nothing, and has its body, is relayed",
+                    ),
                 }
-                failed("handler", &"only a read that stored nothing is relayed")
             }
-            Ok(answer) => errors::response_of(answer, |text| kept(text, held)),
-            Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => {
-                tracing::warn!(
-                    r#type = "platform-api.native.no-connection",
-                    method = %rule.method,
-                    route = rule.path,
-                    "Native API request found every database connection in use."
-                );
-                errors::response(mounts::Answer::busy())
+            Ok(answer) => {
+                if let Some(feed) = answer.take_feed() {
+                    // What it read to begin is gone. Its texts have room of their own.
+                    drop(held);
+                    return match (&shared.streams, reader) {
+                        (Some(streams), Some(reader)) => {
+                            streams.open(mount.name, feed, reader).await
+                        }
+                        _ => failed("handler", &"a stream has nowhere to be counted"),
+                    };
+                }
+                match answer.take_file() {
+                    Some(file) => files::response(answer, file, held, shared.room.clone()),
+                    None => errors::response_of(answer, |text| kept(text, held)),
+                }
             }
+            Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => busy(),
+            Err(Failed(why)) if held.had_no_room() => failed(
+                "room",
+                &format_args!("a write needs more than it may have, and ended with: {why}"),
+            ),
             Err(Failed(why)) => failed("handler", &why),
         };
         for (name, value) in commits.headers() {
@@ -324,13 +372,19 @@ fn kept(text: String, held: Held) -> Body {
     Bytes::from_owner(Text(text, kept)).into()
 }
 
-/// How long a request's body says it is.
-fn size(headers: &HeaderMap) -> Option<usize> {
-    let size = headers.get(header::CONTENT_LENGTH)?;
-    size.to_str().ok()?.parse().ok()
+/// A body nobody has read yet.
+fn take(unread: &Mutex<Option<Body>>) -> Option<Body> {
+    let mut unread = unread.lock().unwrap_or_else(PoisonError::into_inner);
+    unread.take()
 }
 
-async fn read(body: Body, size: Option<usize>, most: usize) -> Result<Bytes, Unread> {
+/// A body. One that was read and would need too much is refused, and kept in `costly`.
+async fn read(
+    body: Body,
+    size: Option<usize>,
+    most: usize,
+    costly: &OnceLock<Bytes>,
+) -> Result<Bytes, Unread> {
     let size = size.unwrap_or(most);
     if size > most {
         return Err(Unread::TooLarge);
@@ -341,7 +395,10 @@ async fn read(body: Body, size: Option<usize>, most: usize) -> Result<Bytes, Unr
     match bytes_up_to(body, most).await {
         Ok(Some(bytes)) => match holds(&bytes, size).await {
             Ok(()) => Ok(bytes),
-            Err(Full::Never) => Err(Unread::TooLarge),
+            Err(Full::Never) => {
+                costly.get_or_init(|| bytes);
+                Err(Unread::TooLarge)
+            }
             Err(Full::Now) => Err(Unread::NoRoom),
         },
         Ok(None) => Err(Unread::TooLarge),
@@ -408,7 +465,31 @@ impl Answer for Answered {
     type Kind = AnyAnswer;
 }
 
-async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, mut request: Request) -> Answered {
+async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, request: Request) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_well_known(
+    _: Params<well_known::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_agents(signal: Signal, request: Request) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_agent_lists(
+    _: Params<agents::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
+async fn matched(signal: Signal, mut request: Request) -> Answered {
     let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
         tracing::error!(
             r#type = "platform-api.native.unmatched",
@@ -419,14 +500,37 @@ async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, mut request: Reques
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them: Corten's are types, one for each address, while these are data a
-/// context's crate lists and configuration turns on. The relay has matched the rule.
+/// One route for all of them, and others for `/.well-known` and `/mcp`: Corten's are types, one for each
+/// address, while these are data a context's crate lists and configuration turns on. The relay has
+/// matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
     #[route("/api")]
     pub struct ApiRoot;
 
     #[route("/api/{*rest}", any = answer)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = WellKnownRoot)]
+pub mod well_known {
+    #[route("/.well-known")]
+    pub struct WellKnownRoot;
+
+    #[route("/.well-known/{*rest}", any = answer_well_known)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = Talk)]
+pub mod agents {
+    #[route("/mcp", any = answer_agents)]
+    pub struct Talk;
+
+    #[route("/mcp/{*rest}", any = answer_agent_lists)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }

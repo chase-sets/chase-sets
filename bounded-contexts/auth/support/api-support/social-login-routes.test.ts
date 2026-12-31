@@ -412,6 +412,28 @@ describe("social login routes", () => {
     );
   });
 
+  it.each([
+    ["behind the ingress", "http://platform-api:3000", { host: "chasesets.com", "x-forwarded-proto": "https" }, true],
+    ["in local development", "http://localhost:3000", {}, false],
+  ] as const)("marks its cookies for the public address %s", async (_where, origin, headers, secure) => {
+    vi.stubEnv("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true");
+    const services = createServices({ existingUser: { user_id: "usr_existing", status: "active" } });
+    mockCreateIdentityAuthRequestClient.mockReturnValue(mockIdentityMutations);
+    const app = buildApp(services);
+
+    await app.request(`${origin}/social/google/start?returnTo=/account`, { headers });
+    const response = await app.request(`${origin}/social/google/callback?state=social_token&code=provider-code`, {
+      headers,
+    });
+
+    const cookies = response.headers.getSetCookie();
+    expect(cookies.map((cookie) => cookie.split("=")[0])).toEqual([
+      "chase_sets_account_selection",
+      "chase_sets_session",
+    ]);
+    expect(cookies.map((cookie) => cookie.includes("; Secure"))).toEqual([secure, secure]);
+  });
+
   it("links an existing verified-email user and starts a session", async () => {
     const services = createServices({
       existingUser: { user_id: "usr_existing", status: "active" },

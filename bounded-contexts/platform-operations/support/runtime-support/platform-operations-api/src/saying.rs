@@ -74,14 +74,21 @@ pub const NO_NOTE: &str = "Operator note is required.";
 pub const LONG_NOTE: &str = "Operator note must be 2000 characters or fewer.";
 /// Somebody else changed the feedback since it was read.
 pub const BEHIND: &str = "Expected stream version does not match current version.";
-const UNREADABLE: &str = "The request body could not be read.";
-const HOLDS_NULL: &str = "A text must not hold a null character.";
+pub const UNREADABLE: &str = "The request body could not be read.";
+pub const UNSETTLED: &str = "order-refund-unknown";
+pub const TRY_AGAIN: &str =
+    "We're still working out what was paid for this order. Try again in a minute.";
+pub const HOLDS_NULL: &str = "A text must not hold a null character.";
 
 /// Why a change was not made.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
     /// It cannot be, and this is what the caller is told.
     Refused(&'static str),
+    /// The same, in words that name an amount.
+    Told(String),
+    /// What was paid for an order is not known yet, so no refund of it can be worked out.
+    Unsettled,
     /// It names who says it, which only the session does.
     NotYours,
     /// Another writer was first.
@@ -95,7 +102,7 @@ impl<E: Into<Failed>> From<E> for Stop {
     }
 }
 
-fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
+pub fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
     match told {
         Ok(answer) => Ok(answer),
         Err(Stop::Refused(message)) => Ok(Answer::error(
@@ -103,6 +110,12 @@ fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
             "validation_failed",
             message,
         )),
+        Err(Stop::Told(message)) => Ok(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            &message,
+        )),
+        Err(Stop::Unsettled) => Ok(Answer::error(StatusCode::CONFLICT, UNSETTLED, TRY_AGAIN)),
         Err(Stop::NotYours) => Ok(Answer::error(
             StatusCode::FORBIDDEN,
             "authorization_forbidden",
@@ -117,7 +130,7 @@ fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
 pub struct Maker {
     pub context: Context,
     pub commits: Commits,
-    at: String,
+    pub at: String,
 }
 
 impl Maker {
@@ -179,7 +192,11 @@ fn text(body: &Value, name: &str) -> Result<String, Stop> {
 }
 
 /// One of a few words.
-fn one_of(known: &[&'static str], text: &str, message: &'static str) -> Result<&'static str, Stop> {
+pub fn one_of(
+    known: &[&'static str],
+    text: &str,
+    message: &'static str,
+) -> Result<&'static str, Stop> {
     let text = js::trim(text);
     let known = known.iter().find(|known| **known == text);
     known.copied().ok_or(Stop::Refused(message))
@@ -307,9 +324,14 @@ impl Said {
 /// `feedbackIdAbout`: the id of the one feedback an account gives about a thing in a workflow. Every host gives it
 /// the same one, so the same submission sent again finds what was stored.
 fn id_about(account: &str, workflow: &str, key: &str) -> String {
+    id_of("pfb", &json!([account, workflow, key]))
+}
+
+/// An id that says of what it is, and so is the same one every time: the first 128 bits of the SHA-256 of a
+/// list, written as a ULID.
+pub fn id_of(prefix: &str, about: &Value) -> String {
     const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    let about = js::stringify(&json!([account, workflow, key]));
-    let bytes = Sha256::digest(about);
+    let bytes = Sha256::digest(js::stringify(about));
     let bits = bytes
         .iter()
         .take(16)
@@ -317,7 +339,7 @@ fn id_about(account: &str, workflow: &str, key: &str) -> String {
     let letters = (0..26)
         .rev()
         .map(|n| LETTERS[(bits >> (5 * n)) as usize & 31]);
-    format!("pfb_{}", letters.map(char::from).collect::<String>())
+    format!("{prefix}_{}", letters.map(char::from).collect::<String>())
 }
 
 /// `POST /platform-feedback`

@@ -5,12 +5,14 @@ const rows = () => import("./native-parity/public-presence-stored");
 const changes = () => import("./native-parity/public-presence-changes");
 const writes = () => import("./native-parity/public-presence-writes");
 const signups = () => import("./native-parity/public-presence-signups");
+const policies = () => import("./native-parity/public-presence-policies");
 
 describeParity(
   "the native host answers for Public Presence",
   async () => (await import("./native-parity/public-presence-subject")).publicPresence,
   {
     "who signed up": async () => (await reads()).signups,
+    "the file of who signed up": async () => (await reads()).exported,
     "how many signed up": async () => (await reads()).counted,
     "where a signup stands": async () => (await reads()).standings,
     "what the campaign brings": async () => (await reads()).campaign,
@@ -41,6 +43,9 @@ describeParity(
     "waves that are let in": async () => (await signups()).admitted,
     "everything stored": async () => (await changes()).stored,
     "many who tell and let in at once": async () => (await signups()).races,
+    "the policies of others": async () => (await policies()).policies,
+    "policies nobody can read": async () => (await policies()).unreadable,
+    "policies many ask for at once": async () => (await policies()).together,
     "nothing at all": async () => (await changes()).empty,
   },
 );

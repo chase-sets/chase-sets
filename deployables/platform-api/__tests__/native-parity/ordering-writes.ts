@@ -21,7 +21,7 @@ import {
   tell,
 } from "./ordering-writes-fixtures";
 import { expected } from "./payments-reads";
-import { strike } from "./pricing-writes";
+import { strike } from "./collections-failures";
 
 type Line = Readonly<Record<string, unknown>>;
 type Made = Readonly<{ id: string; version: number; status: string }>;
@@ -36,8 +36,8 @@ export const everywhere = async ({ databases }: Bench, sql: string, values: read
 /** Looks at what the native side says of a refusal. */
 export async function refused(bench: Bench, name: string, ask: Ask, message: string, door: "front" | "back" = "front") {
   const { native } = await bench.compare.same(name, 400, ask, { door });
-  const { error } = native.json<{ error: Line }>();
-  bench.compare.note(name, error.message === message ? null : `is refused with ${String(error.message)}`);
+  const { error } = native.json<{ error?: Line }>();
+  bench.compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
 }
 
 const orderPath = (caller: CallerName) => (caller === "stranger" ? sale : purchase);
@@ -247,7 +247,7 @@ export async function odd(bench: Bench) {
   const before = await count(bench);
   const { native } = await compare.same("an event that is too large", 400, cancel(bench, orders.crowded));
   const { message } = native.json<{ error: { message: string } }>().error;
-  compare.note("an event that is too large", message.includes("65536 byte limit") ? null : message);
+  compare.note("an event that is too large", message.includes("1048576 byte limit") ? null : message);
   must(bench, "what is too large", await count(bench), before);
 
   for (const side of sides)
@@ -326,7 +326,7 @@ export async function failures(bench: Bench) {
     ["before it is committed", orders.dead, held.inserted(kind), false],
     ["as it is committed", orders.deadToo, held.committing(kind), true],
   ] as const) {
-    await strike(bench, name, cancel(bench, n), write, isStored, context);
+    await strike(bench, context, name, cancel(bench, n), write, isStored);
     must(bench, `the claim of one that died ${name}`, await claims(bench, n), isStored ? "released" : "claimed");
     if (isStored) await compare.alone(`the other side ${name}`, "typescript", cancel(bench, n), "front", 200);
     await align(bench);

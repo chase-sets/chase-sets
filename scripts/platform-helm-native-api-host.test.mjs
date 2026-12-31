@@ -33,7 +33,7 @@ function render(values) {
   const components = Object.fromEntries(
     Object.entries(values.components).map(([name, component]) => [
       name,
-      "image" in component || component.useImageDefaultCommand ? { ...component, image } : component,
+      "image" in component ? { ...component, image } : component,
     ]),
   );
   const file = path.join(scratch, "values.yaml");
@@ -86,6 +86,11 @@ const crates = {
   "public-presence": "bounded-contexts/public-presence/support/runtime-support/public-presence-api",
   settlement: "bounded-contexts/settlement/features/payouts/api/settlement-api",
 };
+/**
+ * Where open streams are counted, and how. Without the database the host leaves every stream to the
+ * TypeScript API, so giving it both is what turns its streams on.
+ */
+const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -198,7 +203,9 @@ describe("the platform API's native host in its pod", () => {
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = ["collections", "notifications"];
     const others = Object.keys(nativeApiStagingContexts).filter((context) => !changed.includes(context));
-    expect(nativeApiStagingExcept).toEqual(others.sort().map((context) => `${context}:writes`));
+    const writes = others.sort().map((context) => `${context}:writes`);
+    // The item search is a read that asks Voyage, so it is tried in previews first too.
+    expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...writes]);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
@@ -296,7 +303,9 @@ describe("the platform API's native host in its pod", () => {
         ...some,
       ]),
     );
-    expect(native).toEqual(expect.arrayContaining(shared));
+    expect(shared).toEqual(expect.arrayContaining(streams));
+    expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !streams.includes(name))));
+    expect(native.filter((name) => streams.includes(name))).toEqual([]);
   });
 
   it("refuses a setting its component does not have", () => {

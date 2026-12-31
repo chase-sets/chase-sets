@@ -161,7 +161,7 @@ describe("report scheduled workflow alert action", () => {
 
 const reporterAction = "./.github/actions/report-scheduled-workflow-alert";
 const callerCases = [
-  { file: "platform-ci-flake-digest.yml", producers: ["digest"], schedules: ["0 15 * * 1"] },
+  { file: "platform-ci-flake-digest.yml", producers: ["digest"], schedules: ["23 15 * * *"] },
   {
     file: "platform-coverage.yml",
     producers: ["coverage-fast", "coverage-db", "coverage-summary"],
@@ -311,7 +311,7 @@ const scheduled = (schedule, runAttempt = 1) => ({ event_name: "schedule", "even
 const manual = { event_name: "workflow_dispatch", runAttempt: 1 };
 const recoveryCases = [
   { file: "platform-db-duration-drift.yml", job: "digest", cron: "0 16 * * *" },
-  { file: "platform-ci-flake-digest.yml", job: "digest", cron: "0 15 * * 1" },
+  { file: "platform-ci-flake-digest.yml", job: "digest", cron: "23 15 * * *" },
   { file: "platform-merge-group-failure-signatures.yml", job: "evaluate", cron: "37 12 * * *" },
   { file: "platform-preview-cleanup.yml", job: "reporter", cron: "17 10 * * *" },
 ];

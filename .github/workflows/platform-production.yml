@@ -127,8 +127,10 @@ jobs:
       actions: read
       checks: read
       contents: read
+      issues: read
     outputs:
       release_commit: ${{ steps.release.outputs.release_commit }}
+      deploy_incident_open: ${{ steps.deploy_incident.outputs.open }}
       recovery_platform_digest: ${{ steps.recovery_request.outputs.platform_digest }}
       recovery_admin_digest: ${{ steps.recovery_request.outputs.admin_digest }}
       recovery_marketplace_digest: ${{ steps.recovery_request.outputs.marketplace_digest }}
@@ -256,6 +258,18 @@ jobs:
             --recovery-reason "$RECOVERY_REASON" \
             --out artifacts/release-health/production-recovery-mode.json \
             --github-output "$GITHUB_OUTPUT"
+
+      # Releases run one at a time, so only this run itself can open an incident after this answer; its rerun
+      # keeps the answer. Then, and without an answer, the job that closes incidents runs and looks for itself.
+      - name: Look for open deploy incidents
+        id: deploy_incident
+        if: inputs.staging_recovery_only != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          open="$(timeout 60 bash ./scripts/file-incident.sh has-open "Incident: Platform Deploy")" || open=unknown
+          echo "open=$open" >> "$GITHUB_OUTPUT"
 
   reconcile-production-marker:
     name: Reconcile Production Marker Only
@@ -469,6 +483,9 @@ jobs:
     # rebuilding inside the serialized deploy lane (issue #1326). The staging
     # environment binding supplies the environment-scoped registry token.
     environment: staging
+    permissions:
+      actions: read
+      contents: read
     outputs:
       platform_image: ${{ steps.release_image_identity.outputs.image }}
       platform_image_digest: ${{ steps.release_image_identity.outputs.digest }}
@@ -488,6 +505,25 @@ jobs:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
           # Enough history to find the previous release's image, whose layers this build reuses.
           fetch-depth: 13
+
+      - name: Look for native hosts main compiled
+        id: native_hosts
+        # A recovery builds nothing. If this step fails or refuses a host, the build compiles that host. A host it
+        # accepts is final: the build and its boot smoke do not fall back to compiling.
+        if: inputs.staging_recovery_only != true
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+        run: |
+          set -euo pipefail
+          # From the workflow's commit, as below.
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+            || git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git archive "$GITHUB_SHA" scripts/native-release-hosts.mjs | tar -x -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          node ./scripts/native-release-hosts.mjs reuse "$GITHUB_WORKSPACE"
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
         with:
@@ -516,6 +552,7 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+          NATIVE_HOST_CONTEXTS: ${{ steps.native_hosts.outputs.contexts }}
         run: |
           set -euo pipefail
           # A recovery can build a release older than these scripts, so they come from the workflow's commit. The shallow
@@ -1197,6 +1234,7 @@ jobs:
       TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
       TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
       TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
+      SES_EVENT_TOPIC_ARN: ${{ vars.SES_EVENT_TOPIC_ARN || '' }}
       TF_VAR_observability_enabled: ${{ vars.OBSERVABILITY_ENABLED == 'false' && 'false' || 'true' }}
       TF_VAR_observability_otlp_endpoint: ${{ vars.OBSERVABILITY_OTLP_ENDPOINT || '' }}
       TF_VAR_observability_otlp_headers: ${{ secrets.OBSERVABILITY_OTLP_HEADERS || '' }}
@@ -2428,6 +2466,7 @@ jobs:
       TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
       TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
       TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
+      SES_EVENT_TOPIC_ARN: ${{ vars.SES_EVENT_TOPIC_ARN || '' }}
       TF_VAR_observability_enabled: ${{ vars.OBSERVABILITY_ENABLED == 'false' && 'false' || 'true' }}
       TF_VAR_observability_otlp_endpoint: ${{ vars.OBSERVABILITY_OTLP_ENDPOINT || '' }}
       TF_VAR_observability_otlp_headers: ${{ secrets.OBSERVABILITY_OTLP_HEADERS || '' }}
@@ -3807,9 +3846,11 @@ jobs:
     needs:
       - resolve-release
       - deploy-production
+    # The next release waits for this job, and it for a runner, so it starts only when it has something to close.
     if: >
       always() &&
       inputs.staging_recovery_only != true &&
+      (github.run_attempt != 1 || needs.resolve-release.outputs.deploy_incident_open != 'false') &&
       needs.deploy-production.result == 'success'
     permissions:
       contents: read

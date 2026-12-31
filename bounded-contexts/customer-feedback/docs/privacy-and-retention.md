@@ -28,9 +28,9 @@ Backups can contain pre-redaction event bytes until encrypted backup expiry. Res
 
 ## Holds and commands
 
-Redaction requires an authorized actor, stable content-free reason code, explicit scope, timestamp, and idempotency key. Repeating the key or a completed scope is a no-op. An active response privacy hold blocks redaction and retention execution. Hold placement and release require their own capability, actor, reason code, and timestamp, and both are audited. Reason codes are lowercase kebab-case and never contain customer text, email addresses, tokens, or incident narratives.
+Redaction requires an authorized actor, stable content-free reason code, explicit scope, timestamp, and idempotency key. Repeating a completed scope is a no-op. A key that was used for less than what is asked now is refused with a conflict and needs a new key. An active response privacy hold blocks redaction and retention execution. Placing a hold again under the same id is a no-op while it is active; the id of a released hold is refused, and a new hold needs a new one. Hold placement and release require their own capability, actor, reason code, and timestamp, and both are audited. Reason codes are lowercase kebab-case and never contain customer text, email addresses, tokens, or incident narratives.
 
-Retention execution is bounded to 1–500 invitations, uses one PostgreSQL advisory lock across a run batch, records a resumable cursor and counters, skips active holds, and supports `preview` and `execute` modes. Operators preview before execution and resume with the returned run id until the state is complete.
+Retention execution is bounded to 1–500 invitations, uses one PostgreSQL advisory lock across a run batch, records a resumable cursor and counters, skips active holds, redacts only what is still there when a response was partly redacted before, and supports `preview` and `execute` modes. Operators preview before execution and resume with the returned run id until the state is complete.
 
 ## Consent and access
 

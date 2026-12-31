@@ -5,6 +5,7 @@ import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { noted } from "./discovery-fixtures";
 import { alerts, item, overlay, recent } from "./discovery-reads";
+import { find } from "./discovery-item-search";
 import { alike, pikachu, preview, printings, suggest } from "./discovery-search";
 import { searched } from "./discovery-search-fixtures";
 import { diagnostics, operator, syncJob } from "./discovery-shopping";
@@ -153,9 +154,9 @@ export async function readAfterWrite(bench: Bench) {
   const [aPage, aListing, categories] = [item(1), "/listings/listing-1", "/categories"];
   const details = overlay("charizard");
   const [typed, cart, named, like] = [suggest("q=pika"), preview("search=pikachu"), printings(pikachu), alike(pikachu)];
-  const set = "/sets/scarlet-violet";
+  const [set, search] = ["/sets/scarlet-violet", find("tag=mouse")];
 
-  for (const path of [aPage, details, aListing, categories, typed, cart, named, like, set])
+  for (const path of [aPage, details, aListing, categories, typed, cart, named, like, set, search])
     await compare.same(`${path} before it began`, 503, after(path, { catalog: noted.catalog }));
   await applied("catalog", noted.catalog, [ofItems]);
   await compare.same("a page waits for its market too", 503, after(aPage, { catalog: noted.catalog }));
@@ -167,7 +168,7 @@ export async function readAfterWrite(bench: Bench) {
     await compare.same(`${path} is there`, 200, after(path, { catalog: noted.catalog }));
   for (const path of [
     ...[aListing, categories, "/accounts/stranger", "/sitemap-entity-counts", alerts],
-    ...[typed, like, set],
+    ...[typed, like, set, search],
   ])
     await compare.same(`${path} waits for the rest`, 503, after(path, { catalog: noted.catalog }));
   for (const path of [diagnostics(), syncJob("nothing")])
@@ -180,7 +181,7 @@ export async function readAfterWrite(bench: Bench) {
     await compare.same(`${path} is there`, status, after(path, { catalog: noted.catalog }, "discovery", operator));
   for (const path of [
     ...[aListing, categories, "/categories/pokemon", "/sitemap-entities/sets/1", alerts],
-    ...[typed, like, set],
+    ...[typed, like, set, search],
   ])
     await compare.same(`${path} when all is there`, 200, after(path, { catalog: noted.catalog }));
 
@@ -229,11 +230,6 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
   for (const [name, status, ask] of [
-    // Without words, which another service would be asked about.
-    ["a search", 200, at("/items?tag=mouse&includeTotal=true", "nobody")],
-    ["what a job does as it does it", 404, at(`${syncJob("nothing")}/events`, operator)],
-    ["a job that is asked for", 401, at("/google-shopping/sync-jobs", "nobody", { method: "POST", body: {} })],
-    ["an alert that is paused", 401, at("/account/product-alerts/alr_1/pause", "nobody", { method: "POST", body: {} })],
     ["a path with a slash at its end", 404, at("/items/charizard/", "nobody")],
     ["no such path", 404, at("/nothing", "nobody")],
     ["a method the path does not have", 404, at("/items/charizard", "nobody", { method: "DELETE" })],
@@ -249,7 +245,7 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides have stored the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["discovery_item_detail_pages", "catalog_item_id"],
@@ -266,7 +262,11 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["discovery_search_items", "catalog_item_id"],
     ["discovery_search_catalog_reference_records", "reference_record_id"],
     ["discovery_google_shopping_feed_rows", "row_id"],
-    ["discovery_google_shopping_sync_jobs", "job_id"],
+    ["discovery_google_shopping_sync_jobs", "created_at, job_id"],
+    ["discovery_google_shopping_sync_job_events", "created_at, job_id, sequence"],
+    ["discovery_anonymous_product_alert_intents", "created_at, intent_id"],
+    ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "discovery");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
@@ -275,6 +275,12 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [name, text, told] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/items/{id}/seller-overlay"],
+    ...["search_queries_total", "search_query_duration_ms"].map(
+      (metric) => ["what was counted", hosts.exported(), `chase_sets_discovery_${metric}`] as const,
+    ),
+    ...["waiter", "load"].map(
+      (of) => ["what was timed", hosts.exported(), `chase_sets_discovery_query_embedding_${of}_duration_ms`] as const,
+    ),
   ] as const) {
     compare.note(name, text.includes(told) ? null : `do not hold ${told}`);
     for (const secret of [...fixture.secrets, accounts.owner])
