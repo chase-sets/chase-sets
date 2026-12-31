@@ -34,6 +34,8 @@ const REASON_REQUIRED: &str = "Choose a reason for the away window.";
 const START_REQUIRED: &str = "Choose a start time for the away window.";
 const CONFLICT: &str =
     "You already sent this change with different details. Reload the page to see what was saved.";
+const OVERTAKEN: &str =
+    "Something changed while we were saving, so your change wasn't made. Check it and try again.";
 const INCOMPLETE: &str = "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.";
 
 const SET: &str = "marketplace.seller-order-capacity.set";
@@ -72,6 +74,7 @@ enum Refused {
     Unnamed,
     Conflict,
     Incomplete,
+    Overtaken,
 }
 
 impl Refused {
@@ -85,6 +88,7 @@ impl Refused {
             Self::Unnamed => (400, "invalid_attempt", batches::REFUSED),
             Self::Conflict => (409, "attempt_conflict", CONFLICT),
             Self::Incomplete => (409, "history_incomplete", INCOMPLETE),
+            Self::Overtaken => (409, "listing_changed", OVERTAKEN),
         };
         let status = StatusCode::from_u16(status).expect("a status");
         Answer::error(status, code, words)
@@ -354,9 +358,11 @@ async fn made(
             let first = history
                 .ok()
                 .and_then(|history| receipt(attempt, &history).ok()?);
-            match first {
-                Some(last) => Ok(repeated(last)),
-                None => Err(error.into()),
+            match (first, error) {
+                (Some(last), _) => Ok(repeated(last)),
+                // Another change was, and nothing of this one is stored.
+                (None, StoreError::Conflict) => Ok(Refused::Overtaken.told()),
+                (None, error) => Err(error.into()),
             }
         }
     }
@@ -427,7 +433,7 @@ fn receipt(attempt: &Attempt, history: &History) -> Result<Option<Stored>, Refus
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, u16, String, String); 8] {
+pub fn told() -> [(&'static str, u16, String, String); 9] {
     [
         ("order-capacity-invalid", Refused::Capacity),
         ("availability-reason-invalid", Refused::Reason),
@@ -437,6 +443,7 @@ pub fn told() -> [(&'static str, u16, String, String); 8] {
         ("attempt-invalid", Refused::Unnamed),
         ("attempt-conflict", Refused::Conflict),
         ("attempt-history-incomplete", Refused::Incomplete),
+        ("changed-meanwhile", Refused::Overtaken),
     ]
     .map(|(name, refused)| {
         let answer = refused.told();
