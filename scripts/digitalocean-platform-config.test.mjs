@@ -363,7 +363,6 @@ async function executeAdvisoryPostWindow({
     "platform-staging-admin-qa-actor-fixtures.yml",
     "platform-staging-bootstrap-hook-drill.yml",
     "platform-staging-cluster-addons.yml",
-    "platform-staging-evidence-window.yml",
     "platform-staging-helm-recovery.yml",
     "platform-staging-representative-commerce-state.yml",
     "platform-staging-reset.yml",
@@ -904,7 +903,7 @@ async function executeAdvisoryWait({
         return send({
           total_count: 101,
           workflow_runs: Array.from({ length: 101 }, (_, index) =>
-            activeRun(3000 + index, "platform-staging-evidence-window.yml", "Synthetic member", "completed"),
+            activeRun(3000 + index, "platform-staging-helm-recovery.yml", "Synthetic member", "completed"),
           ),
         });
       }
@@ -917,8 +916,8 @@ async function executeAdvisoryWait({
         workflow_runs: [
           activeRun(
             2001,
-            "platform-staging-evidence-window.yml",
-            "Staging Evidence Window",
+            "platform-staging-reset.yml",
+            "Platform Staging Reset",
             "in_progress",
             new Date(createdAt).toISOString(),
           ),
@@ -1626,7 +1625,7 @@ describe("Platform Deploy staging recovery", () => {
     "record-staging-release-health": jobResult("skipped"),
     "reconcile-managed-postgres-ca-staging": jobResult("success"),
   };
-  const evalExpression = (expression, selectedInputs, results = needs, steps = {}, env = {}) =>
+  const evalExpression = (expression, selectedInputs, results = needs, steps = {}, env = {}, runAttempt = "1") =>
     Function(
       "inputs",
       "github",
@@ -1644,7 +1643,7 @@ describe("Platform Deploy staging recovery", () => {
         .replaceAll(/needs\.([\w-]+)/g, "needs['$1']")});`,
     )(
       selectedInputs,
-      { event_name: "workflow_dispatch" },
+      { event_name: "workflow_dispatch", run_attempt: runAttempt },
       // GitHub resolves absent output properties to the empty string.
       Object.fromEntries(
         Object.entries(results).map(([id, job]) => [
@@ -1660,12 +1659,12 @@ describe("Platform Deploy staging recovery", () => {
       () => false,
       env,
     );
-  const admitted = (name, selectedInputs, results = needs) => {
+  const admitted = (name, selectedInputs, results = needs, runAttempt = "1") => {
     const job = jobs[name];
     const dependencies = [job.needs ?? []].flat();
     return (
       (/\b(?:always|cancelled)\(\)/.test(job.if) || dependencies.every((id) => results[id].result === "success")) &&
-      evalExpression(job.if, selectedInputs, results)
+      evalExpression(job.if, selectedInputs, results, {}, {}, runAttempt)
     );
   };
   const matrixEnvironments = (selectedInputs) =>
@@ -2415,6 +2414,17 @@ describe("Platform Deploy staging recovery", () => {
     const promoted = { ...needs, "deploy-production": jobResult("success") };
     expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
     expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
+    for (const [deploy_incident_open, closes] of [
+      ["true", true],
+      ["unknown", true],
+      ["false", false],
+    ]) {
+      const asked = jobResult("success", { deployment_required: "true", deploy_incident_open });
+      const results = { ...promoted, "resolve-release": asked };
+      expect(admitted("close-resolved-deploy-incidents", inputs, results), deploy_incident_open).toBe(closes);
+      // A rerun of failed jobs keeps the first attempt's answer, from before that attempt filed an incident.
+      expect(admitted("close-resolved-deploy-incidents", inputs, results, "2"), deploy_incident_open).toBe(true);
+    }
   });
 
   const buildJobs = ["build-image", "build-corten-pilot-images"];
@@ -5423,7 +5433,7 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("runs API and both shards of the other DB workspaces, and refuses an unknown matrix group", () => {
+  it("runs API and all three shards of the other DB workspaces, and refuses an unknown matrix group", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
     expect(step.env).toEqual({
@@ -5442,8 +5452,9 @@ cat "$GITHUB_OUTPUT"`,
       });
     for (const [group, selection] of [
       ["api", ["--db-workspace-group=api", "--command-timeout-ms=600000"]],
-      ["other-1", ["--db-workspace-group=other", "--shard=1/2", "--command-timeout-ms=900000"]],
-      ["other-2", ["--db-workspace-group=other", "--shard=2/2", "--command-timeout-ms=900000"]],
+      ["other-1", ["--db-workspace-group=other", "--shard=1/3", "--command-timeout-ms=900000"]],
+      ["other-2", ["--db-workspace-group=other", "--shard=2/3", "--command-timeout-ms=900000"]],
+      ["other-3", ["--db-workspace-group=other", "--shard=3/3", "--command-timeout-ms=900000"]],
     ]) {
       const result = run(group);
       expect(result.status, result.stderr).toBe(0);
@@ -5455,7 +5466,7 @@ cat "$GITHUB_OUTPUT"`,
         ...selection,
       ]);
     }
-    for (const group of ["", "other", "other-3", "discovery-parity"]) {
+    for (const group of ["", "other", "other-4", "discovery-parity"]) {
       const result = run(group);
       expect(result.status, group).toBe(1);
       expect(result.stdout, group).toBe("");
@@ -5469,7 +5480,7 @@ cat "$GITHUB_OUTPUT"`,
       "fail-fast": false,
       matrix: {
         "db-workspace-group":
-          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2"]\' || \'["api","other-1","other-2","discovery-parity"]\') }}',
+          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2","other-3"]\' || \'["api","other-1","other-2","other-3","discovery-parity"]\') }}',
       },
     });
     expect(job["continue-on-error"]).toBeUndefined();
