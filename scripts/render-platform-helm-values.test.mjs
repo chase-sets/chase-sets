@@ -2054,7 +2054,8 @@ spec:
       expect(millicores(requests.cpu), name).toBeLessThanOrEqual(250);
       expect(mebibytes(requests.memory), name).toBeGreaterThanOrEqual(256);
       expect(mebibytes(requests.memory), name).toBeLessThanOrEqual(512);
-      expect(millicores(resources.limits.cpu), name).toBeLessThanOrEqual(1000);
+      // Only the worker may take more than one CPU. That still leaves its 1900m node the API's request and some more.
+      expect(millicores(resources.limits.cpu), name).toBeLessThanOrEqual(name === "platform-worker" ? 1500 : 1000);
       expect(millicores(requests.cpu), name).toBeLessThan(millicores(resources.limits.cpu));
       expect(mebibytes(requests.memory), name).toBeLessThan(mebibytes(resources.limits.memory));
     }
