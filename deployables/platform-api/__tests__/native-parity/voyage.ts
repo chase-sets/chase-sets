@@ -6,6 +6,8 @@ export const voyageKey = "voyage-parity-key";
 export const voyageKeyBehind = `${voyageKey}-behind`;
 /** How long both hosts wait for what words mean. Longer than usual, for a machine that has much to do. */
 export const embeddingWaitMs = 2_000;
+/** Whom the TypeScript API asks. */
+const provider = "https://api.voyageai.com";
 
 /** Who asks: the TypeScript API alone, the native host, or the TypeScript API behind it. */
 export type Asker = "typescript" | "native" | "behind";
@@ -76,8 +78,8 @@ export async function startVoyage(): Promise<Voyage> {
   // The TypeScript API asks one address only. Whatever it asks there comes here.
   const { fetch } = globalThis;
   globalThis.fetch = async (input, init) => {
-    const { hostname } = new URL(input instanceof Request ? input.url : input);
-    if (!hostname.endsWith("voyageai.com")) return fetch(input, init);
+    const { origin } = new URL(input instanceof Request ? input.url : input);
+    if (origin !== provider) return fetch(input, init);
     const key = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "");
     if (key !== voyageKey && key !== voyageKeyBehind) throw new Error("Nobody asks Voyage here.");
     return fetch(address(key === voyageKey ? "typescript" : "behind"), init);

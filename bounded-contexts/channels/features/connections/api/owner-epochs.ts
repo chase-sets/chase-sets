@@ -43,6 +43,30 @@ export function createChannelsEventStore(config: PostgresEventStoreConfig): Post
   return createPostgresEventStore({ ...config, configurationEpochKey: connectionOwnerKey });
 }
 
+/** The version each change was decided on, by the owner key of its Connection. */
+type ExpectedVersions = ReadonlyMap<string, AppendToStreamInput["expectedVersion"]>;
+
+/**
+ * Call it once the key's exclusive lock is held. A change that was decided on an older version is refused by its
+ * append anyway, so it must not close the grants that rest on the newer version.
+ */
+async function requireExpectedVersion(db: PgQueryable, key: string, versions: ExpectedVersions) {
+  const expectedVersion = versions.get(key);
+  if (expectedVersion === undefined || expectedVersion === "any") return;
+  const streamId = `channels.connection-${key.slice(11)}`;
+  const { rows } = await db.query<{ current_version: string }>(
+    "SELECT current_version FROM event_store_streams WHERE stream_id = $1",
+    [streamId],
+  );
+  const currentVersion = Number(rows[0]?.current_version ?? 0);
+  if (currentVersion !== (expectedVersion === "no_stream" ? 0 : expectedVersion))
+    throw createEventStoreError("concurrency_conflict", "Expected stream version does not match current version.", {
+      streamId,
+      expectedVersion,
+      currentVersion,
+    });
+}
+
 class ConnectionClosureRequired extends Error {
   constructor(readonly keys: readonly string[]) {
     super("Channels Connection closure required");
@@ -89,7 +113,7 @@ export function createConnectionEpochs(pool: PgTransactionalPool, consumers: Con
     return db ? readSource(db) : withConfigurationEpochTransaction(pool, readSource);
   }
 
-  async function enroll(db: PgQueryable, keys: readonly string[]) {
+  async function enroll(db: PgQueryable, keys: readonly string[], versions: ExpectedVersions) {
     const epochs = await source(db);
     const pending: string[] = [];
     for (const key of [...new Set(keys)].sort()) {
@@ -98,6 +122,7 @@ export function createConnectionEpochs(pool: PgTransactionalPool, consumers: Con
         `channels.connection-${key.slice(11)}`,
       ]);
       if (!existing.rows.length) continue;
+      await requireExpectedVersion(db, key, versions);
       const status = await epochs.beginClosureInTransaction(db, key);
       if (status.pendingConsumers.length) pending.push(key);
       else await epochs.installClosureInTransaction(db, key);
@@ -105,18 +130,26 @@ export function createConnectionEpochs(pool: PgTransactionalPool, consumers: Con
     if (pending.length) throw new ConnectionClosureRequired(pending);
   }
 
-  async function transaction<T>(keys: readonly string[], work: (db: PgQueryable) => Promise<T>): Promise<T> {
+  async function transaction<T>(
+    keys: readonly string[],
+    work: (db: PgQueryable) => Promise<T>,
+    versions: ExpectedVersions = new Map(),
+  ): Promise<T> {
     async function attempt() {
       return withConfigurationEpochTransaction(pool, async (db) => {
         await db.query("SAVEPOINT channels_connection_work");
         try {
-          await enroll(db, keys);
+          await enroll(db, keys, versions);
           return { kind: "applied" as const, value: await work(db) };
         } catch (error) {
           if (!(error instanceof ConnectionClosureRequired)) throw error;
           await db.query("ROLLBACK TO SAVEPOINT channels_connection_work");
           const epochs = await source(db);
-          for (const key of error.keys) await epochs.beginClosureInTransaction(db, key);
+          for (const key of error.keys) {
+            await epochs.beginClosureInTransaction(db, key);
+            // The rollback gave the lock back, so another change may have been stored before it was taken again.
+            await requireExpectedVersion(db, key, versions);
+          }
           return { kind: "closing" as const, keys: error.keys };
         }
       });
@@ -145,14 +178,13 @@ export type ConnectionEpochs = ReturnType<typeof createConnectionEpochs>;
 /** Handler, seed and retained replay appends share the physical Connection fence. */
 export function createConnectionPersistence(store: PostgresEventStore, epochs: ConnectionEpochs): EventStore {
   async function append(inputs: readonly AppendToStreamInput[]) {
-    const keys = inputs
-      .filter((input) => input.events.length)
-      .flatMap((input) => {
-        const key = connectionOwnerKey(input.streamId);
-        return key ? [key] : [];
-      });
-    if (!keys.length) return store.appendToStreams!(inputs);
-    return epochs.transaction(keys, (db) => store.appendToStreamsInTransaction(db, inputs));
+    const versions = new Map<string, AppendToStreamInput["expectedVersion"]>();
+    for (const input of inputs) {
+      const key = input.events.length ? connectionOwnerKey(input.streamId) : undefined;
+      if (key && !versions.has(key)) versions.set(key, input.expectedVersion);
+    }
+    if (!versions.size) return store.appendToStreams!(inputs);
+    return epochs.transaction([...versions.keys()], (db) => store.appendToStreamsInTransaction(db, inputs), versions);
   }
   return {
     readStream: (input) => store.readStream(input),

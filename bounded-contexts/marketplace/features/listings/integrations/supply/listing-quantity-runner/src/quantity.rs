@@ -1,5 +1,6 @@
 //! `SellListingQuantity` and `ReturnListingQuantity`: what an order takes from
-//! the quantity a seller typed, and what comes back when it is cancelled.
+//! the quantity a seller typed, and what comes back when it is cancelled. A
+//! channel's sale stands where an order does.
 use crate::Stop;
 use chase_sets_marketplace_inventory_supply_runner::{
     listing::{self, CAPACITY, Listing, PAUSED, SOLD, Status},
@@ -77,10 +78,7 @@ impl Offer {
     /// sale: the units it took are not part of it. Neither a sale nor what comes
     /// back sets it.
     pub fn set_since(&self, sold: &str) -> Result<bool, Stop> {
-        let set = self.history.iter().rfind(|event| {
-            [CREATED, UPDATED].contains(&event.kind.as_str())
-                && !truthy(&event.payload["quantityUse"])
-        });
+        let set = self.history.iter().rfind(|event| sets(event));
         let Some(set) = set.filter(|_| !sold.is_empty()) else {
             return Ok(false);
         };
@@ -90,6 +88,17 @@ impl Offer {
             (Parsed::NaN, Parsed::Ms(_)) => Ok(false),
             _ => Err(Stop::Stall),
         }
+    }
+
+    /// `setSinceSold`: whether the seller set the quantity after this sale took its
+    /// units, by their order in the stream. The seller has counted them already.
+    pub fn set_since_sold(&self, order: &str) -> bool {
+        let mut events = self.history.iter();
+        let sold = events.any(|event| {
+            let used = &event.payload["quantityUse"];
+            used["orderId"] == order && used["change"] == "sold"
+        });
+        sold && events.any(sets)
     }
 
     /// `countsOrders`: stock alone limits a listing that follows it, and the seller
@@ -238,6 +247,11 @@ impl Offer {
         data["feeLocks"] = locks.into();
         Ok((UPDATED, data))
     }
+}
+
+/// Whether an event is the seller giving the listing its quantity.
+fn sets(event: &Fact) -> bool {
+    [CREATED, UPDATED].contains(&event.kind.as_str()) && !truthy(&event.payload["quantityUse"])
 }
 
 fn units(lock: &Value) -> Result<i64, Stop> {

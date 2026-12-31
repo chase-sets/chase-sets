@@ -524,9 +524,9 @@
     {
       "sourceContextName": "inventory",
       "reactionName": "marketplace-channel-sale-quantity-reaction",
-      "subscriptionVersion": 1,
+      "subscriptionVersion": 2,
       "filterToEventTypes": true,
-      "eventTypes": ["inventory.item.adjusted"],
+      "eventTypes": ["inventory.item.adjusted", "inventory.external-channel-sale.cancelled"],
       "order": 98,
       "reactionHandlerSetNames": ["marketplace-channel-sale-quantity-reaction"]
     },

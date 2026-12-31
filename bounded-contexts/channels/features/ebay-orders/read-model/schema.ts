@@ -82,6 +82,16 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
       `ALTER TABLE channels_ebay_order_lines ADD COLUMN IF NOT EXISTS order_totals jsonb`,
     ],
   },
+  {
+    migrationId: "20261230_channels_ebay_cancelled_sales",
+    description: "Remember which cancelled eBay sales Inventory still has to hear of.",
+    statements: [
+      // Set as a cancellation is first read, so orders cancelled before this column are never told late.
+      `ALTER TABLE channels_ebay_order_lines ADD COLUMN IF NOT EXISTS cancellation_untold boolean NOT NULL DEFAULT false`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_order_lines_untold_idx ON channels_ebay_order_lines(connection_id)
+ WHERE cancellation_untold`,
+    ],
+  },
 ];
 
 export const ebayOrderRetentionSweeps: readonly BcRetentionSweep[] = [
