@@ -5589,9 +5589,11 @@ cat "$GITHUB_OUTPUT"`,
           },
         });
         expect(result.status, result.stderr).toBe(marketplace === 0 && host === 0 ? 0 : 1);
-        expect(result.stdout).toBe(
-          "marketplace built in corten-pilot\n::group::Native Discovery host build\nhost built in native\n::endgroup::\n",
-        );
+        expect(result.stdout.split("\n").sort()).toEqual([
+          "",
+          "[native host] host built in native",
+          "marketplace built in corten-pilot",
+        ]);
         expect(result.stderr).toBe(
           marketplace === 0 && host === 0
             ? ""

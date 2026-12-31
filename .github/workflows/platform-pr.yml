@@ -623,24 +623,20 @@ jobs:
         run: git ls-files -z | xargs -0 touch -c -h
 
       # Both builds at once: the marketplace ends in one crate that alone compiles for over a minute.
-      # The host's output goes to a file, so the two do not mix, and is printed when it ends.
+      # The host's lines carry a prefix, so a build that hangs or fails can be told from the other.
       - name: Build the Corten marketplace and the native Discovery host
         timeout-minutes: 25
         run: |
           set -euo pipefail
-          host_log="$RUNNER_TEMP/native-discovery-host-build.log"
           (
             cd deployables/platform-worker/native
-            cargo build --locked --features discovery-projections --bin discovery-projections
-          ) > "$host_log" 2>&1 &
+            cargo build --locked --features discovery-projections --bin discovery-projections 2>&1 | sed -u 's/^/[native host] /'
+          ) &
           host_build=$!
           marketplace_status=0
           (cd deployables/corten-pilot && cargo build --locked -p corten-pilot-marketplace) || marketplace_status=$?
           host_status=0
           wait "$host_build" || host_status=$?
-          echo "::group::Native Discovery host build"
-          cat "$host_log"
-          echo "::endgroup::"
           if [ "$marketplace_status" -ne 0 ] || [ "$host_status" -ne 0 ]; then
             echo "Build failed: marketplace exit $marketplace_status, native Discovery host exit $host_status." >&2
             exit 1
