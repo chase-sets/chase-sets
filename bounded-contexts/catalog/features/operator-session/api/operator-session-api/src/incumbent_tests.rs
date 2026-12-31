@@ -66,6 +66,10 @@ fn the_typescript_is_the_one_this_follows() {
             0x2c8a_ac0c_bff6_be1f,
         ),
         (
+            part(GRANTS, "function authorityDecisionUnavailable(", "\n}\n"),
+            0xd564_3d35_10ac_25d3,
+        ),
+        (
             part(GRANTS, "  const globalLimit = ", "  async function revoke("),
             0x0e88_f915_a8d0_4bf9,
         ),
