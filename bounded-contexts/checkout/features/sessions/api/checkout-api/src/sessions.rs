@@ -196,7 +196,7 @@ fn is_bought(row: &Row) -> bool {
 }
 
 /// `hasCommittedSessionSideEffects`
-fn is_committed(row: &Row) -> bool {
+pub(crate) fn is_committed(row: &Row) -> bool {
     says(row.get("cancelled_at")) || is_bought(row)
 }
 

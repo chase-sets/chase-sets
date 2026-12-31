@@ -13,7 +13,8 @@ use crate::{
     readiness::Decisions,
     sell_list, session_cancel,
     session_change::{self, Chooser},
-    session_preview,
+    session_entry::{self, Entry, Source},
+    session_preview, session_start,
     session_state::{NOT_FOUND, Stop},
     sessions,
     signals::{Actor, Signals},
@@ -66,7 +67,7 @@ const AUTHENTICITY: &str =
 const GOAL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal";
 const PREVIEW: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview";
 const CANCEL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/cancel";
-/// What every change of a session is below, and that it begins with.
+/// Where a session begins, and every change of one is below.
 const SESSIONS: &str = "/api/marketplace/account/checkout-sessions";
 const SUPPORT: &str = "/api/marketplace/support/checkout-references/{supportReference}";
 const SAVED: &str = "/api/marketplace/account/checkout-payment-affordances";
@@ -101,6 +102,18 @@ pub(crate) const GUEST: &str = "guest-checkout.manage";
 /// The role of a buyer without an account.
 pub(crate) const GUEST_BUYER: &str = "guest-buyer";
 
+/// What an agent needs to change Offers.
+pub(crate) const OFFERS: &str = "offers.manage";
+pub(crate) const UNREGISTERED: &str = "Register or sign in before submitting an offer.";
+pub(crate) const KEYLESS: &str =
+    "Start checkout again from the item or your Buy Cart so it is started only once.";
+
+/// Where the key of a checkout that begins may be, besides its body.
+pub(crate) const KEYS: [&str; 3] = [
+    "idempotency-key",
+    "x-idempotency-key",
+    "x-checkout-entry-attempt-key",
+];
 pub(crate) const LIST_OWNER: &str = "x-checkout-anonymous-sell-list-id";
 pub(crate) const CART_OWNER: &str = "x-checkout-anonymous-cart-id";
 
@@ -214,6 +227,7 @@ pub static CONTEXT: Context = Context {
             signed_in(CONFIRMATION, Waits::All),
             signed_in(SAVED, Waits::All),
             signed_in(SESSION, Waits::On(&["checkout.session-projection"])),
+            asked(SESSIONS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(SHIPPING, Access::SignedIn, Some(SIGNED_OUT)),
             asked(AUTHENTICITY, Access::SignedIn, Some(SIGNED_OUT)),
             asked(GOAL, Access::SignedIn, Some(SIGNED_OUT)),
@@ -338,8 +352,9 @@ impl Routes {
             return self.list_changed(way, is_guest, call).await;
         }
         if is_closed_with_checkout(rule) {
-            return match self.closed(rule, &call, acting)? {
+            return match self.closed(rule, &call, acting.as_ref())? {
                 Some(refused) => Ok(refused),
+                None if rule.path == SESSIONS => self.entered(call, acting).await,
                 None => self.session_changed(rule, call).await,
             };
         }
@@ -375,10 +390,7 @@ impl Routes {
             }
             return support::lookup(db, named("supportReference")).await;
         }
-        let actor = match acting {
-            Some(acting) if acting.role_key == GUEST_BUYER => Actor::Guest,
-            _ => Actor::SignedIn,
-        };
+        let actor = actor(acting.as_ref());
         match rule.path {
             CART => cart::account(db, account, owner(&call, CART_OWNER)).await,
             CART_READINESS => {
@@ -448,22 +460,74 @@ impl Routes {
         &self,
         rule: &Rule,
         call: &Call,
-        acting: Option<Acting>,
+        acting: Option<&Acting>,
     ) -> Result<Option<Answer>, Failed> {
         call.signed_in()?;
         let refused = self.checkout.refusal();
         if refused.is_some() {
-            let role = acting.map(|acting| acting.role_key).unwrap_or_default();
+            let role = acting.map(|acting| acting.role_key.as_str());
             tracing::info!(
                 r#type = launch::REFUSAL,
                 route = rule.path.replace("{sessionId}", call.params.get("sessionId")),
                 method = %rule.method,
-                actorKind = role,
+                actorKind = role.unwrap_or_default(),
                 "{}",
                 launch::REFUSAL
             );
         }
         Ok(refused)
+    }
+
+    /// A checkout that begins, with a cart, a card that is bought at once or an Offer.
+    async fn entered(&self, call: Call, acting: Option<Acting>) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let context = by(&caller, &call);
+        let presented = owner(&call, CART_OWNER);
+        let headers = KEYS.map(|name| call.header(name));
+        let body = match call.body.read().await {
+            Ok(body) => coerce::parse(&body),
+            Err(refused) => return Ok(refused),
+        };
+        let body = body.filter(|body| !body.is_null());
+        let body = body.ok_or_else(|| Failed("a checkout begins with no JSON".into()))?;
+        let entry = Entry::told(&body, presented)?;
+        let actor = actor(acting.as_ref());
+        if matches!(entry.source, Source::Offer { .. }) {
+            if actor == Actor::Guest {
+                let code = "account_registration_required";
+                return Ok(Answer::error(StatusCode::FORBIDDEN, code, UNREGISTERED));
+            }
+            // A person may always offer. Marketplace asks the same of an agent once more.
+            let is_agent = acting.is_some_and(|acting| acting.grant_id.is_some());
+            if is_agent && !caller.may(OFFERS) {
+                return Ok(forbidden(FORBIDDEN));
+            }
+        }
+        let Ok(key) = session_entry::key(&body, headers, &entry.source)? else {
+            let code = "checkout_attempt_required";
+            return Ok(Answer::error(StatusCode::BAD_REQUEST, code, KEYLESS));
+        };
+        let who = Chooser {
+            db: &self.db,
+            commits: &call.commits,
+            context: &context,
+            session: "",
+            buyer: &caller.account_id,
+        };
+        match session_start::start(&who, &self.others, &entry, key.as_deref()).await {
+            Ok(started) => Ok(Answer::new(StatusCode::CREATED, started)),
+            Err(Stop::Refused { code, message }) => {
+                if code == sessions::UNRESOLVED {
+                    self.signals.unassigned(actor);
+                }
+                let status = match code {
+                    session_start::CONFLICT => StatusCode::CONFLICT,
+                    _ => StatusCode::BAD_REQUEST,
+                };
+                Ok(Answer::error(status, code, &message))
+            }
+            Err(Stop::Failed(failed)) => Err(failed),
+        }
     }
 
     /// What a buyer chooses for a session, asks it to come to, or ends it with.
@@ -594,6 +658,13 @@ impl Routes {
         let snapshot = cart::readiness(&self.db, cart, presented, &decisions).await?;
         self.signals.judged(&snapshot, actor);
         Ok(Answer::ok(json!({ "readiness": snapshot.body })))
+    }
+}
+
+fn actor(acting: Option<&Acting>) -> Actor {
+    match acting {
+        Some(acting) if acting.role_key == GUEST_BUYER => Actor::Guest,
+        _ => Actor::SignedIn,
     }
 }
 

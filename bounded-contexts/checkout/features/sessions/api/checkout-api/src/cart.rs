@@ -9,6 +9,7 @@ use crate::{
     cart_state::{State, is_account},
     listed_options,
     readiness::{self, Chosen, Decisions, Line, Listing, Snapshot, Union, is_currency, price},
+    session_start::Draft,
     text, whole,
 };
 use chase_sets_api_mounts::{
@@ -498,6 +499,68 @@ pub async fn readiness(
 ) -> Result<Snapshot, Failed> {
     let cart = Cart::read(db, owner, presented).await?;
     readiness::snapshot(&cart.judged()?, decisions, cart.union())
+}
+
+/// A cart as a checkout may begin with it.
+pub struct Judged {
+    pub snapshot: Snapshot,
+    pub lines: Vec<Draft>,
+    /// The cart its buyer had before signing in, where its lines are among them.
+    pub presented: Option<String>,
+}
+
+/// The cart an account checks out, and what it comes to as its buyer has decided. None for one with
+/// nothing in it.
+pub async fn to_start(
+    db: &Pool,
+    account: &str,
+    presented: Option<String>,
+    decisions: &Decisions,
+) -> Result<Option<Judged>, Failed> {
+    let cart = Cart::read(db, account, presented).await?;
+    if cart.lines.is_empty() {
+        return Ok(None);
+    }
+    let lines = cart.judged()?;
+    let snapshot = readiness::snapshot(&lines, decisions, cart.union())?;
+    let bought = lines
+        .iter()
+        .filter(|line| snapshot.included.iter().any(|id| id == line.id));
+    let bought = bought.map(|line| bought_line(line, &snapshot));
+    let lines = bought.collect::<Result<_, _>>()?;
+    Ok(Some(Judged {
+        snapshot,
+        lines,
+        presented: cart.presented,
+    }))
+}
+
+/// `applyCartReadinessToLines` and `cartLineToSessionLine`: a line, locked to the Listing it is bought from.
+fn bought_line(line: &Line<'_>, snapshot: &Snapshot) -> Result<Draft, Failed> {
+    let lowest = || line.lowest().map(|listing| listing.id);
+    let listing = match line.is_locked() {
+        true => snapshot.accepted(line.id).or(line.locked),
+        false => lowest().or(line.locked),
+    };
+    let known = |value: &Value| value.as_str().map(str::to_owned);
+    let options = line.options.iter().map(|option| {
+        let name = |name: &str| known(&option[name]);
+        name("dimensionId").zip(name("optionId"))
+    });
+    Ok(Draft {
+        listing: listing.map(str::to_owned),
+        cart_line: Some(line.id.to_owned()),
+        item: line.item.to_owned(),
+        product: line.product.to_owned(),
+        title: line.title.to_owned(),
+        subtitle: known(line.subtitle),
+        options: options.collect::<Option<_>>().ok_or_else(unread)?,
+        summary: known(line.summary),
+        price: None,
+        quantity: line.quantity as f64,
+        preference: known(line.preference),
+        availability: line.availability.to_owned(),
+    })
 }
 
 /// The cart of a checkout that has begun, judged anew with what was decided then. None when the cart its

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 /// The code of what is refused without one of its own.
 pub(crate) const INVALID: &str = "validation_failed";
-const UNAVAILABLE: &str = "shipping_option_unavailable";
+pub(crate) const NO_SUCH_OPTION: &str = "shipping_option_unavailable";
 const OVERTAKEN: &str = "concurrency_conflict";
 pub(crate) const TOO_LARGE: &str = "cart_too_large";
 
@@ -59,6 +59,7 @@ enum Choice {
 }
 
 /// Whose session it is, and who chooses.
+#[derive(Clone, Copy)]
 pub struct Chooser<'a> {
     pub db: &'a Pool,
     pub commits: &'a Commits,
@@ -127,12 +128,7 @@ impl Chooser<'_> {
         };
         let stored = append(&mut db, appending).await;
         // Another change came first. It is not tried again, as its buyer may not want both.
-        let stored = stored.map_err(|error| match error {
-            StoreError::Conflict => refused(OVERTAKEN, CHANGED),
-            // `refusingTooLargeCart`: what a cart costs to send grows with the cart.
-            StoreError::PayloadTooLarge => refused(TOO_LARGE, TOO_MUCH),
-            error => Failed::from(error).into(),
-        })?;
+        let stored = stored.map_err(unstored)?;
         self.commits.record(crate::NAME, &stored);
         // What is told of a session is made after it was changed, and may be refused.
         for event in &stored {
@@ -142,18 +138,31 @@ impl Chooser<'_> {
         Ok((state.row()?, stored))
     }
 
-    fn stream(&self) -> String {
+    pub(crate) fn stream(&self) -> String {
         format!("checkout.session-{}", self.session)
     }
 }
 
+/// Why nothing of a session was stored.
+pub(crate) fn unstored(error: StoreError) -> Stop {
+    match error {
+        StoreError::Conflict => refused(OVERTAKEN, CHANGED),
+        // `refusingTooLargeCart`: what a cart costs to send grows with the cart.
+        StoreError::PayloadTooLarge => refused(TOO_LARGE, TOO_MUCH),
+        error => Failed::from(error).into(),
+    }
+}
+
 /// `commitMetadataFromStoredEvents`, which some answers carry besides their headers.
-pub(crate) fn with_commits(mut told: Value, stored: &[Stored]) -> Value {
-    let Some(last) = stored.iter().map(|event| event.position).max() else {
-        return told;
-    };
+pub(crate) fn with_commits(told: Value, stored: &[Stored]) -> Value {
+    let last = stored.iter().map(|event| event.position).max();
+    let ids: Vec<&str> = stored.iter().map(|event| event.id.as_str()).collect();
+    last.map_or(told.clone(), |last| with_receipt(told, last, &ids))
+}
+
+/// The same of events that are known by their ids and the last of their positions.
+pub(crate) fn with_receipt(mut told: Value, last: i64, ids: &[&str]) -> Value {
     let last = last.to_string();
-    let ids: Vec<&String> = stored.iter().map(|event| &event.id).collect();
     told["commitPosition"] = json!(last);
     told["commitEventIds"] = json!(ids);
     told["commitPositions"] = json!([{
@@ -194,7 +203,7 @@ impl Way {
                 let known = known
                     .into_iter()
                     .find(|known| trimmed(Some(option)).is_some_and(|option| option == *known));
-                Choice::Shipping(known.ok_or_else(|| refused(UNAVAILABLE, NOT_OFFERED))?)
+                Choice::Shipping(known.ok_or_else(|| refused(NO_SUCH_OPTION, NOT_OFFERED))?)
             }
             Self::Authenticity => {
                 let quote = trimmed(body.get("quoteFingerprint").and_then(Value::as_str));
@@ -223,7 +232,7 @@ impl Choice {
                 (is_offered, INVALID, SHIPPED_AS_OFFERED),
                 (
                     is_offer && *option != "standard",
-                    UNAVAILABLE,
+                    NO_SUCH_OPTION,
                     STANDARD_ALONE,
                 ),
             ],

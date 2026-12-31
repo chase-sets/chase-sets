@@ -52,7 +52,7 @@ fn a_choice_is_read_as_javascript_reads_it() {
         let wanted = option.map(Choice::Shipping);
         assert_eq!(
             asked,
-            wanted.ok_or_else(|| refused(UNAVAILABLE, NOT_OFFERED)),
+            wanted.ok_or_else(|| refused(NO_SUCH_OPTION, NOT_OFFERED)),
             "{body}"
         );
     }
@@ -196,7 +196,7 @@ fn a_session_that_went_on_is_not_chosen_for_any_more() {
             vec![],
             Way::Shipping,
             &priority,
-            Some((UNAVAILABLE, STANDARD_ALONE)),
+            Some((NO_SUCH_OPTION, STANDARD_ALONE)),
         ),
         ("offer-intent", vec![], Way::Shipping, &quoted, None),
         (

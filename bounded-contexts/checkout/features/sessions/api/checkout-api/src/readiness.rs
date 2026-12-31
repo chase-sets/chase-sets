@@ -114,7 +114,7 @@ const CHANGED: &str = "changed";
 const WAITING: &str = "waiting-for-supply";
 
 impl<'a> Line<'a> {
-    fn is_locked(&self) -> bool {
+    pub fn is_locked(&self) -> bool {
         self.mode == LOCKED
     }
 
@@ -133,7 +133,7 @@ impl<'a> Line<'a> {
     }
 
     /// `lowestCartReadinessListing`
-    fn lowest(&self) -> Option<&Listing<'a>> {
+    pub fn lowest(&self) -> Option<&Listing<'a>> {
         let able = || {
             let listings = self.listings.iter();
             listings.filter(|listing| listing.can_fulfill(self.quantity))
@@ -330,6 +330,17 @@ impl Decisions {
         })
     }
 
+    /// `CartReadinessDecisionInput`, as the hash of what a caller asked for has it.
+    pub fn json(&self) -> Value {
+        let outcomes = self.left_out.iter();
+        let outcomes =
+            outcomes.map(|(line, outcome)| json!({ "lineId": line, "outcome": outcome }));
+        let optimization = self.optimization.as_ref().map(|said| {
+            json!({ "decision": said.decision, "lineId": said.line, "listingId": said.listing })
+        });
+        json!({ "lineOutcomes": outcomes.collect::<Value>(), "optimization": optimization })
+    }
+
     fn of(&self, line: &str) -> Option<&'static str> {
         let mut said = self.left_out.iter().rev();
         said.find(|(id, _)| id == line).map(|(_, outcome)| *outcome)
@@ -408,6 +419,23 @@ pub struct Snapshot {
     pub has_groups: bool,
     pub included: Vec<String>,
     pub unresolved: usize,
+    /// What would be cheaper, also where a caller is not told because its buyer has decided nothing.
+    cheaper: Value,
+}
+
+impl Snapshot {
+    /// `CartReadinessSnapshot` as a session keeps it.
+    pub fn whole(&self) -> Value {
+        let mut whole = self.body.clone();
+        whole["optimization"] = self.cheaper.clone();
+        whole
+    }
+
+    /// The Listing its buyer accepted for a line in place of the one it was locked to.
+    pub fn accepted(&self, line: &str) -> Option<&str> {
+        let is_it = self.decision == ACCEPTED && self.cheaper["proposedLineId"] == line;
+        self.cheaper["proposedListingId"].as_str().filter(|_| is_it)
+    }
 }
 
 /// `createCartReadinessSnapshot`, and `publicCartSnapshot` of it.
@@ -486,6 +514,17 @@ pub fn snapshot(
         "fulfillmentGroups": groups,
     }));
     // A buyer who has decided nothing is not told what would be cheaper.
+    let optimization = |proposal: Option<&Proposal<'_, '_>>| {
+        json!({
+            "available": false,
+            "decision": decision,
+            "proposedLineId": proposal.map(|proposal| proposal.line.id),
+            "proposedListingId": proposal.map(|proposal| proposal.proposed.id),
+            "currentListingId": proposal.map(|proposal| proposal.current.id),
+            "savingsAmount": null,
+            "currency": proposal.map(|proposal| proposal.current.currency),
+        })
+    };
     let offered = proposal.as_ref().filter(|_| decision != NONE);
     let mut facts = vec![match status {
         READY => "Ready for checkout.",
@@ -514,15 +553,7 @@ pub fn snapshot(
             "includedLineIds": included,
             "unresolvedLineIds": unresolved,
             "lineOutcomes": told,
-            "optimization": {
-                "available": false,
-                "decision": decision,
-                "proposedLineId": offered.map(|proposal| proposal.line.id),
-                "proposedListingId": offered.map(|proposal| proposal.proposed.id),
-                "currentListingId": offered.map(|proposal| proposal.current.id),
-                "savingsAmount": null,
-                "currency": offered.map(|proposal| proposal.current.currency),
-            },
+            "optimization": optimization(offered),
             "fulfillmentGroups": groups,
             "customerSafeFacts": facts,
             "linePresentations": presented,
@@ -533,6 +564,7 @@ pub fn snapshot(
         has_groups,
         unresolved: unresolved.len(),
         included,
+        cheaper: optimization(proposal.as_ref()),
     })
 }
 
@@ -769,7 +801,7 @@ fn hashed(value: &Value) -> String {
 }
 
 /// `stableStringify`: JSON whose keys are in the order of their collation.
-fn stable(value: &Value, out: &mut String) {
+pub(crate) fn stable(value: &Value, out: &mut String) {
     match value {
         Value::Array(items) => {
             out.push('[');
