@@ -29,7 +29,7 @@ import {
 } from "@chase-sets/platform-runtime/ucp-contracts";
 import { createStripeConnectMoneyMovementGateway, type StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
-import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
+import { buildPlatformApiApp, createOfferLifecycleAdmission, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
@@ -133,6 +133,7 @@ export function composeTypeScriptApi(
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
+    ...(urls.control ? { controlDatabaseUrl: urls.control } : {}),
     contextDatabaseUrls: urls,
     port: 6182,
   });
@@ -179,6 +180,10 @@ export function composeTypeScriptApi(
       ...(logins.workspaces ? { adminGoogleWorkspaceSso: { allowedHostedDomains: logins.workspaces } } : {}),
       registrationAdmission,
       pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
+      offerLifecycleAdmission: createOfferLifecycleAdmission({
+        open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
+        ...(urls.control ? { db: pools.control } : {}),
+      }),
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native

@@ -17,7 +17,7 @@ use chase_sets_event_store::{Pool, now};
 use chase_sets_marketplace_inventory_supply_runner::{
     launch,
     listing::Listing,
-    policy::{self, Document, Facts, Policy, Snapshot},
+    policy::{self, CATALOG_ARRIVED, Digits, Document, Facts, Policy, Snapshot},
     readiness::{self, Coverage, Unmet},
 };
 use chase_sets_marketplace_public_gallery::current;
@@ -44,6 +44,29 @@ async fn in_force(db: &Pool, now: &str) -> Result<(Policy, Option<String>), Fail
     };
     let policy = Policy::read(&value).map_err(|_| documents::unread())?;
     Ok((policy, id))
+}
+
+/// Why nothing can be said of what a listing's evidence must be.
+#[derive(Debug, PartialEq)]
+pub enum Unjudged {
+    /// A rule may ask for more once all that Catalog says of the item has arrived.
+    Loading,
+    Failed(Failed),
+}
+
+impl From<Failed> for Unjudged {
+    fn from(failed: Failed) -> Self {
+        Self::Failed(failed)
+    }
+}
+
+/// What has to be known of the Catalog Item.
+#[derive(Clone, Copy, PartialEq)]
+enum Catalog {
+    /// What there is of it. A rule by its Blueprint or a Category that is missing asks for nothing.
+    Known,
+    /// All that a rule may turn on, for a listing that goes on sale or is sold.
+    Arrived,
 }
 
 /// The policy the TypeScript is compiled with.
@@ -102,17 +125,24 @@ impl<'a> Offered<'a> {
     }
 }
 
-/// What `policy` asks of what is for sale. None where the TypeScript cannot tell either.
+/// What `policy` asks of what is for sale.
 async fn asked(
     db: &Pool,
     policy: &Policy,
     document: &Document,
     offered: &Offered<'_>,
     now: &str,
-) -> Result<Option<(Snapshot, Seller)>, Failed> {
+    needed: Catalog,
+) -> Result<(Snapshot, Seller), Unjudged> {
     let catalog_item = offered.catalog_item;
-    let catalog = rows::all(db, CATALOG, &[Bind::Text(catalog_item)]).await?;
+    let read = match needed {
+        Catalog::Known => CATALOG,
+        Catalog::Arrived => CATALOG_ARRIVED,
+    };
+    let catalog = rows::all(db, read, &[Bind::Text(catalog_item)]).await?;
     let catalog = catalog.first();
+    let is_pending = needed == Catalog::Arrived
+        && catalog.and_then(|row| row.get("is_pending")) != Some(&Value::Bool(false));
     let categories = texts(catalog.and_then(|row| row.get("category_ids")));
     let seller = rows::all(db, SELLER, &[Bind::Text(offered.account)]).await?;
     let seller = match seller.first() {
@@ -133,12 +163,23 @@ async fn asked(
         reviews: seller.reviews,
         badges: &seller.badges,
     };
+    if is_pending && policy.awaits(&facts).ok_or_else(unavailable)? {
+        return Err(Unjudged::Loading);
+    }
     let snapshot = policy.snapshot(document, &facts, now).map_err(unread)?;
-    Ok(snapshot.map(|snapshot| (snapshot, seller)))
+    Ok((snapshot.ok_or_else(unavailable)?, seller))
 }
 
 fn unavailable() -> Failed {
     Failed("what a listing's evidence must be is not known".into())
+}
+
+/// Where only what is known of the Catalog Item is needed, nothing is waited for.
+fn untold(why: Unjudged) -> Failed {
+    match why {
+        Unjudged::Failed(failed) => failed,
+        Unjudged::Loading => unavailable(),
+    }
 }
 
 /// Whether a listing could be published as it is, and what its seller has to do before that.
@@ -152,7 +193,22 @@ pub async fn readiness(db: &Pool, owned: &Owned) -> Result<Value, Failed> {
     if needed.iter().any(|given| given.is_none_or(str::is_empty)) {
         return Err(unavailable());
     }
-    whether(db, &Offered::of(listing)?, history).await
+    let offered = Offered::of(listing)?;
+    let found = whether(db, &offered, history, &now(), Catalog::Known).await;
+    Ok(found.map_err(untold)?.1)
+}
+
+/// What the policy in force asks of a listing that is to go on sale or is sold at `at`, as the listing keeps it,
+/// and whether it may: `readiness` as it is told.
+pub async fn judged(
+    db: &Pool,
+    listing: &Listing,
+    history: &History,
+    at: &str,
+) -> Result<(Value, Value), Unjudged> {
+    let offered = Offered::of(listing)?;
+    let (snapshot, told) = whether(db, &offered, history, at, Catalog::Arrived).await?;
+    Ok((snapshot.stored, told))
 }
 
 /// `previewListingEvidenceReadiness`: the same of an item of the seller's stock that would be listed at a price,
@@ -167,21 +223,50 @@ pub async fn preview(
         return Ok(None);
     };
     let offered = Offered::from_stock(&item, account, price)?;
-    let told = whether(db, &offered, &History::default()).await?;
-    Ok(Some(told))
+    let found = whether(db, &offered, &History::default(), &now(), Catalog::Known).await;
+    Ok(Some(found.map_err(untold)?.1))
 }
 
-async fn whether(db: &Pool, offered: &Offered<'_>, history: &History) -> Result<Value, Failed> {
+/// What the policy in force asks of an item of the seller's stock that is listed at a price at `at`.
+pub async fn of_stock(
+    db: &Pool,
+    account: &str,
+    item: &Row,
+    price: &str,
+    at: &str,
+) -> Result<Snapshot, Failed> {
+    let offered = Offered::from_stock(item, account, price)?;
+    let found = whether(db, &offered, &History::default(), at, Catalog::Known).await;
+    Ok(found.map_err(untold)?.0)
+}
+
+/// What the number of a graded card's certificate must be, by every rule about a listing of it. The
+/// listing says of which card, and at what price.
+pub async fn certificates(db: &Pool, listing: &Listing) -> Result<Vec<Digits>, Unjudged> {
     let now = now();
     let (policy, id) = in_force(db, &now).await?;
+    let document = Document { id, version: None };
+    let offered = Offered::of(listing)?;
+    let asked = asked(db, &policy, &document, &offered, &now, Catalog::Arrived).await?;
+    Ok(asked.0.certificates)
+}
+
+async fn whether(
+    db: &Pool,
+    offered: &Offered<'_>,
+    history: &History,
+    now: &str,
+    needed: Catalog,
+) -> Result<(Snapshot, Value), Unjudged> {
+    let (policy, id) = in_force(db, now).await?;
     let version = match &id {
         Some(id) => Some(documents::versions(db, id).await?),
         None => None,
     };
     let document = Document { id, version };
-    let asked = asked(db, &policy, &document, offered, &now).await?;
-    let (snapshot, seller) = asked.ok_or_else(unavailable)?;
-    told(&snapshot, &seller, history, &now)
+    let (snapshot, seller) = asked(db, &policy, &document, offered, now, needed).await?;
+    let told = told(&snapshot, &seller, history, now)?;
+    Ok((snapshot, told))
 }
 
 /// `buildMarketplaceListingEvidenceReadiness`
@@ -302,8 +387,9 @@ pub async fn coverage(
         id: id_in_force,
         version: None,
     };
-    let asked = asked(db, &policy, &document, &Offered::of(listing)?, &now).await?;
-    let (snapshot, _) = asked.ok_or_else(unavailable)?;
+    let offered = Offered::of(listing)?;
+    let asked = asked(db, &policy, &document, &offered, &now, Catalog::Known).await;
+    let (snapshot, _) = asked.map_err(untold)?;
     let binds = [Bind::Text(id), Bind::Text(account)];
     let updated = rows::all(db, UPDATED, &binds).await?;
     let updated = match updated.first() {
