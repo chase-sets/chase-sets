@@ -1,9 +1,8 @@
 import { atOnce, type Bench } from "./bench";
-import type { Caught } from "./collections-failures";
+import { strike, type Caught } from "./collections-failures";
 import type { Answer, Ask } from "./compare";
 import { sides } from "./databases";
 import { publicHost } from "./hosts";
-import { strike } from "./pricing-writes";
 import { files, region, signedByTwilio, startSns, topicSetting, twilioToken } from "./webhook-providers";
 
 const email = "/api/notifications/provider/email/webhooks";
@@ -413,7 +412,7 @@ export async function struck(bench: Bench) {
     for (const [n, isStored] of [false, true].entries()) {
       const told = await ask(n);
       const name = `${isStored ? "after" : "before"} the write to ${table}`;
-      await strike(bench, name, told, isStored ? committing(table) : writing(table), isStored, "notifications");
+      await strike(bench, "notifications", name, told, isStored ? committing(table) : writing(table), isStored);
       const again = await compare.alone(`${name}, again`, "native", told, "front", 200);
       const status = isStored ? "duplicate" : "recorded";
       compare.note(name, statuses([again])[0] === status ? null : `is told as ${again.text}`);
