@@ -1802,6 +1802,41 @@ describe("wallet-funding-dispute-fraud-reconcile", () => {
     await expect(later.runtime.reconcile(context)).resolves.toMatchObject({ attention: [] });
     expect((await later.runtime.stateFor(fundingId)).capturedAt).not.toBeNull();
   });
+  it.each([
+    ["another amount", { amount: "0.01", currencyCode: "usd" as const }],
+    ["another currency", { currencyCode: null }],
+  ])("records no capture or cancellation reported with %s", async (_, other) => {
+    const h = harness();
+    await h.runtime.create({ ...createInput, quoteFingerprint: h.quote.quote_fingerprint }, context);
+    const report = {
+      processorName: "stripe" as const,
+      processorPaymentKind: "payment-intent" as const,
+      processorPaymentReference: "pi_synthetic",
+      processorStatus: "canceled",
+      amount: h.quote.processor_amount,
+      occurredAt: at,
+      ...other,
+    };
+    for (const kind of ["payment-captured", "payment-cancelled"] as const)
+      await expect(
+        h.runtime.processWebhook(
+          {
+            ...report,
+            eventId: `evt_${kind}`,
+            kind,
+            internalPaymentId: fundingId,
+            failureCode: null,
+            failureMessage: null,
+          },
+          context,
+        ),
+      ).resolves.toBe(true);
+    h.gateway.retrievePaymentResult = vi.fn(async () => ({ ...report, outcome: "cancelled" as const }));
+    await expect(h.runtime.reconcile(context)).resolves.toMatchObject({
+      attention: [{ fundingId, classification: "funding-provider-amount-mismatch" }],
+    });
+    expect(await h.runtime.stateFor(fundingId)).toMatchObject({ status: "pending", capturedAt: null });
+  });
   it("refunding all requested principal reaches refunded without returning the fee", async () => {
     const h = harness();
     await h.captured();
@@ -1933,6 +1968,18 @@ describe("wallet-funding-returned-money-check", () => {
     });
     expect(pass.attention.at(-1)).toEqual({ fundingId, classification: "funding-returned-money-unknown" });
     expect((await recorded(h)).map(([id]) => id)).toEqual(["dp_synthetic"]);
+  });
+
+  it("refuses a reported dispute in a currency it can't read, and names it when it asks again", async () => {
+    const h = await heldBy(disputed({ currencyCode: null }));
+    await expect(h.runtime.processWebhook({ ...report("lost"), currencyCode: null }, context)).rejects.toMatchObject({
+      code: "funding_dispute_evidence_incomplete",
+    });
+    expect((await h.runtime.reconcile(context)).attention).toContainEqual({
+      fundingId,
+      classification: "funding_dispute_evidence_incomplete",
+    });
+    expect(await recorded(h)).toEqual([]);
   });
 
   it("names a dispute whose recorded outcome changed, which asking again does not settle", async () => {

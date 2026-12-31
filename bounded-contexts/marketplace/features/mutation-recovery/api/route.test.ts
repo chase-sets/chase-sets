@@ -23,12 +23,13 @@ function fixture(access: Partial<ResolvedActor>) {
     await next();
   });
   app.route("/", createMarketplaceMutationRecoveryRoutes(lookup as never));
-  const ask = (kind: MarketplaceMutationKind) =>
+  const ask = (kind: MarketplaceMutationKind, more: Record<string, string> = {}) =>
     app.request(
       `/mutation-attempts/lookup_attempt_identity_01?${new URLSearchParams({
         kind,
         target: "acc_one",
         requestHash: "a".repeat(64),
+        ...more,
       })}`,
     );
   return { ask, lookup };
@@ -65,6 +66,21 @@ describe("Marketplace mutation recovery route", () => {
         });
       }
     }
+  });
+
+  it("passes on the Listing id that a create asked for, and no other command's", async () => {
+    const { ask, lookup } = fixture({});
+    expect((await ask("listing.create", { listingId: " lst_asked_for " })).status).toBe(200);
+    expect(lookup).toHaveBeenLastCalledWith(expect.objectContaining({ listingId: "lst_asked_for" }));
+    for (const [kind, listingId] of [
+      ["listing.create", " "],
+      ["listing.publish", "lst_asked_for"],
+    ] as const) {
+      expect((await ask(kind, { listingId })).status).toBe(200);
+      expect(lookup).toHaveBeenLastCalledWith(expect.not.objectContaining({ listingId: expect.anything() }));
+    }
+    expect((await ask("listing.create", { listingId: "l".repeat(1025) })).status).toBe(400);
+    expect(lookup).toHaveBeenCalledTimes(3);
   });
 
   it("answers about other commands as before", async () => {

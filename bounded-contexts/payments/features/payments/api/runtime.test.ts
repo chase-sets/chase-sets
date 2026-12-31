@@ -5298,6 +5298,65 @@ describe("payment runtime", () => {
   });
 
   it.each([
+    ["another amount", { amount: "1.00" }],
+    ["another currency", { currencyCode: "cad" }],
+  ])("does not record a cancellation the processor reports with %s", async (_, held) => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const processorGateway = createProcessorGateway();
+    const payments: Record<string, unknown>[] = [];
+    const { db } = createReconciliationDb({
+      paymentsNeedingReconciliation: () => payments,
+      paymentById: () => payments[0] ?? null,
+    });
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway,
+    });
+    const input = {
+      accountId: "acc_buyer" as never,
+      orderIds: ["ord_1" as never],
+      paymentMethodCategory: "card" as const,
+    };
+    const status = await services.getCheckoutStatus(input);
+    const payment = await services.createAccountPayment(
+      { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
+      context,
+    );
+    payments.push(payment);
+    const cancelled = {
+      processorName: "stripe",
+      processorPaymentKind: payment.processor_payment_kind,
+      processorPaymentReference: payment.processor_payment_reference,
+      processorStatus: "canceled",
+      outcome: "cancelled",
+      amount: payment.processor_amount,
+      currencyCode: payment.currency_code,
+      occurredAt: "2026-04-29T00:10:00.000Z",
+      internalPaymentId: payment.payment_id,
+    };
+    processorGateway.retrievePaymentResult.mockResolvedValue({ ...cancelled, ...held } as never);
+    await expect(services.scanPaymentsNeedingReconciliation({ limit: 10 }, context)).resolves.toMatchObject({
+      repaired: 0,
+      attention_items: [
+        {
+          payment_id: payment.payment_id,
+          reason: "Provider reports a different amount or currency for the cancelled payment.",
+        },
+      ],
+    });
+    expect(readAllEvents().map((event) => event.eventType)).toEqual(attachedCreationEvents);
+
+    processorGateway.retrievePaymentResult.mockResolvedValue(cancelled as never);
+    await expect(services.scanPaymentsNeedingReconciliation({ limit: 10 }, context)).resolves.toMatchObject({
+      repaired: 1,
+      attention_items: [],
+    });
+    expect(readAllEvents().at(-1)?.eventType).toBe("payments.payment-cancelled");
+  });
+
+  it.each([
     ["no webhook or projected Payment", "never"],
     ["webhook after reconciliation", "after"],
     ["webhook before reconciliation", "before"],

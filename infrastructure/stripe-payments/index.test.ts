@@ -2211,6 +2211,9 @@ describe("Stripe payment processor gateway", () => {
           id: "pi_deferred_fixture",
           client_secret: "pi_deferred_fixture_secret_not_for_browser",
           status,
+          amount: 2605,
+          amount_received: status === "succeeded" ? 2600 : 0,
+          currency: "usd",
           metadata: { payment_id: "pay_deferred_fixture" },
           next_action: authenticationUrl
             ? { type: "redirect_to_url", redirect_to_url: { url: authenticationUrl } }
@@ -2275,6 +2278,8 @@ describe("Stripe payment processor gateway", () => {
       processorClientSecret: null,
       internalPaymentId: "pay_deferred_fixture",
       outcome: status === "succeeded" ? "captured" : "pending",
+      amount: status === "succeeded" ? "26.00" : "26.05",
+      currencyCode: "usd",
     });
   });
 
@@ -3475,6 +3480,8 @@ describe("Stripe payment processor gateway", () => {
           mode: "payment",
           status: "complete",
           payment_status: "paid",
+          amount_total: 2605,
+          currency: "usd",
           metadata: { payment_id: "pay_123" },
         },
       },
@@ -3492,6 +3499,8 @@ describe("Stripe payment processor gateway", () => {
       processorPaymentReference: "cs_paid",
       internalPaymentId: "pay_123",
       processorStatus: "paid",
+      amount: "26.05",
+      currencyCode: "usd",
     });
   });
 
@@ -3902,6 +3911,9 @@ describe("Stripe payment processor gateway", () => {
         object: {
           id: "pi_3ds",
           status: "succeeded",
+          amount: 2605,
+          amount_received: 2600,
+          currency: "cad",
           latest_charge: "ch_3ds",
           metadata: { payment_id: "pay_3ds", three_d_secure_requested: "any" },
         },
@@ -3917,6 +3929,8 @@ describe("Stripe payment processor gateway", () => {
       eventId: "evt_pi_3ds",
       kind: "payment-captured",
       processorPaymentReference: "pi_3ds",
+      amount: "26.00",
+      currencyCode: null,
       liabilityShiftOutcome: {
         threeDSecureRequested: "any",
         status: "shifted",
@@ -4116,6 +4130,8 @@ describe("Stripe payment processor gateway", () => {
         object: {
           id: "pi_cancelled",
           status: "canceled",
+          amount: 2605,
+          currency: "usd",
           metadata: { payment_id: "pay_cancelled" },
         },
       },
@@ -4143,6 +4159,8 @@ describe("Stripe payment processor gateway", () => {
       processorPaymentKind: "payment-intent",
       processorPaymentReference: "pi_cancelled",
       internalPaymentId: "pay_cancelled",
+      amount: "26.05",
+      currencyCode: "usd",
     });
     await expect(gateway.cancelPayment("pi_cancelled", { kind: "ungoverned" })).resolves.toMatchObject({
       processorPaymentReference: "pi_cancelled",
