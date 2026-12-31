@@ -10,7 +10,7 @@ use crate::{
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     listing::{self, Listing, Status},
-    postgres::{Shelf, evidence, published, refreshed},
+    postgres::{Shelf, evidence, published, refreshed, refreshed_once},
 };
 use chase_sets_projection_runner::postgres::{
     Error, Handler,
@@ -73,7 +73,7 @@ pub async fn pause(
 
 /// `publishListing` for a listing the engine had paused, at the version `standing`
 /// (see `Repriced`). Once the policy has judged its evidence, the listing records
-/// what that asks for whether or not it goes on sale.
+/// what that asks for, whether or not it goes on sale, unless it is on record.
 pub async fn publish(
     claim: &mut Claim<'_, '_>,
     seller: &str,
@@ -215,7 +215,10 @@ pub(super) async fn offer(
         // No round plans for one.
         return Err(Decision::Unknown.into());
     }
-    let refreshed = refreshed(evidence.requirements);
+    let refreshed = match sale {
+        Sale::Planned(_) => refreshed_once(&stream.history, evidence.requirements),
+        Sale::Stock => Some(refreshed(evidence.requirements)),
+    };
     // A draft that follows its item's stock goes on sale with whatever is left of it, as
     // a paused listing does. All that any other draft offers has to be there.
     let whole = listing.status == Status::Draft && !follows(&stream.history);
@@ -226,12 +229,18 @@ pub(super) async fn offer(
     let shelf = match shelf {
         Ok(shelf) => shelf,
         Err(words) => {
-            handler
-                .append(context, &stream.id, loaded, &[refreshed])
-                .await?;
+            if let Some(refreshed) = refreshed {
+                handler
+                    .append(context, &stream.id, loaded, &[refreshed])
+                    .await?;
+            }
             return Ok(Decision::refused(words));
         }
     };
+    // The refresh is no part of the attempt.
+    let first = usize::from(refreshed.is_some());
+    let mut events: Vec<_> = refreshed.into_iter().collect();
+    events.push(published(listing, &at));
     let writes = [
         Append {
             stream: &shelf.stream,
@@ -241,14 +250,14 @@ pub(super) async fn offer(
         Append {
             stream: &stream.id,
             loaded,
-            events: &[refreshed, published(listing, &at)],
+            events: &events,
         },
     ];
     handler
-        .append_all_attempt(context, &stamp(attempt), (&stream.id, 1), &writes)
+        .append_all_attempt(context, &stamp(attempt), (&stream.id, first), &writes)
         .await?;
     Ok(Decision::Succeeded {
-        version: loaded + 2,
+        version: loaded + events.len() as i64,
         no_op: false,
     })
 }

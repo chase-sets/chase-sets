@@ -268,6 +268,7 @@ type WorkerHostPools = Readonly<
 >;
 
 const DEFAULT_WORKER_STATUS_HEARTBEAT_INTERVAL_MS = 60_000;
+const PROJECTION_CLEANUP_INTERVAL_MS = 600_000;
 export const DEFAULT_PROJECTION_OPERATION_TIMEOUT_MS = 600_000;
 export const DEFAULT_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS = 7_200_000;
 const DEFAULT_PROJECTION_OPERATION_CLAIM_TTL_MS = 120_000;
@@ -336,6 +337,9 @@ function isRetryableProjectionOperationError(error: unknown): boolean {
 
 export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./worker-jobs";
 
+/** How long a loop that is told which runners are due waits for one of them before it starts the next. */
+const DUE_RUNNER_START_LIMIT_MS = 5_000;
+
 type WorkerRunnerLoopOptions = Readonly<{
   workerId: string;
   controlPlane: PlatformControlPlane;
@@ -373,6 +377,14 @@ type WorkerRunnerLoopOptions = Readonly<{
    * sharing its slot. Turns are counted, so a loop with no work still polls.
    */
   skipIdleWaitAfterWork?: boolean;
+  /**
+   * Reads which runners are due, in the order in which they are to start. Then only those
+   * are started, one after another: the next one once the run before it has ended or is only
+   * `waiting`. So many can wait at the same time, and still no more than one of them uses a
+   * pooled connection to get there, unless one has not got there within some seconds. While it
+   * cannot be read, every runner is started and finds out by itself.
+   */
+  dueRunners?: () => Promise<readonly string[]>;
   observer?: WorkerRuntimeObserver;
   onError?: (error: unknown, runner: WorkerRunner) => void;
 }>;
@@ -541,8 +553,10 @@ export function collectWorkerRunners(
         onCheckpointsReset,
       }),
     ),
-    createSubscriptionLedgerCompactionRunner(runtime),
-    createProjectionGenerationRetentionRunner(runtime),
+    createProjectionCleanupRunner("projection-ledger-compaction", () => compactRuntimeSubscriptionLedgers(runtime)),
+    createProjectionCleanupRunner("projection-generation-retention", () =>
+      cleanupRuntimeProjectionGenerations(runtime),
+    ),
   ];
 }
 
@@ -1411,7 +1425,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     timer.unref?.();
   };
 
-  const startRunner = (runner: WorkerRunner, slotPool: "reserved" | "shared") => {
+  /** `started`: the run has ended or is only waiting. */
+  const startRunner = (runner: WorkerRunner, slotPool: "reserved" | "shared", started?: () => void) => {
     const runAbortController = new AbortController();
     let completedResult: ProjectorRunResult | undefined;
     let leaseAcquired = false;
@@ -1441,6 +1456,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           statusPublishState,
           notifyHolderLifecycle,
           () => leaseYieldRequested(runner.name),
+          started,
         );
       })
       .then((outcome) => {
@@ -1544,7 +1560,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           turnsWithoutIdleWait -= 1;
           queueImmediateSchedule();
         }
-      });
+      })
+      .finally(started);
     active.add(promise);
     activeAbortControllers.set(promise, runAbortController);
     activeRunnerNames.add(runner.name);
@@ -1620,8 +1637,47 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     priorityRefreshTimer.unref?.();
   };
 
+  const dueCandidates = new Map(options.runners.map((runner) => [runner.name, runner]));
+  let startingDue = false;
+  let readDueAgain = false;
+  const startDueRunners = async (dueRunners: () => Promise<readonly string[]>): Promise<void> => {
+    if (startingDue) {
+      readDueAgain = true;
+      return;
+    }
+    startingDue = true;
+    if (timer) clearTimeout(timer);
+    const due = await dueRunners().catch(() => [...dueCandidates.keys()]);
+    for (const name of due) {
+      if (stopped || activeSharedSlotCount >= sharedRunnerSlots) break;
+      const runner = dueCandidates.get(name);
+      const eligibleAt = failedRunnerBackoffs.get(name)?.eligibleAt ?? 0;
+      if (!runner || activeRunnerNames.has(name) || eligibleAt > Date.now()) continue;
+      // One that hangs, on a lock say, keeps its slot but not the others from starting.
+      await new Promise<void>((next) => {
+        const limit = setTimeout(next, DUE_RUNNER_START_LIMIT_MS);
+        limit.unref?.();
+        startRunner(runner, "shared", () => {
+          clearTimeout(limit);
+          next();
+        });
+      });
+    }
+    startingDue = false;
+    if (stopped) return;
+    scheduleTimer();
+    if (readDueAgain) {
+      readDueAgain = false;
+      queueImmediateSchedule();
+    }
+  };
+
   const schedule = () => {
     if (stopped) {
+      return;
+    }
+    if (options.dueRunners) {
+      void startDueRunners(options.dueRunners);
       return;
     }
 
@@ -1826,7 +1882,7 @@ function selectNextRunner(
       continue;
     }
     const failedBackoff = failedRunnerBackoffs.get(runner.name);
-    if (failedBackoff && failedBackoff.eligibleAt > now) {
+    if ((failedBackoff && failedBackoff.eligibleAt > now) || (runner.notBefore?.() ?? 0) > now) {
       continue;
     }
 
@@ -1952,6 +2008,7 @@ async function runLeasedRunner(
   statusPublishState?: WorkerStatusPublishState,
   notifyHolderLifecycle?: (runner: WorkerRunner, event: WorkerHolderLifecycleEvent) => void,
   leaseYieldRequested?: () => boolean,
+  waiting?: () => void,
 ): Promise<LeasedRunnerOutcome> {
   if (runSignal?.aborted) {
     return { leaseAcquired: true };
@@ -2012,6 +2069,7 @@ async function runLeasedRunner(
       idleInTransactionSessionTimeoutMs:
         options.projectionTransactionIdleTimeoutMs ?? DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
       throwIfLeaseLost,
+      ...(waiting ? { waiting } : {}),
     };
     notifyHolderLifecycle?.(runner, holderLifecycleEvent(heldLease, { phase: "run-start", passSeq }));
     try {
@@ -3011,34 +3069,22 @@ async function requireProjectionOperationClaim(succeeded: Promise<boolean> | boo
   }
 }
 
-function createSubscriptionLedgerCompactionRunner(runtime: WorkerHostRuntime): WorkerRunner {
+/**
+ * Cleanup at the worker's start and then every ten minutes. It handles everything that is due in one round, so it
+ * reports nothing processed: the loop would otherwise begin its next round at once. A failed round is tried again
+ * after the loop's own backoff.
+ */
+function createProjectionCleanupRunner(name: string, cleanUp: () => Promise<unknown>): WorkerRunner {
+  let dueAt = 0;
   return {
-    name: "projection-ledger-compaction",
+    name,
     kind: "job",
     priority: () => 0,
+    notBefore: () => dueAt,
     runOnce: async () => {
-      const compacted = await compactRuntimeSubscriptionLedgers(runtime);
-      return {
-        processed: compacted,
-        lastGlobalPosition: ZERO_GLOBAL_POSITION,
-        state: "caught-up",
-      };
-    },
-  };
-}
-
-function createProjectionGenerationRetentionRunner(runtime: WorkerHostRuntime): WorkerRunner {
-  return {
-    name: "projection-generation-retention",
-    kind: "job",
-    priority: () => 0,
-    runOnce: async () => {
-      const cleaned = await cleanupRuntimeProjectionGenerations(runtime);
-      return {
-        processed: cleaned,
-        lastGlobalPosition: ZERO_GLOBAL_POSITION,
-        state: "caught-up",
-      };
+      await cleanUp();
+      dueAt = Date.now() + PROJECTION_CLEANUP_INTERVAL_MS;
+      return { processed: 0, lastGlobalPosition: ZERO_GLOBAL_POSITION, state: "caught-up" };
     },
   };
 }

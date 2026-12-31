@@ -1974,7 +1974,7 @@ fn the_typescript_is_the_one_this_follows() {
             ACTIVATION_ROUTES,
             "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
             "",
-            0x0fbe_fb0c_b90f_18fb,
+            0x4639_a220_1f77_d941,
         ),
         (
             HOST_CONFIG,

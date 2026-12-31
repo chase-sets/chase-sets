@@ -3462,6 +3462,150 @@ describe("worker runner loop", () => {
     }
   });
 
+  it("does not choose a runner before the time it names, however often it is nudged", async () => {
+    vi.useFakeTimers();
+    const calls: number[] = [];
+    const startedAt = Date.now();
+    let notBefore = 0;
+    const loop = createWorkerRunnerLoop({
+      workerId: "worker-a",
+      controlPlane: createAlwaysLeasedControlPlane(),
+      runners: [
+        {
+          name: "resting",
+          kind: "job",
+          notBefore: () => notBefore,
+          runOnce: async () => {
+            calls.push(Date.now() - startedAt);
+            notBefore = Date.now() + 1_000;
+            return { processed: 5, lastGlobalPosition: "0" as never };
+          },
+        },
+      ],
+      maxConcurrentRunners: 1,
+      leaseTtlMs: 60_000,
+      leaseRenewIntervalMs: 10_000,
+      pollIntervalMs: 100,
+    });
+    loop.start();
+    try {
+      await vi.advanceTimersByTimeAsync(500);
+      loop.nudge();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]! - calls[0]!).toBeGreaterThanOrEqual(1_000);
+    } finally {
+      await loop.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  describe("projection cleanup", () => {
+    const TEN_MINUTES = 600_000;
+    const cleanupLoop = (
+      workerId: string,
+      controlPlane: PlatformControlPlane,
+      query: (sql: string) => Promise<Readonly<{ rows: readonly unknown[]; rowCount: number }>>,
+    ) => {
+      const subscription = { targetContextName: "inventory", checkpointKey: "synthetic-projection:catalog:v1" };
+      const group = createProjectionGroup({ subscriptionRunners: [subscription] });
+      const runners = collectWorkerRunners({
+        mountedContexts: [{ contextName: "inventory", pool: { query } }],
+        services: {},
+        projectionGroups: [group],
+        subscriptionRunners: [subscription],
+      } as never).filter((runner) => runner.kind === "job");
+      expect(runners.map((runner) => runner.name)).toEqual([
+        "projection-ledger-compaction",
+        "projection-generation-retention",
+      ]);
+      return createWorkerRunnerLoop({
+        workerId,
+        controlPlane,
+        runners,
+        maxConcurrentRunners: 1,
+        leaseTtlMs: 30_000,
+        leaseRenewIntervalMs: 10_000,
+        pollIntervalMs: 1_000,
+        onError: () => undefined,
+      });
+    };
+    /** A database with a ledger and a retained generation to clean in every round. */
+    const cleanupDatabase = () => {
+      const rounds = { ledger: 0, generations: 0 };
+      const query = vi.fn(async (sql: string) => {
+        if (sql.includes("SELECT last_global_position"))
+          return { rows: [{ last_global_position: "50000" }], rowCount: 1 };
+        if (sql.includes("DELETE FROM event_subscription_applications")) rounds.ledger += 1;
+        else if (sql.includes("previous_generation_retain_until <= now()")) rounds.generations += 1;
+        else throw new Error("Unexpected synthetic statement.");
+        return { rows: [], rowCount: 40_000 };
+      });
+      return { rounds, query };
+    };
+
+    it("runs at the start and every ten minutes, also when a round removed many rows", async () => {
+      vi.useFakeTimers();
+      const { rounds, query } = cleanupDatabase();
+      const recordRunnerStatus = vi.fn(async () => undefined);
+      const loop = cleanupLoop("worker-a", createAlwaysLeasedControlPlane({ recordRunnerStatus }), query);
+      loop.start();
+      try {
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(rounds).toEqual({ ledger: 1, generations: 1 });
+        await vi.advanceTimersByTimeAsync(TEN_MINUTES - 10_000);
+        expect(rounds).toEqual({ ledger: 1, generations: 1 });
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(rounds).toEqual({ ledger: 2, generations: 2 });
+        expect(recordRunnerStatus).toHaveBeenCalledWith(
+          expect.objectContaining({ runnerName: "projection-ledger-compaction", state: "caught-up", lastProcessed: 0 }),
+        );
+      } finally {
+        await loop.stop();
+        vi.useRealTimers();
+      }
+    });
+
+    it("tries a failed round again without waiting for ten minutes", async () => {
+      vi.useFakeTimers();
+      const { rounds, query } = cleanupDatabase();
+      query.mockRejectedValueOnce(new Error("synthetic database failure"));
+      const loop = cleanupLoop("worker-a", createAlwaysLeasedControlPlane(), query);
+      loop.start();
+      try {
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(rounds).toEqual({ ledger: 1, generations: 1 });
+      } finally {
+        await loop.stop();
+        vi.useRealTimers();
+      }
+    });
+
+    it("runs in one of two workers, and in the other once the first has stopped", async () => {
+      vi.useFakeTimers();
+      const coordinator = createInMemoryLeaseCoordinator();
+      const [first, second] = [cleanupDatabase(), cleanupDatabase()];
+      const firstLoop = cleanupLoop("worker-a", coordinator.createControlPlane(), first.query);
+      const secondLoop = cleanupLoop("worker-b", coordinator.createControlPlane(), second.query);
+      firstLoop.start();
+      try {
+        await vi.advanceTimersByTimeAsync(5_000);
+        secondLoop.start();
+        await vi.advanceTimersByTimeAsync(TEN_MINUTES + 5_000);
+        expect(first.rounds).toEqual({ ledger: 2, generations: 2 });
+        expect(second.rounds).toEqual({ ledger: 0, generations: 0 });
+        await firstLoop.stop();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(second.rounds).toEqual({ ledger: 1, generations: 1 });
+      } finally {
+        await Promise.allSettled([firstLoop.stop(), secondLoop.stop()]);
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("nudge schedules caught-up runners immediately without waiting for the poll timer", async () => {
     const calls: string[] = [];
     const controlPlane = createAlwaysLeasedControlPlane();
