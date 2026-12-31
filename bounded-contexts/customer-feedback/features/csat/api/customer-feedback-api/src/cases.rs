@@ -24,7 +24,7 @@ const CHANNELS: [&str; 4] = ["web", "email", "sms", "rcs"];
 
 /// Why a change was not made.
 #[derive(Clone, Debug, PartialEq)]
-enum Stop {
+pub enum Stop {
     /// It cannot be, and this is what the caller is told.
     Refused(Answer),
     Failed(Failed),
@@ -33,6 +33,15 @@ enum Stop {
 impl Stop {
     fn refused(status: StatusCode, code: &str, message: &str) -> Self {
         Self::Refused(Answer::error(status, code, message))
+    }
+
+    /// Another writer was first.
+    pub fn second() -> Self {
+        Self::refused(
+            StatusCode::CONFLICT,
+            "conflict",
+            "Expected stream version does not match current version.",
+        )
     }
 
     /// The case is not in a state for this.
@@ -67,11 +76,11 @@ pub fn id(text: &str) -> Result<&str, Answer> {
     ))
 }
 
-/// Who changes a case, when, and where it is told what was stored.
+/// Who changes something, when, and where it is told what was stored.
 pub struct Maker {
-    context: Context,
-    commits: Commits,
-    at: String,
+    pub context: Context,
+    pub commits: Commits,
+    pub at: String,
 }
 
 impl Maker {
@@ -89,10 +98,14 @@ impl Maker {
         }
     }
 
+    pub fn actor(&self) -> &str {
+        js::trim(&self.context.performed_by_user_id)
+    }
+
     /// An event of a case, with what every one of them says and what this one says besides.
     fn event(&self, kind: &'static str, case: &Case, own: Value) -> NewEvent {
         let mut payload = json!({ "eventSchemaVersion": 1, "caseId": case.id });
-        payload["actorId"] = js::trim(&self.context.performed_by_user_id).into();
+        payload["actorId"] = self.actor().into();
         payload["actedAt"] = self.at.as_str().into();
         if let (Some(payload), Value::Object(own)) = (payload.as_object_mut(), own) {
             payload.extend(own);
@@ -163,11 +176,7 @@ async fn changed(
     };
     let stored = append(&mut session, appending).await;
     let stored = stored.map_err(|error| match error {
-        StoreError::Conflict => Stop::refused(
-            StatusCode::CONFLICT,
-            "conflict",
-            "Expected stream version does not match current version.",
-        ),
+        StoreError::Conflict => Stop::second(),
         error => error.into(),
     })?;
     maker.commits.record(NAME, &stored);

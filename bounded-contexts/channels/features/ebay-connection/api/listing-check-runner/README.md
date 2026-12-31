@@ -50,6 +50,11 @@ as completed.
 - An item with a condition descriptor that has no single readable value is shown and never
   linked.
 - An offer without a quantity has the item's own. With both, the smaller one counts.
+- When both are left out, the quantity is the one the listing search of the same check shows for
+  the same listing and SKU, only when that is exactly 1 and the listing is up. For a card with a
+  certificate, eBay must also give its count of sales, and that must be 0. Otherwise the listing
+  is not linked, as `quantity-missing`, and one already managed is held. A quantity that is there
+  and can't be read is `quantity`, and nothing stands in for it.
 - A card whose details the Inventory API leaves out, as for a listing made elsewhere and moved,
   has the condition, grader, grade and certificate that the listing search of the same check
   gives for the same listing and SKU (`described.rs`). What the Inventory API does say stands. Where
