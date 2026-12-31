@@ -39,3 +39,27 @@ export async function salesReadBeforeChanges(db: PgQueryable, connectionId: stri
   );
   return rows[0]?.waits === true;
 }
+
+/**
+ * Whether `claimHistory` would now list the new orders or read one of them, for a connector that can.
+ * The rest of an import and the hourly pass can wait for other reads; these can't.
+ */
+export async function newOrderReadDue(
+  db: PgQueryable,
+  scope: Readonly<{ connectionId: string; accountId: string }>,
+  now: Date,
+): Promise<boolean> {
+  const { rows } = await db.query<{ new_order: boolean }>(
+    `SELECT s.connection_id IS NULL
+         OR ((s.new_orders_due_at IS NULL OR s.new_orders_due_at<=$3)
+           AND (s.due_at<=$3 OR (s.lease IS NULL AND NOT s.listing AND s.total IS NULL)))
+         OR (s.due_at<=$3 AND EXISTS (
+           SELECT 1 FROM channel_order_history_members m
+           WHERE m.connection_id=s.connection_id AND m.scan_id=s.scan_id AND m.new_order AND NOT m.checked AND NOT m.missing))
+       AS new_order
+     FROM (SELECT 1) AS one
+     LEFT JOIN channel_order_history_scans s ON s.connection_id=$1 AND s.account_id=$2`,
+    [scope.connectionId, scope.accountId, now],
+  );
+  return rows[0]?.new_order === true;
+}
