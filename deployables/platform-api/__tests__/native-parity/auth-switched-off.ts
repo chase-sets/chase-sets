@@ -221,13 +221,37 @@ export async function askedInVain(bench: Bench) {
   };
   const signing = await byPasskey(bench, "one that signs", who, passkey);
   const login = await companies.backNew(bench, companies.google(companies.subject(), who.email));
+  const chooser = await somebody(bench, { chooses: true });
+  const choice = { selectionToken: chooser.choice, accountId: accounts.owner };
+  const choosing = post(bench, "/account-selection/complete", choice);
+  const guest = await guests.guest(bench, { contact_email: who.email });
+  const claim = guests.follows(bench, await guests.sent(bench, guest, { email: who.email }));
+  const invited = await invitations.known(bench, plain);
+  const attempt = invitations.by(await invitations.invite(bench, invited), invited.password);
+  // Whoever adds a way is signed in already.
+  const [adder, keyed] = [await somebody(bench, {}), await somebody(bench, {})];
+  const adding = change(bench, adder, fresh());
+  const making = await passkeys.anew(bench, "one that is made", passkeys.fresh(), { by: keyed });
+  const row = { journey: "link", return_to: "/account/security" };
+  const linking = await companies.backNew(bench, companies.google(companies.subject(), who.email), row, who.headers);
   await everywhere("ALTER TABLE event_store_events RENAME TO events_away");
   try {
     for (const [name, ask] of Object.entries(asked)) await fails(bench, name, ask);
     await refused(bench, "a passkey, asked in vain", 500, `"error"`, signing);
     await companies.away(bench, "a login, asked in vain", "provider_failed", login);
+    await fails(bench, "a choice", choosing);
+    await refused(bench, "a guest's link, asked in vain", 500, `"error"`, claim);
+    await refused(bench, "accepting, asked in vain", 503, `"ambiguous"`, invitations.accept(bench, attempt));
+    await fails(bench, "a password that is added", adding);
+    await refused(bench, "a passkey that is added", 500, `"error"`, making);
+    await companies.away(bench, "a login that is added", "provider_failed", linking);
   } finally {
     await everywhere("ALTER TABLE events_away RENAME TO event_store_events");
   }
   await letIn(bench, "a password, then", byPassword(bench, who));
+  // Nothing had changed, and a choice is still open.
+  await session(bench, "a choice, then", choosing, accounts.owner);
+  await did(bench, "a password that was not added", adder, [0, 0, 0]);
+  await did(bench, "a passkey that was not added", keyed, [0, 0, 0]);
+  await has(bench, "a passkey that was not added", keyed, 0);
 }

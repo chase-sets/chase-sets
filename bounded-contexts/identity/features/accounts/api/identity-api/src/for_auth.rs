@@ -267,7 +267,8 @@ impl<'a> ForAuth<'a> {
         Owner::of(T::KIND, id, history.iter()).map_err(unread)
     }
 
-    /// These are two changes, of which the second is made whatever became of the first, so the first may be all there is of it until it is called again.
+    /// These are two changes, so the first may be all there is of it until it is called again. The second is made also
+    /// where the way stays off.
     async fn add(
         &self,
         (way, turns_on): (&'static str, bool),
