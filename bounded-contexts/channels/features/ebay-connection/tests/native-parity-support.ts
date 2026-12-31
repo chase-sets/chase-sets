@@ -212,9 +212,9 @@ export function requestText({ about, headers, body }: EbayAsked) {
 /** When each pass of one side began and ended. */
 export type Pass = readonly [start: number, end: number];
 /** How far from a pass a time lies that it writes, however long after it began. A fixture moves some back as far. */
-export const distances = [0, 10, 20, 40, 60, 80, 120, 160, 180, 240, 320, 600, 3600, 7200, 14400, 21600, 86400].map(
-  (seconds) => seconds * second,
-);
+export const distances = [
+  0, 10, 20, 40, 60, 80, 120, 160, 180, 240, 320, 600, 900, 3600, 7200, 14400, 18000, 20700, 21600, 86400,
+].map((seconds) => seconds * second);
 const instants = /\d{4}-\d\d-\d\dT\d\d(?::|%3A)\d\d(?::|%3A)\d\d(?:\.\d{1,6})?(?:Z|\+00:00)/gu;
 /** A text without the times in it, which keep their form where a runtime wrote them, and those times. */
 function parted(text: string) {
