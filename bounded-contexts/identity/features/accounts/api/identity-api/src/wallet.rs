@@ -56,9 +56,12 @@ pub async fn refusal(settlement: &Pool, account: &str, is_operator: bool) -> Opt
     }
 }
 
-/// From the wallet's own stream, so money recorded a moment ago counts.
+/// From the wallet's own stream, so money recorded a moment ago counts. What is still to be recorded is asked
+/// first: a report that is recorded meanwhile is in the stream by then.
 async fn read(settlement: &Pool, account: &str) -> Result<Left, Failed> {
     let mut session = settlement.session().await?;
+    let waiting = session.query(KEPT, &[(&account, Type::TEXT)]).await?;
+    let is_waiting: bool = column(waiting.first().ok_or_else(unread)?, 0)?;
     let stream = stream(account);
     let (mut wallet, mut version) = (Wallet::default(), 0);
     loop {
@@ -74,8 +77,6 @@ async fn read(settlement: &Pool, account: &str) -> Result<Left, Failed> {
     if !wallet.currency().eq_ignore_ascii_case("usd") {
         return Err(unread());
     }
-    let waiting = session.query(KEPT, &[(&account, Type::TEXT)]).await?;
-    let is_waiting: bool = column(waiting.first().ok_or_else(unread)?, 0)?;
     Ok(Left {
         available: wallet.available(),
         pending: wallet.pending(),
