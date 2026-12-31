@@ -238,7 +238,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
       },
       {
         name: "boots with context-owned pools and replays cross-context projections",
-        identity: "8083282efbefb7ef",
+        identity: "314ee3d936f46ca9",
       },
       {
         name: "revokes agent-owned saved instruments through the composed OAuth route with a valid audit context",
