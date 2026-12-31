@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { PlatformOperationsApiEnv } from "../../../api";
 import {
   aggregateOperationsAttentionQueue,
+  OperationsAttentionSourceUnavailable,
   type OperationsAttentionContext,
   type OperationsAttentionItem,
   type OperationsAttentionSource,
@@ -110,7 +111,15 @@ function loaded(items: readonly OperationsAttentionItem[], total: number | "unkn
 }
 
 function notMounted(): never {
-  throw new Error("not-mounted");
+  throw new OperationsAttentionSourceUnavailable("not-mounted");
+}
+
+function logFailure(source: OperationsAttentionSourceId, error: unknown) {
+  console.warn("[platform-operations] a source of the operations attention queue could not be read", {
+    type: "operations_attention.source_unavailable",
+    source,
+    error: error instanceof Error ? error.message : String(error),
+  });
 }
 
 function sourceFor(
@@ -167,7 +176,7 @@ function sourceFor(
         load: async (context) => {
           const snapshot = await wakeStatus();
           if (snapshot === null) {
-            throw new Error("wake status unavailable");
+            throw new OperationsAttentionSourceUnavailable("wake status unavailable");
           }
           if (!snapshot.wakeStore.available) {
             return loaded([], "unknown");
@@ -281,7 +290,11 @@ export function createOperationsAttentionRoutes(services: OperationsAttentionSer
         (id !== "order-dispute-lost" || services.listOrdersHeldAfterLostDispute !== undefined) &&
         (id !== "payment-fraud-signal" || services.listPaymentFraudSignals !== undefined),
     ).map(({ id }) => sourceFor(id, services, blockedProjections, wakeStatus));
-    const queue = await aggregateOperationsAttentionQueue(sources, { now } satisfies OperationsAttentionContext);
+    const queue = await aggregateOperationsAttentionQueue(
+      sources,
+      { now } satisfies OperationsAttentionContext,
+      logFailure,
+    );
     return c.json(queue);
   });
 

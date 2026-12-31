@@ -183,9 +183,9 @@ describe("Seller Desk MCP handlers", () => {
     expect(JSON.stringify(queue)).not.toContain("marketplace_listing_pages");
     expect(warn.mock.calls).toEqual([
       [
-        "[marketplace] a seller attention source could not be read for an agent",
+        "[marketplace] a source of the seller attention queue could not be read",
         {
-          sourceId: "listing-action",
+          source: "listing-action",
           accountId: agent.accountId,
           error: 'relation "marketplace_listing_pages" does not exist',
         },
@@ -260,7 +260,7 @@ describe("Seller Desk MCP handlers", () => {
     });
 
     expect(result).toEqual(expected);
-    expect(loadQueue).toHaveBeenCalledWith({ accountId: "acc_seller", now: "2026-07-15T12:00:00.000Z" }, new Map());
+    expect(loadQueue).toHaveBeenCalledWith({ accountId: "acc_seller", now: "2026-07-15T12:00:00.000Z" }, new Set());
   });
 
   it("rejects an account outside the authenticated seller scope", async () => {
