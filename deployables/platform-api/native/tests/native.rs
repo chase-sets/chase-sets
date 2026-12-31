@@ -202,6 +202,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
         "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
+        "PLATFORM_INTERNAL_AUTH_SECRET" => Some("something".into()),
         "VOYAGE_API_KEY" => Some("fixture-voyage-key".into()),
         "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
         "CHASE_SETS_CHECKOUT_CLOSED" => Some("false".into()),

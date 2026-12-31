@@ -50,6 +50,24 @@ impl Commits {
         all.extend(commits);
     }
 
+    /// Names what others stored for this request before its own, as the TypeScript does, which takes theirs from
+    /// the answers they gave.
+    pub fn put_first(&self, theirs: &Self) {
+        let taken = |commits: &Self| {
+            std::mem::take(&mut *commits.0.lock().unwrap_or_else(PoisonError::into_inner))
+        };
+        let mut all = taken(theirs);
+        all.append(&mut taken(self));
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = all;
+    }
+
+    /// How far one context has to be read to have read of all this.
+    pub fn position(&self, context: &str) -> Option<i64> {
+        let commits = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let of = commits.iter().filter(|commit| commit.context == context);
+        of.map(|commit| commit.position).max()
+    }
+
     /// The answer's headers. None for a request that stored nothing. They go on an error answer
     /// too, since what it committed first has happened.
     pub fn headers(&self) -> Vec<(&'static str, String)> {
@@ -139,6 +157,17 @@ mod tests {
         assert!(Commits::default().headers().is_empty());
     }
 
+    #[test]
+    fn a_context_is_read_as_far_as_its_last_event() {
+        let commits = Commits::default();
+        assert_eq!(commits.position("a"), None);
+        for (context, position) in [("a", 7), ("b", 9), ("a", 8)] {
+            commits.record(context, &[stored(position, format!("evt_{position}"))]);
+        }
+        let read = ["a", "b", "c"].map(|context| commits.position(context));
+        assert_eq!(read, [Some(8), Some(9), None]);
+    }
+
     /// The expected receipt is `encodeCommitReceipt`'s for the same sources.
     #[test]
     fn a_write_names_every_source_once_with_its_highest_position() {
@@ -160,6 +189,19 @@ mod tests {
                 ("chase-sets-commit-event-ids", "evt_1,evt_2,evt_3".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn what_others_stored_is_named_first() {
+        let (own, theirs) = (Commits::default(), Commits::default());
+        own.record("auth", &[stored(9, "evt_1".into())]);
+        theirs.record("identity", &[stored(4, "evt_2".into())]);
+        own.put_first(&theirs);
+        assert!(theirs.headers().is_empty());
+        let ids = header(&own, "chase-sets-commit-event-ids");
+        assert_eq!(ids.as_deref(), Some("evt_2,evt_1"));
+        let position = header(&own, "chase-sets-commit-position");
+        assert_eq!(position.as_deref(), Some("9"));
     }
 
     #[test]
