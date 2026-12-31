@@ -82,9 +82,10 @@ export async function both(
   ask: Ask | ((side: Side) => Ask),
   expected: Partial<Told> = {},
   door: "front" | "back" = "front",
+  relayed = door === "back",
 ): Promise<Answers> {
   const { compare } = bench;
-  const answers = await compare.same(name, status, ask, { door, told, hashOf: proof });
+  const answers = await compare.same(name, status, ask, { door, relayed, told, hashOf: proof });
   const { native } = answers;
   const is = native.json<Told>();
   for (const [field, value] of Object.entries(expected)) {

@@ -238,18 +238,18 @@ fn nothing_is_sent_to_a_post_office_box_or_out_of_the_states() {
         "name": "A Buyer", "line1": "1 Main St", "line2": null, "city": "Bend", "state": "OR",
         "postalCode": "97701", "country": " us ",
     });
-    assert!(is_served(&address));
-    for (part, value) in [
-        ("name", json!(" ")),
-        ("city", Value::Null),
-        ("postalCode", json!("")),
-        ("country", json!("CA")),
-        ("state", json!(" pr ")),
-        ("line2", json!("PO Box 7")),
+    assert_eq!(unserved(&address), None);
+    for (part, value, why) in [
+        ("name", json!(" "), NO_ADDRESS),
+        ("city", Value::Null, NO_ADDRESS),
+        ("postalCode", json!(""), NO_ADDRESS),
+        ("country", json!("CA"), NOT_SERVED),
+        ("state", json!(" pr "), NOT_SERVED),
+        ("line2", json!("PO Box 7"), NO_STREET),
     ] {
         let mut other = address.clone();
         other[part] = value;
-        assert!(!is_served(&other), "{part}");
+        assert_eq!(unserved(&other), Some(why), "{part}");
     }
     for street in [
         "PO Box 1",

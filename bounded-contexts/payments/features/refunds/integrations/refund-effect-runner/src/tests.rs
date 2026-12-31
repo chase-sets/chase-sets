@@ -321,6 +321,27 @@ fn what_the_bank_did_not_give_back_is_left_of_a_payment() {
     ] {
         assert_eq!(paid(created(), reports).not_returned(), left);
     }
+    // For whoever asks what the bank gave back.
+    use payment::Coverage::{NotLost, Part, Whole};
+    let lost = |id: &str, amount: &str| part(id, "lost", json!(amount));
+    for (reports, covered) in [
+        (vec![], NotLost),
+        (vec![lost("dp_1", "30.00")], Whole),
+        (vec![lost("dp_1", "29.99")], Part),
+        (vec![lost("dp_1", "20.00"), lost("dp_2", "10.00")], Whole),
+        (vec![part("dp_1", "won", json!("30.00"))], NotLost),
+        (
+            vec![
+                lost("dp_1", "30.00"),
+                part("dp_2", "under_review", json!("1.00")),
+            ],
+            NotLost,
+        ),
+    ] {
+        let payment = paid(created(), reports);
+        assert_eq!(payment.coverage("ord_1"), Ok(covered));
+        assert_eq!(payment.coverage("ord_9"), Ok(NotLost));
+    }
 }
 
 #[test]
@@ -652,7 +673,7 @@ fn what_this_was_written_from_has_not_changed() {
                 (
                     "function normalizeOrderMoneyAmounts(",
                     "export const decidePayment",
-                    0xcaf2_83c5_dd3e_5420,
+                    0xc257_3110_c117_2831,
                 ),
                 (
                     "    case \"RequestPaymentRefund\": {",

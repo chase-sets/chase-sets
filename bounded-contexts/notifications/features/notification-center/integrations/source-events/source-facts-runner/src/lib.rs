@@ -5,14 +5,17 @@
 //! blocked-stream retry of any member. No bootstrap, wake, readiness or serving
 //! change. Each fact
 //! becomes the outbox rows of the incumbent `buildNotifications*ProjectionHandlers`;
-//! an opened support case is also stored for its later facts to route by. See
-//! the README for what it does not cover.
+//! an opened support case is also stored for its later facts to route by.
+//!
+//! `disputes` is a second group under its own lease: what Payments reports of a
+//! dispute, into the same outbox. See the README for what neither covers.
 use chase_sets_projection_runner::{Cascades, Fact, Replay};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 pub mod commerce;
 pub mod copy;
+pub mod disputes;
 pub mod message;
 pub mod operations;
 #[cfg(feature = "native-postgres")]
@@ -22,6 +25,8 @@ pub mod support;
 mod tests;
 pub mod value;
 
+/// The contract of the group that tells of payment disputes.
+pub use disputes::REPLAY;
 pub use message::{ENQUEUE_SQL, Enqueue, Message};
 pub use value::Stop;
 

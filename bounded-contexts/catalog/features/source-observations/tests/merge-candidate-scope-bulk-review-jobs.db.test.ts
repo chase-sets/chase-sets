@@ -1614,6 +1614,39 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     expect(reconcileCatalogMergeCandidateApplications([initiator, competing]).applied.size).toBe(1);
   });
 
+  it("works through several candidates in one pass of the lane, past one that fails", async () => {
+    await arrange("create", "obs_pass_a", "91");
+    // No storage takes this one's picture, so it fails for good.
+    await record("obs_pass_b", "92", { imageBaseUrl: "https://assets.tcgdex.net/synthetic/obs_pass_b" });
+    const failing = await candidateFrom(["obs_pass_b"]);
+    await arrange("create", "obs_pass_c", "93");
+    const job = await submit();
+    const [lane] = catalogModule.workerJobFactories.createCatalogBulkJobRunners({
+      services: { catalog: { sourceObservations: services.sourceObservations } },
+      config: {
+        workerId: "one-pass",
+        leaseTtlMs: 30_000,
+        sourceObservationBulkJobLaneCount: 1,
+        sourceObservationBulkJobWorkflowMaxActiveClaims: 1,
+        sourceObservationBulkJobMaxActiveClaimsPerJob: 1,
+      },
+    } as unknown as Parameters<typeof catalogModule.workerJobFactories.createCatalogBulkJobRunners>[0]);
+    // A slow machine must not end the pass early.
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      expect((await lane!.runOnce()).processed).toBeGreaterThanOrEqual(3);
+    } finally {
+      clock.mockRestore();
+    }
+
+    const completed = await requireJob(services.sourceObservations, job.jobId);
+    expect(completed).toMatchObject({ status: "completed", result: { requested: 3, promoted: 2, failed: 1 } });
+    expect(completed.result!.outcomes.filter((outcome) => outcome.status === "failed")).toMatchObject([
+      { candidateId: failing },
+    ]);
+    expect(await itemCreations()).toBe(2);
+  });
+
   it("keeps what a cancelled promotion applied, and a second job applies the rest once", async () => {
     const candidateIds: string[] = [];
     for (const [id, localId] of [
