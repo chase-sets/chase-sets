@@ -36,6 +36,7 @@ const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.cu
     FROM event_store_events AS event \
     LEFT JOIN event_store_streams AS stream ON stream.stream_id = event.stream_id \
     WHERE event.stream_id = ANY($1::text[]) ORDER BY event.stream_id, event.stream_version";
+pub const EXTENDED: &str = "inventory.hold.extended";
 /// How many histories are read at a time.
 const PAGE: usize = 250;
 
@@ -147,6 +148,19 @@ impl History {
     pub fn is_active(&self, item: &str, account: &str) -> Result<bool, Stop> {
         let hold = stock::hold(&self.0, item, account).map_err(unreadable)?;
         Ok(hold.active)
+    }
+
+    /// When what a checkout keeps is free again. None for any other hold, and once it is an order's.
+    pub fn until(&self) -> Option<i64> {
+        let told = |event: &Stored| event.payload.get("expiresAt").cloned();
+        let until = self.0.iter().rev().find_map(told)?;
+        stock::instant(&until).ok()
+    }
+
+    /// How often a checkout asked for more time.
+    pub fn extensions(&self) -> usize {
+        let is_extended = |event: &&Stored| event.kind == EXTENDED;
+        self.0.iter().filter(is_extended).count()
     }
 }
 

@@ -38,6 +38,7 @@ describe("auth cookie headers", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("writes the exact session Set-Cookie headers", () => {
@@ -72,6 +73,21 @@ describe("auth cookie headers", () => {
       ["chase_sets_account_selection=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"],
       ["chase_sets_account_selection=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"],
     ]);
+  });
+
+  it.each(["true", undefined])("marks cookies secure behind the ingress (forwarded headers trusted: %s)", (trusted) => {
+    vi.stubEnv("CHASE_SETS_TRUST_FORWARDED_HEADERS", trusted);
+    const request = new Request("http://platform-api:3000/social/google/callback", {
+      headers: { host: "chasesets.com", "x-forwarded-host": "chasesets.com", "x-forwarded-proto": "https" },
+    });
+    const headers = new Headers();
+    appendSessionCookie(headers, "ses_1", "2026-10-20T13:00:00.000Z", request);
+    clearSessionCookie(headers, request);
+    appendAccountSelectionCookie(headers, "sel_1", "2026-10-20T13:00:00.000Z", request);
+    clearAccountSelectionCookie(headers, request);
+    clearGuestCheckoutCookie(headers, request);
+    expect(headers.getSetCookie()).toHaveLength(5);
+    for (const cookie of headers.getSetCookie()) expect(cookie).toMatch(/; Secure$/);
   });
 
   it("writes the exact guest checkout clearing Set-Cookie header", () => {

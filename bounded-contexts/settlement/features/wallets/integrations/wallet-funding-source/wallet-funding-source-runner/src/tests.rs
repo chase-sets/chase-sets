@@ -235,7 +235,7 @@ fn every_word_and_number_is_the_incumbents() {
         let written = format!("export const {name} = \"{value}\";");
         assert_eq!(text.matches(&written).count(), 1, "{name}");
     }
-    for said in [APPLIED_AFTER, UNCHECKED, MOVING] {
+    for said in [APPLIED_AFTER, UNCHECKED, UNASKED, MOVING] {
         assert_eq!(text.matches(&format!("\"{said}\"")).count(), 1, "{said}");
     }
     let number = |name: &str| -> u64 {
@@ -255,7 +255,7 @@ fn every_word_and_number_is_the_incumbents() {
     }
     // Nothing a command says is cut where the incumbent cuts it.
     let longest = number("KEPT_FACT_FAILURE_REASON_LENGTH") as usize;
-    for said in [UNCHECKED, UNREADABLE, MOVING] {
+    for said in [UNCHECKED, UNASKED, UNREADABLE, UNSETTLED, MOVING] {
         assert!(said.len() <= longest);
     }
     let domain = DOMAIN.replace('\r', "");

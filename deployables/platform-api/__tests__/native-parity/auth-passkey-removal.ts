@@ -2,7 +2,17 @@ import { createHash } from "node:crypto";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { PlatformApiContextName } from "../../src/config";
 import { manages } from "./auth-fixtures";
-import { asks, did, fails, somebody, type By, type Did, type Somebody } from "./auth-password-change";
+import {
+  asks,
+  did,
+  fails,
+  revoking,
+  signedOutBeneath,
+  somebody,
+  type By,
+  type Did,
+  type Somebody,
+} from "./auth-password-change";
 import { passkeys as list } from "./auth-reads";
 import { committing, refused } from "./auth-signing-in";
 import { atOnce, type Bench } from "./bench";
@@ -129,6 +139,9 @@ export async function removalsRefused(bench: Bench) {
   const unread = await somebody(bench, { hasNoAddress: true, passkeys: 2 });
   await refused(bench, "without an address", 409, onlyWay, removing(bench, unread, unread.passkeys[0]!));
   await has(bench, "without an address", unread, 2);
+  const ends = await somebody(bench, { passkeys: 1, others: 1 });
+  await signedOutBeneath(bench, "signed out meanwhile", ends, removing(bench, ends, ends.passkeys[0]!));
+  await has(bench, "signed out meanwhile", { ...ends, headers: ends.others[0]! }, 1);
   const who = await somebody(bench, { passkeys: 1 });
   await fails(bench, "one no table holds", removing(bench, who, "a\u0000b"));
 }
@@ -219,8 +232,6 @@ export async function loginsLeft(bench: Bench) {
 
 const passkeys = "identity_passkey_credentials";
 const gone: Caught = { table: passkeys, on: `BEFORE DELETE ON ${passkeys}`, when: "true" };
-const choices = "identity_account_selection_tokens";
-const voided: Caught = { table: choices, on: `BEFORE UPDATE ON ${choices}`, when: "true" };
 const events = "event_store_events";
 const stores = (type: string): Caught => ({
   table: events,
@@ -236,7 +247,7 @@ export async function lostRemovals(bench: Bench) {
   const commit = { kind: "CONSTRAINT", on: `AFTER DELETE ON ${passkeys} DEFERRABLE INITIALLY DEFERRED` } as const;
   for (const [name, context, dies, isStored, fails, left] of [
     ["before it is removed", "auth", gone, false, gone, [0, 0, 0]],
-    ["once it is removed", "auth", { ...gone, ...commit }, true, voided, [1, 0, 0]],
+    ["once it is removed", "auth", { ...gone, ...commit }, true, revoking, [1, 0, 0]],
     ["before Identity knows of it", "identity", disabled, false, disabled, [1, 2, 0]],
     ["before the answer", "identity", committing(disabled), true, null, [1, 2, 1]],
   ] as const satisfies readonly (readonly [string, PlatformApiContextName, Caught, boolean, Caught | null, Did])[]) {
@@ -246,6 +257,9 @@ export async function lostRemovals(bench: Bench) {
     await compare.alone(`${name}, on the other side`, "typescript", ask, "front", fails ? 500 : 200);
     await undo?.();
     await strike(bench, context, name, ask, dies, isStored);
+    // The other side took a position for each sign-in that it could not end.
+    const skip = `SELECT nextval('${events}_global_position_seq') FROM generate_series(1, 2)`;
+    if (fails === revoking) await databases.on("native", context).query(skip);
     await did(bench, `${name}, lost`, who, left);
     await removed(bench, `${name}, again`, ask, 2);
     await has(bench, `${name}, again`, who, 0);

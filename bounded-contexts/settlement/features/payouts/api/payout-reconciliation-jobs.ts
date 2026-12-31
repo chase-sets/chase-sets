@@ -1,5 +1,5 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   createDurableJobExecutionContext,
   createPostgresDurableJobStore,
@@ -41,6 +41,41 @@ type PayoutReconciliationWorkUnitResult = Readonly<{
   code?: string;
 }>;
 
+function isTransactionalPool(db: PgQueryable): db is PgTransactionalPool {
+  return typeof (db as { connect?: unknown }).connect === "function";
+}
+
+function createPayoutReconciliationJobStores(db: PgQueryable) {
+  const jobStore = createPostgresDurableJobStore<
+    PayoutReconciliationJobPayload,
+    PayoutReconciliationJobProgress,
+    PayoutReconciliationJobResult
+  >(db, {
+    jobsTable: "settlement_payout_reconciliation_jobs",
+    eventsTable: "settlement_payout_reconciliation_job_events",
+  });
+  const workUnitStore = createPostgresDurableJobWorkUnitStore<
+    PayoutReconciliationJobPayload,
+    PayoutReconciliationJobProgress,
+    PayoutReconciliationJobResult,
+    PayoutReconciliationWorkUnitPayload,
+    PayoutReconciliationWorkUnitResult
+  >(
+    db,
+    {
+      jobsTable: "settlement_payout_reconciliation_jobs",
+      eventsTable: "settlement_payout_reconciliation_job_events",
+      workUnitsTable: "settlement_payout_reconciliation_work_units",
+    },
+    {
+      workflowName: "settlement.payout-reconciliation",
+    },
+  );
+  return { jobStore, workUnitStore };
+}
+
+type PayoutReconciliationJobStores = ReturnType<typeof createPayoutReconciliationJobStores>;
+
 /**
  * Durable payout reconciliation jobs: one work unit per payout needing
  * attention, claimed under lane and lease budgets, with the parent job
@@ -60,31 +95,8 @@ export function createPayoutReconciliationJobs(
   | "getPayoutReconciliationWorkUnitSummary"
 > {
   const { reconcileProviderPayout, reconcilePayoutsNeedingAttention } = reconciliation;
-  const jobStore = createPostgresDurableJobStore<
-    PayoutReconciliationJobPayload,
-    PayoutReconciliationJobProgress,
-    PayoutReconciliationJobResult
-  >(deps.db, {
-    jobsTable: "settlement_payout_reconciliation_jobs",
-    eventsTable: "settlement_payout_reconciliation_job_events",
-  });
-  const workUnitStore = createPostgresDurableJobWorkUnitStore<
-    PayoutReconciliationJobPayload,
-    PayoutReconciliationJobProgress,
-    PayoutReconciliationJobResult,
-    PayoutReconciliationWorkUnitPayload,
-    PayoutReconciliationWorkUnitResult
-  >(
-    deps.db,
-    {
-      jobsTable: "settlement_payout_reconciliation_jobs",
-      eventsTable: "settlement_payout_reconciliation_job_events",
-      workUnitsTable: "settlement_payout_reconciliation_work_units",
-    },
-    {
-      workflowName: "settlement.payout-reconciliation",
-    },
-  );
+  const pooled = createPayoutReconciliationJobStores(deps.db);
+  const { jobStore, workUnitStore } = pooled;
 
   async function processNextPayoutReconciliationWorkUnit(input: {
     claimOwnerId: string;
@@ -256,28 +268,37 @@ export function createPayoutReconciliationJobs(
         accountId: context.audit.forAccountId,
         limit,
       });
-      const job = await jobStore.enqueue({
-        jobId: createId("job"),
-        jobKind: "payout-reconciliation",
-        payload: {
-          accountId: context.audit.forAccountId,
-          limit,
-        },
-        progress: payoutReconciliationJobProgress("queued", 0, payouts.length, "Payout reconciliation queued."),
-        eventContext: context,
-      });
-      await workUnitStore.enqueue({
-        jobId: job.jobId,
-        units: payouts.map((payout) => ({
-          unitId: payout.payout_id,
-          unitKind: "payout-reconciliation",
+      const write = async (stores: PayoutReconciliationJobStores) => {
+        const job = await stores.jobStore.enqueue({
+          jobId: createId("job"),
+          jobKind: "payout-reconciliation",
           payload: {
-            payoutId: payout.payout_id,
-            providerPayoutReference: payout.provider_payout_reference,
+            accountId: context.audit.forAccountId,
+            limit,
           },
-        })),
-      });
-      return job;
+          progress: payoutReconciliationJobProgress("queued", 0, payouts.length, "Payout reconciliation queued."),
+          eventContext: context,
+        });
+        await stores.workUnitStore.enqueue({
+          jobId: job.jobId,
+          units: payouts.map((payout) => ({
+            unitId: payout.payout_id,
+            unitKind: "payout-reconciliation",
+            payload: {
+              payoutId: payout.payout_id,
+              providerPayoutReference: payout.provider_payout_reference,
+            },
+          })),
+        });
+        return job;
+      };
+      // One transaction: a worker that sees the job without its units would work through it whole.
+      // The stores get only the client's query, because they would take a client with connect() for a pool.
+      return isTransactionalPool(deps.db)
+        ? withPgTransaction(deps.db, (client) =>
+            write(createPayoutReconciliationJobStores({ query: client.query.bind(client) })),
+          )
+        : write(pooled);
     },
     getPayoutReconciliationJob: (jobId) => jobStore.get(jobId),
     listPayoutReconciliationJobEvents: (jobId, afterSequence = 0) => jobStore.listEvents(jobId, afterSequence),

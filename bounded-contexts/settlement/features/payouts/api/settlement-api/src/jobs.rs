@@ -79,13 +79,13 @@ impl Operator {
         let texts = [&payload, &progress, &self.context].map(js::stringify);
         session.begin().await?;
         let job = add(&mut session, &id, &texts).await?;
-        session.commit().await?;
-        // Added on their own, as in the TypeScript: a worker that finds a job without them looks for its payouts itself.
+        // In the same transaction: a worker that sees the job without them would work through it whole.
         if !payouts.is_empty() {
             let units = js::stringify(&units(&payouts));
             let of: [Param<'_>; 2] = [(&id, Type::TEXT), (&units, Type::TEXT)];
             session.execute(UNITS, &of).await?;
         }
+        session.commit().await?;
         Ok(Answer::new(StatusCode::ACCEPTED, job))
     }
 }

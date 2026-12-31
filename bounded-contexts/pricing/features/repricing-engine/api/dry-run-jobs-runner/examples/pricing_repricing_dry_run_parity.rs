@@ -2,6 +2,8 @@
 //! marked loopback database. The first line in names the logins; every other line in
 //! asks for a pass, and each line out says whether it found a job.
 //! Connection fields are never written out.
+// As in the crate itself.
+#![recursion_limit = "256"]
 
 use std::{
     collections::HashMap,

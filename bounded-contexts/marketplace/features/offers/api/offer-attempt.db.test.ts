@@ -18,6 +18,10 @@ import { uncheckedOfferOrderAdmission } from "../tests/unchecked-order-admission
 import { createBuyerOfferPolicyRuntime } from "../../offer-policy/api/runtime";
 import { createMarketplaceAttempt, hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
 import { offerAttemptResultSchema } from "./attempt-result";
+import {
+  evaluateListingEvidencePolicy,
+  LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+} from "../../listing-evidence-policy/domain/policy";
 import { readMarketplaceRecoveryHistory } from "../../mutation-recovery/domain/history";
 import { createMarketplaceOfferMcpHandlers } from "./mcp";
 import { marketplaceOfferCanonicalRequest } from "../../mutation-recovery/domain/contracts";
@@ -77,14 +81,17 @@ dbDescribe("Offer attempt first results on PostgreSQL", () => {
   });
   afterAll(async () => snapshots?.close());
 
-  function runtime(eventStore = store) {
+  type EvidencePolicyEvaluator = NonNullable<
+    Parameters<typeof createMarketplaceOfferRuntime>[0]["listingEvidencePolicyEvaluator"]
+  >;
+  function runtime(eventStore = store, evidencePolicy?: EvidencePolicyEvaluator) {
     return createMarketplaceOfferRuntime({
       eventStore,
       offerOrderAdmission: uncheckedOfferOrderAdmission,
       db: pools.marketplace,
       checkpointStore: createPostgresProjectionStore({ db: pools.marketplace }),
       commercialTermsResolver: createNoopCommercialTermsResolver(),
-      listingEvidencePolicyEvaluator: {
+      listingEvidencePolicyEvaluator: evidencePolicy ?? {
         evaluate: async () => ({
           schemaVersion: 1,
           policyId: null,
@@ -179,6 +186,71 @@ dbDescribe("Offer attempt first results on PostgreSQL", () => {
     });
     return { offers, result, offerId, listingId, sellerAccountId };
   }
+
+  it("waits with an Offer while a rebuild can still bring the category a photo rule names", async () => {
+    const { offerId, listingId, sellerAccountId } = await seedMatch();
+    const [launchRule] = LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules;
+    const offers = runtime(store, {
+      evaluate: async (facts) =>
+        evaluateListingEvidencePolicy(
+          {
+            ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+            rules: [
+              ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules,
+              {
+                ...launchRule!,
+                ruleId: "stored-photo-rule",
+                selector: { ...launchRule!.selector, options: [], categoryIds: ["ctg_photos"] },
+              },
+            ],
+          },
+          facts,
+          { policyId: "pol_stored", policyVersion: 1, effectiveFrom: null, effectiveUntil: null },
+        ),
+    });
+    const catalogCopy = (state: "active" | "rebuilding") =>
+      pools.marketplace.query(
+        `INSERT INTO event_projection_group_generations
+           (target_context_name, projection_name, active_generation, rebuilding_generation, state, updated_at)
+         VALUES ('marketplace', 'marketplace-catalog-item-projection', 1, $2, $1, now())
+         ON CONFLICT (target_context_name, projection_name) DO UPDATE SET
+           rebuilding_generation = EXCLUDED.rebuilding_generation, state = EXCLUDED.state`,
+        [state, state === "active" ? null : 2],
+      );
+    const categories = (categoryIds: readonly string[]) =>
+      pools.marketplace.query(
+        "UPDATE marketplace_catalog_items SET category_ids = $1 WHERE catalog_item_id = 'cat_one'",
+        [JSON.stringify(categoryIds)],
+      );
+    const eventCount = async () =>
+      (await pools.marketplace.query("SELECT count(*)::int AS events FROM event_store_events")).rows[0];
+    const quote = await offers.previewOfferAcceptanceTerms({ offerId, listingId, sellerAccountId });
+    const accept = () =>
+      offers.acceptOffer(
+        {
+          offerId,
+          listingId,
+          sellerAccountId,
+          feeQuoteFingerprint: quote.fee_quote_fingerprint,
+          sourceActionKey: "accept_during_catalog_rebuild",
+        },
+        seller,
+      );
+    const before = await eventCount();
+
+    await catalogCopy("rebuilding");
+    await expect(accept()).rejects.toMatchObject({ code: "listing_item_details_loading" });
+    expect(await eventCount()).toEqual(before);
+
+    await categories(["ctg_photos"]);
+    await catalogCopy("active");
+    await expect(accept()).rejects.toMatchObject({ code: "listing_evidence_incomplete" });
+    expect(await eventCount()).toEqual(before);
+
+    // The item really has no category.
+    await categories([]);
+    await expect(accept()).resolves.toMatchObject({ offerId });
+  });
 
   it("orders both reciprocal acceptance roles identically and retries the guarded PostgreSQL conflict", async () => {
     const directions = await Promise.all([seedMatch(), seedMatch("reciprocal", seller, buyer)]);

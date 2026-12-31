@@ -1,6 +1,10 @@
 //! A buyer's offer policy, folded from its stream as the incumbent's recovery
 //! loader does, and what it admits (`assertBuyerOfferPolicyAdmission`).
-use crate::{Refused, offer::Offer, target::cents};
+use crate::{
+    Refused,
+    offer::Offer,
+    target::{cents, fresh_until},
+};
 use chase_sets_marketplace_offer_policy_runner::{
     AUTHORIZED, CREATED, PAUSED, STOPPED,
     schema::{Decoded, decode},
@@ -18,6 +22,9 @@ pub struct Policy {
     pub terms: Option<Value>,
     /// Each consent: the version of its fact and the revision it granted.
     consents: Vec<(i64, i64)>,
+    /// What each offer came to when the buyer last consented, where that fact
+    /// has it.
+    outcomes: Option<Value>,
     pub version: i64,
 }
 
@@ -38,13 +45,16 @@ impl Policy {
                         id: policy_id.to_owned(),
                         buyer: buyer_account_id.to_owned(),
                         consents: policy.consents,
+                        outcomes: policy.outcomes,
                         ..Self::default()
                     }
                 }
                 AUTHORIZED => {
                     policy.active = true;
                     policy.revision = revision.ok_or(Refused)?;
-                    policy.terms = Some(preview.ok_or(Refused)?.terms);
+                    let preview = preview.ok_or(Refused)?;
+                    policy.terms = Some(preview.terms);
+                    policy.outcomes = preview.outcomes;
                     policy.consents.push((fact.version, policy.revision));
                 }
                 PAUSED | STOPPED => policy.active = false,
@@ -104,6 +114,28 @@ impl Policy {
             && hold.reason == reason
             && hold.policy_version <= self.version
             && consent.is_some_and(|(_, revision)| *revision == self.revision)
+    }
+
+    /// `isConfirmed`: whether sellers are already shown the offer at this policy's
+    /// price. Its last fact has to be an evaluation that found the price, or, before
+    /// the first under this consent, its price has to be the one the buyer agreed to.
+    pub fn confirms(&self, offer: &Offer, now: i64) -> bool {
+        let current = |fresh: Option<i64>| fresh.is_some_and(|until| until > now);
+        let revision = Some(self.revision as f64);
+        if let Some(last) = &offer.evaluation
+            && last.revision == revision
+        {
+            return last.version == offer.version && last.priced && current(last.fresh);
+        }
+        let outcomes = self.outcomes.as_ref().and_then(Value::as_array);
+        let agreed = outcomes
+            .and_then(|all| all.iter().find(|outcome| outcome["offerId"] == *offer.id))
+            .map(|outcome| &outcome["result"]);
+        agreed.is_some_and(|result| {
+            result["status"] == "target"
+                && result["unitItemAmount"] == *offer.price
+                && current(fresh_until(&result["evidence"]))
+        })
     }
 }
 

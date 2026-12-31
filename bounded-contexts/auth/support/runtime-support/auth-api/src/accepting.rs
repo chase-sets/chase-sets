@@ -472,6 +472,7 @@ impl Journey<'_> {
             user: &user,
             since: Some(proof.as_ref().map_or(&began, |proof| &proof.since)),
             settles: proof.as_ref().is_some_and(|proof| proof.has_ended),
+            selection: None,
         };
         while let Some(stage) = state.next() {
             match stage {

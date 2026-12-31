@@ -124,8 +124,7 @@ export async function guarded(bench: Bench) {
   // What was sent to somebody, or given to them once, is what lets them in.
   const token = "magic_nobody_was_sent";
   const invitationId = "ivt_nobody";
-  // The other side also takes one without an attempt.
-  const unnamed = { path: "/invitations/accept", body: { attemptId: "1", invitationId } };
+  const unnamed = { path: "/invitations/accept", body: { invitationId } };
   const isNative = new Set<string>([
     "/invitations/inspect",
     "/invitations/acceptance-link/request",

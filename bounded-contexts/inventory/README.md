@@ -126,7 +126,7 @@ To replace a cost, post an adjustment with `quantityDelta: 0`, `reasonCode: "cor
 
 ## External Channel Sales
 
-Inventory records each provider-neutral external order-line key once in a permanent one-event stream. Notification and polling delivery replay the same immutable result. The sale record and any applied `inventory.item.adjusted` decrement commit atomically; active order holds are always protected and any refused quantity is preserved as a stable shortfall reference.
+Inventory records each provider-neutral external order-line key once in a permanent one-event stream. Notification and polling delivery replay the same immutable result. The sale record and any applied `inventory.item.adjusted` decrement commit atomically; active order holds are always protected and any refused quantity is preserved as a stable shortfall reference. When the caller knows which Listing the channel sold from, the decrement names it in `channelSale`, so Marketplace can take the applied units off that Listing's quantity. The Listing is no part of the sale's identity: a retry may name another, or none, and gets the same result.
 
 ## Recovered Returns
 

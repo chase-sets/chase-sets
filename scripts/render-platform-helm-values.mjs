@@ -244,7 +244,7 @@ export const doksWorkerPickerHostEnv = [
 //
 // Then come the read models of Channels and Public Presence, on a binding each, then ten more that need no further
 // binding, and last the groups that queue notifications or work, or append events. Their censuses came back clean in
-// both environments by 2026-12-29.
+// both environments by 2026-12-30.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -456,10 +456,13 @@ export const doksProductionNativeProjectionGroups = [
   "buyer-instrument",
   "instrument-check",
   "offer-work",
+  // Shipping measures of an item's products, published once `catalog-item` has applied the item's fact.
+  "measure-publish",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
-  // The databases the listed groups read or write that no earlier host entry binds.
+  // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
+  // notification dispatchers and two groups that are not listed yet work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
@@ -476,10 +479,11 @@ export const doksProductionWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_PRICING",
     "BOOTSTRAP_DATABASE_URL_CHANNELS",
     "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+    "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and ten more. It listed 147 groups at once, with ten scheduled jobs, for part
+// Staging hands the host the same groups and nine more. It listed 147 groups at once, with ten scheduled jobs, for part
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -487,9 +491,8 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups.flatMap((group) =>
     group === "shipment-source" ? [group, "collision-case"] : group,
   ),
-  // Listings a seller's stock pauses and returns, shipping measures and repricing signals.
+  // Listings a seller's stock pauses and returns, and repricing signals.
   "inventory-supply",
-  "measure-publish",
   "repricing-signal",
   // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates, closed
   // accounts and sign-in emails. `listing-stock` waits for `inventory-supply`.
@@ -514,8 +517,8 @@ export const doksProductionNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
-// Staging also hands the host the lane that previews repricing policies, and the worker's other scheduled jobs that
-// work on the databases alone.
+// Staging also hands the host the lane that previews repricing policies, the worker's other scheduled jobs that work on
+// the databases alone, and the dispatchers that send each context's email.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "job:pricing.repricing-dry-run-jobs.lane-1",
@@ -539,9 +542,21 @@ export const doksStagingNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+  "auth.notification-dispatcher",
+  "discovery.notification-dispatcher",
+  "fulfillment.notification-dispatcher",
+  "marketplace.notification-dispatcher",
+  "notifications.notification-dispatcher",
+  "ordering.notification-dispatcher",
+  "payments.notification-dispatcher",
+  "platform-operations.notification-dispatcher",
+  "public-presence.notification-dispatcher",
+  "settlement.notification-dispatcher",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
+// The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
+export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -550,8 +565,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   ...doksWorkerNativeIdleCheckEnv,
-  // The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
-  { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
+  ...doksWorkerNativeSchedulerEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -608,6 +622,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
 // databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
+  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
@@ -620,7 +635,6 @@ export const nativeApiContexts = {
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
-  channels: ["fulfillment", "inventory", "ordering", "settlement"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
@@ -632,7 +646,6 @@ export const nativeApiStagingContexts = {
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
 // there before its entry here goes.
 export const nativeApiStagingExcept = [
-  "channels:writes",
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
@@ -657,7 +670,7 @@ export const nativeApiProductionExcept = ["collections:writes", "notifications:w
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
-  checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY"],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
     "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
@@ -943,8 +956,8 @@ export function buildPlatformHelmValues(options = {}) {
     ]),
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
-    // Preview releases run category and search only; production also hands the host the picker,
-    // its shared groups and jobs, and lets the groups rest on the host's idle check, as staging does.
+    // Preview releases run category and search only; production also hands the host the picker, its
+    // jobs and its shared groups, which the host schedules itself and lets rest, as in staging.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
@@ -954,6 +967,7 @@ export function buildPlatformHelmValues(options = {}) {
             ...doksProductionWorkerNativeGroupsEnv,
             { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
             ...doksWorkerNativeIdleCheckEnv,
+            ...doksWorkerNativeSchedulerEnv,
           ]
         : []),
     ];
@@ -1292,7 +1306,9 @@ export function buildPlatformHelmPreviewValues(options = {}) {
   };
   return {
     global: {
-      previewStackIsolation: true,
+      previewStackColocation: true,
+      // Previews share nodes. The autoscaler may not empty one by moving a running stack, whose database is disposable.
+      podAnnotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "false" },
     },
     components: Object.fromEntries(
       Object.keys(previewMeasuredMemoryBytes)

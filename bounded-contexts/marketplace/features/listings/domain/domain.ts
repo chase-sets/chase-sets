@@ -5,6 +5,7 @@ import {
   type AcceptedListingTargetPriceV1,
 } from "./target-price";
 import { activeListingPhotos } from "./active-listing-photos";
+import { isPhotoCaptureTime } from "./photo-capture-time";
 import { assertSafeAuthoredText } from "../../reviews/domain/authored-text-safeguard";
 import {
   parseMarketplaceListingAutoUnlistedPayload,
@@ -17,7 +18,7 @@ import {
   type MarketplaceListingEnforcementData,
   type MarketplaceListingOperatorUnlistedPayload,
 } from "@chase-sets/event-core";
-import { normalizeAddressSnapshot, type AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
+import { normalizeShipFromAddress, type AddressSnapshot } from "./ship-from-address";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import { centsToMoneyAmount, moneyToCents, roundRational, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type {
@@ -445,8 +446,17 @@ export type UpdateListingQuantityCapCommand = Readonly<{
   addedUnitsFeeLock: MarketplaceListingFeeLock | null;
 }>;
 
-/** An Order took units from the typed quantity. At zero the Listing goes off sale with the reason `quantity-sold`. */
-export type SellListingQuantityCommand = Readonly<{ type: "SellListingQuantity"; orderId: string; units: number }>;
+/**
+ * An Order or a channel sale took units from the typed quantity. At zero the Listing goes off sale with the reason
+ * `quantity-sold`.
+ */
+export type SellListingQuantityCommand = Readonly<{
+  type: "SellListingQuantity";
+  orderId: string;
+  units: number;
+  /** When a channel made the sale, which is before it arrives here. */
+  soldAt?: string;
+}>;
 /** A cancelled Order gives its units back, with the fee terms they had. */
 export type ReturnListingQuantityCommand = Readonly<{
   type: "ReturnListingQuantity";
@@ -611,7 +621,10 @@ export function isListingInboundDark(
   return (isListingQuantitySold(state) ? state.pauseReasonBeforeSold : state.pauseReason) === "channel-inbound-dark";
 }
 
-/** Orders use up a typed quantity. Stock alone limits a Listing that follows it, and no Order sells a channel-only one. */
+/** Orders use up a typed quantity, and so do channel sales.
+ * Stock alone limits a Listing that follows it. A channel-only one keeps its quantity, because its seller has no way
+ * to set a new one.
+ */
 function countsOrders(state: MarketplaceListingState): boolean {
   return state.status !== "withdrawn" && !state.followsStock && state.publicationScope !== "channel-only";
 }
@@ -912,7 +925,7 @@ export function decideMarketplaceListing(
           ),
           storageLocationName: command.storageLocationName?.trim() ?? null,
           shipFromCode: command.shipFromCode?.trim() ?? null,
-          shipFromAddress: normalizeAddressSnapshot(command.shipFromAddress, "Ship-from address"),
+          shipFromAddress: normalizeShipFromAddress(command.shipFromAddress),
           priceAmount: normalizeMoneyAmount(command.priceAmount),
           priceCurrencyCode: normalizeListingPriceCurrencyCode(command.priceCurrencyCode),
           ...(feeLock
@@ -1198,8 +1211,7 @@ export function decideMarketplaceListing(
             slotId,
             viewKind,
             altText,
-            capturedAt:
-              command.capturedAt === undefined ? target.capturedAt : normalizeOptionalText(command.capturedAt),
+            capturedAt: command.capturedAt === undefined ? target.capturedAt : normalizeCaptureTime(command.capturedAt),
           },
         },
       ];
@@ -1738,6 +1750,15 @@ function normalizeListingPhotoStatus(value: MarketplaceListingPhotoStatus | unde
   return value;
 }
 
+function normalizeCaptureTime(value: string | null | undefined): string | null {
+  const capturedAt = normalizeOptionalText(value);
+  assert(
+    capturedAt === null || isPhotoCaptureTime(capturedAt),
+    "A photo's capture time must be a UTC date and time, such as 2026-12-30T18:00:00Z.",
+  );
+  return capturedAt;
+}
+
 function normalizeListingPhotos(photos: readonly MarketplaceListingPhotoDraft[]): MarketplaceListingPhoto[] {
   return photos.map((photo, index) => {
     const photoId = normalizeRequiredText(photo.photoId, "Listing photo id is required.");
@@ -1756,7 +1777,7 @@ function normalizeListingPhotos(photos: readonly MarketplaceListingPhotoDraft[])
       viewKind: normalizeSlotToken(photo.viewKind, "Listing evidence view kind"),
       status: normalizeListingPhotoStatus(photo.status),
       sortOrder: photo.sortOrder ?? index,
-      capturedAt: normalizeOptionalText(photo.capturedAt),
+      capturedAt: normalizeCaptureTime(photo.capturedAt),
       uploadedAt,
       assetRevision: normalizeOptionalText(photo.assetRevision) ?? listingPhotoAssetRevision(assetSet.sourceHash),
       replacesPhotoId: normalizeOptionalText(photo.replacesPhotoId),

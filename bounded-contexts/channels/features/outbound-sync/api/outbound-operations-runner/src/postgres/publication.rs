@@ -1,7 +1,7 @@
 //! What an attempt on an eBay listing reads and keeps here
 //! (`ebay-publication/read-model/store.ts` and `quantityFor`).
 use super::{Bind, count, number, required, rows, text, time};
-use crate::attempt::Managed;
+use crate::attempt::{Left, Managed};
 use crate::stock::{Ledger, RECHECK, Unexplained, weigh};
 use chase_sets_projection_runner::postgres::{Error, Handler};
 use serde_json::Value;
@@ -11,6 +11,12 @@ pub(crate) const MANAGED: &str = r#"SELECT sale.connection_id AS "connectionId",
      FROM channels_channel_listing_links link JOIN channels_ebay_sale_links sale ON sale.connection_id=link.connection_id
        AND sale.external_listing_id=link.external_listing_id AND sale.listing_id=link.listing_id AND sale.ended_at IS NULL
      WHERE link.connection_id=$1 AND link.channel_listing_id=$2 AND link.external_offer_id IS NOT NULL"#;
+pub(crate) const LEFT: &str = r#"SELECT item.total_quantity<=(SELECT coalesce(sum(hold.quantity),0) FROM channels_inventory_hold_facts hold
+         WHERE hold.item_id=item.item_id AND hold.status='active') AS gone
+     FROM channels_listing_publication_facts listing
+     JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id
+       AND item.account_id=listing.account_id
+     WHERE listing.listing_id=$1 AND listing.account_id=$2"#;
 pub(crate) const SALE_LINK: &str = r#"SELECT sold_base,unexplained,unexplained_since,coalesce(sold_from,sales_from) AS sold_from,now() AS now
        FROM channels_ebay_sale_links
        WHERE connection_id=$1 AND external_listing_id=$2 AND variation=$3 AND ended_at IS NULL FOR UPDATE"#;
@@ -43,6 +49,19 @@ pub async fn managed(
         external_offer: required(row, "externalOfferId")?,
         variation: required(row, "variation")?,
     }))
+}
+
+/// `readEbayListingStock`: also counts what the seller keeps off this channel.
+pub async fn left(handler: &Handler<'_>, listing: &Managed) -> Result<Left, Error> {
+    let named = [Bind::text(&listing.listing), Bind::text(&listing.account)];
+    let found = rows(handler, LEFT, &named).await?;
+    let Some(row) = found.first() else {
+        return Ok(Left::Unknown);
+    };
+    match row["gone"].as_bool().ok_or(Error::State)? {
+        true => Ok(Left::Gone),
+        false => Ok(Left::InStock),
+    }
 }
 
 /// What eBay sold of a listing that Chase Sets' own count still includes.
