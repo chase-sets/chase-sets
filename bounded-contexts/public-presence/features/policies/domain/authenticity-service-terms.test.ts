@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -17,6 +16,7 @@ import {
 } from "./policy-artifact";
 import { publicPolicyRegistry } from "./policy-registry";
 import { termsOfServicePolicyArtifact } from "./terms-of-service";
+import { readCitedSourceSlice } from "../integrations/privacy-product-truth-inventory.mjs";
 
 const domainDirectory = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(domainDirectory, "../../../../..");
@@ -41,21 +41,25 @@ function approvedArtifact(): PublicPolicyArtifact {
   };
 }
 
-/** Reads real repo source text for a 'path:start-end[,start-end...]' evidence
- *  citation, so provenance assertions are checked against the actual working
- *  tree rather than trusted on the citation's word alone. */
+/** Reads real repo source text for line or named evidence citations. */
 function readCitedText(ref: string): string {
-  const separatorIndex = ref.lastIndexOf(":");
-  const path = ref.slice(0, separatorIndex);
-  const rangesPart = ref.slice(separatorIndex + 1);
-  const lines = readFileSync(resolve(repoRoot, path), "utf8").split(/\r?\n/);
-  return rangesPart
-    .split(",")
-    .map((token) => {
-      const [startRaw, endRaw] = token.split("-");
-      const start = Number(startRaw);
-      const end = endRaw ? Number(endRaw) : start;
-      return lines.slice(start - 1, end).join("\n");
+  return ref
+    .split(";")
+    .flatMap((part) => {
+      const trimmed = part.trim();
+      if (trimmed.includes("#")) return [trimmed];
+      const separator = trimmed.lastIndexOf(":");
+      return trimmed
+        .slice(separator + 1)
+        .split(",")
+        .map((range) => `${trimmed.slice(0, separator)}:${range}`);
+    })
+    .map((citation) => {
+      const slice = readCitedSourceSlice(repoRoot, citation);
+      if (slice.error !== undefined || slice.text === undefined) {
+        throw new Error(`${citation} — ${slice.error ?? "no cited text"}`);
+      }
+      return slice.text;
     })
     .join("\n");
 }
@@ -230,7 +234,7 @@ const shippedEvidenceChecks: readonly {
   },
   {
     subjectId: "liability-limits",
-    ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:552",
+    ref: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
     keyword: "Authenticity Service Terms",
   },
   {
