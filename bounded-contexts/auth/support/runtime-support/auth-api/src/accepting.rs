@@ -18,7 +18,7 @@ use crate::{
     sites::Site,
     starting::{Lifetimes, Proven, is_unavailable},
     strength::{Weakness, weakness},
-    webauthn::Asked,
+    webauthn::{self, Asked},
     webauthn_new,
 };
 use chase_sets_api_mounts::{
@@ -712,7 +712,7 @@ impl Journey<'_> {
         };
         let external = input.external_id.as_deref();
         let new = webauthn_new::verify(input.response.as_ref(), asked, external);
-        let new = new.map_err(|_| Unfit::Invalid)?;
+        let new = webauthn::passed("webauthn.create", new).ok_or(Unfit::Invalid)?;
         let called = input.called.as_deref().unwrap_or_default();
         passkey_making::store(session, user, (id, called, &new)).await?;
         Ok(())
