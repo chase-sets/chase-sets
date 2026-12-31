@@ -530,7 +530,7 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
   describe("a sign-in method that an operator switched off", () => {
     type Method = "password" | "magic-link" | "sms-code" | "social-login";
     const operator = createIdentityBootstrapContext();
-    const byOperator = async (userId: string, type: "EnableAuthMethod" | "DisableAuthMethod", authMethod: Method) => {
+    const byOperator = async (userId: string, type: "EnableAuthMethod" | "SwitchOffAuthMethod", authMethod: Method) => {
       await identity.users.commandHandler({
         streamId: `identity.user-${userId}`,
         command: { type, authMethod },
@@ -564,8 +564,8 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
       "%s signs nobody in and stays off until the operator turns it on",
       async (method) => {
         const { userId, sessions } = await person();
-        await byOperator(userId, "EnableAuthMethod", method);
-        await byOperator(userId, "DisableAuthMethod", method);
+        // Also an email link, which was never recorded as enabled.
+        await byOperator(userId, "SwitchOffAuthMethod", method);
         // Auth's copy still says otherwise, which must not matter.
         expect((await signIn(method)).session).toBeNull();
         expect(await enabled(userId)).not.toContain(method);
@@ -576,11 +576,34 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
       },
     );
 
+    it("refuses the password of somebody Auth does not know yet who registers again", async () => {
+      const { userId } = await registeredEarlier();
+      await byOperator(userId, "SwitchOffAuthMethod", "password");
+      const consent = (await send("GET", "/registration-consent")).body;
+      await forgetInAuth(userId);
+      expect(
+        await post("/register", {
+          email: EMAIL,
+          password: EARLIER,
+          displayName: "Earlier person",
+          registrationConsent: { resolution: consent, affirmed: true },
+        }),
+      ).toMatchObject({ status: 409, body: { error: { code: "email_already_taken" } }, session: null });
+    });
+
+    it("refuses the phone code of somebody Auth does not know yet", async () => {
+      const { userId } = (await phoneCode(PHONE)).body;
+      await byOperator(userId, "SwitchOffAuthMethod", "sms-code");
+      await forgetInAuth(userId);
+      expect(await phoneCode(PHONE)).toMatchObject({ status: 401, session: null });
+      expect(await enabled(userId)).not.toContain("sms-code");
+    });
+
     it("does not come back with an invitation or another login of the same kind", async () => {
       const { userId } = await person();
-      await byOperator(userId, "DisableAuthMethod", "password");
+      await byOperator(userId, "SwitchOffAuthMethod", "password");
       expect((await (await invited(true))(EARLIER)).status).toBe(403);
-      await byOperator(userId, "DisableAuthMethod", "social-login");
+      await byOperator(userId, "SwitchOffAuthMethod", "social-login");
       provider = { providerSubject: "another-subject", email: EMAIL, emailVerified: true };
       expect((await social()).session).toBeNull();
       expect(await enabled(userId)).not.toEqual(expect.arrayContaining(["password"]));
@@ -589,7 +612,7 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
 
     it("comes back when the person adds it anew, signed in another way", async () => {
       const { userId, sessions } = await person();
-      await byOperator(userId, "DisableAuthMethod", "password");
+      await byOperator(userId, "SwitchOffAuthMethod", "password");
       expect(await post("/password", { currentPassword: EARLIER, newPassword: CHOSEN }, sessions[0])).toMatchObject({
         status: 403,
         body: { error: { code: "recent_sign_in_required" } },

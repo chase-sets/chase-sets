@@ -37,7 +37,11 @@ import type { AuthApiEnv } from "./support";
 const { identity, verifyAuthenticationResponse } = vi.hoisted(() => ({
   identity: {
     disablePasskeySignIn: vi.fn(async () => ({ ok: true })),
-    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
+    readContactProof: vi.fn(async () => ({
+      proven: true,
+      contactMethods: [],
+      switchedOffAuthMethods: [] as readonly string[],
+    })),
     registerPasskeyCredential: vi.fn(async () => ({ ok: true })),
     resolveSocialLoginSubject: vi.fn(),
   },
@@ -79,6 +83,7 @@ describeDb("removing a passkey against the real Auth store", () => {
   beforeEach(async () => {
     for (const mock of Object.values(identity)) mock.mockClear();
     identity.resolveSocialLoginSubject.mockResolvedValue({ status: "unclaimed" });
+    identity.readContactProof.mockResolvedValue({ proven: true, contactMethods: [], switchedOffAuthMethods: [] });
     await resetMultiContextTestSchemas({ auth: pool });
     await bootstrapContextDatabase(authModule, pool);
     services = createAuthServices(pool, { socialLoginProviders: [{ providerName: "google" } as never] });
@@ -243,6 +248,23 @@ describeDb("removing a passkey against the real Auth store", () => {
       expect(response.status).toBe(200);
       expect(await storedPasskeys()).toEqual([]);
       expect(identity.disablePasskeySignIn).toHaveBeenCalledWith({ userId: USER });
+    });
+
+    it("stays when every other way was switched off", async () => {
+      await storePassword();
+      await verifyEmail();
+      await linkGoogle();
+      identity.resolveSocialLoginSubject.mockResolvedValue({ status: "owned", userId: USER });
+      const switchedOffAuthMethods = ["password", "magic-link", "social-login"];
+      identity.readContactProof.mockResolvedValue({ proven: true, contactMethods: [], switchedOffAuthMethods });
+      const { canRemove, otherWays, response } = await removeOnly();
+
+      expect({ canRemove, otherWays, status: response.status }).toEqual({
+        canRemove: false,
+        otherWays: [],
+        status: 409,
+      });
+      expect(await storedPasskeys()).toEqual([PHONE]);
     });
 
     it("turns the method back on when a passkey arrived while it was turned off", async () => {

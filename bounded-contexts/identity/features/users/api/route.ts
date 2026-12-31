@@ -185,11 +185,11 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
     if (!isAuthMethodKey(authMethod)) {
       return c.json(badRequest(t("identity.features.users.api.route.auth.method.invalid")), 400);
     }
-    const result = await services.commandHandler({
-      streamId: `identity.user-${userId}`,
-      command: { type: "DisableAuthMethod", authMethod },
-      context: c.get("context"),
-    });
+    const result = await services.switchOffAuthMethod({ userId, authMethod, context: c.get("context") });
+    if (result === "last-method") {
+      const message = t("identity.features.users.api.route.auth.method.last");
+      return c.json({ error: { code: "last_sign_in_method", message } }, 409);
+    }
     return c.json({ id: userId, version: result.version, status: result.state.status });
   });
 

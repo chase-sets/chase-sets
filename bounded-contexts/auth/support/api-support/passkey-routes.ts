@@ -133,7 +133,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       const { status, message } = passkeyRemovalRefusal("session_required");
       return c.json({ error: { code: "session_required", message } }, status);
     }
-    return c.json(await listOwnPasskeys(services, actor.userId));
+    return c.json(await listOwnPasskeys(services, createIdentityMutations(c), actor.userId));
   });
 
   app.post("/passkeys/:id/remove", async (c) => {

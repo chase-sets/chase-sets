@@ -204,6 +204,19 @@ export async function getActiveMembershipForUserAccount(db: PgQueryable, userId:
   return result.rows[0] ?? null;
 }
 
+/** Whether nobody but this User can still act as a platform admin. */
+export async function isOnlyPlatformAdmin(db: PgQueryable, userId: string) {
+  const result = await db.query<{ user_id: string }>(
+    `SELECT DISTINCT memberships.user_id
+     FROM identity_memberships AS memberships
+     JOIN identity_users AS users ON users.user_id = memberships.user_id
+     WHERE memberships.role_key = 'platform-admin'
+       AND memberships.status = 'active'
+       AND users.status = 'active'`,
+  );
+  return result.rows.length === 1 && result.rows[0]?.user_id === userId;
+}
+
 export async function countActiveOwnersForAccount(db: PgQueryable, accountId: string) {
   const result = await db.query<{ count: string | number }>(
     `SELECT COUNT(*) AS count

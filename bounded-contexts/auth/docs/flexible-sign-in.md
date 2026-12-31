@@ -106,7 +106,7 @@ Auth must not call SMS providers directly. Platform worker dispatches notificati
 
 An operator can switch an Authentication Method off for one person. From then on Auth refuses it on every journey, asking Identity's own record of the User (`contact-proof`) before anything changes. A refusal reads like a wrong password, a wrong code, an unknown link or a refused passkey. When Identity does not answer, nobody is signed in.
 
-Proving an email or a phone, accepting an invitation or claiming a guest order never turns a method on again. Setting a password, adding a passkey or linking a login does, when the person is signed in and their Session was started another way. Open Sessions stay: ending them is a separate step.
+Proving an email or a phone, accepting an invitation or claiming a guest order never turns a method on again. Setting a password, adding a passkey or linking a login does, when the person is signed in and their Session was started another way. Open Sessions stay: ending them is a separate step. A method that is switched off does not count as another way to sign in when a passkey is removed.
 
 ## Email Compatibility
 

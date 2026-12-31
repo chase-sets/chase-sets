@@ -352,8 +352,7 @@ export async function linkSocialLogin(
       const linked = prior.socialLoginLinks.some(
         (link) => link.providerName === input.providerName && link.providerSubject === providerSubject,
       );
-      const staysOff =
-        !input.addedWhileSignedIn && switchedOffAuthMethods(userHistory, input.userId).has("social-login");
+      const staysOff = !input.addedWhileSignedIn && switchedOffAuthMethods(userHistory).has("social-login");
       const enable =
         linked || staysOff ? [] : decideUser(prior, { type: "EnableAuthMethod", authMethod: "social-login" });
       const afterEnable = enable.reduce(evolveUser, prior);

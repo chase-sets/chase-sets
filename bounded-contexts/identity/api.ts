@@ -22,6 +22,7 @@ import { parseActionTarget } from "./features/account-management/domain/attempt"
 import {
   type AuthMethodKey,
   formatGrantableRoleKeys,
+  IDENTITY_BOOTSTRAP_USER_ID,
   IdentityDomainError,
   normalizeEmail,
   normalizeLabel,
@@ -40,6 +41,7 @@ import { userRoutes } from "./features/users/api/route";
 import {
   enableAuthMethodUnlessSwitchedOff,
   readSwitchedOffAuthMethods,
+  switchedOffAuthMethods,
 } from "./features/users/api/switched-off-methods";
 import {
   linkSocialLogin,
@@ -947,7 +949,8 @@ async function planPersonalIdentityRegistration(
       userState = verified.reduce(evolveUser, userState);
     }
   }
-  if (args.phone) {
+  // Decided on the version of the User that this is written for.
+  if (args.phone && !switchedOffAuthMethods(user.storedEvents).has("sms-code")) {
     const enabled = decideUser(userState, { type: "EnableAuthMethod", authMethod: "sms-code" });
     userEvents.push(...enabled);
     userState = enabled.reduce(evolveUser, userState);
@@ -1312,7 +1315,11 @@ async function disablePasskeySignInForAuth(
   const result = await services.users.commandHandler({
     streamId: `identity.user-${params.userId}`,
     command: { type: "DisableAuthMethod", authMethod: "passkey" },
-    context: params.context,
+    // As the system, whoever removed it: nobody switched passkeys off.
+    context: {
+      ...params.context,
+      audit: { ...params.context.audit, performedByUserId: IDENTITY_BOOTSTRAP_USER_ID as UserId },
+    },
   });
   return { userId: params.userId, snapshots: [mutationSnapshot("user", params.userId, result)] };
 }

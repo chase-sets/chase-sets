@@ -991,7 +991,6 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User, admin: bool) -> i
                 </ul>
             }
             <form class={Row} method="post" action={action(id)}>
-                <input type="hidden" name={f.intent} value="enable-user-auth-method">
                 <input type="hidden" name={f.user_id} value={&user.user_id}>
                 <label class={Field}>
                     <span>{t.user_detail_auth_method()}</span>
@@ -1001,10 +1000,15 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User, admin: bool) -> i
                         }
                     </select>
                 </label>
-                <button type="submit" class={outline()}>{t.user_detail_enable_auth_method()}</button>
+                <button type="submit" name={f.intent} value="enable-user-auth-method" class={outline()}>
+                    {t.user_detail_enable_auth_method()}
+                </button>
+                <button type="submit" name={f.intent} value="disable-user-auth-method" class={outline()}>
+                    {t.user_detail_disable()}
+                </button>
             </form>
+            <p class={Muted}>{t.user_detail_auth_methods_sessions()}</p>
             if !user.auth_methods.is_empty() {
-                <p class={Muted}>{t.user_detail_auth_methods_sessions()}</p>
                 <div class={Actions}>
                     for method in &user.auth_methods {
                         let label = t.account_disable_auth_method(&access::method(t, method)).to_string();

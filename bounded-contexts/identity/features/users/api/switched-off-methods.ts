@@ -3,24 +3,24 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { UserId } from "@chase-sets/primitives/typed-ids";
 import { IDENTITY_BOOTSTRAP_USER_ID, type AuthMethodKey } from "../../../support/runtime-support/common";
+import type { UserState } from "../domain/domain";
 import type { UserServices } from "./runtime";
 
-const MAX_ENABLE_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 5;
 
 /**
  * The Authentication Methods that somebody switched off for a User, with who
- * did. A method that was never recorded as enabled is not switched off. Nor is
- * `passkey` after the person's own last passkey was removed, which Auth
- * records as the system or as that person: there is nothing left to switch off.
+ * did. `passkey` is not switched off when the person's last passkey was removed,
+ * which Identity records as the system: there is nothing left to switch off.
  */
-export function switchedOffAuthMethods(history: readonly StoredEvent[], userId: string) {
+export function switchedOffAuthMethods(history: readonly StoredEvent[]) {
   const switchedOff = new Map<AuthMethodKey, UserId>();
   for (const event of history) {
     const method = event.payload.authMethod as AuthMethodKey;
     if (event.eventType === "identity.user.auth-method-enabled") switchedOff.delete(method);
     if (event.eventType !== "identity.user.auth-method-disabled") continue;
     const by = event.performedByUserId;
-    if (method === "passkey" && (by === IDENTITY_BOOTSTRAP_USER_ID || by === userId)) continue;
+    if (method === "passkey" && by === IDENTITY_BOOTSTRAP_USER_ID) continue;
     switchedOff.set(method, by);
   }
   return switchedOff;
@@ -31,7 +31,7 @@ const readUser = (eventStore: Pick<EventStore, "readStream">, userId: string) =>
 
 /** From the User's own stream, so it is never behind. */
 export async function readSwitchedOffAuthMethods(eventStore: Pick<EventStore, "readStream">, userId: string) {
-  return switchedOffAuthMethods(await readUser(eventStore, userId), userId);
+  return switchedOffAuthMethods(await readUser(eventStore, userId));
 }
 
 /**
@@ -51,7 +51,7 @@ export async function enableAuthMethodUnlessSwitchedOff(
 ) {
   for (let attempt = 1; ; attempt += 1) {
     const history = await readUser(eventStore, params.userId);
-    const switchedOffBy = switchedOffAuthMethods(history, params.userId).get(params.authMethod);
+    const switchedOffBy = switchedOffAuthMethods(history).get(params.authMethod);
     if (switchedOffBy && !params.mayUndo(switchedOffBy)) return null;
     try {
       return await users.commandHandler({
@@ -61,8 +61,68 @@ export async function enableAuthMethodUnlessSwitchedOff(
         context: params.context,
       });
     } catch (error) {
-      const overtaken = error instanceof Error && "code" in error && error.code === "concurrency_conflict";
-      if (!overtaken || attempt === MAX_ENABLE_ATTEMPTS) throw error;
+      if (!isOvertaken(error) || attempt === MAX_ATTEMPTS) throw error;
+    }
+  }
+}
+
+const isOvertaken = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "concurrency_conflict";
+
+/** The ways a User can sign in as far as Identity knows, which is not whether a host offers them. */
+function workingAuthMethods(user: UserState, switchedOff: ReadonlyMap<AuthMethodKey, UserId>) {
+  const recorded = (method: AuthMethodKey) => user.authMethods.includes(method);
+  const proven = (type: "email" | "phone") =>
+    user.contactMethods.some((contact) => contact.type === type && contact.verifiedAt !== null);
+  const works: Record<AuthMethodKey, boolean> = {
+    password: recorded("password") && user.passwordCredentialId !== null,
+    passkey: recorded("passkey") && user.passkeyCredentialIds.length > 0,
+    "social-login": user.socialLoginLinks.length > 0,
+    "sms-code": recorded("sms-code") && proven("phone"),
+    // Works for everybody who confirmed an address, without being recorded as enabled.
+    "magic-link": proven("email"),
+  };
+  return (Object.keys(works) as AuthMethodKey[]).filter((method) => works[method] && !switchedOff.has(method));
+}
+
+/**
+ * Switches a method off for a User, also one that was never recorded as
+ * enabled. With `keepLast`, answers "last-method" instead when that leaves the
+ * User no way to sign in. The decision and the write are for the same version
+ * of the User.
+ */
+export async function switchOffAuthMethod(
+  eventStore: Pick<EventStore, "readStream">,
+  users: Pick<UserServices, "commandHandler" | "getUserState">,
+  params: Readonly<{
+    userId: string;
+    authMethod: AuthMethodKey;
+    keepLast: boolean;
+    context: EventStoreContext;
+  }>,
+) {
+  const by = params.context.audit.performedByUserId;
+  for (let attempt = 1; ; attempt += 1) {
+    const history = await readUser(eventStore, params.userId);
+    const switchedOff = switchedOffAuthMethods(history);
+    const switchedOffBy = switchedOff.get(params.authMethod);
+    // What the person switched off themselves they can undo, so somebody else's switch-off is recorded on top.
+    const recorded = switchedOffBy !== undefined && (switchedOffBy !== params.userId || by === params.userId);
+    if (params.keepLast && !recorded) {
+      const user = await users.getUserState(params.userId);
+      const others = user && workingAuthMethods(user, switchedOff).filter((method) => method !== params.authMethod);
+      if (others?.length === 0) return "last-method" as const;
+    }
+    try {
+      return await users.commandHandler({
+        streamId: `identity.user-${params.userId}`,
+        expectedVersion: history.length || "no_stream",
+        // Disabling what is off already records nothing.
+        command: { type: recorded ? "DisableAuthMethod" : "SwitchOffAuthMethod", authMethod: params.authMethod },
+        context: params.context,
+      });
+    } catch (error) {
+      if (!isOvertaken(error) || attempt === MAX_ATTEMPTS) throw error;
     }
   }
 }

@@ -8540,7 +8540,15 @@ async fn an_access_records_address_opens_the_team_tab_with_that_records_detail()
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&user=usr_2", Some("access-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    for words in ["<code>usr_2</code>", "Update Profile", r#"value="suspend-user""#] {
+    // Any sign-in method can be disabled, also one that is not on the record.
+    for words in [
+        "<code>usr_2</code>",
+        "Update Profile",
+        r#"value="suspend-user""#,
+        r#"<option value="magic-link">"#,
+        r#"name="intent" value="disable-user-auth-method" class="#,
+        "they stay locked out until you enable it",
+    ] {
         assert!(html.contains(words), "the user's card: {words}: {html}");
     }
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&membership=mem_1", Some("access-admin"))).await;

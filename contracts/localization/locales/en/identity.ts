@@ -440,6 +440,8 @@ export const identityEnglishTranslations = {
   "identity.features.preferences.api.route.validation.failed": "User preferences are invalid.",
   "identity.features.users.api.route.forbidden": "Forbidden.",
   "identity.features.users.api.route.auth.method.invalid": "Auth method is invalid.",
+  "identity.features.users.api.route.auth.method.last":
+    "Nothing was changed. This is the only way left to sign in to this account. Set up another one first.",
   "identity.features.users.api.route.contact.method.in.use": "Another user already has this contact method.",
   "identity.features.users.api.route.user.not.found": "User not found.",
   "identity.features.users.errors.displayName.required": "Display name is required.",
@@ -447,7 +449,7 @@ export const identityEnglishTranslations = {
     "\nCREATE TABLE IF NOT EXISTS identity_users (\n  user_id text PRIMARY KEY,\n  display_name text NOT NULL,\n  given_name text NOT NULL,\n  family_name text NOT NULL,\n  primary_email text NOT NULL,\n  status text NOT NULL,\n  contact_methods jsonb NOT NULL DEFAULT '[]'::jsonb,\n  auth_methods jsonb NOT NULL DEFAULT '[]'::jsonb,\n  password_credential_id text NULL,\n  passkey_credential_ids jsonb NOT NULL DEFAULT '[]'::jsonb,\n  updated_at timestamptz NOT NULL DEFAULT now()\n);\n\nCREATE TABLE IF NOT EXISTS identity_user_emails (\n  email text PRIMARY KEY,\n  user_id text NOT NULL,\n  contact_method_id text NOT NULL,\n  is_verified boolean NOT NULL DEFAULT false,\n  updated_at timestamptz NOT NULL DEFAULT now()\n);",
   "identity.features.users.ui.userDetailPage.auth.methods": "Auth Methods",
   "identity.features.users.ui.userDetailPage.auth.methods.sessions":
-    "Disabling a method stops new sign-ins with it. It does not sign the person out: end their sessions separately.",
+    "Disabling a method stops new sign-ins with it. It does not sign the person out: end their sessions separately. If it is the only way they can sign in, they stay locked out until you enable it or another one. Email links work for everybody with a confirmed address, even when they are not listed here.",
   "identity.features.users.ui.userDetailPage.auth.method": "Auth Method",
   "identity.features.users.ui.userDetailPage.add.contact.method": "Add Contact Method",
   "identity.features.users.ui.userDetailPage.api.key.name": "API Key Name",
