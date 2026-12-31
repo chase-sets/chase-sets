@@ -108,8 +108,9 @@ export function hostRecipe(dockerfile, host) {
     for (const line of instructions.filter((entry) =>
       entry.split(/[\s,]/).some((word) => word.endsWith(`from=${host}`)),
     )) {
-      const file = new RegExp(`^COPY(?: --link)? --from=${host} /(\\S+) /\\S+$`).exec(line)?.[1];
-      if (!FILE.test(file ?? "")) throw new Error(`the Dockerfile uses ${host} for more than its files in /out`);
+      const [, from, file] = /^COPY(?: --link)? --from=(\S+) \/(\S+) \/\S+$/.exec(line) ?? [];
+      if (from !== host || !FILE.test(file ?? ""))
+        throw new Error(`the Dockerfile uses ${host} for more than its files in /out`);
       files.add(file);
     }
   }
