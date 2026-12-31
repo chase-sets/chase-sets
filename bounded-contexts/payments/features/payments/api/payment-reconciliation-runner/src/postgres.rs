@@ -111,23 +111,6 @@ const COMMAND: &str = "Payment reconciliation command failed.";
 const RECORD_REFUSED: Reason = reason("record-refused", COMMAND);
 const RECORD_UNAVAILABLE: Reason = reason("record-unavailable", COMMAND);
 
-/// One leased pass of `payments.reconciliation`. The host names the Stripe account
-/// (`chase_sets_stripe::keep`) and Settlement's database (`contexts::keep`) before the
-/// first.
-///
-/// Of the pass it returns, `due` counts what it found unsettled, `ran` what it left
-/// nothing to do about for now and `acted` those of them it recorded something of.
-/// `failed` names each other one it reached with what keeps it open.
-pub async fn run_payment_reconciliation(
-    interval_ms: i32,
-    target: Endpoint<'_>,
-    control: Endpoint<'_>,
-    owner: &str,
-) -> Result<Done, Error> {
-    let nothing = async |_: &Stripe, _: &dyn Fn() -> bool| Ok(First::default());
-    run_payment_reconciliation_after(interval_ms, target, control, owner, nothing).await
-}
-
 /// What was done before a pass, counted with it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct First {
@@ -138,9 +121,17 @@ pub struct First {
     pub left: Vec<(String, String)>,
 }
 
-/// `run_payment_reconciliation`, with work before it that has no transaction of the pass's own. `first` begins on nothing
-/// more once what it is given says so, and must be safe to be dropped at any await and to be done again: it is given up
-/// where it takes too long. An error of it ends the pass, and what it leaves open does not.
+/// One leased pass of `payments.reconciliation`. The host names the Stripe account
+/// (`chase_sets_stripe::keep`) and Settlement's database (`contexts::keep`) before the
+/// first.
+///
+/// Of the pass it returns, `due` counts what it found unsettled, `ran` what it left
+/// nothing to do about for now and `acted` those of them it recorded something of.
+/// `failed` names each other one it reached with what keeps it open.
+///
+/// `first` is work before the pass that has no transaction of the pass's own. It begins on nothing more once what it
+/// is given says so, and must be safe to be dropped at any await and to be done again: it is given up where it takes
+/// too long. An error of it ends the pass, and what it leaves open does not.
 pub async fn run_payment_reconciliation_after(
     interval_ms: i32,
     target: Endpoint<'_>,

@@ -468,7 +468,7 @@ mod tests {
         for (kind, may_be) in [
             ("payment_intent.succeeded", true),
             ("payment_intent.canceled", true),
-            ("charge.dispute.created", true),
+            ("charge.dispute.created", false),
             ("review.opened", true),
             ("setup_intent.succeeded", false),
             ("payment_method.detached", false),

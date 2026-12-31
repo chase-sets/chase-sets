@@ -29,7 +29,7 @@ const DECLINES: Limit = Limit {
     disabled: true,
 };
 
-/// One leased pass of the job: `run_payment_reconciliation`, with the disputes whose report never arrived first.
+/// One leased pass of the job: `run_payment_reconciliation_after`, with the disputes whose report never arrived first.
 pub async fn run_payment_reconciliation(
     interval_ms: i32,
     target: Endpoint<'_>,

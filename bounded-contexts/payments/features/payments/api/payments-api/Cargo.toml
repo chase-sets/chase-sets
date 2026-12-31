@@ -27,7 +27,11 @@ tracing = "0.1"
 url = "2"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+
+[[example]]
+name = "payments_reconciliation_runner_parity"
+required-features = ["native-postgres"]
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]
