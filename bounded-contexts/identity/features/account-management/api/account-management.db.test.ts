@@ -765,7 +765,9 @@ describeDb("issue-7168 PostgreSQL authority", () => {
         );
       }
       const keyed = door === "keyed-revoke" || door === "keyed-role";
-      return (await request(door.endsWith("role") ? "role" : "revoke", membershipId, { memberships, management, keyed })).ok;
+      return (
+        await request(door.endsWith("role") ? "role" : "revoke", membershipId, { memberships, management, keyed })
+      ).ok;
     }
     function request(
       change: "revoke" | "role" | "reinstate",
@@ -787,11 +789,7 @@ describeDb("issue-7168 PostgreSQL authority", () => {
       app.onError((error, c) => c.json({ error: error.message }, 500));
       app.route(
         "/",
-        membershipRoutes(
-          options.memberships ?? services.memberships,
-          services.accounts,
-          options.management ?? runtime,
-        ),
+        membershipRoutes(options.memberships ?? services.memberships, services.accounts, options.management ?? runtime),
       );
       return app.request(`/${membershipId}/${change}`, {
         method: change === "role" ? "PUT" : "POST",
