@@ -34,7 +34,7 @@
     "src/health/runs.rs": "7f910a66f2f972f59748cde0f4657336cc7f806a114060018169eb8e0983f859",
     "src/health/what_if.rs": "ca2dcfc43b720f173995c60d09203a1213aa580e6035624aac22a193e11a7625",
     "src/history.rs": "65edababdc84ed0cc9f1714af130393afd31c1e7fc5300d77da75508d16b479e",
-    "src/incumbent_tests.rs": "a945cdcdc37c79ff6d4ad40d795294374c6a904e25f47c28c3c75bf94de1be5d",
+    "src/incumbent_tests.rs": "398afa5e84def75da0f4e0b350a436a8ac8f928973843e23795f12cc3b65e6e0",
     "src/jobs.rs": "2e7ec1e9d2ba9c958d39e4d990c01e57e3e94871a0ba7b8654f4684e254b38fd",
     "src/lib.rs": "7cd74ea41e03448899e878f30490e404673c52c484fc702e2467baa51396caaf",
     "src/maker.rs": "70252e790d81349c94e52fb11c990e292c0c3e54a238287b93b42b29c2658efd",

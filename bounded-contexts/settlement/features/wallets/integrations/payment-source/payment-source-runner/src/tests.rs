@@ -306,9 +306,15 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             PROJECTION_TS,
+            "async function readCoverageReservationFromStream(",
+            "async function debitAppliedBalanceCredit(",
+            0xfa96_87bc_947c_2315,
+        ),
+        (
+            PROJECTION_TS,
             "async function debitAppliedBalanceCredit(",
             "",
-            0x046b_1792_b93b_0585,
+            0xee76_4002_8fcd_28da,
         ),
         (
             RISK_TS,
@@ -422,6 +428,7 @@ fn every_statement_is_the_incumbent_text() {
         (&projection, sql::SOURCE, 2),
         (&projection, sql::REFUNDED, 1),
         (&projection, sql::DISPUTED, 1),
+        (&projection, sql::COVERAGE_EVENTS, 1),
         (&projection, sql::REFUND_REQUESTED, 1),
         (&projection, sql::REFUND_ISSUED, 1),
         (&projection, sql::REFUND_FAILED, 1),
@@ -1119,6 +1126,56 @@ fn held(status: &str, refund: Option<&str>) -> Reservation {
 }
 
 /// The outcome of a completed 54.00 refund as one line.
+/// The coverage stream fold used by the payment source projection.
+#[test]
+fn a_coverages_events_say_whether_it_was_reserved_or_refused() {
+    let event = |name: &str, data: Value| {
+        let kind = format!("settlement.protection-coverage.{name}.v1");
+        (kind, with(json!({ "coverageId": "cov_1" }), data))
+    };
+    let reserved = event(
+        "reserved",
+        json!({ "reservedAmount": "40.00", "currencyCode": "usd", "policyVersion": "coverage-1" }),
+    );
+    let settled = event(
+        "settled",
+        json!({ "refundId": "ref_1", "allocation": { "platformFundedAmount": "40.00" } }),
+    );
+    let released = event("released", json!({}));
+    let expired = event("expired", json!({}));
+    let rejected = event("rejected", json!({}));
+    let told = |events: &[&(String, Value)]| {
+        let events: Vec<_> = events.iter().map(|event| (*event).clone()).collect();
+        Reservation::told("cov_1", &events).unwrap()
+    };
+    let left = |status: &str, refund: Option<&str>| {
+        Some(Some(Reservation {
+            reserved: "40.00".into(),
+            status: status.into(),
+            refund: refund.map(Into::into),
+            policy: "coverage-1".into(),
+        }))
+    };
+    assert_eq!(told(&[]), None);
+    assert_eq!(told(&[&rejected]), Some(None));
+    assert_eq!(told(&[&reserved]), left("reserved", None));
+    assert_eq!(told(&[&reserved, &rejected]), left("reserved", None));
+    let consumed = left("settled", Some("ref_1"));
+    assert_eq!(told(&[&reserved, &settled]), consumed);
+    assert_eq!(told(&[&reserved, &settled, &released]), consumed);
+    assert_eq!(told(&[&reserved, &released]), left("released", None));
+    assert_eq!(told(&[&reserved, &expired]), left("expired", None));
+    assert_eq!(told(&[&settled]), None);
+    let damaged = event(
+        "reserved",
+        json!({ "reservedAmount": "forty", "currencyCode": "usd" }),
+    );
+    assert_eq!(
+        Reservation::told("cov_1", &[damaged]),
+        Err(chase_sets_settlement_coverage_command_runner::Stop::Poison)
+    );
+}
+
 fn outcome(by: &Allocation, held: Option<&Reservation>) -> String {
     match decide("rfd_1", by, 5400, &json!(" USD "), held).unwrap() {
         Decision::Allocated {

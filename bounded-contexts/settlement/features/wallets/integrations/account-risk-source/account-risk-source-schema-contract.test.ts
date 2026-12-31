@@ -72,7 +72,7 @@ const migrationIds = [
 // An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
-  "bounded-contexts/settlement/index.ts": "4af94ab968ae19417717efbe5b72fbedac6de472898536f572857dd803d85515",
+  "bounded-contexts/settlement/index.ts": "14c9124e2f42d587e0154b20e236cc4a2742f1accb44a30bf1c9a6198841a246",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
     "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":
