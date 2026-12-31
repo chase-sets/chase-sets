@@ -4,6 +4,8 @@ use flate2::{Crc, Decompress, FlushDecompress, Status};
 
 /// `maxLabelImagePoints`: a page of letter paper has 34 million at 600 to the inch.
 const MOST_POINTS: u64 = 40_000_000;
+/// The bytes of the largest palette.
+const PALETTE: usize = 3 * 256;
 /// How much of a picture is looked at at once.
 const PIECE: usize = 32 * 1024;
 
@@ -150,7 +152,7 @@ pub struct Png {
     pub header: Header,
     /// The chunks that carry its picture.
     pub kept: Vec<u8>,
-    /// Three bytes for each color.
+    /// Three bytes for each color, or more bytes than any palette has.
     pub palette: Vec<u8>,
     /// Whether every row says that it was prepared in one of the five ways there are. Not known of passes.
     pub is_prepared: bool,
@@ -219,13 +221,14 @@ pub fn png(bytes: &[u8]) -> Option<Png> {
         }
     }
     let (header, picture) = picture?;
+    let colors = palette.unwrap_or_default();
     (picture.is_whole && (palette.is_some() || !header.has_palette())).then(|| Png {
         header: Header {
             has_clear,
             ..header
         },
         kept,
-        palette: palette.unwrap_or_default().to_vec(),
+        palette: colors[..colors.len().min(PALETTE + 1)].to_vec(),
         is_prepared: picture.is_prepared,
     })
 }

@@ -6,15 +6,20 @@
 
 use flate2::read::ZlibDecoder;
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     io::Read,
     str,
 };
 
-/// How many objects a document has at most. A label has a few dozen.
+/// How many objects a document has at most, those that another one replaces included. A label has a few dozen.
 const MOST_OBJECTS: usize = 20_000;
 /// How much all its streams of objects say at most.
 const PACKED: usize = 2 * 1024 * 1024;
+/// How much of what objects say is read again at most, by whoever refers to them.
+const AGAIN: usize = 64 * 1024 * 1024;
+/// How far behind a stream its end is looked for. A line's end is there, or nothing.
+const BEHIND: usize = 16;
 /// How deep a value goes at most: as many as the bits of `Nesting`.
 const DEEPEST: u32 = 128;
 
@@ -100,7 +105,7 @@ impl<'a> Words<'a> {
             match byte {
                 b'(' => depth += 1,
                 b')' => depth -= 1,
-                b'\\' => self.at += 1,
+                b'\\' => self.at = (self.at + 1).min(self.bytes.len()),
                 _ => {}
             }
         }
@@ -321,7 +326,13 @@ struct Stored {
 pub struct Document<'a> {
     file: &'a [u8],
     packed: Vec<Vec<u8>>,
+    /// How much more those may say.
+    left: usize,
     objects: HashMap<Id, Stored>,
+    /// How many were found.
+    found: usize,
+    /// How much of what they say may still be read.
+    again: Cell<usize>,
     catalog: Option<Id>,
     has_password: bool,
 }
@@ -357,7 +368,10 @@ impl<'a> Document<'a> {
         let mut document = Self {
             file,
             packed: Vec::new(),
+            left: PACKED,
             objects: HashMap::new(),
+            found: 0,
+            again: Cell::new(AGAIN),
             catalog: None,
             has_password: false,
         };
@@ -383,6 +397,7 @@ impl<'a> Document<'a> {
                         at = to;
                         let kind = entry(inside, "Type").map(|(kind, _)| kind);
                         if kind.is_some_and(|kind| kind.is_name("ObjStm")) {
+                            document.finds()?;
                             document.unpack(inside, &file[from..to])?;
                             continue;
                         }
@@ -407,16 +422,21 @@ impl<'a> Document<'a> {
         self.has_password |= entry(inside, "Encrypt").is_some();
     }
 
+    fn finds(&mut self) -> Option<()> {
+        self.found += 1;
+        (self.found <= MOST_OBJECTS).then_some(())
+    }
+
     /// The last of a number counts.
     fn keep(&mut self, id: Id, stored: Stored) -> Option<()> {
+        self.finds()?;
         self.objects.insert(id, stored);
-        (self.objects.len() <= MOST_OBJECTS).then_some(())
+        Some(())
     }
 
     fn unpack(&mut self, inside: &[u8], content: &[u8]) -> Option<()> {
-        let all = |sum: usize, some: &Vec<u8>| sum + some.len();
-        let left = PACKED - self.packed.iter().fold(0, all);
-        let said = unfiltered(inside, content, left)?;
+        let said = unfiltered(inside, content, self.left)?;
+        self.left -= said.len();
         let count = |name| match entry(inside, name) {
             Some((Value::Number(number), _)) if number >= 0.0 => Some(number as usize),
             _ => None,
@@ -435,13 +455,16 @@ impl<'a> Document<'a> {
                 return None;
             }
         }
-        // Each ends where the next one begins, whatever it says, so none is read as a part of another.
+        // Each ends where the next one begins, whatever it says, so none is read as a part of another. Two that
+        // begin at one place would be.
         members.sort_unstable();
+        if members.windows(2).any(|two| two[0].0 == two[1].0) {
+            return None;
+        }
         let source = u32::try_from(self.packed.len() + 1).ok()?;
         for (place_of, (from, id)) in members.iter().enumerate() {
-            let mut behind = members[place_of..].iter().map(|(at, _)| *at);
-            let to = behind.find(|at| at > from);
-            let to = to.unwrap_or(said.len()).min(said.len());
+            let to = members.get(place_of + 1).map_or(said.len(), |(at, _)| *at);
+            let to = to.min(said.len());
             if *from < to {
                 let said = place(source, *from, to);
                 let stored = Stored {
@@ -471,12 +494,25 @@ impl<'a> Document<'a> {
         })
     }
 
+    /// What an object says as a value. Many may refer to one, so it counts each time.
+    pub fn value<'d>(&self, said: &'d [u8]) -> Option<Value<'d>> {
+        self.spends(said.len())?;
+        Some(Words::of(said).value()?.0)
+    }
+
+    /// None once too much was read again, and from then on.
+    fn spends(&self, bytes: usize) -> Option<()> {
+        let left = self.again.get().saturating_sub(bytes);
+        self.again.set(left);
+        (left > 0).then_some(())
+    }
+
     /// What a value is, where it stands by itself too. What stands there is no reference again.
     fn follow<'d>(&'d self, value: Value<'d>) -> Option<Value<'d>> {
         let Value::Reference(id) = value else {
             return Some(value);
         };
-        let (value, _) = Words::of(self.object(id)?.said).value()?;
+        let value = self.value(self.object(id)?.said)?;
         (!matches!(value, Value::Reference(_))).then_some(value)
     }
 
@@ -532,8 +568,11 @@ impl<'a> Document<'a> {
                 while let Some((kid, _)) = words.value() {
                     if let Value::Reference(kid) = kid
                         && self.objects.contains_key(&kid)
-                        && seen.insert(kid)
                     {
+                        // A page that is there twice is a page more, or never ends.
+                        if !seen.insert(kid) {
+                            return None;
+                        }
                         waiting.push((kid, edges, resources));
                     }
                 }
@@ -549,13 +588,15 @@ impl<'a> Document<'a> {
                 contents: self.contents(entry(inside, "Contents")?.0)?,
             });
         }
-        (!pages.is_empty()).then_some(pages)
+        // One that was not read for want of what is left would be missing.
+        (!pages.is_empty() && self.again.get() > 0).then_some(pages)
     }
 
     fn edges(&self, value: Value<'_>) -> Option<[f64; 4]> {
         let Value::Array(inside) = self.follow(value)? else {
             return None;
         };
+        self.spends(inside.len())?;
         let mut words = Words::of(inside);
         let mut edges = [0.0; 4];
         for edge in &mut edges {
@@ -649,7 +690,8 @@ fn content(file: &[u8], inside: &[u8], at: usize) -> Option<(usize, usize)> {
         && length >= 0.0
         && let Some(to) = from.checked_add(length as usize)
         && let Some(rest) = file.get(to..)
-        && rest[rest.iter().take_while(|byte| is_space(**byte)).count()..].starts_with(END)
+        && let behind = rest.iter().take(BEHIND).take_while(|byte| is_space(**byte))
+        && rest[behind.count()..].starts_with(END)
     {
         return Some((from, to));
     }
@@ -686,7 +728,8 @@ pub fn unfiltered(inside: &[u8], content: &[u8], most: usize) -> Option<Vec<u8>>
     if is_guessed {
         return None;
     }
-    let mut said = Vec::new();
+    // At once, because it would take twice as much where it grew.
+    let mut said = Vec::with_capacity(most + 1);
     let most = most as u64 + 1;
     if is_flat {
         ZlibDecoder::new(content).take(most).read_to_end(&mut said)
@@ -694,5 +737,6 @@ pub fn unfiltered(inside: &[u8], content: &[u8], most: usize) -> Option<Vec<u8>>
         content.take(most).read_to_end(&mut said)
     }
     .ok()?;
+    said.shrink_to_fit();
     ((said.len() as u64) < most).then_some(said)
 }

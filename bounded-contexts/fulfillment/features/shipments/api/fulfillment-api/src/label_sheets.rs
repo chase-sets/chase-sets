@@ -16,13 +16,16 @@ use crate::{
     ship_to,
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, File, coerce, rows::unread};
-use chase_sets_easypost::{EasyPost, document::LARGEST};
+use chase_sets_easypost::{
+    EasyPost,
+    document::{Document, LARGEST},
+};
 use chase_sets_event_store::room;
-use futures_util::{StreamExt, stream};
+use futures_util::future::try_join_all;
 use http::{HeaderName, HeaderValue, StatusCode, header};
 use pdf::{Kind, Missed, Sheet, Size};
 use serde_json::Value;
-use tokio::{sync::Mutex, task::spawn_blocking};
+use tokio::task::spawn_blocking;
 
 /// How much the documents of one sheet may have together.
 const MOST_BYTES: usize = 32 * 1024 * 1024;
@@ -90,35 +93,41 @@ enum Stop {
 }
 
 /// What a sheet takes while it is made. The most it ever took counts until it is answered.
+///
+/// Only whoever makes the sheet asks for room, and never beside something of its own that waits as well: one of
+/// the two could be next in line while nobody goes on with it.
 #[derive(Default)]
-struct Taken(Mutex<[usize; 2]>);
+struct Taken {
+    now: usize,
+    most: usize,
+}
 
 impl Taken {
-    async fn grows(&self, bytes: usize) -> Result<(), Stop> {
-        // One after the other, so that what is asked for next knows what there is already.
-        let mut taken = self.0.lock().await;
-        let [now, most] = &mut *taken;
-        *now += bytes;
-        let more = now.saturating_sub(*most);
-        *most += more;
+    async fn grows(&mut self, bytes: usize) -> Result<(), Stop> {
+        self.now += bytes;
+        let more = self.now.saturating_sub(self.most);
+        self.most += more;
         let made = room::makes(more).await;
         made.map_err(|error| Stop::Failed(error.into()))
     }
 
-    async fn shrinks(&self, bytes: usize) {
-        let [now, _] = &mut *self.0.lock().await;
-        *now = now.saturating_sub(bytes);
+    fn shrinks(&mut self, bytes: usize) {
+        self.now = self.now.saturating_sub(bytes);
     }
 }
 
-async fn read(easypost: &EasyPost, url: &str, taken: &Taken) -> Result<Vec<u8>, Stop> {
-    let document = easypost.document(url).await.map_err(unread_by)?;
-    let most = document.most;
+/// The documents at these addresses, in this order. There is room for all of them before any is read.
+async fn read(easypost: &EasyPost, urls: &[&str], taken: &mut Taken) -> Result<Vec<Vec<u8>>, Stop> {
+    let begun = urls.iter().map(|url| easypost.document(url));
+    let begun = try_join_all(begun).await.map_err(unread_by)?;
+    let most: usize = begun.iter().map(|document| document.most).sum();
     taken.grows(most).await?;
-    let mut bytes = document.read().await.map_err(unread_by)?;
-    bytes.shrink_to_fit();
-    taken.shrinks(most - bytes.len()).await;
-    Ok(bytes)
+    let mut documents = try_join_all(begun.into_iter().map(Document::read))
+        .await
+        .map_err(unread_by)?;
+    documents.iter_mut().for_each(Vec::shrink_to_fit);
+    taken.shrinks(most - documents.iter().map(Vec::len).sum::<usize>());
+    Ok(documents)
 }
 
 fn unread_by(error: chase_sets_easypost::Error) -> Stop {
@@ -126,42 +135,41 @@ fn unread_by(error: chase_sets_easypost::Error) -> Stop {
     Stop::Unavailable
 }
 
-/// Every label at these addresses, in this order.
-async fn sheet(easypost: &EasyPost, size: Size, urls: &[&str]) -> Result<Vec<u8>, Stop> {
-    let taken = Taken::default();
-    // Made at once, though each begins only in its turn: a closure kept in the stream is not `Send` here.
-    let reads: Vec<_> = urls.iter().map(|url| read(easypost, url, &taken)).collect();
-    let mut documents = stream::iter(reads).buffered(AT_ONCE);
+/// Every label at these addresses, in this order, as the parts of one file.
+async fn sheet(easypost: &EasyPost, size: Size, urls: &[&str]) -> Result<Vec<Vec<u8>>, Stop> {
+    let mut taken = Taken::default();
     let mut sheet = Sheet::new(size);
     let mut all = 0;
-    while let Some(bytes) = documents.next().await {
-        let bytes = bytes?;
-        let len = bytes.len();
-        all += len;
+    for urls in urls.chunks(AT_ONCE) {
+        let documents = read(easypost, urls, &mut taken).await?;
+        all += documents.iter().map(Vec::len).sum::<usize>();
         if all > MOST_BYTES {
             return Err(Stop::Unavailable);
         }
-        let kind = Kind::of(&bytes).ok_or(Stop::Unavailable)?;
-        let cost = kind.cost(&bytes);
-        taken.grows(cost).await?;
-        let before = sheet.len();
-        let drawn = spawn_blocking(move || {
-            let drawn = sheet.add(kind, &bytes);
-            (sheet, drawn)
-        });
-        let drawn = drawn.await;
-        let (grown, drawn) =
-            drawn.map_err(|error| Stop::Failed(Failed(format!("a sheet ended: {error}"))))?;
-        if let Err(missed) = drawn {
-            tracing::warn!(?kind, ?missed, "A label's document is not put on a sheet.");
-            return Err(match missed {
-                Missed::Damaged => Stop::Unavailable,
-                Missed::Unread => Stop::Unread,
+        for bytes in documents {
+            let len = bytes.len();
+            let kind = Kind::of(&bytes).ok_or(Stop::Unavailable)?;
+            let cost = kind.cost(&bytes);
+            taken.grows(cost).await?;
+            let before = sheet.takes();
+            let drawn = spawn_blocking(move || {
+                let drawn = sheet.add(kind, &bytes);
+                (sheet, drawn)
             });
+            let drawn = drawn.await;
+            let (grown, drawn) =
+                drawn.map_err(|error| Stop::Failed(Failed(format!("a sheet ended: {error}"))))?;
+            if let Err(missed) = drawn {
+                tracing::warn!(?kind, ?missed, "A label's document is not put on a sheet.");
+                return Err(match missed {
+                    Missed::Damaged => Stop::Unavailable,
+                    Missed::Unread => Stop::Unread,
+                });
+            }
+            sheet = grown;
+            taken.shrinks(len + cost);
+            taken.grows(sheet.takes() - before).await?;
         }
-        sheet = grown;
-        taken.shrinks(len + cost).await;
-        taken.grows(sheet.len() - before).await?;
     }
     Ok(sheet.finish())
 }
@@ -203,14 +211,14 @@ impl Postage<'_> {
         let Some(urls) = urls.collect::<Option<Vec<&str>>>() else {
             return Ok(unavailable());
         };
-        let bytes = match sheet(easypost, asked.size, &urls).await {
-            Ok(bytes) => bytes,
+        let parts = match sheet(easypost, asked.size, &urls).await {
+            Ok(parts) => parts,
             Err(Stop::Unavailable) => return Ok(unavailable()),
             // Nothing was stored or bought, so whoever reads it may answer.
             Err(Stop::Unread) => return Ok(Answer::relayed()),
             Err(Stop::Failed(failed)) => return Err(failed),
         };
-        let mut answer = Answer::file(File::shown("application/pdf", bytes));
+        let mut answer = Answer::file(File::in_parts("application/pdf", parts));
         let name = format!("inline; filename=\"{}\"", asked.name());
         let name = HeaderValue::try_from(name).map_err(|error| Failed(error.to_string()))?;
         answer.headers.extend([

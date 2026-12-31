@@ -60,6 +60,14 @@ pub fn png_cost(bytes: &[u8]) -> usize {
     held + DECODING + bytes.len() + 4 * most_packed(bytes)
 }
 
+/// How much a sheet grows by the image of a PNG at most.
+pub fn png_growth(bytes: &[u8]) -> usize {
+    match whole::header(bytes) {
+        Some(header) if !header.is_shown_as_it_is() => 2 * most_packed(bytes),
+        _ => bytes.len(),
+    }
+}
+
 impl From<png::DecodingError> for Missed {
     fn from(_: png::DecodingError) -> Self {
         Self::Unread
@@ -168,8 +176,8 @@ fn as_it_is(png: Png) -> Result<Image<'static>, Missed> {
 }
 
 /// What is packed, and never more of it than was counted.
-struct Packed {
-    bytes: Vec<u8>,
+pub struct Packed {
+    pub bytes: Vec<u8>,
     most: usize,
 }
 
@@ -188,7 +196,7 @@ impl Write for Packed {
 
 type Packer = ZlibEncoder<Packed>;
 
-fn packer(most: usize) -> Packer {
+pub fn packer(most: usize) -> Packer {
     // At once, because it would take twice as much where it grew.
     let bytes = Vec::with_capacity(most);
     ZlibEncoder::new(Packed { bytes, most }, Compression::default())

@@ -1,5 +1,5 @@
 use super::*;
-use flate2::read::ZlibDecoder;
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use std::io::Read;
 
 /// A PDF of these objects, numbered from 1. Its end names the first as the catalog.
@@ -51,9 +51,13 @@ fn sheet_of(size: Size, documents: &[&[u8]]) -> Result<Vec<u8>, Missed> {
         let kind = Kind::of(document).ok_or(Missed::Damaged)?;
         let before = sheet.len();
         sheet.add(kind, document)?;
-        assert!(sheet.len() - before <= kind.cost(document), "it costs more");
+        assert!(sheet.len() - before <= kind.growth(document), "it is more");
+        assert!(
+            kind.growth(document) <= kind.cost(document),
+            "it costs more"
+        );
     }
-    Ok(sheet.finish())
+    Ok(sheet.finish().concat())
 }
 
 /// What is drawn on each page of a sheet, as this reads any PDF, with the page's sides and what it draws.
@@ -314,8 +318,8 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
         ];
         bytes(&parts, "trailer << /Root 1 0 R >>")
     };
-    assert!(sheet_of(Size::Parcel, &[&times(3)]).is_ok());
-    assert!(sheet_of(Size::Parcel, &[&times(5)]).is_err());
+    assert!(sheet_of(Size::Parcel, &[&times(1)]).is_ok());
+    assert!(sheet_of(Size::Parcel, &[&times(3)]).is_err());
     // More objects than a label has.
     let many: String = (10..30_010).map(|id| format!("{id} 0 ")).collect();
     let about = format!("/Type /ObjStm /N 30000 /First {}", many.len());
@@ -353,6 +357,87 @@ fn a_document_that_asks_for_more_than_it_is_gets_nothing() {
     assert!(sheet_of(Size::Parcel, &[&of(200)]).is_err());
 }
 
+/// Each is short, and would keep whoever goes through it busy for minutes.
+#[test]
+fn a_document_that_leads_to_the_same_again_and_again_is_given_up() {
+    let began = std::time::Instant::now();
+    // A stream of nothing, in many blocks, that a page draws as often as there is room to say so.
+    let blocks = [
+        &[0x78, 1][..],
+        &[0, 0, 0, 0xff, 0xff].repeat(200_000),
+        &[1, 0, 0, 0xff, 0xff, 0, 0, 0, 1],
+    ];
+    let nothing = stream("/Filter /FlateDecode", &blocks.concat());
+    let page = PAGE.replace("4 0 R", &format!("[{}]", "4 0 R ".repeat(100_000)));
+    let parts = [CATALOG, TREE, &page].map(str::as_bytes);
+    let read = bytes(
+        &[parts[0], parts[1], parts[2], &nothing, FONT.as_bytes()],
+        "trailer << /Root 1 0 R >>",
+    );
+    assert!(sheet_of(Size::Parcel, &[&read]).is_err());
+    // Streams that all say they end before one long gap, under one number.
+    let gaps = "9 0 obj << /Length 9 >> stream\n".repeat(15_000) + &" ".repeat(4 << 20);
+    let read = [label(), gaps.into_bytes()].concat();
+    let _ = Document::read(&read);
+    // More of them than a label has objects.
+    let again = "9 0 obj null endobj ".repeat(20_001);
+    assert!(Document::read(&[label(), again.into_bytes()].concat()).is_none());
+    // Pages that all have their sides from one long list, or what is drawn from one that says much.
+    let long = format!("[0 0 288 432 {}]", "0 ".repeat(2_000_000));
+    let kids: String = (10..210).map(|id| format!("{id} 0 R ")).collect();
+    let tree = format!("<< /Kids [{kids}] /MediaBox 3 0 R >>");
+    let pages: String = (10..210)
+        .map(|id| format!("{id} 0 obj << /Contents 4 0 R >> endobj "))
+        .collect();
+    let read = [
+        file(&[CATALOG, &tree, &long, DRAWN, FONT]),
+        pages.clone().into_bytes(),
+    ]
+    .concat();
+    assert!(sheet_of(Size::Parcel, &[&read]).is_err());
+    let drawn = DRAWN.replace(
+        "/Length",
+        &format!("/Note [{}] /Length", "0 ".repeat(2_000_000)),
+    );
+    let tree = tree.replace("3 0 R", "[0 0 288 432]");
+    let read = [
+        file(&[CATALOG, &tree, "null", &drawn, FONT]),
+        pages.into_bytes(),
+    ]
+    .concat();
+    assert!(sheet_of(Size::Parcel, &[&read]).is_err());
+    // An object that says more than is written of any.
+    let font = format!("<< /Widths [{}] >>", "0 ".repeat(300_000));
+    assert!(sheet_of(Size::Parcel, &[&file(&[CATALOG, TREE, PAGE, DRAWN, &font])]).is_err());
+    let took = began.elapsed().as_secs();
+    assert!(took < 30, "it took {took} s");
+}
+
+#[test]
+fn objects_that_are_packed_oddly_are_no_document() {
+    let of = |heads: &str, said: &str| {
+        let about = format!(
+            "/Type /ObjStm /N 2 /First {} /Filter /FlateDecode",
+            heads.len()
+        );
+        let all = packed(format!("{heads}{said}").as_bytes());
+        let more = [b"9 0 obj ", &stream(&about, &all)[..]].concat();
+        Document::read(&[label(), more].concat())
+    };
+    assert!(of("20 0 21 5 ", "null null").is_some());
+    // Two that begin at one place, and a text that ends behind what is there.
+    assert!(of("20 0 21 0 ", "null").is_none());
+    assert!(of("(\\", "null").is_some());
+    assert!(of("20 (\\", "null").is_some());
+}
+
+#[test]
+fn a_page_that_is_there_twice_is_not_left_out() {
+    let tree = TREE.replace("[3 0 R]", "[3 0 R 3 0 R]");
+    let read = file(&[CATALOG, &tree, PAGE, DRAWN, FONT]);
+    assert_eq!(sheet_of(Size::Parcel, &[&read]).err(), Some(Missed::Unread));
+}
+
 #[test]
 fn a_sheet_has_so_many_pages_and_no_more() {
     let label = label();
@@ -361,7 +446,7 @@ fn a_sheet_has_so_many_pages_and_no_more() {
         sheet.add(Kind::Pdf, &label).unwrap();
     }
     assert!(sheet.add(Kind::Pdf, &label).is_err());
-    assert_eq!(drawn(&sheet.finish()).len(), MOST_PAGES);
+    assert_eq!(drawn(&sheet.finish().concat()).len(), MOST_PAGES);
 }
 
 fn image(kind: png::ColorType, depth: png::BitDepth, sides: [u32; 2], points: &[u8]) -> Vec<u8> {
@@ -455,7 +540,7 @@ fn an_image_is_shown_as_it_was_packed() {
     }
     // More colors than its points can name, and one that is cut off.
     let points = chunk(b"IDAT", &packed(&[0; 4]));
-    for colors in [&[0; 9][..], &[0; 5], &[]] {
+    for colors in [&[0; 9][..], &[0; 5], &[], &[0; 3 * 1_000]] {
         let file = png_of([5, 2], [1, 3, 0], &[&chunk(b"PLTE", colors), &points]);
         assert_eq!(images::png(&file).err(), Some(Missed::Unread));
     }

@@ -9,6 +9,7 @@ use corten::{
     http::{Bytes, HeaderValue, IntoResponse, Response, header},
 };
 use futures_util::{Stream, stream};
+use std::iter;
 
 /// What making a chunk takes, with its rows and what is made of them. Measured for the largest one, a
 /// page of Inventory's export.
@@ -21,6 +22,7 @@ pub fn response(answer: Answer, file: File, held: Held, room: Room) -> Response 
         media,
         name,
         first,
+        more,
         rest,
         held: holds,
     } = file;
@@ -28,8 +30,10 @@ pub fn response(answer: Answer, file: File, held: Held, room: Room) -> Response 
     let Ok(name) = name.transpose() else {
         return errors::internal();
     };
-    let kept = held.keep(first.len() + holds);
+    let more_of = more.iter().map(Bytes::len).sum::<usize>();
+    let kept = held.keep(first.len() + more_of + holds);
     let media = match rest {
+        None if !more.is_empty() => Media::stream(media, parts(first, more, kept)),
         None => Media::new(media, counted(first, kept)),
         // The rest holds something of its own, so the room is given back with it.
         Some(rest) if holds > 0 => Media::stream(media, chunks(first, rest, room, Some(kept))),
@@ -57,6 +61,21 @@ fn counted(bytes: Bytes, kept: Kept) -> Bytes {
         }
     }
     Bytes::from_owner(Chunk(bytes, kept))
+}
+
+/// The parts of a file that is there. They hold their room until the last of them is on its way.
+fn parts(
+    first: Bytes,
+    more: Vec<Bytes>,
+    kept: Kept,
+) -> impl Stream<Item = Result<Bytes, String>> + Send + 'static {
+    let parts = iter::once(first).chain(more);
+    // An empty one would say that the body ends.
+    let parts = parts.filter(|part| !part.is_empty()).collect::<Vec<_>>();
+    stream::unfold((parts.into_iter(), kept), async |(mut parts, kept)| {
+        let part = parts.next()?;
+        Some((Ok(part), (parts, kept)))
+    })
 }
 
 /// The chunks of a file, each made once the one before is on its way. Corten logs one that fails and
@@ -93,7 +112,7 @@ fn chunks(
 mod tests {
     use super::*;
     use chase_sets_api_mounts::Failed;
-    use chase_sets_event_store::room::SIZES;
+    use chase_sets_event_store::room::{SIZES, makes};
     use http_body::Body as _;
     use std::{future::poll_fn, pin::pin, time::Duration};
 
@@ -130,6 +149,24 @@ mod tests {
         assert!(!shown.headers().contains_key(header::CONTENT_DISPOSITION));
         assert_eq!(shown.headers()[header::CONTENT_TYPE], "image/png");
         assert_eq!(read(shown).await.as_deref(), Some(&b"a"[..]));
+    }
+
+    #[tokio::test]
+    async fn a_file_in_parts_holds_the_room_of_all_of_them() {
+        let room = Room::new(SIZES, WAIT);
+        let parts = || [vec![b'a'; SIZES.most], Vec::new(), b"b".to_vec()];
+        let whole = sent(File::in_parts("application/pdf", parts()), &room).await;
+        // There is room for one so large, and not for two.
+        let other = async || {
+            room.write(async { makes(SIZES.most).await.is_ok() })
+                .await
+                .0
+        };
+        assert!(!other().await);
+        assert_eq!(read(whole).await, Some(parts().concat()));
+        assert!(other().await);
+        let none = sent(File::in_parts("application/pdf", []), &room).await;
+        assert_eq!(read(none).await.as_deref(), Some(&b""[..]));
     }
 
     #[tokio::test]

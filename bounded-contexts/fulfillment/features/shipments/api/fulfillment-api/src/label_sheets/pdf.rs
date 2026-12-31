@@ -7,16 +7,25 @@ use super::{
     document::{Contents, Document, Id, Page, READING, Value, Word, Words, entries, unfiltered},
     images::{self, Image},
 };
-use flate2::{Compression, write::ZlibEncoder};
 use std::{
     collections::HashMap,
     io::{self, Write},
+    mem,
 };
 
 /// The most pages one sheet has.
 pub const MOST_PAGES: usize = 250;
-/// How much the pages of one document may say that are made of several streams.
-const CONTENT: usize = 4 * 1024 * 1024;
+/// How much the pages of one document may say that are made of several streams, and how much more it may be packed.
+const CONTENT: usize = 2 * 1024 * 1024;
+const PACKING: usize = 16 * 1024;
+/// How much one object may say besides what is in its stream.
+const WRITTEN: usize = 512 * 1024;
+/// What packing and unpacking take, whatever their size.
+const WORKING: usize = 512 * 1024;
+/// What a page of a document takes besides what is drawn on it.
+const PAGE: usize = 1024;
+/// What an object's place and its line in the table at the end take.
+const LISTED: usize = 40;
 /// What an object takes beside what it says, its line in the table at the end included.
 const HEAD: usize = 100;
 /// The most that the page of an image and what says how it is stored take.
@@ -109,8 +118,20 @@ impl Kind {
     /// The most that putting a document on a sheet takes, what the sheet grows by included.
     pub fn cost(self, bytes: &[u8]) -> usize {
         match self {
-            Self::Pdf => READING + CONTENT + most_of(bytes),
-            Self::Png => images::png_cost(bytes),
+            // What pages of several streams say is there twice, and what an object says up to three times while it grows.
+            Self::Pdf => {
+                READING + 2 * CONTENT + PACKING + 3 * WRITTEN + WORKING + self.growth(bytes)
+            }
+            Self::Png => images::png_cost(bytes) + PLACED,
+            Self::Jpeg => self.growth(bytes),
+        }
+    }
+
+    /// The most that a sheet grows by it.
+    fn growth(self, bytes: &[u8]) -> usize {
+        match self {
+            Self::Pdf => most_of(bytes) + MOST_PAGES * PAGE,
+            Self::Png => images::png_growth(bytes) + PLACED,
             Self::Jpeg => bytes.len() + PLACED,
         }
     }
@@ -121,10 +142,13 @@ fn most_of(bytes: &[u8]) -> usize {
     2 * bytes.len() + SPARE
 }
 
-/// A sheet as it grows.
+/// A sheet as it grows. Each label is a part of the file by itself, so none is moved when the next one comes.
 pub struct Sheet {
     size: Size,
-    /// The file so far.
+    parts: Vec<Vec<u8>>,
+    /// How long those are.
+    before: usize,
+    /// The part that is written.
     file: Vec<u8>,
     /// Where each object begins, by its number from 1.
     starts: Vec<usize>,
@@ -139,6 +163,8 @@ impl Sheet {
     pub fn new(size: Size) -> Self {
         let mut sheet = Self {
             size,
+            parts: Vec::new(),
+            before: 0,
             file: Vec::new(),
             starts: vec![0; INFO],
             pages: Vec::new(),
@@ -147,12 +173,25 @@ impl Sheet {
         sheet
             .file
             .extend_from_slice(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
+        sheet.close();
         sheet
     }
 
     /// How large it is by now.
-    pub fn len(&self) -> usize {
-        self.file.len()
+    fn len(&self) -> usize {
+        self.before + self.file.len()
+    }
+
+    /// How much memory it takes by now, and will for its end.
+    pub fn takes(&self) -> usize {
+        self.len() + LISTED * self.starts.len()
+    }
+
+    fn close(&mut self) {
+        let mut part = mem::take(&mut self.file);
+        part.shrink_to_fit();
+        self.before += part.len();
+        self.parts.push(part);
     }
 
     fn number(&mut self) -> usize {
@@ -161,7 +200,7 @@ impl Sheet {
     }
 
     fn object(&mut self, number: usize, value: &[u8]) {
-        self.starts[number - 1] = self.file.len();
+        self.starts[number - 1] = self.len();
         let head = format!("{number} 0 obj\n");
         for part in [head.as_bytes(), value, b"\nendobj\n"] {
             self.file.extend_from_slice(part);
@@ -170,7 +209,7 @@ impl Sheet {
 
     /// `said` is what its dictionary says besides its length.
     fn stream(&mut self, number: usize, said: &[u8], content: &[u8]) {
-        self.starts[number - 1] = self.file.len();
+        self.starts[number - 1] = self.len();
         let head = format!("{number} 0 obj\n<< /Length {} ", content.len());
         let end = b"\nendstream\nendobj\n";
         for part in [head.as_bytes(), said, b">>\nstream\n", content, end] {
@@ -180,11 +219,15 @@ impl Sheet {
 
     /// Puts every page of a document on one of its own. After an error the sheet is of no use.
     pub fn add(&mut self, kind: Kind, bytes: &[u8]) -> Result<(), Missed> {
+        // At once, because it would take twice as much where it grew.
+        self.file.reserve_exact(kind.growth(bytes));
         match kind {
-            Kind::Pdf => Ok(self.document(bytes)?),
-            Kind::Png => self.image(images::png(bytes)?),
-            Kind::Jpeg => self.image(images::jpeg(bytes)?),
+            Kind::Pdf => self.document(bytes)?,
+            Kind::Png => self.image(images::png(bytes)?)?,
+            Kind::Jpeg => self.image(images::jpeg(bytes)?)?,
         }
+        self.close();
+        Ok(())
     }
 
     fn document(&mut self, bytes: &[u8]) -> Result<(), Unreadable> {
@@ -284,7 +327,8 @@ impl Sheet {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Vec<u8> {
+    /// The parts of the file, in their order.
+    pub fn finish(mut self) -> Vec<Vec<u8>> {
         let kids: String = self
             .pages
             .iter()
@@ -300,17 +344,22 @@ impl Sheet {
         let name = self.size.name();
         let info = format!("<< /Title (Labels {name}) /Creator (Chase Sets) >>");
         self.object(INFO, info.as_bytes());
-        let at = self.file.len();
+        let at = self.len();
         let size = self.starts.len() + 1;
-        let mut table = format!("xref\n0 {size}\n0000000000 65535 f \n");
-        for start in &self.starts {
-            table += &format!("{start:010} 00000 n \n");
-        }
-        table += &format!(
+        let table = format!("xref\n0 {size}\n0000000000 65535 f \n");
+        let end = format!(
             "trailer\n<< /Size {size} /Root {CATALOG} 0 R /Info {INFO} 0 R >>\nstartxref\n{at}\n%%EOF\n"
         );
+        let lines = 20 * self.starts.len();
+        self.file.reserve_exact(table.len() + lines + end.len());
         self.file.extend_from_slice(table.as_bytes());
-        self.file
+        for start in &self.starts {
+            let line = format!("{start:010} 00000 n \n");
+            self.file.extend_from_slice(line.as_bytes());
+        }
+        self.file.extend_from_slice(end.as_bytes());
+        self.close();
+        self.parts
     }
 }
 
@@ -365,7 +414,7 @@ impl<'a> Copies<'a> {
         let joined;
         let content = match page.contents {
             Contents::One(object) => {
-                let Some((Value::Dictionary(inside), _)) = Words::of(object.said).value() else {
+                let Some(Value::Dictionary(inside)) = self.document.value(object.said) else {
                     return Err(Unreadable);
                 };
                 for (name, _, written) in entries(inside) {
@@ -392,23 +441,26 @@ impl<'a> Copies<'a> {
     /// What a page of several streams says, in one.
     fn joined(&self, streams: &[u8], left: &mut usize) -> Result<Vec<u8>, Unreadable> {
         let mut words = Words::of(streams);
-        let mut all = ZlibEncoder::new(Vec::new(), Compression::default());
+        let mut all = images::packer(CONTENT + PACKING);
         while !words.is_done() {
+            if *left == 0 {
+                return Err(Unreadable);
+            }
             let Some((Value::Reference(id), _)) = words.value() else {
                 return Err(Unreadable);
             };
             let object = self.document.object(id).ok_or(Unreadable)?;
             let content = object.content.ok_or(Unreadable)?;
-            let Some((Value::Dictionary(inside), _)) = Words::of(object.said).value() else {
+            let Some(Value::Dictionary(inside)) = self.document.value(object.said) else {
                 return Err(Unreadable);
             };
             let said = unfiltered(inside, content, *left).ok_or(Unreadable)?;
-            // An empty one costs something too.
-            *left = left.saturating_sub(said.len() + 64);
+            // One that comes to nothing costs something too.
+            *left = left.saturating_sub(said.len() + content.len() + 64);
             all.write_all(&said)?;
             all.write_all(b"\n")?;
         }
-        Ok(all.finish()?)
+        Ok(all.finish()?.bytes)
     }
 
     fn fits(&self, sheet: &Sheet, more: usize) -> Result<(), Unreadable> {
@@ -426,13 +478,12 @@ impl<'a> Copies<'a> {
                 sheet.object(number, &out);
                 continue;
             };
-            let Some((Value::Dictionary(inside), _)) = Words::of(object.said).value() else {
+            let Some(Value::Dictionary(inside)) = self.document.value(object.said) else {
                 return Err(Unreadable);
             };
             // The sheet says itself how long a stream is.
             for (name, _, written) in entries(inside).filter(|(name, ..)| *name != b"/Length") {
-                out.extend_from_slice(name);
-                out.push(b' ');
+                say(&mut out, name)?;
                 self.write(sheet, written, &mut out)?;
             }
             self.fits(sheet, out.len() + content.len())?;
@@ -458,21 +509,28 @@ impl<'a> Copies<'a> {
                             self.waiting.push((id, number));
                             number
                         });
-                        write!(out, "{number} 0 R")?;
+                        say(out, format!("{number} 0 R").as_bytes())?;
                     }
-                    Some(_) => out.extend_from_slice(b"null"),
-                    None => out.extend_from_slice(word),
+                    Some(_) => say(out, b"null")?,
+                    None => say(out, word)?,
                 },
-                Word::Name(word) | Word::Text(word) | Word::Plain(word) => {
-                    out.extend_from_slice(word);
-                }
-                Word::Open(kind) => out.extend_from_slice(kind.brackets()[0]),
-                Word::Close(kind) => out.extend_from_slice(kind.brackets()[1]),
+                Word::Name(word) | Word::Text(word) | Word::Plain(word) => say(out, word)?,
+                Word::Open(kind) => say(out, kind.brackets()[0])?,
+                Word::Close(kind) => say(out, kind.brackets()[1])?,
             }
-            out.push(b' ');
         }
         Ok(())
     }
+}
+
+/// Adds a word to what an object says, unless that is more than any label's does.
+fn say(out: &mut Vec<u8>, word: &[u8]) -> Result<(), Unreadable> {
+    if out.len() + word.len() >= WRITTEN {
+        return Err(Unreadable);
+    }
+    out.extend_from_slice(word);
+    out.push(b' ');
+    Ok(())
 }
 
 #[cfg(test)]
