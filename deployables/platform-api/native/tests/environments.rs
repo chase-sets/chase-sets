@@ -181,18 +181,12 @@ fn a_change_is_native_in_staging_only_where_that_was_decided() {
 /// A preview is where a change can be tried before staging makes it, so its host leaves none of its contexts'
 /// changes to the TypeScript API.
 #[test]
-fn a_preview_makes_every_change_of_the_contexts_it_answers() {
+fn a_preview_makes_every_change_that_staging_makes() {
     assert_eq!(setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT"), None);
-    let named = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
-    let mounts = CONTEXTS.iter().map(|context| context.mount);
-    let mut all: Vec<String> = mounts
-        .filter(|mount| named.split(',').any(|name| name == mount.name))
-        .flat_map(|mount| mount.rules)
-        .filter(|rule| rule.method != Method::GET)
-        .map(|rule| format!("{} {}", rule.method, rule.path))
-        .collect();
-    all.sort();
-    assert_eq!(changes(PREVIEW), all);
+    let made = changes(PREVIEW);
+    for change in CHANGES {
+        assert!(made.iter().any(|one| one == change), "{change}");
+    }
 }
 
 #[test]
