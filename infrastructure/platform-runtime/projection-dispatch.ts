@@ -200,18 +200,20 @@ export async function rebuiltPositions(
     )
   )
     return undefined;
-  for (const { checkpointKey, status } of members)
-    if (!writerReceiptCurrent(await load(checkpointKey), status.lastGlobalPosition)) return undefined;
+  for (const { checkpointKey, status } of members) {
+    const writer = await load(checkpointKey);
+    if (!writer?.saved || !writerReceiptCurrent(writer, status.lastGlobalPosition)) return undefined;
+  }
   return new Map(members.map(({ checkpointKey, status }) => [checkpointKey, BigInt(status.lastGlobalPosition)]));
 }
 
 /**
  * Whether a subscription's durable writer receipt matches its status: the
  * checkpoint is at the status position and its recovery marker covers it. A
- * checkpoint that has never moved from 0 needs no marker: the status read has already
- * required recovery if events were applied without one, so neither a source with no
- * facts yet nor a crash that truncated the UNLOGGED marker table leaves anything to
- * recover.
+ * checkpoint that no pass has saved yet, or that has never moved from 0, needs no
+ * marker: the status read has already required recovery if events were applied without
+ * one, so neither a source with no facts yet nor a crash that truncated the UNLOGGED
+ * marker table leaves anything to recover.
  */
 export function writerReceiptCurrent(
   writer: Readonly<{ position: string; marker: string | null }> | undefined,
@@ -558,8 +560,8 @@ export function createProjectionDispatch(
         );
       if (
         revision.storedProjectionRevision !== binding.projectionRevision ||
-        !status.initialized ||
         !writer ||
+        status.initialized !== writer.saved ||
         !writerReceiptCurrent(writer, status.lastGlobalPosition)
       )
         refuse();
@@ -631,6 +633,7 @@ export function createProjectionDispatch(
     const priorToken = before.writer.token === null ? 0n : BigInt(before.writer.token);
     if (
       reply.kind !== "applied" ||
+      (before.writer.saved && !after.writer.saved) ||
       reply.checkpoint !== after.position ||
       reply.fencingToken <= lastToken ||
       reply.fencingToken <= priorToken ||

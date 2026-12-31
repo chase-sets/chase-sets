@@ -6,7 +6,11 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { parseEnv } from "node:util";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { bootstrapContextDatabase, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  rebuildProjectionGroup,
+  syncProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -127,6 +131,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   let directory: string;
   let urls: Readonly<Record<string, string>>;
   let environment: Record<string, string>;
+  /** What gives the host each context's database. */
+  let bindings: Readonly<Record<string, Readonly<Record<string, string>>>>;
   let pools: Readonly<Record<string, PgTransactionalPool>>;
   /** Stands for a worker of the TypeScript runtime, in this process. */
   let runtime: ReturnType<typeof composeRuntime>;
@@ -216,8 +222,8 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     }
   }
 
-  const pod = async (id: string, scheduler: "native" | "off") => {
-    const settings = { WORKER_NATIVE_SCHEDULER: scheduler, WORKER_NATIVE_TURNS: turns };
+  const pod = async (id: string, scheduler: "native" | "off", more: Readonly<Record<string, string>> = {}) => {
+    const settings = { WORKER_NATIVE_SCHEDULER: scheduler, WORKER_NATIVE_TURNS: turns, ...more };
     const started = new Pod(id, await freePort(), settings);
     await started.ready();
     expect((await started.lines("native-schedule.started")).length).toBe(scheduler === "native" ? 1 : 0);
@@ -616,16 +622,17 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       string,
       string
     >;
+    bindings = Object.fromEntries(
+      contextNames.map((key) => [key, { [variable("BOOTSTRAP_DATABASE_URL_", key)]: verified(urls[key]!) }]),
+    );
     environment = {
       ...Object.fromEntries(["PATH", "HOME", "TMPDIR"].map((key) => [key, process.env[key] ?? ""])),
       // All but the databases, which are a development stack's.
       ...Object.fromEntries(Object.entries(example).filter(([key]) => !key.includes("DATABASE"))),
       ...Object.fromEntries(contextNames.map((key) => [variable("DATABASE_URL_", key), local(urls[key]!)])),
-      ...Object.fromEntries(
-        ["catalog", "discovery", ...groupNames.map((group) => groups[group].context)].map((key) => [
-          variable("BOOTSTRAP_DATABASE_URL_", key),
-          verified(urls[key]!),
-        ]),
+      ...Object.assign(
+        {},
+        ...["catalog", "discovery", ...groupNames.map((group) => groups[group].context)].map((key) => bindings[key]),
       ),
       PLATFORM_CONTROL_DATABASE_URL: local(urls.control!),
       PLATFORM_WORK_SIGNAL_DATABASE_URL: local(urls.control!),
@@ -1299,6 +1306,218 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
           numbers.receipts.length + " receipts",
         ].join(", "),
       );
+    }
+  });
+
+  const accounts = {
+    projection: "checkout-seller-accounts-projection",
+    added: "checkout-seller-accounts-projection:identity:v2",
+  };
+  const generation = async (context: string, projection: string) =>
+    (
+      await rowsOf<{ state: string; active: string; rebuilding: string | null }>(
+        pools[context]!,
+        "SELECT state, active_generation AS active, rebuilding_generation AS rebuilding FROM event_projection_group_generations WHERE projection_name = $1",
+        [projection],
+      )
+    )[0];
+  const stored = (context: string, projection: string) =>
+    rowsOf<{ key: string; at: string; marker: string | null }>(
+      pools[context]!,
+      "SELECT c.checkpoint_key AS key, c.last_global_position AS at, m.last_global_position AS marker FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers m ON m.projection_kind = 'subscription' AND m.projection_key = c.checkpoint_key WHERE c.projection_name = $1 ORDER BY c.subscription_version, c.checkpoint_key",
+      [projection],
+    );
+  const applied = (context: string, keys: readonly string[]) =>
+    rowsOf<{ key: string; count: number }>(
+      pools[context]!,
+      "SELECT projection_key AS key, count(*)::int FROM event_subscription_applications WHERE projection_key = ANY($1) AND status = 'applied' GROUP BY projection_key ORDER BY projection_key COLLATE \"C\"",
+      [keys],
+    );
+  /** Leaves what is stored of these subscriptions under another version alone. Their keys there. */
+  const outdate = (context: string, keys: readonly string[], version: number) =>
+    withPgTransaction(pools[context]!, async (db) => {
+      const older: string[] = [];
+      for (const key of keys) {
+        const name = key.replace(/:v\d+$/u, ":v" + version);
+        await db.query(
+          "UPDATE event_subscription_checkpoints SET checkpoint_key = $2, subscription_version = $3 WHERE checkpoint_key = $1",
+          [key, name, version],
+        );
+        for (const table of ["event_projection_recovery_markers", "event_subscription_applications"])
+          await db.query("UPDATE " + table + " SET projection_key = $2 WHERE projection_key = $1", [key, name]);
+        older.push(name);
+      }
+      return older;
+    });
+  const withAccounts = () => ({
+    ...bindings.checkout,
+    ...bindings.marketplace,
+    WORKER_NATIVE_PROJECTION_GROUPS: [...groupNames, "seller-accounts"].join(","),
+  });
+
+  step("a raised version and an added source start from the first event, and only lost rows are rebuilt", async () => {
+    const more = withAccounts();
+    const generations = async () => ({
+      waitlist: await generation(groups.waitlist.context, groups.waitlist.projection),
+      "user-preferences": await generation(groups["user-preferences"].context, groups["user-preferences"].projection),
+      accounts: await generation("checkout", accounts.projection),
+    });
+    const { checkpoint: raised, projection } = groups.waitlist;
+    const { checkpoint: lost, table } = groups["user-preferences"];
+    for (const [i, scheduler] of (["native", "off"] as const).entries()) {
+      const before = await generations();
+      expect(Object.values(before).map((row) => row?.state)).toEqual(["active", "active", "active"]);
+      const rows = { waitlist: await content("waitlist"), "user-preferences": await content("user-preferences") };
+      const ends = { waitlist: await checkpoint("waitlist"), "user-preferences": await checkpoint("user-preferences") };
+      const [source, ...others] = (await stored("checkout", accounts.projection)).filter(
+        (row) => row.key === accounts.added,
+      );
+      expect([Number(source!.at) > 0, others.length]).toEqual([true, 0]);
+
+      // As a release that raises the version finds them: every row is there under the version before.
+      const [older] = await outdate(groups.waitlist.context, [raised], 90 + i);
+      // As one that adds a source to a group finds it: the other source's row alone.
+      await pools.checkout!.query("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key = $1", [
+        accounts.added,
+      ]);
+      await pools.checkout!.query("DELETE FROM event_projection_recovery_markers WHERE projection_key = $1", [
+        accounts.added,
+      ]);
+      // As a crash before the first saved checkpoint leaves them: the events count as applied, their rows are gone.
+      await poolOf("user-preferences").query("TRUNCATE " + table);
+      await poolOf("user-preferences").query("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key = $1", [
+        lost,
+      ]);
+      await poolOf("user-preferences").query(
+        "DELETE FROM event_projection_recovery_markers WHERE projection_key = $1",
+        [lost],
+      );
+
+      const worker = await pod("raised-" + scheduler, scheduler, more);
+      for (const group of groupNames) await level(group, ends[group].position, 120_000);
+      await until("the added source to be level", 60_000, async () =>
+        (await stored("checkout", accounts.projection)).some(
+          (row) => row.key === accounts.added && Number(row.at) >= Number(source!.at),
+        ),
+      );
+      const after = await until("the lost rows to be rebuilt", 60_000, async () => {
+        const now = await generations();
+        return now["user-preferences"]?.state === "active" && now;
+      });
+      expect(after.waitlist, scheduler).toEqual(before.waitlist);
+      expect(after.accounts, scheduler).toEqual(before.accounts);
+      expect(Number(after["user-preferences"]!.active)).toBeGreaterThan(Number(before["user-preferences"]!.active));
+      for (const group of groupNames) expect(await content(group), scheduler + " " + group).toEqual(rows[group]);
+      expect(await applied(groups.waitlist.context, [raised, older!])).toEqual(
+        [raised, older].map((key) => ({ key, count: appended.waitlist.length })),
+      );
+      const kept = await stored(groups.waitlist.context, projection);
+      expect(kept.map((row) => row.key)).toContain(older);
+      for (const row of [...kept, ...(await stored("checkout", accounts.projection))])
+        expect(row.marker, scheduler + " " + row.key).toBe(row.at);
+      for (const each of ["waitlist", "seller-accounts"])
+        expect(await worker.lines("discovery-" + each + "-host.pass_unconfirmed"), scheduler).toEqual([]);
+      expect(await worker.signal("SIGTERM")).toBe(0);
+    }
+
+    // A marker that has moved says that this checkpoint had: nobody can tell what else is gone.
+    const { position: last } = await checkpoint("waitlist");
+    const rows = await content("waitlist");
+    await poolOf("waitlist").query("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key = $1", [raised]);
+    const written = await writes("waitlist");
+    for (const scheduler of ["native", "off"] as const) {
+      const refusing = await pod("refused-" + scheduler, scheduler, more);
+      await until("the group to be refused", 60_000, async () =>
+        (await refusing.lines("discovery-waitlist-host.pass_unconfirmed")).some((line) => line.cause === "refused"),
+      );
+      expect((await stored(groups.waitlist.context, projection)).map((row) => row.key)).not.toContain(raised);
+      expect(await writes("waitlist"), scheduler).toBe(written);
+      expect(await refusing.signal("SIGTERM")).toBe(0);
+    }
+    await rebuildProjectionGroup(incumbent("waitlist"));
+    const repaired = await pod("repaired", "native", more);
+    await level("waitlist", Math.max(last, await append("waitlist")));
+    expect((await content("waitlist")).slice(0, rows.length)).toEqual(rows);
+    expect(await repaired.lines("discovery-waitlist-host.pass_unconfirmed")).toEqual([]);
+    expect(await repaired.signal("SIGTERM")).toBe(0);
+  });
+
+  step("every source of a group starts from the first event when a release raises them all", async () => {
+    const more = withAccounts();
+    const sources = [accounts.added, accounts.projection + ":marketplace:v2"];
+    const put = async (
+      source: "identity" | "marketplace",
+      streamId: string,
+      events: readonly { eventType: string; payload: JsonObject }[],
+    ) => {
+      const facts = await createPostgresEventStore({ pool: pools[source]! }).appendToStream({
+        streamId,
+        expectedVersion: "any",
+        context,
+        events: [...events],
+      });
+      return Number(facts.at(-1)!.globalPosition);
+    };
+    const accountEvents = [
+      { eventType: "identity.account.created", payload: { accountId: "acc_several", displayName: "Several" } },
+      { eventType: "identity.account.profile-updated", payload: { displayName: "Several Sources" } },
+    ];
+    const reviewEvents = [
+      {
+        eventType: "marketplace.review.submitted",
+        payload: {
+          reviewId: "rev_several",
+          orderId: "ord_several",
+          subjectAccountId: "acc_several",
+          authorRole: "buyer",
+          rating: 5,
+          submittedAt: "2026-12-02T00:00:00Z",
+        },
+      },
+    ];
+    const ends = [
+      await put("identity", "identity.account-acc_several", accountEvents),
+      await put("marketplace", "marketplace.review-rev_several", reviewEvents),
+    ];
+    const counts = [accountEvents.length, reviewEvents.length];
+    const bothLevel = () =>
+      until("both sources to be level", 60_000, async () => {
+        const now = await stored("checkout", accounts.projection);
+        return sources.every((key, i) => now.some((row) => row.key === key && Number(row.at) >= ends[i]!));
+      });
+    const sellers = async () =>
+      Promise.all(
+        ["checkout_seller_accounts", "checkout_seller_account_reviews"].map((table) =>
+          rowsOf<{ content: unknown }>(
+            pools.checkout!,
+            "SELECT to_jsonb(r) AS content FROM " +
+              table +
+              " r WHERE to_jsonb(r)::text LIKE '%acc_several%' ORDER BY 1",
+          ),
+        ),
+      );
+    const first = await pod("several", "native", more);
+    await bothLevel();
+    expect(await first.signal("SIGTERM")).toBe(0);
+    const shown = await sellers();
+    expect(shown.map((rows) => rows.length)).toEqual([1, 1]);
+    for (const [i, scheduler] of (["native", "off"] as const).entries()) {
+      const before = await generation("checkout", accounts.projection);
+      const older = await outdate("checkout", sources, 80 + i);
+      const worker = await pod("several-" + scheduler, scheduler, more);
+      await bothLevel();
+      expect(await generation("checkout", accounts.projection), scheduler).toEqual(before);
+      expect(await applied("checkout", [...sources, ...older]), scheduler).toEqual(
+        [sources, older]
+          .flatMap((keys) => keys.map((key, at) => ({ key, count: counts[at] })))
+          .sort((a, b) => (a.key < b.key ? -1 : 1)),
+      );
+      expect(await sellers(), scheduler).toEqual(shown);
+      const kept = await stored("checkout", accounts.projection);
+      expect(kept.map((row) => row.key)).toEqual(expect.arrayContaining([...sources, ...older]));
+      for (const row of kept) expect(row.marker, scheduler + " " + row.key).toBe(row.at);
+      expect(await worker.lines("discovery-seller-accounts-host.pass_unconfirmed"), scheduler).toEqual([]);
+      expect(await worker.signal("SIGTERM")).toBe(0);
     }
   });
 });
