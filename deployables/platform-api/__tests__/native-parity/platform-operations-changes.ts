@@ -234,7 +234,6 @@ export async function readAfterWrite(bench: Bench) {
 /** What people and operators write, which the TypeScript API does, is read at either one. */
 export async function written(bench: Bench) {
   const { compare, at } = bench;
-  const relay = { relayed: true };
   const post = (path: string, caller: "owner" | typeof operator, body: unknown) =>
     at(path, caller, { method: "POST", body });
   const about = (workflow: string) => ({ workflow, sourceRoutePath: "/", relatedEntities: [] });
@@ -251,7 +250,7 @@ export async function written(bench: Bench) {
   const dismissal = { action: "dismiss", note: theirWords };
   await compare.same("an action", 200, post(`${paths.reported}/listing/lst_undisposed/actions`, operator, dismissal));
   const taken = { action: "acknowledge", note: theirWords };
-  await compare.same("another action", 200, post(`${paths.alerts}/rsk_none/actions`, operator, taken), relay);
+  await compare.same("another action", 200, post(`${paths.alerts}/rsk_none/actions`, operator, taken));
   await bench.sync();
   for (const [query, reason] of [
     ["workflow=inventory-adjust", "recent-submission"],
@@ -310,8 +309,6 @@ export async function relayed(bench: Bench) {
     ["the help pages with a slash at their end", 404, at(`${paths.docs}/`, operator)],
     ["one help page", 404, at(`${paths.docs}/en/page/policy`, operator)],
     ["the connections of a provider, by a seller", 403, at("platform/provider-connections", "owner")],
-    ["an action nobody knows", 400, at(`${paths.alerts}/rsk_b/actions`, operator, { method: "POST", body: {} })],
-    ["an action, by a seller", 403, at(`${paths.alerts}/rsk_b/actions`, "owner", { method: "POST", body: {} })],
     [
       "a report that is taken back",
       404,

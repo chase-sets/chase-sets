@@ -2019,6 +2019,35 @@ describe("Discovery category host configuration", () => {
     });
   });
 
+  it("tells the host how to send its log lines only when it is to send them", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const telemetry = {
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318",
+      OTEL_SERVICE_NAME: "platform-worker-native",
+    };
+    const start = async (told?: typeof telemetry) => {
+      const host = await startDiscoveryCategoryHost({
+        urls,
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        environment: { ...telemetry, DEPLOYMENT_ENVIRONMENT: "production" },
+        ...(told ? { telemetry: told } : {}),
+      });
+      const stopping = host.stop();
+      children.at(-1)!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+      return children.at(-1)!.env;
+    };
+    const without = await start();
+    expect(Object.keys(without).filter((name) => name.startsWith("OTEL_"))).toEqual([]);
+    expect(Object.fromEntries(Object.entries(await start(telemetry)).filter(([name]) => !(name in without)))).toEqual(
+      telemetry,
+    );
+  });
+
   it("gives the host this worker's owner id and pooled control plane only with the schedule", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
@@ -5100,7 +5129,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, name, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.catalogPictures ? { catalogPictures: input.catalogPictures } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}), ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}), ...(idle ? { idle } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.catalogPictures ? { catalogPictures: input.catalogPictures } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.ebay ? { ebay: input.ebay } : {}), ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }), ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}), ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}), ...(idle ? { idle } : {}), ...(input.telemetry ? { telemetry: input.telemetry } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, ...(selected ? { schedule: selected } : {}), urls: input.urls, logger: input.logger, admission: { ...admission,",

@@ -725,7 +725,7 @@ describe("a release's hosts", () => {
         host: "api-host",
         digest,
         reason: "main has no artifact for it",
-        waited: "waited 480 s for run 70 to compile it, until the time limit was reached",
+        waited: "waited 600 s for run 70 to compile it, until the time limit was reached",
       });
       expect(seconds * 1000).toBe(WAIT_LIMIT_MS);
     });
@@ -870,7 +870,7 @@ describe("the workflows", () => {
     expect(look).toMatchObject({ if: "inputs.staging_recovery_only != true", "continue-on-error": true });
     // Room for the wait and the downloads, and a build that still has its 30 minutes after the longest wait.
     expect(look["timeout-minutes"] * 60_000).toBeGreaterThanOrEqual(WAIT_LIMIT_MS + 2 * 60_000);
-    expect(look["timeout-minutes"]).toBeLessThanOrEqual(11);
+    expect(look["timeout-minutes"]).toBeLessThanOrEqual(13);
     expect(job["timeout-minutes"] * 60_000).toBe(WAIT_LIMIT_MS + 30 * 60_000);
     expect(look.env).toEqual({
       GITHUB_TOKEN: "${{ github.token }}",
