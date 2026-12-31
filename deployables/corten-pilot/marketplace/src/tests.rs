@@ -1738,9 +1738,10 @@ const CHECKOUT_SESSIONS: &str = "/api/marketplace/account/checkout-sessions/";
 /// started with other details.
 ///
 /// Pay now with a card the page took (a `confirmationTokenId`): `chk_3ds`'s issuer asks for 3-D
-/// Secure, `chk_declined`'s card is declined, and `chk_startlost`'s Payments cannot tell whether
-/// it started (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a
-/// session's payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
+/// Secure, `chk_declined`'s card is declined, `chk_notsent`'s payment is refused without a reason
+/// (`payment_creation_rejected`), and `chk_startlost`'s Payments cannot tell whether it started
+/// (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a session's
+/// payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
 /// Pay now went and `chk_ordered_paid`; `chk_ordered_unsure` cannot tell; any other has none.
 ///
 /// `chk_cart_2x1` was started from a cart of two and one (`cart_version`): once the cart holds
@@ -2021,6 +2022,9 @@ fn checkout_sessions(
             json!({ "payment_id": "pay_1", "payment_authentication_url": "https://hooks.stripe.com/3d_secure_2/authenticate/pay_1" }),
         ),
         "confirm" if id == "chk_declined" => refusal(StatusCode::BAD_REQUEST, "payment_declined", "Your card was declined."),
+        "confirm" if id == "chk_notsent" => {
+            refusal(StatusCode::CONFLICT, "payment_creation_rejected", "Payment creation was rejected.")
+        }
         "confirm" if id == "chk_startlost" => refusal(StatusCode::CONFLICT, "payment_start_ambiguous", "Payment is in progress."),
         // Confirm made the order, but Payments could not see it yet (Checkout's 409 with the
         // metadata of the writes it made, `paymentStartPendingFromMissingOrder`).
@@ -2338,6 +2342,21 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         "pay_bank" | "pay_bank_new" => {
             payment["payment_method_category"] = json!("bank-account");
             payment["order_ids"] = json!([if id == "pay_bank" { "ord_bank" } else { "ord_pay" }]);
+        }
+        // Paid from a bank account the buyer typed in, which waits for its small deposits: two told by
+        // their amounts, or one told by its code, with no day named. `pay_deposits_bad` names no page
+        // a browser may open.
+        "pay_deposits" | "pay_deposit_code" | "pay_deposits_bad" => {
+            payment["payment_method_category"] = json!("bank-account");
+            payment["order_ids"] = json!(["ord_bank"]);
+            payment["processor_status"] = json!("requires_action");
+            let code = id == "pay_deposit_code";
+            payment["buyer_action"] = json!({
+                "kind": "confirm-bank-deposits",
+                "deposit_type": if code { "descriptor-code" } else { "amounts" },
+                "arrives_at": if code { json!(null) } else { json!("2026-11-02T12:00:00.000Z") },
+                "url": if id == "pay_deposits_bad" { "javascript:alert(1)" } else { "https://payments.stripe.com/microdeposit/pi_1" },
+            });
         }
         // By card for orders whose deadlines differ, one of them unreadable, retried before Ordering
         // heard of it, cancelled, or with its time to pay over.
@@ -26367,6 +26386,15 @@ async fn pay_now_with_a_new_card_goes_to_the_issuers_check_or_says_it_was_declin
     let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_declined", "payer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Your card was declined."), "{html}");
+
+    // Payments refused to make the payment and gave no reason a buyer can use: the page says what
+    // that means for them, and takes a card again.
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_notsent", "payer", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Your payment didn’t go through and nothing was charged."), "{html}");
+    assert!(!words.contains("Payment creation was rejected"), "{html}");
+    assert!(html.contains("card-entry-part"), "{html}");
 }
 
 #[tokio::test]
@@ -26466,6 +26494,33 @@ async fn a_payments_deadline_is_the_one_its_orders_are_cancelled_at() {
     let pilot = Pilot::new().await;
     pilot.send(get("/account/payments/pay_paid", Some("payer"))).await;
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.starts_with(PURCHASES_API)));
+}
+
+#[tokio::test]
+async fn a_payment_from_a_typed_in_bank_account_asks_for_its_deposits_and_not_for_the_payment_again() {
+    let pilot = Pilot::new().await;
+    for (payment, how, day) in [
+        ("pay_deposits", "enter their amounts on Stripe’s page", Some("Expected by Nov 2, 2026.")),
+        ("pay_deposit_code", "enter the code from its description", None),
+    ] {
+        let account = pilot.send(get(&format!("/account/payments/{payment}"), Some("payer"))).await;
+        let guest = pilot.send(as_guest(Method::GET, &format!("/checkout/payments/{payment}"), "")).await;
+        for (status, _, html) in [account, guest] {
+            assert_eq!(status, StatusCode::OK, "{payment}: {html}");
+            let page = text(&html);
+            assert!(page.contains("Confirm your bank account") && page.contains(how), "{payment}: {page}");
+            assert!(page.contains("Waiting for you to confirm your bank account"), "{payment}: {page}");
+            assert!(html.contains(r#"href="https://payments.stripe.com/microdeposit/pi_1""#), "{payment}: {html}");
+            assert!(!html.contains("data-payment-entry"), "{payment} is already made: {html}");
+            match day {
+                Some(day) => assert!(page.contains(day), "{payment}: {page}"),
+                None => assert!(!page.contains("Expected by"), "{payment}: {page}"),
+            }
+        }
+    }
+    // An address that is not a web page is never a link.
+    let (_, _, html) = pilot.send(get("/account/payments/pay_deposits_bad", Some("payer"))).await;
+    assert!(!html.contains("javascript:alert"), "{html}");
 }
 
 /// A GET of a payment's status part as the runtime sends it (`corten: action`), for `session`.

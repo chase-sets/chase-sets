@@ -35,6 +35,7 @@ import {
   type SourceObservationPromotionPreview,
   type SourceObservationReapplyPreview,
 } from "../read-model/queries";
+import type { ProfileLifecycleBlockingJobs } from "../read-model/profile-lifecycle-blocking-jobs";
 import {
   type CatalogMergeCandidateMatchExclusion,
   type CatalogMergeCandidateMatchResult,
@@ -933,6 +934,11 @@ export type CatalogIntegrationEngineServices = Readonly<{
     operation: CatalogAdminRollbackRetirementImpactSummaryReadModel["operation"];
     context?: EventStoreContext | null;
   }) => Promise<CatalogAdminRollbackRetirementImpactSummaryReadModel>;
+  /** What the lifecycle commands refuse on, and the preview above reports. */
+  listProfileLifecycleBlockingJobs: (input: {
+    providerKey: string;
+    context: EventStoreContext | null;
+  }) => Promise<ProfileLifecycleBlockingJobs>;
   getCatalogIntegrationControlPlaneReadiness: () => Promise<CatalogIntegrationControlPlaneReadiness>;
   getCatalogIntegrationRolloutControls: () => CatalogIntegrationRolloutControlSnapshot;
   assertCatalogIntegrationRolloutAllowed: CatalogIntegrationRolloutControlPolicy["assertAllowed"];

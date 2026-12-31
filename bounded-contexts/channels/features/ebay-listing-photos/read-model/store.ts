@@ -196,10 +196,13 @@ export const failPhotos = (db: PgQueryable, claim: PhotoClaim, reason: PhotoFail
 export const postponePhotos = (db: PgQueryable, claim: PhotoClaim, seconds: number) =>
   change(db, claim, "lease_id=NULL,due_at=now()+make_interval(secs=>$4)", [seconds]);
 
+/** What a seller asked for this long ago is no longer kept. */
+export const oldPhotosSql = "photos.asked_at<now()-interval '90 days'";
+
 /** Removes what belongs to a connection that has ended or a card nobody kept, and old results. */
 export async function forgetPhotos(db: PgQueryable) {
   await db.query(
-    `DELETE FROM channels_ebay_listing_photos photos WHERE photos.asked_at<now()-interval '90 days'
+    `DELETE FROM channels_ebay_listing_photos photos WHERE ${oldPhotosSql}
      OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
        WHERE binding.current_connection_id=photos.connection_id)
      OR (photos.draft_id IS NULL AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_stock stock
