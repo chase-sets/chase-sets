@@ -1048,22 +1048,12 @@ function executeAdvisoryMarker(protocol = "legacy", exit = 0) {
 }
 
 describe("operator inputs before shell parsing (#8993)", () => {
-  it("reproduces the frozen Compose line-oriented guard bypass without provider effects", () => {
+  it("refuses a Compose target SHA with a second line", () => {
     const block = operatorBlocks.find((entry) => entry.file === "platform-compose-boot-smoke.yml");
-    const old = parse(
-      execFileSync("git", ["show", `595ea3a666b4a9c92a66cd1b5136230e132277f3:.github/workflows/${block.file}`], {
-        encoding: "utf8",
-      }),
-    );
-    const run = old.jobs.verify.steps.find((step) => step.name === block.step).run;
-    const overrides = { TARGET_SHA: `${operatorSha}\n-e` };
-    const baseline = executeOperatorBlock(block, overrides, run);
-    expect(baseline.status, baseline.output).toBe(0);
-    expect(baseline.trace).toContain(`${operatorSha}\n-e`);
-    const candidate = executeOperatorBlock(block, overrides);
-    expect(candidate.status).toBe(1);
-    expect(candidate.output).toContain("target_sha must be a lowercase 40-character");
-    expect(candidate.trace).toBe("");
+    const result = executeOperatorBlock(block, { TARGET_SHA: `${operatorSha}\n-e` });
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("target_sha must be a lowercase 40-character");
+    expect(result.trace).toBe("");
   });
 
   it("inventories every named run/env occurrence, including the earlier echo and optional condition", () => {

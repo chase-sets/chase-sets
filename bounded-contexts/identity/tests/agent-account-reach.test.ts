@@ -89,6 +89,8 @@ function createServices() {
   }));
   return {
     commandHandler,
+    enableOwnAuthMethod: commandHandler,
+    switchOffAuthMethod: commandHandler,
     getHome: vi.fn(async (_query: unknown) => ({})),
     getAccount: oneRow(),
     getUserAccountLink: oneRow(),
@@ -102,6 +104,7 @@ function createServices() {
         pending: "0.00",
         prepaid: "0.00",
         unfinished: false,
+        payoutUnderWay: false,
       })),
     },
     getUser: oneRow(),

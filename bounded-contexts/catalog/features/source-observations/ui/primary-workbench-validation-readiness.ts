@@ -1,6 +1,5 @@
 import { t } from "./localization/translator";
 import { catalogProviderRequiredFixtureFlows } from "../api/provider-integration-mapping-contract";
-import type { CatalogProviderProfileEditableSectionKey } from "../api/provider-profile-section-registry";
 import type {
   CatalogPrimaryWorkbenchBlockerCategory,
   CatalogPrimaryWorkbenchReadModel,
@@ -31,7 +30,10 @@ import {
   profileSectionDomainConcept,
   sectionForDiagnosticPath,
 } from "./primary-workbench-profile-section-workspaces";
-import { profileSectionMappingRows } from "./primary-workbench-profile-mapping-rows";
+import {
+  profileSectionMappingRows,
+  type CatalogProviderProfileMappingEvidenceSection,
+} from "./primary-workbench-profile-mapping-rows";
 
 export type ValidationReadiness = CatalogPrimaryWorkbenchReadModel["validationReadiness"];
 export type ValidationFixtureFlow = ValidationReadiness["fixtureFlows"][number];
@@ -358,18 +360,10 @@ function validationDryRunEvidenceFor(input: {
 
 function validationEvidenceRowsForSection(
   profile: CatalogProviderProfileVersionReview,
-  section: CatalogProviderProfileEditableSectionKey,
+  section: CatalogProviderProfileMappingEvidenceSection,
 ): readonly CatalogPrimaryWorkbenchValidationEvidenceRow[] {
   const diagnostics = profileDiagnosticsBySection(profile).get(section) ?? [];
-  return profileSectionMappingRows(profile, section, diagnostics).map((row) => ({
-    key: row.key,
-    label: row.label,
-    path: row.path,
-    summary: row.summary,
-    owner: row.owner,
-    uses: row.uses,
-    diagnostics: row.diagnostics,
-  }));
+  return profileSectionMappingRows(profile, section, diagnostics);
 }
 
 function validationPromotionCommandPreviewFor(

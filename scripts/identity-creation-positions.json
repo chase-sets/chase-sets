@@ -209,6 +209,13 @@
       "reason": "This permission-guarded Identity administration route creates a user for an operator and is not a personal registration surface."
     },
     {
+      "path": "bounded-contexts/identity/features/users/api/switched-off-methods.test.ts",
+      "command": "CreateUser",
+      "occurrences": 1,
+      "disposition": "test-fixture",
+      "reason": "This fixture makes the User whose Authentication Methods the test enables and disables; no registration surface is involved."
+    },
+    {
       "path": "bounded-contexts/identity/features/users/domain/domain.test.ts",
       "command": "CreateUser",
       "occurrences": 3,

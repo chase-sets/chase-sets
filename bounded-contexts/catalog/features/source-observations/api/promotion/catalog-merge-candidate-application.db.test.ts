@@ -1721,6 +1721,17 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     expect(fixture.plan()).toBeNull();
   });
 
+  it.each([[null], ["No rarity mark"]])("promotes a Pokemon card as a draft with the rarity %s", async (rarity) => {
+    const proposedCatalogItemFacts = { name: "Fury Sliver", ...(rarity ? { rarity } : {}) };
+    const fixture = await arrange([member("tcgdex", "pokemon-card", "", { rarity })], null, undefined, {
+      proposedCatalogItemFacts,
+    });
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
+    const item = fixture.item();
+    expect(item.status).toBe("draft");
+    expect(item.fieldValues.find(({ fieldId }) => String(fieldId) === "rarity")?.value ?? null).toBe(rarity);
+  });
+
   describe("a card whose picture is on a host Catalog does not know", () => {
     const tcgplayerPicture = imageUrls.tcgplayer!;
     const lorcanaPicture = "https://images.lorcanajson.org/synthetic.webp";

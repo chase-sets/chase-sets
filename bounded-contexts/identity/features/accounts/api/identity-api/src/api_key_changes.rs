@@ -349,7 +349,8 @@ fn take(owner: &mut Owner, id: &str, rows: Vec<Row>, after: i64) -> Result<i64, 
         if column::<i64>(&row, 0)? != version {
             return Err(Failed("a key's events are not all there".into()).into());
         }
-        owner.take(id, &kind, &payload)?;
+        // Who did it matters to a user's history alone.
+        owner.take(id, &kind, &payload, "")?;
     }
     Ok(version)
 }
@@ -374,11 +375,12 @@ async fn store<'a>(
             (made.events(&secret).into(), Some(secret))
         }
     };
+    let by = &commands.context.performed_by_user_id;
     for event in &events {
         if holds_null(&event.payload) {
             return Err(refused("The request holds the character NUL."));
         }
-        let taken = owner.take(id, event.kind, &event.payload);
+        let taken = owner.take(id, event.kind, &event.payload, by);
         taken.map_err(|_| refused("The request holds a text that is too long."))?;
     }
     let write = Append {
@@ -442,7 +444,7 @@ mod tests {
     fn told(events: &[(&str, Value)]) -> Result<ApiKey, Invalid> {
         let mut owner = Owner::ApiKey(ApiKey::default());
         for (kind, payload) in events {
-            owner.take("key_1", kind, payload)?;
+            owner.take("key_1", kind, payload, "usr_1")?;
         }
         match owner {
             Owner::ApiKey(key) => Ok(key),
