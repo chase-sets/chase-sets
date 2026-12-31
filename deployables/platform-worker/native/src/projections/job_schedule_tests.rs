@@ -6,6 +6,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 const HOURLY: &str = "support.fixture-sweep";
 const ASKS: &str = "marketplace.managed-offer-work";
 
+/// A job's name, its state, how much it did and its error.
+type Status = (String, &'static str, i32, Option<String>);
+
 /// The control plane, the contexts and the jobs' sockets, in memory.
 #[derive(Default)]
 struct Fake {
@@ -18,7 +21,7 @@ struct Fake {
     held: RefCell<Vec<String>>,
     /// No renewal of a lease is accepted any more.
     loses: Cell<bool>,
-    statuses: RefCell<Vec<(String, &'static str, i32, Option<String>)>>,
+    statuses: RefCell<Vec<Status>>,
     asked: RefCell<Vec<&'static str>>,
     reply: RefCell<Option<Result<&'static str, Cause>>>,
     /// How long a job takes, its wait for a turn with it.

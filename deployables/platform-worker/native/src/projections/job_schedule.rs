@@ -458,7 +458,10 @@ impl<'r, W: World> Schedule<'r, W> {
             }
             // Another worker has it.
             Ok(_) => Ok(()),
-            Err(_) => Err(self.failed(turn, None, UNANSWERED)),
+            Err(_) => {
+                self.failed(turn, None, UNANSWERED);
+                Err(())
+            }
         }
     }
 
@@ -522,7 +525,8 @@ impl<'r, W: World> Schedule<'r, W> {
         };
         // That it failed is told in any case.
         let _ = self.publish(turn, held, Failed { message: &message }).await;
-        Err(self.failed(turn, token, &message))
+        self.failed(turn, token, &message);
+        Err(())
     }
 
     /// Ok as well when the lease was lost, under which nothing is written any more.
