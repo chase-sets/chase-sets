@@ -275,8 +275,9 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
     await importCard("after");
     await settle();
+    const catalogFacts = facts.find((runner) => runner.sourceContextName === "catalog")!;
     expect(await stoppedStreams()).toEqual([
-      { projection_key: "channel-catalog-publication-facts:catalog:v1", stream_id: "catalog.item-card-new" },
+      { projection_key: catalogFacts.checkpointKey, stream_id: "catalog.item-card-new" },
       { projection_key: `${REACTION}:marketplace:v1`, stream_id: "marketplace.listing-new" },
     ]);
 
