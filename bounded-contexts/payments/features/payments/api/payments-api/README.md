@@ -1,8 +1,7 @@
 # Payments API
 
 Thirteen reads of what an account pays, [the start of a payment](#starting-a-payment), five changes of its saved methods
-and three of
-[the money it adds by card](#money-added-by-card), under `/api/marketplace/account`,
+and three of [the money it adds by card](#money-added-by-card), under `/api/marketplace/account`,
 [a refund that was set aside](#a-refund-that-was-set-aside) and what [Stripe reports](#what-stripe-reports) of
 payments, for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same tables and events, so
@@ -145,9 +144,9 @@ Every step here is decided from its events and appended at the version that was 
    asks for more. Settlement first sets the money aside in the account's wallet. Then the refund is claimed, and only
    the request that claimed it asks Stripe, under the key that was recorded with the claim. Then Settlement takes the
    money, or frees it when Stripe refused.
-8. An answer of Stripe's that leaves it open whether a refund was made stays open here. Stripe is then asked for its
+7. An answer of Stripe's that leaves it open whether a refund was made stays open here. Stripe is then asked for its
    refunds, and never again to make this one. 202 tells how the refund stands, and 409 that it was refused.
-9. No database connection is held while Stripe is asked. A rule that is not met is 400 with its code. Whatever else
+8. No database connection is held while Stripe is asked. A rule that is not met is 400 with its code. Whatever else
    fails is 500 `funding_request_failed` or `refund_request_failed`, and why is only logged, without Stripe's words.
 
 ## A refund that was set aside
