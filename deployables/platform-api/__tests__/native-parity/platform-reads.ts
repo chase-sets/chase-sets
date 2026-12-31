@@ -5,8 +5,19 @@ import { readable, type Answer } from "./compare";
 import { sides } from "./databases";
 import { after, applied } from "./freshness";
 import { noted } from "./platform-operations-fixtures";
-import { confirmations, late, orders, schedule, schedules, signal, ulid, warned } from "./platform-reads-fixtures";
-import { ago, day, hour } from "./times";
+import {
+  confirmations,
+  dispute,
+  late,
+  orders,
+  schedule,
+  schedules,
+  signal,
+  ulid,
+  unsent,
+  warned,
+} from "./platform-reads-fixtures";
+import { ago, day, hour, minute } from "./times";
 
 const operator: CallerName = "platform admin";
 const own = "platform-operations";
@@ -234,13 +245,14 @@ export async function attention(bench: Bench) {
     bench,
     "the sources",
     before.sources.map(({ status }) => status),
-    new Array<string>(8).fill("available"),
+    new Array<string>(9).fill("available"),
   );
   const codes = new Set(before.items.map(({ summary }) => summary.code));
   for (const code of [
     "reportedContent",
     "supportRequest",
     "orderPaymentOverdue",
+    "orderDisputeLost",
     "fraudWarning",
     "fraudReviewOpened",
     "fraudReviewClosed",
@@ -248,6 +260,8 @@ export async function attention(bench: Bench) {
     "feedbackUnreviewed",
   ])
     compare.note(`an item of ${code}`, codes.has(code) ? null : "there is none");
+  const lost = before.items.filter(({ summary }) => summary.code === "orderDisputeLost").length;
+  expected(bench, "orders held by a lost dispute", lost, 6);
 
   for (const side of sides) {
     const db = databases.on(side, "settlement");
@@ -332,17 +346,22 @@ export async function unread(bench: Bench) {
   const { databases, compare } = bench;
   const totalOf = ({ sources }: Queue, source: string) => sources.find(({ id }) => id === source)?.total;
   for (const side of sides) {
-    for (let n = 100; n < 200; n += 1) await insert(databases.on(side, "ordering"), "ordering_order_pages", late(n));
+    const ordering = databases.on(side, "ordering");
+    for (let n = 100; n < 200; n += 1) await insert(ordering, "ordering_order_pages", late(n));
+    for (let n = 200; n < 300; n += 1) {
+      await insert(ordering, "ordering_order_pages", unsent(n));
+      await insert(ordering, "ordering_order_payment_disputes", dispute(n, "lost", 2 * hour + n * minute));
+    }
     await signal(databases.on(side, "payments"), ["many", warned, 5 * hour], 201);
   }
   const many = await queue(bench, "more than is read");
   expected(
     bench,
     "how many there are",
-    ["order-payment-overdue", "payment-fraud-signal"].map((source) => totalOf(many, source)),
-    ["unknown", "unknown"],
+    ["order-payment-overdue", "order-dispute-lost", "payment-fraud-signal"].map((source) => totalOf(many, source)),
+    ["unknown", "unknown", "unknown"],
   );
-  await both(bench, "ordering", "DELETE FROM ordering_order_pages WHERE order_id ~ '^ord_L1[0-9][0-9]$'");
+  await both(bench, "ordering", "DELETE FROM ordering_order_pages WHERE order_id ~ '^ord_L[12][0-9][0-9]$'");
 
   await both(
     bench,
@@ -356,8 +375,16 @@ export async function unread(bench: Bench) {
     orders[0]!.payment_deadline_at,
   ]);
 
+  const ended = "UPDATE ordering_order_payment_disputes SET ended_at = $1 WHERE order_id = 'ord_L30'";
+  await both(bench, "ordering", ended, ["-infinity"]);
+  const unended = await queue(bench, "a dispute without a time");
+  expected(bench, "disputes nobody can read", statusOf(unended, "order-dispute-lost"), "unavailable");
+  await both(bench, "ordering", ended, [ago(2 * day)]);
+
   for (const [context, table] of [
     ["ordering", "ordering_payment_deadline_inputs"],
+    ["ordering", "ordering_order_payment_disputes"],
+    ["ordering", "ordering_fulfillment_cancellation_inputs"],
     ["payments", "event_store_events"],
     [own, "platform_operations_reported_content_queue_pages"],
     [own, "support_request_pages"],
@@ -434,7 +461,11 @@ export async function empty(bench: Bench) {
       "settlement",
       "settlement_protection_reserve_facts, event_projection_blocked_streams, event_projection_poison_events",
     ],
-    ["ordering", "ordering_order_pages, ordering_payment_deadline_inputs"],
+    [
+      "ordering",
+      `ordering_order_pages, ordering_payment_deadline_inputs, ordering_order_payment_disputes,
+        ordering_fulfillment_cancellation_inputs`,
+    ],
     ["payments", "event_store_events"],
     [
       own,

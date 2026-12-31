@@ -228,8 +228,8 @@ access their READMEs list, even where the environment does not name them:
 ## Proof
 
 `native-checkout-parity.test.ts` and, for what changes a cart, a Sell List or a checkout,
-`native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts` and
-`native-checkout-session-parity.test.ts` in
+`native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts`,
+`native-checkout-session-parity.test.ts` and `native-checkout-entry-parity.test.ts` in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for

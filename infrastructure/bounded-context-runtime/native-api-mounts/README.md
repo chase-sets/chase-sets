@@ -64,6 +64,10 @@ that in some state of the data stores something. It holds for `GET` and `HEAD` o
 the handler has stored anything. The host does the same by itself with a read that needs more memory
 than one answer may have. What the request itself shows belongs in `Mount::relayed`.
 
+The host may begin a `GET` twice, and stops it when its caller leaves. A `GET` that stores something, such as the
+address another company sends a browser back to, says so in `Answers::stores`. The host then runs it once and to
+its end, as it runs a write. `Answer::text` without a text is an answer of headers alone, for a redirect.
+
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
 calls with the caller's membership, role and own session, or the grant an agent acts under. For every
 other context it is `answer`.
@@ -81,7 +85,8 @@ does, and `Query::raw` is the text for a route that reads it otherwise; `coerce`
 conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, and `Limiter` is the
 policy-backed rate limiter. It keeps the SHA-256 of a key, so a key takes as much room however long it is, and
 it holds 10,000 at the most. For a surface that no policy changes, `Limit::configured` reads its rule from the
-context's settings and `Limiter::limited_as_made` counts under it.
+context's settings and `Limiter::limited_as_made` counts under it. `Limiter::full_as_made` looks without counting,
+for a surface that counts only what went wrong.
 
 About the wait:
 

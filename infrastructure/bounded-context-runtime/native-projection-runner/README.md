@@ -38,6 +38,26 @@ If a run asks for several, the last in the order of `Completion` holds.
 Under `run_steps_to_end_fenced` a run that was not completed is due again within a
 minute, not after the job's interval. Use it for a list that one pass may not finish.
 
+## When an event waits for another projection
+
+A handler that finds that another projection has not applied its event yet returns
+`Error::Waiting`, or `Error::Source` as most runners do. The event rolls back and is recorded
+for another try, what came before it in the pass is saved, and it never counts towards
+quarantine. The pass fails, and a group of several runs none of the sources after it.
+
+A group whose sources do not build on each other can say so: `Projection::INDEPENDENT` on
+every member, and `independentSources` in its context's manifest for the TypeScript runner.
+Then the sources after one that cannot go on have their pass all the same, one after the
+other in manifest order:
+
+- **An event waits** (`Error::Waiting` only). `GroupApplied::waits` says so. The group is not
+  caught up, and its rebuild does not complete.
+- **A stream is blocked.** It is counted, its later events wait and the group stays degraded,
+  as in every group. A rebuild does not complete before the stream is resolved.
+
+Every other failure ends the pass. Declare it only when each handler waits for what it reads
+itself and none relies on an earlier source of the group having been applied first.
+
 ## When a group's pass runs out of time
 
 A pass, recovery or stream retry of a group that reaches its `pass_timeout` stops where it

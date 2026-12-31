@@ -137,6 +137,12 @@ An event reaction declares which facts it consumes and which handler set runs. I
 - The applied ledger described under [Idempotency](#idempotency) skips already-applied events on redelivery.
 - The handler author owns idempotency of the dispatched command.
 
+### Order of Sources
+
+A pass of a group runs its subscriptions in their `order`, each of them for one page. It ends at the first order that cannot go on, because an event waits for another projection or has blocked its stream; the later ones have their turn once that is settled.
+
+A group whose sources do not build on each other declares `independentSources: true`. Its pass still takes one source after the other, but one that cannot go on does not end it. The group is not caught up while an event waits, a blocked stream is counted and repaired as in any other group, and no rebuild completes before both are settled. While an event waits, the worker comes back at once as long as a pass applies something, and every few polls after that. Declare it only when each handler waits for what it reads itself and none relies on an earlier source of the group having been applied first. `Projection::INDEPENDENT` says the same of the Rust runner.
+
 ## Ownership and Reset Strategies
 
 Projections are consumer-owned bounded-context subscriptions: a context declares the facts it consumes, the projection group that owns the resulting read model, and the source contexts that feed it. Each owned table must appear in only one projection group per context. Shared outbox tables must either have one combined projection group owner or be explicitly partitioned by source/generation. Projection groups that own tables must declare a reset strategy: `replay-only`, `append-only-no-reset`, `truncate-owned-tables`, or `generation-cutover`. Event subscription groups that intentionally own no read-model table must be marked `sideEffectOnly: true`, keep `ownedTables: []`, and use `replay-only` so rebuild/replay behavior is explicit.

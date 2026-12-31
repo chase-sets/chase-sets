@@ -23,6 +23,8 @@ const DAY: i64 = 24 * 60 * MINUTE;
 const MOST: i64 = 100;
 const SETTLING: i64 = 15 * MINUTE;
 const ORDER_IS_CRITICAL: i64 = DAY;
+/// Ordering cancels most orders whose payment was lost within minutes. What is left needs a person.
+const LOST_SETTLING: i64 = 60 * MINUTE;
 /// How long a warning of fraud and an open review are told, and how long there may be time to stop a
 /// shipment.
 const SIGNALS: i64 = 14 * DAY;
@@ -39,6 +41,22 @@ const LATE: &str = "SELECT page.order_id, page.display_reference, \
     WHERE page.status = 'pending-payment' \
       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz \
     ORDER BY COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id \
+    LIMIT $2";
+
+/// `listOrdersHeldAfterLostDispute`
+const LOST: &str = "SELECT page.order_id, page.display_reference, dispute.lost_at AS dispute_lost_at \
+    FROM ( \
+      SELECT order_id, MIN(COALESCE(ended_at, reported_at)) FILTER (WHERE state = 'lost') AS lost_at \
+      FROM ordering_order_payment_disputes \
+      GROUP BY order_id \
+      HAVING bool_or(state = 'lost') AND NOT bool_or(state = 'open') \
+    ) AS dispute \
+    JOIN ordering_order_pages AS page ON page.order_id = dispute.order_id \
+    LEFT JOIN ordering_fulfillment_cancellation_inputs AS shipment ON shipment.order_id = dispute.order_id \
+    WHERE page.status = 'ready-for-fulfillment' \
+      AND shipment.shipment_status IS DISTINCT FROM 'dispatched' \
+      AND dispute.lost_at <= $1::timestamptz \
+    ORDER BY dispute.lost_at, page.order_id \
     LIMIT $2";
 
 /// What a processor says of a payment, and what an item of it is called.
@@ -74,6 +92,7 @@ enum Origin {
     Wakes,
     Cases,
     Orders,
+    Lost,
     Fraud,
     Feedback,
 }
@@ -107,7 +126,7 @@ const PROJECTIONS: &str = "projection-operations";
 const REFERENCES: &str = "support-reference-lookup";
 const SUPPORT: &str = "support.platform.manage";
 
-const SOURCES: [Source; 8] = [
+const SOURCES: [Source; 9] = [
     source(
         Origin::Reported,
         [
@@ -116,7 +135,7 @@ const SOURCES: [Source; 8] = [
             "reported-content",
             "reported-content.view",
         ],
-        5,
+        6,
     ),
     source(
         Origin::Poison,
@@ -126,7 +145,7 @@ const SOURCES: [Source; 8] = [
             PROJECTIONS,
             MAY_VIEW,
         ],
-        8,
+        9,
     ),
     source(
         Origin::Blocked,
@@ -136,12 +155,12 @@ const SOURCES: [Source; 8] = [
             PROJECTIONS,
             MAY_VIEW,
         ],
-        7,
+        8,
     ),
     source(
         Origin::Wakes,
         ["wake-stalled-job", "wake-job", PROJECTIONS, MAY_VIEW],
-        6,
+        7,
     ),
     source(
         Origin::Cases,
@@ -151,7 +170,7 @@ const SOURCES: [Source; 8] = [
             "support-operations",
             SUPPORT,
         ],
-        3,
+        4,
     ),
     source(
         Origin::Orders,
@@ -159,9 +178,14 @@ const SOURCES: [Source; 8] = [
         2,
     ),
     source(
+        Origin::Lost,
+        ["order-dispute-lost", "order", REFERENCES, SUPPORT],
+        3,
+    ),
+    source(
         Origin::Fraud,
         ["payment-fraud-signal", "payment", REFERENCES, SUPPORT],
-        4,
+        5,
     ),
     source(
         Origin::Feedback,
@@ -327,7 +351,8 @@ impl Attention {
                 Origin::Wakes => stalled(control, &now).await,
                 Origin::Reported => Ok(self.reported(&now).await),
                 Origin::Cases => self.cases(&now).await,
-                Origin::Orders => self.orders(&now).await,
+                Origin::Orders => self.orders(LATE, SETTLING, &now, late).await,
+                Origin::Lost => self.orders(LOST, LOST_SETTLING, &now, lost).await,
                 Origin::Fraud => self.fraud(&now).await,
                 Origin::Feedback => self.feedback(&now).await,
             };
@@ -384,14 +409,20 @@ impl Attention {
         Ok(Loaded::of(items, total, rows.len()))
     }
 
-    /// `mapOrdersPastPaymentDeadlineToItems`
-    async fn orders(&self, now: &Now) -> Result<Loaded, Failed> {
-        let before = now.before(SETTLING)?;
+    /// The orders of a list that had its time to settle, each as `told` words it.
+    async fn orders(
+        &self,
+        list: &str,
+        settling: i64,
+        now: &Now,
+        told: fn(&Row, &Now) -> Result<Item, Failed>,
+    ) -> Result<Loaded, Failed> {
+        let before = now.before(settling)?;
         let binds = [Bind::Text(&before), Bind::Whole(MOST + 1)];
-        let mut rows = rows::all(&self.ordering, LATE, &binds).await?;
+        let mut rows = rows::all(&self.ordering, list, &binds).await?;
         let is_all = rows.len() as i64 <= MOST;
         rows.truncate(MOST as usize);
-        let items = rows.iter().map(|row| late(row, now));
+        let items = rows.iter().map(|row| told(row, now));
         let items = items.collect::<Result<Vec<_>, _>>()?;
         let total = is_all.then_some(items.len());
         Ok(Loaded(items, total))
@@ -630,21 +661,36 @@ fn case(row: &Row, now: &Now) -> Result<Item, Failed> {
     })
 }
 
-fn late(row: &Row, now: &Now) -> Result<Item, Failed> {
+/// An order that waits since the time in `column`.
+fn order(row: &Row, now: &Now, column: &str, code: &'static str) -> Result<Item, Failed> {
     let id = row["order_id"].as_str().ok_or_else(unread)?;
     let reference = row["display_reference"].as_str().unwrap_or_default();
     // One without a readable time fails the source, as in the TypeScript API.
-    let (since, text) = date(row.get("payment_deadline_at")).ok_or_else(unread)?;
+    let (since, text) = date(row.get(column)).ok_or_else(unread)?;
     Ok(Item {
         id: id.into(),
         severity: Severity::of(now.ms - since >= ORDER_IS_CRITICAL),
-        code: "orderPaymentOverdue",
+        code,
         params: json!({ "reference": if reference.is_empty() { id } else { reference } }),
         href: referred(id),
         count: None,
-        due: Some(text.into()),
+        due: None,
         observed: text.into(),
     })
+}
+
+/// `mapOrdersPastPaymentDeadlineToItems`
+fn late(row: &Row, now: &Now) -> Result<Item, Failed> {
+    let item = order(row, now, "payment_deadline_at", "orderPaymentOverdue")?;
+    Ok(Item {
+        due: Some(item.observed.clone()),
+        ..item
+    })
+}
+
+/// `mapOrdersHeldAfterLostDisputeToItems`
+fn lost(row: &Row, now: &Now) -> Result<Item, Failed> {
+    order(row, now, "dispute_lost_at", "orderDisputeLost")
 }
 
 /// What a signal says of a payment and its orders. None where it does not hold all of it.
@@ -958,6 +1004,24 @@ mod tests {
         assert_eq!(less.params, json!({"reference": "ord_1"}));
         assert_eq!(less.href, "/support/reference-lookup?reference=ord_1");
         assert!(late("infinity", json!(null)).is_err());
+    }
+
+    #[test]
+    fn an_order_held_by_a_lost_dispute_has_no_due_date() {
+        let lost = |since: &str| {
+            let row = row(json!({
+                "order_id": "ord_1",
+                "display_reference": "ORD-1",
+                "dispute_lost_at": since,
+            }));
+            super::lost(&row, &at_noon()).unwrap()
+        };
+        let day = lost("2026-07-13T12:00:00.000Z");
+        assert_eq!((day.severity, day.due), (Severity::Critical, None));
+        assert_eq!(day.observed, "2026-07-13T12:00:00.000Z");
+        assert_eq!(day.code, "orderDisputeLost");
+        let less = lost("2026-07-13T12:00:00.001Z");
+        assert_eq!(less.severity, Severity::Warning);
     }
 
     #[test]

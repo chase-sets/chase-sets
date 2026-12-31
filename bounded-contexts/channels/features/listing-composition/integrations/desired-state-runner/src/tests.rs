@@ -130,6 +130,7 @@ fn the_context_declares_a_group_that_replays_and_owns_nothing() {
             "sourceContextNames": sources,
             "ownedTables": OWNED_TABLES,
             "sideEffectOnly": true,
+            "independentSources": true,
             "requiredDuringBootstrap": false,
             "resetStrategy": "replay-only",
         })]

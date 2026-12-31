@@ -1,11 +1,12 @@
 //! What the changes share: what a body says, how a change is refused, and how its events are stored.
 
 use crate::NAME;
-use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce};
+use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce, rows::unread};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Session, StoreError, Stored, Trace, append_all,
     read_stream,
 };
+use chase_sets_ordering_offer_order_admission::Error as Unclaimed;
 use chase_sets_projection_runner::{event_store::payload_limit, js};
 use http::StatusCode;
 use serde_json::Value;
@@ -71,6 +72,15 @@ impl From<DbError> for Stop {
                 Self::refused("invalid byte sequence for encoding \"UTF8\": 0x00")
             }
             error => Self::Failed(error.into()),
+        }
+    }
+}
+
+impl From<Unclaimed> for Stop {
+    fn from(error: Unclaimed) -> Self {
+        match error {
+            Unclaimed::Database(error) => error.into(),
+            Unclaimed::Destination | Unclaimed::Unread => unread().into(),
         }
     }
 }
