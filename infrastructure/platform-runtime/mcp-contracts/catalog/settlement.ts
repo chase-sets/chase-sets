@@ -566,7 +566,6 @@ export const settlementService = {
             accountId: stringProperty("Authenticated account scope."),
             amount: stringProperty("Payout amount in decimal currency format."),
             reason: stringProperty("Business reason for payout request."),
-            sensitiveActionToken: stringProperty("Step-up verification token when required by payout policy."),
             idempotencyKey: idempotencyKeyProperty(),
             confirmationText: stringProperty("Exact user or policy confirmation text."),
             dryRun: booleanProperty("Validate without requesting payout."),

@@ -244,10 +244,12 @@ export async function openBench(
     const hosts = await nativeHosts(config, databases, behind.port, owned, voyage, controlled);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
+    /** Which of Stripe's interfaces for accounts is used, once it was said. */
+    let accountsApi: Readonly<Record<string, string>> = {};
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
       await native.stop("SIGTERM");
       const upstream = { PLATFORM_API_UPSTREAM: `http://127.0.0.1:${behind.port}` };
-      native = await hosts.start({ ...setting(handledEvents), ...upstream, ...settings });
+      native = await hosts.start({ ...setting(handledEvents), ...upstream, ...accountsApi, ...settings });
     };
     const replace = async (next: TypeScriptApi, settings: Readonly<Record<string, string>>) => {
       const last = alone;
@@ -279,7 +281,8 @@ export async function openBench(
       },
       keepAccountsWith: async (api) => {
         const next = await incumbent("typescript", handledEvents, api);
-        await replace(next, { STRIPE_CONNECT_ACCOUNTS_API: api });
+        accountsApi = { STRIPE_CONNECT_ACCOUNTS_API: api };
+        await replace(next, {});
       },
       admit: async (admission, logins = {}) => {
         const next = await incumbent("typescript", handledEvents, undefined, admission, logins);

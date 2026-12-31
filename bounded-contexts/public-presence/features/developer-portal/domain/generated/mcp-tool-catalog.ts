@@ -8803,10 +8803,6 @@ export const mcpToolCatalog = [
           type: "string",
           description: "Business reason for payout request.",
         },
-        sensitiveActionToken: {
-          type: "string",
-          description: "Step-up verification token when required by payout policy.",
-        },
         idempotencyKey: {
           type: "string",
           description:

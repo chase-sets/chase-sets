@@ -136,6 +136,7 @@ describe("settlement payout setup routes", () => {
     const services = createPayoutReadinessRuntime({
       db: { query } as never,
       eventStore: { readStream } as never,
+      commit: vi.fn(),
       checkpointStore: {} as never,
       moneyMovementGateway: new Proxy({}, { get: () => providerCall }) as never,
     });
@@ -545,8 +546,8 @@ describe("settlement payout setup routes", () => {
   });
 
   it("does not expose manual provider readiness mutation to sellers", async () => {
-    const recordProviderReadiness = vi.fn();
-    const app = createApp({ recordProviderReadiness }, ["payouts.setup"]);
+    const refreshProviderReadiness = vi.fn();
+    const app = createApp({ refreshProviderReadiness }, ["payouts.setup"]);
 
     const response = await app.request("/payout-readiness/provider-status", {
       method: "POST",
@@ -555,6 +556,6 @@ describe("settlement payout setup routes", () => {
     });
 
     expect(response.status).toBe(404);
-    expect(recordProviderReadiness).not.toHaveBeenCalled();
+    expect(refreshProviderReadiness).not.toHaveBeenCalled();
   });
 });

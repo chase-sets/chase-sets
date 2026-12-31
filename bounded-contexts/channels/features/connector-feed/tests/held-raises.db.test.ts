@@ -317,6 +317,16 @@ describeDb("quantities that may not go up on TCGplayer", () => {
     expect(await bind(lower!, { card: { quantity: 5 } })).toBe(200);
   });
 
+  it("reads the orders waiting to ship before a Live export, and the export right after", async () => {
+    await h.allowRaises();
+    await listDue(1);
+    expect(await h.services.outboundSync.scheduleDueLiveExports({ registry: channelProviderRegistry })).toBe(1);
+    const capabilities = ["tcgplayer-live-export", "publish", "update", "delist"];
+    expect(await claim({ ...readsNewOrders, capabilities })).toBeNull();
+    const read = await claim({ ...readsNewOrders, capabilities });
+    expect(read?.operations).toMatchObject([{ operationKind: "tcgplayer-live-export" }]);
+  });
+
   it("refuses a lower quantity that an unread sale turned into a raise", async () => {
     await h.allowRaises();
     await shows("card", 5);
