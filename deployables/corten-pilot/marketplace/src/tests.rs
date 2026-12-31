@@ -17638,6 +17638,7 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 { "catalogItemId": "cat_old", "title": "Gengar", "subtitle": "Diamond & Pearl #27", "slug": "old", "category": "singles" },
                 { "catalogItemId": "cat_new", "title": "Gengar", "subtitle": "Phantasmal Flames #27", "slug": "new", "category": "singles" },
             ], "count": 2 })).into_response(),
+            "q=haunter%2027" => Json(json!({ "items": [{ "catalogItemId": "cat_en", "title": "Haunter", "subtitle": "30th Celebration #127", "slug": "en", "category": "singles" }], "count": 1 })).into_response(),
             q if q.contains("q=twilight") => Json(json!({ "items": [{ "catalogItemId": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "slug": "twilight-masquerade-etb", "category": "sealed" }], "count": 1 })).into_response(),
             // One card's two printings, one the catalog has no set for, and one whose subtitle says it.
             q if q.contains("q=slime") => Json(json!({ "items": [
@@ -38859,7 +38860,7 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
 }
 
 /// Titles whose set or language says which of the found cards they mean.
-const TITLES: [(&str, &str); 7] = [
+const TITLES: [(&str, &str); 8] = [
     ("buneary", "2025 Pokémon Prismatic Evolutions Buneary #083 Master Ball Reverse Holo PSA 10"),
     ("japanese", "2025 Pokémon JP Dudunsparce ex 120/100 SR SV9 Battle Partners – CGC 10"),
     ("other", "CGC 10 Gem Mint Flying Pikachu VMAX 024/028 Japanese 25th Anniversary Holo"),
@@ -38867,6 +38868,7 @@ const TITLES: [(&str, &str); 7] = [
     ("year", "2025 Pokemon Gengar #027 PSA 9"),
     ("graded", "2024 PSA 9 Gengar 27/130"),
     ("plain", "Pokemon Gengar #027 PSA 9"),
+    ("number", "Pokemon Haunter #027 PSA 9"),
 ];
 
 /// Graded cards in a connection's eBay listings. `ebay_legacy` does not offer them, `ebay_down` cannot be read, and
@@ -39150,10 +39152,12 @@ async fn ebay_stock_suggests_the_card_of_the_set_and_language_a_title_says() {
         // Without the sets, by its name and number alone.
         ("unread", vec!["cat_flames", "cat_prismatic"], "Phantasmal Flames #83"),
         // The year a title begins with puts a card first and takes none away: it may be the year of grading.
-        ("year", vec!["cat_new", "cat_old"], "Diamond & Pearl #27"),
-        ("graded", vec!["cat_old"], "Diamond & Pearl #27"),
-        ("plain", vec!["cat_old", "cat_new"], "Diamond & Pearl #27"),
+        ("year", vec!["cat_new", "cat_old"], "Phantasmal Flames #27"),
+        ("graded", vec!["cat_old"], "Diamond &amp; Pearl #27"),
+        ("plain", vec!["cat_old", "cat_new"], "Phantasmal Flames #27"),
+        ("number", vec![], "We couldn’t find this card. Search by its name and number."),
     ] {
+        pilot.stand.calls.lock().unwrap().clear();
         let (status, _, html) = pilot.send(get(&format!("{path}?listing={key}"), Some("slab_lister"))).await;
         assert_eq!(status, StatusCode::OK, "{key}: {html}");
         let name = format!(r#"name="card.{key}" value=""#);
@@ -39161,6 +39165,9 @@ async fn ebay_stock_suggests_the_card_of_the_set_and_language_a_title_says() {
         assert_eq!(offered, cards, "{key}: {html}");
         assert!(text(&html).contains(line), "{key}: {}", text(&html));
         assert!(stock_chosen(&html).is_empty(), "nothing is chosen for the seller: {html}");
+        // The sets are read once, and not at all when no result has the title's number.
+        let reads = pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path == CARD_SETS).count();
+        assert_eq!(reads, usize::from(key != "number"), "{key}");
     }
     // The seller's own words are searched as they are.
     let (_, _, html) = pilot.send(get(&format!("{path}?listing=other&q=twilight"), Some("slab_lister"))).await;

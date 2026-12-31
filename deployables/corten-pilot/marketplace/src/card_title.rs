@@ -255,7 +255,12 @@ impl Card {
 
     /// Whether the title has all of a result's name, and its number when the result states one.
     fn may_be(&self, found: &Suggestion) -> bool {
-        has_all(&self.said, &plain(&found.title)) && stated(found).is_none_or(|number| self.has_number(number))
+        has_all(&self.said, &plain(&found.title)) && self.numbered(found)
+    }
+
+    /// Whether a result has the title's number, or states none. Any other is another card, whatever its set.
+    pub fn numbered(&self, found: &Suggestion) -> bool {
+        stated(found).is_none_or(|number| self.has_number(number))
     }
 
     /// Whether a result may be this card although the title leaves out part of its name: few cards share a number
@@ -323,7 +328,8 @@ impl Card {
                 && !name.starts_with(&words)
                 && !has_all(&title, &words)
         });
-        let star = !promo(&name) && self.said.windows(3).any(|words| words[0] == "black" && words[1] == "star" && promo(&words[2..]));
+        let star =
+            !promo(&name) && self.said.windows(3).any(|words| words[0] == "black" && words[1] == "star" && promo(&words[2..]));
         !name.is_empty() && (another || star)
     }
 }

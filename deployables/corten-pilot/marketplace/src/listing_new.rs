@@ -538,6 +538,8 @@ async fn titled(caller: &crate::api::Caller<'_>, title: &str, card: &Card) -> Re
             }
             found => found?,
         };
+        // The sets are read only for a search that found the title's number.
+        found.retain(|result| card.numbered(result));
         let read = if readable { card_sets(caller, &found, title).await } else { None };
         readable = read.is_some();
         let sets = read.unwrap_or_default();
