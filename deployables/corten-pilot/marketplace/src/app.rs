@@ -236,8 +236,8 @@ pub mod url {
     pub use cart::{Cart, CartCheckout, CartLock, CartQuantity, CartRemove, DeliveredCart};
     pub use categories::Category;
     pub use channels::{
-        ChannelAutomaticSales, ChannelConnection, ChannelDifferences, ChannelExtensionPairing, ChannelManualSync,
-        ChannelManualSyncDownload, ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
+        ChannelAutomaticSales, ChannelConnection, ChannelDifferences, ChannelExtensionPairing, ChannelExtensionUnpairing,
+        ChannelManualSync, ChannelManualSyncDownload, ChannelOrdersToCheck, ChannelPublication, ChannelPublications, Channels,
     };
     pub use check_details::CheckDetails;
     pub use checkout::{BuyCheckout, BuyConfirmation};
@@ -1554,6 +1554,12 @@ pub mod url {
         /// Pair this browser's extension: opens the request its extension finishes; `get` is Check pairing, the panel now.
         #[route("/account/channels/{id}/extension-pairing", get = crate::channels::extension_pairing_state, post = crate::channels::extension_pairing)]
         pub struct ChannelExtensionPairing<'a> {
+            pub id: &'a str,
+        }
+
+        /// Unpair the browser that is paired, so the seller can pair another.
+        #[route("/account/channels/{id}/extension-unpairing", post = crate::channels::extension_unpairing)]
+        pub struct ChannelExtensionUnpairing<'a> {
             pub id: &'a str,
         }
 

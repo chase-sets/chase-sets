@@ -551,6 +551,9 @@ describe("phone code auth routes", () => {
   });
 
   it("rejects a second consume attempt against an already-redeemed phone code", async () => {
+    mockCreateIdentityAuthRequestClient.mockReturnValue({
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
+    });
     let consumed = false;
     const query = vi.fn(async (sql: string) => {
       if (sql.includes("UPDATE identity_phone_code_tokens") && !consumed) {

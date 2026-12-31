@@ -249,6 +249,7 @@ describe("passkey route security", () => {
         );
         throw identityError(status, body);
       }),
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       registerPasskeyCredential: mockRegisterPasskeyCredential,
     });
     const response = await buildApp(services).request("/passkeys/register", {
@@ -360,6 +361,7 @@ describe("passkey route security", () => {
     });
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity: mockCreatePersonalIdentity,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       registerPasskeyCredential: mockRegisterPasskeyCredential,
     });
 
@@ -429,6 +431,7 @@ describe("passkey route security", () => {
     );
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity: mockCreatePersonalIdentity,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       registerPasskeyCredential: mockRegisterPasskeyCredential,
     });
     const app = buildApp(services);
@@ -554,6 +557,7 @@ describe("passkey route security", () => {
       if (verified) mockVerifiedRegistration();
       mockRegisterPasskeyCredential.mockResolvedValue({ ok: true });
       mockCreateIdentityAuthRequestClient.mockReturnValue({
+        readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
         registerPasskeyCredential: mockRegisterPasskeyCredential,
       });
       const response = await buildApp(services, actor).request("/passkeys/register", {
@@ -695,6 +699,7 @@ describe("passkey route security", () => {
       mockRegisterPasskeyCredential.mockResolvedValue({ ok: true });
       mockCreateIdentityAuthRequestClient.mockReturnValue({
         createPersonalIdentity: mockCreatePersonalIdentity,
+        readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
         registerPasskeyCredential: mockRegisterPasskeyCredential,
       });
       const response = await buildApp(services, actor).request("/passkeys/register", {
@@ -1048,6 +1053,9 @@ describe("passkey route security", () => {
 
   it("verifies challenge, origin, rpId, signature material, and updates sign counter before passkey sign-in succeeds", async () => {
     const services = createServices();
+    mockCreateIdentityAuthRequestClient.mockReturnValue({
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
+    });
     const dbQuery = vi.mocked(services.db.query);
     dbQuery
       .mockResolvedValueOnce({

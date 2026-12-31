@@ -1,5 +1,6 @@
 import { t } from "@chase-sets/localization";
-import { isSocialLoginProviderKey, ROLE_PERMISSIONS } from "@chase-sets/auth-context";
+import { isSignInMethodSwitchedOff, readMethodAddition } from "../../features/sign-in/api/switched-off-methods";
+import { currentAuthSessionIdOf, isSocialLoginProviderKey, ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import {
   authSecurityLifetimesOf,
@@ -448,6 +449,25 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return fallback("admin_permission_required");
     }
 
+    // Only a link that its person asks for while signed in another way turns a switched off method on.
+    let turnsOn = false;
+    try {
+      if (linkActor && emailForNewLink) {
+        const sessionId = currentAuthSessionIdOf(linkActor);
+        const addition = await readMethodAddition(services, identityMutations, {
+          userId: user.user_id,
+          sessionId,
+          method: providerName,
+        });
+        if (addition === "refused") return fallback("authentication_required");
+        turnsOn = addition === "turns-on";
+      } else if (await isSignInMethodSwitchedOff(identityMutations, user.user_id, providerName)) {
+        return fallback("user_unavailable");
+      }
+    } catch {
+      return fallback("provider_failed");
+    }
+
     // The provider's word proves an address, so it follows the same first-proof rule as an emailed link.
     let firstProof: FirstProofDecision | null = null;
     const isNew = created !== null && !created.userExisted;
@@ -496,6 +516,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
             providerSubject: profile.providerSubject,
             email: emailForNewLink,
             linkedAt,
+            ...(turnsOn ? { addedWhileSignedIn: true } : {}),
           }),
         );
         if (profile.emailVerified) {

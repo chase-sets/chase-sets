@@ -24,7 +24,9 @@
 //! code. It offers the action only while the connection is active and nothing working is paired, as
 //! asking again replaces the current pairing. A pairing made by someone who has since left the
 //! account no longer works (Channels gives it no work), so the page says sync has stopped and
-//! offers the same action, which Channels then accepts.
+//! offers the same action, which Channels then accepts. To move the extension to another browser,
+//! the page asks once and ends the pairing it shows (`{id}/extension-unpairing`), then offers Pair
+//! again; work the old browser had started is settled by Channels, not by unpairing.
 //!
 //! The manual sync panel is Channels' (`ManualSyncPanel`): which actions the run allows is its
 //! answer. Its writes post to `{id}/manual-sync` (an export's ingest, a file, to the connection's
@@ -196,6 +198,14 @@ pub struct AutomaticSalesForm {
     pub enabled: String,
 }
 
+/// The pairing the seller asks to end, as the page showed it.
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UnpairForm {
+    pub pairing_id: String,
+    pub revision: u64,
+}
+
 /// The seller's answer for one order to check, as its buttons post it.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
@@ -268,6 +278,13 @@ impl PairingPanel {
     /// account). Asking again replaces a pairing, so an unread state offers nothing.
     pub fn offers_pairing(&self) -> bool {
         self.active && self.pairing.as_ref().is_some_and(|pairing| !pairing.holds())
+    }
+
+    /// The working pairing the page offers to end, by its id and revision, also while the
+    /// connection is paused. A pairing whose grantor left needs no ending: pairing replaces it.
+    pub fn unpairs(&self) -> Option<(&str, u64)> {
+        let pairing = self.pairing.as_ref().filter(|pairing| pairing.holds())?;
+        Some((pairing.pairing_id.as_deref()?, pairing.revision?))
     }
 }
 
@@ -917,6 +934,41 @@ pub(crate) async fn extension_pairing(
     // A refused or failed request changed nothing, so the panel shows what was last read.
     let panel = PairingPanel { id: id.to_owned(), active, paused, pairing, error: Some(words.to_owned()), hand_off: false };
     script.patch_with_status(status, html! { <views::ExtensionPairingPanel p={p} clock={clock} panel={&panel} /> })
+}
+
+/// Unpair the browser that is paired, after the page asked once: the connection at the panel,
+/// which then offers to pair. It names the pairing the page was drawn with, so a page drawn before
+/// another browser paired ends nothing (409, with the panel as it is now). Asked again for a
+/// pairing that has ended, Channels does nothing and the answer is the same. Otherwise a refusal
+/// says so: 422 when Channels refused it, 502 when Channels failed.
+pub(crate) async fn extension_unpairing(
+    req: Req,
+    Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::channels::ChannelExtensionUnpairing<'_>>,
+    Form(form): Form<UnpairForm>,
+) -> HtmlResult {
+    if !viewer.actor.can(CHANNELS_MANAGE) {
+        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+    }
+    let p: Pilot = req.t();
+    let id: &str = &route.id;
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let Err(error) = caller.unpair_connector(id, &form.pairing_id, form.revision).await else {
+        return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
+    };
+    let (words, status) = match error.status() {
+        Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+        Some(StatusCode::NOT_FOUND) => return Err(corten::Error::new(error).with_status(StatusCode::NOT_FOUND)),
+        Some(StatusCode::CONFLICT) => (p.extension_pairing_unpair_changed(), StatusCode::CONFLICT),
+        status => {
+            tracing::warn!("unpairing a connection's extension failed: {error}");
+            (p.extension_pairing_unpair_failed(), refusal_status(status))
+        }
+    };
+    let here = ConnectionPlace::default();
+    render_connection(&req, &viewer, &config, &headers, id, &here, None, Some(words.to_owned()), status).await
 }
 
 /// Check pairing: the panel as Channels has it now. The waiting panel's form asks, as does the

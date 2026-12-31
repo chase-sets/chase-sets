@@ -1,6 +1,7 @@
 import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import { CHASE_SETS_READ_AFTER_WRITE_HEADER, decodeFreshWriteReceipt } from "@chase-sets/http/responses";
 import { t } from "@chase-sets/localization";
+import { isSignInMethodSwitchedOff } from "../../features/sign-in/api/switched-off-methods";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { authSecurityLifetimesOf } from "../../features/sessions/domain/auth-flow";
@@ -387,6 +388,10 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     const began = { since: await readSignInClock(services.db) };
     const existingUser = await services.identity.getUserByEmail(invitation.email);
     if (isUserUnavailable(existingUser)) return c.json(userUnavailable(), 403);
+    const method = hasPasskeyRegistration ? "passkey" : "password";
+    if (existingUser && (await isSignInMethodSwitchedOff(identityMutations, existingUser.user_id, method))) {
+      return c.json(userUnavailable(), 403);
+    }
     const hasPassword =
       body.password && existingUser
         ? (await getPasswordCredentialByUserId(services.db, existingUser.user_id)) !== null

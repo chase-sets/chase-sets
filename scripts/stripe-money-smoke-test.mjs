@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { readEnv } from "./lib/cli-options.mjs";
@@ -798,6 +798,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
   );
 
   const offerPause = await runOfferPauseProbe(baseUrl, { env, fetchImpl, headers });
+  const sellerChanges = await runSellerChangeProbe(baseUrl, { env, fetchImpl, headers });
   const checkout = await runCheckoutProbe(baseUrl, { env, fetchImpl, headers });
   const walletFunding = await runWalletFundingProbe(baseUrl, { env, fetchImpl, headers });
 
@@ -858,6 +859,7 @@ export async function runSellerFlow(baseUrl, options = {}) {
     providerIdempotencySurfaces: "ok",
     platformBalanceForecast: "ok",
     offerPause,
+    sellerChanges,
     checkout,
     walletFunding,
     readiness: "ok",
@@ -880,7 +882,10 @@ async function runOfferPauseProbe(baseUrl, options) {
   if (readEnv("SMOKE_OFFER_PAUSE", options.env) !== "true") {
     return "skipped";
   }
+  return pauseMissingOffer(baseUrl, options);
+}
 
+async function pauseMissingOffer(baseUrl, options) {
   const attempts = 12;
   for (let attempt = 1; ; attempt += 1) {
     const { response, body } = await requestJson(
@@ -900,6 +905,68 @@ async function runOfferPauseProbe(baseUrl, options) {
     );
     await delay(positiveIntegerEnv("SMOKE_OFFER_PAUSE_RETRY_MS", 5_000, options.env));
   }
+}
+
+// Changes a setting of the seller this smoke registered, reads it back and undoes it. It never runs for
+// an account that was there before, nor outside staging. With "warn" a failure is told and the release
+// goes on; with "true" it stops the release.
+async function runSellerChangeProbe(baseUrl, options) {
+  const { env } = options;
+  const mode = readEnv("SMOKE_SELLER_CHANGES", env);
+  const isDisposableSeller =
+    readEnv("STRIPE_MONEY_SMOKE_ENVIRONMENT", env) === "staging" && readEnv("SMOKE_REGISTER_SELLER", env) === "true";
+  if ((mode !== "true" && mode !== "warn") || !isDisposableSeller) {
+    return "skipped";
+  }
+
+  try {
+    const offerPause = await pauseMissingOffer(baseUrl, options);
+    const orderLimit = await changeOrderLimit(baseUrl, options);
+    return { status: "ok", offerPause, orderLimit };
+  } catch (error) {
+    if (mode === "true") {
+      throw error;
+    }
+    const reason = error instanceof Error ? error.message : "unknown";
+    console.warn(`::warning title=Staging seller changes::${reason}`);
+    return { status: "failed", reason };
+  }
+}
+
+async function changeOrderLimit(baseUrl, options) {
+  const url = `${baseUrl}/api/marketplace/account/order-capacity`;
+  const limit = 7;
+  const change = async (label, method, body) => {
+    const headers = new Headers(options.headers);
+    headers.set("Content-Type", "application/json");
+    headers.set("Idempotency-Key", `smoke-${randomUUID()}`);
+    const init = { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) };
+    const changed = await requestJson(url, init, options.fetchImpl);
+    assertStatusAndCode(label, changed);
+  };
+  const reads = async (label, expected) => {
+    const attempts = 30;
+    for (let attempt = 1; ; attempt += 1) {
+      const read = await requestJson(url, { method: "GET", headers: options.headers }, options.fetchImpl);
+      assertStatusAndCode(label, read);
+      if (read.body?.max_open_orders === expected) {
+        return attempt;
+      }
+      assert(attempt < attempts, `Expected ${label} to show the change after ${attempts} reads.`);
+      await delay(positiveIntegerEnv("SMOKE_SELLER_CHANGES_RETRY_MS", 2_000, options.env));
+    }
+  };
+
+  await change("setting the open order limit", "POST", { maxOpenOrders: limit });
+  const readsUntilSet = await reads("the open order limit", limit);
+  await change("clearing the open order limit", "DELETE");
+  const readsUntilCleared = await reads("the cleared open order limit", null);
+  return { status: "ok", readsUntilSet, readsUntilCleared };
+}
+
+function assertStatusAndCode(label, { response, body }) {
+  const code = typeof body?.error?.code === "string" ? body.error.code : "none";
+  assert(response.status === 200, `Expected ${label} to return 200, got ${response.status} ${code}.`);
 }
 
 async function runCheckoutProbe(baseUrl, options) {

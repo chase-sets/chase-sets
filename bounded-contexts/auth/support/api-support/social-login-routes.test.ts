@@ -238,6 +238,10 @@ useMockReset(
   mockIdentityMutations.readContactProof,
 );
 
+beforeEach(() => {
+  mockIdentityMutations.readContactProof.mockResolvedValue({ proven: true, contactMethods: [] });
+});
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -1505,6 +1509,7 @@ describe("social login routes against real Identity consent and ownership author
   // The only Identity requests the callback may make; anything else is refused and never reaches a network.
   const DECLARED_INTERNAL_AUTH_ROUTES = [
     /^GET registration-consent$/,
+    /^GET users\/[^/]+\/contact-proof$/,
     /^POST social-login-subjects\/resolve$/,
     /^POST personal-identities$/,
     /^POST users\/[^/]+\/social-login-link$/,
@@ -1552,7 +1557,7 @@ describe("social login routes against real Identity consent and ownership author
         }),
       },
       db: identityDb,
-      users: {},
+      users: { getUserState: async () => null },
       policies: {},
       projectors: [],
     } as unknown as IdentityServices;
@@ -1689,7 +1694,7 @@ describe("social login routes against real Identity consent and ownership author
     expect(services.sessions.commandHandler).toHaveBeenCalledWith(
       expect.objectContaining({ command: expect.objectContaining({ userId: CLAIM_OWNER }) }),
     );
-    // Registration is correctly bypassed: the real Resolve request is the only Identity call.
+    // Registration is correctly bypassed: Identity only says whose login it is and that nobody switched it off.
     expect(identity.refused).toEqual([]);
     expect(identity.exchanges).toEqual([
       {
@@ -1698,6 +1703,13 @@ describe("social login routes against real Identity consent and ownership author
         requestBody: { providerName: "google", providerSubject: SUBJECT },
         status: 200,
         responseBody: { status: "owned", userId: CLAIM_OWNER },
+      },
+      {
+        route: `GET users/${CLAIM_OWNER}/contact-proof`,
+        internalAuth: true,
+        requestBody: undefined,
+        status: 200,
+        responseBody: { proven: false, contactMethods: [], switchedOffAuthMethods: [] },
       },
     ]);
     expect(services.identity.getUser).toHaveBeenCalledWith(CLAIM_OWNER);

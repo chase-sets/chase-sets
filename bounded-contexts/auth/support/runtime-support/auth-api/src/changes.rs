@@ -485,6 +485,14 @@ impl Changes<'_> {
         Ok(!history.is_empty())
     }
 
+    /// What somebody showed when they began this sign-in. None where there is no such one.
+    pub async fn began_with(&self, id: &str) -> Result<Option<String>, Ended> {
+        let first = read_stream(&mut self.db.session().await?, &stream(id), 1).await?;
+        let first = first.first().filter(|first| first.kind == STARTED);
+        let method = first.and_then(|first| first.payload["authenticationMethod"].as_str());
+        Ok(method.map(str::to_owned))
+    }
+
     /// Stores one event of a stream that nobody else knows of. Whoever asked is not told of it: the
     /// answer names no commit, as the TypeScript's does not.
     pub async fn quietly(&self, stream: &str, version: i64, event: NewEvent) -> Result<(), Ended> {
