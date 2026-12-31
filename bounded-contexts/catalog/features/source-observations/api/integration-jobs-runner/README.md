@@ -89,7 +89,9 @@ A set ends as failed when it is not whole, though what it has is recorded, count
 grouped for review like the cards of any other set. Its reason says that TCGdex lists fewer cards
 than it says the set has (`cardCount.total`, or `cardCount.official` without that), or none at all,
 and how many cards have no collector number. Such a card, whose `localId` is missing or blank, is left
-out. Each turn asks for it again, so a set of several turns knows of all of them at its end.
+out. Each turn asks for it again, so a set of several turns knows of all of them at its end. A set whose
+cards without a number take a turn all of its 40 seconds fails for that and does not name them. A
+`cardCount` that is written as text is not compared.
 
 ### When TCGdex cannot answer
 
