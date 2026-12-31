@@ -16,7 +16,7 @@ use chase_sets_api_mounts::{
     Answer, Commits, Failed, Hosted, Limit,
     rows::{self, Bind},
 };
-use chase_sets_auth_request_actor::role_permissions;
+use chase_sets_auth_request_actor::of_role;
 use chase_sets_event_store::{Pool, create_id};
 use chase_sets_identity_api::for_auth::{ForAuth, Keys, Named, Registered, Sort};
 use chase_sets_projection_runner::js;
@@ -300,7 +300,7 @@ async fn mirror(
     of.push(Bind::Maybe(password));
     rows::all(db, USER, &of).await?;
     rows::all(db, ADDRESS, &[email, user, &first].map(Bind::Text)).await?;
-    let may = json!(role_permissions(reached::OWNER)).to_string();
+    let may = json!(of_role(reached::OWNER)).to_string();
     let of = [membership, user, account, &may].map(|it| Bind::Text(it));
     rows::all(db, MEMBERSHIP, &of).await?;
     Ok(())
