@@ -12,7 +12,12 @@ use corten::{
 };
 use corten_ui::CopyButton;
 
-use super::{order_page::display_reference, printing_line::PrintingLine, product_options::options, shipment_page::{held, speed}};
+use super::{
+    order_page::display_reference,
+    printing_line::PrintingLine,
+    product_options::options,
+    shipment_page::{held, speed},
+};
 use crate::{
     api::{AddressSnapshot, ShipmentDetail, ShipmentLine},
     app::url,

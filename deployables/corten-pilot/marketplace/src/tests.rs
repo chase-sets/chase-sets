@@ -13221,10 +13221,18 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
     let pilot = Pilot::new().await;
     for (order, buyer, seller) in [
         ("inquiry", "Your order goes on as usual. Any refund from us waits", "You can still ship."),
-        ("open", "until then. The seller can’t send this order before that.", "until then. You can’t pack or ship this order before that."),
+        (
+            "open",
+            "until then. The seller can’t send this order before that.",
+            "until then. You can’t pack or ship this order before that.",
+        ),
         ("won", "Your bank closed it without returning the money.", "You can ship this order now."),
         ("lost", "returned the disputed amount. The seller can’t send this order.", "You can’t ship this order."),
-        ("open_started", "If the seller hasn’t sent this order yet, they can’t before that.", "shipped this order, you can’t before that."),
+        (
+            "open_started",
+            "If the seller hasn’t sent this order yet, they can’t before that.",
+            "shipped this order, you can’t before that.",
+        ),
         ("won_started", "Your bank closed it without returning the money.", "If you haven’t shipped this order, you can now."),
         ("lost_started", "If the seller hasn’t sent this order yet, they can’t now.", "shipped this order, you can’t now."),
         ("inquiry_done", "Any refund from us waits", "Any refund to the buyer waits until the bank has closed"),
@@ -13260,11 +13268,17 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
     for (order, buyer, seller, counts) in [
         ("inquiry", "If you’ve paid, we refund you.", "If they’ve paid, we refund them in full.", true),
         ("open", "Any refund from us waits until your bank has decided", "Any refund waits until their bank has decided", false),
-        ("lost", "Your bank has already returned the disputed amount", "Their bank has already returned the disputed amount", false),
+        (
+            "lost",
+            "Your bank has already returned the disputed amount",
+            "Their bank has already returned the disputed amount",
+            false,
+        ),
     ] {
         for (side, session, words) in [("purchases", "shopper", buyer), ("sales", "merchant", seller)] {
             let (_, _, html) = pilot.send(get(&format!("/account/{side}/ord_dispute_{order}"), Some(session))).await;
-            let dialog = text(html.split_once(r#"id="cancel-text""#).expect("the cancel dialog").1.split_once("</dialog>").unwrap().0);
+            let dialog =
+                text(html.split_once(r#"id="cancel-text""#).expect("the cancel dialog").1.split_once("</dialog>").unwrap().0);
             assert!(dialog.contains(words), "{side} {order}: {dialog}");
             if side == "sales" {
                 assert_eq!(dialog.contains("It counts toward"), counts, "{order}: {dialog}");
