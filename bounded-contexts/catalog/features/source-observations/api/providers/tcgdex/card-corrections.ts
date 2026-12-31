@@ -151,7 +151,7 @@ function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {
 }
 
 /** The printings TCGplayer sells of a card, or null when its prices name none or tell editions apart. */
-function soldPrintings(
+export function soldPrintings(
   pricing: CorrectableCard["pricing"],
 ): Readonly<Record<"normal" | "holo" | "reverse", boolean>> | null {
   const sections = Object.entries((pricing?.tcgplayer ?? {}) as Record<string, { productId?: unknown } | null>)

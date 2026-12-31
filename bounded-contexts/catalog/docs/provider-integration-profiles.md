@@ -129,6 +129,8 @@ TCGdex also marks a finish when only a special copy of the card has it: a World 
 
 The rule reads the stamp only as "special", not by name, because the players' names are open-ended. When it leaves out `Standard Set`, no other variant takes the card's own external key: that key may already belong to an Item made for the special copy. It reads TCGdex's English words, which TCGdex also sends for Japanese and Chinese cards. German, French, Spanish, Italian and Portuguese cards have translated words, so the rule leaves them alone.
 
+TCGdex marks a card as reverse foil when its only reverse foils are Poke Ball or Master Ball patterns, as in the Japanese sets `SV2a`, `S11a` and `S9a`. Those patterns are variants of their own, so the mark creates no plain reverse foil beside them. The plain reverse foil stays when TCGdex details none, when it also lists one that is plain or has another pattern, and when TCGplayer's prices name one.
+
 Provider option queries are profile-driven. The TCGdex profile declares language,
 Series, and Expansion query aliases, parent value policy, named transport
 operations, and option DTO output selectors. Runtime supplies those operations
