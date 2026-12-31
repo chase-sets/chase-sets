@@ -636,9 +636,9 @@ After the handoff, check each group as above, and then check in staging only:
 2. Add funds to a wallet and confirm one credit.
 3. Sell part of a listing whose quantity the seller typed, and confirm that the quantity falls by what was sold, once.
 
-Each is handed back by removing it alone from the list. Hand all ten back on the conditions named above for a step, or at once if a credit, a debit, a refund or a sold quantity is counted twice.
+Each is handed back by removing it alone from the list. Hand every group of this step that the environment lists back on the conditions named above for a step, or at once if a credit, a debit, a refund or a sold quantity is counted twice. Hand `sold-quantity` back before `inventory-supply` or together with it. Hand `refund-basis` back at once if the amount a support case offers differs from what the buyer paid less what was refunded. If the host cannot verify a credential, also hand back the groups of this step that name that context in the table, as target or as source.
 
-On 2026-12-31 staging followed two paid orders, a cancellation, a refund from a support case and added funds with these groups. Each sale lowered the listing's quantity once and the cancellation raised it once; each credit, debit and refund was booked once. The two coverage groups had no fact to follow, and no payment used wallet balance, so neither is shown by it. In production, hand `sold-quantity` back before `inventory-supply` or together with it, and hand it back at once if one order moves a listing's quantity twice.
+On 2026-12-31 staging followed two paid orders, a cancellation, a refund from a support case and added funds with these groups. Each sale lowered the listing's quantity once and the cancellation raised it once; each credit, debit and refund was booked once. The two coverage groups had no fact to follow, and no payment used wallet balance, so neither is shown by it.
 
 The tenth step is one group, and only staging lists it. It needs no binding beyond those above, and the widest pass stays at eight sessions.
 
