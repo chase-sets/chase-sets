@@ -48,15 +48,16 @@ const NAMED_ONLY: Readonly<Partial<Record<NativeSharedGroupName, readonly string
 const ASSEMBLED = ["account-closure"];
 
 /** The tables that code outside its tests creates below a directory. */
-function tablesBelow(directory: string): ReadonlySet<string> {
-  const tables = new Set<string>();
-  for (const file of readdirSync(directory, { recursive: true, encoding: "utf8" })) {
-    if (!/\.(ts|sql)$/u.test(file) || /\.test\.|test-support|node_modules/u.test(file)) continue;
-    const source = readFileSync(join(directory, file), "utf8");
-    for (const [, table] of source.matchAll(
-      /CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z][a-z0-9]*_[a-z0-9_]+)/gu,
-    ))
-      tables.add(table!);
+function tablesBelow(directory: string, tables = new Set<string>()): ReadonlySet<string> {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (/\.test\.|test-support|^node_modules$/u.test(entry.name)) continue;
+    if (entry.isDirectory()) tablesBelow(path, tables);
+    else if (/\.(ts|sql)$/u.test(entry.name))
+      for (const [, table] of readFileSync(path, "utf8").matchAll(
+        /CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z][a-z0-9]*_[a-z0-9_]+)/gu,
+      ))
+        tables.add(table!);
   }
   return tables;
 }
