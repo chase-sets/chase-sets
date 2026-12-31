@@ -249,8 +249,10 @@ async fn render(
     }
     if let Some(action) = req.action() {
         if compact {
-            return action
-                .patch_with_status(status, html! { <EbayCheckPanel t={t} clock={clock} id={id} screen={screen.as_ref()} reason={reason} /> });
+            return action.patch_with_status(
+                status,
+                html! { <EbayCheckPanel t={t} clock={clock} id={id} screen={screen.as_ref()} reason={reason} /> },
+            );
         }
         return action.patch_with_status(
             status,
