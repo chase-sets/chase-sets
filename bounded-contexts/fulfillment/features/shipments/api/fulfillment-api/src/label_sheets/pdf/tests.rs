@@ -432,13 +432,13 @@ fn objects_that_are_packed_oddly_are_no_document() {
         );
         let all = packed(format!("{heads}{said}").as_bytes());
         let more = [b"9 0 obj ", &stream(&about, &all)[..]].concat();
-        read_of(&[label(), more].concat())
+        read_of(&[label(), more].concat()).is_some()
     };
-    assert!(of("20 0 21 5 ", "null null").is_some());
+    assert!(of("20 0 21 5 ", "null null"));
     // Two that begin at one place, and a text that ends behind what is there.
-    assert!(of("20 0 21 0 ", "null").is_none());
-    assert!(of("(\\", "null").is_some());
-    assert!(of("20 (\\", "null").is_some());
+    assert!(!of("20 0 21 0 ", "null"));
+    assert!(of("(\\", "null"));
+    assert!(of("20 (\\", "null"));
 }
 
 #[test]

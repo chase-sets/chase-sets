@@ -154,8 +154,14 @@ mod tests {
     #[tokio::test]
     async fn a_file_in_parts_holds_the_room_of_all_of_them() {
         let room = Room::new(SIZES, WAIT);
-        let parts = || [vec![b'a'; SIZES.most], Vec::new(), b"b".to_vec()];
-        let whole = sent(File::in_parts("application/pdf", parts()), &room).await;
+        // As much as one request may hold.
+        let parts = || [vec![b'a'; SIZES.most - 1], Vec::new(), b"b".to_vec()];
+        // Whoever makes a file counts it, as it is made.
+        let makes_it = || async { makes(SIZES.most).await.is_ok() };
+        let (is_made, held) = room.read(makes_it, || true).await.unwrap();
+        assert!(is_made);
+        let file = File::in_parts("application/pdf", parts());
+        let whole = response(Answer::ok(1.into()), file, held, room.clone());
         // There is room for one so large, and not for two.
         let other = async || {
             room.write(async { makes(SIZES.most).await.is_ok() })
