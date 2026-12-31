@@ -8088,8 +8088,7 @@ export const englishTranslations = {
   "identity.features.users.ui.userDetailPage.api.key.name": "API Key Name",
   "identity.features.users.ui.userDetailPage.auth.method": "Auth Method",
   "identity.features.users.ui.userDetailPage.auth.methods": "Auth Methods",
-  "identity.features.users.ui.userDetailPage.auth.methods.sessions":
-    "Disabling a method stops new sign-ins with it. It does not sign the person out: end their sessions separately.",
+  "identity.features.users.ui.userDetailPage.auth.methods.sessions": "Disabling a method stops new sign-ins with it. It does not sign the person out: end their sessions separately.",
   "identity.features.users.ui.userDetailPage.contact.method.type": "Contact Method Type",
   "identity.features.users.ui.userDetailPage.contact.method.value": "Contact Method Value",
   "identity.features.users.ui.userDetailPage.contact.methods": "Contact Methods",
