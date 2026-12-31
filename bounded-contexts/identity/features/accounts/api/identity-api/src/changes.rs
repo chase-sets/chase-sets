@@ -728,7 +728,11 @@ pub async fn begin(session: &mut Session) -> Result<(), DbError> {
 
 /// Until the transaction ends nobody else who holds the same goes on: `lockEligibilityScopes`.
 pub async fn hold(session: &mut Session, scope: &Value) -> Result<(), DbError> {
-    let scope = js::stringify(scope);
+    hold_text(session, &js::stringify(scope)).await
+}
+
+/// The same of something that is named by a text.
+pub async fn hold_text(session: &mut Session, scope: &str) -> Result<(), DbError> {
     session.query(SCOPE, &[(&scope, Type::TEXT)]).await?;
     Ok(())
 }
