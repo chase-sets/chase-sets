@@ -55,6 +55,12 @@ impl Key {
         self.0.starts_with("repricing:")
     }
 
+    /// What an attempt at one of the engine's prices is named, by the engine's own key.
+    fn of_engine(&self) -> Option<Self> {
+        let is_one = self.prices() && js::length(&self.0) <= 512;
+        is_one.then(|| Self(format!("repricing_{}", hash(&self.0))))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -69,7 +75,7 @@ pub struct Mutation {
     terminal: &'static [&'static str],
 }
 
-const UPDATE_PRICE: Mutation = Mutation {
+static UPDATE_PRICE: Mutation = Mutation {
     kind: "listing.update-price",
     target: "listing",
     terminal: &[UPDATED],
@@ -148,6 +154,37 @@ pub static ORDER_CAPACITY: Mutation = Mutation {
     ],
 };
 
+/// `marketplaceListingMutationKinds`
+static MUTATIONS: [&Mutation; 11] = [
+    &CREATE,
+    &PUBLISH,
+    &UPDATE_PRICE,
+    &QUANTITY,
+    &PURCHASE_LIMITS,
+    &CERTIFICATION,
+    &PAUSE,
+    &WITHDRAW,
+    &AVAILABILITY,
+    &AWAY,
+    &ORDER_CAPACITY,
+];
+
+impl Mutation {
+    pub fn named(kind: &str) -> Option<&'static Self> {
+        MUTATIONS.into_iter().find(|known| known.kind == kind)
+    }
+
+    /// `mutationKind`
+    pub const fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    /// `marketplaceRecoveryTargetKind`
+    pub const fn target(&self) -> &'static str {
+        self.target
+    }
+}
+
 /// `attemptKeyFingerprint` of `marketplaceAttemptBinding`, for a command of one of
 /// Marketplace's kinds at a target of the kind `of`.
 pub fn fingerprint(account: &str, kind: &str, of: &str, target: &str, key: &str) -> String {
@@ -175,9 +212,10 @@ pub struct Attempt {
     account: String,
     pub(crate) fingerprint: String,
     pub(crate) request: String,
-    /// The key and the price of a price the engine planned. Its events have the
-    /// key's own ids, and the oldest record nothing else of the attempt.
-    engine: Option<(String, Price)>,
+    /// The key and the price of a price the engine planned, or the key alone where nobody
+    /// says the price. Its events have the key's own ids, and the oldest record nothing
+    /// else of the attempt.
+    engine: Option<(String, Option<Price>)>,
 }
 
 impl Attempt {
@@ -216,13 +254,33 @@ impl Attempt {
 
     /// `None` also for a key that is not one of the engine's prices.
     pub fn reprice(account: &str, key: &Key, price: &Price) -> Option<Self> {
-        if !key.prices() || js::length(key.as_str()) > 512 {
-            return None;
-        }
-        let named = Key(format!("repricing_{}", hash(key.as_str())));
         Some(Self {
-            engine: Some((key.0.clone(), price.clone())),
-            ..Self::price(account, &named, price)?
+            engine: Some((key.0.clone(), Some(price.clone()))),
+            ..Self::price(account, &key.of_engine()?, price)?
+        })
+    }
+
+    /// One that was sent before, of which only the hash of what it asked for is said:
+    /// `listingAttempt` without a request. `None` for a name or a target that is none.
+    pub fn sent(
+        mutation: &'static Mutation,
+        account: &str,
+        name: &str,
+        target: &str,
+        request: &str,
+    ) -> Option<Self> {
+        let engine = Key(name.to_owned());
+        let (key, engine) = match engine.prices() {
+            true if mutation.kind == UPDATE_PRICE.kind => {
+                (engine.of_engine()?, Some((engine.0, None)))
+            }
+            true => return None,
+            false => (Key::given(name)?, None),
+        };
+        Some(Self {
+            request: request.to_owned(),
+            engine,
+            ..Self::of(mutation, account, &key, target, &Value::Null)?
         })
     }
 
@@ -363,7 +421,7 @@ impl Attempt {
     /// Whether an event is this attempt's that has its id and says no more of it, as
     /// a price of the engine did before its events recorded what was asked.
     fn unrecorded(&self, event: &Fact) -> bool {
-        let Some((key, price)) = &self.engine else {
+        let Some((key, Some(price))) = &self.engine else {
             return false;
         };
         let data = &event.payload;

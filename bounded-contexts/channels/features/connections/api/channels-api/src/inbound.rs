@@ -140,7 +140,7 @@ impl Inbound<'_> {
 }
 
 /// `transact`: the last pairing of a connection that nobody changes meanwhile.
-async fn locked(handler: &Handler<'_>, connection: &str) -> Result<Option<Pairing>, Error> {
+pub async fn locked(handler: &Handler<'_>, connection: &str) -> Result<Option<Pairing>, Error> {
     let stream = crate::closing::stream(connection);
     handler.rows(LOCK_STREAM, &[&stream]).await?;
     handler.rows(LOCK_CONNECTION, &[&connection]).await?;
@@ -148,7 +148,7 @@ async fn locked(handler: &Handler<'_>, connection: &str) -> Result<Option<Pairin
 }
 
 /// One transaction of a context, and the events it stored.
-async fn on<T, F>(
+pub async fn on<T, F>(
     pool: &Pool,
     context: &'static str,
     work: F,

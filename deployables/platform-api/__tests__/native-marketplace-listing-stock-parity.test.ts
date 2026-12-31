@@ -1,6 +1,7 @@
 import { describeParity } from "./native-parity/spec";
 
 const writes = () => import("./native-parity/marketplace-listing-stock");
+const attempts = () => import("./native-parity/marketplace-attempts");
 
 /** How many units a seller offers and what goes on sale, on databases of their own. */
 describeParity(
@@ -16,6 +17,7 @@ describeParity(
     "names a form prepared": async () => (await writes()).stockPrepared,
     "requests that rest on a listing": async () => (await writes()).stockDecidedOn,
     "changes that broke off": async () => (await writes()).stockBroken,
+    "what became of them": async () => (await attempts()).became(["listing.publish", "listing.update-quantity"]),
     "everything stored": async () => (await writes()).stockStored,
     "changes behind another": async () => (await writes()).stockHeldUp,
     "many at once": async () => (await writes()).stockRaces,
