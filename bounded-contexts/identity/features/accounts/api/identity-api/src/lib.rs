@@ -42,7 +42,7 @@ mod user_commands;
 mod users;
 mod wallet;
 
-pub use history::{Membership, membership};
+pub use history::{is_operator, operates};
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed, rows};

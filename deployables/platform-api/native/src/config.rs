@@ -14,6 +14,7 @@ use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
 use chase_sets_notifications_api::webhooks;
+use chase_sets_operator_session_api::NAME as OPERATOR_SESSION;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_stripe::{
     Stripe, accounts::AccountsApi, is_live_publishable, key_kind, webhooks::Secrets,
@@ -403,10 +404,16 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // The first reads the databases of the others, the next two have none, and the last
-                // uses the notifications' database.
+                // None of these has a database of its own.
                 .filter(|name| {
-                    ![realtime::NAME, AGENT_DOCUMENTS, AGENT_TOOLS, webhooks::NAME].contains(name)
+                    let without = [
+                        realtime::NAME,
+                        AGENT_DOCUMENTS,
+                        AGENT_TOOLS,
+                        OPERATOR_SESSION,
+                        webhooks::NAME,
+                    ];
+                    !without.contains(name)
                 });
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = database_setting(context);

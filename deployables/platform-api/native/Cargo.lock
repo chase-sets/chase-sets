@@ -1243,6 +1243,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-operator-session-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-identity-api",
+ "chase-sets-projection-runner",
+ "getrandom 0.4.4",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "chase-sets-ordering-api"
 version = "0.1.0"
 dependencies = [
@@ -1377,6 +1394,7 @@ dependencies = [
  "chase-sets-marketplace-api",
  "chase-sets-notifications-api",
  "chase-sets-observability",
+ "chase-sets-operator-session-api",
  "chase-sets-ordering-api",
  "chase-sets-payments-api",
  "chase-sets-platform-control-api",

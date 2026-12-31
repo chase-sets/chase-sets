@@ -94,7 +94,8 @@ so requests may be split between them.
 | `POST /attention-queue/commands` | `attention.rs` |
 | `GET /scope-sync-batches/{batchId}`, `POST /scope-sync-batches/{batchId}/cancel` and `/resume`, and `POST /scope-sync-batches/{batchId}/units/{scopeRecordId}/retry` | `batches.rs` |
 
-The host relays everything else under `/api/catalog`. That includes, of an item,
+The host relays everything else under `/api/catalog`, but for `/operator-session`, which has
+[a mount of its own](../../../features/operator-session/api/operator-session-api/README.md). That includes, of an item,
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, a provider that is read at once, the attention queue itself, which tells how
 ready each provider is, and whatever plans, starts or counts a batch of sets.
