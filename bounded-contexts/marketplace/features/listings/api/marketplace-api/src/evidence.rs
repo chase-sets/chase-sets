@@ -17,7 +17,7 @@ use chase_sets_event_store::{Pool, now};
 use chase_sets_marketplace_inventory_supply_runner::{
     launch,
     listing::Listing,
-    policy::{self, CATALOG_ARRIVED, Digits, Document, Facts, Policy, Snapshot},
+    policy::{self, CATALOG_ARRIVED, Digits, Document, Facts, Policy, Requirements, Snapshot},
     readiness::{self, Coverage, Unmet},
 };
 use chase_sets_marketplace_public_gallery::current;
@@ -344,6 +344,17 @@ fn covered(coverage: &Coverage<'_>, least: u32) -> Value {
         "activePhotoCount": coverage.active,
         "minimumPhotoCount": least,
     })
+}
+
+/// `evaluateEvidenceCoverage` of what another context keeps of a listing: the requirements it was published
+/// with, and its photos.
+pub fn kept(requirements: &Value, photos: &[Value]) -> Result<Value, Failed> {
+    let unread = rows::unread;
+    let requirements = Requirements::of_photos(requirements).ok_or_else(unread)?;
+    let photos = readiness::kept(photos).ok_or_else(unread)?;
+    let coverage = readiness::coverage(&requirements, &photos, at(&now())?);
+    let coverage = coverage.map_err(|_| unread())?;
+    Ok(covered(&coverage, requirements.minimum_photo_count))
 }
 
 /// A time in milliseconds. None for what is no time, at which no photo is too old.

@@ -17,10 +17,12 @@ import {
   confirmedList,
   guestCart,
   guestList,
+  guestReview,
   list,
   match,
   methods,
   readiness,
+  review,
   session,
   summary,
   supported,
@@ -106,6 +108,15 @@ const some: Readonly<Record<string, readonly string[]>> = {
     "checkout-seller-accounts-projection",
   ],
   [guestList]: ["checkout.sell-list-projection"],
+  [review]: [
+    "checkout.sell-list-projection",
+    "checkout.offer-standing-projection",
+    "checkout-marketplace-listing-options-projection",
+    "checkout-seller-accounts-projection",
+    "checkout-inventory-supply-projection",
+    "checkout-catalog-item-projection",
+  ],
+  [guestReview]: ["checkout.sell-list-projection"],
   [session(summaries.pending)]: ["checkout.session-projection"],
 };
 
@@ -123,6 +134,7 @@ export async function readAfterWrite(bench: Bench) {
   const after = afterIn(bench);
   const all = [
     list,
+    review,
     readiness,
     addresses,
     match(offers.plain),
@@ -132,6 +144,7 @@ export async function readAfterWrite(bench: Bench) {
     methods,
     attempt(commands.committed),
     guestList,
+    guestReview,
     cartPath,
     guestCart,
   ];
@@ -145,7 +158,16 @@ export async function readAfterWrite(bench: Bench) {
   for (const [source, projections] of Object.entries(follows) as [keyof typeof noted, readonly Subscribed[]][]) {
     const named = { [source]: noted[source] };
     const step = async (when: string, behind: readonly Subscribed[]) => {
-      for (const path of [list, guestList, cartPath, guestCart, readiness, session(summaries.pending)]) {
+      for (const path of [
+        list,
+        guestList,
+        review,
+        guestReview,
+        cartPath,
+        guestCart,
+        readiness,
+        session(summaries.pending),
+      ]) {
         const waits = behind.some(([projection]) => some[path]?.includes(projection) ?? true);
         await compare.same(`${path} ${when}`, waits ? 503 : 200, after(path, named));
       }
