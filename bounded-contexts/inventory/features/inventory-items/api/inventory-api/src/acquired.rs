@@ -113,6 +113,12 @@ impl Instant {
     }
 }
 
+/// An instant as an intent writes it, whose fraction has no zeros at its end.
+pub fn intended(instant: &str) -> String {
+    let read = Instant::read(instant);
+    read.map_or_else(|| instant.to_owned(), |instant| instant.canonical())
+}
+
 /// What time it is.
 pub fn clock() -> Result<i64, Failed> {
     match time::parse(&now()) {

@@ -6,7 +6,7 @@ import { sides, type Side } from "./databases";
 import { after, applied, type Subscribed } from "./freshness";
 import { expected, unread as unreadable } from "./payments-reads";
 import { placed } from "./platform-operations-case-fixtures";
-import { documents, noted, runs, said, theirWords } from "./platform-operations-fixtures";
+import { documents, many, noted, runs, said, theirWords } from "./platform-operations-fixtures";
 import { forgotten } from "./platform-operations-policies";
 import { operator, paths, unspoken } from "./platform-operations-reads";
 
@@ -15,6 +15,50 @@ type Line = Readonly<Record<string, unknown>>;
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "platform-operations").query(sql, [...values]);
 };
+
+/** What a file holds at most, as the TypeScript has it. */
+const most = 50_000;
+
+/** The file has all that the filters let through, whatever page is asked for, or the newest of them. */
+export async function exported(bench: Bench) {
+  const { compare, at } = bench;
+  const told = async (query: string, count: number, there = count) => {
+    const name = `the file of ${there} feedback${query}`;
+    const { native } = await compare.same(name, 200, at(`${paths.file}${query}`, operator));
+    const isCut = count < there;
+    expected(bench, name, native, () => native.text.split("\n").length, count + (isCut ? 2 : 1));
+    expected(
+      bench,
+      `the name of ${name}`,
+      native,
+      () => native.headers["content-disposition"]!.includes("newest"),
+      isCut,
+    );
+  };
+  await told("", many + 10);
+  await told("?limit=1&offset=ten", many + 10);
+  await told("?status=all&topic=&workflow=nobody", 0);
+  await told("?status=reviewed", Math.floor(many / 7) + 1);
+  await compare.same("the head of the file", 200, at(paths.file, operator, { method: "HEAD" }));
+  const pages = "experience_platform_feedback_pages";
+  // Three at a time are said at once, and the next ones less than a second later.
+  const more = `INSERT INTO ${pages} SELECT (jsonb_populate_record(page, jsonb_build_object(
+      'feedback_id', CASE WHEN n % 50 = 0 THEN '=1+"' || n ELSE 'pfb_file_' || n END, 'follow_up_consent', n % 2 = 0,
+      'status', 'new', 'submitted_at', timestamptz '2026-12-01T10:00:00Z' + n / 3 * interval '0.7 seconds'))).*
+    FROM ${pages} AS page, generate_series($2::integer, $3::integer) AS n WHERE page.feedback_id = $1`;
+  const others = many + 10;
+  // One page of the native host, one more, and the most a file holds with one that it has no place for.
+  await everywhere(bench, more, [said(1), 1, 500 - others]);
+  await told("", 500);
+  await everywhere(bench, more, [said(1), 501 - others, 501 - others]);
+  await told("", 501);
+  await everywhere(bench, more, [said(1), 502 - others, most - others]);
+  await told("", most);
+  await everywhere(bench, more, [said(1), most - others + 1, most - others + 1]);
+  await told("", most, most + 1);
+  await told("?status=reviewed", Math.floor(many / 7) + 1);
+  await everywhere(bench, `DELETE FROM ${pages} WHERE feedback_id LIKE 'pfb_file_%' OR feedback_id LIKE '=%'`);
+}
 
 /** Rows nobody writes, and a character no text of the database holds. */
 export async function unread(bench: Bench) {
@@ -46,6 +90,7 @@ export async function unread(bench: Bench) {
     `${paths.alerts}?alertKind=a%00`,
     `${paths.alerts}/%00`,
     `${paths.feedback}?topic=%00`,
+    `${paths.file}?topic=%00`,
     `${paths.feedback}/pfb%00`,
   ])
     await unreadable(bench, path, at(path, operator), 500);
@@ -125,6 +170,7 @@ export async function readAfterWrite(bench: Bench) {
   const alerts = "risk-alert-queue-projection";
   const on: Readonly<Record<string, string>> = {
     [paths.feedback]: feedback,
+    [paths.file]: feedback,
     [`${paths.feedback}/metrics`]: feedback,
     [`${paths.feedback}/${said(1)}`]: feedback,
     [`${paths.prompt}?workflow=offer-submit`]: feedback,
@@ -247,10 +293,6 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
   for (const [name, status, ask] of [
-    ["a file of what people say", 200, at(`${paths.feedback}/export`, operator)],
-    ["a file of some of it", 200, at(`${paths.feedback}/export?status=reviewed`, operator)],
-    ["a file, by a seller", 403, at(`${paths.feedback}/export`, "owner")],
-    ["a file, by nobody", 401, at(`${paths.feedback}/export`, "nobody")],
     ["a path below the feedback", 404, at(`${paths.feedback}/${said(1)}/redact`, operator)],
     ["a path below the feedback, by a seller", 403, at(`${paths.feedback}/${said(1)}/redact`, "owner")],
     ["the feedback with a slash at its end", 404, at(`${paths.feedback}/`, operator)],
@@ -331,6 +373,7 @@ export async function empty(bench: Bench) {
     paths.alerts,
     `${paths.alerts}/metrics`,
     paths.feedback,
+    paths.file,
     `${paths.feedback}/metrics`,
     paths.terms,
     paths.runs,

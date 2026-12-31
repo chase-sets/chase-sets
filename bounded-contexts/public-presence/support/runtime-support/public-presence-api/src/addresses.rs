@@ -1,6 +1,6 @@
 //! How often one address may ask where a signup stands, and how often it may tell what one sells:
-//! `createInMemoryRateLimiter`. The two are counted apart. No policy changes the limit, and each process
-//! counts for itself.
+//! `createInMemoryRateLimiter` by `Call::address`. The two are counted apart. No policy
+//! changes the limit, and each process counts for itself.
 
 use chase_sets_api_mounts::{Limit, Limiter};
 

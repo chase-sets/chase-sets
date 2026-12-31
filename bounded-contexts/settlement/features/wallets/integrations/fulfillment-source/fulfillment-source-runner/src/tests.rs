@@ -1,4 +1,4 @@
-use super::wallet::{Capture, Proceeds, Wallet, amount, signed_cents};
+use super::wallet::{Capture, Proceeds, Standing, Wallet, amount, signed_cents};
 use super::*;
 use serde_json::json;
 
@@ -13,6 +13,8 @@ const POLICY_TS: &str = include_str!("../../label-postage-policy.ts");
 const RUNTIME: &str = include_str!("../../../../api/runtime.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const PREPAID_TS: &str = include_str!("../../../../domain/prepaid.ts");
+const KEPT: &str =
+    include_str!("../../../wallet-funding-source/wallet-funding-source-projection.ts");
 const COMMON: &str = include_str!("../../../../../../support/runtime-support/common.ts");
 const MONEY: &str = include_str!("../../../../../../../../contracts/primitives/money.ts");
 
@@ -150,6 +152,52 @@ fn posting(at: &Value) -> Posting<'_> {
         prepaid: Prepaid::Untouched,
         at: Some(at),
     }
+}
+
+/// The revisions are those `computeWalletBalanceRevision` makes of the same states.
+#[test]
+fn a_wallet_tells_its_balances_and_their_revision() {
+    let none = Wallet::default();
+    assert_eq!((none.account(), none.available()), (None, 0));
+    assert_eq!(none.revision(), "wbr_c65a1f43872b494b8c19a0f6");
+
+    let mut wallet = fold(&[opened("usd")]).unwrap();
+    assert_eq!(wallet.account(), Some("acc_s"));
+    assert_eq!(wallet.revision(), "wbr_d5a0e2f4c02f404570b4dc92");
+
+    let entered = json!({ "enteredAt": "2026-12-02T00:00:00.000Z" });
+    let more = [
+        entry(
+            "led_1",
+            "credit",
+            "5.00",
+            json!({ "fundsStatus": "pending" }),
+        ),
+        entry("led_2", "debit", "2.00", json!({})),
+        (wallet::ENTERED, entered),
+    ];
+    wallet.record(&more).unwrap();
+    assert!(wallet.has("led_2") && !wallet.has("led_3"));
+    assert_eq!((wallet.available(), wallet.pending()), (-200, 500));
+    assert_eq!(wallet.status(), Standing::Negative);
+    assert_eq!(wallet.revision(), "wbr_14ae9fc4ba6b49a114dd4391");
+
+    wallet
+        .record(&[(wallet::COLLECTIONS, json!({ "openedAt": AT }))])
+        .unwrap();
+    assert_eq!(wallet.status().name(), "collections");
+    // It owes money still, so only what takes it above zero is told.
+    let recovers = |cents| {
+        let at = json!(AT);
+        let posting = Posting {
+            credit: true,
+            cents,
+            entry: "led_3".into(),
+            ..posting(&at)
+        };
+        wallet.post(&posting).unwrap().len()
+    };
+    assert_eq!((recovers(199), recovers(200)), (1, 2));
 }
 
 #[test]
@@ -381,6 +429,42 @@ fn the_rules_are_the_incumbent_text() {
             0xd2e8_24c7_0575_e920,
         ),
         (MONEY, "function formatCents(", "", 0x0da2_6b76_084f_ff95),
+        (
+            RUNTIME,
+            "  async function loadPrepaidFundingLots(",
+            "\n  }\n",
+            0x6c7b_1af1_fcfc_ea7c,
+        ),
+        (
+            DOMAIN,
+            "    case \"EvaluateNegativeBalanceCollections\": {",
+            "    case \"PlaceSpendHold\": {",
+            0xd512_4c3f_8c99_a713,
+        ),
+        (
+            PREPAID_TS,
+            "export function prepaidLotRemainingAmount(",
+            "/** Prepaid money a new purchase may use",
+            0x1361_75ad_83ab_e5f1,
+        ),
+        (
+            PREPAID_TS,
+            "export function prepaidRefundableAmount(",
+            "\n}\n",
+            0x2b65_4b3a_da8b_7f9b,
+        ),
+        (
+            PREPAID_TS,
+            "export function evaluatePrepaidRefundCommit(",
+            "",
+            0xd9b6_6374_96b1_d057,
+        ),
+        (
+            KEPT,
+            "export function walletShowsFact(",
+            "\n}\n",
+            0x3718_e847_e497_6145,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
