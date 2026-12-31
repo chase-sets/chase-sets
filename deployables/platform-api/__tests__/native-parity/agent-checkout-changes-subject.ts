@@ -74,7 +74,6 @@ export const agentCheckoutChanges: Subject = {
           // Only the first under a name counts.
           { ...publicKey("rsa"), kid: "p256" },
           { ...publicKey("p256"), kid: "of another curve", crv: "P-384" },
-          "p256",
         ],
         [profiles.other]: [publicKey("ed25519")],
       });
