@@ -378,7 +378,13 @@ describe("checkout session routes", () => {
   });
 
   it("returns the owner's payment summary and hides it from another account", async () => {
-    const summary = { payment_id: "pay_1", amount: "27.29", currency_code: "usd", status: "pending-confirmation" };
+    const summary = {
+      payment_id: "pay_1",
+      amount: "27.29",
+      currency_code: "usd",
+      marketplace_checkout_fee_amount: "0.93",
+      status: "pending-confirmation",
+    };
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
       readyLineKeys: ["cli_1"],
@@ -421,7 +427,13 @@ describe("checkout session routes", () => {
     ]);
     const getPaymentSummary = vi.fn<CheckoutSessionServices["getPaymentSummary"]>(async (paymentId, accountId) =>
       buyers.get(paymentId) === accountId
-        ? { payment_id: paymentId, amount: "27.29", currency_code: "usd", status: "captured" }
+        ? {
+            payment_id: paymentId,
+            amount: "27.29",
+            currency_code: "usd",
+            marketplace_checkout_fee_amount: "0.93",
+            status: "captured",
+          }
         : null,
     );
     const app = buildApp(createServices({ getPaymentSummary }));

@@ -73,6 +73,16 @@ pub fn signed_in_at(events: &[Stored], times: Vec<String>) -> Option<String> {
 }
 
 impl Started<'_> {
+    /// Whether it may be asked about on the admin site: a social sign-in only where it was Google's and
+    /// made for that site.
+    pub fn is_for_staff(&self) -> bool {
+        match self.data["authenticationMethod"].as_str() {
+            Some("google") => self.data["adminWorkspaceSso"] == true,
+            Some("facebook") => false,
+            _ => true,
+        }
+    }
+
     /// The account it acts for. None unless this is that Session, in its User's current generation,
     /// active, unexpired and on one of its own accounts.
     pub fn current(&self, id: &str, authority: u64, now_ms: i64) -> Option<&str> {
@@ -192,6 +202,23 @@ mod tests {
         assert_eq!(at(&[switched(), start(json!({}))]).as_deref(), Some(two));
         assert_eq!(at(&[start(json!({})), start(json!({}))]), None);
         assert_eq!(at(&[]), None);
+    }
+
+    #[test]
+    fn a_social_sign_in_is_for_staff_where_it_was_made_for_them() {
+        for (method, workspace, is_for_staff) in [
+            ("password", Value::Null, true),
+            ("passkey", json!(true), true),
+            ("google", json!(true), true),
+            ("google", json!("true"), false),
+            ("google", Value::Null, false),
+            ("facebook", json!(true), false),
+        ] {
+            let told = json!({ "authenticationMethod": method, "adminWorkspaceSso": workspace });
+            let events = [start(told)];
+            let started = started(&events).unwrap().unwrap();
+            assert_eq!(started.is_for_staff(), is_for_staff, "{method} {workspace}");
+        }
     }
 
     #[test]
