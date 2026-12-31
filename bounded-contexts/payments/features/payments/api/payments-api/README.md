@@ -1,12 +1,13 @@
 # Payments API
 
-Thirteen reads of what an account pays, five changes of its saved methods and three of
+Thirteen reads of what an account pays, [the start of a payment](#starting-a-payment), five changes of its saved methods
+and three of
 [the money it adds by card](#money-added-by-card), under `/api/marketplace/account`,
 [a refund that was set aside](#a-refund-that-was-set-aside) and what [Stripe reports](#what-stripe-reports) of
 payments, for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same tables and events, so
 requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with `payments:writes` leaves the changes and the
-reports to the TypeScript API. One read and eight of the changes [ask Stripe](#what-asks-stripe), and only on a host
+reports to the TypeScript API. One read and ten of the changes [ask Stripe](#what-asks-stripe), and only on a host
 that has a key for it.
 
 | Route                                                                              | Handler           |
@@ -24,6 +25,8 @@ that has a key for it.
 | `GET /account/wallet-fundings`                                                     | `funding.rs`      |
 | `GET /account/wallet-fundings/availability`                                        | `availability.rs` |
 | `GET /account/wallet-fundings/{fundingId}`                                         | `funding.rs`      |
+| `POST /account/payments`                                                           | `starts.rs`       |
+| `POST /account/checkout/recover`                                                   | `starts.rs`       |
 | `POST /account/wallet-fundings`                                                    | `funding/till.rs` |
 | `POST /account/wallet-fundings/{fundingId}/check`                                  | `funding/till.rs` |
 | `POST /account/wallet-fundings/{fundingId}/refunds`                                | `funding/till.rs` |
@@ -52,6 +55,39 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
 6. To add money, to ask how that stands and to have some of it paid back needs `orders.manage`. An agent is
    403 `funding_agent_forbidden`, whatever it may do besides.
 7. To put a refund back in line an operator needs `support.remedies.retry`.
+8. To start a payment needs `orders.manage`, or `guest-checkout.manage` for a guest, whose method is never saved. An
+   account can start 10 in 10 minutes and an address 20, counted by each host for itself. More are 429 `rate_limited`.
+
+## Starting a payment
+
+`POST /account/payments` pays for orders, and `POST /account/checkout/recover` tries again after a payment that did not
+succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
+[reconciliation](../payment-reconciliation-runner/README.md) goes on with one that was left open here.
+
+1. The same request again gets the payment that is there: by what it is started for (`sourceContext` and
+   `sourceReferenceId`), by its orders, or by the reservation of one that is being made. For another amount, method or
+   buyer it is 400 `active_payment_exists_for_order_set`.
+2. A payment of the same orders that was declined can still be paid on Stripe's page. It is ended there first, and when
+   Stripe does not say that it is over, no other one is started.
+3. An order is paid until its time to pay has passed, unless there was a payment for it before. The buyer names the fee
+   they agreed to, and when it is another one by now, that is 409 `fee_quote_stale` with the new one.
+4. A saved method has to be the account's own, ready and of the kind that was asked for. Its card may not have been
+   declined too often: that is 429, and 503 when nobody can say.
+5. The orders are reserved, then the payment, the operation that creates it and a claim of 60 seconds on that operation
+   are one transaction, and only then is Stripe asked. The reservation is given back only while no payment is on record.
+6. Stripe is asked once, under the key `payments:payment:<id>:create` and only while the claim holds. A saved method and
+   a page of Stripe's are recorded with all that their request is made of, so the reconciliation can send the same one
+   again. A new card and what an agent was given to pay with are recorded nowhere, and nobody sends them a second time.
+   A new card is marked as sent before it is.
+7. A declined saved method, and a new card that was never sent or whose request Stripe calls invalid, make no payment:
+   409 `payment_creation_rejected`, and the orders are free. A declined new card is a payment that failed.
+8. When it is not known what Stripe made of it, the answer is 409 `payment_creation_in_progress`, or
+   `payment_start_ambiguous` for a new card. The payment stays on record as it is, and its orders stay reserved.
+9. While a proof of Stripe's test mode is under way, a payment is left to the TypeScript API. Without a claim to have
+   sent anything, one that begins later keeps Stripe from being asked.
+10. No part is paid from a balance: see [what it refuses](#what-it-refuses-and-what-it-keeps).
+11. What fails without a rule of its own is 500, or 409 `payment_start_ambiguous` with a new card, and why is only
+    logged. The TypeScript API answers 400 there. No log has a card, a token or what Stripe said.
 
 ## Changes of saved methods
 
@@ -111,8 +147,8 @@ Every step here is decided from its events and appended at the version that was 
    the account may still pay. When Stripe does not answer, the state is `unknown`.
 7. `POST …/refunds` has part or all of a payment paid back. The caller names each refund, and the same name again never
    asks for more. Settlement first sets the money aside in the account's wallet. Then the refund is claimed, and only
-   the request that claimed it asks Stripe, under the key that was recorded with the claim. Then Settlement takes the money, or
-   frees it when Stripe refused.
+   the request that claimed it asks Stripe, under the key that was recorded with the claim. Then Settlement takes the
+   money, or frees it when Stripe refused.
 8. An answer of Stripe's that leaves it open whether a refund was made stays open here. Stripe is then asked for its
    refunds, and never again to make this one. 202 tells how the refund stands, and 409 that it was refused.
 9. No database connection is held while Stripe is asked. A rule that is not met is 400 with its code. Whatever else
@@ -139,12 +175,13 @@ with. Nothing is sent from here. It is due at once for whoever sends refunds, an
 
 ## What asks Stripe
 
-`GET /account/payments/{id}?readProcessorStatus=1`, the three changes of money added by card, a refund that is put back
-in line and every change of saved methods but the choice of one are answered here only with a secret key for the
-platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay with the TypeScript API, and the same read without
-the question is native either way. With a key for Stripe's test mode a setup and a payment that adds money also need
-`PLATFORM_CONTROL_DATABASE_URL`, where proofs are registered. Without it those two stay with the TypeScript API. The [host's README](../../../../../../deployables/platform-api/native/README.md)
-says which keys it takes. Of the read:
+`GET /account/payments/{id}?readProcessorStatus=1`, the start of a payment, the three changes of money added by card, a
+refund that is put back in line and every change of saved methods but the choice of one are answered here only with a
+secret key for the platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay with the TypeScript API, and
+the same read without the question is native either way. With a key for Stripe's test mode a setup and the start of any
+payment also need `PLATFORM_CONTROL_DATABASE_URL`, where proofs are registered. Without it those stay with the
+TypeScript API. The [host's README](../../../../../../deployables/platform-api/native/README.md) says which keys it
+takes. Of the read:
 
 1. Stripe is asked for a payment its buyer may still have to do something for: one that Checkout confirmed
    without a form of Stripe's, and one by bank account that is not confirmed yet. Any other is told as it is
@@ -179,14 +216,15 @@ Without either it leaves every report to the TypeScript API.
 5. An event is remembered by its id in the transaction of everything it changes. So it changes that once, at however
    many hosts it arrives. One that comes again is 200 with `inbox-conflict`.
 6. The transaction holds a lock on what the report is about, then on the payment, then on the account. Everybody who
-   changes a payment or an account's methods takes the same ones. The payment is decided from its own events, and the append names the
-   version that was read.
+   changes a payment or an account's methods takes the same ones. The payment is decided from its own events, and the
+   append names the version that was read.
 7. A payment that was recorded before Stripe was asked for it learns from the first report what Stripe made, if the
    report names the payment and is of the kind that was asked for. After that only reports of the same reference count.
-8. Refunds, disputes, reviews and warnings of a fraud name a payment intent alone, also for a payment that is known by its
-   Checkout Session.
+8. Refunds, disputes, reviews and warnings of a fraud name a payment intent alone, also for a payment that is known by
+   its Checkout Session.
    1. When none but Stripe can tell whose the intent is, it is asked. A refund of ours always names its payment.
-   2. When the payment has a session, Stripe is asked for the intent of that session. If it names none, the report is 400.
+   2. When the payment has a session, Stripe is asked for the intent of that session. If it names none, the report is
+      400.
    3. An intent that is not the payment's own changes nothing. That is 200 with `ignored` and the
       `failure_class` `handler-failure`, and is logged as `payment_webhook_reference_mismatch`.
    4. While the payment is still being made, the report is 400.
@@ -202,7 +240,8 @@ Without either it leaves every report to the TypeScript API.
     once that is on record and under one key for good. When that fails, the reconciliation of payments does it.
 12. A refund that was paid out is recorded with its request and with its payment in one transaction. It counts only
     when Stripe gave back what was asked for: all of it, or all but the part that goes back to a balance. Whatever
-    else names a request of ours is `ignored`. A total that does not add up yet, and a request that is not here yet, are 400.
+    else names a request of ours is `ignored`. A total that does not add up yet, and a request that is not here yet,
+    are 400.
 13. A refund that Stripe took and then did not make stays reserved and is set aside for an operator, with a record in
     `payments_reconciliation_runs`. While it is not known what Stripe made of the request, the report is 400.
 14. When Stripe warns of a fraud and the charge is not in dispute, all that is left of the payment is given back. That
@@ -219,7 +258,8 @@ The worker's `payments.reconciliation` ([its README](../payment-reconciliation-r
 runs `reconciliation.rs` of this crate, with the feature `native-postgres`.
 
 1. Once an hour Stripe is asked for its reports of disputes, from 30 days to 15 minutes ago. Those that are not in the
-   inbox are taken in as if they had just arrived, at most 20 an hour. Whichever of the two comes second changes nothing.
+   inbox are taken in as if they had just arrived, at most 20 an hour. Whichever of the two comes second changes
+   nothing.
 2. When Stripe does not answer, or not in a way that can be read, the next pass asks again. When it has more than 500
    reports, the newest 500 count, and an operator is told.
 3. A report that names no payment here waits for a day. After that an operator is told once.
@@ -233,8 +273,10 @@ runs `reconciliation.rs` of this crate, with the feature `native-postgres`.
 1. `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public.
    [What asks Stripe](#what-asks-stripe) and [What Stripe reports](#what-stripe-reports) name the secrets.
 2. `CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_MAX` and `_WINDOW_MS`: how often a card may be declined,
-   and in how long, before that is logged: 5 times in an hour. `_DISABLED`, or `CHASE_SETS_RATE_LIMITS_DISABLED`
-   for every limit, stops the counting.
+   and in how long, before that is logged and the card refused for a new payment: 5 times in an hour. `_DISABLED`, or
+   `CHASE_SETS_RATE_LIMITS_DISABLED` for every limit, stops the counting.
+   `CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_*` and `CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_*`
+   say the same of payments that are started.
 3. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
@@ -283,6 +325,10 @@ For the other changes of saved methods it needs, besides what the choice needs:
 2. `SELECT`, `INSERT` and `UPDATE` on `payments_provider_customers`, `payments_saved_checkout_setup_sessions`,
    `payments_provider_operations` and `payments_work_claims`.
 3. `SELECT` on `payments_revoked_agent_grants`, and on `evidence_window` in the platform's own database.
+
+To start a payment it needs, besides what the reports need, `INSERT` on `payments_payment_creation_reservations` and
+`payments_provider_customers`, `SELECT` on `payments_account_risk_sources`, and on `evidence_window` in the platform's
+own database.
 
 For money added by card it needs, besides what the choice of a method needs, `INSERT` and `UPDATE` on
 `payments_wallet_funding_creation_reservations`, `SELECT` on `evidence_window` in the platform's own database, and in
@@ -347,5 +393,7 @@ each stores as well. A host dies or loses a right while it stores one, and Strip
 are asked for many times at once, wait for each other and are cut short, and Stripe is asked for each no more than once.
 `native-payments-resume-parity.test.ts` does it for refunds that were set aside. It also changes what is on record while
 Stripe is asked, and compares what is stored of the refund, its operation, its claim and the decision.
-`native-payments-funding-parity.test.ts` does it for money added by card, and compares the wallets at Settlement as well.
-A host dies at each step of a payment and of a refund, and neither is asked of Stripe twice.
+`native-payments-funding-parity.test.ts` does it for money added by card, and compares the wallets at Settlement as
+well. A host dies at each step of a payment and of a refund, and neither is asked of Stripe twice.
+`native-payments-start-parity.test.ts` does it for payments of orders: every way to pay, whatever Stripe says to it, many
+starts of the same orders at once, and a host that dies at each step. No payment is asked of Stripe twice.
