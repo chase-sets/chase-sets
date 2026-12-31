@@ -277,7 +277,7 @@ export async function writers(bench: Bench) {
     );
   for (const caller of ["nobody", "owner", "stranger", "checkout guest", "expired session", "agent"] as const)
     await bench.compare.same(`a guest's cart, by ${caller}`, 201, guests(bench, "anon_by-callers", "", one, caller));
-  for (const owner of ["", "acc_1", accounts.owner, "ANON_1", "line_1"])
+  for (const owner of ["", "acc_1", accounts.owner, "ANON_1", "line_1", "anon_", "anon_ 1"])
     await bench.compare.same(`the cart of ${owner}`, 400, guests(bench, owner, "", one));
   await bench.compare.same("a cart in spaces", 201, guests(bench, "\t anon_by-callers ", "", one));
 }
@@ -548,7 +548,7 @@ export async function merged(bench: Bench) {
     for (const count of [2, 0])
       await take(`${count} lines taken by ${caller}`, refused ?? 200, owner, refused ? undefined : count, caller);
   }
-  for (const owner of ["", "acc_1", accounts.owner, "anon_nobody-has-it"])
+  for (const owner of ["", "acc_1", accounts.owner, "anon_", "anon_nobody-has-it"])
     await take(`the cart of ${owner} taken`, 200, owner, 0);
 
   // Every kind of line there is.

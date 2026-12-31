@@ -414,7 +414,7 @@ fn register_href(source: &str, intent: &str) -> String {
 
 /// The guest saved-list owner the browser keeps.
 fn kept_owner(headers: &HeaderMap) -> Option<&str> {
-    cookie::get(headers, ANONYMOUS_SAVED_LIST_COOKIE).filter(|id| id.starts_with("anon_"))
+    cookie::get(headers, ANONYMOUS_SAVED_LIST_COOKIE).filter(|id| crate::cart::is_guest(id))
 }
 
 /// The guest saved-list owner a request writes as, by the id the browser keeps or a new one

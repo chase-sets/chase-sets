@@ -2,7 +2,7 @@ import type { JsonValue } from "@chase-sets/primitives/json";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import type { PlatformApiContextName } from "../../src/config";
-import { everyCaller, type Bench } from "./bench";
+import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName, type Needs } from "./callers";
 import type { Answer, Ask, AskOf } from "./compare";
 import { sides, type Side } from "./databases";
@@ -48,6 +48,7 @@ export const during = (year: number) => ({
 const good = ({ body }: Kind, year: number): Line => ({ ...body, ...during(year) });
 
 export const unmade = "Policy document must be created before it can be revised.";
+const moved = "This policy was changed a moment ago. Look at it again, then repeat your change.";
 const covered = (one: string, { key }: Kind) =>
   `Active policy document ${one} already covers policy '${key}' for that effective window.`;
 /** Times something cannot begin or end at. */
@@ -63,6 +64,7 @@ const audit = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
 } as unknown as EventStoreContext;
+const created = "platform-policy.document.created";
 const revised = "platform-policy.document.revised";
 type Told = Readonly<{ eventType: string; payload: Data }>;
 
@@ -94,7 +96,10 @@ export function policyChanges(
     compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
   }
 
-  /** Of what is in force only the documents the others are read against, from now until 2028. */
+  /**
+   * Of what is in force only the documents the others are read against, from now until 2028. Every document is shown
+   * as its history has it, for one that is not holds up whatever is put in force.
+   */
   async function settled(bench: Bench) {
     const keys = kinds.map(({ key }) => key);
     const documents = kinds.map(({ document }) => document);
@@ -107,6 +112,12 @@ export function policyChanges(
       bench,
       "UPDATE platform_policy_documents SET status = 'active', effective_until = '2028-01-01' WHERE document_id = ANY($1)",
       [documents],
+    );
+    await everywhere(
+      bench,
+      `UPDATE platform_policy_documents SET stream_version = COALESCE((SELECT current_version FROM event_store_streams
+          WHERE stream_id = 'platform-policy.document-' || document_id), 0) WHERE policy_key = ANY($1)`,
+      [keys],
     );
   }
 
@@ -139,10 +150,17 @@ export function policyChanges(
       await refused(bench, `${kind.name} without a history`, put(bench, kind, document, good(kind, 2_040)), unmade);
       for (const none of ["none", "%F0%9F%90%89", `%20${document}`, document.toLowerCase()])
         await refused(bench, `${kind.name}: no such one as ${none}`, put(bench, kind, none, good(kind, 2_040)), unmade);
+      // What is in the way is said first.
+      const now = { ...kind.body, status: "Inactive" };
+      await refused(
+        bench,
+        `${kind.name}: no such one from now on`,
+        put(bench, kind, "none", now),
+        covered(document, kind),
+      );
       // The native host leaves a path with a zero to the TypeScript API.
       const zero = put(bench, kind, "pol%00", good(kind, 2_040));
       await compare.same(`${kind.name}: a zero`, 400, zero, { relayed: true });
-      const now = { ...kind.body, status: "Inactive" };
       await refused(bench, `${kind.name}: one more from now on`, post(bench, kind, now), covered(document, kind));
     }
     compare.note("what was refused", (await stored(bench)) === before ? null : "was stored");
@@ -187,6 +205,13 @@ export function policyChanges(
         await compare.same(`${which}: one without an end, ${door}`, 400, post(bench, kind, first), { door });
         await version(`its own window, ${door}`, change(body), door === "front" ? 4 : 5, door);
       }
+      // One is put in force only beside what the page shows as it is.
+      for (const door of ["front", "back"] as const) {
+        const name = `${which}: made while its page is behind, ${door}`;
+        await refused(bench, name, post(bench, kind, good(kind, 2_051)), moved, door);
+      }
+      await align(bench);
+      await bench.sync();
       // Two that only touch do not meet, and one that is not in force meets nothing.
       await compare.same(`${which}: the year after`, 201, post(bench, kind, good(kind, 2_051)));
       await compare.same(`${which}: one that is not in force`, 201, post(bench, kind, ended));
@@ -265,10 +290,10 @@ export function policyChanges(
   });
   /** How many were made here. Each has an id of its own, the same on both sides, and a year. */
   let made = 100;
-  async function begun(bench: Bench, kind: Kind) {
+  async function begun(bench: Bench, kind: Kind, status = "active") {
     const one = id("pol", (made += 1));
     const year = 2_000 + made;
-    const payload = { ...own(kind, one, year), contextName: context, schemaSummary: "{ more }" };
+    const payload = { ...own(kind, one, year, { status }), contextName: context, schemaSummary: "{ more }" };
     await tell(bench, one, [{ eventType: "platform-policy.document.created", payload }]);
     await bench.sync();
     return { one, body: good(kind, year), year };
@@ -294,6 +319,8 @@ export function policyChanges(
       await compare.alone(`${kind.name}: an event nobody writes`, "native", strange, "front", 500);
     }
     await bench.sync();
+    // Their pages stay behind that event, and nothing is put in force beside such a one.
+    await settled(bench);
   }
 
   /** Somebody else has the document a change is of, for a moment or for longer. */
@@ -324,13 +351,131 @@ export function policyChanges(
             const answer = compare.same(`${kind.name}: a change ${name}`, status, put(bench, kind, one, body));
             await held.waiting(bench, context);
             await release();
-            await answer;
+            const { native } = await answer;
+            if (status === 400) says(bench, `${kind.name}: a change ${name}`, native, moved);
           },
           context,
         );
         await align(bench);
+        await bench.sync();
       }
+      // One more is put in force only after what holds another that is.
+      await bench.sync();
+      const more = await begun(bench, kind);
+      const other = `platform-policy.document-${more.one}`;
+      const next = post(bench, kind, good(kind, 2_250 + made));
+      const change = (expectedVersion: number) => (client: PgPoolClient, side: Side) =>
+        createPostgresEventStore({ pool: databases.on(side, context) }).appendToStreamsInTransaction(client, [
+          {
+            streamId: other,
+            expectedVersion,
+            context: audit,
+            events: [{ eventType: revised, payload: own(kind, more.one, more.year) }],
+          },
+        ]);
+      const itself = put(bench, kind, one, body);
+      const look = (client: PgPoolClient) =>
+        client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [other]);
+      for (const [name, hold, status, ask] of [
+        ["changed while another changes", change(1), 400, itself],
+        ["changed while another is held", look, 200, itself],
+        ["made while another changes", change(2), 400, next],
+        ["made while another is held", look, 201, next],
+      ] as const) {
+        await held.blocking(
+          bench,
+          hold,
+          async (release) => {
+            const answer = compare.same(`${kind.name}: ${name}`, status, ask);
+            await held.waiting(bench, context);
+            await release();
+            const { native } = await answer;
+            if (status === 400) says(bench, `${kind.name}: ${name}`, native, moved);
+          },
+          context,
+        );
+        await align(bench);
+        await bench.sync();
+      }
+      await unseen(bench, kind);
     }
+    await bench.sync();
+  }
+
+  /** One that is out of force can be put in force, so nothing is stored beside one that is not shown as it is. */
+  async function unseen(bench: Bench, kind: Kind) {
+    const { compare } = bench;
+    const { name: which } = kind;
+    const doors = ["front", "back"] as const;
+    const on = await begun(bench, kind);
+    const off = await begun(bench, kind, "inactive");
+    const change = ({ one, body }: typeof on, part: Line = {}) => put(bench, kind, one, { ...body, ...part });
+    await compare.same(`${which}: put in force`, 200, change(off));
+    const next = post(bench, kind, good(kind, 2_700 + made));
+    for (const door of doors) {
+      await refused(bench, `${which}: changed before another is shown in force, ${door}`, change(on), moved, door);
+      await refused(bench, `${which}: made before another is shown in force, ${door}`, next, moved, door);
+    }
+    // What was refused may have used a position up, on one side or on both.
+    await align(bench);
+    // Its own events count, and not its page. What is ended is stored beside anything.
+    await compare.same(`${which}: changed before it is shown in force`, 200, change(off), { door: "back" });
+    const ended = { status: "inactive" };
+    await compare.same(`${which}: ended before another is shown in force`, 200, change(on, ended));
+    await align(bench);
+    await bench.sync();
+    await compare.same(`${which}: put in force again`, 200, change(on), { door: "back" });
+    await bench.sync();
+
+    // Its page does not show this one at all, so it cannot be put in force before it does.
+    const fresh = await compare.same(
+      `${which}: one out of force`,
+      201,
+      post(bench, kind, { ...good(kind, 2_701 + made), ...ended }),
+    );
+    // Nothing is put in force beside it either, but more are made out of force, by the same ids at both hosts.
+    for (const door of doors) {
+      await refused(bench, `${which}: changed before one out of force is shown, ${door}`, change(on), moved, door);
+      await refused(bench, `${which}: made before one out of force is shown, ${door}`, next, moved, door);
+      await align(bench);
+      const name = `${which}: one more out of force, ${door}`;
+      const more = await compare.same(name, 201, post(bench, kind, { ...good(kind, 2_702 + made), ...ended }), {
+        door,
+      });
+      const [one, other] = sides.map((side) => more[side].json<Made>().id);
+      compare.note(name, one === other ? null : "has an id of its own at each host");
+    }
+    await align(bench);
+    const begin =
+      (part: Line = {}): AskOf =>
+      (side) =>
+        put(bench, kind, fresh[side].json<Made>().id, { ...good(kind, 2_701 + made), ...part });
+    for (const door of doors) {
+      await refused(bench, `${which}: put in force before it is shown, ${door}`, begin(), moved, door);
+      await refused(
+        bench,
+        `${which}: put in the way before it is shown, ${door}`,
+        begin(during(on.year)),
+        covered(on.one, kind),
+        door,
+      );
+    }
+    await align(bench);
+    await compare.same(`${which}: changed out of force before it is shown`, 200, begin(ended));
+    await align(bench);
+    await bench.sync();
+    await compare.same(`${which}: put in force when it is shown`, 200, begin());
+    await bench.sync();
+
+    // One that was just made in force is changed, and nothing else is.
+    const latest = await compare.same(`${which}: one in force`, 201, next);
+    const again: AskOf = (side) => put(bench, kind, latest[side].json<Made>().id, good(kind, 2_700 + made));
+    for (const door of doors) {
+      await refused(bench, `${which}: changed before a new one is shown, ${door}`, change(on), moved, door);
+      await align(bench);
+      await compare.same(`${which}: the new one changed, ${door}`, 200, again, { door });
+    }
+    await align(bench);
     await bench.sync();
   }
 
@@ -355,6 +500,18 @@ export function policyChanges(
     await leaves(bench, all[0][1], ask, 1);
     await again("changed after a caller left", ask, 3);
     await bench.sync();
+
+    // One that is made is made once, whatever its caller heard. The page is behind until it is told.
+    for (const [n, death] of deaths(created).entries()) {
+      const next = post(bench, kind, good(kind, 2_290 + n));
+      await dies(bench, death, next, 400, 201);
+      if (death[2]) await refused(bench, `made again after a death at ${death[0]}`, next, moved);
+      else await compare.same(`made after a death at ${death[0]}`, 201, next);
+      await align(bench);
+      await bench.sync();
+      const { native } = await compare.same(`made once more after ${death[0]}`, 400, next);
+      compare.note(`made once more after ${death[0]}`, native.text.includes("already covers") ? null : native.text);
+    }
   }
 
   /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
@@ -367,8 +524,30 @@ export function policyChanges(
       const versions = answers.filter(({ status }) => status === 200).map((answer) => answer.json<Made>().version);
       const inOrder = versions.sort((left, right) => left - right).every((version, n) => version === n + 2);
       compare.note(`${kind.name}: versions`, inOrder ? null : versions.join());
-      const many = times((n) => post(bench, kind, good(kind, 2_300 + 100 * which + n)));
-      await crowd(bench, `${kind.name}: many are made`, [201], many, (done) => done);
+      await bench.sync();
+      // They saw the same policy, so one of them is put in force. Those that are not are no matter.
+      for (const [name, year] of [
+        ["one for the same time", () => 2_300 + 100 * which],
+        ["one for a time of its own", (n: number) => 2_310 + 100 * which + n],
+      ] as const) {
+        const many = times((n) => post(bench, kind, good(kind, year(n))));
+        const told = await crowd(bench, `${kind.name}: many make ${name}`, [201, 400], many, (done) => done);
+        const done = told.filter(({ status }) => status === 201).length;
+        compare.note(`${kind.name}: many make ${name}`, done === 1 ? null : `${done} are in force`);
+        await bench.sync();
+      }
+      // Two that are out of force, and one that is not there yet, are put in force for one time.
+      const [first, second] = [await begun(bench, kind, "inactive"), await begun(bench, kind, "inactive")];
+      const same = good(kind, 2_600 + 100 * which);
+      const any = times((n) =>
+        n % 3 ? put(bench, kind, (n % 3 === 1 ? first : second).one, same) : post(bench, kind, same),
+      );
+      const begunAtOnce = await atOnce(bench, `${kind.name}: some are put in force for one time`, [200, 201, 400], any);
+      const winners = new Set(begunAtOnce.filter(({ status }) => status < 300).map((answer) => answer.json<Made>().id));
+      compare.note(`${kind.name}: put in force for one time`, winners.size === 1 ? null : `${winners.size} are`);
+      await bench.sync();
+      const idle = times((n) => post(bench, kind, { ...good(kind, 2_340 + 100 * which + n), status: "inactive" }));
+      await crowd(bench, `${kind.name}: many are made that are not in force`, [201], idle, (done) => done);
     }
     await bench.sync();
     await gaps(bench);

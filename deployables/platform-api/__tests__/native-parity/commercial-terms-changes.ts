@@ -321,6 +321,8 @@ export async function written(bench: Bench) {
     bench,
     "UPDATE platform_policy_documents SET effective_until = '2028-01-01' WHERE effective_until IS NULL",
   );
+  // None of them has an event.
+  await everywhere(bench, "UPDATE platform_policy_documents SET stream_version = 0");
   await everywhere(
     bench,
     `INSERT INTO commercial_terms_account_pages (account_id, name, display_name, account_type, status, updated_at)
