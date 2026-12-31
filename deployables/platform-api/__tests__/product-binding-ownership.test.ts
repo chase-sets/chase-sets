@@ -80,6 +80,9 @@ const hostBindings = {
   "Operator view of orders held past their payment deadline": {
     ordering: ["listOrdersPastPaymentDeadline"],
   },
+  "Operator view of unshipped orders whose payment was lost in a dispute": {
+    ordering: ["listOrdersHeldAfterLostDispute"],
+  },
   "Operator view of payment fraud signals": {
     payments: ["listPaymentFraudSignals"],
   },

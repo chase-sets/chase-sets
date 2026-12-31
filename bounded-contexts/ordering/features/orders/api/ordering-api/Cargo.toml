@@ -10,6 +10,7 @@ chase-sets-commercial-terms-public-fee-windows = { path = "../../../../../commer
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-marketplace-public-gallery = { path = "../../../../../marketplace/features/listings/domain/native-public-gallery" }
 chase-sets-ordering-offer-acceptance-runner = { path = "../../integrations/offer-acceptance/offer-acceptance-runner", features = ["native-postgres"] }
+chase-sets-ordering-offer-order-admission = { path = "../native-offer-order-admission" }
 chase-sets-ordering-order-page-runner = { path = "../../read-model/order-page-runner" }
 chase-sets-ordering-review-opportunity-runner = { path = "../../integrations/reputation/review-opportunity-runner" }
 chase-sets-ordering-support-cancellation-runner = { path = "../../integrations/support-cancellation/support-cancellation-runner" }

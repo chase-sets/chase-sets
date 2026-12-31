@@ -12,6 +12,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import { module as orderingModule } from "../../../index";
 import { buildOrderingFulfillmentCancellationProjectionHandlers } from "../integrations/fulfillment/fulfillment-projection";
+import { buildOrderingPaymentDisputeProjectionHandlers } from "../integrations/payment-disputes/payment-dispute-projection";
 import { buildOrderingOrderProjectionHandlers } from "../read-model/projection";
 import { claimSellerOrderCapacity } from "./order-capacity";
 import {
@@ -441,6 +442,116 @@ describeDb("seller self-service cancellation db", () => {
       dayQuantity: 0,
       accountQuantity: 0,
       capacity: "released",
+    });
+  });
+
+  describe("a payment lost in a dispute", () => {
+    const from = "2026-09-01T00:00:00.000Z";
+    const now = "2026-09-10T00:00:00.000Z";
+    async function dispute(orderIds: readonly string[], state: string, disputedAt: string, providerDisputeId = "du_1") {
+      await buildOrderingPaymentDisputeProjectionHandlers(pools.ordering)["payments.payment-disputed"]!({
+        type: "payments.payment-disputed",
+        data: { paymentId: "pay_1", orderIds, providerDisputeId, disputeLifecycleState: state, disputedAt },
+      } as never);
+    }
+    const run = (coverage: "whole" | "part" | "not-lost" = "whole", limit = 100) =>
+      services.cancelOrdersLostInDispute({ from, now, limit, readLostPaymentCoverage: async () => coverage }, context);
+
+    it("cancels the order once and gives the buyer's limit back", async () => {
+      const order = await createOrder("ord_lost", "ready-for-fulfillment");
+      await seedReleaseClaims(order);
+      await applyShipmentCreated("ord_lost");
+      await dispute(["ord_lost"], "created", "2026-08-25T00:00:00.000Z");
+      await expect(run()).resolves.toMatchObject({ checked: 0, cancelled: 0 });
+      await dispute(["ord_lost"], "lost", "2026-09-05T00:00:00.000Z");
+
+      await expect(run()).resolves.toMatchObject({ checked: 1, cancelled: 1, failed: 0 });
+      // The order's page has not caught up yet: a second pass changes nothing.
+      await expect(run()).resolves.toMatchObject({ cancelled: 0, failed: 0 });
+
+      const events = await cancellationEvents(order.streamId);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.payload).toMatchObject({
+        reason: "payment-dispute-lost",
+        statusBeforeCancellation: "ready-for-fulfillment",
+      });
+      expect(events[0]?.payload).not.toHaveProperty("packingStartedAt");
+      expect(await releaseSnapshot("ord_lost", order.buyerAccountId, order.listingId)).toMatchObject({
+        purchaseLimit: "released",
+        accountQuantity: 0,
+      });
+    });
+
+    it.each([
+      "fulfillment.shipment.packing-started",
+      "fulfillment.shipment.package-prepared",
+      "fulfillment.shipment.label-attached",
+    ] as const)("says that packing had begun after %s", async (state) => {
+      const order = await createOrder("ord_packed", "ready-for-fulfillment");
+      await applyShipmentState("ord_packed", state);
+      await dispute(["ord_packed"], "lost", "2026-09-05T00:00:00.000Z");
+
+      await expect(run()).resolves.toMatchObject({ cancelled: 1 });
+
+      expect((await cancellationEvents(order.streamId))[0]?.payload).toMatchObject({ packingStartedAt: occurredAt });
+    });
+
+    it.each([
+      ["it was shipped", async () => applyShipmentState("ord_kept", "fulfillment.shipment.dispatched"), "lost", 5],
+      ["its shipment is not known yet", async () => undefined, "lost", 5],
+      ["it was won", async () => applyShipmentCreated("ord_kept"), "won", 5],
+      ["it ended just now", async () => applyShipmentCreated("ord_kept"), "lost", 10],
+      ["it ended before the start", async () => applyShipmentCreated("ord_kept"), "lost", -5],
+      [
+        "another dispute is open",
+        async () => {
+          await applyShipmentCreated("ord_kept");
+          await dispute(["ord_kept"], "created", "2026-09-06T00:00:00.000Z", "du_2");
+        },
+        "lost",
+        5,
+      ],
+    ])("leaves the order alone when %s", async (_name, arrange, state, day) => {
+      const order = await createOrder("ord_kept", "ready-for-fulfillment");
+      await arrange();
+      await dispute(["ord_kept"], state, new Date(Date.UTC(2026, 8, day)).toISOString());
+
+      await expect(run()).resolves.toMatchObject({ checked: 0, cancelled: 0 });
+      expect(await cancellationEvents(order.streamId)).toHaveLength(0);
+    });
+
+    it("keeps an order for staff when only a part of its payment was lost, without holding back later ones", async () => {
+      const orders = [];
+      for (const orderId of ["ord_a", "ord_b", "ord_c"]) {
+        orders.push(await createOrder(orderId, "ready-for-fulfillment"));
+        await applyShipmentCreated(orderId);
+      }
+      await dispute(["ord_a", "ord_b", "ord_c"], "lost", "2026-09-05T00:00:00.000Z");
+
+      await expect(run("part", 2)).resolves.toMatchObject({ keptForStaff: ["ord_a", "ord_b"], cancelled: 0 });
+      await expect(run("part", 2)).resolves.toMatchObject({ keptForStaff: ["ord_c"] });
+      await expect(run("not-lost", 2)).resolves.toMatchObject({ waiting: ["ord_a", "ord_b"], cancelled: 0 });
+      for (const { streamId } of orders) expect(await cancellationEvents(streamId)).toHaveLength(0);
+    });
+
+    it("goes on with the other orders when Payments can't answer for one", async () => {
+      for (const orderId of ["ord_a", "ord_b"]) {
+        await createOrder(orderId, "ready-for-fulfillment");
+        await applyShipmentCreated(orderId);
+      }
+      await dispute(["ord_a", "ord_b"], "lost", "2026-09-05T00:00:00.000Z");
+      const result = await services.cancelOrdersLostInDispute(
+        {
+          from,
+          now,
+          readLostPaymentCoverage: async ({ orderId }) => {
+            if (orderId === "ord_a") throw new Error("Payments did not answer.");
+            return "whole";
+          },
+        },
+        context,
+      );
+      expect(result).toMatchObject({ checked: 2, cancelled: 1, failed: 1 });
     });
   });
 });

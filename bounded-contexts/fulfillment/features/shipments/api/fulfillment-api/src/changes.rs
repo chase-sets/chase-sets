@@ -17,7 +17,7 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, StoreError, append_all, now,
 };
-use chase_sets_fulfillment_order_source_runner::shipment::stream;
+use chase_sets_fulfillment_order_source_runner::{payment_hold::HOLD, shipment::stream};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::de::IgnoredAny;
@@ -38,12 +38,17 @@ WHERE page.shipment_id = $1
   AND page.seller_account_id = $2";
 
 pub const UNDER_REVIEW: &str = "Shipment dispatch is blocked while Stripe reviews the payment.";
+/// `PaymentDisputedError`: while the bank decides, and once it took the money back.
+pub const DISPUTED: &str = "Don't pack or ship this order yet. The buyer's bank disputed its payment, and we'll tell you when that has ended.";
+pub const LOST: &str = "Don't ship this order. The buyer's bank took its payment back.";
 
 /// Why a change was not made.
 #[derive(Debug, PartialEq)]
 enum Stop {
     /// For a reason its caller is told.
     Told(Cow<'static, str>),
+    /// A dispute of the payment keeps the parcel here. The page tells that from other refusals.
+    Disputed(&'static str),
     Failed(Failed),
 }
 
@@ -181,6 +186,13 @@ pub async fn make(db: &Pool, call: Call, key: &str, step: Step) -> Result<Answer
     };
     let words = match made {
         Ok(answer) => return Ok(answer),
+        Err(Stop::Disputed(words)) => {
+            return Ok(Answer::error(
+                StatusCode::CONFLICT,
+                "payment_disputed",
+                words,
+            ));
+        }
         Err(Stop::Told(words)) => words,
         Err(Stop::Failed(Failed(why))) => {
             tracing::error!(%why, "A shipment request failed on our side.");
@@ -281,6 +293,20 @@ impl<'a> Maker<'a> {
         Ok(page.get("is_reviewed") == Some(&true.into()))
     }
 
+    /// `refuseWhilePaymentDisputed`
+    async fn is_free(&self, parcel: &Parcel) -> Result<(), Stop> {
+        let Some(order) = parcel.held_order() else {
+            return Ok(());
+        };
+        let rows = all(self.db, HOLD, &[Bind::Text(order)]).await?;
+        let hold = rows.first().and_then(|row| row.get("payment_hold"));
+        match hold.and_then(Value::as_str) {
+            None => Ok(()),
+            Some("open") => Err(Stop::Disputed(DISPUTED)),
+            Some(_) => Err(Stop::Disputed(LOST)),
+        }
+    }
+
     /// Decides once. None where another writer was first.
     async fn attempt(&self, command: &Command, context: &Context) -> Result<Option<Value>, Stop> {
         let (version, parcel) = self.own().await?;
@@ -301,6 +327,9 @@ impl<'a> Maker<'a> {
             return replayed(receipt, kind, self.shipment, target, &hash).map(Some);
         }
         // What is refused here leaves no receipt, so the same key may be tried again.
+        if command.goes_on() {
+            self.is_free(&parcel).await?;
+        }
         match command {
             Command::Dispatch if self.is_reviewed().await? => {
                 return Err(Stop::told(UNDER_REVIEW));

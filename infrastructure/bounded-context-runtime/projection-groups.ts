@@ -149,6 +149,7 @@ export type ContextProjectionGroup = Readonly<{
   optionalSourceContextNames: readonly string[];
   ownedTables: readonly string[];
   sideEffectOnly?: boolean;
+  independentSources?: boolean;
   resetStrategy?: BcProjectionGroupResetStrategy;
   hasCustomReset?: boolean;
   requiredDuringBootstrap: boolean;
@@ -804,6 +805,7 @@ function resolveContextProjectionGroups(
       optionalSourceContextNames,
       ownedTables,
       sideEffectOnly: group.sideEffectOnly ?? false,
+      independentSources: group.independentSources,
       resetStrategy: group.resetStrategy,
       hasCustomReset: Boolean(customReset),
       requiredDuringBootstrap: group.requiredDuringBootstrap ?? false,
