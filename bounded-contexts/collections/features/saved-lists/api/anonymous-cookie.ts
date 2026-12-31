@@ -1,4 +1,4 @@
-import { parseCookieHeader } from "@chase-sets/auth-context";
+import { parseCookieHeader, isGuestOwnerId } from "@chase-sets/auth-context";
 import { createId } from "@chase-sets/primitives/typed-ids";
 
 export const COLLECTIONS_ANONYMOUS_SAVED_LIST_COOKIE_NAME = "chase_sets_anonymous_saved_lists";
@@ -6,7 +6,7 @@ const THIRTY_DAYS_SECONDS = 60 * 60 * 24 * 30;
 
 export function readAnonymousSavedListOwnerId(request: Request) {
   const value = parseCookieHeader(request.headers.get("cookie")).get(COLLECTIONS_ANONYMOUS_SAVED_LIST_COOKIE_NAME);
-  return value?.startsWith("anon_") ? value : null;
+  return isGuestOwnerId(value) ? value : null;
 }
 
 export function ensureAnonymousSavedListOwnerId(request: Request) {

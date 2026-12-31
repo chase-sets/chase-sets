@@ -9,8 +9,7 @@ pub use keys::PublicKeys;
 
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Hosted, Mount, Refusals, Rule, Setting,
-    Waits,
-    origin::{self, TRUST_FORWARDED},
+    Waits, origin,
 };
 use http::{HeaderValue, Method, header};
 use serde_json::Value;
@@ -61,7 +60,7 @@ pub static CONTEXT: Context = Context {
             is_needed: false,
         },
         Setting {
-            name: TRUST_FORWARDED,
+            name: origin::TRUST_FORWARDED,
             is_needed: false,
         },
     ],
@@ -78,7 +77,7 @@ impl Documents {
         let keys = hosted.setting(SIGNING_KEYS);
         Self {
             keys: keys.and_then(|keys| PublicKeys::read(keys).ok()),
-            trusts_forwarded: origin::trusts_forwarded(hosted.setting(TRUST_FORWARDED)),
+            trusts_forwarded: origin::trusts_forwarded(|name| hosted.setting(name)),
         }
     }
 

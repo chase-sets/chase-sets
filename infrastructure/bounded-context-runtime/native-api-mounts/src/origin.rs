@@ -1,18 +1,17 @@
-//! `resolvePublicRequestOrigin` of `infrastructure/platform-runtime/http.ts`: the address a caller used, as far as
-//! the request tells.
+//! `resolvePublicRequestOrigin`: the address a caller used, as far as the request tells.
 
 use chase_sets_projection_runner::js;
 
-/// Whether a proxy in front says which host and protocol a caller used. The TypeScript API's setting.
+/// Whether a proxy in front says which host and protocol a caller used.
 pub const TRUST_FORWARDED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 
-/// `trustForwardedHeaders`
-pub fn trusts_forwarded(set: Option<&str>) -> bool {
-    set.is_some_and(|set| js::trim(set).eq_ignore_ascii_case("true"))
+/// What the host was told of its proxy, by the name of the setting.
+pub fn trusts_forwarded<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> bool {
+    setting(TRUST_FORWARDED).is_some_and(|told| js::trim(told).eq_ignore_ascii_case("true"))
 }
 
 /// `header` gives a header's text, repeats joined by commas. None where the host holds what no name or
-/// address of a host does: the TypeScript API repeats that as it came.
+/// address of a host does.
 pub fn of(header: impl Fn(&str) -> Option<String>, trusts_forwarded: bool) -> Option<String> {
     let first = |name: &str| {
         let value = header(name).filter(|_| trusts_forwarded)?;
@@ -122,9 +121,10 @@ mod tests {
 
     #[test]
     fn a_proxy_is_trusted_only_where_the_setting_says_true() {
-        assert!(trusts_forwarded(Some(" TRUE ")));
-        for set in [None, Some(""), Some("1"), Some("yes")] {
-            assert!(!trusts_forwarded(set));
+        let trusts = |told| trusts_forwarded(|name| told.filter(|_| name == TRUST_FORWARDED));
+        assert!(trusts(Some(" TRUE ")));
+        for told in [None, Some(""), Some("1"), Some("yes")] {
+            assert!(!trusts(told));
         }
     }
 }

@@ -281,7 +281,7 @@ impl Routes {
             marketplace: hosted.database(MARKETPLACE),
             settlement: hosted.database(SETTLEMENT),
             authority: Authority::of(|name| hosted.setting(name)),
-            trusts_forwarded: trusts_forwarded(hosted.setting(TRUST_FORWARDED)),
+            trusts_forwarded: trusts_forwarded(|name| hosted.setting(name)),
         }
     }
 }

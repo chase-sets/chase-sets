@@ -158,7 +158,10 @@ describeDb.each(actions)("an operator action sent more than once: $name", (actio
     ).status;
 
   const holds = () =>
-    createPayoutReviewHoldRuntime({ eventStore: createPostgresEventStore({ pool: pools.settlement }) });
+    createPayoutReviewHoldRuntime({
+      eventStore: createPostgresEventStore({ pool: pools.settlement }),
+      operatorAccounts: { listAccountIdsForUser: async () => [context.audit.forAccountId] },
+    });
 
   /** The two routes as `userId`, with `append` between them and the event store when given. */
   function desk({

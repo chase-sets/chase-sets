@@ -2,11 +2,15 @@
 //! at a time has its turn, a pass or one step of a recovery, in the order in which they
 //! fell due and in line with whatever else the host runs. A context that does not answer
 //! holds up only the groups that use it.
+//!
+//! Where the worker asks for it, a second group may have a turn beside the first: one with
+//! little to do, whose databases neither the first nor a group before it needs.
 use crate::decide::{
     Confirmed, Group, IDLE_PASS_INTERVAL_MS, Next, Ran, Rebuild, Seen, Standing, Stored,
     StoredMember,
 };
 use crate::pace::{Ended, Pace, rest_ms};
+use crate::places::Share;
 use crate::postgres::{Advance, ContextRows, Databases, Receipt};
 use crate::recent::{Ahead, Reading, Recent, ahead};
 use crate::recovery::{Step, Steps, Then};
@@ -29,6 +33,8 @@ use tokio::time::{Instant, sleep, sleep_until};
 pub struct Scheduled {
     pub group: Group,
     pub template: Template,
+    /// What it needs beside another. None: it has the host to itself.
+    pub share: Option<Share>,
 }
 
 /// Keeps a pass or recovery that the worker asks of a group itself apart from the turns
@@ -207,6 +213,11 @@ const APPENDS_LIMIT: Duration = Duration::from_secs(165);
 /// How long a group that has nothing to handle, or not for sure, lets those that have go
 /// first. After that the order is the one in which they fell due.
 const EXTRA_WAIT: Duration = Duration::from_secs(2);
+/// How many events a pass reads at most from each source. A group that is further behind
+/// has as much to do as a pass can, and so no turn beside another.
+const PAGE: i64 = 100;
+/// Nor has one whose last pass took this long, however little it had to do.
+const LONG_TURN: Duration = Duration::from_secs(3);
 /// How often it is told that they go on, at most.
 const LOOKED_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -262,6 +273,8 @@ struct Track {
     turned: u64,
     /// What waits for it, as last looked at.
     work: Work,
+    /// Its last pass that applied events took long, with its wait for the host.
+    slow: bool,
     /// Its last turn found a database that refuses the host.
     refused: bool,
     failing: bool,
@@ -362,6 +375,10 @@ struct Schedule<'a, S, H> {
     /// The groups that wait for their turn, by place.
     queue: RefCell<BTreeSet<(u64, usize)>>,
     queued: Notify,
+    /// The group that has the first turn.
+    turning: Cell<Option<usize>>,
+    /// Told when the second turn may have become possible for a group.
+    beside: Notify,
     /// Counts the places given and the turns begun, so that they can be told apart in time.
     clock: Cell<u64>,
     /// How much longer the turns that groups had out of their place have taken than those
@@ -406,6 +423,8 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             contexts,
             queue: RefCell::default(),
             queued: Notify::new(),
+            turning: Cell::new(None),
+            beside: Notify::new(),
             clock: Cell::new(0),
             lent: Cell::default(),
             ignoring: RefCell::default(),
@@ -420,6 +439,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             stop.await;
             self.stopping.set(true);
             self.queued.notify_one();
+            self.beside.notify_one();
             self.ignored.notify_one();
             std::future::pending::<()>().await;
         };
@@ -427,7 +447,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             // First, so that nothing starts in the moment it is told to stop.
             biased;
             () = stopping => {}
-            _ = async { tokio::join!(self.turns(), self.moves()) } => {}
+            _ = async { tokio::join!(self.turns(), self.second_turns(), self.moves()) } => {}
             () = self.looks() => {}
         }
         for (_, i) in self.queue.take() {
@@ -445,8 +465,10 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 self.queued.notified().await;
                 continue;
             };
+            self.turning.set(Some(i));
+            self.beside.notify_one();
             let began = Instant::now();
-            let ended = self.turn(i).await;
+            let ended = self.turn(i, false).await;
             let waits = matches!(ended, Ended::Contended { .. });
             let (before, took) = (self.lent.get(), began.elapsed());
             self.lent.set(match lent {
@@ -454,20 +476,42 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 true => before,
                 false => before.saturating_sub(took),
             });
-            self.host.over(i, waits);
-            let mut track = self.tracks[i].borrow_mut();
-            let poll_ms = u64::try_from(self.poll.as_millis()).unwrap_or(u64::MAX);
-            let wait = track.pace.after(ended, poll_ms, random);
-            track.due = Some(Instant::now() + Duration::from_millis(wait));
-            track.queued = false;
-            track.work = match wait {
-                0 => self.ahead(i).into(),
-                _ => Work::None,
-            };
-            if wait == 0 {
-                self.enqueue(i, &mut track);
-            }
+            self.turning.set(None);
+            self.over(i, ended, took);
         }
+    }
+
+    /// The turns beside those: one at a time too. What is not for it has the first one.
+    async fn second_turns(&self) {
+        while !self.stopping.get() {
+            let Some(i) = self.next_beside() else {
+                self.beside.notified().await;
+                continue;
+            };
+            let began = Instant::now();
+            let ended = self.turn(i, true).await;
+            self.over(i, ended, began.elapsed());
+        }
+    }
+
+    fn over(&self, i: usize, ended: Ended, took: Duration) {
+        self.host.over(i, matches!(ended, Ended::Contended { .. }));
+        let mut track = self.tracks[i].borrow_mut();
+        let poll_ms = u64::try_from(self.poll.as_millis()).unwrap_or(u64::MAX);
+        let wait = track.pace.after(ended, poll_ms, random);
+        track.due = Some(Instant::now() + Duration::from_millis(wait));
+        track.queued = false;
+        if matches!(ended, Ended::Moved) {
+            track.slow = took >= LONG_TURN;
+        }
+        track.work = match wait {
+            0 => self.ahead(i).into(),
+            _ => Work::None,
+        };
+        if wait == 0 {
+            self.enqueue(i, &mut track);
+        }
+        self.beside.notify_one();
     }
 
     /// Takes the group whose turn it is out of the queue, and whether it has it out of its
@@ -483,20 +527,12 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         // or steps before it is done would otherwise keep the others from having a turn.
         let may_go =
             |at: &(u64, usize)| *at == lowest || self.tracks[at.1].borrow().turned < oldest;
-        let first = |i: usize| {
-            let track = self.tracks[i].borrow();
-            track.work == Work::Event || track.since.is_some_and(|at| at.elapsed() >= EXTRA_WAIT)
-        };
-        let mut firsts = queue.iter().filter(|at| first(at.1) && may_go(at));
+        let mut firsts = queue
+            .iter()
+            .filter(|at| self.goes_first(at.1) && may_go(at));
         let mut next = firsts.next().copied().unwrap_or(lowest);
-        // One that waits for another's checkpoint would find it where it was.
-        let awaited = |by: usize, i: usize| {
-            let awaits = self.groups[by].group.awaits;
-            let mut members = self.groups[i].group.members.iter();
-            i != by && members.any(|member| awaits.contains(&member.checkpoint))
-        };
         for _ in 0..queue.len() {
-            let mut earlier = queue.iter().filter(|at| awaited(next.1, at.1));
+            let mut earlier = queue.iter().filter(|at| self.awaits(next.1, at.1));
             match earlier.find(|at| may_go(at)) {
                 Some(earlier) => next = *earlier,
                 None => break,
@@ -510,7 +546,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             let ready = |i: usize| {
                 work(i) != Work::None
                     && self.tracks[i].borrow().recovering.is_none()
-                    && !queue.iter().any(|at| awaited(i, at.1))
+                    && !queue.iter().any(|at| self.awaits(i, at.1))
             };
             let ready = queue.iter().filter(|at| ready(at.1));
             lent = ready.min_by_key(|at| (Reverse(work(at.1)), **at)).copied();
@@ -519,6 +555,73 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         queue.remove(&next);
         self.tracks[next.1].borrow_mut().turned = self.count();
         Some((next.1, lent.is_some()))
+    }
+
+    /// Takes out of the queue the group that may have a turn beside the first one: the first
+    /// in line with little to do whose databases none before it needs. One that has to wait
+    /// for a database so keeps those behind it from it, and the order in which the groups come
+    /// to a database is that of the line.
+    fn next_beside(&self) -> Option<usize> {
+        let mut queue = self.queue.borrow_mut();
+        let first = self.groups[self.turning.get()?].share.as_ref()?;
+        let (firsts, others): (Vec<_>, Vec<_>) =
+            queue.iter().copied().partition(|at| self.goes_first(at.1));
+        let mut before = vec![first];
+        for at in firsts.into_iter().chain(others) {
+            // Which databases one that needs the host to itself uses is not known.
+            let share = self.groups[at.1].share.as_ref()?;
+            let waits = queue.iter().any(|other| self.awaits(at.1, other.1));
+            if before.iter().all(|other| share.apart(other))
+                && share.beside(first)
+                && !waits
+                && self.is_small(at.1)
+            {
+                queue.remove(&at);
+                self.tracks[at.1].borrow_mut().turned = self.count();
+                return Some(at.1);
+            }
+            before.push(share);
+        }
+        None
+    }
+
+    /// Whether the group goes before those that have nothing to handle, or not for sure.
+    fn goes_first(&self, i: usize) -> bool {
+        let track = self.tracks[i].borrow();
+        track.work == Work::Event || track.since.is_some_and(|at| at.elapsed() >= EXTRA_WAIT)
+    }
+
+    /// Whether `by` waits for a checkpoint of `i`: until that has moved it finds it where it was.
+    fn awaits(&self, by: usize, i: usize) -> bool {
+        let awaits = self.groups[by].group.awaits;
+        let mut members = self.groups[i].group.members.iter();
+        i != by && members.any(|member| awaits.contains(&member.checkpoint))
+    }
+
+    /// Whether the group's turn is a pass with less than a page to read, as far as is known.
+    /// One that fails, or is to be rebuilt, or whose databases do not answer has the first turn.
+    fn is_small(&self, i: usize) -> bool {
+        let track = self.tracks[i].borrow();
+        let group = &self.groups[i].group;
+        if track.slow
+            || track.failing
+            || track.recovering.is_some()
+            || track.held_open.is_some()
+            || self.host.refuses(i).is_some()
+            || self.unread(group).is_some()
+        {
+            return false;
+        }
+        let at = &self.contexts[group.context];
+        let place = at.groups.iter().position(|group| *group == i);
+        let rows = at.rows.borrow();
+        let stored = place.and_then(|place| rows.get(place));
+        let (Some(stored), Some(heads)) = (stored, self.known_heads(group)) else {
+            return false;
+        };
+        let members = stored.members.iter().zip(&heads);
+        let behind = members.map(|(member, head)| (head - member.position.unwrap_or(0)).max(0));
+        matches!(stored.standing(group), Standing::Serving { .. }) && behind.sum::<i64>() < PAGE
     }
 
     fn count(&self) -> u64 {
@@ -616,6 +719,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         }
         self.queue.borrow_mut().insert((place, i));
         self.queued.notify_one();
+        self.beside.notify_one();
     }
 
     /// Never ends by itself.
@@ -976,7 +1080,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     }
 
     fn status(&self, i: usize, stored: &Stored) -> Value {
-        let Scheduled { group, template } = &self.groups[i];
+        let Scheduled {
+            group, template, ..
+        } = &self.groups[i];
         let sources = group.members.iter().map(|member| member.source);
         let heads: Vec<i64> = sources
             .map(|name| self.contexts[name].head.get().unwrap_or(0))
@@ -1018,7 +1124,8 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     }
 
     /// One turn of a group: a pass with the reads around it, or one step of its recovery.
-    async fn turn(&self, i: usize) -> Ended {
+    /// `beside`: another has the first turn meanwhile.
+    async fn turn(&self, i: usize, beside: bool) -> Ended {
         // The worker's own pass of the group is under way; its rows show what is left.
         let Ok(_turn) = self.gates[i].turn.try_lock() else {
             return Ended::Contended { recovering: false };
@@ -1035,7 +1142,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         self.tracks[i].borrow_mut().refused = refused.is_some();
         let passed = match self.unread(group).or(refused.map(Failure::from)) {
             Some(failure) => Err((Stage::Before, failure)),
-            None => self.pass(i).await,
+            None => self.pass(i, beside).await,
         };
         match passed {
             Ok(ended) => ended,
@@ -1043,7 +1150,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         }
     }
 
-    async fn pass(&self, i: usize) -> Result<Ended, (Stage, Failure)> {
+    async fn pass(&self, i: usize, beside: bool) -> Result<Ended, (Stage, Failure)> {
         let group = &self.groups[i].group;
         let at = |stage: Stage| move |failure: Failure| (stage, failure);
         let before = self.store.stored(group).await.map_err(at(Stage::Before))?;
@@ -1066,7 +1173,11 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                             heads,
                         });
                         self.gates[i].recovering.set(true);
-                        self.recover(i).await
+                        match beside {
+                            // Its steps are for the first turn.
+                            true => Ended::Continues,
+                            false => self.recover(i).await,
+                        }
                     }
                     Err(_) => self.recovery_ended(i, Recovery::Failed(UNREAD)),
                 });
@@ -1393,6 +1504,9 @@ async fn join_all<F: Future>(futures: impl Iterator<Item = F>) -> Vec<F::Output>
     outputs.into_iter().flatten().collect()
 }
 
+#[cfg(test)]
+#[path = "crowd_tests.rs"]
+mod crowd_tests;
 #[cfg(test)]
 #[path = "failover_tests.rs"]
 mod failover_tests;

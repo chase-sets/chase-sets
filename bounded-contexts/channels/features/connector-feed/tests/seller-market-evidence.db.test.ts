@@ -16,6 +16,7 @@ import { readMarketCoverage } from "../read-model/market-coverage";
 import {
   fullMarketRead,
   marketRefreshAfterMs,
+  marketTurnMs,
   newestSalesMarketEvidencePosture,
   sellerMarketEvidencePosture,
 } from "../domain/seller-market-evidence-pace";
@@ -898,6 +899,59 @@ describeDb("seller market evidence admission", () => {
     expect((await claim("granted")).work).not.toBeNull();
     await h.enqueue("second_change");
     expect(await claimAll()).toMatchObject({ change: true, price: false });
+  });
+
+  // Issue: https://github.com/chase-sets/chase-sets/issues/12497
+  it("takes a turn during a long order import, after the new orders", async () => {
+    await stock("cat_claim_a", 101, [1011]);
+    await stock("cat_claim_b", 202, [2022]);
+    const scope = { ...target, pairingId: h.pairingId };
+    const settle = (lease: string, result: Parameters<typeof settleHistory>[3]) =>
+      withPgTransaction(h.db, (tx) => settleHistory(tx, scope, lease, result, new Date()));
+    const next = async () => {
+      const response = await h.request("claim", {
+        marketEvidence: "granted",
+        history: "granted",
+        newOrders: true,
+        capabilities: ["publish"],
+      });
+      expect(response.status).toBe(200);
+      const order = response.headers.get("X-Channel-History");
+      const price = response.headers.get("X-Channel-Market-Evidence");
+      return {
+        order: order ? (JSON.parse(order) as { lease: string; orderNumber: string | null; newOrders?: true }) : null,
+        price: price ? parseSellerMarketEvidenceWork(JSON.parse(price)) : null,
+      };
+    };
+    const seller = sellerDigest;
+    const missing = { kind: "missing" } as const;
+    // The seller's orders are listed first, then the new ones, and a new one is read before any price.
+    const roster = await next();
+    expect(roster).toMatchObject({ order: { orderNumber: null }, price: null });
+    await settle(roster.order!.lease, { kind: "page", seller, references: ["OLD-1", "OLD-2", "OLD-3"], total: 3 });
+    const list = await next();
+    expect(list).toMatchObject({ order: { newOrders: true }, price: null });
+    await settle(list.order!.lease, { kind: "page", seller, references: ["NEW-1"], total: 1 });
+    const fresh = await next();
+    expect(fresh).toMatchObject({ order: { orderNumber: "NEW-1" }, price: null });
+    await settle(fresh.order!.lease, missing);
+    // Older orders are left, and prices had no turn yet.
+    const price = await next();
+    expect(price.order).toBeNull();
+    expect(productIds(price.price!.request)).toEqual([202]);
+    expect((await ingest(evidenceSubmission(price.price!.request))).status).toBe(202);
+    // The import goes on until prices had no turn for a while.
+    later(marketTurnMs - 60_000);
+    const old = await next();
+    expect(old).toMatchObject({ order: { orderNumber: "OLD-1" }, price: null });
+    await settle(old.order!.lease, missing);
+    later(60_000);
+    // By then the new orders are listed again, which still comes first.
+    const again = await next();
+    expect(again).toMatchObject({ order: { newOrders: true }, price: null });
+    await settle(again.order!.lease, { kind: "page", seller, references: [], total: 0 });
+    expect(productIds((await next()).price!.request)).toEqual([101]);
+    expect(await next()).toMatchObject({ order: { orderNumber: "OLD-2" }, price: null });
   });
 
   it("lets every other card go before one whose last request got no usable answer", async () => {

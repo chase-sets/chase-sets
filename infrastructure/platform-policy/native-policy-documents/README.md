@@ -14,10 +14,18 @@ A context brings:
 `change` does the rest:
 
 1. No two documents in force may be of one policy at one time. The table is asked, and not a stream, as in the
-   TypeScript.
+   TypeScript. It can be behind, so a document is put in force, or changed while it is, only while every other one
+   the table shows is still at the version it shows, in force or not. The id of a new document comes from the key and
+   from a count that the history of the policy gives: of the revisions in force for one that is made in force, and of
+   the documents made out of force for one that is made so. Whatever puts a document in force, or changes it while it
+   is, holds the next id of both kinds free, so it is not stored beside a new one. Where the document is ahead of what
+   the table shows, it holds one more of each for each version. Two that are made in force at once are one document,
+   and the second is refused. Two that are made out of force are both stored, the second under the id after.
+   A document that is not in force is put in force only once the table shows it.
 2. A document is changed by the route of its own policy only. Any other id is refused like one that does not
    exist.
 3. The event is stored after the version that was read. When another writer was first, the change is refused.
+   One that ends a document, or leaves it out of force, looks at its own stream only.
 4. The next read is told which event to wait for, under the `source` of the context's `Definition`. It has to be
    the one the context's TypeScript names, which is `platform-policy` where that names none.
 
@@ -39,7 +47,6 @@ version in force out of it. Whoever stores that asks who may, and names the vers
 `body` reads a request as JavaScript does. One that is no JSON fails (500), and so does one with half of a
 surrogate pair. `instant` reads the forms of a time that `isIsoInstant` takes and PostgreSQL reads the same way.
 
-Its login needs what the README of each context lists: `SELECT` on `platform_policy_documents` and, for the
-reads, on `platform_policy_document_history`, `SELECT` and
-`INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
-`event_store_events_global_position_seq`.
+Its login needs what the README of each context lists: `SELECT` on `platform_policy_documents` and
+`platform_policy_document_history`, `SELECT` and `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on
+`event_store_streams`, and `USAGE` on `event_store_events_global_position_seq`.

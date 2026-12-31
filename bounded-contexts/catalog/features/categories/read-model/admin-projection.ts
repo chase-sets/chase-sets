@@ -15,6 +15,7 @@ type BaseCategoryRow = Readonly<{
   status: string;
   parent_category_id: string | null;
   display_order: number;
+  marketplace_facts: unknown;
   updated_at: string;
 }>;
 
@@ -36,8 +37,9 @@ async function refreshCategoryPageRow(
       parent_category_id,
       parent_category,
       display_order,
+      marketplace_facts,
       updated_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
     ON CONFLICT (category_id) DO UPDATE SET
       key = EXCLUDED.key,
       name_i18n = EXCLUDED.name_i18n,
@@ -48,6 +50,7 @@ async function refreshCategoryPageRow(
       parent_category_id = EXCLUDED.parent_category_id,
       parent_category = EXCLUDED.parent_category,
       display_order = EXCLUDED.display_order,
+      marketplace_facts = EXCLUDED.marketplace_facts,
       updated_at = EXCLUDED.updated_at`,
     [
       category.category_id,
@@ -62,6 +65,7 @@ async function refreshCategoryPageRow(
         ? JSON.stringify({ categoryId: category.parent_category_id, name: parentCategoryName })
         : null,
       category.display_order,
+      JSON.stringify(category.marketplace_facts ?? {}),
       category.updated_at,
     ],
   );
