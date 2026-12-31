@@ -1,5 +1,0 @@
-{
-  "name:Publish a new fixed tag and verify its immutable digest": {
-    "DIGITALOCEAN_REGISTRY_TOKEN": "digitalocean-ops"
-  }
-}
