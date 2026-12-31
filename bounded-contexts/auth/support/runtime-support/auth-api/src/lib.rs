@@ -43,6 +43,7 @@ mod sites;
 mod social;
 mod starting;
 mod strength;
+mod switched_off;
 mod webauthn;
 mod webauthn_new;
 

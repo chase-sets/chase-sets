@@ -31,7 +31,10 @@ vi.mock("../auth-support/store", async (importOriginal) => ({
 }));
 vi.mock("@chase-sets/identity/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@chase-sets/identity/server")>()),
-  createIdentityAuthRequestClient: () => ({ enablePasswordCredential }),
+  createIdentityAuthRequestClient: () => ({
+    enablePasswordCredential,
+    readContactProof: async () => ({ proven: true, contactMethods: [] }),
+  }),
 }));
 
 const ORIGIN = "https://marketplace.chasesets.test";

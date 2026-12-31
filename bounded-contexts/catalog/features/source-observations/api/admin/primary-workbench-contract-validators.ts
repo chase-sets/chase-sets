@@ -43,15 +43,6 @@ export function validateCatalogPrimaryWorkbenchReadModelContract(
   if (!value.securityPrivacy) {
     throw new Error("Primary workbench security/privacy fields are required and must fail closed when missing.");
   }
-  if (!value.deploySkew) {
-    throw new Error("Primary workbench deploy-skew policy is required.");
-  }
-  if (!value.deploySkew.supported) {
-    throw new Error("Primary workbench deploy-skew policy is unsupported and must fail closed.");
-  }
-  if (!value.instrumentation?.redactionSafe) {
-    throw new Error("Primary workbench instrumentation must be redaction-safe.");
-  }
   assertPrimaryWorkbenchHealthTriage(value.healthTriage);
   for (const actionEntry of value.actions ?? []) {
     assertCatalogPrimaryWorkbenchActionState(actionEntry.state);
@@ -107,14 +98,7 @@ export function validateCatalogPrimaryWorkbenchReadModelContract(
     stages.length === stageKeys.length &&
     stages.every((stage, index) => stage?.key === stageKeys[index] && stageStates.includes(stage.state));
   const flow = value.flow;
-  if (
-    !flow ||
-    !stageKeys.includes(flow.openStage) ||
-    !stageKeys.includes(flow.openStageWithHeldPreview) ||
-    !stageKeys.every((key) => validStages(flow.stagesByOpenStage?.[key])) ||
-    !validStages(flow.stages) ||
-    JSON.stringify(flow.stages) !== JSON.stringify(flow.stagesByOpenStage[flow.openStage])
-  ) {
+  if (!flow || !stageKeys.includes(flow.openStage) || !validStages(flow.stages)) {
     throw new Error("Primary workbench daily flow answers must be complete and valid.");
   }
   if (

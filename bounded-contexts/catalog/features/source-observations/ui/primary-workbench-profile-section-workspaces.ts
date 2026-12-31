@@ -6,18 +6,11 @@ import {
 import type {
   CatalogPrimaryWorkbenchBlockerCategory,
   CatalogPrimaryWorkbenchReadModel,
-  CatalogPrimaryWorkbenchRouteContext,
 } from "../api/primary-workbench-admin-contracts";
-import type {
-  CatalogIntegrationControlPlaneOverview,
-  CatalogProviderProfileVersionReview,
-  SourceObservationIntegrationScope,
-} from "./contracts";
+import type { CatalogIntegrationControlPlaneOverview, CatalogProviderProfileVersionReview } from "./contracts";
 import { actionStateForBlockers } from "./primary-workbench-read-model-support";
 import { profileSectionFields } from "./primary-workbench-profile-section-fields";
 import { profileSectionOptionQueries } from "./primary-workbench-profile-option-queries";
-import { profileSectionImportScopeControls } from "./primary-workbench-profile-import-scope-controls";
-import { profileSectionMappingRows } from "./primary-workbench-profile-mapping-rows";
 
 export type ProfileSectionWorkspace = CatalogPrimaryWorkbenchReadModel["profileAuthoring"]["sectionWorkspaces"][number];
 
@@ -64,10 +57,8 @@ export function profileSectionWorkspacesFor(input: {
   canManage: boolean;
   controlPlaneOverview: CatalogIntegrationControlPlaneOverview | null;
   requestUrl: string | URL;
-  routeContext: CatalogPrimaryWorkbenchRouteContext;
   status: CatalogPrimaryWorkbenchReadModel["profileAuthoring"]["status"];
   profile: CatalogProviderProfileVersionReview;
-  scopes: readonly SourceObservationIntegrationScope[];
   submitHref: string;
 }): CatalogPrimaryWorkbenchReadModel["profileAuthoring"]["sectionWorkspaces"] {
   const groups = profileSectionGroups();
@@ -107,14 +98,8 @@ export function profileSectionWorkspacesFor(input: {
       commandKey: "provider-profile.edit-section",
       sectionFingerprint: input.profile.sectionFingerprints[metadata.section],
       fields: profileSectionFields(input.profile, metadata.section, disabled),
+      // Read by the staging preview check (scope-sync-batches/domain/preview-probe-receipt.ts), not by the admin.
       optionQueries: profileSectionOptionQueries(input.profile, metadata.section, input.controlPlaneOverview),
-      importScopeControls: profileSectionImportScopeControls({
-        profile: input.profile,
-        routeContext: input.routeContext,
-        scopes: input.scopes,
-        section: metadata.section,
-      }),
-      mappingRows: profileSectionMappingRows(input.profile, metadata.section, diagnostics),
       diagnostics,
       semanticChangeCount: sectionChangeCount(input.profile, metadata.section),
       readinessCheckCount: diagnostics.length,

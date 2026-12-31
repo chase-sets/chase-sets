@@ -43,7 +43,10 @@ const { enablePasswordCredential } = vi.hoisted(() => ({
 }));
 vi.mock("@chase-sets/identity/server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@chase-sets/identity/server")>()),
-  createIdentityAuthRequestClient: () => ({ enablePasswordCredential }),
+  createIdentityAuthRequestClient: () => ({
+    enablePasswordCredential,
+    readContactProof: async () => ({ proven: true, contactMethods: [] }),
+  }),
 }));
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;

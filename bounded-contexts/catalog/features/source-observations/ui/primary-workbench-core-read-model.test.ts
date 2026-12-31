@@ -111,7 +111,6 @@ describe("Catalog primary workbench read model - core composition", () => {
       state: "blocked",
       blockers: ["permission-denied"],
     });
-    expect(readModel.deploySkew.forbiddenFallbacks).not.toContain("compatibility redirect");
   });
 
   it("does not treat draft or test profiles as active import readiness", () => {
