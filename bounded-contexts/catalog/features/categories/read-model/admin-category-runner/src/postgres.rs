@@ -115,7 +115,7 @@ impl Projection for AdminCategories {
             .target_projection_applied(SOURCE_PROJECTION_KEY)
             .await?
         {
-            return Err(Error::Source);
+            return Err(Error::Waiting);
         }
         let Some(planned) = refresh(row).map_err(stopped)? else {
             return Ok(());
