@@ -25,7 +25,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{
     Append, AppendIdentified, DbError, Expected, Identified, NewEvent, Pool, Session, StoreError,
-    Stored, append_all, append_identified, create_id, now, read_stream,
+    append_all, append_identified, create_id, now, read_stream,
 };
 use chase_sets_owner_writes::Failure;
 use chase_sets_projection_runner::{js, time};
@@ -634,6 +634,7 @@ pub async fn tell(commands: &Commands<'_>, stream: &str, key: &str, event: NewEv
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_event_store::Stored;
 
     fn stored(kind: &str, payload: Value) -> Stored {
         Stored {

@@ -325,7 +325,7 @@ pub async fn answer(
         let of = [user, &stored.hash, &hash];
         let of = of.each_ref().map(|it| (it as _, Type::TEXT));
         session.query(NEXT, &of).await.map_err(late)?;
-        Ok(())
+        Ok::<_, Ended>(())
     };
     let done = done.await;
     transaction::finish(session, done).await?;
