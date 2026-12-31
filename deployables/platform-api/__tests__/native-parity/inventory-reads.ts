@@ -331,6 +331,7 @@ export async function links(bench: Bench) {
     };
     expected(bench, `the links of ${caller}`, native, told, [status, counts, first]);
   }
+  const held = "80 ignore,82 include-again,83 ignore,87 ignore,89 ignore,91 include-again,92 ignore".split(",");
   type Page = Readonly<{
     items: readonly Readonly<{ skuId: string; action: Readonly<{ kind: string }> }>[];
     nextCursor: string | null;
@@ -341,11 +342,11 @@ export async function links(bench: Bench) {
     ["group=needs-you&limit=2&cursor=78", [["1000 ignore", "1001 choose-option"], "1001"]],
     ["group=needs-you&cursor=1001", [[], null]],
     ["group=needs-you&cursor=9999999999999999", [[], null]],
-    ["group=excluded", [["80 ignore", "82 include-again", "83 ignore", "87 ignore"], null]],
+    ["group=excluded", [held, null]],
     ["group=excluded&limit=0", [["80 ignore"], "80"]],
     ["group=excluded&limit=-5", [["80 ignore"], "80"]],
-    ["group=excluded&limit=", [["80 ignore", "82 include-again", "83 ignore", "87 ignore"], null]],
-    ["group=excluded&limit=1000", [["80 ignore", "82 include-again", "83 ignore", "87 ignore"], null]],
+    ["group=excluded&limit=", [held, null]],
+    ["group=excluded&limit=1000", [held, null]],
     ["group=excluded&group=needs-you&limit=1", [["80 ignore"], "80"]],
   ] as const) {
     const { native } = await compare.same(`links by ${query}`, 200, at(skuItems(query), "owner"));

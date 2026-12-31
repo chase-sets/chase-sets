@@ -19,6 +19,7 @@ import {
   channelSkuPrintingConfirmationDimensionId,
   channelSkuPrintingConfirmationOptionId,
 } from "../domain/resolution";
+import { channelSkuTriesBeforeHeld } from "../domain/seller-copy";
 
 // phantom-SQL rule: exercised against a real Postgres sandbox, never mocked.
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -571,6 +572,57 @@ describeDb("account-scoped channel SKU links (#12490)", () => {
       excluded: 0,
       matching: 1,
     });
+  });
+
+  it("shows a listing whose details can't be read as held with a reason, keeps trying, and links it once they are read", async () => {
+    const service = links();
+    await referenceSku("7001001");
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: [{ skuId: "7001001", listing: listing("Eevee ex") }],
+    });
+    const gate = () =>
+      readChannelSkuImportGate(pools.inventory, "acc_seller", [
+        { providerKey: "tcgplayer", externalKey: "sku:7001001" },
+      ]);
+    const counts = async () => (await service.readReview({ accountId: "acc_seller" })).counts;
+    const held = async () => (await service.readReviewItems({ accountId: "acc_seller", group: "excluded" })).items;
+    const answer = async (outcome: Parameters<typeof service.recordEnrichment>[0]["results"][number]["outcome"]) => {
+      const [work] = await claimAll();
+      await service.recordEnrichment({
+        accountId: "acc_seller",
+        results: [{ skuId: "7001001", evidenceDigest: work!.evidenceDigest, claim: work!.claim, outcome }],
+      });
+    };
+    for (let tries = 1; tries < channelSkuTriesBeforeHeld; tries++) {
+      await answer({ kind: tries % 2 ? "incomplete" : "unreadable" });
+      clock += 6 * 3_600_000;
+    }
+    expect(await counts()).toMatchObject({ matching: 1, excluded: 0 });
+    expect(await held()).toEqual([]);
+    expect(await gate()).toMatchObject({ kind: "held", reason: "matching" });
+    await answer({ kind: "incomplete" });
+    expect(await counts()).toMatchObject({ matching: 0, excluded: 1 });
+    expect(await held()).toMatchObject([{ skuId: "7001001", reason: "not-read", action: { kind: "ignore" } }]);
+    expect(await gate()).toMatchObject({ kind: "held", reason: "not-read" });
+    // It is still asked about, and a listing that changed starts over.
+    clock += 6 * 3_600_000;
+    expect(await service.hasEnrichmentWork({ accountId: "acc_seller" })).toBe(true);
+    await answer({ kind: "observed", facts: facts("7001001") });
+    expect(await counts()).toMatchObject({ matched: 1, matching: 0, excluded: 0 });
+    expect(await held()).toEqual([]);
+    await pools.inventory.query(
+      "UPDATE inventory_channel_sku_links SET state='matching', facts=NULL, attempts=$1 WHERE sku_id='7001001'",
+      [channelSkuTriesBeforeHeld],
+    );
+    expect(await held()).toHaveLength(1);
+    await service.noteListedSkus({
+      accountId: "acc_seller",
+      connectionId: "conn_1",
+      listings: [{ skuId: "7001001", listing: listing("Eevee ex (Promo)") }],
+    });
+    expect(await counts()).toMatchObject({ matching: 1, excluded: 0 });
   });
 
   it("applies only the newest claim's result once a lapsed lease is claimed again", async () => {

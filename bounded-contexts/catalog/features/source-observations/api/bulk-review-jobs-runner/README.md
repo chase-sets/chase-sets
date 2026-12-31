@@ -117,6 +117,12 @@ these steps:
 3. The approval, the plan, the Item's events, the candidate's application and the end of the unit
    are one transaction.
 
+A step locks the streams it decided on with one statement, in the order of their names, and gives
+them up again if one has moved. So the waits for all of them share one time limit. The functions and
+indexes that find what a card is known by are checked before a search, at most once a minute in one
+process. A check that failed is not kept. So for up to a minute after someone replaced one of these
+functions under its name, searches still go by it. An index that is gone only makes them slower.
+
 A candidate that already has a plan, as from the incumbent, goes on with that one: the Item's
 events that are still missing are stored together, or none. A unit that ended early, as when its
 worker died, is taken up by the next claim, which finds what is stored and does the rest. A unit

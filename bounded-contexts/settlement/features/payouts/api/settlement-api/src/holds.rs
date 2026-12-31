@@ -1,7 +1,7 @@
 //! Whether an account's payouts are held for review, and what an operator decides about it:
 //! `payout-review-hold-runtime.ts` and `payout-review-hold.ts`.
 
-use crate::{NAME, Stop, one, operator::Operator};
+use crate::{NAME, Stop, memberships, one, operator::Operator};
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{NewEvent, Session, Type};
 use chase_sets_policy_documents::{self as documents, Stop as Refusal};
@@ -14,6 +14,9 @@ const RELEASED: &str = "settlement.payout-review-hold.released";
 /// How often a decision is made anew because somebody else decided first.
 const ATTEMPTS: usize = 4;
 const LONGEST_REASON: usize = 500;
+
+pub const OWN_ACCOUNT: &str =
+    "You cannot place or release a payout review hold on an account you belong to.";
 
 /// What the last fact of the hold's own stream left. No projection is read.
 const HOLD: &str = concat!(
@@ -129,7 +132,37 @@ fn fact(account: &str, body: &Value) -> Result<Value, Refusal> {
     }))
 }
 
+/// `refusal` of the routes, for an operator who may not decide about the account.
+fn own() -> Answer {
+    Answer::error(
+        StatusCode::FORBIDDEN,
+        "authorization_forbidden",
+        OWN_ACCOUNT,
+    )
+}
+
+fn unread() -> Answer {
+    Answer::error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        memberships::UNREAD_CODE,
+        memberships::UNREAD,
+    )
+}
+
 impl Operator {
+    /// `requireOtherAccount`: what is said to a person who belongs to the account, whichever one they are signed
+    /// in to, and while that cannot be told.
+    async fn may_not_decide(&self, account: &str) -> Option<Answer> {
+        if account == self.account {
+            return Some(own());
+        }
+        let Some(accounts) = self.accounts().await else {
+            return Some(unread());
+        };
+        let is_own = accounts.iter().any(|own| own == account);
+        is_own.then(own)
+    }
+
     /// `POST` and `DELETE /accounts/:accountId/payout-review-hold`
     pub async fn hold(
         &self,
@@ -137,6 +170,15 @@ impl Operator {
         decision: Decision,
         body: &Value,
     ) -> Result<Answer, Stop> {
+        if body.is_null() {
+            let refused = Refusal::refused("Cannot read properties of null (reading 'reason')");
+            return Ok(refused.answer()?);
+        }
+        // The stream is named after the trimmed id, so that is the account to look at and to decide about.
+        let account = js::trim(account);
+        if let Some(refused) = self.may_not_decide(account).await {
+            return Ok(refused);
+        }
         let mut attempt = 1;
         let told = loop {
             match self.decided(account, decision, body).await {
@@ -153,11 +195,6 @@ impl Operator {
         decision: Decision,
         body: &Value,
     ) -> Result<Answer, Refusal> {
-        if body.is_null() {
-            return Err(Refusal::refused(
-                "Cannot read properties of null (reading 'reason')",
-            ));
-        }
         let stream = stream(account)
             .ok_or_else(|| Refusal::refused("Payout review hold stream requires an account id."))?;
         let history = documents::history(&self.db, &stream).await?;

@@ -1,4 +1,4 @@
-import { parseCookieHeader } from "@chase-sets/auth-context";
+import { parseCookieHeader, isGuestOwnerId } from "@chase-sets/auth-context";
 import { serializeCookie } from "@chase-sets/http/cookies";
 import { createId } from "@chase-sets/primitives/typed-ids";
 
@@ -8,7 +8,7 @@ const THIRTY_DAYS_SECONDS = 60 * 60 * 24 * 30;
 export function readAnonymousProductAlertOwnerId(request: Request) {
   const value =
     parseCookieHeader(request.headers.get("cookie")).get(DISCOVERY_ANONYMOUS_PRODUCT_ALERT_COOKIE_NAME) ?? null;
-  return value?.startsWith("anon_") ? value : null;
+  return isGuestOwnerId(value) ? value : null;
 }
 
 export function ensureAnonymousProductAlertOwnerId(request: Request) {

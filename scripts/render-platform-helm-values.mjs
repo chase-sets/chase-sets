@@ -395,7 +395,6 @@ export const doksProductionNativeProjectionGroups = [
   "listing-picture",
   "policy-terms",
   "seller-evidence",
-  "channel-catalog",
   "channel-stock",
   "channel-listing",
   "channel-state",
@@ -492,10 +491,12 @@ export const doksProductionWorkerNativeGroupsEnv = [
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  // Only staging lists `collision-case`, after the other group of support cases.
-  ...doksProductionNativeProjectionGroups.flatMap((group) =>
-    group === "shipment-source" ? [group, "collision-case"] : group,
-  ),
+  // Only staging lists `collision-case`, after the other group of support cases, and `channel-catalog`: the host
+  // refuses a group whose subscription version was raised until its new checkpoint is there, and production has none.
+  ...doksProductionNativeProjectionGroups.flatMap((group) => {
+    if (group === "channel-stock") return ["channel-catalog", group];
+    return group === "shipment-source" ? [group, "collision-case"] : group;
+  }),
   // Sign-in emails.
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
@@ -678,7 +679,6 @@ export const nativeApiStagingExcept = [
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",
-  "marketplace:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
@@ -709,6 +709,8 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  // Only its mount `notification-webhooks`, which nothing names yet, reads it.
+  notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
   ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
@@ -1274,6 +1276,12 @@ export function renderPlatformHelmProductionValues(options = {}) {
   return `${renderYaml(buildPlatformHelmProductionValues(options))}\n`;
 }
 
+const previewApiEnvOverrides = {
+  // As on staging and production, so that a preview's smoke can pause an Offer. Admission refuses until the workers of
+  // the preview read those events.
+  CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+};
+
 export function buildPlatformHelmPreviewValues(options = {}) {
   const previewWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
@@ -1295,7 +1303,7 @@ export function buildPlatformHelmPreviewValues(options = {}) {
           name,
           {
             resources: previewResources(name),
-            ...(name === "platform-api" ? nativeApiPreviewHost : {}),
+            ...(name === "platform-api" ? { envOverrides: previewApiEnvOverrides, ...nativeApiPreviewHost } : {}),
             ...(name === "platform-worker" ? previewWorker : {}),
           },
         ]),

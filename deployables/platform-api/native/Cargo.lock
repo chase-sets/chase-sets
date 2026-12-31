@@ -1194,10 +1194,20 @@ dependencies = [
 name = "chase-sets-notifications-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "form_urlencoded",
  "http",
+ "reqwest 0.12.28",
+ "ring",
+ "serde",
  "serde_json",
+ "subtle",
+ "tokio",
+ "tracing",
+ "x509-cert",
 ]
 
 [[package]]
@@ -1446,6 +1456,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "http",
  "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

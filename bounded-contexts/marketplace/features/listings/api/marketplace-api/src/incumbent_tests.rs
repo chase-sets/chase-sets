@@ -448,7 +448,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "export function listingErrorResponse(",
             "\n}\n",
-            0x3433_8663_58a0_66ba,
+            0x9e25_8cd3_91eb_d9d8,
         ),
         (
             QUERIES,
@@ -1520,7 +1520,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPORT_ROUTES,
             "function visitorReporterKey(",
             "\nexport function createMarketplaceReportRoutes(",
-            0x743d_1ef0_184b_6532,
+            0x5af3_403a_906c_a938,
         ),
         (
             REPORT_ROUTES,
@@ -1646,7 +1646,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0x1b8e_66c7_e602_aa8b,
+            0x3d91_d753_7d74_cb38,
         ),
         (
             RUNTIME,
@@ -1724,7 +1724,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "function requireAnonymousListingDraftOwnerId(",
             "\n}\n",
-            0x1ec8_8298_3ee7_5933,
+            0x38a5_6df6_4337_615b,
         ),
         (
             ROUTES,
@@ -1850,7 +1850,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function normalizeAnonymousListingDraftRow(",
             "\nexport function createMarketplaceListingRuntime(",
-            0x3827_c713_09fb_d8b3,
+            0xa25b_9a59_ce8b_3dd1,
         ),
         (
             RUNTIME,
@@ -2420,7 +2420,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"ClassifyListingPhoto\": {",
             "    case \"ReplaceListingPhoto\": {",
-            0x1992_38a5_183f_6133,
+            0x79f0_4e8e_942c_ccfb,
         ),
         (
             DOMAIN,
@@ -3052,10 +3052,11 @@ const LEFT: [&str; 3] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 9] = [
+const LEFT_CHANGES: [&str; 10] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
     "POST /account/listings/{id}/photos",
+    "POST /account/listings/{id}/photos/views",
     "POST /account/listings/{id}/photos/{photoId}/replace",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",

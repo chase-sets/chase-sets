@@ -368,7 +368,7 @@ pub(crate) fn guest_cart(session: Option<&Session>, headers: &HeaderMap) -> Resu
         Some(Session::Unavailable) => Err(corten::Error::status(StatusCode::BAD_GATEWAY)),
         _ => Ok(Some(
             cookie::get(headers, ANONYMOUS_CART_COOKIE)
-                .filter(|id| id.starts_with("anon_"))
+                .filter(|id| crate::cart::is_guest(id))
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("anon_cmd_{}", uuid::Uuid::new_v4().simple())),
         )),

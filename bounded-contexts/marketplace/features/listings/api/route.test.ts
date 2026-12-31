@@ -309,6 +309,7 @@ function createServices(): MarketplaceListingServices {
     })),
     addListingPhotos: vi.fn(async () => ({ listingId: "lst_1", version: 3 })),
     classifyListingPhoto: vi.fn(async () => ({ listingId: "lst_1", version: 4 })),
+    classifyListingPhotos: vi.fn(async () => ({ listingId: "lst_1", version: 4 })),
     replaceListingPhoto: vi.fn(async () => ({ listingId: "lst_1", version: 5 })),
     removeListingPhoto: vi.fn(async () => ({ listingId: "lst_1", version: 6 })),
     reorderListingPhotos: vi.fn(async () => ({ listingId: "lst_1", version: 7 })),
@@ -1328,6 +1329,32 @@ describe("marketplace listing routes", () => {
     );
 
     expect(response.status).toBe(400);
+    expect(services.createAnonymousListingDraftIntent).not.toHaveBeenCalled();
+  });
+
+  it.each(["anon_", " anon_ "])("refuses the guest id %j, which names nobody", async (ownerId) => {
+    const services = createServices();
+    const app = buildApp({ actor: null, services });
+
+    const response = await app.fetch(
+      new Request("http://marketplace.test/guest/listing-draft-intents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-marketplace-anonymous-listing-draft-id": ownerId },
+        body: JSON.stringify({
+          sourcePath: "/items/charizard?market=sell",
+          catalogItemId: "cat_charizard",
+          productId: "cat_charizard::form:raw",
+          selectedOptions: [{ dimensionId: "form", optionId: "raw" }],
+          productSummary: "Form: Raw",
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          quantityCap: 1,
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "anonymous_listing_draft_required" } });
     expect(services.createAnonymousListingDraftIntent).not.toHaveBeenCalled();
   });
 

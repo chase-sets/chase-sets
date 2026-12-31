@@ -71,7 +71,7 @@ A payout request is refused when:
 - one of your payouts failed in the last seven days, or an earlier request has waited more than 15 minutes for confirmation
 - the Chase Sets balance with the payment provider is too low to cover it
 
-For 24 hours after you change your payout destination, requesting a payout requires additional identity verification.
+For 24 hours after you change your payout destination, you can't request a payout.
 
 ## Shipping allowance and Order Protection
 
