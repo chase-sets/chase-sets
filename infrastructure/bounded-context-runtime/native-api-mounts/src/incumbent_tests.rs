@@ -17,7 +17,6 @@ const PRODUCTS: &str = include_str!("../../../../contracts/product-selection/ind
 const INSTANT: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
 const POLICY_CACHE: &str = include_str!("../../../platform-policy/cache.ts");
 const POLICY_QUERIES: &str = include_str!("../../../platform-policy/queries.ts");
-const HTTP: &str = include_str!("../../../platform-runtime/http.ts");
 const POLICY_RESOLVER: &str = include_str!("../../../platform-policy/resolver.ts");
 
 /// From the one place where a source says `from` to where it next says `to`.

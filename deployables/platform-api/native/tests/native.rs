@@ -353,7 +353,7 @@ fn a_context_that_sells_is_told_whether_checkout_is_open() {
         assert!(setting.is_some_and(|setting| setting.is_needed), "{name}");
         sellers.push(name);
     }
-    assert_eq!(sellers, ["checkout", "ordering"]);
+    assert_eq!(sellers, ["checkout", "ordering", "payments"]);
 }
 
 /// They are the only routes outside `/api`, and need nothing of a database that does not answer.
