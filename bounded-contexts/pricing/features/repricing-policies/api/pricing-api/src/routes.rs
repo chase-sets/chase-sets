@@ -205,7 +205,9 @@ pub static CONTEXT: Context = Context {
             "pricing-seller-market-evidence-projection": "channels" "v1", "identity" "v1";
         },
     },
-    // The last only for the waits, which look there for the events of a change that Pricing handles.
+    // The last only for the waits, which look there for the events of a change that Pricing handles. The other
+    // sources they look into are opened for the contexts that staging and previews answer beside this one, and
+    // `tests/environments.rs` of the host fails where one is not.
     reads: &[CATALOG, MARKETPLACE, TERMS, "authenticity"],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
