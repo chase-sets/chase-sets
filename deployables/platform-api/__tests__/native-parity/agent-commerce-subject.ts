@@ -157,6 +157,9 @@ export const agentCommerce: Subject = {
   },
 };
 
+/** The same as tools, whose calls are counted in the platform's own database. */
+export const agentShopTools: Subject = { ...agentCommerce, hasStreams: true, keepsCalls: true };
+
 const orderGrant = `SELECT ON ordering_order_pages, ordering_order_line_pages, ordering_account_pages,
         ordering_payment_deadline_inputs, ordering_fulfillment_cancellation_inputs, ordering_order_payment_disputes`;
 

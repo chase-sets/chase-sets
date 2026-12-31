@@ -269,6 +269,8 @@ export async function startTypeScriptApi(
   if (hasMarketplace) await runtime.initializeListingAuthority();
   const profileResolver = urls.control ? createUcpProfileResolver({ db: pools.control }) : undefined;
   const agentGrantRateLimiter = createAgentGrantRateLimiter();
+  const toolCallLimiter =
+    callsKept && realtimeStreamLimiter ? createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter) : undefined;
   const app = buildPlatformApiApp(runtime, {
     controlPlane,
     projectionInlineApplyEnabled,
@@ -283,6 +285,7 @@ export async function startTypeScriptApi(
             idempotencyStore: callsKept.checkoutsKept,
             signatureVerification: { keyResolver: createUcpProfileKeyResolver(profileResolver) },
             agentGrantRateLimiter,
+            mcpToolCallLimiter: toolCallLimiter,
           }
         : {}),
     },
@@ -300,11 +303,11 @@ export async function startTypeScriptApi(
           ],
         }
       : {}),
-    ...(callsKept && realtimeStreamLimiter
+    ...(callsKept && toolCallLimiter
       ? {
           mcp: {
             ...callsKept,
-            toolCallLimiter: createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter),
+            toolCallLimiter,
             agentGrantRateLimiter,
           },
         }

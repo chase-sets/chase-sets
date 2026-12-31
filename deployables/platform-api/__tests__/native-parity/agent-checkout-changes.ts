@@ -51,15 +51,15 @@ const fixed = "error,line_items_update_unsupported";
 
 let keys = 0;
 /** A key nobody has used. */
-const fresh = () => `agent-key-${(keys += 1)}`;
-const seller: CallerName = "agent that sells";
+export const fresh = () => `agent-key-${(keys += 1)}`;
+export const seller: CallerName = "agent that sells";
 
-const line = (ware: Ware, quantity: unknown = 1, change: Row = {}): Row => ({
+export const line = (ware: Ware, quantity: unknown = 1, change: Row = {}): Row => ({
   item: { id: listing(wares[ware]) },
   quantity,
   ...change,
 });
-const lines = (...all: readonly unknown[]) => ({ line_items: all });
+export const lines = (...all: readonly unknown[]) => ({ line_items: all });
 
 type Asking = Readonly<{
   /** The checkout, by its number or its name. */
@@ -106,7 +106,7 @@ async function same(bench: Bench, name: string, status: number, ask: Ask, wanted
 }
 
 /** A checkout of the owner that nothing has come of. */
-const open = (bench: Bench, n: number, change: Row = {}) =>
+export const open = (bench: Bench, n: number, change: Row = {}) =>
   stored(bench, n, {
     buyerAccountId: accounts.owner,
     lines: [lineOf("plain")],
@@ -114,7 +114,7 @@ const open = (bench: Bench, n: number, change: Row = {}) =>
     ...change,
   });
 /** What a checkout was said to come to, which is told of it once it is over. */
-const quoted = {
+export const quoted = {
   lines: [lineOf("kept")],
   handoffExpiresAt: ago(-hour),
   fulfillmentPreviewSnapshot: {
@@ -129,15 +129,15 @@ const quoted = {
   },
 };
 
-const keptKeys = async ({ databases }: Bench) => {
+export const keptKeys = async ({ databases }: Bench) => {
   const sql = `SELECT count(*)::int AS count FROM ${keysOf("native")}`;
   return (await databases.control().query<{ count: number }>(sql)).rows[0]!.count;
 };
-async function forget({ databases }: Bench) {
+export async function forget({ databases }: Bench) {
   for (const side of sides) await databases.control().query(`DELETE FROM ${keysOf(side)}`);
 }
 /** What stands under each key is the same on both sides, and is then thrown away. */
-async function sameKeys(bench: Bench, name: string, least = 1) {
+export async function sameKeys(bench: Bench, name: string, least = 1) {
   const control = bench.databases.control();
   const on = (side: Side) =>
     ({ query: (text: string) => control.query(text.replaceAll("KEYS", keysOf(side))) }) as never;
