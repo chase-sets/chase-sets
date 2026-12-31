@@ -1,8 +1,9 @@
 //! The HTTP count, duration and log line the TypeScript API writes for each request, for the ones
-//! this process answers. A relayed request is counted there, once.
+//! this process answers. A relayed request is counted there, once. Beside them the event store's.
 
 use crate::native::{HandedOver, Matched};
 use chase_sets_api_mounts::Rule;
+use chase_sets_event_store::Operation;
 use corten::http::{Method, Request, Response, StatusCode};
 use opentelemetry::{
     KeyValue, global,
@@ -11,6 +12,7 @@ use opentelemetry::{
 use std::{
     future::Future,
     pin::Pin,
+    sync::LazyLock,
     task::{Context, Poll},
     time::{Duration, Instant},
 };
@@ -116,6 +118,24 @@ where
             Ok(response)
         })
     }
+}
+
+/// The metrics of `observeEventStoreOperation`, with the operation's name as a label. How many events there were
+/// and of which type is left out.
+pub fn stored(operation: Operation) {
+    static METRICS: LazyLock<(Counter<u64>, Histogram<f64>)> = LazyLock::new(|| {
+        let meter = global::meter(SCOPE);
+        let count = meter.u64_counter("chase_sets_event_store_operations_total");
+        let duration = meter
+            .f64_histogram("chase_sets_event_store_operation_duration_ms")
+            .with_unit("ms");
+        (count.build(), duration.build())
+    });
+    let (count, duration) = &*METRICS;
+    let name = KeyValue::new("operation", operation.name);
+    let status = KeyValue::new("status", if operation.is_ok { "ok" } else { "error" });
+    count.add(1, &[name.clone(), status]);
+    duration.record(operation.took.as_secs_f64() * 1_000.0, &[name]);
 }
 
 /// `/api/x/{listId}/lines` as the TypeScript API labels it: `/api/x/:id/lines`.

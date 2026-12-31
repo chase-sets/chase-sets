@@ -13,6 +13,7 @@ use crate::{
     registering::is_about_consent,
     secrets,
     starting::{Given, Lifetimes, Proven},
+    switched_off::{self, Added},
 };
 use chase_sets_api_mounts::{
     Answer, Caller, Commits, Failed, Hosted, coerce, have_reached,
@@ -40,7 +41,7 @@ pub const UNSUPPORTED: &str = "Social login provider is unsupported.";
 pub const ONLY_GOOGLE: &str = "Admin SSO only supports Google Workspace.";
 
 const GOOGLE: &str = "google";
-const NAMES: [&str; 2] = [GOOGLE, "facebook"];
+pub const NAMES: [&str; 2] = [GOOGLE, "facebook"];
 /// Where somebody goes who asked for no page.
 const HOME: &str = "/account";
 pub const SESSION: &str = "chase_sets_session";
@@ -116,8 +117,9 @@ impl Journey {
 pub struct With<'a> {
     pub reached: reached::With<'a>,
     pub caller: Option<&'a Caller>,
-    /// When the caller signed in.
+    /// When the caller signed in, and the sign-in itself.
     pub since: Option<&'a str>,
+    pub session: Option<&'a str>,
     /// The site that was asked, as the browser knows it.
     pub site: &'a str,
     pub query: &'a str,
@@ -406,6 +408,23 @@ async fn signed_in(
         }
     }
 
+    // Only a link that somebody asks for, signed in by another way, turns on what was switched off.
+    let mut turns_on = false;
+    if let Some(linker) = linker.filter(|_| person.is_to_link) {
+        let own = (linker.user_id.as_str(), with.session);
+        match switched_off::added(changes, with.reached.identity, own, came.provider).await {
+            Ok(Added::Refused) => return Ok(came.refuse("authentication_required")?),
+            Ok(added) => turns_on = added == Added::TurnsOn,
+            Err(_) => return Ok(came.refuse("provider_failed")?),
+        }
+    } else {
+        match switched_off::is_off(with.reached.identity, &person.id, came.provider).await {
+            Ok(false) => {}
+            Ok(true) => return Ok(came.refuse("user_unavailable")?),
+            Err(_) => return Ok(came.refuse("provider_failed")?),
+        }
+    }
+
     let contact = (Sort::Email, email.as_str());
     let is_proved = profile.email.is_some() && profile.is_verified && !person.is_new();
     let mut proof = None;
@@ -445,6 +464,7 @@ async fn signed_in(
             subject: &profile.subject,
             email: &email,
             at: &at,
+            turns_on,
         };
         let linked = match identity.link_login(&person.id, login).await {
             Ok(Ok(())) if profile.is_verified => identity.verify(&person.id, contact).await,

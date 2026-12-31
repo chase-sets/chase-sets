@@ -721,6 +721,22 @@ it.skipIf(!config)(
         expect(await jobOf("job_waiting")).toMatchObject({ status: "queued", owner: null, attempts: 0, waits: 10 });
         await gone();
 
+        // A statement whose parameter a migration gives another type is refused once, and goes through the next time.
+        await native.query("CREATE TABLE fixture_moved (kept json)");
+        await native.query("GRANT SELECT ON fixture_moved TO " + logins[0].role);
+        await ask("job_moved", "whole", { ...waits, moves: true });
+        const reading = start();
+        await until(async () => (await toldOf(native)).length > 2);
+        await native.query("ALTER TABLE fixture_moved ALTER kept TYPE jsonb USING kept::jsonb");
+        reading.go();
+        expect(await reading.receipt()).toBe("ran 1 1 1");
+        expect(await jobOf("job_moved")).toMatchObject({
+          status: "completed",
+          attempts: 1,
+          result: { said: ["refused", "read", "read"] },
+        });
+        await gone();
+
         // What another lane takes or an operator ends while it is worked on stays as they wrote it.
         const another = { claimOwnerId: "another", claimTtlMs: 120_000 };
         /** Lets the claims in a table run out, and another lane take one before anyone sees that. */

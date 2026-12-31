@@ -19,6 +19,7 @@ import {
   buildRepresentativeSnapshotCommandEnvironment,
   createBrowserE2eProductionIngressDefinitions,
   createMarketplaceDevProcessDefinition,
+  createPlatformApiDevProcessDefinition,
   browserE2eCortenAdminTarget,
   browserE2eCortenMarketplaceTarget,
   browserE2eCortenPublicTarget,
@@ -56,6 +57,32 @@ function expectMarketplaceCliBinding(source) {
 function expectMarketplaceOrigin(environment) {
   expect(environment.CHASE_SETS_INTERNAL_API_ORIGIN).toBe(marketplaceSandbox.urls.platformApi);
 }
+
+describe("platform API dev definition", () => {
+  // Signing in asks Identity over HTTP. Without its own address the API sends that to the host the browser
+  // named, and the admin host does not serve Identity's internal routes.
+  it("gives the API its own address, as every deployed environment does", () => {
+    const definition = createPlatformApiDevProcessDefinition(
+      { urls: { platformApi: "http://localhost:6412" }, ports: { platformApi: 6412 } },
+      { DATABASE_URL: "", CHASE_SETS_INTERNAL_API_ORIGIN: "https://synthetic-inherited-api.invalid" },
+    );
+    expect(definition).toEqual({
+      name: "platform-api",
+      workspace: "@chase-sets/app-platform-api",
+      env: { DATABASE_URL: "", CHASE_SETS_INTERNAL_API_ORIGIN: "http://localhost:6412", PORT: "6412" },
+      port: 6412,
+    });
+    expect(
+      buildPlatformChildEnvironment(
+        { CHASE_SETS_INTERNAL_API_ORIGIN: "https://synthetic-ambient-api.invalid" },
+        definition.env,
+      ).CHASE_SETS_INTERNAL_API_ORIGIN,
+    ).toBe("http://localhost:6412");
+    expect(readFileSync(new URL("./dev-system.mjs", import.meta.url), "utf8")).toContain(
+      "createPlatformApiDevProcessDefinition(sandbox, commonPlatformEnv),",
+    );
+  });
+});
 
 describe("marketplace dev sandbox origin", () => {
   it("binds the shared definition into the CLI process table and only the Corten marketplace target", () => {

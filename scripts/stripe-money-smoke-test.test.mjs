@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   envReport,
   resolveStripeKeyMode,
@@ -1128,5 +1128,107 @@ describe("offer pause probe", () => {
     // Where the change is closed no API reaches the database it asks.
     const { envOverrides } = buildPlatformHelmPreviewValues().components["platform-api"];
     expect(envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
+  });
+});
+
+describe("seller change probe", () => {
+  const pause = "/api/marketplace/account/offers/submitted/off_preview_smoke_missing/pause";
+  const limit = "/api/marketplace/account/order-capacity";
+  const staging = {
+    STRIPE_MONEY_SMOKE_ENVIRONMENT: "staging",
+    SMOKE_REGISTER_SELLER: "true",
+    SMOKE_SELLER_CHANGES: "true",
+  };
+  /** A seller whose page shows a change only when it is read a second time. */
+  const run = async (env = {}, refuse = () => null) => {
+    const asked = [];
+    const others = createSmokeFetch([]);
+    let [stored, shown] = [null, null];
+    const answer = (init) => {
+      if (init.method === "GET") {
+        const told = shown;
+        shown = stored;
+        return jsonResponse({ account_id: "acc_seller", max_open_orders: told }, 200);
+      }
+      stored = init.method === "POST" ? JSON.parse(init.body).maxOpenOrders : null;
+      return jsonResponse({ accountId: "acc_seller", version: 1, maxOpenOrders: stored }, 200);
+    };
+    const result = await runSellerFlow("https://marketplace.staging.test", {
+      fetchImpl: async (url, init) => {
+        const { pathname } = new URL(String(url));
+        if (pathname !== pause && pathname !== limit) return others(url, init);
+        asked.push({ pathname, method: init.method, headers: init.headers });
+        const refused = refuse(pathname, init.method);
+        if (refused) {
+          const [status, code] = refused;
+          return jsonResponse({ error: { code, message: "words nobody should print" } }, status);
+        }
+        return pathname === pause
+          ? jsonResponse({ error: { code: "not_found", message: "Submitted offer not found." } }, 404)
+          : answer(init);
+      },
+      env: {
+        ...platformAdminEnv,
+        ...staging,
+        ...env,
+        SMOKE_SELLER_CHANGES_RETRY_MS: "1",
+        SMOKE_OFFER_PAUSE_RETRY_MS: "1",
+        PLATFORM_AUTH_BASE_URL: "https://marketplace.staging.test",
+        PLATFORM_API_AUTHORIZATION: "Bearer session_seller",
+      },
+    }).then(
+      (value) => ({ sellerChanges: value.sellerChanges }),
+      (error) => ({ error: error.message }),
+    );
+    return { ...result, asked, stored };
+  };
+
+  it("sets the open order limit, reads it back and clears it", async () => {
+    const { sellerChanges, asked, stored } = await run();
+    expect(sellerChanges).toEqual({
+      status: "ok",
+      offerPause: { status: "ok", attempts: 1 },
+      orderLimit: { status: "ok", readsUntilSet: 2, readsUntilCleared: 2 },
+    });
+    expect(asked.map(({ method }) => method)).toEqual(["POST", "POST", "GET", "GET", "DELETE", "GET", "GET"]);
+    expect(stored).toBeNull();
+    const names = asked.map(({ headers }) => headers.get("Idempotency-Key")).filter(Boolean);
+    expect(new Set(names).size).toBe(2);
+    for (const name of names) expect(name).toMatch(/^[A-Za-z0-9_-]{22,128}$/);
+  });
+
+  it("stops the release, or only warns, with the status and code alone", async () => {
+    const refuse = (path, method) => (path === limit && method === "POST" ? [500, "internal_error"] : null);
+    const reason = "Expected setting the open order limit to return 200, got 500 internal_error.";
+    expect((await run({}, refuse)).error).toBe(reason);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { sellerChanges } = await run({ SMOKE_SELLER_CHANGES: "warn" }, refuse);
+    expect(sellerChanges).toEqual({ status: "failed", reason });
+    expect(warn.mock.calls).toEqual([[`::warning title=Staging seller changes::${reason}`]]);
+    warn.mockRestore();
+  });
+
+  it("changes nothing outside staging or for a seller that was there before", async () => {
+    for (const env of [
+      { STRIPE_MONEY_SMOKE_ENVIRONMENT: "production" },
+      { STRIPE_MONEY_SMOKE_ENVIRONMENT: "" },
+      { SMOKE_REGISTER_SELLER: "" },
+      { SMOKE_SELLER_CHANGES: "" },
+    ]) {
+      const { sellerChanges, asked } = await run(env);
+      expect(sellerChanges).toBe("skipped");
+      expect(asked).toHaveLength(0);
+    }
+    const workflows = readdirSync(".github/workflows").filter((name) => /\.ya?ml$/.test(name));
+    const setting = workflows.flatMap((name) => {
+      const source = readFileSync(`.github/workflows/${name}`, "utf8");
+      return [...source.matchAll(/SMOKE_SELLER_CHANGES: \S+/g)].map(({ 0: line, index }) => [
+        name,
+        line,
+        source.lastIndexOf("STRIPE_MONEY_SMOKE_ENVIRONMENT: staging", index) >
+          source.lastIndexOf("STRIPE_MONEY_SMOKE_ENVIRONMENT: production", index),
+      ]);
+    });
+    expect(setting).toEqual([["platform-production.yml", "SMOKE_SELLER_CHANGES: warn", true]]);
   });
 });

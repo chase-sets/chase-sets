@@ -107,9 +107,9 @@ To stop new fundings in staging, do not turn the setting off once a Wallet holds
 
 ## Closed Accounts With Money
 
-An account can't be closed while its Wallet holds or owes money, or while a purchase, a refund to a card or a lost dispute still has money set aside. The refusal (409 `account_close_wallet_not_empty`) says what is in the way. A 503 `account_close_wallet_unavailable` means that the Wallet couldn't be read and nothing was closed: try again. A platform operator can still close an account for `policy-violation`, `fulfillment-failure`, `payment-risk` or `identity-verification`, whatever its Wallet holds.
+An account can't be closed while its Wallet holds or owes money, while a purchase, a refund to a card or a lost dispute still has money set aside, or while a payout is under way (`requested` or `in-transit`) or failed and its money is not back in the Wallet yet. The refusal (409 `account_close_wallet_not_empty`) says what is in the way. A 503 `account_close_wallet_unavailable` means that the Wallet couldn't be read and nothing was closed: try again. A platform operator can still close an account for `policy-violation`, `fulfillment-failure`, `payment-risk` or `identity-verification`, whatever its Wallet holds.
 
-Closing can't be undone, and nobody can sign in to a closed account, so an operator settles what is left. Money Health lists those accounts: `closed_account_balances` in `GET /api/settlement/money-health`, at most 25, the longest unchanged first, with the full count in `closed_account_balances_total`. Only a caller with `payouts.platform.view` gets these fields. A `closed_account_balances_status` of `unavailable` or `unbound` means that the list couldn't be read, not that it is empty. An account can also appear here after it closed with an empty Wallet, for example when a payout that was on its way fails.
+Closing can't be undone, and nobody can sign in to a closed account, so an operator settles what is left. Money Health lists those accounts: `closed_account_balances` in `GET /api/settlement/money-health`, at most 25, the longest unchanged first, with the full count in `closed_account_balances_total`. Only a caller with `payouts.platform.view` gets these fields. A `closed_account_balances_status` of `unavailable` or `unbound` means that the list couldn't be read, not that it is empty. An account can also appear here after it closed with an empty Wallet, for example when a bank returns a completed payout.
 
 Settle each one on a support case, with a Wallet Adjustment as the record ([Wallet Adjustment Operations](#wallet-adjustment-operations)):
 
@@ -383,6 +383,7 @@ Optional authenticated preview checks:
 
 - `STRIPE_MONEY_SMOKE_ALLOW_LIVE=true`: permits a live-key production proof run only when `PLATFORM_API_BASE_URL` is `https://chasesets.com` or `https://admin.chasesets.com` and `PRODUCTION_STRIPE_MONEY_OPERATIONS_REFERENCE` or `PRODUCTION_MARKETPLACE_PROOF_REFERENCE` is set.
 - `SMOKE_REGISTER_SELLER=true`: legacy smoke variable name; registers a new owner account before checking payout flows.
+- `SMOKE_SELLER_CHANGES=warn` or `true`: staging only, and only for a seller the smoke registered. Pauses an offer that does not exist, then sets the seller's open order limit, reads it back and clears it. `warn` reports a failure and goes on; `true` stops the release.
 - `SMOKE_SELLER_EMAIL`: legacy smoke variable name for the preview account email used for sign-in or registration.
 - `SMOKE_SELLER_PASSWORD`: legacy smoke variable name for the preview account password used for sign-in or registration.
 - `SMOKE_SELLER_ACCOUNT_ID`: legacy smoke variable name for the account to select when the user has multiple memberships.

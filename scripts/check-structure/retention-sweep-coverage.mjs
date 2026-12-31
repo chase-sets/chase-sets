@@ -9,6 +9,7 @@ const timestampPattern =
   /\b(?:created_at|updated_at|received_at|completed_at|recorded_at|expires_at|stale_until|released_at)\b/;
 const requiredKnownTables = new Map([
   ["notification_outbox", "infrastructure/notification-outbox/index.ts"],
+  ["platform_realtime_stream_counters", "infrastructure/platform-runtime/control-plane.ts"],
   ["checkout_session_pages", "bounded-contexts/checkout/features/sessions/read-model/schema.ts"],
   ["payments_provider_idempotency_keys", "bounded-contexts/payments/features/payments/read-model/schema.ts"],
   ["settlement_provider_idempotency_keys", "bounded-contexts/settlement/features/payouts/read-model/schema.ts"],
