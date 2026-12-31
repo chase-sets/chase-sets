@@ -77,7 +77,7 @@ const isLastPasskeyRemoval = (event: StoredEvent) =>
 /** The User keeps the ids of removed passkeys, so only one registered since the last removal counts. */
 const hasPasskey = (history: readonly StoredEvent[]) =>
   history
-    .slice(history.findLastIndex(isLastPasskeyRemoval) + 1)
+    .slice(history.map(isLastPasskeyRemoval).lastIndexOf(true) + 1)
     .some((event) => event.eventType === "identity.user.passkey-registered");
 
 /** The ways a User can sign in as far as Identity knows, which is not whether a host offers them. */

@@ -23,12 +23,20 @@ async function setUp() {
   const users = createUserRuntime({ eventStore, db } as never);
   const switchOff = (authMethod: AuthMethodKey, performer: string) =>
     users.switchOffAuthMethod({ userId: USER, authMethod, context: by(performer) });
-  const send = (command: UserCommand, context = system) =>
-    users.commandHandler({ streamId: `identity.user-${USER}`, command, context });
-  await send({ type: "CreateUser", userId: USER as never, displayName: "Person", primaryEmail: "person@example.test" });
+  const sendTo = (userId: string, command: UserCommand, context = system) =>
+    users.commandHandler({ streamId: `identity.user-${userId}`, command, context });
+  const create = (userId: string) =>
+    sendTo(userId, {
+      type: "CreateUser",
+      userId: userId as never,
+      displayName: "Person",
+      primaryEmail: `${userId}@example.test`,
+    });
+  const send = (command: UserCommand, context = system) => sendTo(USER, command, context);
+  await create(USER);
   const off = async () => [...(await readSwitchedOffAuthMethods(eventStore, USER)).keys()];
   const enabled = async () => (await users.getUserState(USER))!.authMethods;
-  return { eventStore, users, send, off, enabled, switchOff, platformAdmins };
+  return { eventStore, users, create, sendTo, send, off, enabled, switchOff, platformAdmins };
 }
 
 describe("sign-in methods that somebody switched off", () => {
@@ -75,20 +83,13 @@ describe("sign-in methods that somebody switched off", () => {
   });
 
   it("does not let two platform admins switch each other off one after the other", async () => {
-    const { users, platformAdmins } = await setUp();
+    const { users, create, sendTo, platformAdmins } = await setUp();
     const [a, b] = ["usr_admin_a", "usr_admin_b"] as const;
     for (const userId of [a, b]) {
       platformAdmins.add(userId);
-      const send = (command: UserCommand) =>
-        users.commandHandler({ streamId: `identity.user-${userId}`, command, context: system });
-      await send({
-        type: "CreateUser",
-        userId: userId as never,
-        displayName: userId,
-        primaryEmail: `${userId}@x.test`,
-      });
-      await send({ type: "EnableAuthMethod", authMethod: "password" });
-      await send({ type: "AttachPasswordCredential", credentialId: `crd_${userId}` });
+      await create(userId);
+      await sendTo(userId, { type: "EnableAuthMethod", authMethod: "password" });
+      await sendTo(userId, { type: "AttachPasswordCredential", credentialId: `crd_${userId}` });
     }
     const switchOff = (userId: string, performer: string) =>
       users.switchOffAuthMethod({ userId, authMethod: "password", context: by(performer) });
