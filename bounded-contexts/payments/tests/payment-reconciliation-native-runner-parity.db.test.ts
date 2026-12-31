@@ -2172,7 +2172,7 @@ it.skipIf(!config)(
         });
         type Reported = ReturnType<typeof report>;
         const reports = (reports: readonly Reported[], isAll = true): Reply => ({
-          body: { object: "list", has_more: !isAll, data: reports.toSorted((a, b) => b.created - a.created) },
+          body: { object: "list", has_more: !isAll, data: [...reports].sort((a, b) => b.created - a.created) },
         });
         /** Stripe was last asked for them more than an hour ago. */
         const hourLater = () =>
