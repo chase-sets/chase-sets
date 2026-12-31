@@ -652,11 +652,9 @@ export async function crowds(bench: Bench) {
     await compare.alone(many, "typescript", each[saved[0] ?? 0]!, "front", 200);
     await align(bench);
     await told(bench, many, "corrected");
-    const { rows } = await databases
-      .on("native", context)
-      .query<{
-        events: string;
-      }>("SELECT count(*)::text AS events FROM event_store_events WHERE stream_id = $1", [`fulfillment.channel-ship-to-correction-${recordOf(many)}`]);
+    const { rows } = await databases.on("native", context).query<{
+      events: string;
+    }>("SELECT count(*)::text AS events FROM event_store_events WHERE stream_id = $1", [`fulfillment.channel-ship-to-correction-${recordOf(many)}`]);
     compare.note(many, rows[0]?.events === "1" ? null : `has ${rows[0]?.events} events`);
   }
 }
@@ -674,11 +672,9 @@ export async function stored({ compare, databases, hosts, fixture }: Bench) {
   }
   const words = [addressWords, "Corrected Ave", "Main St", "Side St", "512 555"];
   for (const side of sides) {
-    const { rows } = await databases
-      .on(side, context)
-      .query<{
-        row: string;
-      }>("SELECT to_jsonb(row)::text AS row FROM event_store_events row WHERE event_type LIKE 'fulfillment.channel-ship-to-correction.%'");
+    const { rows } = await databases.on(side, context).query<{
+      row: string;
+    }>("SELECT to_jsonb(row)::text AS row FROM event_store_events row WHERE event_type LIKE 'fulfillment.channel-ship-to-correction.%'");
     compare.note(`the changes of ${side}`, rows.length > 0 ? null : "none");
     for (const word of words)
       compare.note(`the changes of ${side}`, rows.some(({ row }) => row.includes(word)) ? `hold ${word}` : null);

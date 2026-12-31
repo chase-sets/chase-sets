@@ -72,7 +72,11 @@ const bought = (box: string) => ({
 export const target = (order: string, mode = "initial") => `purchase:${recordOf(order)}:${mode}`;
 
 /** A batch the seller confirmed, on both sides, with what became of each package. */
-export async function confirmed({ databases }: Bench, name: string, { boxes, as, kind = "confirmed", age, events }: Batch) {
+export async function confirmed(
+  { databases }: Bench,
+  name: string,
+  { boxes, as, kind = "confirmed", age, events }: Batch,
+) {
   const packages = Object.values(boxes).map(({ orders, as: more }, n) => {
     const [first, ...others] = orders.map((order) => ({
       recordId: recordOf(order),

@@ -99,8 +99,7 @@ type Documents = Readonly<{
 
 const post = ({ at }: Bench, body: unknown, caller: CallerName = buyer): Ask =>
   at(path, caller, { method: "POST", body });
-const about = (bench: Bench, name: string, caller?: CallerName) =>
-  post(bench, { attempt: attemptOf(name) }, caller);
+const about = (bench: Bench, name: string, caller?: CallerName) => post(bench, { attempt: attemptOf(name) }, caller);
 /** The slips of a batch, the same at either host. */
 async function told(bench: Bench, name: string) {
   await bench.compare.same(`${name}, at the back`, 200, about(bench, name), { door: "back" });
@@ -146,7 +145,7 @@ export async function standing(bench: Bench) {
     "without a link": { purchase: real, label: { labelDocumentUrl: "" } },
     "without a shipment": { purchase: real, label: { providerShipmentId: null } },
     "not yet": {},
-    "perhaps": { purchase: { status: "ambiguous" } },
+    perhaps: { purchase: { status: "ambiguous" } },
     "just now": { purchase: { status: "provider-succeeded" } },
     "in vain": { purchase: { status: "failed-safe", closed_reason: "rate-changed" } },
   });
@@ -196,7 +195,9 @@ export async function standing(bench: Bench) {
     await confirmed(bench, name, {
       kind: "confirmed-another",
       as: { another: { reason, basis: "a basis", replaces: "a purchase" } },
-      boxes: { one: { orders: [name], purchase: real, as: { packageId: `another of ${name}`, sender: senderOf(name) } } },
+      boxes: {
+        one: { orders: [name], purchase: real, as: { packageId: `another of ${name}`, sender: senderOf(name) } },
+      },
     });
     const lines = slipOf(bench, await told(bench, name), name)?.orders[0]?.lines.length;
     expects(bench, `the lines of ${name}`, lines, reason === "second-box" ? 0 : 1);
@@ -206,10 +207,9 @@ export async function standing(bench: Bench) {
 const step = (name: string) => `fulfillment.channel-package.${name}`;
 /** What was done with a package after its label was bought. */
 async function handled({ databases }: Bench, id: string, events: readonly (readonly [string, Data])[]) {
-  const all = events.map(([name, data], n): Stored => [
-    step(name),
-    { packageId: id, packageVersion: n + 1, occurredAt: ago(hour), ...data },
-  ]);
+  const all = events.map(
+    ([name, data], n): Stored => [step(name), { packageId: id, packageVersion: n + 1, occurredAt: ago(hour), ...data }],
+  );
   for (const side of sides)
     await seedStreams(databases.on(side, context), [
       { stream: `fulfillment.channel-package-${id}`, events: all, tenant, account: seller },
@@ -265,14 +265,12 @@ export async function sent(bench: Bench) {
   const batches = "sent";
   type History = (name: string) => readonly (readonly [string, Data])[];
   const all = (name: string) => packed(batches, name, "all", 2);
-  const refusal = (reason?: string): History => (name) => [
-    all(name),
-    left(name, "pending"),
-    answer(name, "first", "rejected", reason),
-  ];
+  const refusal =
+    (reason?: string): History =>
+    (name) => [all(name), left(name, "pending"), answer(name, "first", "rejected", reason)];
   const histories = {
     "not packed": [null, () => []],
-    "packed": [null, (name) => [all(name)]],
+    packed: [null, (name) => [all(name)]],
     "packed line by line": [null, (name) => [packed(batches, name, "line", 1, 0), packed(batches, name, "line", 2, 2)]],
     "packed in part": [null, (name) => [packed(batches, name, "line", 2, 1)]],
     "packed with another label": [null, (name) => [packed("an older batch", name, "all", 2)]],
@@ -281,15 +279,18 @@ export async function sent(bench: Bench) {
       (name) => [packed("an older batch", name, "all", 2), packed(batches, name, "line", 1)],
     ],
     "sent with another label": ["sending", (name) => [packed("an older batch", name, "all", 2), left(name, "pending")]],
-    "sent and packed since": ["sending", (name) => [all(name), left(name, "pending"), packed(batches, name, "line", 1)]],
-    "sent": ["sending", (name) => [all(name), left(name, "pending")]],
+    "sent and packed since": [
+      "sending",
+      (name) => [all(name), left(name, "pending"), packed(batches, name, "line", 1)],
+    ],
+    sent: ["sending", (name) => [all(name), left(name, "pending")]],
     "sent without a number": ["sending", (name) => [all(name), left(name, "pending", { trackingIdentifier: null })]],
     "sent without its order": [null, (name) => [all(name), left(name, "pending", { members: [] })]],
-    "told": ["sent", (name) => [all(name), left(name, "pending"), answer(name, "first", "applied")]],
+    told: ["sent", (name) => [all(name), left(name, "pending"), answer(name, "first", "applied")]],
     "told at once": ["sent", (name) => [all(name), left(name, "applied")]],
     "not to be told": ["manual", (name) => [all(name), left(name, "not-sent")]],
     "perhaps told": ["check", (name) => [all(name), left(name, "pending"), answer(name, "first", "unknown")]],
-    "refused": ["refused", refusal()],
+    refused: ["refused", refusal()],
     "refused for a reason": ["refused", refusal("something else")],
     "refused without a permission": ["reconnect", refusal("permission-needed")],
     "refused without a connection": ["manual", refusal("not-connected")],
@@ -362,7 +363,9 @@ export async function addresses(bench: Bench) {
   const { compare, databases } = bench;
   // Without a connection of TCGplayer the channel itself is asked, which only the TypeScript API can.
   await sold(bench, "asked of its channel", { record: { shipTo: null } });
-  await confirmed(bench, "asked of its channel", { boxes: { one: { orders: ["asked of its channel"], purchase: real } } });
+  await confirmed(bench, "asked of its channel", {
+    boxes: { one: { orders: ["asked of its channel"], purchase: real } },
+  });
   const asked = about(bench, "asked of its channel");
   await compare.same("asked of its channel", 200, asked, { relayed: true });
 
@@ -471,7 +474,7 @@ export async function addresses(bench: Bench) {
   const to = { ...fixed, country: "US" };
   const called = inputsOf({ ...to, phone: market.phone });
   const cases = {
-    "corrected": [fixed.line1, {}, { purchase: real }],
+    corrected: [fixed.line1, {}, { purchase: real }],
     "corrected, by what was asked": [fixed.line1, {}, { purchase: real, as: { inputs: called } }],
     "corrected, not bought": [fixed.line1, {}, {}],
     "changed since": [fixed.line1, other, { purchase: real }],
@@ -485,7 +488,7 @@ export async function addresses(bench: Bench) {
       { purchase: real, as: { inputs: inputsOf({ ...own.ship_to, phone: market.phone }) } },
     ],
     "taken back": [market.line1, { ship_to: null }, { purchase: real }],
-    "lapsed": [null, null, { purchase: real }],
+    lapsed: [null, null, { purchase: real }],
   } as const satisfies Readonly<Record<string, readonly [string | null, Data | null, Bought]>>;
   for (const [name, [, change]] of Object.entries(cases)) {
     await sold(bench, name);
@@ -503,10 +506,12 @@ export async function addresses(bench: Bench) {
   }
   await confirmed(bench, "corrections", {
     boxes: Object.fromEntries(
-      Object.entries(cases).map(([name, [, , { as, ...bought }]]: readonly [string, readonly [unknown, unknown, Bought]]) => [
-        name,
-        { orders: [name], ...bought, as: as ?? { sender: senderOf(name) } },
-      ]),
+      Object.entries(cases).map(
+        ([name, [, , { as, ...bought }]]: readonly [string, readonly [unknown, unknown, Bought]]) => [
+          name,
+          { orders: [name], ...bought, as: as ?? { sender: senderOf(name) } },
+        ],
+      ),
     ),
   });
   const seen = await told(bench, "corrections");
@@ -537,10 +542,9 @@ export async function addresses(bench: Bench) {
   expects(bench, "the addresses that were read", lines, [market.line1, fixed.line1, null]);
   const { rows } = await databases
     .on("native", context)
-    .query<{ is_renewed: boolean }>(
-      `SELECT original_received_at > now() - interval '1 day' AS is_renewed FROM ${table} WHERE record_id = $1`,
-      [recordOf(renewed)],
-    );
+    .query<{
+      is_renewed: boolean;
+    }>(`SELECT original_received_at > now() - interval '1 day' AS is_renewed FROM ${table} WHERE record_id = $1`, [recordOf(renewed)]);
   expects(bench, "a correction whose address was read again", rows[0]?.is_renewed, true);
 }
 
@@ -548,7 +552,15 @@ export async function addresses(bench: Bench) {
 export async function cards(bench: Bench) {
   await connected(bench);
   const names = ["linked", "observed", "bare", "unconfirmed", "unknown", "listed", "nameless", "foreign", "no sale"];
-  const more = ["another quantity", "another place", "half refused", "eBay \u00ab1\u00bb", "eBay 2", "large", "dispatched"];
+  const more = [
+    "another quantity",
+    "another place",
+    "half refused",
+    "eBay \u00ab1\u00bb",
+    "eBay 2",
+    "large",
+    "dispatched",
+  ];
   await confirmed(bench, "cards", {
     boxes: Object.fromEntries([...names, ...more].map((name) => [name, { orders: [name], purchase: real }])),
   });
@@ -698,7 +710,15 @@ export async function stored({ compare, databases, hosts, carriers, fixture }: B
     ["what was exported", hosts.exported(), `/api/marketplace${path}`],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const [n, secret] of [...fixture.secrets, seller, addressWords, "Side St", "Main St", "512 555", "9400 "].entries())
+    for (const [n, secret] of [
+      ...fixture.secrets,
+      seller,
+      addressWords,
+      "Side St",
+      "Main St",
+      "512 555",
+      "9400 ",
+    ].entries())
       compare.note(name, text.includes(secret) ? `hold secret ${n}` : null);
   }
 }
