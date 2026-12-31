@@ -1,11 +1,14 @@
 import type { Subject } from "./bench";
+import { seedCheckoutEntry } from "./checkout-entry-fixtures";
 import { seedCheckout } from "./checkout-fixtures";
+import { inventory } from "./inventory-subject";
+import { ordering } from "./ordering-subject";
 
 export const checkout: Subject = {
   context: "checkout",
   prefix: "marketplace",
-  // What it follows.
-  others: ["marketplace", "settlement", "catalog", "ordering", "inventory", "payments"],
+  // What it follows, and whose policies say what buying costs.
+  others: ["marketplace", "settlement", "catalog", "ordering", "inventory", "payments", "commercial-terms"],
   grants: {
     checkout: [
       `SELECT ON checkout_sell_list_line_pages, checkout_sell_list_confirmation_pages,
@@ -22,6 +25,19 @@ export const checkout: Subject = {
       "DELETE ON checkout_sell_list_line_pages",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
+    // What the code of others works out for it, over their own databases.
+    ordering: ordering.grants.ordering,
+    "commercial-terms": ordering.grants["commercial-terms"],
+    inventory: inventory.grants.inventory,
+    marketplace: inventory.grants.marketplace,
   },
   seed: seedCheckout,
+};
+
+/** The same, with cards that Checkout, Ordering and Inventory all know. */
+export const checkoutEntry: Subject = {
+  ...checkout,
+  // Inventory's projections follow these two as well.
+  others: [...(checkout.others ?? []), "fulfillment", "pricing"],
+  seed: seedCheckoutEntry,
 };
