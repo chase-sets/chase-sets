@@ -5,7 +5,7 @@ use crate::{
     NAME, not_found,
     orders::{self, Side},
     postage, postage_changes,
-    routes::{POLICIES, POLICY, POLICY_PREVIEW, PURCHASE, PURCHASES},
+    routes::{POLICIES, POLICY, POLICY_PREVIEW, PURCHASE, PURCHASES, SALE, SALES},
 };
 use chase_sets_api_mounts::{
     Failed,
@@ -38,23 +38,29 @@ pub(crate) const NAMED: [&str; 5] = [
     "signatureRequiredPhysicalFlags",
 ];
 
-const fn tool(name: &'static str, method: Method, path: &'static str) -> Tool {
+const fn tool(
+    name: &'static str,
+    method: Method,
+    path: &'static str,
+    reads_too: &'static [&'static str],
+) -> Tool {
     Tool {
         name,
         same_as: (method, path),
+        reads_too,
     }
 }
 
 pub static TOOLS: Tools = Tools {
     context: NAME,
     tools: &[
-        tool(LIST_ORDERS, Method::GET, PURCHASES),
-        tool(GET_ORDER, Method::GET, PURCHASE),
-        tool(ONE_ORDER, Method::GET, PURCHASE),
-        tool(LIST_POLICIES, Method::GET, POLICIES),
-        tool(GET_POLICY, Method::GET, POLICY),
+        tool(LIST_ORDERS, Method::GET, PURCHASES, &[SALES]),
+        tool(GET_ORDER, Method::GET, PURCHASE, &[SALE]),
+        tool(ONE_ORDER, Method::GET, PURCHASE, &[SALE]),
+        tool(LIST_POLICIES, Method::GET, POLICIES, &[]),
+        tool(GET_POLICY, Method::GET, POLICY, &[]),
         // It is sent what to work out, and stores nothing.
-        tool(PREVIEW_POLICY, Method::POST, POLICY_PREVIEW),
+        tool(PREVIEW_POLICY, Method::POST, POLICY_PREVIEW, &[]),
     ],
     runs: |hosted| {
         Arc::new(Agents {

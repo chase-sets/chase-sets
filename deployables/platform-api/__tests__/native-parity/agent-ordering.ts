@@ -347,6 +347,12 @@ export async function settings(bench: Bench) {
   for (const [name, setting, left] of [
     ["without Ordering", { PLATFORM_API_NATIVE_CONTEXTS: "agent-tools" }, Object.keys(asks)],
     ["with purchases left", { PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/purchases" }, ["list"]],
+    ["with sales left", { PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sales" }, ["list"]],
+    [
+      "with one sale left",
+      { PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sales/{id}" },
+      ["order", "address"],
+    ],
     // The preview is sent a body, so its route counts as a change here.
     ["with every change left", { PLATFORM_API_NATIVE_EXCEPT: "ordering:writes" }, ["preview"]],
   ] as const) {
@@ -355,7 +361,7 @@ export async function settings(bench: Bench) {
       await same(compare, `the ${what} ${name}`, 200, ask, (left as readonly string[]).includes(what) ? relay : {});
   }
   await restart();
-  await sameKept(bench, "what was kept under every setting", 13);
+  await sameKept(bench, "what was kept under every setting", 21);
 }
 
 /** Where they cannot be read, the caller is told no more than that. */

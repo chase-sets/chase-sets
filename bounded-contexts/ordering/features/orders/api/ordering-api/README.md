@@ -51,7 +51,7 @@ the preview that `/account/purchases/checkout/preview` answers with.
 
 At `/mcp`, `agent_reads.rs` answers these tools and one address with what the read of a route finds. The
 [host](../../../../../../deployables/platform-api/native/README.md#what-agents-find) decides who may call them, and
-answers one only while the route beside it is native.
+answers one only while each route it tells of is native.
 
 | Tool or address                                      | Route under `/api/marketplace`                                    |
 | ---------------------------------------------------- | ----------------------------------------------------------------- |

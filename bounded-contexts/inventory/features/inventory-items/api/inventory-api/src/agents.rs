@@ -4,6 +4,7 @@
 use crate::{
     NAME, Row, attempts, cards, distinct, imports,
     items::{self, Availability, Narrowed},
+    mutations::Stop,
     recovered,
     routes::{
         ATTEMPT, IMPORT, IMPORT_SOURCES, INTAKE_CARDS, INTAKE_COST, ITEM, ITEMS, PRICING,
@@ -46,6 +47,7 @@ const fn tool(name: &'static str, method: Method, path: &'static str) -> Tool {
     Tool {
         name,
         same_as: (method, path),
+        reads_too: &[],
     }
 }
 
@@ -119,7 +121,12 @@ impl Agents {
             PREVIEW_COST => self.cost(call).await,
             GET_ATTEMPT => {
                 // Whatever is wrong, there is one answer.
-                let known = attempt(db, call).await.unwrap_or_default();
+                let known = attempt(db, call).await.unwrap_or_else(|stopped| {
+                    if let Stopped::Failed(why) = stopped {
+                        tracing::warn!(%why, "What became of an attempt could not be read.");
+                    }
+                    None
+                });
                 known.ok_or_else(|| Stopped::told(attempts::UNAVAILABLE))
             }
             LIST_RECOVERED => {
@@ -171,7 +178,11 @@ impl Agents {
         body.shift_remove("accountId");
         let worked_out =
             stock_intake::worked_out(&self.db, &self.pricing, &Value::Object(body)).await;
-        let answer = worked_out.map(Answer::ok).or_else(|stop| stop.answer())?;
+        let answer = worked_out.map(Answer::ok).or_else(|stop| match stop {
+            // Nothing is changed here, so no other change was first: a read was cut off.
+            Stop::Overtaken(why) => Err(Failed(why.into_owned())),
+            stop => stop.answer(),
+        })?;
         if let Some(words) = of_a_line(&answer) {
             return Err(Stopped::Told(words));
         }
