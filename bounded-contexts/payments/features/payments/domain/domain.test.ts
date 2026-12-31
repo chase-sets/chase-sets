@@ -3,6 +3,7 @@ import {
   decidePayment,
   evolvePayment,
   initialPaymentState,
+  isOrderRefundedInFull,
   remainingRefundableAmountForOrders,
   type PaymentCommand,
   type PaymentState,
@@ -63,6 +64,41 @@ describe("payments canonical domain money", () => {
         sellerPayouts: [command.sellerPayouts![0]!],
       })[0]!.data,
     ).toMatchObject({ sellerPayoutAmount: "9999999999.99" });
+  });
+
+  it("counts an order as refunded in full only for completed refunds of its own whole share", () => {
+    const refunded = (amount: string, orderId = "ord_1") =>
+      isOrderRefundedInFull(
+        {
+          ...capturedPaymentState("30.00"),
+          orderIds: ["ord_1" as never, "ord_2" as never],
+          orderRefundCaps: [
+            { orderId: "ord_1" as never, amount: "10.00" },
+            { orderId: "ord_2" as never, amount: "20.00" },
+          ],
+          refundedOrderAmounts: [{ orderId: orderId as never, amount }],
+        },
+        "ord_1" as never,
+      );
+    expect(refunded("10.00")).toBe(true);
+    expect(refunded("9.99")).toBe(false);
+    expect(refunded("20.00", "ord_2")).toBe(false);
+
+    const { state, events } = (() => {
+      const captured = capturedPaymentState();
+      const requested = decidePayment(captured, {
+        type: "RequestPaymentRefund",
+        refundId: "rfd_1" as never,
+        orderIds: ["ord_1" as never],
+        amount: "10.00",
+        requestedAt: "2026-10-04T12:00:00.000Z",
+      } as PaymentCommand);
+      return { state: requested.reduce(evolvePayment, captured), events: requested };
+    })();
+    expect(events).toHaveLength(1);
+    expect(remainingRefundableAmountForOrders(state, ["ord_1" as never])).toBe("0.00");
+    expect(isOrderRefundedInFull(state, "ord_1" as never)).toBe(false);
+    expect(isOrderRefundedInFull(state, "ord_of_another_payment" as never)).toBe(false);
   });
 
   it("payments money consolidation applies the ruled rejection behavior per module class", () => {
