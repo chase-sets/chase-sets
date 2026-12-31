@@ -706,6 +706,7 @@
     "get_all_one": "Get the photos of this card",
     "get_all_other": "Get the photos of all {count} cards",
     "get_missing": "Try the missing photos again",
+    "list_old": "We found this card in your last list from eBay, which is more than an hour old. To get its photos, read your listings again first.",
     "left_out_one": "{count} more photo on eBay didn’t fit in the draft.",
     "left_out_other": "{count} more photos on eBay didn’t fit in the draft.",
     "missed_gone": "Photo {number} isn’t on eBay any more.",

@@ -700,9 +700,11 @@ sellers no longer see the page, and no photo is read once no worker with the old
 stays, and goes on if the switch is turned on again.
 
 A slab added on its own with **Add to inventory** has no row in the list. It is offered when the seller's last list
-of slabs names its eBay listing, and exactly one listing here has the same grading company and certificate number and
-is a draft. If one is missing, check the number on its draft and that the seller has read a list since. An older
-worker removes such a request, so after a release or a rollback the seller may have to ask again.
+of slabs names its eBay listing, and exactly one listing here has the same grading company and certificate number, is
+a draft and has the same grade. If one is missing, check these on its draft and that the seller has read a list since.
+Photos can be asked for while that list is less than an hour old. An older worker removes the requests of such cards,
+finished ones too, so after a release or a rollback the seller may have to ask again. Photos already in a draft stay.
+
 A graded card can be published with two photos since that release: the front and the back of the slab. This does
 not depend on the switch. A stored Listing Evidence Policy decides instead of the built-in one, and production
 had none on 2026-12-29. Until every process runs the release, and again after a rollback, an older process still

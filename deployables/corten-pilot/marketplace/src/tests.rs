@@ -17482,6 +17482,9 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
         ("GET", "/api/marketplace/items/suggest") => Some(match query {
             q if q.contains("q=broken") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             "q=ponyta%2060" => Json(json!({ "items": [{ "catalogItemId": "cat_slab", "title": "Ponyta", "subtitle": "Base Set #60", "slug": "ponyta-base-60", "category": "singles" }], "count": 1 })).into_response(),
+            // One number in two sets: the nearer search finds a card whose name the title has only in part.
+            "q=rowlet%20TG05" => Json(json!({ "items": [{ "catalogItemId": "cat_near", "title": "Alolan Rowlet", "subtitle": "Lost Origin Trainer Gallery #TG05", "slug": "near", "category": "singles" }], "count": 1 })).into_response(),
+            "q=hisuian%20TG05" => Json(json!({ "items": [{ "catalogItemId": "cat_whole", "title": "Hisuian Rowlet", "subtitle": "Astral Radiance Trainer Gallery #TG05", "slug": "whole", "category": "singles" }], "count": 1 })).into_response(),
             q if q.contains("q=twilight") => Json(json!({ "items": [{ "catalogItemId": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "slug": "twilight-masquerade-etb", "category": "sealed" }], "count": 1 })).into_response(),
             // One card's two printings, one the catalog has no set for, and one whose subtitle says it.
             q if q.contains("q=slime") => Json(json!({ "items": [
@@ -38521,8 +38524,8 @@ fn ebay_stock(id: &str, body: &str) -> Response {
 }
 
 /// The photos of a connection's cards from eBay. `ebay_legacy` does not offer them and `ebay_down` cannot be read.
-/// `ebay_photos_none` has no card, `ebay_photos_waiting` one on its way and `ebay_photos_one` one to name; any other
-/// has every kind, on two pages. A body naming `gone`, `barred` or `lost` is refused, has no access or gets no
+/// `ebay_photos_none` has no card, `ebay_photos_waiting` one on its way, `ebay_photos_one` one to name and
+/// `ebay_photos_old` three to get, one of them from an old list, and one from it that lacks a photo; any other has every kind, on two pages. A body naming `gone`, `barred` or `lost` is refused, has no access or gets no
 /// answer.
 fn ebay_photos(id: &str, body: &str, query: &str) -> Response {
     let refused = |code: &str| (StatusCode::CONFLICT, Json(json!({"error":{"code":code}}))).into_response();
@@ -38554,6 +38557,15 @@ fn ebay_photos(id: &str, body: &str, query: &str) -> Response {
         "ebay_photos_none" => vec![],
         "ebay_photos_waiting" => vec![waiting],
         "ebay_photos_one" => vec![first],
+        "ebay_photos_old" => {
+            let mut cards = ["n", "m", "o"].map(|listing| card(listing, "none", Value::Null, draft(true, false, vec![]))).to_vec();
+            cards[2]["listOld"] = json!(true);
+            let mut lacking = first;
+            lacking["listOld"] = json!(true);
+            lacking["missed"] = json!([{"position":3,"reason":"unavailable"}]);
+            cards.push(lacking);
+            cards
+        }
         _ => {
             let named = vec![photo("b1", json!("back")), photo("b2", json!("front")), photo("b3", Value::Null)];
             let mut second = card("b", "done", Value::Null, draft(true, false, named));
@@ -38807,6 +38819,14 @@ async fn ebay_photos_show_what_each_card_has_and_what_it_still_needs() {
         assert_eq!(status, StatusCode::OK, "{html}");
         assert!(text(&html).contains(expected) && !html.contains(r#"name="bring""#), "{id}: {html}");
     }
+    // A card from an old list says what to do first, and holds the others up in nothing.
+    let old = "/account/channels/ebay/ebay_photos_old";
+    let (_, _, html) = pilot.send(get(&format!("{old}/photos"), Some("slab_lister"))).await;
+    assert!(text(&html).contains("Get the photos of all 2 cards"), "{html}");
+    assert_eq!(html.matches(r#"name="bring""#).count(), 4, "both cards, together and alone: {html}");
+    assert!(!html.contains(r#"name="bring" value="o""#) && !html.contains(r#"name="bring" value="a""#), "{html}");
+    let stock = format!("{old}/stock");
+    assert_eq!(hrefs(&html, "Read my eBay listings again"), [stock.as_str(), stock.as_str()], "{html}");
     // A single card starts ticked: saving it is the seller's word.
     let (_, _, html) = pilot.send(get("/account/channels/ebay/ebay_photos_one/photos", Some("slab_lister"))).await;
     assert_eq!(photos_chosen(&html), ["front.a=a1", "back.a=a2", "listing=a"], "{html}");
@@ -39074,6 +39094,15 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
     assert!(html.contains(r#"name="choose" value="cat_slab""#) && text(&html).contains(PONYTA), "{html}");
     let hidden = |html: &str, name: &str, value: &str| html.contains(&format!(r#"type="hidden" name="{name}" value="{value}""#));
     assert!(hidden(&html, "listingTitle", PONYTA) && hidden(&html, "certificationNumber", "14800123"), "{html}");
+
+    // A whole name comes before part of one, whichever search finds it; without one, part is offered.
+    let new = |title: &str| links[0].replace("Ponyta%2060%2F102", title);
+    assert_ne!(new("x"), links[0]);
+    for (title, choice) in [("Hisuian%20Rowlet%20TG05%2FTG30", "cat_whole"), ("Rowlet%20TG05%2FTG30", "cat_near")] {
+        let (_, _, html) = pilot.send(get(&new(title), Some("slab_lister"))).await;
+        let offered: Vec<_> = html.split(r#"name="choose" value=""#).skip(1).filter_map(|rest| rest.split('"').next()).collect();
+        assert_eq!(offered, [choice], "{title}: {html}");
+    }
 
     // Chosen, with the company and grade its title says.
     let (_, _, html) = pilot.send(get(&format!("{}&choose=cat_slab", links[0]), Some("slab_lister"))).await;

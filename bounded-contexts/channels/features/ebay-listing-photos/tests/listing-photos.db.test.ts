@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { closeMultiContextTestPools } from "@chase-sets/bounded-context-runtime/test-support";
+import { createPgPool } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { EbayPost } from "../../ebay-connection/api/legacy-discovery";
 import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
@@ -191,6 +193,7 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       title: "Card 1",
       certificate: "C1",
       draftId: draftOf(1),
+      listOld: false,
       status: "none",
       reason: null,
       missed: [],
@@ -231,7 +234,15 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
             s.target.connectionId,
             owner,
             JSON.stringify({
-              choices: [{ listingId: number(card), title: "Card " + card, company: "CGC", certificate: slab }],
+              choices: [
+                {
+                  listingId: number(card),
+                  title: "Card " + card,
+                  company: "CGC",
+                  certificate: slab,
+                  grades: [{ optionId: "opt_9", label: "Mint 9" }],
+                },
+              ],
             }),
           ],
         );
@@ -245,7 +256,8 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
             account,
             "inv_" + listingId,
             status,
-            other && JSON.stringify({ gradingCompany: "cgc", certificationNumber: "#6037 232123", ...other }),
+            other &&
+              JSON.stringify({ gradingCompany: "cgc", grade: "Mint 9", certificationNumber: "#6037 232123", ...other }),
           ],
         );
       await s.db.query("TRUNCATE channels_listing_publication_facts");
@@ -273,7 +285,7 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       });
     });
 
-    it("offers nothing without exactly one listing here, a draft, with the same company and number", async () => {
+    it("offers nothing without exactly one listing here, a draft, with the same company, number and grade", async () => {
       const s = await single();
       await s.listing("lst_other");
       expect(await s.ids()).toEqual([number(1)]);
@@ -286,6 +298,8 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
         { slab: { gradingCompany: "PSA" } },
         { slab: { gradingCompany: null } },
         { slab: { certificationNumber: null } },
+        { slab: { grade: "Mint 9.5" } },
+        { slab: { grade: null } },
         { slab: null },
       ];
       for (const change of changes) {
@@ -326,8 +340,48 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       await s.bring(9);
       await s.listing("lst_other");
       expect(await s.run()).toBe(1);
-      expect(s.fetched).toEqual([]);
       expect(s.drafts.get("lst_goodra")!.photos).toEqual([]);
+      // Neither cost a read of eBay.
+      expect([s.asked, s.fetched]).toEqual([[], []]);
+    });
+
+    it("takes no request from a list older than an hour, and goes on with what was asked before", async () => {
+      const s = await single();
+      const age = (minutes: number) =>
+        s.db.query("UPDATE channels_ebay_stock_runs SET read_at=now()-make_interval(mins=>$1)", [minutes]);
+      await age(61);
+      expect(await s.card(9)).toMatchObject({ listOld: true, status: "none" });
+      expect(await s.card(1)).toMatchObject({ listOld: false });
+      await expect(s.bring(9)).rejects.toEqual(refused("invalid-selection"));
+      await expect(s.bring(1, 9)).rejects.toEqual(refused("invalid-selection"));
+      expect(await s.run()).toBe(0);
+      await age(59);
+      expect(await s.card(9)).toMatchObject({ listOld: false });
+      await s.bring(9);
+      await age(61);
+      await s.run();
+      expect(await s.card(9)).toMatchObject({ listOld: true, status: "done" });
+      const [front, back] = s.drafts.get("lst_goodra")!.photos.map(({ photoId }) => photoId);
+      expect(await s.ask({ intent: "confirm", cards: [{ listingId: number(9), front, back }] })).toMatchObject({
+        unsaved: [],
+      });
+    });
+
+    it("needs one database connection to ask, for cards from the list too", async () => {
+      const s = await single();
+      const url = new URL(process.env.TEST_DATABASE_URL!);
+      const { rows } = await s.db.query<{ name: string }>("SELECT current_database() AS name");
+      url.pathname = "/" + rows[0]!.name;
+      const db = createPgPool(url.toString(), { max: 1, connectionTimeoutMillis: 3_000 });
+      try {
+        const value = { intent: "bring", listingIds: [number(9), number(1)] };
+        const service = s.create({ db, ebayConnection: f.runtime({ db }).service });
+        await service.listingPhotos(s.target, 1, { value, context: s.by });
+      } finally {
+        await closeMultiContextTestPools({ channels: db });
+      }
+      expect(await s.card(9)).toMatchObject({ status: "waiting" });
+      expect(await s.card(1)).toMatchObject({ status: "waiting" });
     });
 
     it("keeps its request, and can be asked again after an older worker removed it", async () => {
@@ -344,6 +398,7 @@ describe("the photos of a seller's eBay listings in the drafts of the same cards
       expect(await s.card(9)).toMatchObject({ status: "done" });
     });
   });
+
   it("brings the photos of 25 cards in with one read of eBay", async () => {
     const s = await shop(maximumPhotoCards + 1);
     const cards = Array.from({ length: maximumPhotoCards }, (_, index) => index + 1);

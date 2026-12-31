@@ -1,5 +1,5 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EbayPost } from "../../ebay-connection/api/legacy-discovery";
 import { readEbayMatchState } from "../../ebay-connection/api/listing-matches";
 import { failed } from "../../ebay-connection/api/provider-answers";
@@ -13,6 +13,7 @@ import {
   spendListingCensusCall,
 } from "../../ebay-connection/read-model/listing-census-budget";
 import { CensusRefused, failure } from "../../ebay-listing-labels/api/runtime";
+import { stockListSeconds } from "../../ebay-listing-stock/domain/listing-stock";
 import { readStockRows, readStockRun } from "../../ebay-listing-stock/read-model/store";
 import {
   maximumPhotoCards,
@@ -81,6 +82,8 @@ export type ListingPhotosView =
         title: string | null;
         certificate: string;
         draftId: string;
+        /** It was found in the seller's last list, which is too old to ask for photos from. */
+        listOld: boolean;
         /** `none` when the photos were never asked for. */
         status: "none" | "waiting" | "done" | "failed";
         reason: PhotoFailure | null;
@@ -136,7 +139,8 @@ export function createEbayListingPhotos(deps: {
         await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
           const { census } = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
           if (!census) throw new EbaySetupError("read-only");
-          if (!(await requestPhotos(db, target, wanted.listingIds, await matchedCards(target), context)))
+          const { cards, old } = await matchedCards(db, target);
+          if (!(await requestPhotos(db, target, wanted.listingIds, old ? [] : cards, context)))
             throw new EbaySetupError("invalid-selection");
         });
       else {
@@ -166,13 +170,14 @@ export function createEbayListingPhotos(deps: {
     });
     return {
       enabled: true,
-      cards: shown.map(({ listingId, title, certificate, draftId }) => {
+      cards: shown.map(({ listingId, title, certificate, draftId, listOld }) => {
         const row = rows.get(listingId);
         return {
           listingId,
           title,
           certificate,
           draftId,
+          listOld,
           status: row?.status ?? "none",
           reason: row?.reason ?? null,
           missed: row?.missed ?? [],
@@ -188,22 +193,24 @@ export function createEbayListingPhotos(deps: {
   }
 
   /** Cards added one at a time first, then those from the list. */
-  const addedCards = async (target: Target): Promise<readonly SlabDraft[]> => [
-    ...(await matchedCards(target)),
-    ...(await readStockRows(deps.db, target)).flatMap(({ listingId, listing, status, draftId }) =>
-      status === "added" && draftId
-        ? [{ listingId, title: listing.title, certificate: listing.certificate, draftId }]
-        : [],
-    ),
-  ];
+  async function addedCards(target: Target): Promise<readonly (SlabDraft & Readonly<{ listOld: boolean }>)[]> {
+    const { cards, old, rows } = await matchedCards(deps.db, target);
+    return [
+      ...cards.map((card) => ({ ...card, listOld: old })),
+      ...rows.flatMap(({ listingId, listing, status, draftId }) =>
+        status === "added" && draftId
+          ? [{ listingId, title: listing.title, certificate: listing.certificate, draftId, listOld: false }]
+          : [],
+      ),
+    ];
+  }
 
-  const matchedCards = async (target: Target) =>
-    readSlabDrafts(
-      deps.db,
-      target.accountId,
-      (await readStockRun(deps.db, target))?.list?.choices ?? [],
-      await readStockRows(deps.db, target),
-    );
+  async function matchedCards(db: PgQueryable, target: Target) {
+    const run = await readStockRun(db, target);
+    const rows = await readStockRows(db, target);
+    const cards = await readSlabDrafts(db, target.accountId, run?.list?.choices ?? [], rows);
+    return { cards, old: (run?.readFor ?? 0) > stockListSeconds, rows };
+  }
 
   /** Brings in photos for the seller who waits longest. Returns how much was done, so the job asks again until it is none. */
   async function processListingPhotos(): Promise<number> {
@@ -220,10 +227,14 @@ export function createEbayListingPhotos(deps: {
       // drafts that can take them.
       const { accountId } = claims[0]!;
       const drafts = await deps.drafts!.readDrafts({ accountId, listingIds: claims.map(({ draftId }) => draftId) });
-      const ready = claims.filter(({ draftId }) => drafts.get(draftId)?.open);
+      // A draft found by its slab must still be the only one, however old the list is by now.
+      const matched = claims.some((claim) => claim.matched) ? (await matchedCards(deps.db, claims[0]!)).cards : [];
+      const found = ({ listingId, draftId, matched: needed }: PhotoClaim) =>
+        !needed || matched.some((card) => card.listingId === listingId && card.draftId === draftId);
+      const ready = claims.filter((claim) => drafts.get(claim.draftId)?.open && found(claim));
       await each(
         claims.filter((claim) => !ready.includes(claim)),
-        (claim) => giveUp(claim, drafts.has(claim.draftId) ? "closed" : "no-draft"),
+        (claim) => giveUp(claim, drafts.get(claim.draftId)?.open === false ? "closed" : "no-draft"),
       );
       const listed = ready.length ? await readListed(ready) : null;
       if (listed instanceof Error) await each(ready, (claim) => giveUp(claim, failure(listed) ?? "incomplete"));
@@ -309,11 +320,6 @@ export function createEbayListingPhotos(deps: {
     const { accountId, draftId } = claim;
     if (!addresses) return giveUp(claim, "not-listed");
     if (!addresses.length) return giveUp(claim, "no-photos");
-    if (
-      claim.matched &&
-      !(await matchedCards(claim)).some((card) => card.listingId === claim.listingId && card.draftId === draftId)
-    )
-      return giveUp(claim, "no-draft");
     // A photo the seller has since removed from the draft can come again, because they asked again.
     const brought: BroughtPhoto[] = claim.brought.filter(({ photoId }) =>
       draft.photos.some((photo) => photo.photoId === photoId),
