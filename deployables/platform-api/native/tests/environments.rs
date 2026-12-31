@@ -1,5 +1,6 @@
 //! What the chart gives this host in staging, in previews and in production: every name in it is one the host
-//! knows, and a change that a context gains is answered there only once somebody decided so.
+//! knows. A change that a context gains is answered in a preview at once, and in staging only once somebody
+//! decided so.
 
 use chase_sets_api_mounts::{Asked, Rule};
 use chase_sets_platform_api::{CONTEXTS, config::Config};
@@ -10,10 +11,9 @@ const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/val
 const PRODUCTION: &str =
     include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
 
-/// The changes staging and previews make natively. Another one goes here, or to the previews' own while
-/// `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API in
-/// staging, by its own name or by its context's. Marketplace's three previews only ask, with a body: they store
-/// nothing.
+/// The changes staging makes natively. Another one goes here, or stays with the TypeScript API there: by its own
+/// name or by its context's in `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs`.
+/// Marketplace's three previews only ask, with a body: they store nothing.
 const CHANGES: &[&str] = &[
     "DELETE /api/marketplace/account/listing-availability/away-window",
     "DELETE /api/marketplace/account/listings/{id}/photos/{photoId}",
@@ -91,83 +91,24 @@ const CHANGES: &[&str] = &[
     "PUT /api/marketplace/listing-gate-policy/{id}",
 ];
 
-/// The changes only previews make natively.
-const IN_PREVIEWS: &[&str] = &[
-    "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
-    "POST /api/channels/connections/{connectionId}/manual-sync/compose",
-    "POST /api/channels/connections/{connectionId}/manual-sync/ingest",
-    "POST /api/channels/connections/{connectionId}/manual-sync/resume-listings",
-    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download",
-    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release",
-    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp",
-    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt",
-    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled",
-    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify",
-    "POST /api/marketplace/account/cart",
-    "POST /api/marketplace/account/cart/bulk",
-    "POST /api/marketplace/account/cart/commands",
-    "POST /api/marketplace/account/cart/{lineId}/fulfillment",
-    "POST /api/marketplace/account/cart/{lineId}/quantity",
-    "POST /api/marketplace/account/cart/{lineId}/remove",
-    "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
-    "POST /api/marketplace/account/product-alert-intents/{id}/claim",
-    "POST /api/marketplace/account/product-alerts",
-    "POST /api/marketplace/account/product-alerts/{id}/delete",
-    "POST /api/marketplace/account/product-alerts/{id}/pause",
-    "POST /api/marketplace/account/product-alerts/{id}/resume",
-    "POST /api/marketplace/guest/cart",
-    "POST /api/marketplace/guest/cart/bulk",
-    "POST /api/marketplace/guest/cart/commands",
-    "POST /api/marketplace/guest/cart/merge-to-account",
-    "POST /api/marketplace/guest/cart/{lineId}/fulfillment",
-    "POST /api/marketplace/guest/cart/{lineId}/quantity",
-    "POST /api/marketplace/guest/cart/{lineId}/remove",
-    "POST /api/marketplace/account/sell-list",
-    "POST /api/marketplace/account/sell-list/commands",
-    "POST /api/marketplace/account/sell-list/{lineId}/remove",
-    "POST /api/marketplace/guest/sell-list",
-    "POST /api/marketplace/guest/sell-list/commands",
-    "POST /api/marketplace/guest/sell-list/{lineId}/remove",
-    "POST /api/marketplace/account/checkout-sessions",
-    "POST /api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in",
-    "POST /api/marketplace/account/checkout-sessions/{sessionId}/cancel",
-    "POST /api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview",
-    "POST /api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal",
-    "POST /api/marketplace/account/checkout-sessions/{sessionId}/shipping-option",
-    // These two only ask, with a body: they store nothing.
-    "POST /api/marketplace/account/cart/readiness",
-    "POST /api/marketplace/guest/cart/readiness",
-    "POST /api/marketplace/account/purchases/checkout",
-    "POST /api/marketplace/account/purchases/checkout/preview",
-    "POST /api/marketplace/account/purchases/{id}/cancel",
-    // This one only asks as well.
-    "POST /api/marketplace/account/purchases/{id}/cleanup-authority",
-    "POST /api/marketplace/account/sales/{id}/cancel",
-    "POST /api/marketplace/admin/postage-policies",
-    "POST /api/marketplace/admin/postage-policies/preview",
-    "POST /api/marketplace/admin/postage-policies/{id}/activate",
-    "POST /api/marketplace/admin/postage-policies/{id}/clone",
-    "POST /api/marketplace/admin/postage-policies/{id}/retire",
-    "POST /api/marketplace/google-shopping/diagnostics/refresh-jobs",
-    "POST /api/marketplace/google-shopping/maintenance/sync-jobs",
-    "POST /api/marketplace/google-shopping/sync-jobs",
-    "POST /api/marketplace/guest/product-alert-intents",
-    "POST /api/settlement/accounts/{accountId}/payout-review-hold",
-    "POST /api/settlement/accounts/{accountId}/support-holds/{supportRequestId}/release",
-    "POST /api/settlement/clearance-policy",
-    "POST /api/settlement/payout-bounds-policy",
-    "POST /api/settlement/payouts/reconciliation/run",
-    "POST /api/settlement/wallet-adjustments",
-    "POST /api/settlement/wallet-adjustments/preview",
-    "POST /api/settlement/wallet-adjustments/{adjustmentId}/approve",
-    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reject",
-    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reverse",
-    "POST /api/settlement/wallet/negative-balances/evaluate-collections",
-    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/return",
-    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside",
-    "PUT /api/marketplace/admin/postage-policies/{id}",
-    "PUT /api/settlement/clearance-policy/{id}",
-    "PUT /api/settlement/payout-bounds-policy/{id}",
+/// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
+const NOT_IN_PREVIEWS: &[&str] = &[
+    // The host takes no file whose size it is not told, and nothing here tells one.
+    "POST /api/inventory/import-batches",
+    // The rest asks Stripe or checks what it sent, and no preview gives the host a key.
+    "POST /api/marketplace/account/payment-methods/reconcile",
+    "POST /api/marketplace/account/payment-methods/setup-sessions",
+    "POST /api/marketplace/account/payment-methods/setup-sessions/{setupIntentId}/reconcile",
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
+    "POST /api/marketplace/admin/refunds/{refundId}/resume",
+    "POST /api/payments/provider/webhooks",
+    "POST /api/settlement/payout-setup/account-management-embedded-session",
+    "POST /api/settlement/payout-setup/embedded-session",
+    "POST /api/settlement/payout-setup/notification-banner-session",
+    "POST /api/settlement/payout-setup/refresh",
+    "POST /api/settlement/payouts",
+    "POST /api/settlement/payouts/preview",
+    "POST /api/settlement/provider/money-movement/webhooks",
 ];
 
 /// The reads production answers natively, by context. A context's next read reaches production with the
@@ -305,11 +246,26 @@ fn reads(values: &str) -> Vec<(&'static str, Vec<&'static str>)> {
 }
 
 #[test]
-fn a_change_is_native_only_where_that_was_decided() {
-    assert_eq!(changes(STAGING), CHANGES, "staging");
-    let mut in_previews = [CHANGES, IN_PREVIEWS].concat();
-    in_previews.sort_unstable();
-    assert_eq!(changes(PREVIEW), in_previews, "preview");
+fn a_change_is_native_in_staging_only_where_that_was_decided() {
+    assert_eq!(changes(STAGING), CHANGES);
+}
+
+/// A preview is where a change can be tried before staging makes it.
+#[test]
+fn a_preview_makes_every_change_of_the_contexts_it_answers() {
+    assert_eq!(setting(PREVIEW, "PLATFORM_API_NATIVE_EXCEPT"), None);
+    let named = setting(PREVIEW, "PLATFORM_API_NATIVE_CONTEXTS").unwrap();
+    let mounts = CONTEXTS.iter().map(|context| context.mount);
+    let mounts = mounts.filter(|mount| named.split(',').any(|name| name == mount.name));
+    let made = changes(PREVIEW);
+    let mut left: Vec<String> = mounts
+        .flat_map(|mount| mount.rules)
+        .filter(|rule| rule.method != Method::GET)
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .filter(|change| !made.contains(change))
+        .collect();
+    left.sort();
+    assert_eq!(left, NOT_IN_PREVIEWS);
 }
 
 #[test]

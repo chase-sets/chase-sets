@@ -650,24 +650,24 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
+  catalog: ["marketplace"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
   collections: ["catalog"],
+  "commercial-terms": [],
+  "customer-feedback": [],
   discovery: [],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
+  identity: ["marketplace", "settlement"],
+  inventory: ["marketplace", "pricing", "checkout"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms", "inventory"],
   payments: ["commercial-terms", "settlement", "identity"],
-  settlement: ["identity", "payments"],
-};
-
-// Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
-export const nativeApiStagingContexts = {
-  ...nativeApiContexts,
-  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
+  settlement: ["identity", "payments"],
 };
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
@@ -690,9 +690,14 @@ export const manualSyncRoutes = [
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
   ...manualSyncRoutes,
+  "catalog:writes",
   "checkout:writes",
+  "commercial-terms:writes",
+  "customer-feedback:writes",
   "discovery:writes",
   "fulfillment:writes",
+  "identity:writes",
+  "inventory:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
@@ -714,6 +719,7 @@ export const nativeApiProductionExcept = ["collections:writes", "notifications:w
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
+  catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
   // What an order would cost is worked out by Ordering's code.
   checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"],
   // A search asks Voyage what its words mean, with the same key and limits.
@@ -813,7 +819,7 @@ function nativeApiHostOf(contexts, except = [], more = []) {
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
 export const nativeApiStagingHost = nativeApiHostOf(
-  nativeApiStagingContexts,
+  nativeApiContexts,
   nativeApiStagingExcept,
   nativeApiStagingSettings,
 );
