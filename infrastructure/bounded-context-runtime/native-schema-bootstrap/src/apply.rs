@@ -77,27 +77,16 @@ pub(crate) async fn look(
     database: &Database,
     url: &str,
     limits: &Limits,
+    note: &impl Fn(Note),
 ) -> Result<Option<Lacking>, Failure> {
-    let session = Session::open(url)
-        .await
-        .map_err(|error| Failure::Connection {
-            database: database.name.clone(),
-            error,
-        })?;
-    let run = Run {
-        session: &session,
-        database,
-    };
-    match run.standing(limits).await {
-        Ok((Standing::NeedsTypeScript(migrations), _)) => Ok(Some(Lacking {
-            database: database.name.clone(),
-            migrations,
-        })),
-        Ok(_) => Ok(None),
-        // It is asked again before anything is applied there, and what is passing is waited for then.
-        Err(error) if error.passing().is_some() => Ok(None),
-        Err(error) => Err(run.failed(None)(error)),
-    }
+    tried(database, url, limits, note, async |run| {
+        let (standing, _) = run.standing(limits).await.map_err(run.failed(None))?;
+        Ok(match standing {
+            Standing::NeedsTypeScript(migrations) => Some(run.lacking(migrations)),
+            Standing::Open | Standing::Empty => None,
+        })
+    })
+    .await
 }
 
 pub(crate) async fn database(
@@ -108,6 +97,27 @@ pub(crate) async fn database(
 ) -> Result<(), Failure> {
     let started = Instant::now();
     let mut applied = Vec::new();
+    tried(database, url, limits, note, async |run| {
+        run.apply(limits, &mut applied, note).await
+    })
+    .await?;
+    note(Note::Done {
+        database: database.name.clone(),
+        migrations: applied,
+        took: started.elapsed(),
+    });
+    Ok(())
+}
+
+/// `work` in a session of its own, and again in another one when something passing was in the way.
+async fn tried<T>(
+    database: &Database,
+    url: &str,
+    limits: &Limits,
+    note: &impl Fn(Note),
+    mut work: impl AsyncFnMut(&Run<'_>) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let started = Instant::now();
     let mut attempt = 0;
     let mut made_twice = 0;
     loop {
@@ -122,15 +132,8 @@ pub(crate) async fn database(
             session: &session,
             database,
         };
-        let failure = match run.apply(limits, &mut applied, note).await {
-            Ok(()) => {
-                note(Note::Done {
-                    database: database.name.clone(),
-                    migrations: applied,
-                    took: started.elapsed(),
-                });
-                return Ok(());
-            }
+        let failure = match work(&run).await {
+            Ok(done) => return Ok(done),
             Err(failure) => failure,
         };
         let Failure::Sql { error, .. } = &failure else {
@@ -219,6 +222,13 @@ impl Run<'_> {
         }
     }
 
+    fn lacking(&self, migrations: Vec<String>) -> Lacking {
+        Lacking {
+            database: self.database.name.clone(),
+            migrations,
+        }
+    }
+
     async fn apply(
         &self,
         limits: &Limits,
@@ -232,10 +242,7 @@ impl Run<'_> {
             Standing::Open => false,
             Standing::Empty => true,
             Standing::NeedsTypeScript(migrations) => {
-                return Err(Failure::NeedsTypeScript(vec![Lacking {
-                    database: database.name.clone(),
-                    migrations,
-                }]));
+                return Err(Failure::NeedsTypeScript(vec![self.lacking(migrations)]));
             }
         };
         // A migration that records itself also makes the ledger, under the lock that everybody who applies it takes.

@@ -17,7 +17,8 @@ database. The file has to come from the same commit as the program that reads it
 1. It takes the advisory lock that the TypeScript bootstrap takes, in the database named for it, so the two take turns. When
    the session with the lock ends, the bootstrap stops.
 2. It looks at every database before it changes one. When TypeScript has to do a migration in any of them, it names each
-   and stops.
+   and stops. Each is asked again at its turn, so an event that is stored in between is still noticed. The databases
+   before that one are done by then.
 3. The control plane comes first, then the contexts in the file's order, one after another with one session each.
 4. Each time it applies the schema that may be repeated, then each migration that the ledger
    `bounded_context_schema_migrations` lacks, statement by statement, and then its ledger row.
@@ -39,11 +40,11 @@ leaves an empty database as the step would, its rows included. The export fails 
 1. A database is empty when its ledger has no row and its event store no event. That is decided once, before anything is
    applied, and kept in the ledger as `begun_in_an_empty_database` until the schema is whole. A first bootstrap that was cut
    short therefore goes on as it began.
-2. In any other database a missing migration of this kind is refused by name, and no database is changed. The TypeScript
-   bootstrap has to apply it. That includes a first bootstrap that TypeScript began and did not finish.
+2. In any other database a missing migration of this kind is refused by name before any database is changed. The
+   TypeScript bootstrap has to apply it. That includes a first bootstrap that TypeScript began and did not finish.
 3. When an event is stored before the first bootstrap is done, the rest is refused as well.
-4. Each context needs a database of its own, as in staging and production. In one that several share, the first context's rows in
-   the ledger make it not empty for the next, which is then refused.
+4. Each context needs a database of its own, as in staging and production. In one that several share, the first context's
+   rows in the ledger make it not empty for the next, which is then refused at its turn.
 
 ## What is different from the TypeScript
 

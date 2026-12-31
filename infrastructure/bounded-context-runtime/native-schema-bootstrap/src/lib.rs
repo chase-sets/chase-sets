@@ -261,10 +261,11 @@ pub async fn bootstrap(
     }
     let mut lock = lock::Lock::acquire(lock_url, limits, &note).await?;
     let work = async {
-        // Of all of them first, so that a bootstrap that TypeScript has to do changes nothing.
+        // Of all of them first, so that a bootstrap that TypeScript has to do changes nothing. Each is asked again at
+        // its turn, because somebody may store an event until then.
         let mut lacking = Vec::new();
         for (database, url) in &targets {
-            lacking.extend(apply::look(database, url, limits).await?);
+            lacking.extend(apply::look(database, url, limits, &note).await?);
         }
         if !lacking.is_empty() {
             return Err(Failure::NeedsTypeScript(lacking));

@@ -378,7 +378,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
   });
 
   it("ends the same when each migration is cut off before its ledger row and applied again", async () => {
-    // These add what is there after the first time, in either runtime.
+    // One that cannot be applied twice would stop every later bootstrap. All of them are named.
     const once: string[] = [];
     for (;;) {
       const side = await empty();
@@ -400,7 +400,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       if (!stopped || once.includes(stopped)) succeeded(ran);
       once.push(stopped!);
     }
-    expect(once).toEqual(["20260716_catalog_display_identity_resolution_status_check"]);
+    expect(once).toEqual([]);
   });
 
   it("ends the same when what only has statements is applied again", async () => {
