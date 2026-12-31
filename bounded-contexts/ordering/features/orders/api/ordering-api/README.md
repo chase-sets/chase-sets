@@ -84,6 +84,14 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
    TypeScript finds some of it after, and then gives back its claims, so both leave the same.
 
+## What Checkout asks
+
+A checkout session keeps the preview of what it would order. The TypeScript API asks for it over HTTP, at
+`POST /account/purchases/checkout/preview`. Checkout's native routes call `for_checkout.rs` instead, which is
+the work of that route with the same answers and refusals, over Ordering's own database access. It is part of
+Checkout's routes: they work it out here even where the environment does not name `ordering`, or hands that
+route back to TypeScript.
+
 ## How an order is cancelled
 
 1. The order's page says whether it can be: while it waits for stock or payment, and once it is paid for as

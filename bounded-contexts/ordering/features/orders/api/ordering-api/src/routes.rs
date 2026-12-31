@@ -132,8 +132,8 @@ const fn optional(name: &'static str) -> Setting {
     }
 }
 
-const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
-const TAX_QUOTES: &str = "TAX_PROVIDER_BACKED_QUOTES_REQUIRED";
+pub(crate) const DEPLOYMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+pub(crate) const TAX_QUOTES: &str = "TAX_PROVIDER_BACKED_QUOTES_REQUIRED";
 
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
@@ -234,14 +234,19 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             ordering: hosted.database(NAME),
-            sources: checkout::Sources {
-                ordering: hosted.database(NAME),
-                checkout: hosted.database("checkout"),
-                terms: hosted.database("commercial-terms"),
-                needs_tax_quotes: needs_tax_quotes(|name| hosted.setting(name)),
-            },
+            sources: sources(hosted),
             photos: Base::configured(|name| hosted.setting(name)),
         }
+    }
+}
+
+/// Where a checkout is read from, for a route here and for whoever asks as Checkout does.
+pub(crate) fn sources(hosted: &Hosted) -> checkout::Sources {
+    checkout::Sources {
+        ordering: hosted.database(NAME),
+        checkout: hosted.database("checkout"),
+        terms: hosted.database("commercial-terms"),
+        needs_tax_quotes: needs_tax_quotes(|name| hosted.setting(name)),
     }
 }
 
@@ -305,7 +310,7 @@ impl Routes {
             match rule.path {
                 CANCEL_PURCHASE => cancel::cancel(db, Side::Buyer, id, maker).await,
                 CANCEL_SALE => cancel::cancel(db, Side::Seller, id, maker).await,
-                PREVIEW => checkout::preview(&self.sources, &body.await?, maker).await,
+                PREVIEW => checkout::preview(&self.sources, &body.await?, maker.account()).await,
                 CONFIRM => {
                     let may = |permission| caller.permissions.contains(&permission);
                     let is_guest = !may("orders.manage") && may("guest-checkout.manage");
