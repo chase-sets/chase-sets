@@ -446,8 +446,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     version that lacks nothing. A version that is active, or that observations were read with, cannot be
     retired. Each of these is 400 `validation_failed` with the reason, as is a copy whose profile names
     another provider.
-68. The TypeScript API answers 500 to what rule 67 refuses, and to a name with the character NUL or one that
-    cannot be read as text.
+68. The TypeScript API answers 500 to what rule 67 refuses, to a rollback or a deprecation of a missing
+    version, and to a name with the character NUL or one that cannot be read as text.
 69. A stored version with a unit that cannot be read, or in which a member the rules read is of the wrong
     kind or, as the key of a dimension, is missing, is 500. The TypeScript API tells some of these. A
     command that would leave such a version stores nothing.
