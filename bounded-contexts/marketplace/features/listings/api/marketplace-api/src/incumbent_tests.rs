@@ -3,10 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches, commands,
-    consent, drafts, evidence_policy, gate, listing, listing_changes, listing_reports, listings,
-    offer_acceptance, offer_changes, offers, policy_changes, previews, public, reports, reviews,
-    routes, seller_settings, time_away, unlisted, unlisted_changes,
+    CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
+    batches::sha256, commands, consent, drafts, evidence_policy, gate, listing, listing_changes,
+    listing_reports, listings, offer_acceptance, offer_changes, offers, policy_changes, previews,
+    public, reports, reviews, routes, seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -143,6 +143,7 @@ const CONSENT: &str = include_str!(
     "../../../../../../../infrastructure/platform-policy/consent-activation-authority.ts"
 );
 const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/api/enforcement.ts");
+const CONSENT_POLICY: &str = include_str!("../../../../offer-payment-consent/domain/policy.ts");
 const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
 const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
 const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
@@ -938,6 +939,30 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function resolveOfferPaymentEnforcement(",
             "",
             0xd49b_6934_3edf_8a3b,
+        ),
+        (
+            CONSENT_ROUTES,
+            "function isActivationInput(",
+            "\nexport type OfferPaymentConsentActivationRouteOptions",
+            0xefbf_42f2_ad0d_49b3,
+        ),
+        (
+            CONSENT_ROUTES,
+            "  const allowsPending =",
+            "",
+            0xa5de_a5a3_c8af_6e17,
+        ),
+        (
+            CONSENT_POLICY,
+            "export const marketplaceOfferPaymentConsentPolicy =",
+            "",
+            0x30dc_2d7d_0424_5ec6,
+        ),
+        (
+            CONSENT_TEXT,
+            "export function isOfferPaymentConsentVersion(",
+            "\n}\n",
+            0x55a3_7e26_7076_25c8,
         ),
         (
             CONSENT_TEXT,
@@ -3064,7 +3089,7 @@ const LEFT: [&str; 3] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 9] = [
+const LEFT_CHANGES: [&str; 8] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
     "POST /account/listings/{id}/photos",
@@ -3073,7 +3098,6 @@ const LEFT_CHANGES: [&str; 9] = [
     "POST /listing-evidence-policy/drafts/{id}/reject",
     "POST /listing-evidence-policy/drafts/{id}/activate",
     "POST /listing-evidence-policy/evaluation",
-    "POST /policies/offer-payment-consent/activate",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -3670,6 +3694,24 @@ fn offers_stock_and_a_consent_are_named_in_the_same_words() {
     ] {
         let line = format!("export const {name} = \"{value}\";");
         assert_eq!(source.matches(&line).count(), 1, "{name}");
+    }
+}
+
+/// A version is put in force by the words of it that were published.
+#[test]
+fn a_consent_is_published_in_these_words() {
+    let words = WORDS.replace('\r', "");
+    let name = "  \"marketplace.offerPaymentConsent.automaticChargeV1\":\n    ";
+    let (_, words) = words.split_once(name).unwrap();
+    let words = words.lines().next().unwrap().trim_end_matches(',');
+    let words: String = serde_json::from_str(words).unwrap();
+    assert_eq!(consent::FINGERPRINT, format!("sha256:{}", sha256(&words)));
+    let policy = consent::POLICY;
+    for line in [
+        format!("  contextName: \"{}\",", policy.context),
+        format!("  schemaSummary: \"{}\",", policy.schema),
+    ] {
+        assert_eq!(CONSENT_POLICY.matches(&line).count(), 1, "{line}");
     }
 }
 

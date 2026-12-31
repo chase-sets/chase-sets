@@ -158,6 +158,8 @@ export function composeTypeScriptApi(
     controlPlane,
     workSignalStore,
     hostPorts: {
+      // As the native host is told.
+      deploymentEnvironment: "test",
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),

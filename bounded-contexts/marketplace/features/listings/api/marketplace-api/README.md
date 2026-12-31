@@ -4,7 +4,7 @@ Thirty-six reads of a seller's listings, of what a product is offered for, of th
 the reviews both write, of how a seller does and of the policies of listings, eight changes of offers, two of
 what a buyer lets be done with them, twelve of listings, five of reviews, six of what a seller sets for the
 account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
-those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
+those policies, one of the text buyers consent to, and three questions of what a listing would come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
@@ -99,6 +99,7 @@ offer becomes takes its place in that of Ordering.
 | `GET /listing-evidence-policy/selectors` | `evidence_policy.rs` |
 | `POST /listing-evidence-policy/drafts` | `evidence_policy.rs`, `evidence_rules.rs` |
 | `POST /listing-evidence-policy/documents/{id}/rollback-draft` | `evidence_policy.rs`, `evidence_rules.rs` |
+| `POST /policies/offer-payment-consent/activate` | `consent.rs` |
 
 The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` and `LEFT`
 name the context's changes and reads among them:
@@ -110,7 +111,6 @@ name the context's changes and reads among them:
 5. A photo that is added to a listing or put in the place of another.
 6. A listing's target price, and that it goes on sale on a channel.
 7. What is asked of a policy of evidence before it is in force, and that it is refused or comes into force.
-8. That a text of consent to the payment of offers comes into force.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -155,7 +155,9 @@ A route the TypeScript gains fails that test until it is added here or there.
     without an account reports a listing as a visitor.
 14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
-    activating one is the TypeScript API's.
+    activating one is the TypeScript API's. The text a buyer consents to is put in force with
+    `platform-policy.manage` by who signed in within the last 15 minutes, and only where `DEPLOYMENT_ENVIRONMENT` is
+    `test` or `staging`: no approval of its words is recorded yet.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
     for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
     the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
@@ -250,6 +252,9 @@ in Inventory.
     consent text's authority in the append, so nobody agrees to a text that is no longer in force. An instrument is
     looked up when it is shown and again when it is allowed. The same `operationId` under another name is told what
     it came to the first time.
+    A text is put in force by the policy document that approves it. The text is registered first, in an append of
+    its own that puts nothing in force. The version is then stored only while the document and the authority are as
+    they were read, and only if its number is higher than that of the one in force.
 14. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
    for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
 15. A change of a listing is decided from the listing's own events and appended at the version they were read at.
@@ -471,6 +476,12 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 28. A step of how offers are paid is refused with a code alone as well: 400 `invalid_authority` for a request that is
     none, and 409 with `stale_preview`, `operation_conflict`, `invalid_payment_source`, `invalid_transition` or
     `offer_payment_consent_not_approved`. Its attempt's name and its events are refused as a policy's are, in words.
+    Putting a consent text in force is refused with a code alone too: 403 `permission_required` and
+    `recent_authentication_required`, 400 `invalid_activation_input`, and 409 for a version, its words or a document
+    that is not what was published (`publication_...`, `document_...`), for a version that is not newer
+    (`version_not_newer`), for a text registered in other words (`registration_conflict`) and where another change
+    came before (`activation_concurrency_conflict`). A history that cannot be read, and a database that fails, are
+    503 `activation_unavailable`.
 29. A change of a listing is 400 `listing_command_rejected` where the listing does not allow it: one that is
     withdrawn, a price or limits of one made for a channel, a price that is none, limits that are over what is
     listed or over one another, a pause of a draft, and the number of a card that was on sale or is in no slab. A
