@@ -28,15 +28,18 @@ impl Order {
     /// None for one the incumbent refuses before it asks for anything, or one that
     /// lacks what the incumbent always stores.
     pub fn read(reference: &str, request: &Value) -> Option<Self> {
-        let mut order = Self::quoted(request)?;
         let reference = Some(reference).filter(|reference| !reference.is_empty())?;
-        order.shipment["reference"] = reference.into();
-        Some(order)
+        Self::of(json!({ "reference": reference }), request)
     }
 
     /// Reads a request to know its price alone (`QuoteUspsLabelRequest`). It has no reference, so that no later
     /// look for a label finds it.
     pub fn quoted(request: &Value) -> Option<Self> {
+        Self::of(json!({}), request)
+    }
+
+    /// A request for a shipment that says this already.
+    fn of(mut shipment: Value, request: &Value) -> Option<Self> {
         let package = request.get("package")?;
         let mut parcel = json!({
             "length": size(package, "lengthInches")?,
@@ -56,13 +59,12 @@ impl Order {
         if request.get("deliveryConfirmation").and_then(Value::as_str) == Some("signature") {
             options["delivery_confirmation"] = "SIGNATURE".into();
         }
+        shipment["to_address"] = party(request.get("recipient")?)?;
+        shipment["from_address"] = party(request.get("sender")?)?;
+        shipment["parcel"] = parcel;
+        shipment["options"] = options;
         Some(Self {
-            shipment: json!({
-                "to_address": party(request.get("recipient")?)?,
-                "from_address": party(request.get("sender")?)?,
-                "parcel": parcel,
-                "options": options,
-            }),
+            shipment,
             service: service(given(request, "serviceLevel")??),
             asked: given(request, "serviceLevel")??.to_owned(),
             insurance: given(request, "insuranceAmount")?.map(str::to_owned),
