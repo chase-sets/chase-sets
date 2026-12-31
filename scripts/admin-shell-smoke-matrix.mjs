@@ -706,6 +706,46 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     status: 200,
     answerKey: "total_count",
   },
+  {
+    id: "SMOKE-READ-CATALOG-DIMENSIONS",
+    context: "catalog",
+    path: "/api/catalog/dimensions?limit=1",
+    needs: "catalog.view",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-COMMERCIAL-TERMS-SCHEDULES",
+    context: "commercial-terms",
+    path: "/api/commercial-terms/schedules?limit=1",
+    needs: "commercial-terms.view",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-CUSTOMER-FEEDBACK-DASHBOARD",
+    context: "customer-feedback",
+    path: "/api/customer-feedback",
+    needs: "platform-feedback.view",
+    status: 200,
+    answerKey: "windows",
+  },
+  {
+    id: "SMOKE-READ-IDENTITY-CURRENT-ACTOR",
+    context: "identity",
+    path: "/api/identity/current-actor-display",
+    needs: null,
+    status: 200,
+    answerKey: "account",
+  },
+  {
+    id: "SMOKE-READ-INVENTORY-RECOVERED-ITEMS",
+    context: "inventory",
+    path: "/api/inventory/recovered-items?limit=1",
+    needs: "recovered-inventory.view",
+    status: 200,
+    answerKey: "items",
+  },
 ];
 
 function requiresFulfillmentPostage(row) {
