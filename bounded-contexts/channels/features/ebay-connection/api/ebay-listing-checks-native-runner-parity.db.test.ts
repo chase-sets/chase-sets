@@ -1659,6 +1659,30 @@ it.skipIf(!config)(
           shows("mixed"),
         );
         await scans("c-count", "c-count");
+
+        // A title that the Inventory API leaves out, or that can't be shown, is the search's.
+        await connected("c-title");
+        const naming: Readonly<Record<string, readonly [own: Row | undefined, found?: string | null]>> = {
+          garbled: [{ product: { title: "garbled\t" } }, "garbled found"],
+          lone: [{ product: {} }],
+          nameless: [{ product: {} }, null],
+          titled: [undefined, "titled found"],
+          untitled: [{ product: {} }, "untitled found"],
+        };
+        for (const [name, [item, found]] of Object.entries(naming)) {
+          await stocks("c-title", name);
+          lists("c-title", name, { item });
+          const sku = skuIn("c-title", name);
+          const unnamed = { sellerProduct: { title: null, itemCondition: null } };
+          if (found !== undefined)
+            listsElsewhere("c-title", elsewhere("listing-" + sku, found ?? "", { sku }, found === null ? unnamed : {}));
+        }
+        await scans("c-title", "c-title");
+        // Without the search there is none.
+        await connected("c-untold", { lacks: "listingCensus" });
+        await stocks("c-untold", "card");
+        lists("c-untold", "card", { item: { product: {} } });
+        await scans("c-untold", "c-untold");
         console.info("c: answers");
 
         // What changes while a check runs, or since the seller was asked, ends it.
@@ -2530,6 +2554,8 @@ const RECEIPTS: readonly string[] = [
   "c-bare-managed=ran 1 1 1 | interval completed | 14 requests | processed 1 | complete 12 of 12 | fewer on eBay managed, moved on eBay managed, numberless on eBay managed, raw on eBay managed, renamed on eBay unsupported descriptors, sealed on eBay unmatched, two on eBay unsupported copies, uncounted on eBay managed, unlike on eBay unsupported contradiction, unread on eBay unsupported quantity, unsearched on eBay unsupported descriptors, unsure on eBay unsupported grading | held | calls 1 of 1 | counts: listing-itmcbarefewer sold 0, listing-itmcbaremoved sold 0, listing-itmcbarenumberless sold 0, listing-itmcbareraw sold 0, listing-itmcbareuncounted sold 0 | managed listing-itmcbarefewer, managed listing-itmcbaremoved, managed listing-itmcbarenumberless, managed listing-itmcbareraw, managed listing-itmcbareuncounted, scan of 5 with 5 managed",
   "c-bare-unsearched=ran 1 1 1 | interval completed | 14 requests | processed 1 | complete 12 of 12 | fewer on eBay managed, moved on eBay managed, numberless on eBay managed, raw on eBay managed, renamed on eBay unsupported descriptors, sealed on eBay unmatched, two on eBay unsupported descriptors, uncounted on eBay unsupported quantity-missing, unlike on eBay unsupported descriptors, unread on eBay unsupported quantity, unsearched on eBay unsupported descriptors, unsure on eBay unsupported descriptors | held | calls 1 of 1 | counts: listing-itmcbarefewer sold 0, listing-itmcbaremoved sold 0, listing-itmcbarenumberless sold 0, listing-itmcbareraw sold 0, listing-itmcbareuncounted sold 0 | scan of 5 with 5 managed",
   "c-count=ran 1 1 1 | interval completed | c-count items+search, itmccountmany offers, itmccountmixed offers, itmccountone offers, itmccountother offers, itmccountpair offers, itmccountresold offers, itmccountsilent offers, itmccountsold offers | processed 1 | complete 8 of 8 | many on eBay unsupported quantity-missing, mixed on eBay unsupported quantity, one on eBay linked, other on eBay unsupported quantity-missing, pair on eBay unsupported quantity-missing, resold on eBay linked, silent on eBay unsupported quantity-missing, sold on eBay unsupported quantity-missing | held | calls 1 of 1 | scan of 2 with none managed",
+  "c-title=ran 1 1 1 | interval completed | c-title items+search, itmctitlegarbled offers, itmctitlelone offers, itmctitlenameless offers, itmctitletitled offers, itmctitleuntitled offers | processed 1 | complete 5 of 5 | garbled found linked, linked, linked, titled on eBay linked, untitled found linked | free | calls 1 of 1 | scan of 5 with none managed",
+  "c-untold=ran 1 1 1 | interval completed | c-untold items, itmcuntoldcard offers | processed 1 | complete 1 of 1 | linked | held needs-access | scan of 1 with none managed",
   "d-scan=ran 1 1 1 | interval completed | d items+search, itmdcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
   "d-stock-changed=ran 1 1 0 | interval completed | d items+search, itmdcard offers | processed 1 | complete 1 of 1 | generation-conflict so not confirmed | calls 1 of 1 | check.finished",
   "d-paused=ran 1 1 0 | interval completed | d-paused items+search, itmdpausedcard offers | processed 1 | failed 1 of 1 | invalid-selection | calls 1 of 1 | connection.paused, check.finished",
