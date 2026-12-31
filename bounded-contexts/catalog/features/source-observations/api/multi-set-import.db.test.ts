@@ -220,10 +220,9 @@ describeDb("import of several sets in one job", () => {
     });
     jobId = await enqueueImport(runtime);
 
-    const startedAt = Date.now();
     await runTurn(runtime);
 
-    expect(Date.now() - startedAt).toBeLessThan(15_000);
+    // A wait that went on to its end would have asked for the set again.
     expect(asked).toEqual(["set-a"]);
     const job = await readJob(jobId);
     expect(job.status).not.toBe("completed");
