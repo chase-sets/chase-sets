@@ -33,6 +33,7 @@ use tokio_postgres::{Row, types::FromSql};
 
 pub mod pictures;
 mod promotion;
+pub mod targets;
 pub use chase_sets_catalog_set_keys::BUSY_PROMOTION;
 pub use promotion::{Promotes, Provided, keep_aliases, promote, provide};
 

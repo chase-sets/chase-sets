@@ -1,7 +1,8 @@
 //! What a promotion asks of Catalog's database, on the transaction of one step.
 use super::{
-    PAGE, Settings, bound, count_cancelled, get, member,
+    Settings, bound, count_cancelled, get, member,
     pictures::{self, unstored},
+    targets::{self, Asks, HOLD},
 };
 use crate::{
     UNBOUND,
@@ -10,7 +11,7 @@ use crate::{
     promotion::{
         Entry, Refusal,
         apply::{self, Step, Store, Told, alone as single},
-        discovery::{MOST, Reads, SPENT},
+        discovery::Reads,
         duplicate::{Items, Level, Print, PrintsOf},
         keys::{Key, Pair},
         mapping::{Ids, Table},
@@ -36,11 +37,10 @@ use std::{
     borrow::Cow,
     collections::BTreeSet,
     pin::pin,
-    sync::LazyLock,
     time::{Duration, Instant},
 };
 use tokio::time::{sleep, timeout};
-use tokio_postgres::types::ToSql;
+use tokio_postgres::types::{ToSql, Type};
 
 mod alone;
 pub use alone::keep_aliases;
@@ -59,114 +59,11 @@ const PAUSES: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(1
 /// five seconds of the pass, and ten are for the steps after that call.
 const ROOM: Duration = Duration::from_secs(55);
 
-/// What a provider sent stays in the database until it is asked for.
-const STREAM: &str = "SELECT stream_version, event_type,
-            CASE event_type
-                WHEN 'catalog.source-observation.source-payload-chunk-recorded'
-                    THEN '{}'::jsonb
-                ELSE payload END,
-            metadata->>'correctedByCandidateId',
-            jsonb_typeof(metadata) IS DISTINCT FROM 'object'
-                AND jsonb_typeof(metadata) IS DISTINCT FROM 'null'
-     FROM event_store_events
-     WHERE stream_id = $1 AND stream_version >= $2
-     ORDER BY stream_version
-     LIMIT $3";
 const PARTS: &str = "SELECT payload->'encodedPayload'
      FROM event_store_events
      WHERE stream_id = $1 AND stream_version >= $2 AND stream_version < $2 + $3
        AND event_type = 'catalog.source-observation.source-payload-chunk-recorded'
      ORDER BY stream_version";
-
-/// `promotionReferenceTrimCharacters`
-const TRIMMED: &str = "\u{9}\u{a}\u{b}\u{c}\u{d}\u{20}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
-/// `promotionReferencePredicates`
-const OF_ITEMS: &str = "stream_id LIKE 'catalog.item-%' AND event_type IN ('catalog.catalog-item.external-catalog-item-reference-linked', 'catalog.catalog-item.external-catalog-item-reference-unlinked')";
-const OF_PRODUCTS: &str = "stream_id LIKE 'catalog.item-%' AND event_type IN ('catalog.catalog-item.external-product-reference-linked', 'catalog.catalog-item.external-product-reference-unlinked')";
-const OF_SOURCES: &str = "stream_id LIKE 'catalog.source-observation-%' AND event_type IN ('catalog.source-observation.recorded', 'catalog.source-observation.changed', 'catalog.source-observation.refreshed')";
-/// `promotionReferenceExpressions`: as the indexes have them, or no index is used.
-const PROVIDER: &str =
-    "catalog_promotion_reference_text_v1(payload->>'providerKey') COLLATE \"C\" = $1";
-const EXTERNAL: &str =
-    "catalog_promotion_reference_text_v1(payload->>'externalKey') COLLATE \"C\" = $2";
-
-/// `locatePromotionReferenceStreams` of one of its searches. Its last bind is the stream
-/// it goes on after.
-fn located(predicate: &str, matches: &str, binds: u8) -> String {
-    let after = binds + 1;
-    format!(
-        "SELECT DISTINCT stream_id FROM event_store_events WHERE {predicate} AND {matches}
-         AND stream_id > ${after} ORDER BY stream_id LIMIT 500"
-    )
-}
-
-static ITEMS: LazyLock<String> =
-    LazyLock::new(|| located(OF_ITEMS, &format!("{PROVIDER} AND {EXTERNAL}"), 2));
-static PRODUCTS: LazyLock<String> =
-    LazyLock::new(|| located(OF_PRODUCTS, &format!("{PROVIDER} AND {EXTERNAL}"), 2));
-static SOURCES: LazyLock<String> = LazyLock::new(|| {
-    let pairs = "catalog_promotion_reference_pairs_v1(payload->'normalized') @> $1";
-    located(OF_SOURCES, pairs, 1)
-});
-static LINKS: LazyLock<String> = LazyLock::new(|| {
-    let link = format!(
-        "catalog_promotion_reference_text_v1((payload->>'languageCode') || ':' || btrim(payload->>'externalKey', '{TRIMMED}')) COLLATE \"C\" = $2"
-    );
-    located(OF_SOURCES, &format!("{PROVIDER} AND {link}"), 2)
-});
-
-/// The two functions the indexes are made with: what each takes and gives, and the SHA-256
-/// of its body.
-const FUNCTIONS: [(&str, &str, &str); 2] = [
-    (
-        "catalog_promotion_reference_text_v1",
-        "text",
-        "b8952e3f6a43d500fc504bdc4a0615b3f70be4163840bab19db4ae01e8a80a62",
-    ),
-    (
-        "catalog_promotion_reference_pairs_v1",
-        "jsonb",
-        "b8e05dc7f826325636507dc8cc4e71664f53132015642e440735bc1fee68a7e2",
-    ),
-];
-/// `promotionReferenceFunctionMarker`
-const MARKER: &str = "catalog-promotion-reference v1; unicode 17.0; casing-data sha256 1821ebd60005bc3eab46dd1e0f2120749acb977bcd872c511296c4844c01ee9c";
-/// `promotionReferenceIndexes`, each with the SHA-256 of its definition.
-const INDEXES: [(&str, &str); 4] = [
-    (
-        "catalog_promotion_item_reference_v1_idx",
-        "1d8ffc15578b0f42213b68b465983e55b8c784c85b5e60c233a733b0af168bf9",
-    ),
-    (
-        "catalog_promotion_product_reference_v1_idx",
-        "36a44d2587542b955ac0ff6951f8d62c733c7a697bb235f8124898fc37afd4ff",
-    ),
-    (
-        "catalog_promotion_source_reference_pairs_v1_idx",
-        "500e746fce292a65c09b116d340c9dd9d0c3ac8c0470685b9d919c4cde2cb8c4",
-    ),
-    (
-        "catalog_promotion_source_link_v1_idx",
-        "79badef11decf3cfce5fe8b34d24f5ce83c9facfb4af5acd81c186d05233f849",
-    ),
-];
-const ENVIRONMENT: &str = "SELECT current_setting('server_encoding') = 'UTF8' AND EXISTS (
-         SELECT FROM pg_collation
-         WHERE oid = '\"C\"'::regcollation AND collprovider = 'c'
-           AND collversion IS NULL AND pg_collation_actual_version(oid) IS NULL)";
-const FUNCTION: &str = "SELECT encode(sha256(convert_to(p.prosrc, 'UTF8')), 'hex') = $3
-            AND p.provolatile = 'i' AND p.proisstrict AND p.proparallel = 's'
-            AND NOT p.prosecdef AND l.lanname = 'plpgsql'
-            AND p.prorettype = to_regtype($2)
-            AND p.proconfig = ARRAY['search_path=pg_catalog, public'],
-            obj_description(p.oid, 'pg_proc')
-     FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
-     WHERE p.oid = to_regprocedure($1)";
-const INDEX: &str = "SELECT i.indisvalid, i.indisready, NOT i.indisunique
-            AND encode(sha256(convert_to(
-                substring(pg_get_indexdef(i.indexrelid) FROM 'USING .*'), 'UTF8')), 'hex') = $2
-     FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-     WHERE i.indrelid = to_regclass('event_store_events') AND c.relname = $1";
 
 /// `listProfileVersions`
 const VERSIONS: &str = "SELECT provider_key, profile_key, profile_version, ingestion_unit_key,
@@ -180,7 +77,6 @@ const VERSIONS: &str = "SELECT provider_key, profile_key, profile_version, inges
      FROM catalog_provider_integration_profile_versions
      WHERE $1 = '' OR provider_key = $1
      ORDER BY provider_key ASC, profile_version DESC, profile_key ASC";
-const HOLD: &str = "LOCK TABLE catalog_provider_integration_profile_versions IN SHARE MODE";
 
 const KEYED: &str = "SELECT reference_record_id
      FROM catalog_reference_records
@@ -358,23 +254,6 @@ fn count(of: usize) -> Result<i64, Error> {
     i64::try_from(of).map_err(|_| Error::State)
 }
 
-/// `assertContiguousPage`: what it says of the event at `at` of a page that begins with version
-/// `from`, if that is not the version it has.
-fn gap(stream: &str, from: i64, at: i64, version: i64) -> Option<Refusal> {
-    let expected = from + at;
-    let words = match at {
-        _ if version == expected => return None,
-        0 => format!(
-            "Event stream '{stream}' returned stream version {version}; inclusive read expected {expected}."
-        ),
-        _ => format!(
-            "Event stream '{stream}' returned non-contiguous stream versions {} then {version}; expected {expected}.",
-            expected - 1
-        ),
-    };
-    Some(Refusal::plain(words))
-}
-
 impl Catalog<'_, '_> {
     async fn ids(
         &self,
@@ -384,36 +263,6 @@ impl Catalog<'_, '_> {
         let rows = self.handler.rows(sql, binds).await?;
         let ids: Result<_, Error> = rows.iter().map(|row| get(row, 0)).collect();
         Ok(ids?)
-    }
-
-    /// Adds the streams one search finds, page by page.
-    async fn search(
-        &self,
-        sql: &'static str,
-        binds: &[&(dyn ToSql + Sync)],
-        found: &mut Vec<String>,
-    ) -> Result<(), Fault> {
-        let mut after = String::new();
-        loop {
-            let mut all = binds.to_vec();
-            all.push(&after);
-            let page = self.ids(sql, &all).await?;
-            let is_last = page.len() < 500;
-            if let Some(last) = page.last() {
-                after.clone_from(last);
-            }
-            for stream in page {
-                if !found.contains(&stream) {
-                    found.push(stream);
-                }
-                if found.len() > MOST {
-                    return Err(Refusal::from(SPENT).into());
-                }
-            }
-            if is_last {
-                return Ok(());
-            }
-        }
     }
 
     async fn own(&self, keys: &BTreeSet<String>) -> Result<(), Fault> {
@@ -471,53 +320,28 @@ fn decided(write: &Write) -> Result<Vec<Decided>, Error> {
     events.collect()
 }
 
+impl Asks for Catalog<'_, '_> {
+    type Error = Fault;
+
+    async fn ask(
+        &mut self,
+        sql: &'static str,
+        binds: &[(&(dyn ToSql + Sync), Type)],
+    ) -> Result<Vec<tokio_postgres::Row>, Fault> {
+        let binds: Vec<_> = binds.iter().map(|(bind, _)| *bind).collect();
+        Ok(self.handler.rows(sql, &binds).await?)
+    }
+}
+
 impl Reads for Catalog<'_, '_> {
     type Error = Fault;
 
     async fn stream(&mut self, stream: &str) -> Result<Vec<Entry>, Fault> {
-        let mut history = Vec::new();
-        loop {
-            let from = count(history.len())? + 1;
-            let rows = self.handler.rows(STREAM, &[&stream, &from, &PAGE]).await?;
-            for (at, row) in (0..).zip(&rows) {
-                if let Some(refusal) = gap(stream, from, at, get(row, 0)?) {
-                    return Err(refusal.into());
-                }
-                let payload: Value = get(row, 2)?;
-                if !payload.is_object() || get(row, 4)? {
-                    return Err(Refusal::plain(candidate::FAILED).into());
-                }
-                history.push(Entry {
-                    kind: get(row, 1)?,
-                    payload,
-                    corrects: get(row, 3)?,
-                });
-            }
-            if count(rows.len())? < PAGE {
-                return Ok(history);
-            }
-        }
+        targets::stream(self, stream).await
     }
 
     async fn locate(&mut self, key: &Key) -> Result<Vec<String>, Fault> {
-        let (Key::Item(pair) | Key::Product(pair)) = key.canonical()? else {
-            return Ok(Vec::new());
-        };
-        let is_item = matches!(key, Key::Item(_));
-        let (own, member) = match is_item {
-            true => (ITEMS.as_str(), "externalCatalogItemReferences"),
-            false => (PRODUCTS.as_str(), "externalProductReferences"),
-        };
-        let Pair { provider, external } = &pair;
-        let mut found = Vec::new();
-        self.search(own, &[provider, external], &mut found).await?;
-        let pairs = json!({ member: [{ "providerKey": provider, "externalKey": external }] });
-        self.search(SOURCES.as_str(), &[&pairs], &mut found).await?;
-        if !is_item {
-            self.search(LINKS.as_str(), &[provider, external], &mut found)
-                .await?;
-        }
-        Ok(found)
+        targets::locate(self, key).await
     }
 }
 
@@ -668,47 +492,8 @@ impl Ids for Catalog<'_, '_> {
 impl Store for Catalog<'_, '_> {
     type Fault = Fault;
 
-    /// `requirePromotionTargetIndexes`. What the installed functions and indexes say of themselves
-    /// is compared by its hash.
     async fn ready(&mut self) -> Result<(), Fault> {
-        let mut failures: Vec<String> = Vec::new();
-        let rows = self.handler.rows(ENVIRONMENT, &[]).await?;
-        if !get::<bool>(rows.first().ok_or(Error::Database)?, 0)? {
-            failures.push("environment-drift".into());
-        }
-        for (name, of, body) in FUNCTIONS {
-            let signature = format!("{name}({of})");
-            let binds: [&(dyn ToSql + Sync); 3] = [&signature, &of, &body];
-            let rows = self.handler.rows(FUNCTION, &binds).await?;
-            let failure = match rows.first() {
-                None => "function-missing",
-                Some(row) if get::<Option<bool>>(row, 0)? != Some(true) => "function-drift",
-                Some(row) if get::<Option<&str>>(row, 1)? != Some(MARKER) => {
-                    "function-marker-drift"
-                }
-                Some(_) => continue,
-            };
-            failures.push(format!("{failure}:{name}"));
-        }
-        for (name, definition) in INDEXES {
-            let rows = self.handler.rows(INDEX, &[&name, &definition]).await?;
-            let [row] = rows.as_slice() else {
-                failures.push(format!("index-missing:{name}"));
-                continue;
-            };
-            let told = ["index-invalid", "index-not-ready", "index-definition-drift"];
-            for (column, failure) in told.into_iter().enumerate() {
-                if get::<Option<bool>>(row, column)? != Some(true) {
-                    failures.push(format!("{failure}:{name}"));
-                }
-            }
-        }
-        if failures.is_empty() {
-            return Ok(());
-        }
-        let failures = failures.join(",");
-        let words = format!("promotion-target-access-paths-unavailable:{failures}");
-        Err(Refusal::plain(words).into())
+        targets::ready(self).await
     }
 
     async fn versions(&mut self, provider: &str) -> Result<Vec<Version>, Fault> {

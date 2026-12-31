@@ -2601,7 +2601,7 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 14] = [
     ("POST", "/reapply"),
 ];
 
-/// What the TypeScript API still answers of these features.
+/// What this crate leaves of these features. `catalog-promotions-api` answers the second.
 const LEFT: [(&str, &str); 4] = [
     ("GET", "/api/catalog/attention-queue"),
     (

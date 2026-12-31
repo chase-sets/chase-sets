@@ -9,6 +9,7 @@ pub mod approval;
 pub mod author;
 pub mod binding;
 mod casing;
+pub mod detach;
 pub mod discovery;
 pub mod duplicate;
 pub mod facts;

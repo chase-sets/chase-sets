@@ -12,6 +12,7 @@ chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtim
 chase-sets-auth-api = { path = "../../../bounded-contexts/auth/support/runtime-support/auth-api" }
 chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }
 chase-sets-catalog-api = { path = "../../../bounded-contexts/catalog/support/authoring-support/catalog-api" }
+chase-sets-catalog-promotions-api = { path = "../../../bounded-contexts/catalog/support/authoring-support/catalog-promotions-api" }
 chase-sets-channels-api = { path = "../../../bounded-contexts/channels/features/connections/api/channels-api" }
 chase-sets-checkout-api = { path = "../../../bounded-contexts/checkout/features/sessions/api/checkout-api" }
 chase-sets-collections-api = { path = "../../../bounded-contexts/collections/features/saved-lists/api/collections-api" }

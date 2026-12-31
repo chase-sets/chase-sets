@@ -332,6 +332,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-bulk-review-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-admin-item-runner",
+ "chase-sets-catalog-api",
+ "chase-sets-catalog-product-selection",
+ "chase-sets-catalog-set-keys",
+ "chase-sets-catalog-source-observation-runner",
+ "chase-sets-object-storage",
+ "chase-sets-projection-runner",
+ "indexmap",
+ "reqwest 0.12.28",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-item-runner"
 version = "0.1.0"
 dependencies = [
@@ -361,6 +381,20 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-event-store",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-promotions-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-catalog-api",
+ "chase-sets-catalog-bulk-review-jobs-runner",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -400,6 +434,15 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-catalog-source-observation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-reference-data-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -1189,6 +1232,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-object-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "hmac",
+ "md-5",
+ "reqwest 0.12.28",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-observability"
 version = "0.1.0"
 dependencies = [
@@ -1239,6 +1295,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-offer-order-admission"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-ordering-offer-acceptance-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-ordering-order-page-runner"
 version = "0.1.0"
 dependencies = [
@@ -1248,16 +1314,6 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-offer-order-admission"
-version = "0.1.0"
-dependencies = [
- "chase-sets-event-store",
- "chase-sets-ordering-offer-acceptance-runner",
- "serde_json",
- "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1325,6 +1381,7 @@ dependencies = [
  "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
  "chase-sets-catalog-api",
+ "chase-sets-catalog-promotions-api",
  "chase-sets-channels-api",
  "chase-sets-checkout-api",
  "chase-sets-collections-api",

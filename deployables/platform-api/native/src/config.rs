@@ -12,6 +12,7 @@ use crate::{
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
+use chase_sets_catalog_promotions_api::NAME as CATALOG_PROMOTIONS;
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
 use chase_sets_stripe::{
@@ -89,6 +90,13 @@ fn database_setting(name: &str) -> String {
     format!("DATABASE_URL_{context}")
 }
 
+/// The mounts that are no context and have no database of their own.
+const NO_DATABASE: [&str; 4] = [
+    AGENT_DOCUMENTS,
+    AGENT_TOOLS,
+    CATALOG_PROMOTIONS,
+    realtime::NAME,
+];
 /// The mounts that are no context, and have the control database as their own.
 const CONTROLLED: [&str; 2] = [
     chase_sets_platform_control_api::NAME,
@@ -402,8 +410,8 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // The first reads the databases of the others, and the other two have none.
-                .filter(|name| ![realtime::NAME, AGENT_DOCUMENTS, AGENT_TOOLS].contains(name));
+                // Two read the databases of the others, and the other two have none.
+                .filter(|name| !NO_DATABASE.contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = database_setting(context);
                 let url = set(&own)
