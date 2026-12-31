@@ -29,6 +29,7 @@ const DEFERRED: &str = include_str!("../../../domain/deferred-checkout-payment.t
 const STRIPE: &str = include_str!("../../../../../../../infrastructure/stripe-payments/index.ts");
 const FEES: &str = include_str!("../../marketplace-checkout-fee-policy.ts");
 const AFFORDANCES: &str = include_str!("../../checkout-affordances.ts");
+const AUTHENTICATION: &str = include_str!("../../../domain/card-authentication-policy.ts");
 const DISPUTES: &str = include_str!("../../payment-dispute-read.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
@@ -1425,6 +1426,278 @@ fn the_typescript_is_the_one_this_follows() {
     assert!(changed.is_empty(), "{changed:#?}");
 }
 
+#[test]
+fn what_starts_a_payment_is_the_typescript_this_follows() {
+    let pins = [
+        (
+            ROUTES,
+            "const paymentCreationAccountRateLimiter",
+            "\n});\n\nfunction",
+            0x2849_134f_3e6f_f53d,
+        ),
+        (
+            ROUTES,
+            "function enforcePaymentCreationLimit(",
+            "\n}\n",
+            0x31d4_43fa_4ec6_1bf3,
+        ),
+        (
+            ROUTES,
+            "function paymentStartAccess(",
+            "\n}\n",
+            0x6b77_0594_16d6_e651,
+        ),
+        (
+            ROUTES,
+            "function staleFeeQuoteResponse(",
+            "\n}\n",
+            0xa42f_d2d7_48e0_8f3b,
+        ),
+        (
+            ROUTES,
+            "function paymentRateLimitResponse(",
+            "\n}\n",
+            0x6e3c_f6a2_3114_ee52,
+        ),
+        (
+            ROUTES,
+            "function readAgenticPayment(",
+            "\n}\n",
+            0x7a3d_7879_de86_a7aa,
+        ),
+        (
+            ROUTES,
+            "function canStorePaymentMethod(",
+            "\n}\n",
+            0x6df1_b9a4_3b66_8389,
+        ),
+        (
+            ROUTES,
+            "function errorCode(",
+            "\n}\n",
+            0x1ca1_1dce_5fa5_22b0,
+        ),
+        (
+            ROUTES,
+            "\n      \"/payments\",\n",
+            "\n    )\n",
+            0x94d5_35b4_aec2_0e7d,
+        ),
+        (
+            ROUTES,
+            "\n      \"/checkout/recover\",\n",
+            "\n    )\n",
+            0xe54a_4d89_3b79_c411,
+        ),
+        (
+            RUNTIME,
+            "async function enforceCardDeclineVelocity(",
+            "\n}\n",
+            0x0091_8785_e66c_2bfe,
+        ),
+        (
+            RUNTIME,
+            "function paymentPublicOrigin(",
+            "\n}\n",
+            0x1488_bee4_9ab4_3a5a,
+        ),
+        (
+            RUNTIME,
+            "function paymentCreationInProgress(",
+            "\n}\n",
+            0xdfab_1c3a_3581_e72e,
+        ),
+        (
+            RUNTIME,
+            "function paymentCreationRejected(",
+            "\n}\n",
+            0x7232_0e6d_21ed_817e,
+        ),
+        (
+            RUNTIME,
+            "function sumAuthenticityFeeAmounts(",
+            "\n}\n",
+            0xa731_e980_947e_9f33,
+        ),
+        (
+            RUNTIME,
+            "function sumFeeAmounts(",
+            "\n}\n",
+            0xd364_0ecc_2286_3e40,
+        ),
+        (
+            RUNTIME,
+            "function buildSellerPayoutComponents(",
+            "\n}\n",
+            0x4e2e_7140_bcb6_dc90,
+        ),
+        (
+            RUNTIME,
+            "function buildOrderRefundCaps(",
+            "\n}\n",
+            0xd508_7024_7293_5846,
+        ),
+        (
+            RUNTIME,
+            "function buildMarketplaceRiskMetadata(",
+            "\n}\n",
+            0xd3b5_166f_e623_7067,
+        ),
+        (
+            RUNTIME,
+            "function buildCardAuthenticationAssessment(",
+            "\n}\n",
+            0x36cc_2407_015d_9161,
+        ),
+        (
+            RUNTIME,
+            "async function resolveSavedCheckoutInstrument(",
+            "\n}\n",
+            0x4994_8b43_7b1a_6691,
+        ),
+        (
+            RUNTIME,
+            "async function loadOrdersForNewPayment(",
+            "\n}\n",
+            0x43a3_6cc2_bec7_a6c9,
+        ),
+        (
+            RUNTIME,
+            "    async createAccountPayment(params, context) {",
+            "\n    },\n",
+            0xf3fd_2abe_d995_2b6c,
+        ),
+        (
+            RUNTIME,
+            "    async recoverCheckoutPayment(params, context) {",
+            "\n    },\n",
+            0xc0d1_ed5b_5ca4_d6cc,
+        ),
+        (
+            RECOVERY,
+            "export function createPaymentCreationRecovery(",
+            "",
+            0xce95_fc39_b5bb_a5f2,
+        ),
+        (
+            RECOVERY,
+            "export function creationReturnUrl(",
+            "\n}\n",
+            0x1088_0ee8_db6f_d957,
+        ),
+        (
+            RECOVERY,
+            "export const paymentCreationDescription",
+            "\n\n",
+            0x59d7_ae30_7670_3d3d,
+        ),
+        (
+            DECLINES,
+            "    async check(",
+            "\n    },\n",
+            0x56fe_0d8c_efe8_9813,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordPaymentCreation\":",
+            "\n    case \"A",
+            0x90c9_cda4_23a5_7e66,
+        ),
+        (
+            QUERIES,
+            "export async function getPaymentAccountRiskSource(",
+            "\n}\n",
+            0x5072_a7c7_499d_6012,
+        ),
+        (
+            QUERIES,
+            "export async function getActivePaymentByOrderSet(",
+            "\n}\n",
+            0xdddd_d389_8d0a_6904,
+        ),
+        (
+            QUERIES,
+            "export async function getActivePaymentCreationReservationByOrderSet(",
+            "\n}\n",
+            0x5d40_3a83_1d6c_fa31,
+        ),
+        (
+            QUERIES,
+            "export function paymentCreationOrderSetKey(",
+            "\n}\n",
+            0x4dff_e34d_fa93_cc51,
+        ),
+        (
+            QUERIES,
+            "export async function reservePaymentCreation(",
+            "\n}\n",
+            0xdf95_1140_a0df_8123,
+        ),
+        (
+            QUERIES,
+            "export async function lockMarkedPaymentCreationReservation(",
+            "\n}\n",
+            0x4c4f_faa1_7ebd_31e0,
+        ),
+        (
+            QUERIES,
+            "export async function failMarkedPaymentCreationReservation(",
+            "\n}\n",
+            0x30ef_cc43_fec0_70d0,
+        ),
+        (
+            QUERIES,
+            "export async function recordPaymentProviderOperationPending(",
+            "\n}\n",
+            0x548e_e612_b952_925e,
+        ),
+        (
+            QUERIES,
+            "export async function recordRequestPaymentCreationClaim(",
+            "\n}\n",
+            0x7766_8e15_2213_bf2a,
+        ),
+        (
+            QUERIES,
+            "export async function markInlinePaymentDispatched(",
+            "\n}\n",
+            0x4074_b203_942f_4e6c,
+        ),
+        (
+            ORDER_QUERIES,
+            "export async function listPaymentOrderInputs(",
+            "\n}\n",
+            0x21a4_9d25_ef15_f7ea,
+        ),
+        (
+            AUTHENTICATION,
+            "export function decodeCardAuthenticationPolicy(",
+            "",
+            0x91e6_2faf_c689_a28a,
+        ),
+        (
+            STRIPE,
+            "      if (input.confirmationTokenId) {\n        const returnUrl",
+            "\n      }\n\n",
+            0x22a2_6cb1_09b9_7c42,
+        ),
+        (
+            STRIPE,
+            "    async createAgenticPaymentSession(",
+            "\n    },\n",
+            0x96f5_51b3_c90b_1123,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
 /// Every event a payment can have is folded or known to change nothing a buyer reads.
 #[test]
 fn every_event_of_a_payment_is_known() {
@@ -1581,9 +1854,8 @@ fn a_checkout_is_refused_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// The changes of these routes that are made here, and what the payment provider reports. Every other one is of a
-/// payment, a refund or a balance.
-const CHANGES: [&str; 10] = [
+/// The changes of these routes that are made here, and what the payment provider reports.
+const CHANGES: [&str; 12] = [
     "POST /api/marketplace/account/wallet-fundings",
     "POST /api/marketplace/account/wallet-fundings/{fundingId}/check",
     "POST /api/marketplace/account/wallet-fundings/{fundingId}/refunds",
@@ -1592,12 +1864,14 @@ const CHANGES: [&str; 10] = [
     "POST /api/marketplace/account/payment-methods/reconcile",
     "POST /api/marketplace/account/payment-methods/setup-sessions",
     "POST /api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile",
+    "POST /api/marketplace/account/payments",
+    "POST /api/marketplace/account/checkout/recover",
     "POST /api/marketplace/admin/refunds/{refundId}/resume",
     "POST /api/payments/provider/webhooks",
 ];
 
 #[test]
-fn the_changes_here_are_those_of_money_added_saved_methods_and_refunds_set_aside() {
+fn the_changes_here_are_all_that_an_account_makes_and_refunds_set_aside() {
     let rules = CONTEXT.mount.rules.iter();
     let changes = rules.filter(|rule| rule.method != Method::GET);
     let changes: Vec<String> = changes
@@ -1609,8 +1883,10 @@ fn the_changes_here_are_those_of_money_added_saved_methods_and_refunds_set_aside
     let asking: Vec<String> = asking
         .map(|(method, path)| format!("{method} {path}"))
         .collect();
-    assert_eq!(asking[..5], CHANGES[4..9]);
-    assert_eq!(asking[5..], CHANGES[..3]);
+    assert_eq!(asking[..4], CHANGES[4..8]);
+    assert_eq!(asking[4], CHANGES[10]);
+    assert_eq!(asking[5..8], CHANGES[..3]);
+    assert_eq!(asking[8..], CHANGES[8..10]);
     assert_eq!(
         FUNDING_ROUTES
             .matches("app.post(\"/wallet-fundings")
@@ -1624,6 +1900,7 @@ fn the_changes_here_are_those_of_money_added_saved_methods_and_refunds_set_aside
     );
     let offered: String = offered.split_whitespace().collect();
     assert_eq!(offered.matches(".post(\"/payment-methods/").count(), 5);
+    assert_eq!(offered.matches(".post(").count(), 7);
     let operators: String = REFUND_ROUTES.split_whitespace().collect();
     assert_eq!(operators.matches(".post(").count(), 1);
     assert!(operators.contains(".post(\"/refunds/:refundId/resume\""));
