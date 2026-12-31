@@ -1845,7 +1845,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLIENT,
             "async function recoverCheckoutInventoryWrite<",
             "\n}\n",
-            0xf18d_3921_3579_fc0b,
+            0x2480_da2f_cdfd_610b,
         ),
     ];
     let moved: Vec<String> = pins
