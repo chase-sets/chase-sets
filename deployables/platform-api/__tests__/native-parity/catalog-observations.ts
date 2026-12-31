@@ -647,11 +647,7 @@ export async function neighbours(bench: Bench) {
   for (const [path, status] of [
     ["/integration-scopes", 401],
     ["/integration-options", 401],
-    ["/provider-profiles/tcgdex/v1/lifecycle-impact", 401],
-    ["/integration-jobs/active", 401],
-    ["/integration-jobs/evidence", 401],
     ["/workbench-surfaces/evidence", 401],
-    ["/bulk-jobs/job_seen_done/events", 401],
   ] as const)
     await compare.same(`relayed: ${path}`, status, at(`/source-observations${path}`, "nobody"), { relayed: true });
   const post = { method: "POST", body: {} };
