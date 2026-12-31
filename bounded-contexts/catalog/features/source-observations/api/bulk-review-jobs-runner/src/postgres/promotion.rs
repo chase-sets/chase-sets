@@ -41,13 +41,9 @@ use tokio::time::{sleep, timeout};
 use tokio_postgres::types::{ToSql, Type};
 
 mod alone;
-<<<<<<< trial/detach-round-trips
 mod statements;
-pub use alone::keep_aliases;
-use statements::Statements;
-=======
 pub use alone::{OBSERVATION, keep_aliases, observation};
->>>>>>> 98b2bba98d
+use statements::Statements;
 #[cfg(test)]
 mod tests;
 
@@ -159,9 +155,8 @@ pub const PRINTS: &str = "SELECT print.catalog_item_id,
      WHERE print.catalog_item_id = ANY($1::text[])
      ORDER BY print.catalog_item_id ASC";
 
-<<<<<<< trial/detach-round-trips
 /// `resolveActiveCatalogId` of each table and key, in the order given.
-const ACTIVE: &str = "SELECT coalesce(
+pub const ACTIVE: &str = "SELECT coalesce(
          (SELECT blueprint_id FROM catalog_blueprints
           WHERE asked.of = 'catalog_blueprints' AND key = asked.key AND status = 'active' LIMIT 1),
          (SELECT category_id FROM catalog_categories
@@ -170,15 +165,6 @@ const ACTIVE: &str = "SELECT coalesce(
           WHERE asked.of = 'catalog_fields' AND key = asked.key AND status = 'active' LIMIT 1))
      FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS asked (of, key, place)
      ORDER BY asked.place";
-=======
-/// `resolveActiveCatalogId`
-pub const BLUEPRINT: &str = "SELECT blueprint_id FROM catalog_blueprints
-     WHERE key = $1 AND status = 'active' LIMIT 1";
-pub const CATEGORY: &str = "SELECT category_id FROM catalog_categories
-     WHERE key = $1 AND status = 'active' LIMIT 1";
-pub const FIELD: &str = "SELECT field_id FROM catalog_fields
-     WHERE key = $1 AND status = 'active' LIMIT 1";
->>>>>>> 98b2bba98d
 
 const OPERATION: &str = "SELECT gen_random_uuid()::text";
 /// The lock an append takes on what a repricing request may have reserved. A step takes it before
@@ -433,17 +419,8 @@ impl Records for Catalog<'_, '_> {
         open: bool,
     ) -> Result<Vec<(String, Value)>, Fault> {
         let binds: [&(dyn ToSql + Sync); 4] = [&of, &attribute, &value, &open];
-<<<<<<< trial/detach-round-trips
         let rows = self.read(ATTRIBUTED, &binds).await?;
-        let read = |row| {
-            let attributes: Option<Value> = get(row, 1)?;
-            Ok((get(row, 0)?, attributes.unwrap_or_else(|| json!({}))))
-        };
-        let read: Result<_, Error> = rows.iter().map(read).collect();
-=======
-        let rows = self.handler.rows(ATTRIBUTED, &binds).await?;
         let read: Result<_, Error> = rows.iter().map(attributes).collect();
->>>>>>> 98b2bba98d
         Ok(read?)
     }
 
@@ -539,22 +516,8 @@ impl Items for Catalog<'_, '_> {
             art,
         } = asked;
         let binds: [&(dyn ToSql + Sync); 5] = [&items, &provider, &item, &link, &art];
-<<<<<<< trial/detach-round-trips
         let rows = self.read(PRINTS, &binds).await?;
-        let read = |row| {
-            let art: Option<Value> = get(row, 3)?;
-            Ok(Print {
-                item: get(row, 0)?,
-                items: get(row, 1)?,
-                links: get(row, 2)?,
-                art: art.unwrap_or_default(),
-            })
-        };
-        let read: Result<_, Error> = rows.iter().map(read).collect();
-=======
-        let rows = self.handler.rows(PRINTS, &binds).await?;
         let read: Result<_, Error> = rows.iter().map(print).collect();
->>>>>>> 98b2bba98d
         Ok(read?)
     }
 }
@@ -585,27 +548,8 @@ impl Store for Catalog<'_, '_> {
     }
 
     async fn versions(&mut self, provider: &str) -> Result<Vec<Version>, Fault> {
-<<<<<<< trial/detach-round-trips
         let rows = self.read(VERSIONS, &[&small(provider)]).await?;
-        let mut versions = Vec::new();
-        for row in &rows {
-            versions.push(Version::read(Row {
-                provider: get(row, 0)?,
-                key: get(row, 1)?,
-                version: get(row, 2)?,
-                unit: get(row, 3)?,
-                lifecycle: get(row, 4)?,
-                is_active: get(row, 5)?,
-                profile: get(row, 6)?,
-                contract_unit: get(row, 7)?,
-                seal: get(row, 8)?,
-            })?);
-        }
-        Ok(versions)
-=======
-        let rows = self.handler.rows(VERSIONS, &[&small(provider)]).await?;
         rows.iter().map(version).collect()
->>>>>>> 98b2bba98d
     }
 
     async fn hold(&mut self) -> Result<(), Fault> {

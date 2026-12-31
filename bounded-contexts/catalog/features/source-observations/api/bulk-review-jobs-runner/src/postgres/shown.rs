@@ -3,8 +3,8 @@
 use super::{
     get,
     promotion::{
-        ATTRIBUTED, BLUEPRINT, CATEGORY, DRAFT, FIELD, HAVING, HOLDER, ITEM_HOLDERS, KEYED,
-        OBSERVATION, PRINTS, PRODUCT_HOLDERS, VERSIONS, attributes, observation, print, version,
+        ACTIVE, ATTRIBUTED, DRAFT, HAVING, HOLDER, ITEM_HOLDERS, KEYED, OBSERVATION, PRINTS,
+        PRODUCT_HOLDERS, VERSIONS, attributes, observation, print, version,
     },
     targets::{self, Asks},
 };
@@ -215,13 +215,13 @@ impl<A: Asks> Items for Lookups<'_, A> {
 impl<A: Asks> Ids for Lookups<'_, A> {
     type Error = A::Error;
 
-    async fn id(&mut self, table: Table, key: &str) -> Result<Option<String>, A::Error> {
-        let sql = match table {
-            Table::Blueprints => BLUEPRINT,
-            Table::Categories => CATEGORY,
-            Table::Fields => FIELD,
-        };
-        self.first(sql, &[(&key, Type::TEXT)]).await
+    async fn active(&mut self, keys: &[(Table, &str)]) -> Result<Vec<Option<String>>, A::Error> {
+        let (tables, keys): (Vec<_>, Vec<_>) =
+            keys.iter().map(|(table, key)| (table.name(), *key)).unzip();
+        let binds: [Bind<'_>; 2] = [(&tables, Type::TEXT_ARRAY), (&keys, Type::TEXT_ARRAY)];
+        let rows = self.0.ask(ACTIVE, &binds).await?;
+        let ids: Result<_, Error> = rows.iter().map(|row| get(row, 0)).collect();
+        Ok(ids?)
     }
 }
 
