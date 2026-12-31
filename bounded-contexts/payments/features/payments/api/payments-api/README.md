@@ -1,9 +1,9 @@
 # Payments API
 
-Thirteen reads of what an account pays, one of [how the platform is set up with Stripe](#how-stripe-is-set-up), [the start of a payment](#starting-a-payment), five changes of its saved methods
+Thirteen reads of what an account pays, [the start of a payment](#starting-a-payment), five changes of its saved methods
 and three of [the money it adds by card](#money-added-by-card), under `/api/marketplace/account`,
-[a refund that was set aside](#a-refund-that-was-set-aside) and what [Stripe reports](#what-stripe-reports) of
-payments, for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+[a refund that was set aside](#a-refund-that-was-set-aside), what [Stripe reports](#what-stripe-reports) of
+payments and [how the platform is set up with it](#how-stripe-is-set-up), for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same tables and events, so
 requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with `payments:writes` leaves the changes and the
 reports to the TypeScript API. One read and ten of the changes [ask Stripe](#what-asks-stripe), and only on a host

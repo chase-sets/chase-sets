@@ -191,11 +191,6 @@ impl Stripe {
         self.connect.as_ref()
     }
 
-    /// Whether its key moves real money.
-    pub fn is_live(&self) -> bool {
-        key_kind(&self.key).is_some_and(|kind| kind.is_live)
-    }
-
     /// The same account, with what its deliveries about payments are signed with.
     pub fn hearing_payments(self, payments: webhooks::Secrets) -> Self {
         Self {
