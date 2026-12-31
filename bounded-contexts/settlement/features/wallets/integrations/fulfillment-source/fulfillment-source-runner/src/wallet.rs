@@ -843,6 +843,42 @@ impl Wallet {
         self.settled(events)
     }
 
+    /// `PlaceSpendHold` in US dollars for the wallet credit a payment uses, without an expiry: as much of it as the
+    /// wallet can spend, and nothing when that is nothing. Nothing either for a payment whose hold was decided before,
+    /// whatever became of it.
+    pub fn place(&self, payment: &str, cents: i64, at: Option<&Value>) -> Result<Vec<Event>, Stop> {
+        let account = self.account.as_ref().ok_or(Stop::Poison)?;
+        if self.currency.as_deref() != Some(USD) || cents < 0 {
+            return Err(Stop::Poison);
+        }
+        let id = payment_hold(payment);
+        let held = cents.min(self.spendable_cents());
+        if held <= 0 || self.holds.iter().any(|hold| hold.id == id.as_str()) {
+            return self.settled(Vec::new());
+        }
+        let mut data = json!({
+            "accountId": account,
+            "holdId": id,
+            "paymentId": payment,
+            "amount": amount(held)?,
+            "currencyCode": USD,
+            "placedAt": timestamp(at)?,
+            "expiresAt": null,
+        });
+        if let Some(portions) = self.draw_unreserved(held)? {
+            data["prepaidPortions"] = portions;
+        }
+        self.settled(vec![(HOLD_PLACED, data)])
+    }
+
+    /// What the active hold on the wallet credit of a payment reserves, in cents.
+    pub fn held_for(&self, payment: &str) -> Result<i64, Stop> {
+        let id = payment_hold(payment);
+        let mut holds = self.holds.iter();
+        let hold = holds.find(|hold| hold.active && hold.id == id.as_str());
+        hold.map_or(Ok(0), |hold| signed_cents(&hold.amount).ok_or(Stop::Poison))
+    }
+
     /// `RetireSpendHold`: the hold of a payment that will never be made is released, or
     /// when none was placed yet, recorded so that none can be. Nothing when either has
     /// already happened.

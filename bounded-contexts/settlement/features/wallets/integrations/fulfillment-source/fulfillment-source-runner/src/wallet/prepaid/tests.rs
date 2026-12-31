@@ -745,3 +745,47 @@ fn added_funds_have_one_form() {
     let unknown = ("settlement.wallet.prepaid-moved.v1", json!({}));
     assert_eq!(stop(unknown), Some(Stop::Poison));
 }
+
+#[test]
+fn a_hold_for_a_payment_reserves_what_can_be_spent_and_the_oldest_lots_first() {
+    let own = "hold_balance_credit_pay_1";
+    let placed = |amount: &str, portions: &[(&str, &str)]| {
+        let (kind, data) = placed(own, amount, portions);
+        let mut data = with(data, json!({ "currencyCode": "usd" }));
+        if portions.is_empty() {
+            data.as_object_mut().unwrap().remove("prepaidPortions");
+        }
+        (kind, data)
+    };
+    let place = |cents| move |wallet: &Wallet| wallet.place("pay_1", cents, Some(&at(3)));
+    let both = [("wfp_1", "10.00"), ("wfp_2", "2.00")];
+    let held = Stream::new().decides(place(1200), &[placed("12.00", &both)]);
+    let wallet = fold(&held.0).unwrap();
+    assert_eq!(
+        (wallet.held_for("pay_1"), wallet.held_for("pay_2")),
+        (Ok(1200), Ok(0))
+    );
+    assert_eq!(wallet.spendable(), "68.00");
+    // The same payment is held for once, whatever it asks for now.
+    held.decides(place(5000), &[]);
+    // Never more than there is, and nothing of nothing.
+    let all = [("wfp_1", "10.00"), ("wfp_2", "20.00")];
+    let all = Stream::new().decides(place(9000), &[placed("80.00", &all)]);
+    let another = |wallet: &Wallet| wallet.place("pay_2", 1, Some(&at(4)));
+    all.decides(another, &[]);
+    Stream::new().decides(place(0), &[]);
+    // Without money added by card the hold says nothing of it.
+    let plain = Stream(vec![opened(), earned("5.00")]);
+    plain.decides(place(500), &[placed("5.00", &[])]);
+    // A payment that was given up is never held for.
+    let given_up =
+        |wallet: &Wallet| wallet.retire("acc_seller", "pay_1", "payment-released", Some(&at(3)));
+    let mut ended = Stream(vec![opened(), earned("5.00")]);
+    let retired = given_up(&fold(&ended.0).unwrap()).unwrap();
+    ended.0.extend(retired);
+    ended.decides(place(500), &[]);
+    let mut nobodys = Wallet::default();
+    assert_eq!(nobodys.place("pay_1", 1, Some(&at(3))), Err(Stop::Poison));
+    nobodys.record(&[opened()]).unwrap();
+    assert_eq!(nobodys.place("pay_1", 1, None), Ok(Vec::new()));
+}
