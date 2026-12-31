@@ -35,7 +35,7 @@ of `/ucp/v1` and `/ucp/mcp`. None of the routes here asks another server for any
 6. A token is looked up by its SHA-256. One that ends while its mandate is read is told as not active.
 7. Reading how far an attempt has come ends nothing. Where the history of the attempt cannot be read, the answer is
    503 `ambiguous`.
-8. A body of more than 1 MiB is 413, as for every route of the host.
+8. A body of more than 1 MiB is 413, and a change from another site's page 403, as for every route of the host.
 
 ## Database access
 

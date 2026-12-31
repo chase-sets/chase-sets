@@ -486,7 +486,9 @@ export async function revocations(bench: Bench) {
     sides.map((side) => [side, createAgentGrantRevocations(databases.on(side, "identity"), stores[side])]),
   ) as Readonly<Record<Side, ReturnType<typeof createAgentGrantRevocations>>>;
   for (const side of sides)
-    await revocations[side].activate(proof(capturedAt), by("usr_identity_deployment", "acc_identity_deployment"));
+    await revocations[side].activate(proof(capturedAt), by("usr_identity_deployment", "acc_identity_deployment"), {
+      revalidate: async () => proof(new Date().toISOString()),
+    });
   for (const which of ["leaving", "ended"] as const)
     await compare.same(`a grant once ends are recorded, ${which}`, 200, at(bench, of(grant[which])));
 
