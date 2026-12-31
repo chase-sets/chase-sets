@@ -308,11 +308,16 @@ pub async fn lock(session: &mut Session, key: &str) -> Result<(), Failure> {
 /// Who the store of this database is, in a transaction of its caller's. A new database is given an
 /// incarnation the first time.
 pub async fn identify(session: &mut Session, store_id: &str) -> Result<Consumer, Failure> {
+    let store = resident(session, store_id).await?;
+    let is_it = store.store_id == store_id;
+    is_it.then_some(store).ok_or(ANOTHER_STORE)
+}
+
+/// The same for an owner that may live in the database of another, whose name the store has then.
+/// `store_id` is only what a new database is called.
+pub async fn resident(session: &mut Session, store_id: &str) -> Result<Consumer, Failure> {
     execute(session, IDENTIFY, &[(&store_id as _, Type::TEXT)]).await?;
-    let identity = stored(session).await?;
-    identity
-        .filter(|identity| identity.store_id == store_id)
-        .ok_or(ANOTHER_STORE)
+    stored(session).await?.ok_or(ANOTHER_STORE)
 }
 
 /// The same in a transaction of its own.

@@ -239,7 +239,7 @@ pub async fn command(
 }
 
 /// `String(value ?? "").trim()`
-fn said(sent: &Value, name: &str) -> Result<String, Refused> {
+pub fn said(sent: &Value, name: &str) -> Result<String, Refused> {
     let text = coerce::text(sent.get(name));
     let text = text.ok_or_else(|| Refused(format!("{name} must be text.")))?;
     Ok(js::trim(&text).to_owned())

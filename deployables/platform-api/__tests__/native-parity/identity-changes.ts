@@ -7,10 +7,13 @@ import type { Subscribed } from "./freshness";
 import { attempts, names, whole } from "./identity-attempts";
 import { access, hub, keys, link } from "./identity-access";
 import { shops } from "./identity-accounts";
+import { strangers } from "./identity-commands";
 import { account, invitation, key, member, noted, sources } from "./identity-fixtures";
 import { invitations, members, users } from "./identity-members";
 import { agreed, all, cohort, one, places, shown, wanted } from "./identity-reads";
+import { complaint } from "./identity-reports";
 import { unread as unreadable } from "./payments-reads";
+import { chained } from "./pricing-configuration";
 
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "identity").query(sql, [...values]);
@@ -149,13 +152,25 @@ export async function changed(bench: Bench) {
     at(path, caller, { method: "PUT", body, headers });
   const relayed = { relayed: true };
   const profile = { name: "Nobody and Daughters", displayName: "Nobody's Cards" };
-  await compare.same("a profile that is changed", 200, put(one(accounts.owner), "owner", profile), relayed);
+  await compare.same("a profile that is changed", 200, put(one(accounts.owner), "owner", profile));
   await compare.same(
     "pages wanted another way",
     200,
     put(wanted, "owner", { colorMode: "light" }, { "Idempotency-Key": id("att", 1) }),
     relayed,
   );
+  // What somebody said last counts before it is applied.
+  const { native: soon } = await compare.same("pages wanted another way, at once", 200, at(wanted, "owner"));
+  compare.note("pages wanted another way, at once", soon.text.includes('"colorMode":"light"') ? null : "are as before");
+  const breaks = (from: string, to: string) =>
+    everywhere(bench, "UPDATE event_store_events SET event_type = $1 WHERE stream_id = $2 AND event_type = $3", [
+      `identity.user-preferences.${to}`,
+      `identity.user-preferences-${id("usr", 1)}`,
+      `identity.user-preferences.${from}`,
+    ]);
+  await breaks("updated", "renamed");
+  await unreadable(bench, "pages wanted in a way nobody can read", at(wanted, "owner"));
+  await breaks("renamed", "updated");
   const place = {
     label: "New",
     name: "Nobody",
@@ -177,10 +192,10 @@ export async function changed(bench: Bench) {
     `${members}/${member.wren}`,
     `${invitations}/${invitation.waiting}`,
   ];
-  await compare.same("a name that is changed", 200, put(own, "owner", person), relayed);
-  await compare.same("a role that is changed", 200, put(`${wren}/role`, "owner", { roleKey: "manager" }), relayed);
+  await compare.same("a name that is changed", 200, put(own, "owner", person));
+  await compare.same("a role that is changed", 200, put(`${wren}/role`, "owner", { roleKey: "manager" }));
   const cancel = at(`${asked}/cancel`, "owner", { method: "POST", body: {} });
-  await compare.same("an invitation that is cancelled", 200, cancel, relayed);
+  await compare.same("an invitation that is cancelled", 200, cancel);
   const quiet = `${keys}/${key["old, by its stream"]}`;
   const revoke = at(`${quiet}/revoke`, "owner", { method: "POST", body: {} });
   await compare.same("a key that is revoked", 200, revoke, relayed);
@@ -220,7 +235,7 @@ export async function changed(bench: Bench) {
   }
 
   // An account without a row is told from its stream at once.
-  await compare.same("a stranger's profile", 200, put(one(accounts.stranger), "stranger", profile), relayed);
+  await compare.same("a stranger's profile", 200, put(one(accounts.stranger), "stranger", profile));
   for (const path of [one(accounts.stranger), shown, all]) {
     const { native } = await compare.same(`${path} of a stream alone`, 200, at(path, "stranger"));
     compare.note(`${path} of a stream alone`, native.text.includes(profile.displayName) ? null : "is as it was");
@@ -253,12 +268,7 @@ export async function relayed(bench: Bench) {
     ["what came of another change", 200, at(`${attempts}?action=create`, "owner")],
     ["what came of a key", 200, at(`${attempts}?target=x&action=revoke-api-key`, "owner")],
     ["what came of a change, to nobody", 401, at(`${attempts}?action=create`, "nobody")],
-    ["an account that is made", 401, at(all, "nobody", post)],
-    ["an account that is suspended", 403, at(`${one(accounts.owner)}/suspend`, "stranger", post)],
-    ["a user who is suspended", 403, at(`${users}/${id("usr", 3)}/suspend`, "owner", post)],
-    ["a member who is let go", 404, at(`${members}/${member.nobody}/revoke`, "owner", post)],
-    ["an invitation that is declined", 404, at(`${invitations}/${invitation.nobody}/decline`, "owner", post)],
-    ["a badge that is given", 403, at(`${one(accounts.owner)}/badges`, "owner", post)],
+    ["an account that is closed", 403, at(`${one(accounts.owner)}/close`, "stranger", post)],
     ["pages wanted another way", 401, at(wanted, "nobody", { method: "PUT", body: {} })],
     ["a consent", 401, at(agreed, "nobody", post)],
     ["what is no part of an account", 404, at(`${one(accounts.owner)}/nothing`, "owner")],
@@ -278,10 +288,13 @@ export async function relayed(bench: Bench) {
 }
 
 /** Both sides have stored the same, and nothing personal is in what the native host tells others. */
-export async function stored({ compare, databases, fixture, hosts }: Bench) {
+export async function stored(bench: Bench) {
+  const { compare, databases, fixture, hosts } = bench;
   for (const [table, key] of [
     ["event_store_events", "global_position"],
     ["event_store_streams", "stream_id"],
+    ["event_configuration_store_identity", "store_id"],
+    ["identity_account_profile_report_attempts", "attempt_key"],
     ["identity_accounts", "account_id"],
     ["identity_api_key_secrets", "api_key_id"],
     ["identity_api_keys", "api_key_id"],
@@ -298,12 +311,23 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
+  // What was closed before memberships changed. A digest is of all before it.
+  const closed = ["identity", "marketplace"] as const;
+  for (const context of closed)
+    await compare.rows(
+      `the journals of ${context}`,
+      (side) => databases.on(side, context),
+      `SELECT concat_ws(' ', role, key, sequence, record::text) AS row
+        FROM event_configuration_guard_history ORDER BY role, key, sequence`,
+    );
+  await chained(bench, sides, closed);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/identity/accounts/{id}"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...names, ...shops, accounts.owner, "example.test"])
+    const told = [...names, ...shops, ...strangers, complaint, accounts.owner, "example.test"];
+    for (const secret of [...fixture.secrets, ...told])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }

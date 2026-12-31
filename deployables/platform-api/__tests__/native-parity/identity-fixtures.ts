@@ -1,6 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { resolveAgentOAuthScopedPermissions, resolveRolePermissions } from "@chase-sets/auth-context";
-import { createPostgresEventStore, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  initializeConfigurationConsumer,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Fixture } from "./bench";
@@ -125,6 +130,9 @@ export const platformAgent = "platform admin's agent";
 
 /** How many accounts have a row beside those of the callers. */
 export const listed = 57;
+
+/** What a store is called where grants are closed. Each host would make up its own. */
+export const storeIdentity = (storeId: "identity" | "marketplace") => ({ storeId, incarnation: "parity" });
 
 const enforcement = (n: number, reason: string) => ({
   enforcement: { version: 1, enforcementActionId: id("enf", n), reason, reference: null },
@@ -653,6 +661,8 @@ export async function seedIdentity(urls: ContextUrls): Promise<Fixture> {
   try {
     const db = api.pools.identity;
     for (const source of sources) await noteEvents(api.pools[source], source, noted + 1);
+    for (const store of ["identity", "marketplace"] as const)
+      await initializeConfigurationConsumer(api.pools[store], storeIdentity(store));
     const { callers, tokens } = await seedCallers(api.pools.auth, db);
     // It may change the account and not look at it.
     const managing = await seedAgent(db, 90, ["account:manage"], [1, accounts.owner, "owner"]);
