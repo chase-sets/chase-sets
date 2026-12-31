@@ -647,6 +647,7 @@ describe("structured logging", () => {
         DEPLOYMENT_ENVIRONMENT: "production",
         OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel.example.test",
         OTEL_EXPORTER_OTLP_HEADERS: "x-chase-sets-observability-token=writer-token",
+        LOG_EXPORT_QUEUE_SIZE: "1",
       }),
     );
 

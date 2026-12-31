@@ -560,6 +560,134 @@ pub async fn save(
     }
 }
 
+/// `invalidateAnonymousOwner`: a guest's setup goes no further once an account has its list. One that said
+/// nothing yet cannot begin to either.
+pub async fn take_over(
+    db: &Pool,
+    commits: &Commits,
+    context: &Context,
+    guest: &str,
+) -> Result<(), Said> {
+    let owner = Owner::anonymous(guest).ok_or(INVALID)?;
+    let account = named(&context.for_account_id, "acc_").ok_or(INVALID)?;
+    let change = Change {
+        owner,
+        context,
+        operation: json!({ "kind": "invalidate", "targetAccountId": account }),
+        receipt: None,
+    };
+    let made = change.make(db, commits, |now| match now.merged_into {
+        Some(taken_by) if taken_by == account => Ok(None),
+        Some(_) => Err(CONFLICTING),
+        None => Ok(Some(Next {
+            kind: INVALIDATED,
+            field: "mergedIntoAccountId",
+            state: account.into(),
+            audit: Value::Null,
+        })),
+    });
+    made.await.map(drop)
+}
+
+/// `resolveOrigin`, and `readReadiness` of the setup it accepts, which is null otherwise. Both are of one read,
+/// so they are of one revision. Shipping is turned on first for an account that waits for that.
+pub async fn resolve(
+    db: &Pool,
+    commits: &Commits,
+    seller: &str,
+    origin: &Value,
+    label: &str,
+) -> (Value, Value) {
+    let blocked = |fact: &str| (json!({ "status": "blocked", "fact": fact }), Value::Null);
+    let asked = json!({ "origin": origin, "labelPreference": label });
+    let owner = Owner::account(seller).or_else(|| Owner::anonymous(seller));
+    let (Some((origin, label)), Some(owner)) = (asked_setup(&asked), owner) else {
+        return blocked(CONFLICT);
+    };
+    match started(db, commits, owner).await {
+        Ok(None) => blocked(MISSING),
+        Ok(Some(row)) => resolved(&row, owner, &origin, label).unwrap_or_else(blocked),
+        Err(_) => blocked(UNREAD),
+    }
+}
+
+/// What a setup that cannot be used is blocked by.
+const CONFLICT: &str = "conflicting";
+const STALE: &str = "stale";
+const UNREAD: &str = "unavailable";
+
+/// `loadStarted`
+async fn started(db: &Pool, commits: &Commits, owner: Owner<'_>) -> Result<Option<Row>, Said> {
+    let rows = all(db, LATEST, &[Bind::Text(&owner.stream())]).await;
+    let rows = rows.map_err(|why| {
+        tracing::warn!("a shipping setup could not be read: {}", why.0);
+        UNAVAILABLE
+    })?;
+    let Some(row) = rows.into_iter().next() else {
+        return Ok(None);
+    };
+    let is_due = match awaiting(owner, &told(&row, owner).ok_or(UNAVAILABLE)?) {
+        Some(account) => is_active(db, account).await.ok_or(UNAVAILABLE)?,
+        None => false,
+    };
+    if !is_due {
+        return Ok(Some(row));
+    }
+    // Nothing is asked for but what every change does first.
+    let change = Change {
+        owner,
+        context: &by_the_system(),
+        operation: Value::Null,
+        receipt: None,
+    };
+    change.make(db, commits, |_| Ok(None)).await.map(Some)
+}
+
+/// Whether what is stored is what a seller says now, and which labels they can make with it.
+fn resolved(
+    row: &Row,
+    owner: Owner<'_>,
+    origin: &Value,
+    label: &str,
+) -> Result<(Value, Value), &'static str> {
+    let (state, recorded_at) = decoded(row, owner).ok_or(UNREAD)?;
+    let setup = state.setup.as_ref().ok_or(MISSING)?;
+    if state.merged_into.is_some() {
+        return Err(STALE);
+    }
+    if setup.origin != *origin || setup.preference != label {
+        return Err(CONFLICT);
+    }
+    let known = PREFERENCES.iter().position(|known| *known == label);
+    let fact = match state.support.zip(known) {
+        None => Some(MISSING),
+        Some((support, known)) => (!support[known]).then_some(UNREAD),
+    };
+    let dimension = |reason: &str| match fact {
+        None => json!({ "status": "ready", "reason": "ready" }),
+        Some(fact) => json!({ "status": "blocked", "reason": reason, "fact": fact }),
+    };
+    let key = json!({
+        "owner": owner.told(),
+        "shipFromLocationId": setup.location,
+        "labelPreference": label,
+    });
+    let origin = json!({
+        "status": "accepted",
+        "key": key,
+        "sourceRevision": state.revision,
+        "sourceTimestamp": recorded_at,
+    });
+    let readiness = json!({
+        "schemaVersion": "fulfillment.seller-checkout-readiness.v1",
+        "label": dimension("label-not-ready"),
+        "provider": dimension("provider-not-ready"),
+        "sourceRevision": state.revision,
+        "sourceTimestamp": recorded_at,
+    });
+    Ok((origin, readiness))
+}
+
 /// `parseShippingSetup`
 fn asked_setup(body: &Value) -> Option<(Value, &'static str)> {
     let asked = closed(Some(body), &["origin", "labelPreference"])?;
@@ -1008,6 +1136,53 @@ mod tests {
         };
         assert_eq!(status("support", Value::Null), Some(json!("missing")));
         assert_eq!(status("setup", Value::Null), None);
+    }
+
+    #[test]
+    fn a_seller_can_use_the_setup_they_saved_and_no_other() {
+        let of = |kind: &str, payload: Value, owner| {
+            let row = json!({
+                "current_version": "3", "stream_version": "3",
+                "recorded_at": "2026-12-01T00:00:00.000Z", "event_type": kind, "payload": payload,
+            });
+            let (origin, label) = asked_setup(&asked()).unwrap();
+            resolved(row.as_object().unwrap(), owner, &origin, label)
+        };
+        let (origin, readiness) = of(SETUP, saved(), OWNER).unwrap();
+        assert_eq!(
+            js::stringify(&origin),
+            r#"{"status":"accepted","key":{"owner":{"kind":"account","accountId":"acc_1"},"shipFromLocationId":"sfl_1","labelPreference":"seller-label-later"},"sourceRevision":3,"sourceTimestamp":"2026-12-01T00:00:00.000Z"}"#
+        );
+        let blocked = |readiness: &Value, fact: &str| {
+            let of = |reason| json!({ "status": "blocked", "reason": reason, "fact": fact });
+            assert_eq!(readiness["label"], of("label-not-ready"));
+            assert_eq!(readiness["provider"], of("provider-not-ready"));
+            assert_eq!(readiness["sourceRevision"], 3.0);
+        };
+        blocked(&readiness, "unavailable");
+        let mut unsupported = saved();
+        unsupported["state"]["support"] = Value::Null;
+        blocked(&of(SETUP, unsupported, OWNER).unwrap().1, "missing");
+        let mut enabled = saved();
+        enabled["state"]["support"]["seller-label-later"] = json!("enabled");
+        let ready = of(SETUP, enabled, OWNER).unwrap().1;
+        assert_eq!(
+            ready["label"],
+            json!({ "status": "ready", "reason": "ready" })
+        );
+        assert_eq!(ready["provider"], ready["label"]);
+
+        let mut moved = saved();
+        for path in ["/state/setup/origin/city", "/operation/setup/origin/city"] {
+            *moved.pointer_mut(path).unwrap() = json!("Dallas");
+        }
+        assert_eq!(of(SETUP, moved, OWNER), Err(CONFLICT));
+        let mut unsaid = revoked();
+        unsaid["state"]["setup"] = Value::Null;
+        assert_eq!(of(SUPPORT, unsaid, OWNER), Err(MISSING));
+        let guest = Owner::Anonymous("anon_1");
+        assert_eq!(of(INVALIDATED, invalidated(), guest), Err(STALE));
+        assert_eq!(of(SETUP, saved(), guest), Err(UNREAD));
     }
 
     /// Whom the TypeScript API turns shipping on for, if the account is active.

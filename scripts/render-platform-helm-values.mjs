@@ -661,7 +661,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 export const nativeApiContexts = {
   catalog: ["marketplace"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
-  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
+  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity", "fulfillment", "settlement"],
   collections: ["catalog"],
   "commercial-terms": [],
   "customer-feedback": [],
@@ -698,7 +698,15 @@ export const manualSyncRoutes = [
 ].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
+  // The photos of a listing. Making one takes more memory than this host has, so they wait for a larger limit.
+  "POST /api/marketplace/account/listings/{id}/photos",
+  "POST /api/marketplace/account/listings/{id}/photos/{photoId}/replace",
+  "GET /api/marketplace/account/listings/{id}/photos/{photoId}/jpeg",
   ...manualSyncRoutes,
+  // From which places a new connection sells. Tried in previews first.
+  "POST /api/channels/connections/{id}/activate",
+  // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
+  "POST /api/channels/connections/{id}/disconnect",
   "catalog:writes",
   "checkout:writes",
   "commercial-terms:writes",
@@ -749,7 +757,7 @@ const nativeApiContextSettings = {
   notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
   ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
-  payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+  payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
 /** The setting that says where a context's database is, or the platform's own. */

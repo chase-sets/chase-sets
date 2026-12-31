@@ -519,9 +519,11 @@ Auth keeps of it.
    in the same time. A list that names a policy all the same registers nobody.
 11. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
    does not fit what is there is 409 as well.
-12. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
-   that they sign in with codes, and that they sign in with no passkey any more are one event each, stored where it is
-   not so yet. The last of these is the system's and switches nothing off for the person.
+12. What somebody is reached by, whether it was confirmed and when, and whether they proved any of it themselves, is
+   read from their own stream. Auth records a proof as the system, so a confirmation that names anybody else was made by
+   an operator and is no proof. That a number is theirs, that they sign in with codes, and that they sign in with no
+   passkey any more are one event each, stored where it is not so yet. The last of these is the system's and switches
+   nothing off for the person.
 13. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
    the membership and the attempt, all as they were at one moment. It is nothing where one of them does not agree with
    the others, whatever the reason. Without an attempt the person is whoever registered with the address, or has it in

@@ -242,6 +242,11 @@ export async function firstProofs(bench: Bench) {
     const { native } = await lets(bench, name, attempt, door);
     compare.note(name, native.text.includes(isFirst) ? null : "does not tell of it");
     await again(bench, name, attempt);
+
+    const stated = await known(bench, { ...unproven, address: true, saidBy: "an operator" });
+    const title = `an invitation as a first proof of what an operator confirmed, ${door}`;
+    const answers = await lets(bench, title, by(await invite(bench, stated), stated.password), door);
+    compare.note(title, answers.native.text.includes(isFirst) ? null : "does not tell of it");
   }
   // From a sign-in of their own it ends nothing.
   const inside = await known(bench, unproven);

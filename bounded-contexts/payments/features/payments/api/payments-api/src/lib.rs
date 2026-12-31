@@ -17,6 +17,7 @@ mod funding;
 mod incumbent_tests;
 mod keeping;
 mod methods;
+mod mode;
 mod orders;
 mod payments;
 #[cfg(feature = "native-postgres")]
@@ -26,10 +27,20 @@ mod removed;
 mod resumed;
 mod routes;
 mod setups;
+mod starts;
 mod waiting;
 mod webhook;
 
-pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, SETUPS, WEBHOOK};
+/// What an operator does about refunds that wait, which Settlement's routes offer.
+pub mod reviewing {
+    pub use crate::funding::{
+        books::Halt,
+        reviewed::{Outcome, Reviewer, Waiting},
+    };
+}
+
+pub use mode::is_told_here;
+pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, MODE, WEBHOOK};
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};
