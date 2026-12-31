@@ -176,11 +176,11 @@ macro_rules! in_turn {
 }
 
 /// For a pass, every seller's.
-pub(crate) const DUE: &str = in_turn!("", "");
+pub const DUE: &str = in_turn!("", "");
 
 /// For a job that has no list of its own yet, those of the seller `$3`, and what Stripe
 /// calls each.
-pub(crate) const DUE_FOR: &str = in_turn!(
+pub const DUE_FOR: &str = in_turn!(
     ", provider_payout_reference",
     "
            AND account_id = $3"
@@ -188,7 +188,7 @@ pub(crate) const DUE_FOR: &str = in_turn!(
 
 /// The payout that names this one of Stripe's (`getPayoutByProviderPayoutReference`), and
 /// where to ask about it.
-pub(crate) const BY_REFERENCE: &str = "SELECT page.payout_id, readiness.provider_reference
+pub const BY_REFERENCE: &str = "SELECT page.payout_id, readiness.provider_reference
      FROM settlement_payout_pages AS page
      LEFT JOIN settlement_payout_readiness_pages AS readiness ON readiness.account_id = page.account_id
      WHERE page.provider_payout_reference = $1";
@@ -196,7 +196,7 @@ pub(crate) const BY_REFERENCE: &str = "SELECT page.payout_id, readiness.provider
 /// How many units a job has and how many of them ended, how many of those moved a payout
 /// on, left it as it was or asked nothing, and what the failed ones say
 /// (`payoutReconciliationParentUpdateFromWorkUnits`).
-pub(crate) const UNITS: &str = "SELECT COUNT(*),
+pub const UNITS: &str = "SELECT COUNT(*),
        COUNT(*) FILTER (WHERE ended),
        COUNT(*) FILTER (WHERE ended AND result->>'status' = 'reconciled')::integer,
        COUNT(*) FILTER (WHERE ended AND result->>'status' = 'ignored')::integer,
@@ -212,7 +212,7 @@ pub(crate) const UNITS: &str = "SELECT COUNT(*),
 
 /// Takes one payout for longer than a pass lasts, if it is still to be checked and nobody
 /// else has it, and reads where to ask about it. This is its turn.
-pub(crate) const CLAIM: &str = concat!(
+pub const CLAIM: &str = concat!(
     "WITH claimed AS (
        INSERT INTO settlement_work_claims (
          work_kind,
@@ -244,7 +244,7 @@ pub(crate) const CLAIM: &str = concat!(
 
 /// `claimPayoutProviderAttempt`: nobody else sends anything for the payout, or returns its
 /// money, until this runs out.
-pub(crate) const HOLD: &str = "INSERT INTO settlement_work_claims (
+pub const HOLD: &str = "INSERT INTO settlement_work_claims (
        work_kind,
        entity_id,
        owner_id,
@@ -268,7 +268,7 @@ pub(crate) const HOLD: &str = "INSERT INTO settlement_work_claims (
      WHERE settlement_work_claims.claim_expires_at <= now()";
 
 /// `renewPayoutProviderAttempt`.
-pub(crate) const RENEW: &str = "UPDATE settlement_work_claims
+pub const RENEW: &str = "UPDATE settlement_work_claims
      SET claim_expires_at = now() + INTERVAL '2 minutes',
          updated_at = now()
      WHERE work_kind = 'payout-provider-attempt'
@@ -277,7 +277,7 @@ pub(crate) const RENEW: &str = "UPDATE settlement_work_claims
        AND claim_expires_at > now()";
 
 /// `releasePayoutProviderAttempt`.
-pub(crate) const RELEASE: &str = "UPDATE settlement_work_claims
+pub const RELEASE: &str = "UPDATE settlement_work_claims
      SET claim_expires_at = now(),
          updated_at = now()
      WHERE work_kind = 'payout-provider-attempt'
@@ -286,7 +286,7 @@ pub(crate) const RELEASE: &str = "UPDATE settlement_work_claims
        AND claim_expires_at > now()";
 
 /// `isPayoutProviderAttemptHeldByAnother`.
-pub(crate) const HELD: &str = "SELECT 1
+pub const HELD: &str = "SELECT 1
      FROM settlement_work_claims
      WHERE work_kind = 'payout-provider-attempt'
        AND entity_id = $1
@@ -296,7 +296,7 @@ pub(crate) const HELD: &str = "SELECT 1
 /// What the payouts are worth that a person is still asked about, each until it is settled
 /// and for a week after it was last asked about. One that failed here and was paid at Stripe
 /// may be settled by its page.
-pub(crate) const UNDER_REVIEW: &str = concat!(
+pub const UNDER_REVIEW: &str = concat!(
     "SELECT COALESCE(SUM(net_amount), 0.00)::text
      FROM settlement_payout_pages
      JOIN (
@@ -312,12 +312,12 @@ pub(crate) const UNDER_REVIEW: &str = concat!(
 );
 
 /// Keeps others from appending to a stream until the transaction ends.
-pub(crate) const LOCK: &str =
+pub const LOCK: &str =
     "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
 
 /// `listSettlementProviderOperationsForPayout`, of what this job reads, and whether each was
 /// changed so lately that Stripe may still get it (`UNANSWERED_TRANSFER_SETTLES_AFTER_MS`).
-pub(crate) const OPERATIONS: &str = "SELECT
+pub const OPERATIONS: &str = "SELECT
        operation_key,
        operation_kind,
        idempotency_key,
@@ -330,7 +330,7 @@ pub(crate) const OPERATIONS: &str = "SELECT
      ORDER BY created_at ASC, operation_key ASC";
 
 /// `recordSettlementProviderOperationPending`.
-pub(crate) const PENDING: &str = "INSERT INTO settlement_provider_operations (
+pub const PENDING: &str = "INSERT INTO settlement_provider_operations (
        operation_key,
        provider_name,
        operation_kind,
@@ -356,7 +356,7 @@ pub(crate) const PENDING: &str = "INSERT INTO settlement_provider_operations (
          updated_at = EXCLUDED.updated_at";
 
 /// `recordSettlementProviderOperationSucceeded`.
-pub(crate) const SUCCEEDED: &str = "UPDATE settlement_provider_operations
+pub const SUCCEEDED: &str = "UPDATE settlement_provider_operations
      SET status = 'succeeded',
          provider_object_reference = $2,
          error_message = NULL,
@@ -365,7 +365,7 @@ pub(crate) const SUCCEEDED: &str = "UPDATE settlement_provider_operations
      WHERE operation_key = $1";
 
 /// `recordSettlementProviderOperationFailed`.
-pub(crate) const FAILED: &str = "UPDATE settlement_provider_operations
+pub const FAILED: &str = "UPDATE settlement_provider_operations
      SET status = 'failed',
          error_message = $2,
          completed_at = $3::text::timestamptz,
@@ -376,7 +376,7 @@ pub(crate) const FAILED: &str = "UPDATE settlement_provider_operations
 /// Keeps what a person is asked about a payout: one row for each reason, under the key that
 /// the incumbent looks for before it reports the reason again (`recordOperation`). One that
 /// was answered is asked again (`reopenSettlementProviderOperation`).
-pub(crate) const REVIEW: &str = "INSERT INTO settlement_provider_operations (
+pub const REVIEW: &str = "INSERT INTO settlement_provider_operations (
        operation_key,
        provider_name,
        operation_kind,
@@ -403,7 +403,7 @@ pub(crate) const REVIEW: &str = "INSERT INTO settlement_provider_operations (
 
 /// Closes what a person was asked about a payout for one of these reasons, or for one that
 /// starts like `$5` (`closeAnsweredReviews`).
-pub(crate) const ANSWERED: &str = "UPDATE settlement_provider_operations
+pub const ANSWERED: &str = "UPDATE settlement_provider_operations
      SET status = 'succeeded',
          provider_object_reference = $2,
          error_message = NULL,
@@ -418,7 +418,7 @@ pub(crate) const ANSWERED: &str = "UPDATE settlement_provider_operations
        )";
 
 /// `recordSettlementProviderIdempotencyKey`.
-pub(crate) const KEY: &str = "INSERT INTO settlement_provider_idempotency_keys (
+pub const KEY: &str = "INSERT INTO settlement_provider_idempotency_keys (
        operation_key,
        provider_name,
        operation_kind,
@@ -437,7 +437,7 @@ pub(crate) const KEY: &str = "INSERT INTO settlement_provider_idempotency_keys (
          idempotency_key = EXCLUDED.idempotency_key";
 
 /// `listActivePayoutIdsInUtcMonth`.
-pub(crate) const BASELINE: &str = "SELECT requested.payload ->> 'payoutId' AS payout_id
+pub const BASELINE: &str = "SELECT requested.payload ->> 'payoutId' AS payout_id
      FROM event_store_events requested
      WHERE requested.event_type = 'settlement.payout.requested'
        AND requested.payload ->> 'accountId' = $1
@@ -453,7 +453,7 @@ pub(crate) const BASELINE: &str = "SELECT requested.payload ->> 'payoutId' AS pa
      ORDER BY payout_id ASC";
 
 /// `recordSettlementReconciliationRun`.
-pub(crate) const RUN: &str = "INSERT INTO settlement_reconciliation_runs (
+pub const RUN: &str = "INSERT INTO settlement_reconciliation_runs (
        reconciliation_run_id,
        kind,
        checked_count,

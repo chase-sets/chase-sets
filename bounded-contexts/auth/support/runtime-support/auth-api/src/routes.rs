@@ -1,38 +1,91 @@
-//! The routes themselves: who may call each, and the read behind it.
+//! The routes themselves: who may call each, and what is behind it.
 //! `session-routes.ts`, `passkey-routes.ts`, `password-routes.ts` and `social-login-routes.ts` in
 //! `support/api-support`.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, passkeys, passwords,
+    FORBIDDEN, NAME, SIGNED_OUT,
+    changes::{self, Changes, Command, Ended, Refused},
+    current, passkeys, passwords,
     providers::{self, Providers},
     sessions,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
-    Refusals, Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
+use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::Pool;
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub const CURRENT: &str = "/api/auth/session";
+pub const CURRENT_STAFF: &str = "/api/auth/admin/session";
 const SESSIONS: &str = "/api/auth/sessions";
 const SESSION: &str = "/api/auth/sessions/{id}";
+const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
+const SWITCH: &str = "/api/auth/sessions/{id}/switch-account";
+pub const SIGN_OUT: &str = "/api/auth/sign-out";
 const PASSKEYS: &str = "/api/auth/passkeys";
 const PASSWORD: &str = "/api/auth/password";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
+
+/// Where Auth looks for the grants of agents.
+const IDENTITY: &str = "identity";
+/// What says who somebody is.
+const WHO: Waits = Waits::On(&[
+    "auth-session-projection",
+    "auth-identity-membership-projection",
+    "auth-identity-user-projection",
+]);
 
 /// What the sign-ins need. It is looked at behind the wait, and refused without a code, so no rule
 /// names it.
 pub const NEEDED: &str = "security.manage";
 
 const fn read(path: &'static str, waits: Waits) -> Rule {
+    signed_in(Method::GET, path, waits)
+}
+
+const fn write(path: &'static str) -> Rule {
+    signed_in(Method::POST, path, Waits::None)
+}
+
+const fn signed_in(method: Method, path: &'static str, waits: Waits) -> Rule {
     Rule {
-        method: Method::GET,
+        method,
         path,
         access: Access::SignedIn,
         refusals: Refusals {
             signed_out: Some(SIGNED_OUT),
+            forbidden: None,
+        },
+        waits,
+    }
+}
+
+/// For whoever holds the token of a sign-in, even somebody it does not let in any more. The handler refuses.
+const fn known_or_not(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Optional,
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: None,
+        },
+        waits: Waits::None,
+    }
+}
+
+/// For anybody. The answer itself says who it is that asks.
+const fn open(path: &'static str, waits: Waits) -> Rule {
+    Rule {
+        method: Method::GET,
+        path,
+        access: Access::Open,
+        refusals: Refusals {
+            signed_out: None,
             forbidden: None,
         },
         waits,
@@ -124,29 +177,27 @@ pub static CONTEXT: Context = Context {
         rules: &[
             read(SESSIONS, Waits::All),
             read(SESSION, Waits::On(&["auth-session-projection"])),
+            write(REVOKE),
+            write(SWITCH),
+            known_or_not(SIGN_OUT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
-            Rule {
-                method: Method::GET,
-                path: PROVIDERS,
-                access: Access::Open,
-                refusals: Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
-                waits: Waits::All,
-            },
+            open(CURRENT, WHO),
+            open(CURRENT_STAFF, WHO),
+            open(PROVIDERS, Waits::All),
         ],
         relayed: &[],
         projections: PROJECTIONS,
     },
-    reads: &[],
+    reads: &[IDENTITY, changes::MARKETPLACE],
     settings: providers::SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    actors: Actors,
+    marketplace: Pool,
     providers: Providers,
 }
 
@@ -154,6 +205,8 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            actors: Actors::new(hosted.database(NAME), hosted.database(IDENTITY)),
+            marketplace: hosted.database(changes::MARKETPLACE),
             providers: Providers::of(hosted),
         }
     }
@@ -181,8 +234,15 @@ impl Routes {
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
-        if rule.path == PROVIDERS {
-            return Ok(self.providers.told());
+        match rule.path {
+            PROVIDERS => return Ok(self.providers.told()),
+            CURRENT => return current::anybody(&self.actors, &call.headers).await,
+            CURRENT_STAFF => {
+                let told = current::staff(&self.actors, &call.headers).await;
+                return told.map(unkept);
+            }
+            SIGN_OUT => return self.sign_out(call, acting).await,
+            _ => {}
         }
         let caller = call.signed_in()?;
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
@@ -203,9 +263,92 @@ impl Routes {
         match rule.path {
             SESSIONS => sessions::all(&self.db, whose, &call.query).await,
             SESSION => sessions::one(&self.db, whose, call.params.get("id")).await,
+            REVOKE | SWITCH => {
+                let id = call.params.get("id").to_owned();
+                let Some(row) = sessions::found(&self.db, whose, &id).await? else {
+                    return Ok(sessions::missing());
+                };
+                let of = row.get("user_id").and_then(Value::as_str);
+                let of = of.ok_or_else(|| Failed("a sign-in of nobody".into()))?;
+                answered(self.change(rule.path, (&id, of), call).await)
+            }
             _ => Err(unhandled()),
         }
     }
+
+    /// An agent and a guest at checkout act without a sign-in of their own. One whose person can no longer act lets
+    /// nobody in, and still ends.
+    async fn sign_out(&self, call: Call, acting: Option<Acting>) -> Result<Answer, Failed> {
+        let is_agent = acting.as_ref().is_some_and(|it| it.grant_id.is_some());
+        let (id, context) = if let Some(id) = acting.and_then(|it| it.session_id) {
+            (id, context(&call)?)
+        } else {
+            let own = match is_agent {
+                true => None,
+                false => {
+                    let held = Credentials::of(&call.headers);
+                    let own = self.actors.own_session(&held).await;
+                    own.map_err(|why| Failed(why.to_string()))?
+                }
+            };
+            let Some(own) = own else {
+                let body = json!({ "error": SIGNED_OUT });
+                return Ok(Answer::new(StatusCode::UNAUTHORIZED, body));
+            };
+            (own.id.clone(), changes::context_of(own))
+        };
+        let changes = self.changes(&call, context);
+        answered(changes.carry_out(&id, Command::Revoke).await)
+    }
+
+    /// The body is read after whose sign-in it is.
+    async fn change(
+        &self,
+        path: &str,
+        (id, of): (&str, &str),
+        mut call: Call,
+    ) -> Result<Answer, Ended> {
+        let body = std::mem::replace(&mut call.body, Body::empty());
+        let changes = self.changes(&call, context(&call)?);
+        if path == REVOKE {
+            return changes.carry_out(id, Command::Revoke).await;
+        }
+        let body = match body.read().await {
+            Ok(body) => coerce::parse(&body).filter(|body| !body.is_null()),
+            Err(unread) => return Ok(unread),
+        };
+        let body = body.ok_or_else(|| Failed("a body that says nothing".into()))?;
+        let account = &body["accountId"];
+        // The list a sign-in began with may name an account they have left since.
+        if let Some(asked) = account.as_str().filter(|asked| !asked.is_empty()) {
+            let is_member = self.actors.is_member(of, asked).await;
+            if !is_member.map_err(|why| Failed(why.to_string()))? {
+                return Err(Ended::Refused(Refused::AccountUnavailable));
+            }
+        }
+        changes.carry_out(id, Command::Switch(account)).await
+    }
+
+    fn changes<'a>(
+        &'a self,
+        call: &'a Call,
+        context: chase_sets_event_store::Context,
+    ) -> Changes<'a> {
+        Changes {
+            db: &self.db,
+            marketplace: &self.marketplace,
+            context,
+            commits: &call.commits,
+        }
+    }
+}
+
+fn context(call: &Call) -> Result<chase_sets_event_store::Context, Failed> {
+    Ok(changes::context(call.signed_in()?, call.trace.clone()))
+}
+
+fn answered(ended: Result<Answer, Ended>) -> Result<Answer, Failed> {
+    ended.or_else(Ended::answer)
 }
 
 /// What is told to a person's own session alone. No cache keeps it.
@@ -235,7 +378,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Caller, Commits, Limits, Query};
     use http::HeaderMap;
     use std::{collections::HashMap, time::Duration};
 
@@ -252,7 +395,9 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = HashMap::from([(NAME, pool.clone())]);
+        let databases = [NAME, IDENTITY, changes::MARKETPLACE].map(|name| (name, pool.clone()));
+        let databases = HashMap::from(databases);
+        let signed_in = HeaderValue::from_static("chase_sets_session=somebody");
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));
         let call = Call {
             caller: Some(Caller {
@@ -263,7 +408,7 @@ mod tests {
             }),
             params: rule.params(rule.path),
             query: Query::parse(None),
-            headers: HeaderMap::new(),
+            headers: HeaderMap::from_iter([(header::COOKIE, signed_in)]),
             body: Body::empty(),
             trace: None,
             commits: Commits::default(),
@@ -296,7 +441,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_without_the_permission_is_refused_before_anything_is_read() {
-        for path in [SESSIONS, SESSION] {
+        for path in [SESSIONS, SESSION, REVOKE, SWITCH] {
             let mut rules = CONTEXT.mount.rules.iter();
             let rule = rules.find(|rule| rule.path == path).unwrap();
             for permissions in [&[][..], &["accounts.manage"]] {
@@ -305,6 +450,27 @@ mod tests {
                 assert_eq!(told.body.to_string(), r#"{"error":"Forbidden."}"#);
             }
             assert!(answered(rule, &[NEEDED], None).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn whoever_has_a_sign_in_may_sign_out() {
+        let mut rules = CONTEXT.mount.rules.iter();
+        let rule = rules.find(|rule| rule.path == SIGN_OUT).unwrap();
+        let acting = |grant: Option<&str>| {
+            owner().map(|acting| Acting {
+                session_id: None,
+                grant_id: grant.map(str::to_owned),
+                ..acting
+            })
+        };
+        let agent = answered(rule, &[], acting(Some("upa_1"))).await.unwrap();
+        assert_eq!(agent.status, StatusCode::UNAUTHORIZED);
+        let told = r#"{"error":"Authentication required."}"#;
+        assert_eq!(agent.body.to_string(), told);
+        // The others got as far as the database, which is not there: a guest and nobody may hold a token.
+        for acting in [owner(), acting(None), None] {
+            assert!(answered(rule, &[], acting).await.is_err());
         }
     }
 

@@ -199,12 +199,12 @@ fn what_stripe_calls_it_is_recorded_once() {
     let new = read([]);
     let first = facts(json!("tr_1"), null.clone(), null.clone());
     let event = (PROVIDER_REFERENCES_RECORDED, first);
-    assert_eq!(new.referenced("tr_1", None, None, AT), Some(event));
+    assert_eq!(new.referenced(Some("tr_1"), None, None, AT), Some(event));
     let known = read([referenced(json!("tr_1"), null.clone(), null.clone())]);
-    assert_eq!(known.referenced("tr_1", None, None, AT), None);
+    assert_eq!(known.referenced(Some("tr_1"), None, None, AT), None);
     let then = facts(json!("tr_1"), json!("po_1"), json!("pending"));
     let event = (PROVIDER_REFERENCES_RECORDED, then);
-    let told = known.referenced("tr_1", Some("po_1"), Some("pending"), AT);
+    let told = known.referenced(Some("tr_1"), Some("po_1"), Some("pending"), AT);
     assert_eq!(told, Some(event));
     let sent = read([sent()]);
     for (payout, status, new) in [
@@ -214,7 +214,7 @@ fn what_stripe_calls_it_is_recorded_once() {
         (Some("po_1"), Some("paid"), true),
         (Some("po_2"), None, true),
     ] {
-        let told = sent.referenced("tr_1", payout, status, AT);
+        let told = sent.referenced(Some("tr_1"), payout, status, AT);
         assert_eq!(told.is_some(), new, "{payout:?} {status:?}");
     }
 }
@@ -285,7 +285,7 @@ fn sent_with(payout: &str) -> Fact {
 fn what_is_recorded_of_a_payout_is_what_its_history_says_next() {
     let new = read([]);
     let events: Vec<_> = new
-        .referenced("tr_1", Some("po_1"), Some("paid"), AT)
+        .referenced(Some("tr_1"), Some("po_1"), Some("paid"), AT)
         .into_iter()
         .collect();
     let named = new.clone().after(&events).unwrap();
@@ -925,9 +925,9 @@ mod native {
     use super::{read, unix};
     use crate::postgres::{
         ASKING, CATCHING_UP, Error, Fault, JobPass, KEPT_ACCOUNTS, PayoutReconciliation, Reason,
-        RequestedPayouts, SENDING, STARTING, Settled, Tally, payout::*, requested, sql,
+        RequestedPayouts, SENDING, STARTING, Settled, Tally, payout::*, requested,
     };
-    use crate::*;
+    use crate::{records::*, *};
     use chase_sets_projection_runner::postgres::lane::{DurableJobStatus, Jobs, Lane, Record};
     use chase_sets_settlement_wallet_funding_source_runner::postgres::CaughtUp;
     use serde_json::{Value, json};

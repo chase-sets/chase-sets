@@ -33,6 +33,7 @@ mod routes;
 mod shapes;
 mod user_commands;
 mod users;
+mod wallet;
 
 pub use history::operates;
 pub use routes::CONTEXT;

@@ -63,6 +63,9 @@ pub fn app(config: config::Config) -> App {
         );
     }
     let native = Native::new(&config);
+    if let Some(stripe) = config.stripe {
+        chase_sets_stripe::keep(stripe);
+    }
     let app = App::new(Routes::new());
     let app = match native.streams() {
         Some(streams) => app.task("streams", |signal| async move {
