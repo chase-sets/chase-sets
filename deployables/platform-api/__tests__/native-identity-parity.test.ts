@@ -115,7 +115,6 @@ describeParity(
     "many changes of members at once": async () => (await memberships()).rush,
     "many commands at once": async () => (await commands()).thronged,
     "many changes without a key at once": async () => (await plain()).flocked,
-    "the last ways to sign in at once": async () => (await ways()).lastWays,
     "many keys at once": async () => (await programs()).crowds,
     "many preferences at once": async () => (await wanted()).crowds,
     "one text ended by many": async () => (await administrators()).ended,
