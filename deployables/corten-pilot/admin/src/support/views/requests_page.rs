@@ -1382,6 +1382,12 @@ fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: Sy
                         ReturnGate::Disputed => {
                             <p>{p.support_return_disputed(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
                             <p>{p.support_return_disputed_reason()}</p>
+                            <p>{p.support_return_if_refused()}</p>
+                        }
+                        ReturnGate::Refused => {
+                            <p>{p.support_return_refused()}</p>
+                            <p>{p.support_return_refused_offer()}</p>
+                            <p>{p.support_return_refused_again()}</p>
                         }
                         _ if detail.remedy_ran_out() => {
                             <p>{p.support_return_ran_out()}</p>
@@ -1397,8 +1403,9 @@ fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: Sy
                         _ => { <p>{p.support_return_waiting(&when(t, due))}</p> }
                     }
                 </div>
-                // It sends money and is not undone, so it takes a press to open it and one to do it.
-                if !remedy {
+                // It sends money and is not undone, so it takes a press to open it and one to do it. A decision
+                // against the refund leaves none to release.
+                if !remedy && gate != ReturnGate::Refused {
                     <Fold title={p.support_return_release_title()} note={None} open={false}>
                         <form class={(Card, Form)} method="post" action={href}>
                             <input type="hidden" name={ActionForm::FIELDS.intent} value="release-return-refund">

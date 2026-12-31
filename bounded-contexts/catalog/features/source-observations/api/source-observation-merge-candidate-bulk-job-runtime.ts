@@ -209,6 +209,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       return 0;
     }
 
+    const claimedAtMs = performance.now();
     const claimResult = await workUnitStore.claimNext({
       claimOwnerId: input.claimOwnerId,
       claimTtlMs: input.claimTtlMs,
@@ -237,6 +238,7 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
         signal: input.signal,
         throwIfLeaseLost: input.throwIfLeaseLost,
         claimTtlMs: input.claimTtlMs,
+        claimedAtMs,
       });
       const outcome = await runProviderSendJob(deps, job.jobId, () =>
         runSideEffect(() => reviewCandidate(job, claim.unit.unitId, candidateId, context)),

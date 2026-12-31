@@ -397,6 +397,10 @@ fn error_name(error: Error) -> &'static str {
     }
 }
 
+fn whole_ms(took: Duration) -> u64 {
+    u64::try_from(took.as_millis()).unwrap_or(u64::MAX)
+}
+
 async fn census(input: Value) -> Option<Value> {
     let names: Vec<&str> = input
         .get("groups")?
@@ -488,6 +492,7 @@ async fn census(input: Value) -> Option<Value> {
         let mut request = Request::Rebuild;
         let mut steps = 0u64;
         let mut processed = 0u64;
+        let (mut took, mut longest) = (Duration::ZERO, Duration::ZERO);
         let mut entry = Map::new();
         entry.insert("group".into(), json!(name));
         // Without its history a group would refuse facts the deployed runner applies.
@@ -516,6 +521,7 @@ async fn census(input: Value) -> Option<Value> {
                 break json!({"outcome": "time-limit"});
             }
             steps += 1;
+            let began = Instant::now();
             let step = match group {
                 Selected::Single(g) => {
                     // A group that reads the indexing decision runs only with one.
@@ -554,6 +560,9 @@ async fn census(input: Value) -> Option<Value> {
                         .map(|r| r.map(group_step))
                 }
             };
+            let step_took = began.elapsed();
+            took += step_took;
+            longest = longest.max(step_took);
             match step {
                 Ok(None) => break json!({"outcome": "contended"}),
                 Ok(Some(Progress::Done(checkpoints))) => {
@@ -571,6 +580,8 @@ async fn census(input: Value) -> Option<Value> {
         }
         entry.insert("steps".into(), json!(steps));
         entry.insert("processed".into(), json!(processed));
+        entry.insert("milliseconds".into(), json!(whole_ms(took)));
+        entry.insert("longestStepMilliseconds".into(), json!(whole_ms(longest)));
         results.push(Value::Object(entry));
     }
     // A fact committed after its stream was copied is replayed against a stream

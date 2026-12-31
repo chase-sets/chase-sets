@@ -2,7 +2,7 @@ import { type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime
 import { markTransactionPooledPgPool, type EventStoreWakeNotificationEnvelope } from "@chase-sets/event-core-postgres";
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
 import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildProjectionInterestIndex,
@@ -850,6 +850,44 @@ describe("projection wake relay active runtime", () => {
     expect(order).toEqual(["lease-released"]);
     expect(listener.releasedWith).toBeDefined();
   });
+
+  it("ends the session as lost when a lease renewal never answers before the lease runs out", async () => {
+    vi.useFakeTimers();
+    try {
+      const order: string[] = [];
+      const input = stopTestSessionInput(
+        new AbortController(),
+        listenerPoolFromClients([new FakeRelayListenerClient()]),
+        order,
+      );
+      const renewLease = vi.fn(() => new Promise<never>(() => {}));
+      const leaseLost = vi.fn();
+      const session = runProjectionWakeRelayActiveSession({
+        ...input,
+        controlPlane: {
+          ...input.controlPlane,
+          acquireLease: async () => {
+            // The lease runs from when it was asked for, not from this late answer.
+            await new Promise((resolve) => setTimeout(resolve, 4_000));
+            return input.controlPlane.acquireLease();
+          },
+          renewLease,
+        },
+        observer: { leaseLost },
+      });
+
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(leaseLost).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(leaseLost).toHaveBeenCalledTimes(1);
+      expect(renewLease).toHaveBeenCalledTimes(1);
+      await expect(session).resolves.toMatchObject({ status: "lease-lost" });
+      expect(order).toEqual(["lease-released"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 5_000);
 
   it("starts no cursor read for a catch-up queued after the session aborted", async () => {
     const abortController = new AbortController();
