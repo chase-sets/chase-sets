@@ -231,8 +231,8 @@ async fn sixty_go_out_in_a_minute() {
     let platform = Platform::answering(http("404 Not Found", "")).await;
     let profiles = here(&Arc::default());
     let ask = async |caller: usize| {
-        let told = profiles.resolve(&platform.origin, &caller.to_string());
-        let told = told.await;
+        let caller = caller.to_string();
+        let told = profiles.resolve(&platform.origin, &caller).await;
         assert_eq!(told, Err(Unresolved::Unreachable));
         while !lock(&profiles.0.under_way).is_empty() {
             tokio::task::yield_now().await;

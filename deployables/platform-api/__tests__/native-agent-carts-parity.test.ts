@@ -11,10 +11,11 @@ describeParity(
     "calls that do not fit": async () => (await carts()).misfits,
     "lines that are added": async () => (await carts()).added,
     "lines that are changed": async () => (await carts()).changed,
-    "a limit for each grant": async () => (await carts()).limited,
     settings: async () => (await carts()).settings,
     "databases that fail": async () => (await carts()).failures,
     "everything stored": async () => (await changes()).kept,
+    // Some of what it asks is asked of one side alone.
+    "a limit for each grant": async () => (await carts()).limited,
     logs: async () => (await carts()).logs,
     "many at once, and a host that dies": async () => (await carts()).crowds,
   },
