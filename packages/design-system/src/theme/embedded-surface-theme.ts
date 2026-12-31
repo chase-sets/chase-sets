@@ -1,5 +1,5 @@
 import { resolveThemeTokenValue } from "./internal-token-values";
-import type { EmbeddedSurfaceTheme } from "@chase-sets/embedded-surface-theme";
+import type { EmbeddedSurfaceTheme } from "./embedded-surface-theme-contract";
 
 // The closed CSS input map for embedded surfaces. Provider translation belongs to an adapter.
 const embeddedSurfaceThemeCssInputs = {
