@@ -344,6 +344,13 @@ const asking = ({ at }: Bench, n: number, body: unknown = { windowOpenedAt }, ca
 /** What is told of each, which only whole histories can say. */
 export async function cleanups(bench: Bench) {
   const { compare, databases } = bench;
+  // Inventory's first events were seeded with positions of their own.
+  for (const side of sides)
+    await databases
+      .on(side, "inventory")
+      .query(
+        "SELECT setval('event_store_events_global_position_seq', (SELECT max(global_position) FROM event_store_events))",
+      );
   for (const [n, { name, state, holds, order, stock, change }] of cases.entries()) {
     for (const side of sides) {
       await tell(databases.on(side, "ordering"), orderStream(n), order(n));
