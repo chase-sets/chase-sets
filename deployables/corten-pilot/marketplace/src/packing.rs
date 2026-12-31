@@ -226,6 +226,14 @@ pub struct PackingScreen {
     pub line: Option<(String, LineState)>,
 }
 
+impl PackingScreen {
+    /// Whether packing may go on: not while a write's outcome is unknown, nor while a dispute of the
+    /// payment holds the order.
+    pub fn writes(&self) -> bool {
+        self.outcome.writes() && !self.shipment.as_ref().is_some_and(|s| s.payment_hold.is_some())
+    }
+}
+
 /// The page, read after `after_write`; a shipment not read yet after a write is the pending page,
 /// which reads itself again.
 pub(crate) async fn page(
