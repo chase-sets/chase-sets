@@ -88,8 +88,17 @@ fn list<T>(of: &Value, key: &str, read: impl Fn(&Value) -> T) -> Option<Vec<T>> 
 
 /// `normalizeChoiceText`.
 pub(crate) fn plain(text: &str) -> String {
+    letters(text).collect()
+}
+
+/// Whether two texts have the same plain one.
+pub(crate) fn is_alike(a: &str, b: &str) -> bool {
+    letters(a).eq(letters(b))
+}
+
+fn letters(text: &str) -> impl Iterator<Item = char> {
     let kept = |c: &char| c.is_ascii_lowercase() || c.is_ascii_digit();
-    text.to_lowercase().chars().filter(kept).collect()
+    text.chars().flat_map(char::to_lowercase).filter(kept)
 }
 
 /// Whether one of the texts, blank ones aside, says what a plain one does.

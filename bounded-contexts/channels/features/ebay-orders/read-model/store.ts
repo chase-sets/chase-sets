@@ -295,7 +295,9 @@ export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, ord
           state,detail,cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET variation=EXCLUDED.variation,
          quantity=EXCLUDED.quantity,unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
-         cancelled=EXCLUDED.cancelled,checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END`,
+         cancelled=EXCLUDED.cancelled,
+         cancellation_untold=channels_ebay_order_lines.cancellation_untold OR (EXCLUDED.cancelled AND NOT channels_ebay_order_lines.cancelled),
+         checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END`,
         [
           ...identity,
           job.accountId,
@@ -364,6 +366,30 @@ export async function readUnrecordedEbaySales(
     [connectionId],
   );
   return rows.map((row) => ({ ...row, soldAt: row.soldAt.toISOString() }));
+}
+
+export type EbayOrderLineIdentity = Readonly<{ orderId: string; lineItemId: string }>;
+
+/** Recorded sales eBay cancelled that Inventory has not heard of. A line cancelled while its sale was recorded waits for it. */
+export async function readUntoldEbayCancellations(
+  db: PgQueryable,
+  connectionId: string,
+): Promise<readonly EbayOrderLineIdentity[]> {
+  const { rows } = await db.query<EbayOrderLineIdentity>(
+    `SELECT order_id AS "orderId",line_item_id AS "lineItemId" FROM channels_ebay_order_lines
+     WHERE connection_id=$1 AND cancellation_untold AND state='recorded' ORDER BY sold_at,order_id,line_item_id LIMIT 500`,
+    [connectionId],
+  );
+  return rows;
+}
+
+export async function settleCancelledEbaySale(db: PgQueryable, job: EbayOrderReadJob, line: EbayOrderLineIdentity) {
+  await holdEbayOrderRead(db, job);
+  await db.query(
+    `UPDATE channels_ebay_order_lines SET cancellation_untold=false
+     WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3`,
+    [job.connectionId, line.orderId, line.lineItemId],
+  );
 }
 
 /** False when the seller already answered the line, which ends Chase Sets' part in it. */

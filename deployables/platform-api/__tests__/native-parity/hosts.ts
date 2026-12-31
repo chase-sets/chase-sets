@@ -97,8 +97,15 @@ export type Admission = NonNullable<
   NonNullable<Parameters<typeof createPlatformApiHost>[0]["hostPorts"]>["registrationAdmission"]
 >;
 
-/** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
-export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: Admission) {
+/**
+ * The TypeScript API as `main.ts` composes it, on these databases, without its background work. `control`
+ * is the context in whose database the control tables are, for a test that has them.
+ */
+export function composeTypeScriptApi(
+  urls: ContextUrls,
+  control?: PlatformApiContextName,
+  registrationAdmission?: Admission,
+) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
@@ -106,6 +113,9 @@ export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: 
     port: 6182,
   });
   const { pendingRegistrationLocks, pendingRegistrationLockRefusal: _, ...pools } = runtimePools;
+  const controlPool = control && pools[control];
+  const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
+  const workSignalStore = controlPool && createPostgresWorkSignalStore(controlPool);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
   const processorGateway = createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
@@ -113,6 +123,8 @@ export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: 
   const runtime = createPlatformApiHost({
     pools,
     runtimeLifecycle,
+    controlPlane,
+    workSignalStore,
     hostPorts: {
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway,
@@ -142,7 +154,7 @@ export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: 
     await runtimeLifecycle.stopAll();
     await closePlatformApiPools(runtimePools);
   };
-  return { pools, runtime, sync, close };
+  return { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore };
 }
 
 export async function startTypeScriptApi(
@@ -156,9 +168,11 @@ export async function startTypeScriptApi(
   realtimeStreamLimiter?: RealtimeStreamLimiter,
   registrationAdmission?: Admission,
 ) {
-  const { pools, runtime, sync, close } = composeTypeScriptApi(urls, registrationAdmission);
-  const controlPool = control && pools[control];
-  const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
+  const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
+    urls,
+    control,
+    registrationAdmission,
+  );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
@@ -170,7 +184,7 @@ export async function startTypeScriptApi(
     ucp: { businessSigningKeys: signingKeys },
     // As `main.ts` reads them from the files.
     widgetResources: (uri) => widgets.find((one) => one.uri === uri && one.html.trim())?.html,
-    workSignalStore: controlPool && createPostgresWorkSignalStore(controlPool),
+    workSignalStore,
     // As `main.ts` has them.
     ...(controlPool
       ? {
