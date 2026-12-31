@@ -305,6 +305,86 @@ mod tests {
         );
     }
 
+    /// An address as somebody asks for it, checked at some time.
+    fn asked(label: &str, city: &str, is_usual: bool, checked_at: &str) -> Asked {
+        let address = address_checks::address(|name| match name {
+            "city" => city.into(),
+            "company" | "line2" | "phone" | "email" => String::new(),
+            name => format!(" {name} "),
+        });
+        let verification = json!({
+            "status": "verified",
+            "source": "easypost:test",
+            "checkedAt": checked_at,
+            "messages": [],
+        });
+        Asked {
+            label: Some(label.into()),
+            checked: address_checks::Checked {
+                address,
+                verification,
+            },
+            is_usual,
+        }
+    }
+
+    #[test]
+    fn a_place_is_added_and_changed_to_what_was_asked_for() {
+        const EARLIER: &str = "2026-12-20T00:00:00.000Z";
+        let mut book = Book::default();
+        let home = asked("", "Austin", false, EARLIER);
+        let first = book.added("acc_1", "adr_1", &home, NOW).unwrap();
+        // The first one is the usual one, whatever was asked for.
+        assert_eq!(
+            (first.kind, &first.payload["isDefault"]),
+            (PLACED, &json!(true))
+        );
+        assert_eq!(first.payload["label"], "name - Austin, STATE");
+        assert_eq!(first.payload["address"]["line1"], "line1");
+        book.take("acc_1", PLACED, &first.payload).unwrap();
+        assert_eq!(
+            book.added("acc_1", "adr_1", &home, NOW),
+            Err(Refused::State)
+        );
+        let second = book.added("acc_1", "adr_2", &home, NOW).unwrap();
+        assert_eq!(second.payload["isDefault"], false);
+
+        // Another time of the same check changes nothing, and everything else does.
+        let updated = |asked: &Asked| book.updated("acc_1", "adr_1", asked, NOW).unwrap();
+        let again = updated(&asked(" ", "Austin", false, "2026-12-27T00:00:00.000Z"));
+        assert_eq!(
+            (again.kind, &again.payload["isDefault"]),
+            (REPLACED, &json!(true))
+        );
+        assert_eq!(book.is_so("adr_1", &again), Ok(true));
+        for other in [
+            asked("Shop", "Austin", false, EARLIER),
+            asked("", "Dallas", false, EARLIER),
+        ] {
+            assert_eq!(book.is_so("adr_1", &updated(&other)), Ok(false));
+        }
+        let nowhere = book.updated("acc_1", "adr_1", &asked("", " ", false, EARLIER), NOW);
+        assert_eq!(
+            nowhere,
+            Err(Refused::Missing(("city", "City is required.")))
+        );
+        assert_eq!(
+            book.updated("acc_1", "adr_2", &home, NOW),
+            Err(Refused::State)
+        );
+        let (kind, payload) = archived("adr_1", None);
+        let kind = format!("identity.shipping-address.{kind}");
+        let mut over = book.clone();
+        over.take("acc_1", &kind, &payload).unwrap();
+        assert_eq!(
+            over.updated("acc_1", "adr_1", &home, NOW),
+            Err(Refused::State)
+        );
+        // With none in use the next one is the usual one.
+        let next = over.added("acc_1", "adr_2", &home, NOW).unwrap();
+        assert_eq!(next.payload["isDefault"], true);
+    }
+
     #[test]
     fn one_place_is_the_usual_one() {
         let book = told(&three()).unwrap();
