@@ -168,15 +168,6 @@ export function bulkReviewJobRoutes(services: BulkReviewJobRouteServices) {
     return admitPromotion(services, c);
   });
 
-  app.post("/bulk-promote", async (c) => {
-    const permissionError = requireCatalogIntegrationControlPlanePermission(c, "bulk-review-write");
-    if (permissionError) {
-      return permissionError;
-    }
-
-    return admitPromotion(services, c);
-  });
-
   app.post("/bulk-reject", async (c) => {
     const permissionError = requireCatalogIntegrationControlPlanePermission(c, "bulk-review-write");
     if (permissionError) {

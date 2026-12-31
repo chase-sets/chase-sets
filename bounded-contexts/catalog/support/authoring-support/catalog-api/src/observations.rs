@@ -35,7 +35,6 @@ pub const JOB_EVENTS: &str = "/api/catalog/source-observations/bulk-jobs/{jobId}
 pub const OUTCOME: &str = "/api/catalog/source-observations/bulk-jobs/{jobId}/outcome";
 
 /// What stays with the TypeScript API where the id of an observation could stand.
-pub const SCOPES: &str = "/api/catalog/source-observations/integration-scopes";
 pub const OPTIONS: &str = "/api/catalog/source-observations/integration-options";
 /// A page of the workbench that is asked for by the name `evidence`.
 pub const SURFACE: &str = "/api/catalog/source-observations/workbench-surfaces/evidence";
