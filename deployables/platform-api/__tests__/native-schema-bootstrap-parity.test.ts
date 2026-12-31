@@ -16,6 +16,8 @@ import { CONTROL_DATABASE, databasesDigest, exportSchema, schemaDigest, type Sch
 import { clusterName, parityConfig } from "./native-parity/config";
 
 const config = parityConfig();
+/** Where an older commit is checked out and installed. */
+const older = process.env.PLATFORM_API_NATIVE_PARITY_OLDER;
 const names = [CONTROL_DATABASE, ...apiContextRegistry.map(({ contextName }) => contextName)];
 const text = exportSchema({ contexts: apiContextRegistry });
 const schema = JSON.parse(text) as SchemaExport;
@@ -181,12 +183,13 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     for (const cleanup of cleanups.reverse()) await cleanup();
   });
 
-  /** New empty databases for these. */
-  async function empty(of: readonly string[] = names): Promise<Side> {
+  /** New databases for these: empty, or what `from` has. */
+  async function empty(of: readonly string[] = names, from?: Side): Promise<Side> {
     made += 1;
     const prefix = `schema_bootstrap_${made}_`;
     const database = (name: string) => `${prefix}${name.replaceAll("-", "_")}`;
-    for (const name of of) await admin.query(`CREATE DATABASE ${database(name)}`);
+    for (const name of of)
+      await admin.query(`CREATE DATABASE ${database(name)} TEMPLATE ${from?.database(name) ?? "template1"}`);
     const pools = createMultiContextTestPools(Object.fromEntries(of.map((name) => [name, addressOf(database(name))])));
     cleanups.push(() => closeMultiContextTestPools(pools));
     return { pools, names: of, database };
@@ -565,6 +568,74 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     expect(rebuilt).toBeGreaterThan(10);
     succeeded(await native(first));
     await same(incumbent, first);
+  });
+
+  describe.skipIf(!older)("in databases that an older release made and filled", () => {
+    /** That release's own bootstrap, with the seeds it has for a developer's machine. No provider has a key there. */
+    async function bootstrapped(): Promise<Side> {
+      const side = await empty();
+      const url = (name: string) => addressOf(side.database(name));
+      const cwd = join(older!, "deployables/platform-api");
+      const child = spawn("npx", ["tsx", "--env-file=.env.example", "src/bootstrap.ts"], {
+        cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          OBSERVABILITY_ENABLED: "false",
+          LOG_LEVEL: "error",
+          LOG_FILE_PATH: join(directory, "older.jsonl"),
+          CATALOG_ASSET_LOCAL_ROOT: join(directory, "older-assets"),
+          MARKETPLACE_LISTING_PHOTO_LOCAL_ROOT: join(directory, "older-photos"),
+          DATABASE_URL: url(CONTROL_DATABASE),
+          PLATFORM_CONTROL_DATABASE_URL: url(CONTROL_DATABASE),
+          PLATFORM_WORK_SIGNAL_DATABASE_URL: url(CONTROL_DATABASE),
+          ...Object.fromEntries(
+            apiContextRegistry.map(({ contextName }) => [
+              `DATABASE_URL_${contextName.replaceAll("-", "_").toUpperCase()}`,
+              url(contextName),
+            ]),
+          ),
+        },
+      });
+      let said = "";
+      for (const stream of [child.stdout, child.stderr])
+        stream.on("data", (more: Buffer) => (said = (said + more.toString()).slice(-4_000)));
+      const code = await new Promise((resolve, reject) => child.on("error", reject).on("close", resolve));
+      expect(code === 0 ? "" : said).toBe("");
+      return side;
+    }
+
+    it("makes the same of them, their rows included", async () => {
+      const before = await bootstrapped();
+      const [left, right] = [await empty(names, before), await empty(names, before)];
+      const missing: { name: string; id: string }[] = [];
+      let rows = 0;
+      for (const { name, migrations } of schema.contexts) {
+        const db = right.pools[name]!;
+        const had = await db.query<{ id: string }>(`SELECT migration_id AS id FROM ${ledger}`);
+        const ids = new Set(had.rows.map(({ id }) => id));
+        missing.push(...migrations.filter(({ id }) => !ids.has(id)).map(({ id }) => ({ name, id })));
+        const events = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM event_store_events");
+        rows += events.rows[0]!.count;
+      }
+      console.log(`${missing.length} migrations are missing, and ${rows} events are there.`);
+      expect(missing.length).toBeGreaterThan(0);
+      expect(rows).toBeGreaterThan(0);
+
+      await typescript(left);
+      const typescriptOnly = steps.filter(({ id }) => missing.some((it) => it.id === id));
+      if (typescriptOnly.length > 0) {
+        const refused = await native(right);
+        expect(refused.code).toBe(1);
+        for (const { id } of typescriptOnly) expect(refused.output).toContain(id);
+        await same(right, await empty(names, before));
+        await typescript(right);
+      }
+      succeeded(await native(right));
+      await same(left, right);
+      expect(await digests(right)).toEqual(wanted(names));
+    });
   });
 
   it("applies nothing from a file that was changed", async () => {
