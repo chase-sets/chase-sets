@@ -214,6 +214,7 @@ impl Supply {
     ) -> Result<Self, Stop> {
         let own: Vec<&str> = own.iter().map(|hold| hold.id.as_str()).collect();
         let mut supply = Self::default();
+        let mut spare = Some(db);
         for line in &asked.lines {
             let read = Read {
                 asked,
@@ -224,7 +225,9 @@ impl Supply {
                 Some("") => {}
                 Some(id) if !supply.of_listing.contains_key(id) => {
                     let found;
-                    (session, found) = supply.find(db, session, &read, OF_LISTING, id).await?;
+                    (session, found) = supply
+                        .find(&mut spare, session, &read, OF_LISTING, id)
+                        .await?;
                     let found = found.map(|listings| listings.first().copied());
                     supply.of_listing.insert(id.to_owned(), found);
                 }
@@ -233,8 +236,9 @@ impl Supply {
                     let product = chase_sets_projection_runner::js::trim(&line.product);
                     if !supply.of_product.contains_key(product) {
                         let found;
-                        (session, found) =
-                            supply.find(db, session, &read, OF_PRODUCT, product).await?;
+                        (session, found) = supply
+                            .find(&mut spare, session, &read, OF_PRODUCT, product)
+                            .await?;
                         supply.of_product.insert(product.to_owned(), found);
                     }
                 }
@@ -243,12 +247,12 @@ impl Supply {
         Ok(supply)
     }
 
-    /// Reads once more over another connection when one is lost, so that the lines after it are read too.
-    /// Without another, or when that one is lost as well, there is no supply: it is no fault of this id,
-    /// and a request that may hold no more rows ends like that.
+    /// Reads once more over another connection when the first is lost, so that the lines after it are read
+    /// too. Without another, or when that one is lost as well, now or at a later id, there is no supply: it
+    /// is no fault of the id, and a request that may hold no more rows ends like that.
     async fn find(
         &mut self,
-        db: &Pool,
+        spare: &mut Option<&Pool>,
         mut session: Session,
         read: &Read<'_>,
         sql: &str,
@@ -256,7 +260,9 @@ impl Supply {
     ) -> Result<(Session, Found<Vec<usize>>), Stop> {
         let lost = Err(DbError::Lost.into());
         let mut found = self.read(&mut session, read, sql, id).await;
-        if found == lost {
+        if found == lost
+            && let Some(db) = spare.take()
+        {
             // Its place comes free first. There may be no other.
             drop(session);
             session = db.session().await?;

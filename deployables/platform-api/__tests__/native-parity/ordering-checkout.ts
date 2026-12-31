@@ -215,13 +215,18 @@ export async function previews(bench: Bench) {
   await compare.same("as many lines as there may be", 200, post(bench, previewPath, body(1, lines(250))));
 }
 
+/** What a buyer is told has nothing of a failure's own words. */
+const silent = (text: string) =>
+  /22021|invalid byte|out of range|does not exist|Cannot read|is not a/u.exec(text)?.[0] ?? null;
+
 /** What cannot be read for one line stops that line alone, and the buyer is not told what the failure said. */
 export async function unchecked(bench: Bench) {
   const { compare, databases, native } = bench;
   const says = "We couldn't check this item right now. Try again shortly.";
   const looked = async (name: string, lines: readonly Line[], ready: number) => {
     for (const door of ["front", "back"] as const) {
-      const told = (await compare.same(name, 200, post(bench, previewPath, body(1, lines)), { door })).native;
+      const { native: told } = await compare.same(name, 200, post(bench, previewPath, body(1, lines)), { door });
+      compare.note(name, silent(told.text));
       if (told.status !== 200) continue;
       const { readyLineKeys, unavailableLines } = told.json<Preview>();
       must(bench, name, readyLineKeys.length, ready);
@@ -241,7 +246,14 @@ export async function unchecked(bench: Bench) {
   ] as const)
     await looked(name, [open("many", 1, { selectedOptions: [option] }), ...beside], 2);
   await looked("nothing but what cannot be read", [unread], 0);
-  await refused(bench, "one that cannot be read, confirmed", post(bench, confirmPath, body(150, [unread])), nothing);
+  for (const [name, line] of [
+    ["one that cannot be read, confirmed", unread],
+    ["one without an option, confirmed", open("many", 1, { selectedOptions: [null] })],
+  ] as const) {
+    const asked = post(bench, confirmPath, body(150, [line]));
+    await refused(bench, name, asked, nothing);
+    compare.note(name, silent((await compare.same(name, 400, asked)).native.text));
+  }
   // Together they are more than an integer holds, so what this buyer has of the listing cannot be told.
   const claims = "ordering_listing_purchase_limit_claims";
   await everywhere(
@@ -275,6 +287,9 @@ export async function unchecked(bench: Bench) {
   must(bench, "a connection that ends", again.json<Preview>().readyLineKeys.length, 2);
   await ending("1,2");
   await compare.alone("two connections that end", "native", asked, "front", 500);
+  // The one that replaced the first is not replaced again, whichever line it is lost at.
+  await ending("1,3");
+  await compare.alone("a second connection that ends later", "native", asked, "front", 500);
   await own.query("DROP VIEW ordering_account_pages");
   await own.query("ALTER TABLE parity_gone RENAME TO ordering_account_pages");
   await own.query("DROP FUNCTION parity_ends()");

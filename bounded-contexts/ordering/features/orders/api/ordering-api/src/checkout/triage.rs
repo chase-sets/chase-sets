@@ -130,8 +130,8 @@ fn offered(supply: &Supply, line: &Line) -> Result<Option<usize>, Not> {
     Ok(Some(at))
 }
 
-/// `normalizeVersionSelection` of the supply reads, for what it throws alone. A preview logs it, and a
-/// confirm of such a line says it.
+/// `normalizeVersionSelection` of the supply reads, for what it throws alone. It is logged, and no
+/// buyer reads it: the line is left out.
 fn choosable(options: &[Value]) -> Result<(), Stop> {
     for option in options {
         if option.is_null() {
