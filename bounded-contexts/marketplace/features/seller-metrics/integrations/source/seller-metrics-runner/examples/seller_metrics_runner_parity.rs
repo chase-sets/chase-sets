@@ -65,6 +65,7 @@ async fn probe(data: Value) -> Option<String> {
         "orders" => Group::Orders,
         "shipments" => Group::Shipments,
         "support" => Group::Support,
+        "disputes" => Group::Disputes,
         _ => return None,
     };
     let owner = "seller-metrics-native";

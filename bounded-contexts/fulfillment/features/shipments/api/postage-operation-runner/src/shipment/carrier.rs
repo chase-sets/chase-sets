@@ -30,7 +30,7 @@ impl From<Halt> for Unrecorded {
     fn from(halt: Halt) -> Self {
         match halt {
             Halt::Poisoned => Self::Poisoned,
-            Halt::Refused => Self::Refused,
+            Halt::Refused(_) => Self::Refused,
         }
     }
 }
@@ -101,7 +101,7 @@ impl Shipment {
                     "buyerAccountId": buyer,
                     "shippingDestinationSnapshot": destination,
                     "trackingIdentifier": self.tracking,
-                    "deliveredAt": iso(Some(news.at))?,
+                    "deliveredAt": moment(news.at)?,
                 });
                 Some(((DELIVERED, event), "delivered"))
             }
@@ -111,7 +111,7 @@ impl Shipment {
                 let event = json!({
                     "shipmentId": self.id,
                     "reason": text_or_null(told),
-                    "returnedAt": iso(Some(news.at))?,
+                    "returnedAt": moment(news.at)?,
                 });
                 Some(((RETURNED, event), "returned"))
             }
@@ -151,7 +151,7 @@ impl Shipment {
             "buyerAccountId": named(&self.buyer)?,
             "sellerAccountId": self.seller.as_deref().ok_or(Unrecorded::Refused)?,
             "trackingIdentifier": self.tracking,
-            "dispatchedAt": iso(Some(at))?,
+            "dispatchedAt": moment(at)?,
         });
         Ok(Some((DISPATCHED, event)))
     }
@@ -181,7 +181,7 @@ impl Shipment {
             "shipmentId": self.id.as_ref().ok_or(Unrecorded::Refused)?,
             "exceptionType": kind,
             "notes": told.and_then(text_or_null),
-            "raisedAt": iso(Some(news.at))?,
+            "raisedAt": moment(news.at)?,
         });
         Ok(Recorded::of(vec![(RAISED, event)], "exception-raised"))
     }
@@ -269,10 +269,15 @@ impl Shipment {
             "postageProviderLabelId": label,
             "refundStatus": refund,
             "refundReference": optional(Some(&reference))?,
-            "resolvedAt": iso(Some(news.at))?,
+            "resolvedAt": moment(news.at)?,
         });
         Ok(vec![(REFUND, event)])
     }
+}
+
+/// When it happened. Nobody reads why a carrier's event was refused, so there are no words.
+fn moment(at: &Value) -> Result<&str, Unrecorded> {
+    Ok(iso(Some(at), "")?)
 }
 
 /// `normalizeProviderRefundStatus`

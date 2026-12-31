@@ -147,6 +147,7 @@ const CONSENT_IN_FORCE: &str = include_str!("../../../../offer-payment-consent/a
 const CONSENT_POLICY: &str = include_str!("../../../../offer-payment-consent/domain/policy.ts");
 const CONSENT_TEXT: &str = include_str!("../../../../offer-payment-consent/domain/consent-text.ts");
 const HISTORY: &str = include_str!("../../../../mutation-recovery/domain/history.ts");
+const LOOKUP: &str = include_str!("../../../../mutation-recovery/api/lookup.ts");
 const LOADER: &str = include_str!("../../../../mutation-recovery/api/repository.ts");
 const PRIMITIVE_IDS: &str = include_str!("../../../../../../../contracts/primitives/typed-ids.ts");
 const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
@@ -1625,6 +1626,42 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function validateReviewReportOutcome(",
             "",
             0xf7b0_f13b_cc8b_a16c,
+        ),
+        (
+            ATTEMPT_ROUTES,
+            "app.get(\"/mutation-attempts/:attemptId\", async (c) => {",
+            "\n  });\n",
+            0x6a2b_d61b_67d3_68e6,
+        ),
+        (
+            LOOKUP,
+            "export function createMarketplaceMutationLookup(",
+            "",
+            0xa6da_a403_1142_2865,
+        ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export const marketplaceListingMutationKinds",
+            "\nexport type MarketplaceMutationKind ",
+            0x4924_30ea_a22c_3785,
+        ),
+        (
+            OFFER_ACCESS,
+            "export function refuseOfferAttemptAccess(",
+            "",
+            0x2cee_a8b1_fce0_7c61,
+        ),
+        (
+            ATTEMPT,
+            "export function completedMarketplaceAttemptSchema<",
+            "\nexport function hashMarketplaceRequest(",
+            0x037f_af50_2fc9_d716,
+        ),
+        (
+            RECEIPT,
+            "export function marketplaceReceiptHeaders(",
+            "\nexport function withMarketplaceAttemptReceipt<",
+            0x654d_825f_6ff6_5056,
         ),
         (
             RECEIPT,
@@ -3177,12 +3214,10 @@ fn a_listing_is_read_with_the_same_columns() {
 
 const BASE: &str = "/api/marketplace";
 
-/// A photo from the file store and the seller's desk, which ask other contexts, and what became of an attempt,
-/// which goes with the last of the writes that take one.
-const LEFT: [&str; 3] = [
+/// A photo from the file store and the seller's desk, which ask other contexts.
+const LEFT: [&str; 2] = [
     "GET /account/listings/{id}/photos/{photoId}/jpeg",
     "GET /account/seller-attention-queue",
-    "GET /mutation-attempts/{attemptId}",
 ];
 
 /// What the TypeScript still changes.
@@ -3380,6 +3415,7 @@ fn a_read_asks_for_what_its_handler_asks_for() {
             ("/listing-gate-policy", "/", GATE_ROUTES),
             ("/listing-evidence-policy/", "/", EVIDENCE_POLICY_ROUTES),
             ("/listing-evidence-policy", "/", EVIDENCE_POLICY_ROUTES),
+            ("/mutation-attempts/", "/mutation-attempts/", ATTEMPT_ROUTES),
         ];
         let mut parts = parts.iter().filter_map(|(under, own, source)| {
             let rest = path.strip_prefix(under)?;
@@ -3415,6 +3451,12 @@ fn a_read_asks_for_what_its_handler_asks_for() {
         let mut asked = asked.iter().filter(|(asks, _)| handler.contains(asks));
         let wanted = match asked.next() {
             Some((_, permission)) => Access::Permission(permission),
+            None if handler.contains(
+                "if (!actor) return c.json({ error: { code: \"authentication_required\" } }, 401);",
+            ) =>
+            {
+                Access::SignedIn
+            }
             // It tells more to the account it is of.
             None if handler.contains("const actor = c.get(\"actor\");") => Access::Optional,
             None => Access::Open,

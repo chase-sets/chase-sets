@@ -260,9 +260,9 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
+  await compare.same("what came of an address", 200, at(`${attempts}?action=create`, "owner"));
+  await compare.same("what came of an address, to nobody", 401, at(`${attempts}?action=create`, "nobody"));
   for (const [name, status, ask] of [
-    ["what came of another change", 200, at(`${attempts}?action=create`, "owner")],
-    ["what came of a change, to nobody", 401, at(`${attempts}?action=create`, "nobody")],
     ["a consent", 401, at(agreed, "nobody", post)],
     ["what is no part of an account", 404, at(`${one(accounts.owner)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${shown}/`, "owner")],

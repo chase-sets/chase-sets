@@ -471,7 +471,6 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
         firstProof = await applyFirstProof(services, identityMutations, {
           userId: user.user_id,
           contact: { type: "email", value: provenEmail },
-          verified: Boolean(ownEmail.verifiedAt),
           actor: c.var.actor,
           context: getBootstrapContext(c),
         });

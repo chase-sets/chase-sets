@@ -2,6 +2,7 @@ import { limits } from "./native-parity/marketplace-offer-limits";
 import { describeParity } from "./native-parity/spec";
 
 const writes = () => import("./native-parity/marketplace-offer-policy-writes");
+const attempts = () => import("./native-parity/marketplace-attempts");
 
 /** What buyers let their offers follow, on databases of their own. */
 describeParity(
@@ -18,6 +19,7 @@ describeParity(
     "policies nobody can read": async () => (await writes()).policiesDamaged,
     "changes behind another": async () => (await writes()).policiesHeldUp,
     "changes that broke off": async () => (await writes()).policiesBroken,
+    "what became of them": async () => (await attempts()).became(["offer-policy.command"]),
     "everything stored": async () => (await writes()).policiesStored,
     "many at once": async () => (await writes()).policyRaces,
   },

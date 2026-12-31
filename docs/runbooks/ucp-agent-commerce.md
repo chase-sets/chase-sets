@@ -241,6 +241,7 @@ For suspected replay or agent abuse:
 - Search UCP logs by `ucp.signed_write.rejected`, `ucp.signature_verification.failed`, `ucp.idempotency.replayed`, `ucp.idempotency.conflict`, and `ucp.operation.completed`.
 - Check Grafana `UCP operation rate` and `UCP security and idempotency events` panels for spikes in failed signatures, signed-write rejects, or idempotency conflicts.
 - Search replay records by agent profile, operation, account, and idempotency key while they remain inside the production retention window.
+- A key answers `idempotency_key_in_progress` for two minutes after it was reserved. After that `idempotency_outcome_unknown` means no answer was recorded, because the process ended, the call failed on our side or the answer could not be stored. `idempotency_key_too_old` means the call finished more than seven days ago. Neither runs the call again. Look up the checkout, order or other record the call was about, and use a new key only when it shows no effect. Do not delete the row to free the key.
 - Compare `Content-Digest` values for duplicate or tampered requests.
 - Confirm no duplicate Ordering or Payments facts were emitted.
 
@@ -250,7 +251,7 @@ For suspected replay or agent abuse:
 - OAuth identity linking maps UCP scopes to Chase Sets permissions and persists Linked Platform Authorization records in Identity.
 - OAuth identity linking requires PKCE S256, rotates refresh tokens, supports token introspection, and exposes linked-platform consent revocation.
 - Signature verification resolves agent keys from UCP profile/key discovery and is enabled in production runtime composition.
-- Idempotency records are durable, survive process restarts, carry a retention expiry, and can be pruned.
+- Idempotency records are durable and survive process restarts. A key runs its call once: its answer is repeated for seven days, and the key stays recorded after that.
 - `payment_handlers` is empty in the UCP profile and in every checkout answer, because no Payment Handler is declared.
 - A completion request moves no money and returns the trusted checkout handoff while the checkout can still be paid, also when it names a saved checkout instrument.
 - Stripe webhook configuration includes `shared_payment.granted_token.used` and `shared_payment.granted_token.deactivated` alongside PaymentIntent, Checkout Session, refund, dispute, Connect, and payout events.

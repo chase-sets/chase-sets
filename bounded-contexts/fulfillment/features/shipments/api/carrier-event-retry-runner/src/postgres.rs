@@ -1,9 +1,15 @@
 //! The leased pass.
-use crate::{MINUTES, OLDEST, REFUNDED, TRACKING, Told, sealed};
+use crate::{
+    MINUTES, OLDEST, REFUNDED, TRACKING, Told,
+    event::{
+        CLAIM, Ending, KEEP, Matched, QUARANTINE, RECEIVE, RECEIVED, RECORD, RETURN, SETTLE,
+        SUBJECT, Subject,
+    },
+    sealed,
+};
 use chase_sets_fulfillment_order_source_runner::{postgres::one_tenant, shipment::stream};
 use chase_sets_fulfillment_postage_operation_runner::shipment::{
-    Event, Shipment,
-    carrier::{Recorded, Unrecorded, Void},
+    Event, Shipment, carrier::Unrecorded,
 };
 use chase_sets_fulfillment_return_label_runner::{
     Return,
@@ -45,270 +51,6 @@ pub(crate) const DUE: &str =
        AND received_at + ($2::integer[])[GREATEST(claim_generation, 1)] * interval '1 minute' <= $1::text::timestamptz
      ORDER BY occurred_at ASC, provider_event_id ASC
      LIMIT $3";
-/// Each claim counts as a try.
-const CLAIM: &str = "UPDATE fulfillment_postage_provider_events
-     SET claim_token = gen_random_uuid()::text, claim_generation = claim_generation + 1,
-         claim_expires_at = $3::text::timestamptz + interval '60 seconds', receipt_version = receipt_version + 1
-     WHERE provider_event_id = $1 AND payload_hash = $2
-       AND handoff_state IN ('reserved', 'outbound-pending', 'return-pending', 'unmatched')
-       AND (claim_token IS NULL OR claim_expires_at <= $3::text::timestamptz)
-     RETURNING claim_token, event_json";
-/// `findSubjectForPostageProviderEvent`
-pub(crate) const SUBJECT: &str = r#"WITH candidate_subjects AS (
-       SELECT
-         'shipment'::text AS subject_kind,
-         page.shipment_id AS subject_id,
-         page.shipment_id,
-         authority.tenant_id,
-         page.seller_account_id,
-         page.status,
-         page.label_status,
-         page.label_refund_status,
-         page.label_voided_at,
-         page.tracking_identifier,
-         page.postage_provider_shipment_id,
-         page.postage_provider_label_id,
-         page.postage_provider_label_id AS refund_postage_provider_label_id,
-         NULL::text AS matched_void_operation_key,
-         NULL::text AS matched_void_operation_kind,
-         NULL::text AS matched_void_operation_refund_status,
-         NULL::text AS matched_void_operation_id,
-         NULL::text AS matched_void_operation_status,
-         NULL::integer AS matched_void_operation_lifecycle_generation,
-         NULL::text AS matched_void_operation_updated_at,
-         CASE WHEN $3::boolean THEN 1 ELSE 0 END AS match_priority,
-         page.updated_at
-       FROM fulfillment_shipment_pages AS page
-       JOIN fulfillment_shipment_tenant_resolutions AS authority
-         ON authority.shipment_id = page.shipment_id
-        AND authority.status = 'resolved'
-        AND authority.tenant_id = page.tenant_id
-        AND authority.seller_account_id = page.seller_account_id
-       WHERE page.postage_provider_name = $4
-         AND page.postage_provider_mode = $5
-         AND (
-           ($1::text IS NOT NULL AND page.tracking_identifier = $1)
-           OR ($2::text IS NOT NULL AND page.postage_provider_shipment_id = $2)
-         )
-       UNION ALL
-       -- The purchase of the label finds its shipment while the page is behind or being rebuilt.
-       SELECT
-         'shipment'::text AS subject_kind,
-         operation.subject_id,
-         operation.subject_id AS shipment_id,
-         authority.tenant_id,
-         authority.seller_account_id,
-         NULL::text AS status,
-         NULL::text AS label_status,
-         NULL::text AS label_refund_status,
-         NULL::timestamptz AS label_voided_at,
-         operation.tracking_identifier,
-         operation.provider_shipment_id AS postage_provider_shipment_id,
-         operation.provider_label_id AS postage_provider_label_id,
-         operation.provider_label_id AS refund_postage_provider_label_id,
-         NULL::text AS matched_void_operation_key,
-         NULL::text AS matched_void_operation_kind,
-         NULL::text AS matched_void_operation_refund_status,
-         NULL::text AS matched_void_operation_id,
-         NULL::text AS matched_void_operation_status,
-         NULL::integer AS matched_void_operation_lifecycle_generation,
-         NULL::text AS matched_void_operation_updated_at,
-         2 AS match_priority,
-         operation.updated_at
-       FROM fulfillment_postage_label_operations AS operation
-       JOIN fulfillment_shipment_tenant_resolutions AS authority
-         ON authority.shipment_id = operation.subject_id
-        AND authority.status = 'resolved'
-        AND authority.tenant_id = operation.tenant_id
-        AND authority.seller_account_id = operation.seller_account_id
-       WHERE operation.subject_kind = 'shipment'
-         AND operation.operation_kind = 'purchase-usps-label'
-         AND operation.provider_name = $4
-         AND operation.provider_mode = $5
-         AND (
-           ($1::text IS NOT NULL AND operation.tracking_identifier = $1)
-           OR ($2::text IS NOT NULL AND operation.provider_shipment_id = $2)
-         )
-       UNION ALL
-       SELECT
-         'shipment'::text AS subject_kind,
-         operation.subject_id,
-         operation.subject_id AS shipment_id,
-         authority.tenant_id,
-         authority.seller_account_id,
-         NULL::text AS status,
-         NULL::text AS label_status,
-         NULL::text AS label_refund_status,
-         NULL::timestamptz AS label_voided_at,
-         NULL::text AS tracking_identifier,
-         NULL::text AS postage_provider_shipment_id,
-         NULL::text AS postage_provider_label_id,
-         COALESCE(
-           operation.provider_label_id,
-           operation.request_json #>> '{providerLabelId}'
-         ) AS refund_postage_provider_label_id,
-         operation.operation_key AS matched_void_operation_key,
-         operation.operation_kind AS matched_void_operation_kind,
-         operation.provider_result_json #>> '{refundStatus}' AS matched_void_operation_refund_status,
-         operation.operation_id AS matched_void_operation_id,
-         operation.status AS matched_void_operation_status,
-         operation.lifecycle_generation AS matched_void_operation_lifecycle_generation,
-         -- As text to the microsecond: a time read as a date loses the last three digits, and the
-         -- void is then not found again when a step that stamps it with now() touched it last.
-         to_char(
-           operation.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
-         ) AS matched_void_operation_updated_at,
-         0 AS match_priority,
-         operation.updated_at
-       FROM fulfillment_postage_label_operations AS operation
-       JOIN fulfillment_shipment_tenant_resolutions AS authority
-         ON authority.shipment_id = operation.subject_id
-        AND operation.subject_kind = 'shipment'
-        AND authority.status = 'resolved'
-        AND authority.tenant_id = operation.tenant_id
-        AND authority.seller_account_id = operation.seller_account_id
-       WHERE $3::boolean
-         AND operation.operation_kind IN ('void-label', 'orphan-label-void')
-         -- The shipment used this label after all, so its refund is the shipment's.
-         AND operation.closed_reason IS DISTINCT FROM 'label-in-use'
-         AND operation.provider_name = $4
-         AND operation.provider_mode = $5
-         AND (
-           ($1::text IS NOT NULL AND (
-             operation.tracking_identifier = $1
-             OR operation.request_json #>> '{trackingIdentifier}' = $1
-           ))
-           OR ($2::text IS NOT NULL AND (
-             operation.provider_shipment_id = $2
-             OR operation.request_json #>> '{providerShipmentId}' = $2
-           ))
-          )
-       UNION ALL
-       SELECT
-         operation.subject_kind,
-         operation.subject_id,
-         NULL::text AS shipment_id,
-         authority.tenant_id,
-         authority.seller_account_id,
-         NULL::text AS status,
-         NULL::text AS label_status,
-         NULL::text AS label_refund_status,
-         NULL::timestamptz AS label_voided_at,
-         operation.tracking_identifier,
-         operation.provider_shipment_id AS postage_provider_shipment_id,
-         NULL::text AS postage_provider_label_id,
-         NULL::text AS refund_postage_provider_label_id,
-         NULL::text AS matched_void_operation_key,
-         NULL::text AS matched_void_operation_kind,
-         NULL::text AS matched_void_operation_refund_status,
-         NULL::text AS matched_void_operation_id,
-         NULL::text AS matched_void_operation_status,
-         NULL::integer AS matched_void_operation_lifecycle_generation,
-         NULL::text AS matched_void_operation_updated_at,
-         0 AS match_priority,
-         operation.updated_at
-       FROM fulfillment_postage_label_operations AS operation
-       JOIN fulfillment_channel_fulfillment_record_tenant_resolutions AS authority
-         ON authority.channel_fulfillment_record_id = operation.subject_id
-        AND authority.status = 'resolved'
-        AND authority.tenant_id = operation.tenant_id
-        AND authority.seller_account_id = operation.seller_account_id
-       WHERE operation.subject_kind = 'channel-fulfillment-record'
-         AND (
-           ($1::text IS NOT NULL AND operation.tracking_identifier = $1)
-           OR ($2::text IS NOT NULL AND operation.provider_shipment_id = $2)
-         )
-     )
-     SELECT DISTINCT ON (subject_kind, subject_id)
-       subject_kind,
-       subject_id,
-       tenant_id,
-       seller_account_id,
-       refund_postage_provider_label_id,
-       matched_void_operation_kind,
-       matched_void_operation_refund_status,
-       matched_void_operation_id,
-       matched_void_operation_status,
-       matched_void_operation_lifecycle_generation,
-       matched_void_operation_updated_at
-     FROM candidate_subjects
-     ORDER BY subject_kind, subject_id, match_priority ASC, updated_at DESC
-     LIMIT 2"#;
-/// `quarantineShipmentTenantBinding`
-const QUARANTINE: &str = "UPDATE fulfillment_shipment_tenant_resolutions
-     SET status = 'quarantined', tenant_id = NULL, seller_account_id = NULL,
-         reason_code = 'postage-webhook-authority-mismatch', resolved_at = now()
-     WHERE shipment_id = $1 AND tenant_id = $2 AND status = 'resolved'";
-/// `recordPostageVoidOperationTerminal`
-const SETTLE: &str = "UPDATE fulfillment_postage_label_operations
-     SET status = CASE WHEN $7 = 'refunded' THEN 'effect-applied' ELSE 'failed-safe' END,
-         provider_result_json = jsonb_build_object(
-           'refundStatus', $7::text,
-           'refundReference', $8::text,
-           'voidedAt', $9::text
-         ),
-         closed_reason = CASE WHEN $7 = 'rejected' THEN 'provider-refund-rejected' ELSE NULL END,
-         completed_at = $9::text::timestamptz,
-         updated_at = GREATEST(updated_at, $9::text::timestamptz)
-     WHERE operation_id = $1
-       AND tenant_id = $2
-       AND subject_kind = 'shipment'
-       AND subject_id = $3
-       AND operation_kind IN ('void-label', 'orphan-label-void')
-       AND status = $4
-       AND lifecycle_generation = $5
-       AND updated_at = $6::text::timestamptz";
-/// `recordProcessedPostageProviderEvent`, and the quarantines beside it, which name no
-/// subject and leave the one that is there.
-const RECORD: &str = "UPDATE fulfillment_postage_provider_events
-     SET handoff_state = $4,
-         processing_result = $5,
-         subject_kind = CASE WHEN $4 = 'quarantined' THEN subject_kind ELSE $6::text END,
-         subject_id = CASE WHEN $4 = 'quarantined' THEN subject_id ELSE $7::text END,
-         receipt_version = receipt_version + 1
-     WHERE provider_event_id = $1 AND payload_hash = $2 AND claim_token = $3";
-
-/// `reserveReturnTrackingEvent`, from what the event's own row has of it.
-const RECEIVE: &str = "INSERT INTO fulfillment_return_shipment_provider_events (
-       provider_event_id, provider_name, provider_mode, event_kind, provider_object_reference,
-       return_shipment_id, tracking_identifier, status, status_detail, semantic_milestone,
-       occurred_at, received_at, processing_result, payload_json, payload_hash, handoff_state
-     )
-     SELECT provider_event_id, provider_name, provider_mode, event_kind, provider_object_reference,
-       NULL, tracking_identifier, status, status_detail, NULL,
-       occurred_at, received_at, 'reserved', payload_json, encode(sha256(convert_to($2::text, 'UTF8')), 'hex'), 'reserved'
-     FROM fulfillment_postage_provider_events
-     WHERE provider_event_id = $1
-     ON CONFLICT (provider_event_id) DO NOTHING";
-const RECEIVED: &str =
-    "SELECT payload_hash IS NOT DISTINCT FROM encode(sha256(convert_to($2::text, 'UTF8')), 'hex') AS is_same,
-       handoff_state = 'completed' AS is_done,
-       claim_token IS NOT NULL AND claim_expires_at > $3::text::timestamptz AS is_held
-     FROM fulfillment_return_shipment_provider_events
-     WHERE provider_event_id = $1
-     FOR UPDATE";
-/// `findReturnShipmentForTracking`
-const RETURN: &str = "SELECT return_shipment_id, remedy_id, policy_version
-     FROM fulfillment_return_shipment_operator_pages
-     WHERE ($1::text IS NOT NULL AND tracking_identifier = $1)
-        OR ($2::text IS NOT NULL AND postage_provider_shipment_id = $2)
-     ORDER BY updated_at DESC, return_shipment_id DESC
-     LIMIT 1";
-/// `recordProcessedReturnTrackingEvent`, with the claim before it.
-const KEEP: &str = "UPDATE fulfillment_return_shipment_provider_events AS kept
-     SET return_shipment_id = $2,
-         status = event.status,
-         status_detail = event.status_detail,
-         semantic_milestone = $3,
-         processing_result = $4,
-         payload_json = event.payload_json,
-         handoff_state = CASE WHEN $4 = 'unmatched' THEN 'unmatched' ELSE 'completed' END,
-         claim_generation = kept.claim_generation + 1,
-         claim_token = NULL,
-         claim_expires_at = NULL
-     FROM fulfillment_postage_provider_events AS event
-     WHERE kept.provider_event_id = $1 AND event.provider_event_id = $1";
-
 /// Public so the host's registry reads its schedule.
 pub struct CarrierEventRetry;
 
@@ -483,39 +225,6 @@ struct Claim<'a> {
     told: &'a Told<'a>,
 }
 
-/// What an event's row says of how it ended.
-struct Ending<'a> {
-    state: &'static str,
-    result: String,
-    subject: Option<(&'a str, &'a str)>,
-}
-
-impl<'a> Ending<'a> {
-    fn quarantined(result: &str) -> Self {
-        Self {
-            state: "quarantined",
-            result: result.into(),
-            subject: None,
-        }
-    }
-
-    fn unmatched() -> Self {
-        Self {
-            state: "unmatched",
-            result: "unmatched".into(),
-            subject: None,
-        }
-    }
-
-    fn completed(result: impl Into<String>, subject: Option<(&'a str, &'a str)>) -> Self {
-        Self {
-            state: "completed",
-            result: result.into(),
-            subject,
-        }
-    }
-}
-
 /// Rolls back with a reason: what this transaction wrote must not stay.
 fn refuse<T>(refused: &mut Option<&'static str>, code: &'static str) -> Result<T, Error> {
     *refused = Some(code);
@@ -543,7 +252,7 @@ impl Claim<'_> {
             ];
             rows(handler, SUBJECT, &values).await?
         };
-        let found: Vec<Subject> = found.iter().map(Subject::read).collect::<Result<_, _>>()?;
+        let found: Vec<Subject> = found.iter().map(subject).collect::<Result<_, _>>()?;
         let back;
         let ending = match found.as_slice() {
             [] if self.told.kind == TRACKING => {
@@ -608,7 +317,7 @@ impl Claim<'_> {
         };
         let recorded = match owned {
             false => Err(Unrecorded::Poisoned),
-            true => self.recorded(subject, Shipment::fold(&history)),
+            true => subject.recorded(self.told, Shipment::fold(&history)),
         };
         let recorded = match recorded {
             Ok(Some(recorded)) => recorded,
@@ -635,40 +344,6 @@ impl Claim<'_> {
         }
         let named = (subject.kind.as_str(), subject.id.as_str());
         Ok(Ending::completed(recorded.result, Some(named)))
-    }
-
-    /// None for a shipment that does not have the event's label.
-    fn recorded(
-        &self,
-        subject: &Subject,
-        shipment: Result<Shipment, chase_sets_fulfillment_postage_operation_runner::shipment::Halt>,
-    ) -> Result<Option<Recorded>, Unrecorded> {
-        let shipment = shipment?;
-        if !shipment.sold_by(&subject.seller) {
-            return Err(Unrecorded::Poisoned);
-        }
-        let (tracking, parcel) = self.told.names();
-        let news = self.told.news();
-        if subject.void.is_none() && !shipment.shows(tracking, parcel) {
-            return Ok(None);
-        }
-        let recorded = match self.told.kind {
-            TRACKING => shipment.track(news)?,
-            REFUNDED => {
-                let void = subject.void.as_ref().map(|void| Void {
-                    unused: void.kind == "orphan-label-void",
-                    label: subject.label.as_deref(),
-                    refund: void.refund.as_deref(),
-                });
-                shipment.refund(news, void.as_ref())?
-            }
-            _ => Recorded {
-                events: Vec::new(),
-                result: "recorded",
-                settles: None,
-            },
-        };
-        Ok(Some(recorded))
     }
 
     async fn end_void(
@@ -794,48 +469,26 @@ enum Back {
     },
 }
 
-/// `PostageSubjectForProviderEvent`
-struct Subject {
-    kind: String,
-    id: String,
-    tenant: String,
-    seller: String,
-    /// The label a matched void gives back.
-    label: Option<String>,
-    void: Option<Matched>,
-}
-
-struct Matched {
-    kind: String,
-    refund: Option<String>,
-    id: String,
-    status: String,
-    generation: i32,
-    updated_at: String,
-}
-
-impl Subject {
-    fn read(row: &Row) -> Result<Self, Error> {
-        let void: Option<String> = column(row, 5)?;
-        let void = void.map(|kind| {
-            Ok::<_, Error>(Matched {
-                kind,
-                refund: column(row, 6)?,
-                id: column(row, 7)?,
-                status: column(row, 8)?,
-                generation: column(row, 9)?,
-                updated_at: column(row, 10)?,
-            })
-        });
-        Ok(Self {
-            kind: column(row, 0)?,
-            id: column(row, 1)?,
-            tenant: column(row, 2)?,
-            seller: column(row, 3)?,
-            label: column(row, 4)?,
-            void: void.transpose()?,
+fn subject(row: &Row) -> Result<Subject, Error> {
+    let void: Option<String> = column(row, 5)?;
+    let void = void.map(|kind| {
+        Ok::<_, Error>(Matched {
+            kind,
+            refund: column(row, 6)?,
+            id: column(row, 7)?,
+            status: column(row, 8)?,
+            generation: column(row, 9)?,
+            updated_at: column(row, 10)?,
         })
-    }
+    });
+    Ok(Subject {
+        kind: column(row, 0)?,
+        id: column(row, 1)?,
+        tenant: column(row, 2)?,
+        seller: column(row, 3)?,
+        label: column(row, 4)?,
+        void: void.transpose()?,
+    })
 }
 
 fn context(tenant: &str, user: &str, account: &str) -> Context {

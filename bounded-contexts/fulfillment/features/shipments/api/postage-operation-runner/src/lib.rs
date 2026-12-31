@@ -18,6 +18,9 @@ use chase_sets_settlement_fulfillment_source_runner::{
 };
 use serde_json::Value;
 
+#[cfg(feature = "easypost")]
+pub mod carrier;
+pub mod operation;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod purchase;
@@ -26,8 +29,7 @@ pub mod shipment;
 mod tests;
 
 /// The provider's name on every operation (`providerName`).
-#[cfg(feature = "native-postgres")]
-pub(crate) const PROVIDER: &str = "easypost";
+pub const PROVIDER: &str = "easypost";
 
 /// What a void asks the carrier to refund, and for whom (`ChannelLabelVoidRequest`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,12 +66,23 @@ impl Request {
         })
     }
 
+    /// `givesUpRefusedLabel`: whether a label the carrier refuses to take back is given up all the
+    /// same. A test label cost nothing.
+    pub fn gives_up(&self, is_real: bool) -> bool {
+        !is_real || self.without_refund
+    }
+
     /// What to record in the seller's wallet, whose whole stream `history` is, once
     /// the carrier refunded the label (`refund` of `createChannelLabelFunding`).
     /// Nothing for a label that was never charged, or whose charge was given back.
     pub fn give_back(&self, history: &[Fact], at: &str) -> Result<Vec<Event>, Stop> {
+        self.credit(&Wallet::fold(history)?, at)
+    }
+
+    /// The same for a wallet that is read already.
+    pub fn credit(&self, wallet: &Wallet, at: &str) -> Result<Vec<Event>, Stop> {
         let orders = self.orders.join(", ");
-        Wallet::fold(history)?.give_back(
+        wallet.give_back(
             &format!("led_channel_label_{}", self.purchase),
             &format!("led_channel_label_refund_{}", self.purchase),
             format!("Refunded shipping label for order {orders}"),

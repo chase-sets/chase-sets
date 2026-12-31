@@ -452,6 +452,61 @@ pub struct ReviewOutcome {
     pub status: String,
     #[serde(default)]
     pub catalog_item_id: Option<String>,
+    /// Why it failed, or was skipped.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// `CatalogScopePromotionResponse` (`/source-observations/scopes/{id}/promotion`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct ScopePromotion {
+    pub promotion: Option<PromotionRun>,
+}
+
+/// `CatalogScopePromotion`: a scope's promotion that is queued or running, or else its last one, whoever
+/// started it.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct PromotionRun {
+    pub status: PromotionStatus,
+    pub completed: u64,
+    pub total: u64,
+    /// The candidates it could not promote so far.
+    pub failed: u64,
+    /// While it is queued: the review jobs, of any scope, that run before it.
+    pub ahead: u64,
+    /// Its id when the viewer started it, who then has it in the page's job list.
+    pub own_job_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "kebab-case")]
+pub enum PromotionStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl PromotionRun {
+    /// Whether it still waits or runs, so another one would only wait behind it.
+    pub fn is_open(&self) -> bool {
+        matches!(self.status, PromotionStatus::Queued | PromotionStatus::Running)
+    }
+}
+
+/// How far the promotion of the scope `id` is: none before its first one, and none when it can't be read, where a page
+/// says what it says without it (a Catalog API of the release before has no such read).
+pub async fn promotion_run(caller: &Caller<'_>, id: &str) -> Option<PromotionRun> {
+    let rest = format!("/scopes{}", under(id, &["promotion"]));
+    match caller.read_at::<ScopePromotion>(Kind::SourceObservations, &rest).await {
+        Ok(read) => read.promotion,
+        Err(error) => {
+            tracing::warn!("how far a scope's promotion is could not be read: {error}");
+            None
+        }
+    }
 }
 
 /// The Catalog attention queue (`CatalogAttentionQueueReadModel`, features/attention-queue): one

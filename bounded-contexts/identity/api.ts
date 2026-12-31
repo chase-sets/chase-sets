@@ -5,6 +5,7 @@ import { consentActivationGuardAppendInput } from "@chase-sets/platform-policy/c
 import type { PermissionKey } from "@chase-sets/auth-context";
 import { hasPermission as hasActorPermission, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import type { DomainEvent } from "@chase-sets/event-core";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { AppendToStreamsResult, EventStore } from "@chase-sets/event-core/event-store";
 import type {
   AppendToStreamInput,
@@ -38,11 +39,8 @@ import { createAccountProfileReportRuntime } from "./features/account-profile-re
 import { accountCapabilityRoutes } from "./features/account-capabilities/api/route";
 import { accessHubRoutes } from "./features/access-hub/api/route";
 import { userRoutes } from "./features/users/api/route";
-import {
-  enableAuthMethodUnlessSwitchedOff,
-  readSwitchedOffAuthMethods,
-  switchedOffAuthMethods,
-} from "./features/users/api/switched-off-methods";
+import { contactProofOf } from "./features/users/api/contact-proof";
+import { enableAuthMethodUnlessSwitchedOff, switchedOffAuthMethods } from "./features/users/api/switched-off-methods";
 import {
   linkSocialLogin,
   parseSocialLoginLinkBody,
@@ -1814,19 +1812,11 @@ export function buildIdentityApi(
   });
 
   app.get("/internal/auth/users/:id/contact-proof", async (c) => {
-    const user = await services.users.getUserState(c.req.param("id"));
-    const contactMethods = (user?.contactMethods ?? []).map(({ contactMethodId, type, value, verifiedAt }) => ({
-      contactMethodId,
-      type,
-      value,
-      verified: verifiedAt !== null,
-    }));
-    if (!services.eventStore) throw new Error("Reading sign-in methods requires the event store.");
-    const switchedOff = await readSwitchedOffAuthMethods(services.eventStore, c.req.param("id"));
+    if (!services.eventStore) throw new Error("Reading contact methods requires the event store.");
+    const history = await readCompleteStream(services.eventStore, { streamId: `identity.user-${c.req.param("id")}` });
     return c.json({
-      proven: contactMethods.some((method) => method.verified),
-      contactMethods,
-      switchedOffAuthMethods: [...switchedOff.keys()],
+      ...contactProofOf(history),
+      switchedOffAuthMethods: [...switchedOffAuthMethods(history).keys()],
     });
   });
 

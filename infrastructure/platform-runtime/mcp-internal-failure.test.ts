@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { ResolvedActor } from "./auth";
+import { IDEMPOTENCY_OUTCOME_UNKNOWN } from "./idempotency";
 import { createMcpRoutes, type McpAuditRecord, type McpToolHandler } from "./mcp";
 
 const GENERAL = "Internal server error.";
@@ -83,8 +84,15 @@ describe("MCP answers to a failure", () => {
     const first = await call("tools/call", payout);
     const replay = await call("tools/call", payout);
 
-    expect(first.result).toMatchObject({ isError: true, content: [{ type: "text", text: GENERAL }] });
-    expect(replay).toEqual(first);
+    // The payout may have been requested before the failure, so its key is kept and the answer says so.
+    expect(first.result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: `${GENERAL} ${IDEMPOTENCY_OUTCOME_UNKNOWN}` }],
+    });
+    expect(replay.result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: "A matching MCP tool call is already in progress. Retry later." }],
+    });
     expect(handler).toHaveBeenCalledTimes(1);
     expect(audits[0]).toMatchObject({ outcome: "failed", reason: "internal-error" });
     expect(log).toHaveBeenCalledTimes(1);
