@@ -215,11 +215,13 @@ const goodItems: readonly Values[] = [
   { catalogItemId: "cat_plain" },
   { catalogItemId: "cat_sealed" },
 ];
-const goodRows = goodItems.map((item): Values => ({
-  ...{ ...item, storageLocationId: "loc_main", totalQuantity: "2" },
-  ...{ acquisitionCostAmount: "1.25", acquisitionCostCurrencyCode: "USD" },
-  ...{ listingPriceAmount: "4.99", listingPriceCurrencyCode: "USD", listingQuantityCap: "2" },
-}));
+const goodRows = goodItems.map(
+  (item): Values => ({
+    ...{ ...item, storageLocationId: "loc_main", totalQuantity: "2" },
+    ...{ acquisitionCostAmount: "1.25", acquisitionCostCurrencyCode: "USD" },
+    ...{ listingPriceAmount: "4.99", listingPriceCurrencyCode: "USD", listingQuantityCap: "2" },
+  }),
+);
 
 /** Rows that say what no two of a seller's do. */
 const odd: Readonly<Record<string, CreateRequest>> = {

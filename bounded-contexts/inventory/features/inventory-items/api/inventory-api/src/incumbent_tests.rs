@@ -1911,6 +1911,17 @@ fn a_kind_is_named_in_the_same_words() {
             INTAKE,
             "export const MAX_STOCK_INTAKE_LINES = 100;".to_owned(),
         ),
+        (
+            SKU_COPY,
+            "export const channelSkuTriesBeforeHeld = 8;".to_owned(),
+        ),
+        (
+            SKU_STORE,
+            format!(
+                "const unreadSql = `{}`;",
+                channel_skus::UNREAD.replace('8', "${channelSkuTriesBeforeHeld}")
+            ),
+        ),
     ] {
         assert_eq!(source.matches(&line).count(), 1, "{line}");
     }

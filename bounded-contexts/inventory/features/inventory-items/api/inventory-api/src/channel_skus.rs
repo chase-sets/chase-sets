@@ -43,7 +43,7 @@ pub const REASONS: [&str; 16] = [
 
 /// `isUnreadChannelSku`: a listing TCGplayer was asked about eight times without saying what it is. It is asked
 /// about again as before.
-const UNREAD: &str = "(state = 'matching' AND facts IS NULL AND attempts >= 8)";
+pub(crate) const UNREAD: &str = "(state = 'matching' AND facts IS NULL AND attempts >= 8)";
 
 /// `cardWordsSql`
 fn words(value: &str) -> String {
