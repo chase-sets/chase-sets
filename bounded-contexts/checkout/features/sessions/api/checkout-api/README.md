@@ -234,7 +234,7 @@ access their READMEs list, even where the environment does not name them:
     refusal of Ordering or Payments fails the read: the answer says what is missing.
 19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
     The TypeScript route tells the seller the error itself. An offer that a product could be sold to is left out
-    then, on both.
+    then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
 
 ## Proof
 

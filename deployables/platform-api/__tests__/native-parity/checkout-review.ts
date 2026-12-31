@@ -3,7 +3,7 @@ import { accounts, id, insert, refusal, type CallerName } from "./callers";
 import { anonymous } from "./checkout-fixtures";
 import type { Ask } from "./compare";
 import { sides } from "./databases";
-import { inForce } from "./marketplace-offer-changes";
+import { everywhere, inForce } from "./marketplace-offer-changes";
 import { offered } from "./marketplace-offer-writes";
 import { onSale, withdrawn } from "./marketplace-listing-changes";
 import * as stock from "./marketplace-listing-stock";
@@ -52,6 +52,15 @@ const keep = async ({ databases }: Bench, table: string, row: Row) => {
 async function begin(bench: Bench, terms: readonly Row[] = [schedule(1)]) {
   await held(bench, terms);
   await inForce(bench, policyKey, null);
+  // Nobody is away.
+  await everywhere(bench, "DELETE FROM marketplace_seller_listing_availability_pages");
+  for (const account_id of [accounts[buyer], accounts[seller], accounts.recovery])
+    for (const side of sides)
+      await insert(bench.databases.on(side, "marketplace"), "marketplace_seller_listing_availability_pages", {
+        account_id,
+        status: "available",
+        updated_at: ago(hour),
+      });
   for (const table of [
     "checkout_sell_list_line_pages",
     "checkout_sell_offer_pages",
@@ -76,6 +85,14 @@ async function begin(bench: Bench, terms: readonly Row[] = [schedule(1)]) {
   lines = 0;
 }
 
+/** `ResolvedListingEvidenceRequirements` of one photo from the front. */
+const front = {
+  slotId: "front",
+  viewKind: "front",
+  minimumWidthPixels: null,
+  minimumHeightPixels: null,
+  maximumAgeHours: null,
+};
 const asks = { minimumPhotoCount: 0, requiredSlots: [], sellerTrustRequirements: [], buyerAcknowledgment: "none" };
 /** What a listing was published with. */
 export const evidence = (requirements: unknown = asks): Row => ({
@@ -192,7 +209,7 @@ export async function reviewCallers(bench: Bench) {
 export async function reviewOffers(bench: Bench) {
   await begin(bench);
   const there = await listing(bench);
-  const unproven = { minimumPhotoCount: 2, requiredSlots: [{ slotId: "front", label: "Front", required: true }] };
+  const unproven = { minimumPhotoCount: 2, requiredSlots: [front] };
   const bare = await listing(bench, {
     price_amount: "11.00",
     evidence_requirements: evidence({ ...asks, ...unproven }),
@@ -495,5 +512,6 @@ export async function reviewUnread(bench: Bench) {
   ]);
   await told(bench, "a price in tenths of a cent");
   await inCheckout(bench, "UPDATE checkout_sell_offer_pages SET last_stream_version = 0");
-  await compare.same("an offer without a version", 500, ask(bench));
+  await compare.alone("an offer without a version", "typescript", ask(bench), "front", 400);
+  await compare.alone("an offer without a version", "native", ask(bench), "front", 500);
 }

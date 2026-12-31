@@ -345,8 +345,8 @@ work it out there even where the environment does not name `marketplace`. It nee
 `marketplace_account_pages`, `marketplace_listing_pages`, `marketplace_offer_pages`,
 `marketplace_offer_seller_declines`, `marketplace_buyer_offer_policy_pages`,
 `marketplace_buyer_offer_policy_memberships`, `marketplace_managed_offer_audit`,
-`marketplace_seller_listing_availability_pages`, `marketplace_supply_items`, `marketplace_supply_holds` and
-`event_store_events`, in Commercial Terms on `commercial_terms_account_pages` and `platform_policy_documents`, and in
+`marketplace_seller_listing_availability_pages`, `marketplace_supply_items`, `marketplace_supply_holds`,
+`marketplace_catalog_items` and `event_store_events`, in Commercial Terms on `commercial_terms_account_pages` and `platform_policy_documents`, and in
 Identity on `event_store_events`.
 
 ## Database access
