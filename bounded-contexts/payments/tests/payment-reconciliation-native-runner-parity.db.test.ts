@@ -902,8 +902,11 @@ it.skipIf(!config)(
             [copied[i]],
           )) {
             copied[i] = String(at);
-            const of = namedIn(String(stream_id)).replace(/^payments\.payment-|^payments\.|^settlement\./u, "");
-            const what = String(event_type).replace(/^payments\.payment[.-]|^settlement\.wallet[.-]|\.v1$/gu, "");
+            const of = namedIn(String(stream_id))
+              .replace(/^payments\.payment-|^payments\.|^settlement\./u, "")
+              .replace(/^wallet-funding-wfp_\w+$/u, "balance");
+            const kind = /^payments\.payment[.-]|^payments\.wallet-funding-|^settlement\.wallet[.-]|\.v1$/gu;
+            const what = String(event_type).replace(kind, "");
             told.push(of + "+" + what);
           }
         return told.join(" ");
@@ -2188,7 +2191,8 @@ it.skipIf(!config)(
           stripe.says(script);
           await both(tag);
         };
-        const unknownPayment = refusal(404);
+        // Stripe has the payment, and it names none of ours.
+        const elsewhere = (of: string) => stands(of, "succeeded", { metadata: {} });
         const funding = createId("wfp");
         await createPostgresEventStore({ pool: inc }).appendToStream({
           streamId: "payments.wallet-funding-" + funding,
@@ -2236,12 +2240,14 @@ it.skipIf(!config)(
           report("lookbalance", "closed", "won", 1),
           report("looksoon", "created", "needs_response", 1),
           report("lookgone", "created", "needs_response", 48),
+          report("looklost", "created", "needs_response", 49),
         ];
         const whose: Script = {
           "GET pi_lookelse": [stands("lookelse", "succeeded")],
           "GET cs_lookelse": [shows("lookelse", "complete", "paid", { payment_intent: "pi_another" })],
-          "GET pi_looksoon": [unknownPayment],
-          "GET pi_lookgone": [unknownPayment],
+          "GET pi_looksoon": [elsewhere("looksoon")],
+          "GET pi_lookgone": [elsewhere("lookgone")],
+          "GET pi_looklost": [refusal(404)],
         };
         await looks("o-first", { [LOOKS]: [reports(listing)], ...whose });
         // Within the hour nobody asks again. After it, only what is still open is looked at.
@@ -2277,7 +2283,10 @@ it.skipIf(!config)(
             many.slice(1).map((page, i) => [`${LOOKS} after ${lastOf(i)}`, [reports(page, false)]]),
           ),
           ...Object.fromEntries(
-            many.flat().map(({ id }) => ["GET pi_" + id.replace(/^evt_|_created$/gu, ""), [unknownPayment]]),
+            many.flat().map(({ id }) => {
+              const of = id.replace(/^evt_|_created$/gu, "");
+              return ["GET pi_" + of, [elsewhere(of)]];
+            }),
           ),
         });
         // Which of them have their turn depends on the hour.
@@ -2425,6 +2434,18 @@ const RECEIPTS = [
   "n-creations=ran 2 2 1 | SESSIONS, CREATE fourth | oldhook+provider-session-attached oldhook+created oldhook+captured fourth+provider-session-attached fourth+created",
   "n-operations=ran 4 0 0 shortop=capture-mismatch payments.earlier.shortop=capture-mismatch payments.earlier.evidence=operation-unconfirmed payments.revoked-grant-detach.pm_stays=still-attached | GET pi_shortop, GET ch_shortop, GET pi_shortop, GET ch_shortop, GET pm_stays, POST pm_stays/detach | ",
   "n-operations-left=evidence=pending | shortop=pending | pm_stays=pending",
+  "o-paid=ran 4 4 4 | 4 4 0 0 0 | GET pi_lookpaid, GET ch_lookpaid, GET pi_looktold, GET ch_looktold, GET pi_lookbad, GET ch_lookbad, GET cs_lookelse, GET pi_lookelse, GET ch_lookelse | lookpaid+captured looktold+captured lookbad+captured lookelse+captured",
+  "o-first=ran 9 5 5 evt_looklost_created=dispute-report-not-recorded evt_lookgone_created=dispute-of-no-payment evt_lookelse_created=dispute-of-another-payment | 0 0 0 0 0 | GET events, GET pi_looklost, GET pi_lookgone, GET ch_lookgone, GET pi_lookelse, GET ch_lookelse, GET cs_lookelse, GET pi_looksoon, GET ch_looksoon | lookpaid+disputed lookbad+disputed balance+dispute-recorded lookpaid+disputed balance+dispute-recorded",
+  "o-within-the-hour=ran 0 0 0 | 0 0 0 0 0 |  | ",
+  "o-again=ran 2 0 0 evt_looklost_created=dispute-report-not-recorded | 0 0 0 0 0 | GET events, GET pi_looklost, GET pi_looksoon, GET ch_looksoon | ",
+  "o-down=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-cut=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-garbled=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-no-list=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-no-end=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-stuck=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-back=ran 0 0 0 | 0 0 0 0 0 | GET events | ",
+  "o-many=ran 25 0 0 | 20 | GET events, GET events after evt_lookmany04_created, GET events after evt_lookmany14_created, GET events after evt_lookmany24_created, GET events after evt_lookmany34_created",
   "m-facts=ran 3 1 1 factsodd=record-refused factslocked=record-unavailable | GET pi_factslocked, GET ch_factslocked, GET pi_factsfree, GET ch_factsfree | factsfree+captured",
   "m-facts-unlocked=ran 3 2 1 factsodd=record-refused | GET pi_factslocked, GET ch_factslocked, GET pi_factsfree, GET ch_factsfree | factslocked+captured",
   "m-without-reservations=database refused | failed | ",

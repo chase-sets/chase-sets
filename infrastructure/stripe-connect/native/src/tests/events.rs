@@ -353,6 +353,8 @@ async fn reports_of_disputes_are_listed_to_the_end_or_five_pages_back() {
         page(&["evt_1"], json!("false")),
         ok(json!({ "has_more": false })),
         ok(json!({ "data": {}, "has_more": false })),
+        ok(json!([])),
+        ok(json!("none")),
     ] {
         let (found, _) = asking(std::slice::from_ref(&unclear), ask).await;
         assert_eq!(found, Err(Error::Unreadable), "{unclear}");
