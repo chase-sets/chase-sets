@@ -474,11 +474,13 @@ export async function signedOutMeanwhile(bench: Bench) {
   await refused(bench, "confirming, still set aside", 403, code("password_needs_confirmation"), signsIn(aside));
 
   // By their own event, and by the generation of all sign-ins of theirs, each of which alone is enough.
+  // Its id is made as others are, so that both sides' are known to be of the same event.
   const ends = (type: string, stream: string, version: number, payload: string) => `
     INSERT INTO event_store_streams (stream_id, current_version, updated_at) VALUES (${stream}, ${version}, now())
       ON CONFLICT (stream_id) DO UPDATE SET current_version = ${version};
     INSERT INTO event_store_events
-    SELECT (jsonb_populate_record(first, jsonb_build_object('event_id', 'evt_' || md5(first.event_id || '${type}'),
+    SELECT (jsonb_populate_record(first, jsonb_build_object(
+      'event_id', left(first.event_id, 16) || upper(left(md5(first.event_id || '${type}'), 14)),
       'stream_id', ${stream}, 'stream_version', ${version}, 'event_type', '${type}', 'payload', ${payload},
       'global_position', nextval('event_store_events_global_position_seq')))).*
     FROM event_store_events first WHERE first.stream_id = 'auth.session-' || $session AND first.stream_version = 1`;
