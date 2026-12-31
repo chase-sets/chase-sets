@@ -289,7 +289,7 @@ impl Bucket {
         let body = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Delete xmlns=\"{NAMESPACE}\">{objects}<Quiet>false</Quiet></Delete>"
         );
-        let ask = async || {
+        let ask = || async {
             let md5 = STANDARD.encode(Md5::digest(&body));
             let asked = Asked {
                 method: Method::POST,
@@ -315,7 +315,7 @@ impl Bucket {
         sendable(keys)?;
         let all = async {
             for key in keys {
-                let ask = async || {
+                let ask = || async {
                     let reply = self
                         .send(&Asked {
                             key,
@@ -342,7 +342,7 @@ impl Bucket {
     /// Keeps the object in place of any other of its key. Safe to repeat.
     pub async fn put(&self, object: Public<'_>) -> Result<(), Fault> {
         sendable(&[object.key.to_owned()])?;
-        let ask = async || {
+        let ask = || async {
             let asked = Asked {
                 method: Method::PUT,
                 key: object.key,
@@ -373,7 +373,7 @@ impl Bucket {
     /// read.
     pub async fn object(&self, key: &str, most: usize) -> Result<Option<Object>, Fault> {
         sendable(&[key.to_owned()])?;
-        let ask = async || {
+        let ask = || async {
             let mut reply = self
                 .send(&Asked {
                     key,
@@ -413,7 +413,11 @@ impl Bucket {
     }
 
     /// Asks again, a little later each time, while what went wrong may pass.
-    async fn tried<T>(&self, ask: impl AsyncFn() -> Result<T, Miss>) -> Result<T, Fault> {
+    async fn tried<T, Reply>(&self, ask: impl Fn() -> Reply) -> Result<T, Fault>
+    where
+        // Not `AsyncFn`: its futures can't be shown to be `Send`, which an API's answer has to be.
+        Reply: Future<Output = Result<T, Miss>>,
+    {
         let mut pause = self.pause;
         for _ in 1..ATTEMPTS {
             match ask().await {

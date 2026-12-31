@@ -258,7 +258,9 @@ fn shown() -> [(HeaderName, HeaderValue); 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_api_mounts::Limits;
     use serde_json::json;
+    use std::{sync::Arc, time::Duration};
 
     const DIGEST: &str = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
 
@@ -359,11 +361,20 @@ mod tests {
             (KEY_ID, "id"),
             (SECRET, "secret"),
         ];
+        let limits = chase_sets_event_store::Limits {
+            connections: 1,
+            idle: Duration::ZERO,
+            wait: Duration::ZERO,
+            idle_transaction: None,
+        };
+        // Nothing is asked of it.
+        let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        let counting = Arc::new(Limits::new(pool));
         let is_one = |settings: &[(&'static str, &str)]| {
             let settings = settings
                 .iter()
                 .map(|(name, value)| (*name, (*value).into()));
-            let hosted = Hosted::new([].into(), settings.collect(), Default::default());
+            let hosted = Hosted::new([].into(), settings.collect(), counting.clone());
             bucket(&hosted).is_some()
         };
         assert!(is_one(&whole));
