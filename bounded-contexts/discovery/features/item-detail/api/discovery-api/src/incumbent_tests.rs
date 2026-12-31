@@ -18,6 +18,7 @@ const ITEM_RELATIONS: &str = include_str!("item_page_relations.sql");
 const ITEM_MARKET: &str = include_str!("../../../domain/item-detail-market.ts");
 const ITEM_RUNTIME: &str = include_str!("../../runtime.ts");
 const SEARCH_ROUTES: &str = include_str!("../../../../search/api/route.ts");
+const CARD_SET_ROUTES: &str = include_str!("../../../../search/api/card-sets-route.ts");
 const SEARCH_RUNTIME: &str = include_str!("../../../../search/api/runtime.ts");
 const SEARCH_QUERIES: &str = include_str!("../../../../search/read-model/queries.ts");
 const SEARCH_TEXT: &str = include_str!("../../../../search/domain/normalization.ts");
@@ -324,7 +325,7 @@ fn the_typescript_is_the_one_this_follows() {
             SIMILAR,
             "export const DISCOVERY_SIMILAR_ITEMS_DEFAULT_LIMIT",
             "",
-            0x2b98_e0f8_d324_9988,
+            0x2d11_a529_61a9_8b3a,
         ),
         (
             SET_ROUTES,
@@ -842,7 +843,7 @@ fn the_item_page_reads_what_the_reader_views_show() {
 const BASE: &str = "/api/marketplace";
 
 /// The function that registers the routes of each feature, and the file that has it.
-const FEATURES: [(&str, &str); 9] = [
+const FEATURES: [(&str, &str); 10] = [
     ("createProductAlertRoutes", ALERT_ROUTES),
     ("createSavedListPickerRoutes", RECENT_ROUTES),
     ("createGuestProductAlertRoutes", ALERT_ROUTES),
@@ -851,11 +852,12 @@ const FEATURES: [(&str, &str); 9] = [
     ("createGoogleShoppingSyncRoutes", SHOPPING_ROUTES),
     ("discoveryMarketRoutes", MARKET_ROUTES),
     ("discoveryItemSearchRoutes", SEARCH_ROUTES),
+    ("discoveryCardSetsRoutes", CARD_SET_ROUTES),
     ("discoveryItemDetailRoutes", ITEM_ROUTES),
 ];
 
-/// The routes that stay with the TypeScript API whatever the host is told: none.
-const LEFT: [(Method, &str); 0] = [];
+/// The routes that stay with the TypeScript API whatever the host is told.
+const LEFT: [(Method, &str); 1] = [(Method::GET, "/items/cards/sets")];
 
 /// A path and its method.
 type Route = (String, String);

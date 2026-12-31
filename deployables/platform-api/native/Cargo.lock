@@ -390,6 +390,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "unicode-normalization",
  "url",
 ]
 

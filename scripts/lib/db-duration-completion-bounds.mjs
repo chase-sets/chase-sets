@@ -26,6 +26,7 @@ const dbJobNames = new Set([
   "DB Profile Tests (other-1)",
   "DB Profile Tests (other-2)",
   "DB Profile Tests (other-3)",
+  "DB Profile Tests (other-4)",
   "DB Profile Tests (${{ matrix.db-workspace-group }})",
   "DB Profile Tests (${{ matrix.cell }})",
 ]);

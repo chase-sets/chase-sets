@@ -6,5 +6,5 @@ FROM discovery_search_items
 WHERE status = 'active'
   AND catalog_item_id <> $2
   AND search_embedding IS NOT NULL
-ORDER BY search_embedding <#> $1::halfvec(1024), title ASC, catalog_item_id ASC
+ORDER BY search_embedding <#> $1::halfvec(1024)
 LIMIT $5

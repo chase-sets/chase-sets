@@ -54,6 +54,7 @@ the seven other contexts that share the prefix, and these of Discovery.
    may have the key, and would find more.
 3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
+4. `/items/cards/sets`, always: it has no handler here yet.
 
 ## How a search is answered
 
