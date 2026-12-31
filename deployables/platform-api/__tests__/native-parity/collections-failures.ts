@@ -267,6 +267,41 @@ export async function readersWhoLeave(bench: Bench) {
   await bench.restart();
 }
 
+/**
+ * Looking up who asks takes a connection too. One caller has the only one, waiting for a table, and the next
+ * is told to come again. The TypeScript API answers 500 there.
+ */
+export async function callersWithoutAConnection(bench: Bench) {
+  const { compare, at, databases } = bench;
+  const recent = at("/account/lists/recent", "owner");
+  await bench.restart({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "1000" });
+  const client = await databases.on("native", "auth").connect();
+  let first: ReturnType<typeof compare.alone> | undefined;
+  try {
+    await client.query("BEGIN");
+    await client.query("LOCK TABLE auth_identity_users, auth_identity_memberships, auth_identity_accounts");
+    first = compare.alone("a caller who has the only connection", "native", recent, "front", 200);
+    await until("the first caller's statement", async () => {
+      const { rows } = await client.query<{ waits: boolean }>(
+        "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND relation = 'auth_identity_users'::regclass OR NOT granted AND relation = 'auth_identity_memberships'::regclass OR NOT granted AND relation = 'auth_identity_accounts'::regclass) AS waits",
+      );
+      return rows[0]?.waits === true;
+    });
+    const next = await compare.alone("a caller without a connection", "native", recent, "front", 503);
+    const after = next.headers["retry-after"];
+    compare.note("when to come again", after === "5" ? null : String(after));
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+    await first;
+  }
+  compare.note(
+    "why it was busy",
+    bench.native().log().includes("platform-api.native.no-connection") ? null : "not logged",
+  );
+  await bench.restart();
+}
+
 /** What the native host leaves to the TypeScript API. */
 export async function relayed(bench: Bench) {
   const { compare, at } = bench;
