@@ -13233,7 +13233,8 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
         );
     }
     let (_, _, html) = pilot.send(get("/account/sales/ord_new", Some("merchant"))).await;
-    assert!(!text(&html).contains("dispute"), "{html}");
+    // Only the sentence on when the money can be paid out names one.
+    assert_eq!(text(&html).matches("dispute").count(), 1, "{html}");
     // The lists name the ones that need a look.
     for (list, session, badge) in [("purchases", "shopper", "Payment disputed"), ("sales", "merchant", "Dispute lost")] {
         let (_, _, html) = pilot.send(get(&format!("/account/{list}"), Some(session))).await;
