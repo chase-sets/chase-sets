@@ -37,7 +37,7 @@ const NO_LISTING_ID: &str =
 const NAME: &str = "/^[A-Za-z0-9_-]{22,128}$/";
 const HASH: &str = "/^[a-f0-9]{64}$/";
 const ID: &str = "/^[A-Za-z0-9_:.,=|%-]+$/";
-/// `marketplaceListingTargetSchema`
+/// `marketplaceRecoveryTargetSchema`
 const LONGEST_ID: usize = 1024;
 
 impl Changes {
@@ -179,7 +179,7 @@ fn limits(call: &ToolCall) -> Result<Option<Value>, Stopped> {
     Ok(Some(read.collect::<Result<Value, Stopped>>()?))
 }
 
-/// `marketplaceListingTargetSchema`: what a change is of.
+/// `marketplaceRecoveryTargetSchema`: what a change is of.
 fn target(id: &str) -> Result<(), Stopped> {
     let path = &json!(["target", "id"]);
     let mut issues = Vec::new();
