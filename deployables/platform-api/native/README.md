@@ -311,18 +311,20 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    tool and is no operator is told only that it is not available to them, and the reason is kept. An operator acts
    with the platform admin's permissions, whatever the role of their session.
 6. **A change** needs three more things, looked at in this order. It needs an `idempotencyKey`: a UUID of version 4 in
-   small letters where the context keeps the keys, and otherwise up to 200 characters. Its caller has to be sure: `confirmed` and the tool's title with a full stop, beside the
-   arguments as `confirmation` or among them, and the sentence always among them too. An agent may not have used the
-   tool too often under its grant. That count is in this process and starts anew with it. A tool is answered by one
-   server, so no other one counts it, but for a call that was sent on. It is made once under its key, on either server.
-   The catalog says for each tool who sees to that: the context, which knows its own keys, or the platform.
+   small letters where the context keeps the keys, and otherwise up to 200 characters. Its caller has to be sure:
+   `confirmed` and the tool's title with a full stop, beside the arguments as `confirmation` or among them, and the
+   sentence always among them too. An agent may not have used the tool too often under its grant. That count is in
+   this process and starts anew with it. A tool is answered by one server, so no other one counts it, but for a call
+   that was sent on. It is made once under its key, on either server. The catalog says for each tool who sees to that:
+   the context, which knows its own keys, or the platform.
 7. **Keys the platform keeps** (`src/agent_tools/kept.rs`) are in `platform_ucp_idempotency_records`, under a hash of the
    tool, the account and the key, with a hash of the other arguments. A call reserves its key once its tool has not
-   refused it beforehand (`Runs::admit`), and is not sent on after that. Whoever asks again with the same arguments is told the first answer for seven days,
-   also when it was a refusal by the tool. After that, and where a call never came to an answer, they are told
-   that and nothing is done again. For two minutes such a call counts as under way. The same key with other arguments
-   is refused. A call that found no place gives its key back. A failure here may have come after the change, so its
-   caller is told that the outcome is unknown, and the key stays used.
+   refused it beforehand (`Runs::admit`), and is not sent on after that. Whoever asks again with the same arguments is
+   told the first answer for seven days, also when it was a refusal by the tool. So after a refusal that passes by
+   itself, such as one because something else is still under way, a call needs a new key. After seven days, and where a
+   call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
+   under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
+   here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
    for all calls and one for each caller. A place is given back before the caller is answered. Reading a resource
    takes none. Without that database, or with `REALTIME_STREAM_LIMITER=memory`, no call is answered here.
