@@ -127,7 +127,7 @@ const sets = {
     );
     if (language === "en") return;
     // A sync of the scope does this itself.
-    await services.sourceObservations.generateCatalogMergeCandidates({ scope: { languageCode: "ja" }, context });
+    await services.sourceObservations.generateCatalogMergeCandidates({ scope: { language: "ja" }, context });
     await project();
   }
 
