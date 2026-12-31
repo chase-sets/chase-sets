@@ -2,12 +2,14 @@ import type { AggregateRepository } from "@chase-sets/event-core/aggregate-repos
 import type { EventStoreError } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { composeWhileCreationWaits } from "../domain/awaiting-creation";
 import { deriveChannelListingId, type ChannelListingIdDigest } from "../domain/canonical";
 import { composeChannelListingPublication } from "../domain/compose";
 import type { ChannelCommandResult, ChannelCompositionProfileRegistry, ChannelListingEvent } from "../domain/contracts";
 import { decideChannelListingComposition, type ChannelListingAggregateState } from "../domain/link";
 import { parseChannelListingCompositionInput } from "../domain/parse";
 import { readChannelListingCompositionFacts } from "../read-model/queries";
+import { readShownTcgplayerOffer } from "../read-model/shown-offer";
 import type { ChannelStockAllocationBufferPolicyValue } from "../domain/allocation";
 
 export type ChannelListingPublicationApplicationDeps = Readonly<{
@@ -23,16 +25,19 @@ type ChannelListingDesiredStateDecision =
   | Readonly<{ kind: "unchanged"; channelListingId: string }>
   | Readonly<{ kind: "refused"; code: "unknown-link" }>;
 
+/** `awaitsCreation`: the reaction has yet to handle the listing's creation, so a channel may only show less of it. */
 export function createChannelListingPublicationApplication(deps: ChannelListingPublicationApplicationDeps): Readonly<{
   decideDesiredState(
     input: Readonly<{ connectionId: string; listingId: string }>,
     state: ChannelListingAggregateState,
     nextStreamVersion: number,
     db: PgQueryable,
+    awaitsCreation: boolean,
   ): Promise<ChannelListingDesiredStateDecision>;
   recordDesiredState(
     input: Readonly<{ connectionId: string; listingId: string }>,
     context: EventStoreContext,
+    awaitsCreation: boolean,
   ): Promise<ChannelCommandResult<Readonly<{ channelListingId: string }>>>;
 }> {
   const decideDesiredState = async (
@@ -40,6 +45,7 @@ export function createChannelListingPublicationApplication(deps: ChannelListingP
     state: ChannelListingAggregateState,
     nextStreamVersion: number,
     db: PgQueryable,
+    awaitsCreation: boolean,
   ): Promise<ChannelListingDesiredStateDecision> => {
     const channelListingId = deriveChannelListingId(input.connectionId, input.listingId, deps.listingIdDigest);
     const buffer = await deps.resolveChannelStockAllocationBufferPolicy(db);
@@ -61,7 +67,13 @@ export function createChannelListingPublicationApplication(deps: ChannelListingP
     if (parsed.kind === "invalid") {
       throw new Error(`Channel Listing Composition input rejected: ${parsed.programmingError}`);
     }
-    const result = composeChannelListingPublication(parsed.input, deps.listingIdDigest);
+    const composed = composeChannelListingPublication(parsed.input, deps.listingIdDigest);
+    const shown =
+      awaitsCreation && facts.connection.providerKey === "tcgplayer" && state.externalListingId !== null
+        ? await readShownTcgplayerOffer(db, input.connectionId, state.externalListingId)
+        : null;
+    const result = awaitsCreation ? composeWhileCreationWaits(state, parsed.input.listing, composed, shown) : composed;
+    if (!result) return { kind: "unchanged", channelListingId };
     const listingRevision = parsed.input.listing.kind === "present" ? parsed.input.listing.listingRevision : 0;
     const decision = decideChannelListingComposition(state, {
       connectionId: input.connectionId,
@@ -78,7 +90,7 @@ export function createChannelListingPublicationApplication(deps: ChannelListingP
 
   return {
     decideDesiredState,
-    recordDesiredState: async (input, context) => {
+    recordDesiredState: async (input, context, awaitsCreation) => {
       const channelListingId = deriveChannelListingId(input.connectionId, input.listingId, deps.listingIdDigest);
       const collision = await deps.db.query<{ connection_id: string; listing_id: string }>(
         `SELECT connection_id,listing_id FROM channels_channel_listing_links WHERE channel_listing_id=$1`,
@@ -92,7 +104,7 @@ export function createChannelListingPublicationApplication(deps: ChannelListingP
       }
 
       const loaded = await deps.linkRepository.load(linkStreamId(channelListingId));
-      const decision = await decideDesiredState(input, loaded.state, loaded.version + 1, deps.db);
+      const decision = await decideDesiredState(input, loaded.state, loaded.version + 1, deps.db, awaitsCreation);
       if (decision.kind === "refused") return decision;
       if (decision.kind === "unchanged") {
         return { kind: "unchanged", value: { channelListingId }, streamVersion: loaded.version };

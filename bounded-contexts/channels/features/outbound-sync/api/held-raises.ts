@@ -1,5 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { parseTcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { parseTcgplayerExternalListingId, tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { readRaiseHold, type RaiseHold } from "../../tcgplayer-orders/read-model/raise-hold";
 import type { OutboundOperationPayload } from "../domain/contracts";
 import { heldRaiseReason, raiseRecheckReason } from "../domain/held-raise";
@@ -148,6 +148,32 @@ export async function refuseHeldRaises(
   );
   // Members this pairing does not hold are left to the bind, which refuses them for what they are.
   return Number(kept.rowCount ?? 0) > 0;
+}
+
+/**
+ * Whether a run whose upload was allowed may no longer move to Live, because it raises a quantity that is held by now.
+ * The whole run stays in Staged, since a move publishes all of it. Its changes are sorted again after the next read of
+ * Live.
+ */
+export async function runRaisesHeldQuantity(
+  db: PgQueryable,
+  input: Readonly<{ connectionId: string; reservationId: string }>,
+): Promise<boolean> {
+  const raises = (
+    await db.query<{ external_key: string; condition_text: string | null }>(
+      `SELECT r.external_key,r.condition_text FROM channel_sync_run_rows r JOIN channel_sync_runs s ON s.run_id=r.run_id
+       WHERE s.reservation_id=$1 AND s.connection_id=$2 AND r.member_kind='composed'
+         AND r.target_quantity>r.basis_total_quantity`,
+      [input.reservationId, input.connectionId],
+    )
+  ).rows;
+  if (!raises.length) return false;
+  const hold = await readRaiseHold(db, input.connectionId, null);
+  if (hold === null || hold.skus === null) return hold !== null;
+  const { skus } = hold;
+  return raises.some((row) =>
+    skus.includes(skuOf(tcgplayerExternalListingId(row.external_key, row.condition_text)) ?? ""),
+  );
 }
 
 function skuOf(externalListingId: string | null): string | null {

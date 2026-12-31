@@ -224,15 +224,6 @@ export function normalizeCatalogControlPlaneTelemetryEvent(
   };
 }
 
-export function isCatalogControlPlaneTelemetryEventName(
-  value: unknown,
-): value is CatalogControlPlaneTelemetryEventName {
-  return (
-    typeof value === "string" &&
-    catalogControlPlaneTelemetryEventNames.includes(value as CatalogControlPlaneTelemetryEventName)
-  );
-}
-
 function telemetryCountBucket(value: number | null | undefined): CatalogControlPlaneTelemetryCountBucket {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     return "unknown";

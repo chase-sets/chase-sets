@@ -22,10 +22,6 @@ import {
   type CountCaptureSession,
 } from "./count-capture-lifecycle";
 import { z } from "zod";
-import {
-  ProviderSendRequiredError,
-  runCatalogWithoutProviderSends,
-} from "../../source-observations/api/providers/provider-send-admission";
 
 type Env = { Variables: { context: EventStoreContext; actor: ResolvedActor | null } };
 // The explicit capture marker. Without it the capture paths stay unrouted.
@@ -36,7 +32,7 @@ const captureBodies = {
 };
 
 // Count and capture commands need a same-origin platform-admin with Catalog access.
-function refuseAdminCountAccess(c: Context<Env>) {
+async function adminCountAccess(c: Context<Env>, next: Next) {
   c.header("Cache-Control", "no-store");
   const actor = c.get("actor");
   if (!actor) return c.json({ error: { code: "unauthenticated" } }, 401);
@@ -51,11 +47,6 @@ function refuseAdminCountAccess(c: Context<Env>) {
       c.req.header("sec-fetch-site") === "cross-site")
   )
     return c.json({ error: { code: "forbidden" } }, 403);
-}
-
-async function adminCountAccess(c: Context<Env>, next: Next) {
-  const refusal = refuseAdminCountAccess(c);
-  if (refusal) return refusal;
   await next();
 }
 
@@ -184,16 +175,6 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
       }),
     );
   });
-  app.get("/counts/spend", async (c) => {
-    const input = z
-      .object({
-        before: z.iso.datetime({ offset: true }).optional(),
-        limit: z.coerce.number().int().min(1).max(100).optional(),
-      })
-      .strict()
-      .parse(c.req.query());
-    return c.json(await services.countSpend(input));
-  });
   app.get("/counts/quote/:quoteId", async (c) => {
     const quoteId = z.uuid().parse(c.req.param("quoteId"));
     const query = z
@@ -224,32 +205,6 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
     const body = await c.req.json<unknown>();
     const request = parsePreviewRequest(body);
     return c.json(await services.preview({ ...request, context: c.get("context") }));
-  });
-
-  app.post("/diagnostics/no-provider-send", async (c) => {
-    const refusal = refuseAdminCountAccess(c);
-    if (refusal) return refusal;
-    const { scopeRecordId } = z
-      .object({ scopeRecordId: z.string().trim().min(1).max(128) })
-      .strict()
-      .parse(await c.req.json().catch(() => null));
-    const receipt = { scopeRecordId, confirmAllowed: false };
-    try {
-      const preview = await runCatalogWithoutProviderSends(() =>
-        services.preview({ selection: { mode: "ids", scopeRecordIds: [scopeRecordId] }, context: c.get("context") }),
-      );
-      return c.json({
-        ...receipt,
-        diagnostic: "planned-without-provider-send",
-        planStatus: preview.status,
-        counts: preview.counts,
-        blockerCodes: [...new Set(preview.blockers.map((blocker) => blocker.code))],
-      });
-    } catch (error) {
-      if (error instanceof ProviderSendRequiredError)
-        return c.json({ ...receipt, diagnostic: "provider-send-required" }, 409);
-      throw error;
-    }
   });
 
   app.post("/confirm", async (c) => {

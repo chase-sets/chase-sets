@@ -1,3 +1,6 @@
+mod waiting;
+
+use super::awaiting::{self, Shown};
 use super::compose::*;
 use super::link::{Link, Price, Report, State, Verdict};
 use super::run::*;
@@ -10,6 +13,8 @@ const MANIFEST: &str = include_str!("../../../../../context.json");
 const REACTIONS: &str = include_str!("../../reactions.ts");
 const RUNTIME: &str = include_str!("../../../api/runtime.ts");
 const GATE: &str = include_str!("../../facts-gate.ts");
+const CHECKPOINTS: &str = include_str!("../../../read-model/facts-checkpoints.ts");
+const SHOWN_OFFER: &str = include_str!("../../../read-model/shown-offer.ts");
 const DEPENDENCY: &str = include_str!(
     "../../../../../../../infrastructure/bounded-context-runtime/projection-dependency.ts"
 );
@@ -151,7 +156,7 @@ fn a_change_waits_for_the_group_that_writes_it_down() {
     ] {
         let source = replay.source;
         let projection = facts.split_once(':').unwrap().0;
-        assert!(GATE.contains(&format!("  {source}: \"{projection}\",\n")));
+        assert!(CHECKPOINTS.contains(&format!("  {source}: \"{projection}\",\n")));
         let found: Vec<&Value> = manifest["eventSubscriptions"]
             .as_array()
             .unwrap()
@@ -175,6 +180,9 @@ fn a_change_waits_for_the_group_that_writes_it_down() {
         }
     }
     assert_eq!(waits, 33);
+    assert!(CHECKPOINTS.contains(&format!("const REACTION = \"{PROJECTION}\";\n")));
+    let prefix = format!("LISTING_STREAM_PREFIX = \"{LISTING_STREAM}\";\n");
+    assert!(CHECKPOINTS.contains(&prefix));
 }
 
 #[test]
@@ -1428,6 +1436,9 @@ fn the_statements_are_the_incumbents() {
                 REPUSH,
             ],
         ),
+        (CHECKPOINTS, &[AWAITING]),
+        (SHOWN_OFFER, &[SHOWN]),
+        (GATE, &[LISTED, LISTING_ITEM, WRITTEN_DOWN]),
     ] {
         let source = plain(source);
         for sql in statements {
@@ -1435,6 +1446,13 @@ fn the_statements_are_the_incumbents() {
         }
     }
     let compared = WANTED.split_once("const comparedLinkSql = `").unwrap().1;
+    let through = GATE.split_once("const APPLIED_THROUGH = `").unwrap().1;
+    let through = through.split_once("`;").unwrap().0;
+    assert_eq!(plain(through), plain(APPLIED_THROUGH));
+    let gate = plain(&GATE.replace("${APPLIED_THROUGH}", through));
+    for sql in [PASSED, TRIMMED] {
+        assert!(gate.contains(&plain(sql)), "{sql}");
+    }
     let compared = compared.split_once("`;").unwrap().0;
     let wanted = plain(&WANTED.replace("${comparedLinkSql}", compared));
     assert!(wanted.contains(&plain(EXPECTED)));
@@ -1464,7 +1482,22 @@ fn the_decisions_are_the_incumbents() {
         (
             "facts-gate.ts",
             GATE,
-            "5b647a7efd3c5c0b74c515fbb3c31916b02f4756b00d407011cffba88b2f9cbe",
+            "114b2b27f386bbb38d80434a1f97f1e52d94eda8474c2a9f87e02172c000c47f",
+        ),
+        (
+            "facts-checkpoints.ts",
+            CHECKPOINTS,
+            "0c367f7ebbec3ea05413f09232d252dcc50aef444380caaf2edf600a00c3c432",
+        ),
+        (
+            "awaiting-creation.ts",
+            include_str!("../../../domain/awaiting-creation.ts"),
+            "1a89e6b8dec3dd6c2341aa4480384014786f96ff5588975d9d8cf363d2740378",
+        ),
+        (
+            "shown-offer.ts",
+            SHOWN_OFFER,
+            "b15459534d0855f79e7ff1926a31237a7e77fc1d6aabca454d2ffcb33436387f",
         ),
         (
             "projection-dependency.ts",
@@ -1474,7 +1507,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "listing-publication-application.ts",
             include_str!("../../../api/listing-publication-application.ts"),
-            "f257423c63faf7fcc0caefaaa2c68e755d0da3a3e70f3b7a551e3703b7100241",
+            "3c8808383bdae6798f7a3d1680941ee9a200a51f114d50aef2d72742f3dd0796",
         ),
         (
             "enqueue",
@@ -1492,7 +1525,7 @@ fn the_decisions_are_the_incumbents() {
                 "    drainChannelListingDesiredStateReconciliation: async (input, context) => {\n",
                 "    resolveChannelPublishableQuantity: async (input) =>\n",
             ),
-            "764b131be34dfdeea6c5780bb9cb36bf24ffe5bdd098819f8480755c40464f0b",
+            "272276e7d25884e4934e579e9219b310911841fac21842f7fe7573f9092e0265",
         ),
         (
             "a write another change got ahead of",
@@ -1510,7 +1543,7 @@ fn the_decisions_are_the_incumbents() {
                 "    linkExistingChannelListing: async (input, context) => {\n",
                 "    recordChannelListingPublicationOutcome: async (input, context) => {\n",
             ),
-            "bd0d560949673b2ba82ee52dbffff8a07e7c288797accec110f07e6cb91a52d9",
+            "3e8b10d7b46f03385072f40693fdce656d6f5819747480a589ad896104ae518f",
         ),
         (
             "an outcome",
@@ -1519,7 +1552,7 @@ fn the_decisions_are_the_incumbents() {
                 "    recordChannelListingPublicationOutcomeInTransaction: async (input, context, db) => {\n",
                 "    enqueueChannelListingDesiredStateBackfill: (input, context) =>\n",
             ),
-            "036558d6ccc2fcd314182943ec2244611d37258b7d8fede8a07b4d184dcec4fa",
+            "6fd260a1665727591a7972bf2e42a4fda0489125111f8d0800caac2b7933751a",
         ),
         (
             "an operation's reservation",

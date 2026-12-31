@@ -107,8 +107,10 @@ runtime and domain, whose text the unit tests pin.
   index, and one from before events recorded what was asked is known by its amount and
   its currency.
 - A publish that is refused leaves the listing with what the evidence policy asks of
-  it now, as the incumbent does. A round never plans for a draft, so its publish of one
-  is unknown. So is a publish that has to wait for the item's Catalog facts, because a
+  it now, as the incumbent does. A round's publish is asked again after a refusal, so it
+  records nothing where the listing has the same on record. One for unlisted stock records
+  it each time. A round never plans for a draft, so its publish of one is unknown. So is a
+  publish that has to wait for the item's Catalog facts, because a
   rule of the evidence policy asks about its Blueprint or Categories. It stores nothing.
 
 ## Evidence

@@ -144,7 +144,6 @@ describe("Catalog provider profile review", () => {
         }),
       ]),
     );
-    expect(result.duplicatePreventionCandidatePreview).toBeNull();
     expect(result.promotionCommandPlan.commands.map((command) => command.commandName)).toEqual([
       "CreateCatalogItem",
       "SetCatalogItemFieldValue",
