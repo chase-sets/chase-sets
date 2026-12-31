@@ -3,7 +3,7 @@
 
 use chase_sets_api_mounts::{Asked, Rule};
 use chase_sets_platform_api::{CONTEXTS, config::Config};
-use corten::http::{HeaderMap, HeaderName, HeaderValue, Method};
+use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
@@ -94,6 +94,15 @@ const CHANGES: &[&str] = &[
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
     "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/channels/connections/{connectionId}/manual-sync/compose",
+    "POST /api/channels/connections/{connectionId}/manual-sync/ingest",
+    "POST /api/channels/connections/{connectionId}/manual-sync/resume-listings",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled",
+    "POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify",
     "POST /api/marketplace/account/cart",
     "POST /api/marketplace/account/cart/bulk",
     "POST /api/marketplace/account/cart/commands",
@@ -258,6 +267,7 @@ fn owned(values: &str) -> Vec<(&'static str, Vec<&'static Rule>)> {
                 HeaderName::from_static(name),
                 HeaderValue::from_static("some"),
             )),
+            Some(Asked::Larger(_)) => Some((CONTENT_LENGTH, HeaderValue::from_static("0"))),
             _ => None,
         });
         let headers: HeaderMap = needed.collect();

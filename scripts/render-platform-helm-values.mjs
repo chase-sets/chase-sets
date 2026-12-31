@@ -650,7 +650,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
-  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
+  channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
   collections: ["catalog"],
   discovery: [],
@@ -673,9 +673,23 @@ export const nativeApiStagingContexts = {
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
-// there before its entry here goes. So is the item search, which asks Voyage.
+// there before its entry here goes. So is the item search, which asks Voyage. A sync by hand is one piece, because
+// who reads how it stands may end a pairing.
+export const manualSyncRoutes = [
+  "GET ",
+  "POST /compose",
+  "POST /ingest",
+  "POST /resume-listings",
+  "POST /runs/{runId}/download",
+  "POST /runs/{runId}/release",
+  "POST /runs/{runId}/retry-clamp",
+  "POST /runs/{runId}/upload-attempt",
+  "POST /runs/{runId}/validation-cancelled",
+  "POST /runs/{runId}/verify",
+].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
+  ...manualSyncRoutes,
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",

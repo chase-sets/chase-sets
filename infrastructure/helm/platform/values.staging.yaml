@@ -231,7 +231,7 @@ components:
           memory: "128Mi"
       env:
         PLATFORM_API_NATIVE_CONTEXTS: "channels,checkout,collections,discovery,fulfillment,marketplace,notifications,ordering,payments,platform-operations,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,checkout:writes,discovery:writes,fulfillment:writes,ordering:writes,payments:writes,platform-operations:writes,pricing:writes,public-presence:writes,settlement:writes"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,GET /api/channels/connections/{connectionId}/manual-sync,POST /api/channels/connections/{connectionId}/manual-sync/compose,POST /api/channels/connections/{connectionId}/manual-sync/ingest,POST /api/channels/connections/{connectionId}/manual-sync/resume-listings,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled,POST /api/channels/connections/{connectionId}/manual-sync/runs/{runId}/verify,checkout:writes,discovery:writes,fulfillment:writes,ordering:writes,payments:writes,platform-operations:writes,pricing:writes,public-presence:writes,settlement:writes"
         REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"

@@ -448,9 +448,13 @@ impl Handler<'_> {
         if rendered.is_empty() {
             return Ok(());
         }
+        // What is written here is the append's.
+        let only_reads = std::mem::take(&mut self.only_reads);
         let keys = self.owner_keys(&writes).await?;
         self.enrol(&keys).await?;
-        self.write(context, &rendered).await
+        self.write(context, &rendered).await?;
+        self.only_reads = only_reads;
+        Ok(())
     }
 
     /// The events of all these streams, each at the version its command loaded. Every other
@@ -479,7 +483,7 @@ impl Handler<'_> {
             write.loaded.checked_add(events)
         });
         let versions = versions.collect::<Option<Vec<_>>>().ok_or(Error::State)?;
-        let waking = wakes(self.target);
+        let waking = self.wakes.unwrap_or_else(|| wakes(self.target));
         let insert = self.prepare(INSERT).await?;
         let move_heads = self.prepare(MOVE_HEADS).await?;
         let notify = match waking {
@@ -522,6 +526,8 @@ impl Handler<'_> {
                 self.query(&notify, &[&wakes]).await?;
             }
         }
+        let events = rows.into_iter().map(|row| row.id);
+        self.tell(events.zip(positions.iter().copied()));
         self.record_appended(positions);
         Ok(())
     }

@@ -736,10 +736,11 @@ async fn a_read_its_handler_leaves_is_answered_by_the_typescript_api() {
     }
     // Neither a write whose body nobody has nor what follows one is sent on because its handler says so.
     let internal = r#"{"error":{"code":"internal_error","message":"Internal server error."}}"#;
+    // A read doesn't tell what it stored either.
     for (line, commits) in [
         ("POST /api/lists/unread/left", 0),
         ("POST /api/lists/stored/left", 1),
-        ("GET /api/lists/stored/left", 1),
+        ("GET /api/lists/stored/left", 0),
     ] {
         let named = ["chase-sets-commit-position"];
         let (status, headers, body) = ask(host, request(line, &[], ""), &named).await;

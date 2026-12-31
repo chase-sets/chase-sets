@@ -186,6 +186,12 @@ pub struct Handler<'a> {
     appended: Option<Vec<i64>>,
     /// Whether a projection's handler may append.
     signals: bool,
+    /// Whether an append wakes the relay, where a request says so itself.
+    pub(super) wakes: Option<bool>,
+    /// The id and position of each event a request appended.
+    told: Option<Vec<(String, i64)>>,
+    /// Whether it writes nothing but what it appends (`Projection::ONLY_READS`).
+    pub(super) only_reads: bool,
     on_rejection: Option<OnRejection>,
     /// The owner keys a write could not close.
     unsettled: Vec<String>,
@@ -270,6 +276,9 @@ impl<'a> Handler<'a> {
             progress,
             appended: None,
             signals: false,
+            wakes: None,
+            told: None,
+            only_reads: false,
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
@@ -298,10 +307,36 @@ impl<'a> Handler<'a> {
             progress: None,
             appended: None,
             signals: true,
+            wakes: None,
+            told: None,
+            only_reads: false,
             on_rejection: None,
             unsettled: Vec::new(),
             deferred: false,
         }
+    }
+
+    /// The scope of a request's open transaction on `target`, whose caller commits it
+    /// or rolls it back: a request does there what a job does in one of its own. It may
+    /// append, and `wakes` says whether that wakes the relay. `active` is asked before
+    /// each statement whether anybody still waits for the answer.
+    pub fn for_request(
+        db: &'a Client,
+        active: &'a dyn Fn() -> bool,
+        target: &'static str,
+        wakes: bool,
+    ) -> Self {
+        Self {
+            wakes: Some(wakes),
+            told: Some(Vec::new()),
+            ..Self::for_job(db, active, target)
+        }
+    }
+
+    /// The id and position of each event a request's work appended, in order. They are
+    /// stored once its caller commits.
+    pub fn told(&mut self) -> Vec<(String, i64)> {
+        self.told.take().unwrap_or_default()
     }
 
     /// Ends this handler's work with the time `clock` gives its fact.
@@ -346,6 +381,19 @@ impl<'a> Handler<'a> {
         self
     }
 
+    pub(super) fn only_reading(mut self, only_reads: bool) -> Self {
+        self.only_reads = only_reads;
+        self
+    }
+
+    /// Whether the handler may write rows of its own.
+    fn writes(&self) -> Result<(), Error> {
+        if self.only_reads {
+            return Err(Error::State);
+        }
+        Ok(())
+    }
+
     pub(super) fn may_append(&self) -> bool {
         self.appended.is_some() || self.signals
     }
@@ -353,6 +401,12 @@ impl<'a> Handler<'a> {
     pub(super) fn record_appended(&mut self, positions: Vec<i64>) {
         if let Some(appended) = self.appended.as_mut() {
             appended.extend(positions);
+        }
+    }
+
+    pub(super) fn tell(&mut self, events: impl Iterator<Item = (String, i64)>) {
+        if let Some(told) = self.told.as_mut() {
+            told.extend(events);
         }
     }
 
@@ -415,6 +469,7 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, Error> {
+        self.writes()?;
         self.ready().await?;
         self.db
             .client()?
@@ -434,6 +489,7 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
         retry: (&str, &str),
     ) -> Result<u64, Error> {
+        self.writes()?;
         self.ready().await?;
         self.db
             .client()?
@@ -527,7 +583,9 @@ impl<'a> Handler<'a> {
         self.unsettled = keys;
     }
 
-    pub(super) fn take_unsettled(&mut self) -> Vec<String> {
+    /// The owner keys work that ended with `Error::Unsettled` met, which are to be settled
+    /// after its rollback.
+    pub fn take_unsettled(&mut self) -> Vec<String> {
         std::mem::take(&mut self.unsettled)
     }
 
