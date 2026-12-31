@@ -65,11 +65,15 @@ async function invite({ databases }: Bench, how: How = {}): Promise<Invitation> 
   const until = inEvents(-day);
   for (const side of sides) {
     const db = databases.on(side, "identity");
-    if (!how.account)
+    if (!how.account) {
+      const name = `Joined ${n}`;
       await tell(db, "account", account, [
-        ["created", { accountId: account, name: `Joined ${n}`, accountType: "business", displayName: `Joined ${n}` }],
+        ["created", { accountId: account, name, accountType: "business", displayName: name }],
         ...(how.accountThen ?? []),
       ]);
+      const row = { account_id: account, name, display_name: name, account_type: "business", status: "active" };
+      await insert(databases.on(side, "auth"), "auth_identity_accounts", row);
+    }
     await tell(db, "invitation", invitationId, [
       ["created", { invitationId, accountId: account, email, roleKey: role, expiresAt: until }],
       ["acceptance-token-issued", { tokenHash: digest(token), expiresAt: until }],
