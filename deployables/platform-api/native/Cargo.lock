@@ -1719,6 +1719,7 @@ dependencies = [
  "chase-sets-marketplace-public-gallery",
  "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-refund-effect-runner",
+ "chase-sets-payments-wallet-funding-outcome-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
@@ -1728,6 +1729,7 @@ dependencies = [
  "http",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
  "url",
 ]
@@ -1749,6 +1751,17 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-payments-wallet-funding-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
  "serde_json",
 ]
 
@@ -2042,6 +2055,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-identity-api",
+ "chase-sets-payments-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",

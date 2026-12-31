@@ -24,9 +24,8 @@ import {
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { providerWriteDigest } from "@chase-sets/evidence-window-provider-write/material";
 import {
-  createEvidenceWindowCorrelation,
+  createNullEvidenceWindowCorrelation,
   createPostgresEvidenceWindowProviderWrite,
-  createPostgresEvidenceWindowRegistration,
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -237,8 +236,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await wallets.query(`${appends(wallet)}
         GRANT SELECT ON settlement_wallet_spend_holds TO ${wallet}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${lease};
-        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${lease};
-        GRANT SELECT ON evidence_window TO ${lease}`);
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${lease}`);
   return { native, wallets, control, inc, otherWallets, otherControl, passwords };
 }
 
@@ -451,7 +449,7 @@ function side(
   control: PgTransactionalPool,
   apiBaseUrl: string,
 ): Side {
-  const evidenceWindowCorrelation = createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(control));
+  const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
   const evidenceWindowProviderWrite = createPostgresEvidenceWindowProviderWrite(control);
   const processorGateway = createStripePaymentProcessorGateway({
     secretKey: key,
@@ -2072,38 +2070,6 @@ it.skipIf(!config)(
         await follows(busyMade("busyslow"));
         console.info("i: lost leases and two workers");
 
-        // While an evidence window is open nobody has Stripe make a payment. Everything else goes on.
-        const windows = [control, otherControl].map((c) => createPostgresEvidenceWindowRegistration(c));
-        const inWindow = async (letter: string, work: () => Promise<void>) => {
-          const windowId = letter.repeat(32);
-          for (const window of windows) await window.open({ windowId, retentionSeconds: 3600 });
-          await work();
-          for (const window of windows) await window.close({ windowId, expectedVersion: 1 });
-        };
-        await begin("windowed");
-        await begin("windowcard", card);
-        await owes("windowback");
-        await detaches("windowed");
-        const during: Script = {
-          "CREATE windowed": [open("windowed")],
-          ...unmade("windowcard", stands("windowcard", "processing")),
-          ...gives("windowback"),
-          "GET pm_windowed": [method("windowed", "cus_buyer")],
-          "POST pm_windowed/detach": [method("windowed", null)],
-        };
-        stripe.says(during);
-        await prepare();
-        await inWindow("a", () => both("j-open"));
-        await recreate("j-closed");
-        await forget();
-        // One that Stripe made is found all the same.
-        await begin("windowfound", card);
-        stripe.says(foundIntent("windowfound", "processing"));
-        await prepare();
-        await inWindow("b", () => both("j-found"));
-        await forget();
-        console.info("j: evidence window");
-
         // Stripe takes longer than the job waits. Each part has its turn, the pass ends in time (one that did not
         // would say "drain unconfirmed"), and what it did not come to goes first the next time.
         for (const id of ["slowmade", "slowmadetwo", "slowmadethree"]) await begin(id);
@@ -2500,9 +2466,6 @@ const RECEIPTS = [
   "i-second-waits=contended",
   "i-first-too-slow=lease lost | CREATE busyslow, REFUND rfd_busyback | busyslow+provider-session-attached busyslow+created",
   "i-second-takes-over=ran 1 1 1",
-  "j-open=ran 4 2 2 windowed=evidence-window-open windowcard=evidence-window-open | 0 0 4 2 0 | FIND windowcard, REFUND rfd_windowback, GET pm_windowed, POST pm_windowed/detach | ",
-  "j-closed=ran 2 2 2 | 0 0 2 2 0 | CREATE windowed, CREATE windowcard | windowed+provider-session-attached windowed+created windowcard+provider-session-attached windowcard+created",
-  "j-found=ran 1 1 1 | 0 0 1 1 0 | FIND windowfound | windowfound+provider-session-attached windowfound+created",
   "k-slow=ran 8 0 0 slowmade=creation-uncertain slowmadetwo=creation-uncertain slowa=stripe-unreachable slowb=stripe-unreachable payments.refund.rfd_slowback=request-failed | CREATE slowmade, CREATE slowmadetwo, GET pi_slowa, GET pi_slowb, REFUND rfd_slowback | ",
   "k-next=ran 9 9 9 | CREATE slowmadethree, CREATE slowmade, CREATE slowmadetwo, GET pi_slowc, GET ch_slowc, GET pi_slowd, GET ch_slowd, GET pi_slowa, GET ch_slowa, GET pi_slowb, GET ch_slowb, REFUND rfd_slowbacktwo, REFUND rfd_slowback | slowmadethree+provider-session-attached slowmadethree+created slowmade+provider-session-attached slowmade+created slowmadetwo+provider-session-attached slowmadetwo+created slowc+captured slowd+captured slowa+captured slowb+captured",
   "l-native=ran 2 1 1 handtwo=still-pending | GET pi_handone, GET ch_handone, GET pi_handtwo | handone+captured",

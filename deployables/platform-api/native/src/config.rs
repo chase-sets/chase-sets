@@ -12,7 +12,7 @@ use crate::{
 };
 use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience, Relayed, proofs::CONTROL as PROOFS};
+use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_catalog_promotions_api::{
     ACTIVATED, ADMITTED, NAME as CATALOG_PROMOTIONS, REAPPLY, Work, is_open,
@@ -404,16 +404,8 @@ impl Config {
         if stripe.as_ref().and_then(Stripe::payments).is_none() {
             ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
         }
-
-        let mut proofs = None;
-        if stripe.as_ref().is_some_and(|stripe| !stripe.is_live()) {
-            proofs = set(CONTROL);
-            if proofs.is_none() {
-                ownership.hand_back(&Method::POST, chase_sets_payments_api::SETUPS);
-                for path in chase_sets_settlement_api::SESSIONS {
-                    ownership.hand_back(&Method::POST, path);
-                }
-            }
+        if !chase_sets_payments_api::is_told_here(stripe.as_ref(), environment.as_deref()) {
+            ownership.hand_back(&Method::GET, chase_sets_payments_api::MODE);
         }
 
         // The connector still refuses every server but the preview's own.
@@ -477,9 +469,6 @@ impl Config {
                 && let Some(url) = urls.get("catalog").cloned()
             {
                 urls.insert(CATALOG_PROVIDERS, url);
-            }
-            if let Some(url) = proofs {
-                urls.insert(PROOFS, verified(url));
             }
         }
         let mut settings = HashMap::new();
