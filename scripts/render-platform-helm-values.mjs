@@ -522,6 +522,8 @@ export const doksStagingNativeProjectionGroups = [
   "case-delivery",
   // What buyers, sellers and operators are told of eight other contexts' facts. It opens ten sessions, the most of all.
   "notice-facts",
+  // What takes an order's units out of the seller's stock once its shipment has left.
+  "order-dispatch",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [

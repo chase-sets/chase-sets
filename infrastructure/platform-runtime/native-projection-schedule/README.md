@@ -33,7 +33,7 @@ After a start every group owes a pass, and those take a minute or more one after
 One long pass would keep every small group waiting. When the worker starts the schedule with `"turns":"small"`, a second group of the schedule may pass beside the one that has the turn, under the same admission lease. There are never more than two, and `one` is the default. Which group may be the second:
 
 1. It uses none of the first one's databases. A group holds the context it writes, every further context its handlers read, and the context of each group it waits for (`Hosted::share`). A source of which it reads the events alone counts only as a session. So two groups of one context never pass at the same time, and whoever reads another context's tables passes before or after the groups that write them. A group whose databases are not all known passes alone.
-2. Both together open at most the eight sessions that the widest group opens by itself, so a worker needs no more connections than before.
+2. Both together open at most eight sessions, so a worker needs no more connections than before: a wide group opens as many by itself. One that opens more always passes alone.
 3. It needs a pass and is no more than a page behind, its last pass took less than three seconds, it is not failing and has no event that waits, and no database it uses refuses. A step of a recovery, a job, a pass that the worker asks for and the check of a refused database have the host to themselves.
 4. No other group that waits before it holds one of its databases, so it never goes ahead of a group whose order towards it matters.
 

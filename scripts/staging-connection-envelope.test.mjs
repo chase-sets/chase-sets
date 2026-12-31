@@ -513,6 +513,7 @@ describe("staging aggregate direct backend envelope", () => {
         "refund-basis,cancel-refund,support-refund,hold-release,payment-source,funding-source",
         "coverage-reserve,coverage-recover,sold-quantity,quantity-claims",
         "desired-state,order-reserve,policy-pricing,channel-sold,label-postage,case-delivery,notice-facts",
+        "order-dispatch",
       ].join(","),
     );
     // Staging alone lists the one group that is wider, with eight sources.
