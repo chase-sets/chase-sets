@@ -731,12 +731,12 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     answerKey: "windows",
   },
   {
-    id: "SMOKE-READ-IDENTITY-CURRENT-ACTOR",
+    id: "SMOKE-READ-IDENTITY-PREFERENCES",
     context: "identity",
-    path: "/api/identity/current-actor-display",
+    path: "/api/identity/preferences",
     needs: null,
     status: 200,
-    answerKey: "account",
+    answerKey: "userId",
   },
   {
     id: "SMOKE-READ-INVENTORY-RECOVERED-ITEMS",

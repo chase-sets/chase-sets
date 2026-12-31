@@ -144,7 +144,7 @@ After the probes, `pnpm run smoke:platform` makes these reads with the same admi
 | SMOKE-READ-CATALOG-DIMENSIONS | `/api/catalog/dimensions?limit=1` | 200 |
 | SMOKE-READ-COMMERCIAL-TERMS-SCHEDULES | `/api/commercial-terms/schedules?limit=1` | 200 |
 | SMOKE-READ-CUSTOMER-FEEDBACK-DASHBOARD | `/api/customer-feedback` | 200 |
-| SMOKE-READ-IDENTITY-CURRENT-ACTOR | `/api/identity/current-actor-display` | 200 |
+| SMOKE-READ-IDENTITY-PREFERENCES | `/api/identity/preferences` | 200 |
 | SMOKE-READ-INVENTORY-RECOVERED-ITEMS | `/api/inventory/recovered-items?limit=1` | 200 |
 
 ## Topology Modes
