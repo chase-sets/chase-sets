@@ -344,7 +344,14 @@ export async function reasons(bench: Bench) {
   bench.compare.note("a sale on hold", unavailable_reasons.includes("support-hold-active") ? null : "is not said");
 }
 
-export const bank = { id: "ba_1", object: "bank_account", country: "US", currency: "usd", last4: "6789", status: "new" };
+export const bank = {
+  id: "ba_1",
+  object: "bank_account",
+  country: "US",
+  currency: "usd",
+  last4: "6789",
+  status: "new",
+};
 const active = { stripe_transfers: { status: "active" }, payouts: { status: "active" } };
 const recipient = (stripe_balance: Row) => ({ recipient: { capabilities: { stripe_balance } } });
 

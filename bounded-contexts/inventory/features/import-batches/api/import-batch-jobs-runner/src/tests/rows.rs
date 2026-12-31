@@ -774,19 +774,19 @@ fn found<T: Clone>(of: &[(&str, T)], key: &str) -> Option<T> {
         .map(|(_, value)| value.clone())
 }
 
-impl Records for Known {
+impl Records for &Known {
     type Error = Infallible;
 
-    async fn links(&self, skus: &[String]) -> Result<Vec<Link>, Infallible> {
+    async fn links(&mut self, skus: &[String]) -> Result<Vec<Link>, Infallible> {
         let asked = self.links.iter().filter(|link| skus.contains(&link.sku));
         Ok(asked.cloned().collect())
     }
 
-    async fn by_barcode(&self, gtin: &str) -> Result<Option<String>, Infallible> {
+    async fn by_barcode(&mut self, gtin: &str) -> Result<Option<String>, Infallible> {
         Ok(found(&self.barcodes, gtin).map(str::to_owned))
     }
 
-    async fn by_sku(&self, sku: &str) -> Result<Vec<Mapping>, Infallible> {
+    async fn by_sku(&mut self, sku: &str) -> Result<Vec<Mapping>, Infallible> {
         let asked = self
             .skus
             .iter()
@@ -794,19 +794,19 @@ impl Records for Known {
         Ok(asked.map(|(_, mapping)| mapping.clone()).collect())
     }
 
-    async fn by_product(&self, of: &Reference) -> Result<Option<Mapping>, Infallible> {
+    async fn by_product(&mut self, of: &Reference) -> Result<Option<Mapping>, Infallible> {
         Ok(found(
             &self.products,
             &format!("{}:{}", of.provider, of.key),
         ))
     }
 
-    async fn by_item(&self, of: &Reference) -> Result<Option<String>, Infallible> {
+    async fn by_item(&mut self, of: &Reference) -> Result<Option<String>, Infallible> {
         let item = found(&self.items, &format!("{}:{}", of.provider, of.key));
         Ok(item.map(str::to_owned))
     }
 
-    async fn item(&self, id: &str) -> Result<Option<Item>, Infallible> {
+    async fn item(&mut self, id: &str) -> Result<Option<Item>, Infallible> {
         let schema = match id {
             "cat_card" => Schema::read(&schema()),
             "cat_broken" => Schema::read(&json!({ "dimensions": [] })),
@@ -819,11 +819,11 @@ impl Records for Known {
         }))
     }
 
-    async fn locations(&self) -> Result<Vec<(String, String)>, Infallible> {
+    async fn locations(&mut self) -> Result<Vec<(String, String)>, Infallible> {
         Ok(vec![("loc_1".into(), "Shelf A".into())])
     }
 
-    async fn archived(&self, location: &str) -> Result<Option<bool>, Infallible> {
+    async fn archived(&mut self, location: &str) -> Result<Option<bool>, Infallible> {
         Ok(found(&[("loc_1", false), ("loc_old", true)], location))
     }
 }
@@ -881,7 +881,7 @@ fn card(values: &[(&str, &str)], references: &[(&str, &str, Option<Intent>)]) ->
 }
 
 async fn came(row: &SourceRow, known: &Known) -> Validated {
-    let Ok(came) = validate(row, import(Mode::Add, true), known).await;
+    let Ok(came) = validate(row, import(Mode::Add, true), None, &mut &*known).await;
     came
 }
 
@@ -983,6 +983,45 @@ async fn a_named_item_is_taken_with_the_options_its_columns_say() {
     ] {
         assert_eq!(refusal(values).await, error);
     }
+}
+
+/// The incumbent's `manualSelection`.
+#[tokio::test]
+async fn what_a_seller_picks_stands_as_it_is() {
+    let picked = async |values: &[(&str, &str)], picks: &[(&str, &str)]| {
+        let import = import(Mode::Add, true);
+        let picks = choices(picks);
+        let Ok(came) = validate(
+            &card(values, &[]),
+            import,
+            Some(&picks),
+            &mut &Known::default(),
+        )
+        .await;
+        came
+    };
+    // The options of its columns and the product of its source no longer count.
+    let values = [
+        ("catalogItemId", "cat_card"),
+        ("option:condition", "graded"),
+        ("option:Printing", "foil"),
+        ("productId", "cat_plain::"),
+    ];
+    let came = picked(&values, &[("condition", "near_mint")]).await;
+    assert_eq!(came.errors, Vec::<String>::new());
+    assert_eq!(
+        came.product.as_deref(),
+        Some("cat_card::condition:near_mint|grade:-|printing:-")
+    );
+    // A pick is an option's id, and not another word for it.
+    let named = picked(&values, &[("condition", "NM")]).await;
+    let refusal = "Selected options must use an allowed option for Card Condition.";
+    assert_eq!(named.errors, [refusal]);
+    let none = picked(&values, &[]).await;
+    assert_eq!(
+        none.errors,
+        ["Selected options must include Card Condition."]
+    );
 }
 
 #[tokio::test]
