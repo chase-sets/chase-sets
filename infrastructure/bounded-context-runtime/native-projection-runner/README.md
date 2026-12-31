@@ -38,6 +38,24 @@ If a run asks for several, the last in the order of `Completion` holds.
 Under `run_steps_to_end_fenced` a run that was not completed is due again within a
 minute, not after the job's interval. Use it for a list that one pass may not finish.
 
+## When an event waits for another projection
+
+A handler that finds that another projection has not applied its event yet returns
+`Error::Waiting`. The event rolls back and is recorded for another try, what came before it
+in the pass is saved, and it never counts towards quarantine.
+
+- **A group of one source** ends its pass with that error. Its recovery reports the steps
+  that stand, or the error if there are none.
+- **A group of several** runs the sources after it, one after the other as always, and says
+  so in `GroupApplied::waits`. Otherwise those would stand still for as long as it waits.
+  Such a group is not caught up, and its rebuild does not complete.
+
+Every other failure ends the group's pass, and so does a blocked stream in an earlier source.
+So a handler must not rely on an earlier source of its group being caught up: it waits for
+what it reads itself. Return the error only for such a wait, not for a read that failed.
+Several runners of one source still return `Error::Source` for a wait. The schedule cannot
+tell that from a failure and asks such a group less often each time.
+
 ## When a group's pass runs out of time
 
 A pass, recovery or stream retry of a group that reaches its `pass_timeout` stops where it

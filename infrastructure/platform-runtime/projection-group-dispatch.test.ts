@@ -573,7 +573,7 @@ describe("multi-source group dispatch", () => {
           recordCheckpointReady: async ({ checkpointKey, readyPosition }) => {
             ready.push([checkpointKey, readyPosition]);
           },
-        } as Parameters<typeof startProjectionDispatchPump>[0]["workSignalStore"],
+        } as unknown as Parameters<typeof startProjectionDispatchPump>[0]["workSignalStore"],
         pollIntervalMs: 1000,
         onFailure: (failure) => failures.push(failure),
         onPass: (step) => steps.push(step),
