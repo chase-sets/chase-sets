@@ -1069,8 +1069,14 @@ describe("render platform Helm values", () => {
       "platform-operations.notification-dispatcher",
       "public-presence.notification-dispatcher",
       "settlement.notification-dispatcher",
+      "job:pricing.recommendation-jobs.lane-1",
+      "job:pricing.repricing-evaluation-jobs.lane-1",
+      "job:pricing.bulk-reprice-jobs.lane-1",
+      "job:catalog.authoring-bulk-jobs.lane-1",
+      "marketplace.unlisted-stock-work",
+      "channels-drift-reconciliation",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(41);
+    expect(new Set(doksStagingNativeJobs).size).toBe(47);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
