@@ -651,3 +651,35 @@ fn the_limits_and_the_codes_are_the_incumbent_s() {
         assert!(store.contains(&code), "{code}");
     }
 }
+
+#[test]
+fn an_address_is_the_one_the_incumbent_writes() {
+    for (base, key, at) in [
+        (
+            "https://a.example",
+            "b/c-1.webp",
+            "https://a.example/b/c-1.webp",
+        ),
+        ("https://a.example/d//", "b", "https://a.example/d/b"),
+        (
+            "https://a.example",
+            "(b)!~*'_/",
+            "https://a.example/(b)!~*'_/",
+        ),
+        (
+            "https://a.example",
+            "b c/\u{e9}?#%+",
+            "https://a.example/b%20c/%C3%A9%3F%23%25%2B",
+        ),
+    ] {
+        assert_eq!(address(base, key), at);
+    }
+    let incumbent = include_str!("../../index.ts");
+    for line in [
+        "while (baseEnd > 0 && publicBaseUrl[baseEnd - 1] === \"/\") {",
+        ".map((segment) => encodeURIComponent(segment))",
+        "return `${base}/${encodedKey}`;",
+    ] {
+        assert!(incumbent.contains(line), "{line}");
+    }
+}
