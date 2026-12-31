@@ -782,11 +782,18 @@ impl Postage<'_> {
         }
         // A price is as old as the moment its request began.
         let (at, began) = (now(), Instant::now());
-        let asked = missing
-            .into_iter()
-            .take_while(|_| began.elapsed() <= BUDGET);
-        let asked = stream::iter(asked).map(|(key, request)| carrier.price(key, request));
-        let got: Vec<(String, Option<i64>)> = asked.buffer_unordered(ASKED_AT_ONCE).collect().await;
+        let mut asked = Vec::with_capacity(missing.len());
+        for (key, request) in missing {
+            asked.push(async move {
+                if began.elapsed() > BUDGET {
+                    return None;
+                }
+                Some(carrier.price(key, request).await)
+            });
+        }
+        let got = stream::iter(asked).buffer_unordered(ASKED_AT_ONCE);
+        let got: Vec<Option<(String, Option<i64>)>> = got.collect().await;
+        let got: Vec<(String, Option<i64>)> = got.into_iter().flatten().collect();
         let events = got.chunks(QUOTES_AT_ONCE).map(|got| {
             let quotes = got.iter();
             let quotes = quotes.map(|(key, cents)| json!({ "key": key, "amountCents": cents }));
