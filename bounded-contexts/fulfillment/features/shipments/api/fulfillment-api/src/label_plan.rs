@@ -3,6 +3,7 @@
 //! A plan holds two addresses, so nothing prints it.
 
 use crate::{
+    packing::number,
     preferences::Preferences,
     recovery::hex,
     ship_to::{complete, normalized, printed},
@@ -244,7 +245,7 @@ impl Plan {
     /// `weighedPlan`
     pub fn weighing(mut self, ounces: f64, letter_ounces: f64) -> Self {
         let package = &mut self.request["package"];
-        package["weightOunces"] = ounces.into();
+        package["weightOunces"] = number(ounces);
         if self.is_letter && ounces > letter_ounces {
             for (name, least) in [
                 ("lengthInches", 6.0),
@@ -252,7 +253,7 @@ impl Plan {
                 ("heightInches", 0.75),
             ] {
                 let size = package[name].as_f64().unwrap_or_default();
-                package[name] = size.max(least).into();
+                package[name] = number(size.max(least));
             }
             package["mailpieceClass"] = "parcel".into();
             self.is_letter = false;
