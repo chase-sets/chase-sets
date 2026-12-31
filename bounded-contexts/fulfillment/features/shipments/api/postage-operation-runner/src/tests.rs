@@ -1108,6 +1108,8 @@ mod sql {
             "providerResult: { refundStatus: refund.status, refundReference: refund.refundReference, voidedAt },".into(),
             "const replacedAccountWaitMs = 48 * 60 * 60 * 1000;".into(),
             format!("return \"{NOT_TAKEN}\";"),
+            format!("const paymentDisputed = \"{PAYMENT_DISPUTED}\";"),
+            "const heldByDispute =\n      operation.operation_kind === \"purchase-usps-label\" &&\n      state.orderId !== null &&\n      (await readOrderPaymentHold(deps.db, state.orderId)) !== null;\n    const refusal = staleReservationRefusal(operation, state) ?? (heldByDispute ? paymentDisputed : null);".into(),
             format!("const refusedBeforeBuying = \"{BEFORE_BUYING}\";"),
             format!("const providerNotPurchased = \"{NOT_PURCHASED}\";"),
             format!("errorCode: \"{NOT_PURCHASED_CODE}\","),

@@ -20,6 +20,12 @@ fn a_reply_names_each_member_that_ran() {
         panic!("three members");
     };
     assert_eq!(ran.members, [pass(12, 3), pass(9, 0), None]);
+    assert!(!ran.waits);
+    let RunReply::Ran(ran) = run_reply("waiting native-x-1 5 2 12 0 9 4\n", 2) else {
+        panic!("two members");
+    };
+    assert_eq!(ran.members, [pass(12, 0), pass(9, 4)]);
+    assert!(ran.waits);
 }
 
 #[test]
@@ -31,6 +37,7 @@ fn a_reply_that_is_not_whole_is_no_pass() {
         "applied native-x-1 five 12 3\n",
         "applied native-x-1 5 12 3 9 0\n",
         "applied native-x-1 5 12 -3\n",
+        "waits native-x-1 5 12 3\n",
         "recovery native-x-1 5 current\n",
     ] {
         let read = run_reply(reply, 1);
@@ -56,6 +63,10 @@ fn a_reply_that_is_not_whole_is_no_pass() {
     assert!(matches!(
         run_reply("overrun\n", 1),
         RunReply::Failed(Cause::Overrun)
+    ));
+    assert!(matches!(
+        run_reply("waiting\n", 1),
+        RunReply::Failed(Cause::Waiting)
     ));
 }
 
@@ -84,6 +95,10 @@ fn a_recovery_reply_names_its_step() {
     assert!(matches!(
         step_reply("overrun\n"),
         StepReply::Failed(Cause::Overrun)
+    ));
+    assert!(matches!(
+        step_reply("waiting\n"),
+        StepReply::Failed(Cause::Waiting)
     ));
 }
 

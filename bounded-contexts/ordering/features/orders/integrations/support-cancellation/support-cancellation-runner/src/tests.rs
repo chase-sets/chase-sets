@@ -223,6 +223,9 @@ fn the_rules_are_the_incumbent_text() {
         if (reason === "payment-deadline") {
           assert(state.status === "pending-payment", "Payment-deadline cancellation requires a pending-payment order.");
         }
+        if (reason === "payment-dispute-lost") {
+          assert(state.status === "ready-for-fulfillment", "Lost-dispute cancellation requires a paid order.");
+        }
       }
       assert(
         state.status === "pending-reservation" ||
@@ -242,6 +245,7 @@ fn the_rules_are_the_incumbent_text() {
             // Read before the fold to cancelled, narrowed by the assertion above to the
             // three non-cancelled statuses this command accepts.
             statusBeforeCancellation: state.status,
+            ...(command.packingStartedAt ? { packingStartedAt: command.packingStartedAt } : {}),
             reservationRequests: state.reservationRequests,
           },
         },

@@ -13,6 +13,7 @@ describeParity(
     "shipments in every state": async () => (await labels()).everyState,
     "keys that were used": async () => (await labels()).keys,
     "purchases that were not finished": async () => (await labels()).unfinished,
+    "orders whose payment is disputed": async () => (await labels()).disputed,
     "every caller": async () => (await labels()).callers,
     "a host without an account": async () => (await labels()).withoutAccount,
     "labels of a channel's orders": async () => (await import("./native-parity/fulfillment-postage")).droppedForATest,

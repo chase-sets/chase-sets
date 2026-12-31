@@ -17,7 +17,7 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, StoreError, append_all, now,
 };
-use chase_sets_fulfillment_order_source_runner::shipment::stream;
+use chase_sets_fulfillment_order_source_runner::{payment_hold::HOLD, shipment::stream};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::de::IgnoredAny;
@@ -38,12 +38,17 @@ WHERE page.shipment_id = $1
   AND page.seller_account_id = $2";
 
 pub const UNDER_REVIEW: &str = "Shipment dispatch is blocked while Stripe reviews the payment.";
+/// `PaymentDisputedError`: while the bank decides, and once it took the money back.
+pub const DISPUTED: &str = "Don't pack or ship this order yet. The buyer's bank disputed its payment, and we'll tell you when that has ended.";
+pub const LOST: &str = "Don't ship this order. The buyer's bank took its payment back.";
 
 /// Why a change was not made.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Stop {
     /// For a reason its caller is told.
     Told(Cow<'static, str>),
+    /// A dispute of the payment keeps the parcel here. The page tells that from other refusals.
+    Disputed(&'static str),
     Failed(Failed),
 }
 
@@ -56,11 +61,21 @@ impl Stop {
     pub(crate) fn words(self) -> Cow<'static, str> {
         match self {
             Self::Told(words) => words,
+            Self::Disputed(words) => words.into(),
             Self::Failed(Failed(why)) => {
                 tracing::error!(%why, "A shipment request failed on our side.");
                 FAILED.into()
             }
         }
+    }
+
+    /// The answer to a request that was refused, which calls it `code`.
+    pub(crate) fn answer(self, code: &'static str) -> Answer {
+        let (status, code) = match self {
+            Self::Disputed(_) => (StatusCode::CONFLICT, "payment_disputed"),
+            _ => (StatusCode::BAD_REQUEST, code),
+        };
+        Answer::error(status, code, &self.words())
     }
 
     /// `executeAttempt`, of an attempt that was refused for good.
@@ -195,8 +210,7 @@ pub async fn make(db: &Pool, call: Call, key: &str, step: Step) -> Result<Answer
         }
         None => Err(Failed("a body that could not be read".into()).into()),
     };
-    let status = StatusCode::BAD_REQUEST;
-    Ok(made.unwrap_or_else(|stop| Answer::error(status, "validation_failed", &stop.words())))
+    Ok(made.unwrap_or_else(|stop| stop.answer("validation_failed")))
 }
 fn told(shipment: &str, command: &Command, version: Value) -> Answer {
     let line = |line: &str, field: &str, value: Value| {
@@ -216,6 +230,20 @@ fn told(shipment: &str, command: &Command, version: Value) -> Answer {
             json!({ "id": shipment, "version": version, "status": status })
         }
     })
+}
+
+/// `refuseWhilePaymentDisputed`: refuses what takes a parcel further while a dispute holds its order.
+pub(crate) async fn is_free(db: &Pool, order: Option<&str>) -> Result<(), Stop> {
+    let Some(order) = order.filter(|order| !order.is_empty()) else {
+        return Ok(());
+    };
+    let rows = all(db, HOLD, &[Bind::Text(order)]).await?;
+    let hold = rows.first().and_then(|row| row.get("payment_hold"));
+    match hold.and_then(Value::as_str) {
+        None => Ok(()),
+        Some("open") => Err(Stop::Disputed(DISPUTED)),
+        Some(_) => Err(Stop::Disputed(LOST)),
+    }
 }
 
 /// The events of a seller's shipment. A missing shipment and another seller's are refused alike, and
@@ -319,6 +347,9 @@ impl<'a> Maker<'a> {
             return replayed(receipt, kind, self.shipment, target, &hash).map(Some);
         }
         // What is refused here leaves no receipt, so the same key may be tried again.
+        if command.goes_on() {
+            is_free(self.db, parcel.held_order()).await?;
+        }
         match command {
             Command::Dispatch if self.is_reviewed().await? => {
                 return Err(Stop::told(UNDER_REVIEW));

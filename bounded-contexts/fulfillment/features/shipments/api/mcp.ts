@@ -8,7 +8,7 @@ import {
 } from "@chase-sets/platform-runtime/mcp";
 import type { PostageAddress, PostagePackage } from "@chase-sets/postage-labels";
 import type { EventStoreContext } from "@chase-sets/event-core";
-import type { PostageLabelStatus, ShipmentStatus } from "../domain/common";
+import { PaymentDisputedError, type PostageLabelStatus, type ShipmentStatus } from "../domain/common";
 import {
   assertShipmentActionAllowed,
   executeShipmentAction,
@@ -229,6 +229,7 @@ async function resolveSellerShipmentAction(
               const next = finished ? done : resolveShipmentActionPlan(current).primary;
               if (next) return next;
               if (finished) throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
+              if (current.paymentHold) throw new PaymentDisputedError(current.paymentHold);
               throw new Error(`Shipment status ${current.status} has no seller next action.`);
             },
           },
@@ -256,6 +257,7 @@ async function runSellerShipmentAction(
     status: shipment.status as ShipmentStatus,
     labelStatus: shipment.label_status as PostageLabelStatus,
     conflicts: shipment.conflicts,
+    paymentHold: shipment.payment_hold,
   };
   const { action, finished } = await resolveSellerShipmentAction(services, input, current, context);
   const resultStatus = SHIPMENT_ACTION_RULES[action].resultsIn;

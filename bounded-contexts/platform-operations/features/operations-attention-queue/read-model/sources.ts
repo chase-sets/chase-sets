@@ -295,6 +295,38 @@ export function mapOrdersPastPaymentDeadlineToItems(
 }
 
 // ---------------------------------------------------------------------------
+// Unshipped orders whose payment was lost in a dispute. Their seller can't ship
+// them and their stock stays reserved until somebody decides. A warning at
+// first, critical once a day has passed.
+// ---------------------------------------------------------------------------
+
+export type OrderHeldAfterLostDisputeInput = Readonly<{
+  order_id: string;
+  display_reference: string;
+  dispute_lost_at: string;
+}>;
+
+const ORDER_DISPUTE_LOST_CRITICAL_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export function mapOrdersHeldAfterLostDisputeToItems(
+  orders: readonly OrderHeldAfterLostDisputeInput[],
+  context: OperationsAttentionContext,
+): readonly OperationsAttentionItem[] {
+  return orders.map((order) => {
+    const lostAt = isoOrNull(order.dispute_lost_at);
+    const heldForMs = lostAt === null ? 0 : Date.parse(context.now) - Date.parse(lostAt);
+    return buildOperationsAttentionItem({
+      source: "order-dispute-lost",
+      entityId: order.order_id,
+      severity: heldForMs >= ORDER_DISPUTE_LOST_CRITICAL_AFTER_MS ? "critical" : "warning",
+      summary: { code: "orderDisputeLost", params: { reference: order.display_reference || order.order_id } },
+      observedAt: lostAt ?? context.now,
+      dueAt: null,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Payment fraud signals — a processor's early fraud warning, or a fraud review
 // it opened or closed. A warning is critical for its first three days, while a
 // shipment may still be stopped.
