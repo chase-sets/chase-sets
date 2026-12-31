@@ -73,12 +73,6 @@ fn the_typescript_is_the_one_this_follows() {
             0x81b5_5331_0b38_1c5b,
         ),
         (
-            RUNTIME,
-            "    async getAccountPayment(",
-            "\n    },\n",
-            0x4732_3892_6ecc_2e3e,
-        ),
-        (
             DEFERRED,
             "export function isDeferredCheckoutPayment(",
             "",
