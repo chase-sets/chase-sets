@@ -108,7 +108,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function projectionFreshnessAuditMetricRecords(",
                 "\nexport function projectionInlineApplyOutcomeMetricRecord(",
             ),
-            0,
+            0x3cd4_00ad_36cd_2ac3,
         ),
         (
             part(
@@ -116,7 +116,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "const projectionFreshnessEvaluationCounter =",
                 "\nconst projectionFreshnessWakeRequestCounter =",
             ),
-            0,
+            0x96e5_3de7_d4c1_3ab4,
         ),
         (
             part(
@@ -124,7 +124,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "async function observeOperation<T>(",
                 "\n}\n",
             ),
-            0,
+            0x62ee_7444_0443_1134,
         ),
         (
             part(

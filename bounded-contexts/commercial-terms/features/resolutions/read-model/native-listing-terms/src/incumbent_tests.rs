@@ -33,7 +33,12 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
-        (RESOLVED, "function failOnActivePolicyOverlap(", FUNCTION, 0),
+        (
+            RESOLVED,
+            "function failOnActivePolicyOverlap(",
+            FUNCTION,
+            0x4f5e_77e4_0cf4_1881,
+        ),
         (
             RESOLVED,
             "async function getProjectedAccount(",
