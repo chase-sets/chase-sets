@@ -30,6 +30,8 @@ type Parcel = Readonly<{
   rate?: Readonly<{ id?: string }>;
 }>;
 
+/** What its address names. A request without a name is for rates. */
+const named = ["buy", "refund"] as const;
 const service = (name: string, rate: string) => ({
   id: `rate_${name}`,
   carrier: "USPS",
@@ -91,7 +93,7 @@ export async function startCarrier(mode: Mode, isLive = false) {
       const authorization = `Basic ${Buffer.from(`${carrierKey}:`).toString("base64")}`;
       if (request.headers.authorization !== authorization) strangers.push(`${request.url}`);
       const looks = request.method === "GET" && id !== undefined && last === undefined;
-      const act = looks ? "look" : isKnown ? ((last as Act | undefined) ?? "rate") : null;
+      const act = looks ? "look" : isKnown ? (named.find((one) => one === last) ?? "rate") : null;
       let about = id ?? "";
       if (act === "rate") {
         const { to_address: to, from_address: from } = body?.shipment ?? {};
