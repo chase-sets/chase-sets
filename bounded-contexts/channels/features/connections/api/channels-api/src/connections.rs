@@ -358,6 +358,14 @@ fn folded<'a>(events: &'a [(String, Value)], account: &str, id: &str) -> Result<
         .ok_or(Untold::Absent)
 }
 
+/// How a connection of the account stands, as its events tell it.
+pub async fn status(db: &Pool, which: Which<'_>) -> Result<&'static str, Failed> {
+    let (events, _) = events(db, which.id).await?;
+    let past = folded(&events, which.account, which.id);
+    past.map(|past| past.status)
+        .map_err(|why| Failed(format!("a connection is not told of: {why:?}")))
+}
+
 /// The same, as a caller is told it.
 fn told_now(events: &[(String, Value)], account: &str, id: &str) -> Answer {
     folded(events, account, id).map_or_else(Untold::answer, |past| Answer::ok(past.told()))

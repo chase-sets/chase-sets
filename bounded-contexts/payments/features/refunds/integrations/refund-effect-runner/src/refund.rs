@@ -1,6 +1,8 @@
 //! A refund as its facts leave it (`evolveRefund`), and the two commands that reserve one
 //! (`RequestRefund`, and `RecordRefundIssued` for one Stripe has no part in).
-use crate::{Data, Event, Refusal, Stop, cents, data, money, release::Release, rule, text, texts};
+use crate::{
+    Data, Event, Refusal, Stop, cents, data, money, optional, release::Release, rule, text, texts,
+};
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Value, json};
 
@@ -21,6 +23,8 @@ pub struct Refund {
     orders: Vec<String>,
     pub cents: i64,
     pub standing: Standing,
+    /// What the processor calls it.
+    reference: Option<String>,
 }
 
 /// What a refund is asked for with.
@@ -44,7 +48,11 @@ pub fn fold(history: &[Fact]) -> Result<Option<Refund>, Stop> {
     for fact in history {
         match (fact.kind.as_str(), &mut refund) {
             (REQUESTED, state @ None) => *state = Some(Refund::begun(data(fact)?)?),
-            (ISSUED, Some(refund)) => refund.standing = Standing::Issued,
+            (ISSUED, Some(refund)) => {
+                refund.standing = Standing::Issued;
+                let reference = optional(data(fact)?, "processorRefundReference")?;
+                refund.reference = reference.map(str::to_owned);
+            }
             (FAILED, Some(refund)) => refund.standing = Standing::Failed,
             _ => return Err(Stop::Data),
         }
@@ -61,7 +69,28 @@ impl Refund {
             orders: texts(data.get("orderIds"))?,
             cents: cents(text(data, "amount")?).ok_or(Stop::Data)?,
             standing: Standing::Requested,
+            reference: None,
         })
+    }
+
+    /// What the processor calls it, once that is known.
+    pub fn reference(&self) -> Option<&str> {
+        self.reference.as_deref().filter(|of| !of.is_empty())
+    }
+
+    /// Whether `processor` gives it back of this payment, in this currency and for these orders.
+    pub fn is_paid_out_of(
+        &self,
+        payment: &str,
+        processor: &str,
+        currency: &str,
+        orders: &[String],
+    ) -> bool {
+        let says = |field, value| text(&self.root, field) == Ok(value);
+        says("paymentId", payment)
+            && says("processorName", processor)
+            && says("currencyCode", currency)
+            && self.orders == orders
     }
 
     /// Whether it was asked for with these terms, whatever its amount and causation.

@@ -2,12 +2,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { globSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { createVitest, parseCLI } from "vitest/node";
+import { BaseSequencer, createVitest, parseCLI } from "vitest/node";
 import {
   bootstrapDbEnrollmentManifest,
   derivePlatformApiDbTestCensus,
   platformApiProductDbProofCensus,
 } from "../deployables/platform-api/scripts/check-bootstrap-db-enrollment.mjs";
+import { DB_TEST_GROUPS } from "./db-test-groups.mjs";
 import { listWorkspacePackages } from "./lib/repo.mjs";
 import {
   DB_TEST_SCRIPT_SELECTOR,
@@ -735,12 +736,14 @@ describe("DB duration scheduling", () => {
     expect(api.summary.eligibleCount + other.summary.eligibleCount).toBe(whole.summary.eligibleCount);
     expect(api.result).toBeUndefined();
     expect(other.result).toBeUndefined();
-    for (const [group, total, unsharded] of [
-      ["api", 2, api],
-      ["other", 3, other],
+    for (const [group, unsharded] of [
+      ["api", api],
+      ["other", other],
     ]) {
       const shards = [];
-      for (let index = 1; index <= total; index++) shards.push(await run(group, `--shard=${index}/${total}`));
+      for (const [name, selection] of DB_TEST_GROUPS) {
+        if (name.startsWith(`${group}-`)) shards.push(await run(undefined, ...selection));
+      }
       expect(shards.every((shard) => shard.result === undefined)).toBe(true);
       expect(shards.flatMap(calls).sort()).toEqual(calls(unsharded));
       // Two partitions of one workspace never share a shard, so they never run at once on one database.
@@ -833,11 +836,12 @@ describe("DB duration scheduling", () => {
     ]);
     for (const scope of [[], ["--workspace-list=@chase-sets/catalog,@chase-sets/channels"]]) {
       const owners = new Map();
-      for (const shard of ["1/3", "2/3", "3/3"]) {
+      for (const [shard, selection] of DB_TEST_GROUPS) {
+        if (!shard.startsWith("other-")) continue;
         const { summary } = await captureDbRun({
           workspaces,
           registry,
-          argv: ["--concurrency=3", "--db-workspace-group=other", `--shard=${shard}`, ...scope],
+          argv: ["--concurrency=3", ...selection, ...scope],
         });
         for (const task of summary.tasks) {
           owners.set(task.workspace, [...(owners.get(task.workspace) ?? []), [shard, task.script]]);
@@ -851,6 +855,46 @@ describe("DB duration scheduling", () => {
         expect(new Set(placed.map(([shard]) => shard)).size, name).toBe(placed.length);
       }
     }
+  });
+
+  it("runs every DB test file outside the platform API in exactly one of the DB jobs", async () => {
+    const workspaces = listWorkspacePackages();
+    const registry = readJson("scripts/workspace-test-duration-hints-v1.json");
+    // The platform API lists its files by name, and its own census test covers them.
+    const byName = new Map(workspaces.map((entry) => [entry.name, entry]));
+    byName.delete("@chase-sets/app-platform-api");
+    const onDisk = ({ name, dir }) =>
+      globSync(name === "@chase-sets/marketplace-seed-testing" ? "tests/**/*.test.ts" : "**/*.db.test.{ts,tsx}", {
+        cwd: dir,
+        exclude: (entry) => path.basename(entry.name ?? entry) === "node_modules",
+      }).map((file) => path.resolve(dir, file).replaceAll("\\", "/"));
+    const runs = [];
+    for (const [group, selection] of DB_TEST_GROUPS) {
+      const { invocations } = await captureDbRun({ workspaces, registry, argv: [...selection] });
+      for (const [, name, , script] of invocations) {
+        if (!byName.has(name)) continue;
+        const { dir, packageJson } = byName.get(name);
+        const command = packageJson.scripts[script];
+        if (!command.includes("--shard=")) {
+          runs.push(...onDisk({ name, dir }).map((file) => [file, group]));
+          continue;
+        }
+        const { filter, options } = parseCLI(command);
+        const vitest = await createVitest("test", { ...options, root: dir, watch: false });
+        try {
+          const files = await new BaseSequencer(vitest).shard(await vitest.globTestSpecifications(filter));
+          runs.push(...files.map((file) => [file.moduleId, group]));
+        } finally {
+          await vitest.close();
+        }
+      }
+    }
+    const expected = [...byName.values()].flatMap(onDisk).sort();
+    expect(expected.length).toBeGreaterThan(0);
+    expect(runs.map(([file]) => file).sort()).toEqual(expected);
+    expect(new Set(runs.map(([, group]) => group))).toEqual(
+      new Set([...DB_TEST_GROUPS.keys()].filter((group) => group.startsWith("other-"))),
+    );
   });
 
   it("joins only complete partitions, and refuses a repeated one", () => {

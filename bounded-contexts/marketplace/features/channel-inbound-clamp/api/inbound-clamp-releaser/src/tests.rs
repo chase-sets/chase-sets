@@ -1,19 +1,20 @@
 use super::*;
 
 const CLAMP: &str = include_str!("../../runtime.ts");
+const CONTRACTS: &str = include_str!("../../../domain/contracts.ts");
 const LISTINGS: &str = include_str!("../../../../listings/api/runtime.ts");
 const DOMAIN: &str = include_str!("../../../../listings/domain/domain.ts");
 const ATTEMPT: &str = include_str!("../../../../listings/api/listing-attempt.ts");
 const RECOVERY: &str = include_str!("../../../../mutation-recovery/domain/contracts.ts");
 
-const RUN: Run<'_> = Run {
+pub const RUN: Run<'_> = Run {
     account: "acc_1",
     connection: "chc_1",
     id: "csr_1",
 };
 
 /// The events of `lst_1` in order, each named for what follows `marketplace.listing.`.
-fn history(events: &[(&str, Value)]) -> Vec<Fact> {
+pub fn history(events: &[(&str, Value)]) -> Vec<Fact> {
     let fact = |(at, (kind, payload)): (usize, &(&str, Value))| Fact {
         id: format!("evt_{at}"),
         stream: "marketplace.listing-lst_1".into(),
@@ -37,7 +38,7 @@ fn created() -> Value {
     })
 }
 
-fn paused(reason: &str) -> Vec<Fact> {
+pub fn paused(reason: &str) -> Vec<Fact> {
     history(&[
         ("created", created()),
         ("published", json!({})),
@@ -283,6 +284,33 @@ fn the_statements_are_the_incumbents() {
     ] {
         assert!(incumbent.contains(&plain(sql)), "{sql}");
     }
+
+    use crate::postgres::engage::*;
+    let named = incumbent.replace("${LISTING_STREAM_PREFIX}", "marketplace.listing-");
+    // What this host binds and tells otherwise.
+    let bound = |sql: &str| {
+        plain(sql)
+            .replace("::text::timestamptz", "")
+            .replace("$2::text[]::jsonb[]", "$2::jsonb[]")
+            .replace(
+                "date_trunc('milliseconds',stream.updated_at)::text",
+                "stream.updated_at",
+            )
+    };
+    for sql in [
+        UNCONFIRMED,
+        MOVED,
+        REQUESTED,
+        CREATED,
+        CURRENT,
+        PENDING,
+        DELETED,
+        SHARED,
+    ] {
+        assert!(named.contains(&bound(sql)), "{sql}");
+    }
+    let page = format!("MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE = {PAGE};");
+    assert!(CONTRACTS.contains(&page));
 }
 
 /// The decisions this crate translates. A changed one is read again before its
