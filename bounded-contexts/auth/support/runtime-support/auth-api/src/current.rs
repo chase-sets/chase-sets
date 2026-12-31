@@ -86,6 +86,7 @@ mod tests {
                 membership_id: "mbr_1".into(),
                 role_key: "viewer".into(),
                 permissions: vec!["accounts.view"],
+                withheld: vec![],
                 agent_grant_id: None,
                 signed_in_at: None,
                 agent_scopes: None,

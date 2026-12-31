@@ -222,6 +222,7 @@ mod tests {
                 membership_id: membership_id.into(),
                 role_key: "owner".into(),
                 session_id: session_id.map(str::to_owned),
+                withheld: Vec::new(),
                 grant_id: None,
                 signed_in_at: None,
                 scopes: None,

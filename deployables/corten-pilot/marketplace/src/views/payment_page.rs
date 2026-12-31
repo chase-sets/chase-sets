@@ -80,25 +80,35 @@ fn heading(t: PaymentMsg, p: Pilot, screen: &PaymentScreen) -> (&'static str, Op
         "cancelled" => (t.payment_cancelled(), None),
         "refunded" => (t.payment_refunded(), Some(t.payment_refunded_in_full())),
         "partially-refunded" => (t.payment_partially_refunded(), Some(t.payment_refunded_in_part())),
-        "disputed" => (t.payment_disputed(), Some(t.payment_dispute_opened())),
+        // Payments keeps the status once the dispute has ended.
+        "disputed" => match screen.payment.dispute_state.as_deref() {
+            Some("won") => (p.order_dispute_ended_title(), Some(p.order_dispute_won())),
+            Some("lost") => (p.order_dispute_lost_title(), Some(p.order_dispute_lost())),
+            _ => (t.payment_disputed(), Some(t.payment_dispute_opened())),
+        },
         _ => (t.payment_in_progress(), Some(t.the_payment_is_being_updated_by())),
     }
 }
 
 /// The payment's history: when it started, what the provider told Payments, how it settled, and any
 /// refund or dispute after that. The provider's own report of a step is that step, so it is not
-/// listed twice.
+/// listed twice, nor is a step it reported twice in the same minute.
 fn history(clock: Clock, t: PaymentMsg, p: Pilot, screen: &PaymentScreen) -> Vec<(&'static str, &'static str, Option<String>)> {
     let payment = &screen.payment;
     let recorded = |at: &Option<String>, kind: &'static str| at.clone().map(|at| (kind, at));
     let settled = recorded(&payment.captured_at, "payment-captured")
         .or_else(|| recorded(&payment.failed_at, "payment-failed"))
         .or_else(|| recorded(&payment.cancelled_at, "payment-cancelled"));
-    let later = [recorded(&payment.refunded_at, "payment-refunded"), recorded(&payment.disputed_at, "payment-disputed")];
+    let refunded = recorded(&payment.refunded_at, "payment-refunded");
+    let disputed = recorded(
+        if screen.dispute_opened_at.is_some() { &screen.dispute_opened_at } else { &payment.disputed_at },
+        "payment-disputed",
+    );
+    let ended = recorded(&payment.dispute_ended_at, DISPUTE_ENDED);
     let reported = |step: &Option<(&'static str, String)>| {
         step.as_ref().and_then(|(kind, _)| payment.provider_events.iter().rposition(|e| e.event_kind == *kind))
     };
-    let told = [reported(&settled), reported(&later[0]), reported(&later[1])];
+    let told = [reported(&settled), reported(&refunded)];
     // Stripe reports one capture for the charge and one for its checkout: the last stands for both.
     let captured = payment.provider_events.iter().rposition(|e| e.event_kind == "payment-captured");
     let (mut after, before): (Vec<_>, Vec<_>) = payment
@@ -107,13 +117,17 @@ fn history(clock: Clock, t: PaymentMsg, p: Pilot, screen: &PaymentScreen) -> Vec
         .enumerate()
         .filter(|(n, _)| !told.contains(&Some(*n)))
         .filter(|(n, event)| event.event_kind != "payment-captured" || captured == Some(*n))
+        .filter(|(_, event)| event.event_kind != "payment-disputed")
         .map(|(_, event)| (event.event_kind.as_str(), event.received_at.clone()))
-        .partition(|(kind, _)| matches!(*kind, "payment-refunded" | "payment-disputed"));
-    after.extend(later.into_iter().flatten());
+        .partition(|(kind, _)| *kind == "payment-refunded");
+    after.extend(refunded);
+    after.extend(disputed);
+    after.extend(ended);
     after.sort_by(|a, b| a.1.cmp(&b.1));
 
     let step = |(kind, at): (&str, String)| {
-        let (says, tone) = provider_event(t, kind)?;
+        let (says, tone) =
+            if kind == DISPUTE_ENDED { (p.order_dispute_ended_title(), "accent") } else { provider_event(t, kind)? };
         Some((says, tone, Some(clock.moment(&at))))
     };
     let mut steps = vec![(t.payment_created(), "success", Some(clock.moment(&payment.created_at)))];
@@ -126,8 +140,12 @@ fn history(clock: Clock, t: PaymentMsg, p: Pilot, screen: &PaymentScreen) -> Vec
         None => {}
     }
     steps.extend(after.into_iter().filter_map(step));
+    steps.dedup();
     steps
 }
+
+/// A dispute's end, which no kind of provider report names.
+const DISPUTE_ENDED: &str = "dispute-ended";
 
 /// What the provider told Payments, in the page's words and tone. None for a report that is not the
 /// buyer's to read, such as a fraud review.
