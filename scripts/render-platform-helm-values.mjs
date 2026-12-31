@@ -502,22 +502,17 @@ export const doksStagingNativeProjectionGroups = [
   "order-webhook",
   "account-closure",
   "magic-link-email",
-  // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
-  // The coverage groups decide on what `payment-source` keeps.
+  // Refunds, the holds a support case ends, and added funds.
   "refund-basis",
   "cancel-refund",
   "support-refund",
   "hold-release",
-  "payment-source",
   "funding-source",
-  "coverage-reserve",
-  "coverage-recover",
   // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
   "sold-quantity",
   "quantity-claims",
 ];
-// The scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the databases and need no binding
-// beyond those of the groups above.
+// The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
   "marketplace.seller-availability-restore-sweep",
   "marketplace.seller-away-window-start-sweep",
@@ -529,13 +524,6 @@ export const doksProductionNativeJobs = [
   "settlement.seller-funds-release",
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
-];
-// Staging also hands the host the lane that previews repricing policies, the worker's other scheduled jobs that work on
-// the databases alone, the dispatchers that send each context's email, the work that sellers and operators
-// start, and the check of what sellers' channels show.
-export const doksStagingNativeJobs = [
-  ...doksProductionNativeJobs,
-  "job:pricing.repricing-dry-run-jobs.lane-1",
   "marketplace.managed-offer-work",
   "marketplace.managed-offer-recovery",
   "payments.refund-decisions",
@@ -556,6 +544,13 @@ export const doksStagingNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+];
+// Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
+// email, the work that sellers and operators start, and the check of what sellers' channels show.
+export const doksStagingNativeJobs = [
+  ...doksProductionNativeJobs.flatMap((job) =>
+    job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
+  ),
   "auth.notification-dispatcher",
   "discovery.notification-dispatcher",
   "fulfillment.notification-dispatcher",

@@ -49,6 +49,9 @@ const REPORTED_ROWS: &str = feature!("reported-content/read-model/queries.ts");
 const ALERTS: &str = feature!("risk-alerts/api/http.ts");
 const ALERT_ROWS: &str = feature!("risk-alerts/read-model/queries.ts");
 const TERMS: &str = feature!("commercial-terms-attention/api/routes.ts");
+const DOC_REVIEWS: &str = feature!("public-doc-reviews/api/routes.ts");
+const DOC_REVIEW_SERVICES: &str = feature!("public-doc-reviews/api/runtime.ts");
+const DOC_REVIEW_ROWS: &str = feature!("public-doc-reviews/read-model/queries.ts");
 const TERMS_ROWS: &str = feature!("commercial-terms-attention/read-model/queries.ts");
 const DASHBOARD: &str = feature!("insights-dashboards/api/ops-http.ts");
 const DASHBOARD_ROWS: &str = feature!("insights-dashboards/read-model/ops-queries.ts");
@@ -417,6 +420,24 @@ fn the_typescript_is_the_one_this_follows() {
             0x57c5_4df7_52ff_782c,
         ),
         (TERMS_ROWS, "function dateOnly(", "", 0x843a_b3a9_fc5b_e4f3),
+        (
+            DOC_REVIEWS,
+            "function requireAccess(",
+            "",
+            0x0b3c_3e92_34e5_2b3d,
+        ),
+        (
+            DOC_REVIEW_SERVICES,
+            "export function createPublicDocReviewRuntime(",
+            "",
+            0xc12d_d5db_8a7a_a7ee,
+        ),
+        (
+            DOC_REVIEW_ROWS,
+            "function toQueueItem(",
+            "",
+            0x168b_14bc_b38e_d676,
+        ),
         (
             DASHBOARD,
             "function requireActor(",
@@ -870,7 +891,7 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
         "/api/platform",
         API,
         "createPublicDocReviewRoutes",
-        feature!("public-doc-reviews/api/routes.ts"),
+        DOC_REVIEWS,
     ),
     (
         "/api/platform",
@@ -924,7 +945,7 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 18] = [
+const LEFT: [&str; 12] = [
     "/api/marketplace/support-requests/ops/{id}",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
     "/api/marketplace/support-requests/ops/{id}/return-decision",
@@ -933,15 +954,18 @@ const LEFT: [&str; 18] = [
     "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
     "/api/marketplace/support-requests/{id}/participant-attempts/{attemptId}",
     "/api/marketplace/support-requests/{id}/return-decision",
-    "/api/platform/insights/offer-economics/summary",
-    "/api/platform/insights/ops/series",
-    "/api/platform/insights/ops/summary",
-    "/api/platform/operations-attention",
     "/api/platform/policy-console",
     "/api/platform/policy-console/{policyKey}",
     "/api/platform/policy-console/{policyKey}/documents/{documentId}",
     "/api/platform/provider-connections",
-    "/api/platform/public-doc-reviews",
+];
+
+/// The reads over several contexts, which the mount `platform-control` answers.
+const ELSEWHERE: [&str; 5] = [
+    "/api/platform/insights/offer-economics/summary",
+    "/api/platform/insights/ops/series",
+    "/api/platform/insights/ops/summary",
+    "/api/platform/operations-attention",
     "/api/platform/support-reference-lookup/{reference}",
 ];
 
@@ -1008,7 +1032,8 @@ fn every_read_is_here_or_left_on_purpose() {
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules.iter();
     let here = rules.filter(|rule| rule.method == Method::GET);
-    let mut known: Vec<&str> = here.map(|rule| rule.path).chain(LEFT).collect();
+    let here = here.map(|rule| rule.path);
+    let mut known: Vec<&str> = here.chain(LEFT).chain(ELSEWHERE).collect();
     known.sort_unstable();
     assert_eq!(known, offered);
     // No path of a read here would match one of those.
@@ -1336,7 +1361,11 @@ fn a_caller_reads_the_same_words() {
     for rule in CONTEXT.mount.rules {
         let told = [rule.refusals.signed_out, rule.refusals.forbidden];
         let wanted = match rule.path {
-            "/api/platform/commercial-terms-attention" => [None, None],
+            "/api/platform/commercial-terms-attention"
+            | "/api/platform/public-doc-reviews"
+            | "/api/platform/public-doc-reviews/{locale}/{articleSlug}/{policyKey}/confirm" => {
+                [None, None]
+            }
             "/api/platform/rate-limit-policy" | "/api/platform/rate-limit-policy/{id}" => {
                 ["authentication.required", "forbidden"].map(|key| Some(limits(key)))
             }

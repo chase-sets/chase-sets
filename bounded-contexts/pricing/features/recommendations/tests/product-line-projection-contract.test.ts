@@ -50,7 +50,7 @@ describe("Product Line projection SQL contracts", () => {
       } as never);
       expect(query.mock.calls[0]?.[0]).toContain("last_stream_version <");
       expect(query.mock.calls[1]?.[0]).toContain("UPDATE pricing_catalog_item_inputs");
-      expect(query.mock.calls[1]?.[1]).toEqual([null, "synthetic-line", recordedAt]);
+      expect(query.mock.calls[1]?.[1]).toEqual(["synthetic-line", recordedAt]);
       expect(query).toHaveBeenCalledTimes(2);
     },
   );

@@ -1,9 +1,13 @@
 //! The routes themselves: who may call each, and the handler behind it.
-//! `projection-operations-routes.ts`.
+//! `projection-operations-routes.ts`, and the reads of Platform Operations over several contexts.
 
 use crate::{
     NAME,
+    attention::Attention,
+    economics::Economics,
     groups::Groups,
+    insights,
+    lookup::Lookup,
     operations::{self, Shown, Work},
     status, wakes,
 };
@@ -12,6 +16,7 @@ use chase_sets_api_mounts::{
     Refusals, Rule, Setting, Waits, coerce,
 };
 use chase_sets_event_store::{Pool, Session};
+use chase_sets_platform_operations_api::PROJECTIONS;
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -27,10 +32,17 @@ const ALL: &str = "/api/platform/projections";
 const REFRESH: &str = "/api/platform/projections/refresh";
 const CHECKPOINT: &str = "/api/platform/projections/refresh-checkpoint";
 const WAKES: &str = "/api/platform/projections/wake-status";
+const SOLD: &str = "/api/platform/insights/ops/summary";
+const SOLD_BY_DAY: &str = "/api/platform/insights/ops/series";
+const OFFER: &str = "/api/platform/insights/offer-economics/summary";
+const REFERENCE: &str = "/api/platform/support-reference-lookup/{reference}";
+const ATTENTION: &str = "/api/platform/operations-attention";
 
 pub(crate) const MAY_VIEW: &str = "projection-operations.view";
 pub(crate) const MAY_OPERATE: &str = "projection-operations.operate";
 pub(crate) const MAY_REBUILD: &str = "projection-operations.rebuild";
+const MAY_SEE_INSIGHTS: &str = "insights-dashboards.view";
+const MAY_SUPPORT: &str = "support.platform.manage";
 
 /// Whether this deployment announces what is stored to the wake relay. On unless it says no.
 const EMITTING: &str = "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED";
@@ -82,6 +94,41 @@ const fn own(method: Method, path: &'static str, permission: &'static str) -> Ru
     }
 }
 
+/// A read of Platform Operations. It waits for that context, as all of its reads do.
+const fn read(path: &'static str, access: Access, refusals: Refusals) -> Rule {
+    Rule {
+        method: Method::GET,
+        path,
+        access,
+        refusals,
+        waits: Waits::All,
+    }
+}
+
+const fn says(signed_out: &'static str, forbidden: &'static str) -> Refusals {
+    Refusals {
+        signed_out: Some(signed_out),
+        forbidden: Some(forbidden),
+    }
+}
+
+const OF_INSIGHTS: Refusals = says(
+    "Sign in to share platform feedback.",
+    "You don't have access to the ops dashboard.",
+);
+const OF_OFFER: Refusals = says(
+    "Sign in to share platform feedback.",
+    "You don't have access to offer economics.",
+);
+const OF_REFERENCES: Refusals = says(
+    "Sign in with a support account to look up references.",
+    "You do not have permission to look up support references.",
+);
+const UNSAID: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
+};
+
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
@@ -98,9 +145,19 @@ pub static CONTEXT: Context = Context {
             own(Method::POST, REBUILD_ALL, MAY_REBUILD),
             own(Method::POST, RETRY, MAY_OPERATE),
             own(Method::GET, WAKES, MAY_VIEW),
+            read(SOLD, Access::Permission(MAY_SEE_INSIGHTS), OF_INSIGHTS),
+            read(
+                SOLD_BY_DAY,
+                Access::Permission(MAY_SEE_INSIGHTS),
+                OF_INSIGHTS,
+            ),
+            read(OFFER, Access::Permission(MAY_SEE_INSIGHTS), OF_OFFER),
+            read(REFERENCE, Access::Permission(MAY_SUPPORT), OF_REFERENCES),
+            // It tells each caller of what they may see.
+            read(ATTENTION, Access::SignedIn, UNSAID),
         ],
         relayed: &[],
-        projections: &[],
+        projections: PROJECTIONS,
     },
     reads: READS,
     settings: &[Setting {
@@ -113,6 +170,10 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     control: Pool,
     groups: Groups,
+    pricing: Pool,
+    economics: Economics,
+    lookup: Lookup,
+    attention: Attention,
     is_emitting: bool,
 }
 
@@ -121,6 +182,10 @@ impl Routes {
         Self {
             control: hosted.database(NAME),
             groups: Groups::new(hosted, READS),
+            pricing: hosted.database("pricing"),
+            economics: Economics::new(hosted),
+            lookup: Lookup::new(hosted),
+            attention: Attention::new(hosted),
             is_emitting: hosted.setting(EMITTING).is_none_or(says_yes),
         }
     }
@@ -190,6 +255,15 @@ impl Routes {
             ("GET", WAKES) => {
                 let mut db = self.session().await?;
                 Ok(Answer::ok(wakes::status(&mut db, self.is_emitting).await?))
+            }
+            ("GET", SOLD) => insights::summary(&self.pricing, &call.query).await,
+            ("GET", SOLD_BY_DAY) => insights::series(&self.pricing, &call.query).await,
+            ("GET", OFFER) => self.economics.snapshot(&call.query).await,
+            ("GET", REFERENCE) => self.lookup.find(call.params.get("reference")).await,
+            ("GET", ATTENTION) => {
+                let caller = call.signed_in()?;
+                let (control, groups) = (&self.control, &self.groups);
+                self.attention.queue(control, groups, caller).await
             }
             _ => Err(unhandled()),
         }
@@ -382,7 +456,8 @@ mod tests {
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
-        let path = rule.path.replace(['{', '}'], "");
+        let path = rule.path.replace("{reference}", "ORD-1");
+        let path = path.replace(['{', '}'], "");
         let call = Call {
             caller: Some(Caller {
                 tenant_id: "tnt_1".into(),
@@ -408,7 +483,9 @@ mod tests {
 
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
-        for rule in CONTEXT.mount.rules {
+        // What waits for operators is told also when no database answers.
+        let rules = CONTEXT.mount.rules.iter();
+        for rule in rules.filter(|rule| rule.path != ATTENTION) {
             let word = match rule.path {
                 REBUILD_ALL => r#"{"confirm":"rebuild-all"}"#,
                 CHECKPOINT => {

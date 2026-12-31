@@ -4,11 +4,15 @@
 
 use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, allocations, attempts, cards, certificates,
-    channel_sku_changes, channel_skus, checkouts, collisions, holds, imports, items,
-    location_changes, mutations, offline_sales, receipts, recovered, recovered_changes, reductions,
-    restock, returned, stock, stock_intake,
+    channel_sku_changes, channel_skus, checkouts, collisions, holds, import_commits,
+    import_creates, import_rows, import_stock, imports, items, jobs, location_changes, mutations,
+    offline_sales, receipts, recovered, recovered_changes, reductions, restock, returned, stock,
+    stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
+use chase_sets_inventory_import_batch_jobs_runner::{
+    commit::EVIDENCE, conflicts::Conflict, csv::Unread,
+};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -62,11 +66,18 @@ const HOLD_ROUTES: &str = include_str!("../../../../holds/api/route.ts");
 const IMPORT_ROUTES: &str = include_str!("../../../../import-batches/api/route.ts");
 const IMPORT_RUNTIME: &str = include_str!("../../../../import-batches/api/runtime.ts");
 const IMPORTS: &str = include_str!("../../../../import-batches/read-model/queries.ts");
+const SNAPSHOTS: &str = include_str!("../../../../import-batches/api/safe-snapshot.ts");
 const SHADOWS: &str = include_str!("../../../../import-batches/read-model/connector-shadows.ts");
 const REVIEW: &str = include_str!("../../../../import-batches/domain/import-batch-review.ts");
 const PROFILES: &str = include_str!("../../../../import-batches/domain/import-source-profiles.ts");
 const HELD: &str = include_str!("../../../../import-batches/domain/row-held-reason.ts");
+const FIXES: &str = include_str!("../../../../import-batches/domain/row-resolve-conflict.ts");
+const SHADOW: &str = include_str!("../../../../import-batches/api/connector-shadow.ts");
 const JOB_KINDS: &str = include_str!("../../../../import-batches/domain/job-kinds.ts");
+const JOBS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const UNITS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const LEDGER_ROUTES: &str = include_str!("../../../../import-batches/api/ledger-route.ts");
 const LEDGER_READS: &str = include_str!("../../../../import-batches/read-model/ledger.ts");
 const LEDGER: &str = include_str!("../../../../import-batches/domain/ledger.ts");
@@ -440,6 +451,194 @@ fn the_typescript_is_the_one_this_follows() {
             "export const INVENTORY_IMPORT_ROW_HELD_REASONS",
             "",
             0x9067_49d4_f76e_53a1,
+        ),
+        (
+            IMPORT_ROUTES,
+            "const RESOLVE_ROW_KEYS = [",
+            "\nexport function inventoryImportBatchRoutes(",
+            0x6aa1_6814_2f59_e800,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.post(\"/:id/rows/:rowId/resolve\"",
+            "\n  });\n",
+            0xf0bf_010a_6fd7_1fda,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "function accountSkuMappingChoice(",
+            "\n/** Batch states a row fix may land in",
+            0x93a6_d06a_5af9_c79c,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "async function refreshBatchCounts(",
+            "\n}\n",
+            0x2e28_1be2_7f83_9324,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  async function persistAccountSkuMapping(",
+            "\n  }\n",
+            0xa1c6_8b7a_d727_6d9d,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  function rowForManualResolution(",
+            "\n  }\n",
+            0x455b_869a_a422_118c,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  async function resolveBatchRow(",
+            "\n  }\n",
+            0x0545_064f_ecbb_18b9,
+        ),
+        (
+            IMPORT_ROUTES,
+            "function ebayProblem(",
+            "\nfunction errorMessage(",
+            0xaed3_6ef4_6937_0490,
+        ),
+        (
+            IMPORT_ROUTES,
+            "async function parseCreateBatchRequest(",
+            "\n}\n",
+            0xa86e_0530_a294_d900,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x1012_5a35_13ad_9e98,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  async function ensureCreateBatchHeader(",
+            "\n  }\n",
+            0x8eb6_dbb8_1164_8ad5,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  function enqueueCreateWorkUnits(",
+            "\n  }\n",
+            0xa42d_b6b7_925b_33f2,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  async function enqueueCreateBatchJob(",
+            "\n  }\n",
+            0x81a5_768a_7569_76ba,
+        ),
+        (
+            SNAPSHOTS,
+            "export async function stageInventoryImportSnapshot(",
+            "\n}\n",
+            0xf225_1cac_73d0_c338,
+        ),
+        (
+            RECOVERY,
+            "    enqueueCreateBatchJob: (params, context) => {",
+            "\n    },\n",
+            0xc314_2efd_83e6_1bb6,
+        ),
+        (
+            INTENTS,
+            "    case \"import-create\": {",
+            "\n    }\n",
+            0x485b_32e6_335a_faf6,
+        ),
+        (
+            JOB_KINDS,
+            "export const INVENTORY_IMPORT_SNAPSHOT_JOB_KIND",
+            ";\n",
+            0x59a2_59d5_f5eb_2a21,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.post(\"/:id/commit\"",
+            "\n  });\n",
+            0x0848_3583_7f5e_4c68,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "/** Refuses accepted rows with one plain reason each",
+            "\n/** Refuses a row before it writes anything",
+            0xa4c4_4131_4ca9_0eeb,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "  function commitInputRow(",
+            "\n  async function loadCommitInput(",
+            0x1828_ecdd_cd11_bab6,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "    enqueueCommitBatchJob: async (params, context) => {",
+            "\n    },\n",
+            0xa3bd_bc98_110a_a414,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "function replaceRowsByStock(",
+            "\n}\n",
+            0x0bd0_a2e6_513e_d6dd,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "function importBatchJobProgress(",
+            "\n}\n",
+            0xda96_1f3c_8801_122e,
+        ),
+        (
+            RECOVERY,
+            "    enqueueCommitBatchJob: (params, context) =>",
+            "\n  };\n",
+            0x53e0_b50f_e7bf_c3ed,
+        ),
+        (
+            INTENTS,
+            "    case \"import-commit\": {",
+            "\n    }\n",
+            0x38ba_537c_eae2_53d9,
+        ),
+        (
+            JOB_KINDS,
+            "export const INVENTORY_IMPORT_COMMIT_JOB_KIND",
+            ";\n",
+            0xf767_bfec_351f_c122,
+        ),
+        (
+            JOBS,
+            "  async function appendEvent(",
+            "\n  }\n",
+            0x6e45_a2d5_91b1_c244,
+        ),
+        (
+            JOBS,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x22fe_8d76_d8e2_9716,
+        ),
+        (
+            JOBS,
+            "function mapJobRow<",
+            "\nfunction readJobSnapshot<",
+            0x96aa_9963_47ff_7fdb,
+        ),
+        (
+            UNITS,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x98e5_1529_830d_8456,
+        ),
+        (FIXES, "/** Opaque row version", "", 0x90af_2f46_6f77_a325),
+        (INTENTS, "function options(", "\n}\n", 0x2570_ac72_8e90_e9f5),
+        (
+            INTENTS,
+            "    case \"import-resolve-row\": {",
+            "\n    }\n",
+            0xfaa3_7adf_9bf0_7fbf,
         ),
         (LEDGER_ROUTES, "const uuid =", ";\n", 0x4e66_8b44_f98f_d500),
         (
@@ -1628,6 +1827,14 @@ fn a_kind_is_named_in_the_same_words() {
     assert_eq!(reasons, BTreeSet::from(here));
     let held = listed(HELD, "INVENTORY_IMPORT_ROW_HELD_REASONS = [", "]");
     assert_eq!(held, [imports::HELD]);
+    let codes = listed(FIXES, "importRowResolveConflictCodes = [", "]");
+    assert_eq!(codes, import_rows::CONFLICTS.map(|(code, _)| code));
+    for (code, message) in import_rows::CONFLICTS {
+        let line = format!("\n  {code}: \"{message}\",\n");
+        assert_eq!(FIXES.replace('\r', "").matches(&line).count(), 1, "{code}");
+    }
+    let open = listed(IMPORT_RUNTIME, "]> = new Set([", "]");
+    assert_eq!(open, import_rows::OPEN);
     let reasons = "inventoryCallerSelectableAdjustmentReasons = [";
     assert_eq!(listed(PAYLOADS, reasons, "]"), adjustments::REASONS);
     let channels = listed(PAYLOADS, "inventoryOfflineSaleChannels = [", "]");
@@ -1735,13 +1942,6 @@ const PARTS: [(&str, &str); 14] = [
     ("inventoryCheckoutReservationRoutes", HOLD_ROUTES),
 ];
 
-/// The changes the TypeScript goes on making.
-const LEFT_CHANGES: [&str; 3] = [
-    "POST /api/inventory/import-batches",
-    "POST /api/inventory/import-batches/{id}/commit",
-    "POST /api/inventory/import-batches/{id}/rows/{rowId}/resolve",
-];
-
 /// The paths a function registers for a method, with its parameters as a rule writes them.
 fn registered(method: &str, under: &str, code: &str) -> Vec<String> {
     let call = format!("app.{method}(");
@@ -1807,7 +2007,7 @@ fn every_read_is_here_or_left_on_purpose() {
 /// The same of what changes something, which needs the permission the TypeScript asks for whatever
 /// is no read.
 #[test]
-fn every_change_is_here_or_left_on_purpose() {
+fn every_change_is_here() {
     let named = here(false).map(|rule| {
         let needed = if rule.path.contains("/recovered-items/") {
             Access::Permission("recovered-inventory.manage")
@@ -1820,7 +2020,7 @@ fn every_change_is_here_or_left_on_purpose() {
         assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
-    let mut named: Vec<String> = named.chain(LEFT_CHANGES.map(str::to_owned)).collect();
+    let mut named: Vec<String> = named.collect();
     named.sort_unstable();
     assert_eq!(named, offered(&["post", "put", "patch", "delete"]));
 }
@@ -2064,6 +2264,20 @@ fn a_caller_reads_the_same_words() {
         (ROUTES, offline_sales::NO_NOTE),
         (ROUTES, offline_sales::NO_MODE),
         (ROUTES, offline_sales::NOT_SURE),
+        (IMPORT_ROUTES, import_rows::NOT_A_FIX),
+        (IMPORT_RUNTIME, import_rows::CUSTOM),
+        (IMPORT_RUNTIME, imports::NOT_FOUND),
+        (IMPORT_RUNTIME, import_commits::EXPIRED),
+        (IMPORT_RUNTIME, import_commits::UNCHECKED),
+        (IMPORT_RUNTIME, import_commits::RUNNING),
+        (IMPORT_RUNTIME, import_commits::NOTHING),
+        (IMPORT_RUNTIME, import_commits::QUEUED),
+        (IMPORT_RUNTIME, import_commits::UNIT),
+        (IMPORT_RUNTIME, import_stock::CHANGED),
+        (JOB_KINDS, import_commits::KIND),
+        (ATTEMPTS, import_commits::NO_NAME),
+        (INTENTS, import_rows::TWICE),
+        (SHADOW, EVIDENCE),
         (HOLD_RUNTIME, holds::TOO_MANY),
         (HOLD_RUNTIME, holds::NOT_FOUND),
         (HOLD_RUNTIME, holds::NOT_BY_HAND),
@@ -2121,4 +2335,92 @@ fn a_caller_reads_the_same_words() {
     let copies = stock_intake::NOT_COUNTED.replace("10000", "${MAX_STOCK_INTAKE_QUANTITY}");
     assert!(INTAKE.contains(&copies));
     assert!(INTAKE.contains("MAX_STOCK_INTAKE_QUANTITY = 10_000;"));
+}
+
+/// The statements that leave work to the import jobs are the incumbent ones, and so is what is kept
+/// of a row for them.
+#[test]
+fn work_is_left_as_the_typescript_leaves_it() {
+    let flat = |text: &str| text.split_whitespace().collect::<String>();
+    let tables = |text: &str| {
+        let text = text.replace("${jobsTable}", "inventory_import_batch_jobs");
+        let text = text.replace("${eventsTable}", "inventory_import_batch_job_events");
+        flat(&text.replace("${workUnitsTable}", "inventory_import_batch_work_units"))
+    };
+    let (jobs, units) = (tables(JOBS), tables(UNITS));
+    let (add, columns) = jobs::ADD.split_once(" RETURNING ").unwrap();
+    assert!(jobs.contains(&flat(add)));
+    let listed = part(JOBS, "const DURABLE_JOB_COLUMNS =", ";\n");
+    let listed = listed.split('`').nth(1).unwrap();
+    assert_eq!(flat(columns), flat(listed));
+    assert!(jobs.contains(&flat(jobs::SAY)));
+    assert!(units.contains(&flat(jobs::SHARE)));
+    assert!(flat(IMPORT_RUNTIME).contains(&flat(import_commits::KEEP)));
+    let shadow = "CASE WHEN ${isConnectorShadowSql(\"$1\")} THEN '${CONNECTOR_SHADOW_STORED_STATUS}' ELSE 'uploaded' END";
+    let runtime = flat(IMPORT_RUNTIME).replace(&flat(shadow), "'uploaded'");
+    assert!(runtime.contains(&flat(import_creates::OPEN)));
+    assert!(flat(SNAPSHOTS).contains(&flat(import_creates::KEEP)));
+    // A row, its index and its proof come side by side here, and in one object there.
+    let mut rows = import_creates::KEEP_ROWS.to_owned();
+    for (here, there) in [
+        ("kept->'row',", "row - 'rowIndex' - 'proof',"),
+        ("kept->'row'", "row"),
+        ("kept->>'index'", "row->>'rowIndex'"),
+        ("kept->'proof'", "row->'proof'"),
+        ("AS kept", "AS row"),
+    ] {
+        assert!(rows.contains(here), "{here}");
+        rows = rows.replace(here, there);
+    }
+    assert!(flat(SNAPSHOTS).contains(&flat(&rows)), "{rows}");
+    assert!(IMPORT_RUNTIME.contains(&format!("\"{}\"", import_creates::QUEUED)));
+    assert!(JOB_KINDS.contains(&format!("\"{}\"", import_creates::KIND)));
+    for table in [
+        "jobsTable: \"inventory_import_batch_jobs\"",
+        "eventsTable: \"inventory_import_batch_job_events\"",
+        "workUnitsTable: \"inventory_import_batch_work_units\"",
+    ] {
+        assert!(IMPORT_RUNTIME.contains(table), "{table}");
+    }
+    assert!(JOBS.contains("\"durable_job_events\""));
+
+    let kept = part(IMPORT_RUNTIME, "  function commitInputRow(", "\n  }\n");
+    let kept = kept
+        .lines()
+        .filter_map(|line| line.trim().split_once(": row."));
+    let kept = kept.map(|(name, column)| {
+        assert_eq!(column, format!("{name},"));
+        name.to_owned()
+    });
+    assert_eq!(kept.collect::<Vec<_>>(), import_commits::KEPT);
+}
+
+/// What is wrong with a file is told in the words of `contracts/localization`.
+#[test]
+fn a_file_is_refused_in_the_incumbent_words() {
+    use Conflict::{Listing, Notation, Parent, Quantity, Slab};
+    let said = |name: &str| {
+        let name = format!("\"inventory.features.importBatches.api.route.{name}\":");
+        let (_, text) = WORDS.split_once(&name).unwrap();
+        text.split('"').nth(1).unwrap()
+    };
+    let unread = |why| import_creates::unread(why).into_owned();
+    for (name, told) in [
+        ("import.source.not.accepted", import_creates::UNREAD.into()),
+        ("csv.encoding", unread(Unread::Encoding)),
+        ("csv.headers", unread(Unread::Headers(7))),
+        ("csv.columns", unread(Unread::Columns(7))),
+        ("csv.quotes", unread(Unread::Quotes(7))),
+        ("csv.empty", import_creates::EMPTY.into()),
+        ("ebay.parent", import_creates::problem(Parent(7))),
+        ("ebay.notation", import_creates::problem(Notation(7))),
+        ("ebay.quantity", import_creates::problem(Quantity(7))),
+        ("ebay.slab", import_creates::problem(Slab(7, 9))),
+        ("ebay.listing", import_creates::problem(Listing(7, 9))),
+        ("ebay.more", import_creates::more(7)),
+    ] {
+        let text = said(name).replace("{row}", "7").replace("{count}", "7");
+        let text = text.replace("{first}", "7").replace("{second}", "9");
+        assert_eq!(told, text, "{name}");
+    }
 }
