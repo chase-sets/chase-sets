@@ -2991,8 +2991,9 @@ describe("human Support evidence cleanup requests (AC-E5)", () => {
     const fixture = await cleanupFixture();
     expect((await post(fixture, actor)).status).toBe(status);
     expect(fixture.operationEvents()).toHaveLength(2);
-    expect(fixture.auditEvents()).toHaveLength(1);
-    expect(fixture.auditEvents()[0]!.payload).toMatchObject({ action: "cleanup-request", decision: "denied" });
+    expect(fixture.auditEvents().map((event) => event.payload)).toMatchObject(
+      actor ? [{ action: "cleanup-request", decision: "denied" }] : [],
+    );
     expectNoStorage(fixture);
   });
 
