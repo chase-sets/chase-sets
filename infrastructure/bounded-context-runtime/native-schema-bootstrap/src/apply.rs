@@ -1,7 +1,7 @@
 //! One database: what each bootstrap applies, then the migrations its ledger lacks.
 
 use crate::{
-    Failure, Limits, Note,
+    Failure, Lacking, Limits, Note,
     schema::{Database, Migration, Statement},
     session::{MADE_TWICE, Session, SqlError, literal},
 };
@@ -62,13 +62,42 @@ const ALONE_SQL: &str = "SELECT pg_advisory_lock(hashtextextended('chase_sets_sc
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 const LONGEST_DELAY: Duration = Duration::from_secs(15);
 
-const MADE_TWICE_TRIES: u32 = 5;
+/// How often two may make the same thing at the same moment.
+const MADE_TWICE_TIMES: u32 = 5;
 
 /// How long the next try waits. The odd part keeps two bootstraps from meeting again each time.
 fn delay(attempt: u32) -> Duration {
     let doubled = FIRST_DELAY.saturating_mul(2_u32.saturating_pow(attempt - 1));
     let odd = Duration::from_millis(u64::from(attempt) * 137 % 500);
     doubled.min(LONGEST_DELAY) + odd
+}
+
+/// The migrations that need TypeScript here, if any. Changes nothing.
+pub(crate) async fn look(
+    database: &Database,
+    url: &str,
+    limits: &Limits,
+) -> Result<Option<Lacking>, Failure> {
+    let session = Session::open(url)
+        .await
+        .map_err(|error| Failure::Connection {
+            database: database.name.clone(),
+            error,
+        })?;
+    let run = Run {
+        session: &session,
+        database,
+    };
+    match run.standing(limits).await {
+        Ok((Standing::NeedsTypeScript(migrations), _)) => Ok(Some(Lacking {
+            database: database.name.clone(),
+            migrations,
+        })),
+        Ok(_) => Ok(None),
+        // It is asked again before anything is applied there, and what is passing is waited for then.
+        Err(error) if error.passing().is_some() => Ok(None),
+        Err(error) => Err(run.failed(None)(error)),
+    }
 }
 
 pub(crate) async fn database(
@@ -80,6 +109,7 @@ pub(crate) async fn database(
     let started = Instant::now();
     let mut applied = Vec::new();
     let mut attempt = 0;
+    let mut made_twice = 0;
     loop {
         attempt += 1;
         let session = Session::open(url)
@@ -109,8 +139,11 @@ pub(crate) async fn database(
         let Some(condition) = error.passing() else {
             return Err(failure);
         };
-        if condition == MADE_TWICE && attempt >= MADE_TWICE_TRIES {
-            return Err(failure);
+        if condition == MADE_TWICE {
+            made_twice += 1;
+            if made_twice == MADE_TWICE_TIMES {
+                return Err(failure);
+            }
         }
         if condition == "lock_timeout" {
             run.tell_lock_holders(note).await;
@@ -194,24 +227,15 @@ impl Run<'_> {
     ) -> Result<(), Failure> {
         let failed = self.failed(None);
         let Self { session, database } = self;
-        let table_lock = limits.table_lock.as_millis();
-        session
-            .execute(&format!("SET lock_timeout TO '{table_lock}ms'"))
-            .await
-            .map_err(&failed)?;
-        // A server works on a statement to its end, also when the bootstrap that sent it is gone.
-        session.execute(ALONE_SQL).await.map_err(&failed)?;
-
-        let ledger = self.ledger().await.map_err(&failed)?;
-        let has_event = self.has_event().await.map_err(&failed)?;
-        let is_empty = match standing(database, &ledger, has_event) {
+        let (standing, ledger) = self.standing(limits).await.map_err(&failed)?;
+        let is_empty = match standing {
             Standing::Open => false,
             Standing::Empty => true,
             Standing::NeedsTypeScript(migrations) => {
-                return Err(Failure::NeedsTypeScript {
+                return Err(Failure::NeedsTypeScript(vec![Lacking {
                     database: database.name.clone(),
                     migrations,
-                });
+                }]));
             }
         };
         // A migration that records itself also makes the ledger, under the lock that everybody who applies it takes.
@@ -239,6 +263,19 @@ impl Run<'_> {
             }
         }
         self.finish().await.map_err(&failed)
+    }
+
+    /// What the database is, and its ledger. From here on no other native bootstrap is at work in it.
+    async fn standing(&self, limits: &Limits) -> Result<(Standing, HashSet<String>), SqlError> {
+        let table_lock = limits.table_lock.as_millis();
+        self.session
+            .execute(&format!("SET lock_timeout TO '{table_lock}ms'"))
+            .await?;
+        // A server works on a statement to its end, also when the bootstrap that sent it is gone.
+        self.session.execute(ALONE_SQL).await?;
+        let ledger = self.ledger().await?;
+        let has_event = self.has_event().await?;
+        Ok((standing(self.database, &ledger, has_event), ledger))
     }
 
     /// The digest is there only once the whole schema is.

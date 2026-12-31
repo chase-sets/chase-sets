@@ -6,27 +6,29 @@ does this in every environment. It is a library, and it follows [schema.ts](../s
 
 ## The file
 
-`pnpm --filter @chase-sets/app-platform-api run export-schema <file>` writes every database's schema as data: what each
-bootstrap applies, then the migrations in order, and a digest of it all. The export fails, and so does whatever builds
-with it, when a context or a migration that the modules declare is missing from the file, is there twice or is empty.
-`Schema::read` works the digests out again and refuses a file that is not whole. The file has to come from the same commit
-as the program that reads it.
+`pnpm --filter @chase-sets/app-platform-api run export-schema <file>` writes every database's schema as data: what
+each bootstrap applies, then the migrations in order, a digest of each database and one of them all. The export fails,
+and so does whatever builds with it, when a context or a migration that the modules declare is missing from the file,
+is there twice or is empty. `Schema::read` works the digests out again and refuses a file that changed or lost a
+database. The file has to come from the same commit as the program that reads it.
 
 ## What it does
 
 1. It takes the advisory lock that the TypeScript bootstrap takes, in the database named for it, so the two take turns. When
    the session with the lock ends, the bootstrap stops.
-2. The control plane comes first, then the contexts in the file's order, one after another with one session each.
-3. Each time it applies the schema that may be repeated, then each migration that the ledger
+2. It looks at every database before it changes one. When TypeScript has to do a migration in any of them, it names each
+   and stops.
+3. The control plane comes first, then the contexts in the file's order, one after another with one session each.
+4. Each time it applies the schema that may be repeated, then each migration that the ledger
    `bounded_context_schema_migrations` lacks, statement by statement, and then its ledger row.
-4. A session that a killed bootstrap left at work in a database is waited for, as is a locked table.
-5. An index that a concurrent build left invalid is dropped and built again. A migration is recorded only when its index is
+5. A session that a killed bootstrap left at work in a database is waited for, as is a locked table.
+6. An index that a concurrent build left invalid is dropped and built again. A migration is recorded only when its index is
    valid.
-6. A deadlock, a table that stays locked for 5 seconds and PgBouncer's `query_wait_timeout` are tried again for up to 300
+7. A deadlock, a table that stays locked for 5 seconds and PgBouncer's `query_wait_timeout` are tried again for up to 300
    seconds. The log names the sessions that hold table locks.
    The API and the worker still apply the control plane's schema, and the worker Settlement's, at their start without that
    lock. When both make the same thing at the same moment, that is tried again up to four times.
-7. When the whole schema is there, its digest is stored in `bounded_context_schema_versions`. The table keeps every digest
+8. When the whole schema is there, its digest is stored in `bounded_context_schema_versions`. The table keeps every digest
    the database ever had, so a process can wait for the one of its own file.
 
 ## Migrations that run TypeScript
@@ -37,9 +39,11 @@ leaves an empty database as the step would, its rows included. The export fails 
 1. A database is empty when its ledger has no row and its event store no event. That is decided once, before anything is
    applied, and kept in the ledger as `begun_in_an_empty_database` until the schema is whole. A first bootstrap that was cut
    short therefore goes on as it began.
-2. In any other database a missing migration of this kind is refused by name, and nothing in that database is changed. The
-   TypeScript bootstrap has to apply it. That includes a first bootstrap that TypeScript began and did not finish.
+2. In any other database a missing migration of this kind is refused by name, and no database is changed. The TypeScript
+   bootstrap has to apply it. That includes a first bootstrap that TypeScript began and did not finish.
 3. When an event is stored before the first bootstrap is done, the rest is refused as well.
+4. Each context needs a database of its own, as in staging and production. In one that several share, the first context's rows in
+   the ledger make it not empty for the next, which is then refused.
 
 ## What is different from the TypeScript
 

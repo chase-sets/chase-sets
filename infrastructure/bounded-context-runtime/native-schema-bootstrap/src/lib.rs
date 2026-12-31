@@ -112,6 +112,13 @@ impl fmt::Display for Note {
     }
 }
 
+/// A database and the migrations it lacks.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Lacking {
+    pub database: String,
+    pub migrations: Vec<String>,
+}
+
 /// Why the bootstrap stopped. What it had finished stays, and another run goes on from there.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Failure {
@@ -131,11 +138,8 @@ pub enum Failure {
     LockAnswer(Duration),
     /// The session with the lock ended, so another bootstrap could begin.
     LockLost,
-    /// These need TypeScript here, because the database is not empty. Nothing in it was changed.
-    NeedsTypeScript {
-        database: String,
-        migrations: Vec<String>,
-    },
+    /// These databases are not empty, and these migrations need TypeScript there. Nothing in them was changed.
+    NeedsTypeScript(Vec<Lacking>),
     /// The first bootstrap of an empty database did not finish, and since then somebody stored an event.
     NoLongerEmpty {
         database: String,
@@ -181,14 +185,20 @@ impl fmt::Display for Failure {
                 after.as_millis()
             ),
             Self::LockLost => f.write_str("the session with the schema bootstrap lock ended"),
-            Self::NeedsTypeScript {
-                database,
-                migrations,
-            } => write!(
-                f,
-                "{database} is not empty and lacks migrations that run TypeScript: {}. The TypeScript bootstrap has to apply them; nothing was changed",
-                migrations.join(", ")
-            ),
+            Self::NeedsTypeScript(databases) => {
+                for Lacking {
+                    database,
+                    migrations,
+                } in databases
+                {
+                    write!(
+                        f,
+                        "{database} is not empty and lacks migrations that run TypeScript: {}. ",
+                        migrations.join(", ")
+                    )?;
+                }
+                f.write_str("The TypeScript bootstrap has to apply them; nothing was changed there")
+            }
             Self::NoLongerEmpty {
                 database,
                 migration,
@@ -251,6 +261,14 @@ pub async fn bootstrap(
     }
     let mut lock = lock::Lock::acquire(lock_url, limits, &note).await?;
     let work = async {
+        // Of all of them first, so that a bootstrap that TypeScript has to do changes nothing.
+        let mut lacking = Vec::new();
+        for (database, url) in &targets {
+            lacking.extend(apply::look(database, url, limits).await?);
+        }
+        if !lacking.is_empty() {
+            return Err(Failure::NeedsTypeScript(lacking));
+        }
         for (database, url) in &targets {
             apply::database(database, url, limits, &note).await?;
         }

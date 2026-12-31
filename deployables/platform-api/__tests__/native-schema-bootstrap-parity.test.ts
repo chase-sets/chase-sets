@@ -12,7 +12,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { bootstrapPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { apiContextRegistry } from "../src/context-registry";
-import { CONTROL_DATABASE, exportSchema, schemaDigest, type SchemaExport } from "../src/schema-export";
+import { CONTROL_DATABASE, databasesDigest, exportSchema, schemaDigest, type SchemaExport } from "../src/schema-export";
 import { clusterName, parityConfig } from "./native-parity/config";
 
 const config = parityConfig();
@@ -25,6 +25,10 @@ const stepping = schema.contexts.filter(({ migrations }) => migrations.some(({ w
 const steps = stepping.flatMap(({ name, migrations }) =>
   migrations.filter(({ whenEmpty }) => whenEmpty).map(({ id }) => ({ name, id })),
 );
+
+/** A file with these contexts alone. */
+const fileOf = (contexts: SchemaExport["contexts"]) =>
+  JSON.stringify({ ...schema, contexts, digest: databasesDigest({ ...schema, contexts }) });
 
 /** What the native bootstrap keeps for itself. */
 const own = "bounded_context_schema_versions";
@@ -224,7 +228,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
   ): Promise<Ran> {
     const file = join(directory, "schema.json");
     const contexts = schema.contexts.filter(({ name }) => side.names.includes(name));
-    await writeFile(file, options.file ?? JSON.stringify({ ...schema, contexts }));
+    await writeFile(file, options.file ?? fileOf(contexts));
     const throughTls = (database: string) => {
       const address = new URL(addressOf(database));
       address.hostname = "localhost";
@@ -384,7 +388,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       const twice = { ...database, migrations };
       return { ...twice, digest: schemaDigest(twice) };
     });
-    succeeded(await native(side, { file: JSON.stringify({ ...schema, contexts }) }));
+    succeeded(await native(side, { file: fileOf(contexts) }));
     await same(incumbent, side);
   });
 
@@ -428,6 +432,19 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
       id,
       exported.get(name)!.migrations.find((migration) => migration.id === id)!.description,
     ]);
+  });
+
+  it("changes no database when TypeScript has to do one of the last", async () => {
+    const side = await empty([CONTROL_DATABASE, "catalog", "inventory"]);
+    for (const name of ["catalog", "inventory"])
+      await side.pools[name]!.query(`CREATE TABLE ${ledger} AS SELECT 'an earlier one' AS migration_id`);
+    const refused = await native(side);
+    expect(refused.code).toBe(1);
+    for (const { name, id } of steps) if (side.names.includes(name)) expect(refused.output).toContain(id);
+    const { rows } = await side.pools[CONTROL_DATABASE]!.query(
+      "SELECT to_regclass('platform_worker_quiesces') AS made",
+    );
+    expect(rows).toEqual([{ made: null }]);
   });
 
   it("does not go on without TypeScript when somebody stored an event in between", async () => {

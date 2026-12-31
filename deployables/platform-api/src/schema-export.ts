@@ -46,6 +46,8 @@ export type SchemaExport = Readonly<{
   format: typeof SCHEMA_EXPORT_FORMAT;
   control: ExportedDatabase;
   contexts: readonly ExportedDatabase[];
+  /** Says which databases these are, so that a file that lost one is noticed. */
+  digest: string;
 }>;
 
 export type ExportedModule = Pick<BcApiModule, "schemaSql" | "schemaMigrations">;
@@ -82,6 +84,13 @@ export function schemaDigest({ name, sql, migrations }: Omit<ExportedDatabase, "
   return hash.digest("hex");
 }
 
+/** Each database's digest has its name in it. */
+export function databasesDigest({ control, contexts }: Pick<SchemaExport, "control" | "contexts">): string {
+  const hash = createHash("sha256").update(`${contexts.length};`);
+  for (const { digest } of [control, ...contexts]) hash.update(`${digest.length}:${digest}`);
+  return hash.digest("hex");
+}
+
 function exportStatement(sql: string): ExportedStatement {
   const builds = concurrentlyCreatedIndexName(sql);
   return builds === undefined ? { sql } : { sql, builds };
@@ -107,8 +116,7 @@ const withDigest = (database: Omit<ExportedDatabase, "digest">): ExportedDatabas
 /** The text of the file. It is read back and compared with what the modules declare before it is given out. */
 export function exportSchema(sources: SchemaSources): string {
   const { contexts, control = controlPlane } = sources;
-  const schema: SchemaExport = {
-    format: SCHEMA_EXPORT_FORMAT,
+  const databases = {
     control: withDigest({
       name: CONTROL_DATABASE,
       sql: control.sql,
@@ -127,6 +135,7 @@ export function exportSchema(sources: SchemaSources): string {
       }),
     ),
   };
+  const schema: SchemaExport = { format: SCHEMA_EXPORT_FORMAT, ...databases, digest: databasesDigest(databases) };
   const text = `${JSON.stringify(schema)}\n`;
   checkSchemaExport(text, sources);
   return text;
@@ -168,4 +177,6 @@ export function checkSchemaExport(text: string, { contexts, control = controlPla
     }
     if (database.digest !== schemaDigest(database)) throw new Error(`The digest of ${name} is not that of its schema.`);
   }
+  if (schema.digest !== databasesDigest(schema))
+    throw new Error("The digest of the export is not that of its databases.");
 }

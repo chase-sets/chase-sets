@@ -5,6 +5,7 @@ import { platformControlPlaneSchemaMigrations } from "@chase-sets/platform-runti
 import { apiContextRegistry } from "../src/context-registry";
 import {
   checkSchemaExport,
+  databasesDigest,
   exportSchema,
   schemaDigest,
   type ExportedDatabase,
@@ -92,7 +93,8 @@ describe("the schema export", () => {
   const lost: readonly (readonly [string, (schema: Mutable<SchemaExport>) => void, string])[] = [
     ["a context", (schema) => schema.contexts.pop(), "not cards"],
     ["a migration", (schema) => schema.contexts[0]!.migrations.pop(), "declares"],
-    ["a word of a statement", (schema) => (schema.contexts[0]!.sql += " "), "digest"],
+    ["a word of a statement", (schema) => (schema.contexts[0]!.sql += " "), "digest of cards"],
+    ["its digest", (schema) => (schema.digest = ""), "digest of the export"],
   ];
   it.each(lost)("refuses a file that lost %s", (_, lose, reason) => {
     const schema = JSON.parse(exportSchema(sources())) as Mutable<SchemaExport>;
@@ -101,7 +103,7 @@ describe("the schema export", () => {
   });
 
   // The native bootstrap has the same schema and the same digest in its own tests.
-  it("tells the digest that the native bootstrap works out", () => {
+  it("tells the digests that the native bootstrap works out", () => {
     const database: Omit<ExportedDatabase, "digest"> = {
       name: "cards",
       sql: "CREATE TABLE cards (name text) -- Pok\u00e9mon",
@@ -116,5 +118,9 @@ describe("the schema export", () => {
       ],
     };
     expect(schemaDigest(database)).toBe("901debcd86845d422382e017b9f06cdca7b619647a31c0e58a22273a3aade492");
+    const whole = { ...database, digest: schemaDigest(database) };
+    expect(databasesDigest({ control: whole, contexts: [whole] })).toBe(
+      "0f94a36b775bbd310a547a2b9be2f9ab18955fea44ad002240f3b90821874fa0",
+    );
   });
 });

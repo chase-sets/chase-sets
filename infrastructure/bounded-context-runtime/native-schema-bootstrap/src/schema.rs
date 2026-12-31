@@ -13,6 +13,8 @@ pub struct Schema {
     /// The platform's own database.
     pub control: Database,
     pub contexts: Vec<Database>,
+    /// Of all the databases above, so that none can be missing.
+    digest: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +57,8 @@ pub enum Unreadable {
     Format,
     /// The named database's schema is not the one that was exported.
     Digest(String),
+    /// A database is missing, or there is one that was not exported.
+    Databases,
 }
 
 impl std::fmt::Display for Unreadable {
@@ -62,6 +66,9 @@ impl std::fmt::Display for Unreadable {
         match self {
             Self::Format => f.write_str("the schema file is not one this program reads"),
             Self::Digest(name) => write!(f, "the schema of {name} is not the one its digest names"),
+            Self::Databases => {
+                f.write_str("the schema file does not have the databases its digest names")
+            }
         }
     }
 }
@@ -79,7 +86,20 @@ impl Schema {
                 return Err(Unreadable::Digest(database.name.clone()));
             }
         }
+        if schema.computed_digest() != schema.digest {
+            return Err(Unreadable::Databases);
+        }
         Ok(schema)
+    }
+
+    /// `databasesDigest` of the export: each database's digest, which has its name in it.
+    fn computed_digest(&self) -> String {
+        let mut hash = Sha256::new();
+        count(&mut hash, self.contexts.len());
+        for database in std::iter::once(&self.control).chain(&self.contexts) {
+            text(&mut hash, &database.digest);
+        }
+        hex(hash)
     }
 }
 
@@ -112,11 +132,15 @@ impl Database {
                 "ledger;"
             });
         }
-        hash.finalize().iter().fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+        hex(hash)
     }
+}
+
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
 }
 
 fn text(hash: &mut Sha256, value: &str) {
@@ -152,8 +176,11 @@ pub(crate) mod tests {
         })
     }
 
+    /// What schema-export.test.ts works out for that schema as the platform's own and as the only context.
+    const DATABASES: &str = "0f94a36b775bbd310a547a2b9be2f9ab18955fea44ad002240f3b90821874fa0";
+
     fn file(contexts: Value) -> Value {
-        json!({ "format": 1, "control": exported(), "contexts": contexts })
+        json!({ "format": 1, "control": exported(), "contexts": contexts, "digest": DATABASES })
     }
 
     fn read(file: &Value) -> Result<Schema, Unreadable> {
@@ -199,6 +226,13 @@ pub(crate) mod tests {
         unknown["contexts"][0]["migrations"][0]["runs"] = json!("this");
         for refused in [newer, unknown, file(json!([]))] {
             assert_eq!(read(&refused).unwrap_err(), Unreadable::Format);
+        }
+        for contexts in [json!([exported(), exported()]), json!([exported()])] {
+            let mut other = file(contexts);
+            if other["contexts"].as_array().unwrap().len() == 1 {
+                other["digest"] = json!(DIGEST);
+            }
+            assert_eq!(read(&other).unwrap_err(), Unreadable::Databases);
         }
         let whole = file(json!([exported()])).to_string();
         assert_eq!(
