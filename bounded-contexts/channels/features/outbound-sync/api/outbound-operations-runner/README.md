@@ -100,7 +100,9 @@ themselves.
 
 The Channels role needs:
 
-- SELECT on every Channels table and on `platform_policy_documents`;
+- SELECT on every Channels table, on `platform_policy_documents`, and on
+  `event_subscription_applications`, `event_subscription_checkpoints` and
+  `event_projection_blocked_streams`;
 - UPDATE on `platform_policy_documents`, `channel_connections`,
   `channel_connector_pairings` and `channels_ebay_seller_bindings`, which are only locked,
   and on `channels_ebay_sale_links`, `channel_outbound_lanes`,

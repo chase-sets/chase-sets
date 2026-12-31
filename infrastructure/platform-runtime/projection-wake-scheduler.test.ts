@@ -65,6 +65,8 @@ function selectedProjection(
     dispatch?: Pick<Parameters<typeof createProjectionDispatch>[0], "leaseHeld" | "now">;
     /** The group's cascade chunk size, which the binding repeats. */
     cascade?: number;
+    handlerKind?: "projection" | "reaction";
+    resetStrategy?: ContextProjectionGroup["resetStrategy"];
   } = {},
 ) {
   const projection = checkoutProjection({ position: 9n, headPosition: 20n });
@@ -79,7 +81,7 @@ function selectedProjection(
     /** Null for a group no build has bootstrapped (no generation row). */
     generation: "1" as string | null,
     revision: 1 as number | null,
-    /** False for a group with no checkpoint row (no writer receipt). */
+    /** False for a group with no checkpoint row (no writer). */
     checkpoint: true,
     recovery: false,
     /** A rebuild in progress toward this revision, or none. */
@@ -93,7 +95,7 @@ function selectedProjection(
     ...original.subscriptionRunners[0],
     eventTypes,
     handlers: { "checkout.started": async () => {} },
-    handlerKind: "projection" as const,
+    handlerKind: input.handlerKind ?? ("projection" as const),
     ...(input.cascade === undefined ? {} : { projectionCascadeChunkSize: input.cascade }),
     refreshStatus: async () => ({
       ...(await original.subscriptionRunners[0].refreshStatus()),
@@ -103,20 +105,20 @@ function selectedProjection(
   };
   const group: ContextProjectionGroup = {
     ...original,
+    handlerKind: sub.handlerKind,
+    ...(input.resetStrategy ? { resetStrategy: input.resetStrategy } : {}),
     subscriptionRunners: [sub],
     targetPool: {
       query: async () =>
         ({
-          rows: state.checkpoint
-            ? [
-                {
-                  position: String(state.position),
-                  marker: state.marker === null ? null : String(state.marker),
-                  owner: state.owner,
-                  token: String(state.token),
-                },
-              ]
-            : [],
+          rows: [
+            {
+              position: state.checkpoint ? String(state.position) : null,
+              marker: state.marker === null ? null : String(state.marker),
+              owner: state.checkpoint ? state.owner : null,
+              token: state.checkpoint ? String(state.token) : null,
+            },
+          ],
         }) as never,
       // Only restoring a lost zero marker opens a transaction here.
       connect: async () => ({
@@ -163,6 +165,7 @@ function selectedProjection(
   const fingerprint = categoryHostFingerprint({ ...host, binding });
   const applied = (position: bigint, processed = 0) => {
     state.position = state.marker = position;
+    state.checkpoint = true;
     projection.setPosition(position);
     state.owner = "native-category-" + "a".repeat(32);
     return {
@@ -678,6 +681,43 @@ describe("delegated projection wakes", () => {
     f.state.marker = null;
     await expect(f.dispatch.pass()).rejects.toThrow("handback required");
     expect(f.port.run).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    { handlerKind: "projection", resetStrategy: "replay-only" },
+    { handlerKind: "projection", resetStrategy: "truncate-owned-tables" },
+    { handlerKind: "projection", resetStrategy: "generation-cutover" },
+    { handlerKind: "reaction", resetStrategy: "replay-only" },
+  ] as const)("starts a $handlerKind ($resetStrategy) whose version was raised at its first event", async (kind) => {
+    const f = selectedProjection(kind);
+    // No pass has saved the new checkpoint yet.
+    f.state.position = 0n;
+    f.state.marker = null;
+    f.state.checkpoint = false;
+    f.projection.setPosition(0n);
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    expect(f.markerRestores).toEqual([f.binding.checkpointKey]);
+    expect(f.port.run).toHaveBeenCalledTimes(1);
+    expect(f.port.recover).not.toHaveBeenCalled();
+  });
+  it("refuses a group that lost its checkpoint", async () => {
+    // A marker past an absent checkpoint shows that the checkpoint was there.
+    const lost = selectedProjection();
+    lost.state.position = 0n;
+    lost.state.marker = 7n;
+    lost.state.checkpoint = false;
+    lost.projection.setPosition(0n);
+    await expect(lost.dispatch.pass()).rejects.toThrow("handback required");
+    expect(lost.port.run).not.toHaveBeenCalled();
+    // One that had not moved from 0 goes missing during a pass.
+    const g = selectedProjection();
+    g.state.position = g.state.head = g.state.marker = 0n;
+    g.projection.setPosition(0n);
+    g.port.run.mockImplementationOnce(async () => {
+      const reply = g.applied(0n);
+      g.state.checkpoint = false;
+      return reply;
+    });
+    await expect(g.dispatch.pass()).rejects.toThrow("handback required");
   });
   it("restores a lost zero marker once, before the host runs and without needing it to", async () => {
     let now = 0;

@@ -26,6 +26,8 @@ export type WorkerRunner<TProjectionStatus = never> = Readonly<{
   leaseName?: string;
   runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
   priority?: () => bigint | number;
+  /** The time in epoch milliseconds before which the loop does not choose this runner. */
+  notBefore?: () => number;
   rescheduleOnCompletion?: (result: ProjectorRunResult) => boolean;
   /**
    * Reserved-capacity runners belong to the loop's critical class: only they
