@@ -354,8 +354,8 @@ async fn tranche(
     let now = append::now()?;
     let terms = terms(handler, account, &now).await?;
     // The incumbent asks Identity for an account Commercial Terms does not have
-    // yet. The fact waits for it here, which can last, so the group backs off as
-    // after a failure.
+    // yet. The fact waits for it here. No projection of this database writes
+    // it, so the group backs off as after a failure.
     let seller = terms.account.as_ref().ok_or(Error::Source)?;
     let lock = terms.tranche(units, price, seller, &now);
     lock.map_err(|unquoted| stopped(unquoted.into()))
