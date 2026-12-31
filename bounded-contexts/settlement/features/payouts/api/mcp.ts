@@ -148,7 +148,6 @@ export function createSettlementPayoutMcpHandlers(services: PayoutServices): Set
         amount: readRequiredString(args, "amount"),
         note: readMcpStringArgument(args, "reason"),
         actorUserId: scopedActor.userId,
-        sensitiveActionToken: readMcpStringArgument(args, "sensitiveActionToken"),
         // A repeated call returns the payout this key already made.
         idempotencyKey: readRequiredString(args, "idempotencyKey"),
       },

@@ -36,10 +36,12 @@ import {
 } from "./provider-option-query-cache";
 import {
   createProviderSendAdmission,
+  ProviderSendRequiredError,
   ProviderSendStoppedError,
   providerSendPolicy,
   type ProviderSendLedger,
   runCatalogProviderWork,
+  runCatalogWithoutProviderSends,
   type ProviderSendBinding,
   sendCatalogProviderRequest,
   type ProviderSendRequest,
@@ -668,6 +670,57 @@ describe("Catalog provider-send admission", () => {
       expect(debit).toHaveBeenCalledTimes(33);
       expect(debit.mock.calls.every(([request]) => request.category === "card-force")).toBe(true);
       expect(write).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("Catalog work without provider sends", () => {
+  it("does not send, bind, debit, stop or return a result when the work swallows the refusal", async () => {
+    const network = vi.fn<typeof fetch>();
+    const sendLedger: ProviderSendLedger = { bind: vi.fn(), debit: vi.fn(), settle: vi.fn(), stop: vi.fn() };
+    const admission = createProviderSendAdmission({ enabled: true, ledger: sendLedger });
+
+    await expect(
+      runCatalogWithoutProviderSends(() =>
+        runCatalogProviderWork(admission, async () => {
+          try {
+            await sendCatalogProviderRequest("scrydex", network, "https://synthetic.invalid/account/v1/usage");
+          } catch {
+            // An adapter may degrade rather than propagate a transport error.
+          }
+          return "usable";
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ProviderSendRequiredError);
+
+    for (const callback of [network, ...Object.values(sendLedger)]) expect(callback).not.toHaveBeenCalled();
+  });
+
+  it.each(["guarded first", "ordinary first"] as const)(
+    "keeps cold Scrydex readiness independent with %s",
+    async (order) => {
+      let resolveResponse!: (value: Response) => void;
+      const response = new Promise<Response>((resolve) => {
+        resolveResponse = resolve;
+      });
+      const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(response);
+      const adapter = createScrydexOnePieceProviderAdapter({
+        credentials: { apiKey: "synthetic-key", teamId: "synthetic-team" },
+        fetch,
+        now: () => new Date("2026-01-01T00:00:00Z"),
+      });
+      const read = () => adapter.getCredentialReadiness();
+      const guarded = () => runCatalogWithoutProviderSends(read);
+      const [first, second] = order === "guarded first" ? [guarded(), read()] : [read(), guarded()];
+      const [probe, ordinary] = order === "guarded first" ? [first, second] : [second, first];
+      resolveResponse(Response.json({ data: {} }));
+      await Promise.all([
+        expect(probe).rejects.toBeInstanceOf(ProviderSendRequiredError),
+        expect(ordinary).resolves.toHaveLength(5),
+      ]);
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect(guarded()).resolves.toEqual(await ordinary);
+      expect(fetch).toHaveBeenCalledOnce();
     },
   );
 });

@@ -852,36 +852,39 @@ it.skipIf(!config)(
         // the fact again by itself, at the stream's new version.
         await profile("card_a", snapshot("mv_card3"));
         await happened("e");
-        const move = (db: PgQueryable) =>
+        const move = (db: PgQueryable, eventId = "evt_01ARYZ6S410000000000000000") =>
           db.query(
             `WITH moved AS (UPDATE event_store_streams SET current_version=current_version+1 WHERE stream_id=$1 RETURNING current_version)
               INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
-              SELECT 'evt_01ARYZ6S410000000000000000',$1,moved.current_version,'tnt_other','catalog','catalog.product-measures','catalog.catalog-item.product-measures-noted','{}',h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
-            [publication("e")],
+              SELECT $2,$1,moved.current_version,'tnt_other','catalog','catalog.product-measures','catalog.catalog-item.product-measures-noted','{}',h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
+            [publication("e"), eventId],
           );
-        const held = await native.connect();
-        let raced: Promise<string>;
-        try {
-          await held.query("BEGIN");
-          await move(held);
-          raced = probe();
-          for (let waited = 0; ; waited++) {
-            const { rows } = await pools.admin.query(
-              "SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'",
-              [roles[1]],
-            );
-            if (rows.length > 0) break;
-            if (waited > 400) throw new Error("the native append never waited for the publication's stream");
-            await new Promise((resolve) => setTimeout(resolve, 10));
+        const overtaken = async (eventId?: string): Promise<string> => {
+          const held = await native.connect();
+          let raced: Promise<string>;
+          try {
+            await held.query("BEGIN");
+            await move(held, eventId);
+            raced = probe();
+            for (let waited = 0; ; waited++) {
+              const { rows } = await pools.admin.query(
+                "SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'",
+                [roles[1]],
+              );
+              if (rows.length > 0) break;
+              if (waited > 400) throw new Error("the native append never waited for the publication's stream");
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            await held.query("COMMIT");
+          } catch (error) {
+            await held.query("ROLLBACK");
+            throw error;
+          } finally {
+            held.release();
           }
-          await held.query("COMMIT");
-        } catch (error) {
-          await held.query("ROLLBACK");
-          throw error;
-        } finally {
-          held.release();
-        }
-        note("i-raced", await raced);
+          return raced;
+        };
+        note("i-raced", await overtaken());
         expect(await quarantined()).toEqual([]);
         note("i-again", await probe());
         await move(inc);
@@ -1161,6 +1164,102 @@ it.skipIf(!config)(
         }
         console.info("s: a wait for the item projection changes hands and publishes once");
 
+        // Facts that publish nothing share a transaction, which ends with the first
+        // that publishes something.
+        const quiet = async (id: string, facts: number) => {
+          await item(id, { status: "draft" });
+          for (let i = 0; i < facts; i++) await append(id, "field-value-set");
+        };
+        const transactionsSince = async (position: number) =>
+          (
+            await native.query<{ transactions: number }>(
+              "SELECT count(DISTINCT xmin::text)::int AS transactions FROM event_subscription_applications WHERE global_position>$1",
+              [position],
+            )
+          ).rows[0]!.transactions;
+        let since = head;
+        const blockedBefore = await quarantined();
+        await quiet("ya", 40);
+        await item("y1");
+        await append("y1");
+        await quiet("yb", 30);
+        await itemsProjected();
+        await both("y");
+        note("y-transactions", String(await transactionsSince(since)));
+        expect(await published("y1")).toHaveLength(1);
+
+        // One that ends early leaves nothing of its facts behind, and what the one
+        // before it published stands. The incumbent goes on from there.
+        since = head;
+        await quiet("yc", 20);
+        await item("y2");
+        await append("y2");
+        const middle = head;
+        await quiet("yd", 10);
+        await itemsProjected();
+        const refusing = async (position: number) => {
+          await native.query(`CREATE OR REPLACE FUNCTION refuse_completion() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN IF NEW.global_position=${position} THEN RAISE EXCEPTION 'refused' USING ERRCODE='40001'; END IF; RETURN NEW; END $$;
+            CREATE OR REPLACE TRIGGER refuse_completion BEFORE UPDATE ON event_subscription_applications FOR EACH ROW EXECUTE FUNCTION refuse_completion()`);
+        };
+        const reached = async () => Number((await checkpoint(native))?.pos);
+        await refusing(since + 5);
+        note("y-first", await probe());
+        expect([await reached(), await transactionsSince(since)]).toEqual([since, 0]);
+        await refusing(middle + 3);
+        note("y-second", await probe());
+        expect([await reached(), await transactionsSince(since)]).toEqual([middle, 1]);
+        expect(await published("y2")).toHaveLength(1);
+        await native.query(
+          "DROP TRIGGER refuse_completion ON event_subscription_applications; DROP FUNCTION refuse_completion()",
+        );
+        note("y-handover", await tsMessage(native, control));
+        await ts();
+        await parity();
+
+        // A wait among them: the facts before it are applied without it, and either side
+        // goes on with it.
+        for (const [id, first, second] of [
+          ["y3", "native", "incumbent"],
+          ["y4", "incumbent", "native"],
+        ] as const) {
+          since = head;
+          await quiet(id + "a", 20);
+          await item(id, { blueprint: "bp_" + id });
+          await append(id);
+          await quiet(id + "b", 5);
+          await itemsProjected();
+          note(`${id}-${first}`, await sides[first]());
+          expect(await reached()).toBe(since + 20);
+          note(`${id}-transactions`, String(await transactionsSince(since)));
+          note(`${id}-${second}`, await sides[second]());
+          await tsMessage();
+          await parity();
+          await blueprint("bp_" + id, [], []);
+          note(`${id}-${second}-resume`, await sides[second]());
+          await ts();
+          await parity();
+          expect(await published(id)).toHaveLength(1);
+        }
+
+        // Another writer publishes first: the facts before it are applied again without it.
+        since = head;
+        await quiet("y5a", 20);
+        await profile("card_a", snapshot("mv_card4"));
+        await append("e");
+        await quiet("y5b", 5);
+        await itemsProjected();
+        const other = "evt_01ARYZ6S410000000000000001";
+        note("y5-overtaken", await overtaken(other));
+        expect(await quarantined()).toEqual(blockedBefore);
+        note("y5-transactions", String(await transactionsSince(since)));
+        note("y5-again", await probe());
+        await move(inc, other);
+        await ts();
+        await parity();
+        expect((await published("e")).slice(-2).map(({ type }) => type)).toEqual(["noted", "resolved"]);
+        console.info("y: facts that publish nothing share a transaction");
+
         // With a blocked stream neither side completes a rebuild.
         await profile("text", snapshot("mv_text"));
         await blueprint("bp_list", [], []);
@@ -1194,13 +1293,13 @@ const RECEIPTS: string[] = [
   "c-removed-incumbent=processed 2",
   "n=applied 12 3",
   "n-incumbent=processed 3",
-  "w-behind=page refused",
+  "w-behind=waiting",
   "w-behind-incumbent=catalog-item-projection has not applied catalog.catalog-item.published the event yet.",
-  "w-missing=page refused",
+  "w-missing=waiting",
   "w-missing-incumbent=Blueprint bp_late of Catalog Item wait is not projected as published yet.",
-  "w-draft=page refused",
+  "w-draft=waiting",
   "w-draft-incumbent=Blueprint bp_late of Catalog Item wait is not projected as published yet.",
-  "w-profiles=page refused",
+  "w-profiles=waiting",
   "w-profiles-incumbent=No Product Measure Profile exists yet to resolve Catalog Item wait.",
   "w-resume=applied 13 1",
   "w-resume-incumbent=processed 1",
@@ -1265,12 +1364,29 @@ const RECEIPTS: string[] = [
   "p-generated-lifted=applied 283 60",
   "p-generated-lifted-incumbent=processed 60",
   "p-generated-lifted-cases=[56,790]",
-  "s1-native=page refused",
+  "s1-native=waiting",
   "s1-incumbent=catalog-item-projection has not applied catalog.catalog-item.published the event yet.",
   "s1-incumbent-resume=processed 1",
   "s2-incumbent=catalog-item-projection has not applied catalog.catalog-item.published the event yet.",
-  "s2-native=page refused",
+  "s2-native=waiting",
   "s2-native-resume=applied 285 1",
+  "y=applied 356 71",
+  "y-incumbent=processed 71",
+  "y-transactions=2",
+  "y-first=page refused",
+  "y-second=page refused",
+  "y-handover=processed 10",
+  "y3-native=waiting",
+  "y3-transactions=2",
+  "y3-incumbent=Blueprint bp_y3 of Catalog Item y3 is not projected as published yet.",
+  "y3-incumbent-resume=processed 6",
+  "y4-incumbent=Blueprint bp_y4 of Catalog Item y4 is not projected as published yet.",
+  "y4-transactions=21",
+  "y4-native=waiting",
+  "y4-native-resume=applied 439 6",
+  "y5-overtaken=applied 465 26",
+  "y5-transactions=26",
+  "y5-again=applied 465 0",
   "e-steps=reset,recovery stalled",
   "e-incumbent=Projection group 'catalog.catalog-product-measure-resolution' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

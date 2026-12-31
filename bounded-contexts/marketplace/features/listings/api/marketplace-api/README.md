@@ -107,7 +107,7 @@ name the context's changes and reads among them:
 2. What waits at the seller's desk, which asks other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
 4. A new listing that comes as a form, as one with photos does.
-5. A photo that is added to a listing or put in the place of another.
+5. A photo that is added to a listing or put in the place of another, and what several photos show, named at once.
 6. A listing's target price, and that it goes on sale on a channel.
 7. What is asked of a policy of evidence before it is in force, and that it is refused or comes into force.
 8. That a text of consent to the payment of offers comes into force.
@@ -160,7 +160,8 @@ A route the TypeScript gains fails that test until it is added here or there.
     for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
     the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
     Another account's listing is not found.
-16. Anyone may keep a draft of what they would sell. It belongs to the guest who made it. Whoever has `listings.manage` and names the same guest claims it for the session's
+16. Anyone may keep a draft of what they would sell. It belongs to the guest who made it, whose name is `anon_`
+    and something after it. Whoever has `listings.manage` and names the same guest claims it for the session's
     account, and no other account can after that.
 17. What a listing would come to is told with `listings.manage`, by the terms of the session's account and for
     that account's own stock. Another account's item is not found. What the standard terms leave a seller is

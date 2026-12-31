@@ -615,6 +615,21 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
     );
 }
 
+#[test]
+fn the_launch_policy_takes_a_cgc_number_of_seven_to_thirteen_digits() {
+    let cgc = [("dim_seed_grading_company", "chc_seed_grading_company_cgc")];
+    let graded = Facts {
+        graded: true,
+        options: Some(&cgc),
+        ..facts()
+    };
+    let snapshot = asked(&launch(), &graded);
+    let format = Digits {
+        minimum_digits: 7,
+        maximum_digits: 13,
+    };
+    assert_eq!(snapshot.certificates, [format]);
+}
 /// A policy of rules, each this selector and outcome over an empty one.
 fn policy(rules: Value) -> Result<Policy, Stop> {
     let rules: Vec<Value> = rules

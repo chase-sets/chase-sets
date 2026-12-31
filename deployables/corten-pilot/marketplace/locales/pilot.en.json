@@ -858,6 +858,7 @@
     "reason_condition": "This condition isn't in the Chase Sets catalog for this item.",
     "reason_conflict": "TCGplayer's details for this listing don't match the Chase Sets catalog.",
     "reason_gone": "TCGplayer no longer lists this.",
+    "reason_not_read": "We couldn't get this listing's details from TCGplayer yet. We keep trying while your paired browser is open.",
     "reason_ignored": "You chose not to link this listing.",
     "reason_unknown": "We can't link this listing yet."
   },
@@ -1515,6 +1516,10 @@
     "photo_unset": "Not matched to a needed photo",
     "photo_edit": "Edit photo {index}",
     "photo_shows_label": "What this photo shows",
+    "name_photos": "Say what your photos show",
+    "name_photos_hint": "Choose what each photo shows, then save them all at once.",
+    "name_photos_none": "Choose what at least one photo shows, then save.",
+    "name_photos_changed": "The photos this listing needs have changed, so nothing was saved. Choose again, then save.",
     "photo_else": "Something else",
     "photo_text": "Description",
     "photo_text_hint": "Read aloud to people who can't see the photo.",

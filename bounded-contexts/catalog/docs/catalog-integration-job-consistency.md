@@ -11,7 +11,7 @@ Catalog owns consistency for provider profile lifecycle work, integration jobs, 
 - Reapply integration jobs snapshot `current-active-profile` mode plus the selected active profile/unit version and enqueue one work unit per eligible promoted Source Observation.
 - Provider-only active profile lookup is compatibility sugar. When a provider has multiple active units, import, option-query, reapply, rollback, and Admin profile paths must select by profile key, ingestion-unit key, or an observation-compatible profile snapshot instead of silently choosing one active provider row.
 - Profile edits, activation, rollback, deprecation, and retirement are blocked while same-provider import, reapply, or promote work is queued or running. Provider-unknown promote/reapply jobs are treated as blocking until their scope is known.
-- Dry runs are request-time evaluations and do not enqueue durable jobs, write Source Observations, or change profile lifecycle state.
+- Dry runs evaluate a profile's stored fixtures and do not enqueue durable jobs, write Source Observations, or change profile lifecycle state.
 
 ## Retry And Resume
 

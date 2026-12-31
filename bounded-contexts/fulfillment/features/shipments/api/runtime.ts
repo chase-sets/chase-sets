@@ -2980,6 +2980,18 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
 
         const claim = await claimReservedPostageOperation(deps.db, operation);
         if (!claim) throw new FulfillmentDomainError("Postage label purchase is already claimed.");
+        // Asked again now that the purchase is stored: the payment may have been disputed since the first look.
+        const hold = await readOrderPaymentHold(deps.db, shipment.order_id);
+        if (hold) {
+          await transitionPostageOperation(deps.db, {
+            claim,
+            from: "reserved",
+            to: "failed-safe",
+            closedReason: paymentDisputed,
+            completedAt: new Date().toISOString(),
+          });
+          throw new PaymentDisputedError(hold);
+        }
         const invoking = await transitionPostageOperation(deps.db, {
           claim,
           from: "reserved",

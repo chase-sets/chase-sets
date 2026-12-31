@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
@@ -119,7 +120,7 @@ export function createSavedListDiscoveryRuntime(
   async function resolveOwner(raw: string, intentId: string | null = null) {
     try {
       raw = savedListCanonicalIdentifier(raw);
-      if (!raw.startsWith("anon_")) throw new Error("Invalid anonymous Saved List owner.");
+      if (!isGuestOwnerId(raw)) throw new Error("Invalid anonymous Saved List owner.");
     } catch {
       throw new SavedListDiscoveryError("invalid-request", "Anonymous Saved List owner is invalid.");
     }
@@ -794,7 +795,7 @@ function createAnonymousOwnerCompatibility(db: PgQueryable, pool?: PgTransaction
   return {
     async resolve(rawOwner: string, intentId: string | null = null): Promise<string> {
       const raw = savedListCanonicalIdentifier(rawOwner);
-      if (!raw.startsWith("anon_")) throw new Error("Invalid anonymous Saved List owner.");
+      if (!isGuestOwnerId(raw)) throw new Error("Invalid anonymous Saved List owner.");
       const fingerprint = savedListFingerprint(["collections.anonymous-owner.v1", raw]);
       return write(async (tx) => {
         const activation = pool ? await readAnonymousOwnerActivation(tx) : { activated_at: null };

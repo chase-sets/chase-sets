@@ -395,7 +395,7 @@ pub async fn json_of(body: Body) -> Result<Value, Ended> {
 }
 
 /// Whether a text of it holds what no column takes.
-fn holds_null(value: &Value) -> bool {
+pub fn holds_null(value: &Value) -> bool {
     match value {
         Value::String(text) => text.contains('\0'),
         Value::Array(values) => values.iter().any(holds_null),

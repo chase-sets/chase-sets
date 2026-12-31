@@ -80,8 +80,18 @@ pub enum PageTransactionError<E> {
     },
 }
 
+/// How many events one transaction holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageSpan {
+    /// All of them.
+    Whole,
+    /// Those up to the first whose handler appended something.
+    ToOutput,
+}
+
 pub(crate) enum PageOutcome<E> {
-    /// `done` counts the page's events up to the one its time refused.
+    /// `done` counts the page's events up to the one its time refused, or through the
+    /// one that ended its span.
     Committed {
         incomplete: Option<u64>,
         done: usize,
@@ -123,6 +133,7 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
     key: &str,
     events: &[T],
     settings: ApplySubscriptionPageSettings<'_>,
+    span: PageSpan,
     active: &mut impl FnMut() -> bool,
     matches: &mut impl FnMut(&T) -> bool,
     classify: &mut impl for<'e> FnMut(&'e D::Error) -> SubscriptionHandlerFailure<'e>,
@@ -196,7 +207,9 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
                 continue;
             };
             check(active)?;
-            if let Some((_, next)) = rows.peek()
+            // A transaction that may end at any event leaves nothing to the next one.
+            if span == PageSpan::Whole
+                && let Some((_, next)) = rows.peek()
                 && next.application_identity().stream_id == event.stream_id
             {
                 db.leave_to_next(row, next);
@@ -228,7 +241,20 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
                             return Err(Ledger(ApplicationError::InvalidReply));
                         }
                     }
-                    complete.push((claim, output_global_positions));
+                    if span == PageSpan::Whole {
+                        complete.push((claim, output_global_positions));
+                        continue;
+                    }
+                    let output = output_global_positions.as_deref();
+                    // At once, so that the locks of an append are held for one statement more.
+                    claim
+                        .complete(output, &mut *active, async |op| db.ledger(op).await)
+                        .await
+                        .map_err(Ledger)?;
+                    if output.is_some_and(|positions| !positions.is_empty()) {
+                        done = index + 1;
+                        break;
+                    }
                 }
             }
         }
@@ -265,16 +291,24 @@ pub(crate) async fn attempt_page<T: SubscriptionEvent, D: SubscriptionBatchTarge
     };
     let known = match cause {
         // The page's time ends before the pass's, so its events still have the
-        // rest on their own. The first event had all of it.
+        // rest on their own. The first event had all of it, which ends the pass:
+        // here, or after what earlier transactions of the page have applied.
         cause if out_of_time => {
-            if started < 2 {
+            if started < 2 && span == PageSpan::Whole {
                 return Err(ApplySubscriptionPageError::PageTransaction(cause));
             }
             None
         }
-        Handler { index, error } => (settings.policy != SubscriptionErrorPolicy::GlobalStrict
-            && classify(&error).kind == SubscriptionHandlerFailureKind::Permanent)
-            .then_some((index, error)),
+        Handler { index, error } => {
+            let retained = match classify(&error).kind {
+                SubscriptionHandlerFailureKind::Permanent => {
+                    settings.policy != SubscriptionErrorPolicy::GlobalStrict
+                }
+                SubscriptionHandlerFailureKind::Waiting => span == PageSpan::ToOutput,
+                _ => false,
+            };
+            retained.then_some((index, error))
+        }
         CascadeNeedsOwnTransaction | LeftUndone => None,
         Begin(ref e) | Streams(ref e) | Defer(ref e) | Ledger(ApplicationError::Query(ref e))
             if settings.batch_bounded_cascades

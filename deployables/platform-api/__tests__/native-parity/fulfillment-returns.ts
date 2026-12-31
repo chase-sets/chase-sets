@@ -18,6 +18,8 @@ export const facilities = {
   unnamed: "fac_parity_unnamed",
   odd: "fac_parity_odd",
   open: "fac_parity_open",
+  /** Whose people take parcels in. Its name has something in it that no key of a bucket has. */
+  fresh: "fac_parity new/1",
   none: "fac_parity_none",
 } as const;
 const numbers = '{"whole":1.0,"small":1e-7,"large":1e21,"exact":12345678901234567890,"minus":-0.0}';
@@ -96,7 +98,27 @@ export const open = {
   twice: 77,
   twiceMore: 78,
 } as const;
-/** Parcels without a name at the same facility. */
+/** Returns that are on their way to a facility, by what is special about each. */
+export const fresh = {
+  asked: 80,
+  delivered: 81,
+  cancelled: 82,
+  expired: 83,
+  taken: 84,
+  seller: 85,
+  elsewhere: 86,
+  other: 87,
+  nobody: 88,
+  bare: 89,
+  held: 90,
+  overtaken: 91,
+  ended: 92,
+  cut: 93,
+  lost: 94,
+  crowd: 95,
+  pictured: 96,
+} as const;
+/** Parcels without a name at the first of these facilities. */
 export const unnamed = {
   known: 20,
   done: 21,
@@ -115,6 +137,28 @@ const tracked: Readonly<Record<number, Row>> = {
   [open.twice]: { tracking_identifier: "parity-open-twice" },
   [open.twiceMore]: { tracking_identifier: "parity-open-twice" },
 };
+/** What the page of a return says of a picture. */
+const pictured = (name: string, change: Row = {}) => ({
+  attachmentId: name,
+  storageKey: pictureKey(name),
+  contentType: "image/jpeg",
+  retentionUntil: ago(-day),
+  ...change,
+});
+export const pictureKey = (name: string) => `return-intake/shown/${name}`;
+/** Pictures of a return and of a parcel without a name, by what is special about each. */
+const shownPictures = [
+  pictured("ready"),
+  pictured("large", { contentType: "image/png" }),
+  pictured("other-type"),
+  pictured("passed", { retentionUntil: ago(minute) }),
+  pictured("undated", { retentionUntil: undefined }),
+  pictured("some-day", { retentionUntil: "some day" }),
+  pictured("gone"),
+  pictured("denied"),
+  pictured("odd-type", { contentType: "text/html" }),
+];
+const strayPicture = pictured("stray", { contentType: "image/webp" });
 const returns: readonly Row[] = [
   returned(parcels.full, {
     affected_order_line_ids: [id("oln", 1), id("oln", 3), id("oln", 3), id("oln", 99)],
@@ -192,6 +236,12 @@ const returns: readonly Row[] = [
   ),
   returned(parcels.nowhere, { facility_id: null }),
   ...Object.values(open).map((n) => returned(n, { facility_id: facilities.open, ...tracked[n] })),
+  ...Object.values(fresh).map((n) =>
+    returned(n, {
+      facility_id: facilities.fresh,
+      ...(n === fresh.pictured ? { facility_intake: { evidence: shownPictures } } : {}),
+    }),
+  ),
 ];
 
 const unidentified = (n: number, change: Row = {}) => ({
@@ -223,6 +273,7 @@ const packages: readonly Row[] = [
   unidentified(5, { received_at: ago(4 * day), measured_weight_ounces: "1e3" }),
   unidentified(6, { facility_id: facilities.unnamed, measured_weight_ounces: "0" }),
   ...Object.values(unnamed).map((n) => unidentified(n, { facility_id: facilities.open })),
+  unidentified(29, { facility_id: facilities.fresh, evidence: [strayPicture] }),
 ];
 
 export const streamOf = (n: number) => `fulfillment.return-shipment-${id("rsh", n)}`;
@@ -315,6 +366,31 @@ const happened: readonly (readonly [n: number, events: readonly Stored[]])[] = [
   [open.type, [...takenIn(open.type), did("parity-noted")]],
   [open.metadata, [requested(open.metadata, 2, { metadata: null })]],
 ];
+const toFacility = (n: number, change: Row = {}) =>
+  requested(n, 2, {
+    destinationSnapshot: { destinationType: "platform-facility", facilityId: facilities.fresh, name: "Facility" },
+    ...change,
+  });
+const onTheWay: readonly (readonly [n: number, events: readonly Stored[]])[] = [
+  ...[fresh.asked, fresh.held, fresh.overtaken, fresh.ended, fresh.cut, fresh.lost, fresh.crowd].map(
+    (n) => [n, [toFacility(n)]] as const,
+  ),
+  [fresh.delivered, [toFacility(fresh.delivered), ...steps.slice(1, 7)]],
+  [fresh.cancelled, [toFacility(fresh.cancelled), steps.at(-1)!]],
+  [fresh.expired, [toFacility(fresh.expired), steps.at(-2)!]],
+  [fresh.taken, [toFacility(fresh.taken), ...steps.slice(7, 10)]],
+  [fresh.seller, [toFacility(fresh.seller, { destinationSnapshot: { destinationType: "seller" } })]],
+  [
+    fresh.elsewhere,
+    [
+      toFacility(fresh.elsewhere, {
+        destinationSnapshot: { destinationType: "platform-facility", facilityId: facilities.open },
+      }),
+    ],
+  ],
+  [fresh.other, [toFacility(fresh.other, { remedyId: id("rem", 1) })]],
+  [fresh.nobody, [toFacility(fresh.nobody, { remedyId: null })]],
+];
 const unnamedHistories: readonly (readonly [n: number, events: readonly Stored[]])[] = [
   ...[unnamed.known, unnamed.held, unnamed.overtaken, unnamed.cut, unnamed.lost, unnamed.crowd].map(
     (n) => [n, [recorded(n)]] as const,
@@ -323,7 +399,7 @@ const unnamedHistories: readonly (readonly [n: number, events: readonly Stored[]
   [unnamed.type, [recorded(unnamed.type), named("parity-noted", {})]],
 ];
 const appended: readonly Appended[] = [
-  ...happened.map(([n, events]) => ({ stream: streamOf(n), events })),
+  ...[...happened, ...onTheWay].map(([n, events]) => ({ stream: streamOf(n), events })),
   ...unnamedHistories.map(([n, events]) => ({ stream: unnamedStream(n), events })),
   { stream: streamOf(parcels.full), events: [requested(parcels.full), ...steps] },
   { stream: streamOf(parcels.first), events: [requested(parcels.first, 1)] },

@@ -862,9 +862,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ECONOMICS_ROUTES,
-            "  // Resolving is a read,",
+            "  // Everything here changes",
             "\n  });\n",
-            0x7cd2_f263_731c_38fa,
+            0x9ccc_9629_384d_24f0,
         ),
         (
             ECONOMICS_ROUTES,
@@ -1390,9 +1390,6 @@ fn the_typescript_is_the_one_this_follows() {
 
 const BASE: &str = "/api/marketplace";
 
-/// One that works something out.
-const CHANGES_LEFT: [&str; 1] = ["/api/marketplace/account/economics/resolve"];
-
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
     ("createPricingHealthRoutes", HEALTH_ROUTES),
@@ -1424,9 +1421,9 @@ fn registered(method: &str, under: &str, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here.
 #[test]
-fn every_route_is_here_or_left_on_purpose() {
+fn every_route_is_here() {
     let mounts = part(API, "export function buildPricingApi(", "\n}\n");
     let mounts: String = mounts.split_whitespace().collect();
     let (mut offered, mut changes) = (Vec::new(), Vec::new());
@@ -1456,19 +1453,10 @@ fn every_route_is_here_or_left_on_purpose() {
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     let mount = CONTEXT.mount;
-    let relayed = |left: &str| mount.relayed.iter().any(|it| it.path == left);
-    for (method, mut offered, left) in [
-        (Method::GET, offered, &[][..]),
-        (Method::POST, changes, &CHANGES_LEFT[..]),
-    ] {
+    for (method, mut offered) in [(Method::GET, offered), (Method::POST, changes)] {
         offered.sort_unstable();
-        let rules = || mount.rules.iter().filter(|rule| rule.method == method);
-        for left in left {
-            let is_taken = rules().any(|rule| takes(rule.path, left));
-            assert!(!is_taken || relayed(left), "{left}");
-        }
-        let mut here: Vec<&str> = rules().map(|rule| rule.path).collect();
-        here.extend(left);
+        let rules = mount.rules.iter().filter(|rule| rule.method == method);
+        let mut here: Vec<&str> = rules.map(|rule| rule.path).collect();
         here.sort_unstable();
         assert_eq!(here, offered);
     }
