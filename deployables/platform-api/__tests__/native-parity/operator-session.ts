@@ -170,6 +170,12 @@ export async function pages(bench: Bench) {
   for (const [name, headers] of refused)
     for (const ask of [mint, disconnect])
       await compare.same(`${ask.name} with ${name}`, 403, ask(bench, { "sec-fetch-site": "same-origin", ...headers }));
+  const elsewhere: readonly Readonly<Record<string, string>>[] = [
+    { ...page, "sec-fetch-site": "cross-site" },
+    { ...page, "sec-fetch-site": "same-site" },
+    { origin: "https://shop.example" },
+    { origin: "null" },
+  ];
   for (const ask of [mint, disconnect]) {
     await compare.alone(
       `${ask.name} from another site`,
@@ -178,12 +184,7 @@ export async function pages(bench: Bench) {
       "front",
       403,
     );
-    for (const headers of [
-      { ...page, "sec-fetch-site": "cross-site" },
-      { ...page, "sec-fetch-site": "same-site" },
-      { origin: "https://shop.example" },
-      { origin: "null" },
-    ])
+    for (const headers of elsewhere)
       await turnedAway(bench, `${ask.name} with ${JSON.stringify(headers)}`, ask(bench, headers));
   }
   await compare.same("the end without a word of the site", 200, disconnect(bench, { origin: page.origin! }));
