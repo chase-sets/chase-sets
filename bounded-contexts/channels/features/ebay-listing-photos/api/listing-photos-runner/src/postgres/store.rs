@@ -16,29 +16,31 @@ pub(crate) const LEASE_SECONDS: f64 = 180.0;
 macro_rules! due {
     () => {
         "channels_ebay_listing_photos photos
-     JOIN channels_ebay_listing_stock stock ON stock.connection_id=photos.connection_id
+     LEFT JOIN channels_ebay_listing_stock stock ON stock.connection_id=photos.connection_id
        AND stock.listing_id=photos.listing_id AND stock.account_id=photos.account_id AND stock.status='added'"
     };
 }
 
-/// All cards of a claim have one lease, so it is made once, by a query of its own.
+/// All cards of a claim have one lease, so it is made once, by a query of its own. A card from
+/// the seller's list has its draft there. The draft of another was found by its slab.
 pub(crate) const CLAIM: &str = concat!(
     "WITH seller AS (SELECT photos.connection_id FROM ",
     due!(),
     "
        JOIN channels_connection_facts connection ON connection.connection_id=photos.connection_id
          AND connection.environment=$1 AND connection.status='active'
-       WHERE photos.due_at<=now() ORDER BY photos.due_at,photos.connection_id LIMIT 1),
-     next AS (SELECT photos.connection_id,photos.listing_id,stock.draft_id FROM ",
+       WHERE photos.due_at<=now() AND coalesce(stock.draft_id,photos.draft_id) IS NOT NULL ORDER BY photos.due_at,photos.connection_id LIMIT 1),
+     next AS (SELECT photos.connection_id,photos.listing_id,coalesce(stock.draft_id,photos.draft_id) AS draft_id,
+         stock.draft_id IS NULL AS matched FROM ",
     due!(),
     "
        JOIN seller ON seller.connection_id=photos.connection_id
-       WHERE photos.due_at<=now() ORDER BY photos.due_at,photos.listing_id LIMIT $3 FOR UPDATE OF photos SKIP LOCKED)
+       WHERE photos.due_at<=now() AND coalesce(stock.draft_id,photos.draft_id) IS NOT NULL ORDER BY photos.due_at,photos.listing_id LIMIT $3 FOR UPDATE OF photos SKIP LOCKED)
      UPDATE channels_ebay_listing_photos photos
        SET lease_id=(SELECT gen_random_uuid()),attempts=photos.attempts+1,due_at=now()+make_interval(secs=>$2)
      FROM next WHERE photos.connection_id=next.connection_id AND photos.listing_id=next.listing_id
      RETURNING photos.connection_id AS \"connectionId\",photos.account_id AS \"accountId\",photos.listing_id AS \"listingId\",
-       next.draft_id AS \"draftId\",photos.authority,photos.brought,photos.attempts,photos.lease_id::text AS lease"
+       next.draft_id AS \"draftId\",next.matched,photos.authority,photos.brought,photos.attempts,photos.lease_id::text AS lease"
 );
 
 pub(crate) const KEEP: &str =
@@ -67,8 +69,8 @@ pub(crate) const FORGET: &str =
     "DELETE FROM channels_ebay_listing_photos photos WHERE photos.asked_at<now()-interval '90 days'
      OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
        WHERE binding.current_connection_id=photos.connection_id)
-     OR NOT EXISTS (SELECT 1 FROM channels_ebay_listing_stock stock
-       WHERE stock.connection_id=photos.connection_id AND stock.listing_id=photos.listing_id)";
+     OR (photos.draft_id IS NULL AND NOT EXISTS (SELECT 1 FROM channels_ebay_listing_stock stock
+       WHERE stock.connection_id=photos.connection_id AND stock.listing_id=photos.listing_id))";
 
 fn get<'a, T: FromSql<'a>>(row: &'a Row, name: &str) -> Result<T, Error> {
     row.try_get(name).map_err(|_| Error::State)
@@ -82,6 +84,8 @@ pub(crate) struct Claim {
     pub account: String,
     pub listing: String,
     pub draft: String,
+    /// The draft was found by the slab, so that must still hold when photos come in.
+    pub matched: bool,
     authority: Value,
     brought: Value,
     pub attempts: i32,
@@ -100,7 +104,8 @@ impl Claim {
                 connection: get(row, "connectionId")?,
                 account: get(row, "accountId")?,
                 listing: get(row, "listingId")?,
-                draft: get::<Option<_>>(row, "draftId")?.unwrap_or_default(),
+                draft: get(row, "draftId")?,
+                matched: get(row, "matched")?,
                 authority: get(row, "authority")?,
                 brought: get(row, "brought")?,
                 attempts: get(row, "attempts")?,

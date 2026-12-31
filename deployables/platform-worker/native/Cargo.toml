@@ -23,6 +23,7 @@ discovery-projections = [
     "dep:chase-sets-auth-identity-user-runner",
     "dep:chase-sets-auth-magic-link-email-runner",
     "dep:chase-sets-auth-revocation-recovery-runner",
+    "dep:chase-sets-auth-session-closure-recovery-runner",
     "dep:chase-sets-auth-session-runner",
     "dep:chase-sets-auth-webhook-dispatch-runner",
     "dep:chase-sets-authenticity-case-runner",
@@ -322,6 +323,7 @@ chase-sets-auth-identity-membership-runner = { path = "../../../bounded-contexts
 chase-sets-auth-identity-user-runner = { path = "../../../bounded-contexts/auth/support/auth-support/identity-user-runner", features = ["native-postgres"], optional = true }
 chase-sets-auth-magic-link-email-runner = { path = "../../../bounded-contexts/auth/features/sessions/integrations/transactional-email/magic-link-email-runner", features = ["native-postgres"], optional = true }
 chase-sets-auth-revocation-recovery-runner = { path = "../../../bounded-contexts/auth/features/agent-grants/api/revocation-recovery-runner", features = ["native-postgres"], optional = true }
+chase-sets-auth-session-closure-recovery-runner = { path = "../../../bounded-contexts/auth/features/sessions/api/closure-recovery-runner", features = ["native-postgres"], optional = true }
 chase-sets-auth-session-runner = { path = "../../../bounded-contexts/auth/features/sessions/read-model/session-runner", features = ["native-postgres"], optional = true }
 chase-sets-auth-webhook-dispatch-runner = { path = "../../../bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner", features = ["native-postgres"], optional = true }
 chase-sets-authenticity-case-runner = { path = "../../../bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner", features = ["native-postgres"], optional = true }
