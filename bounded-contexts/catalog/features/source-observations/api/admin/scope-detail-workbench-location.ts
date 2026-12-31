@@ -129,7 +129,7 @@ export function catalogScopeDetailCommandSubmission(
   const hierarchy = new URLSearchParams();
   setScopeHierarchy(hierarchy, scope);
   const conflicts = ([key, value]: readonly [string, unknown]) => {
-    const submitted = typeof value === "string" ? value.trim() : "";
+    const submitted = typeof value === "string" ? onOneLine(value) : "";
     if ((SCOPE_RECORD_ID_KEYS as readonly string[]).includes(key)) {
       return Boolean(submitted) && submitted !== scope.scopeRecordId;
     }
@@ -229,8 +229,13 @@ function setScopeHierarchy(searchParams: URLSearchParams, scope: CatalogScopeDet
   }
 }
 
+// A stored name is only trimmed, and the workbench refuses a line break inside one.
+function onOneLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
 function setNullable(searchParams: URLSearchParams, key: string, value: string | null | undefined): void {
-  const normalized = value?.trim();
+  const normalized = value ? onOneLine(value) : null;
   if (normalized) {
     searchParams.set(key, normalized);
   }
