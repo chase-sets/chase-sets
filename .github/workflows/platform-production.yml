@@ -508,7 +508,8 @@ jobs:
           git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
             || git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
           git archive "$GITHUB_SHA" scripts/native-release-hosts.mjs | tar -x -C "$RUNNER_TEMP"
-          node "$RUNNER_TEMP/scripts/native-release-hosts.mjs" reuse "$GITHUB_WORKSPACE"
+          cd "$RUNNER_TEMP"
+          node ./scripts/native-release-hosts.mjs reuse "$GITHUB_WORKSPACE"
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
         with:

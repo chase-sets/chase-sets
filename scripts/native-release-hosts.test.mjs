@@ -679,7 +679,9 @@ describe("the workflows", () => {
       RELEASE_COMMIT: "${{ needs.resolve-release.outputs.release_commit }}",
     });
     expect(look.run).toContain('git archive "$GITHUB_SHA" scripts/native-release-hosts.mjs ');
-    expect(look.run).toContain('native-release-hosts.mjs" reuse "$GITHUB_WORKSPACE"\n');
+    expect(look.run).toContain(
+      'cd "$RUNNER_TEMP"\nnode ./scripts/native-release-hosts.mjs reuse "$GITHUB_WORKSPACE"\n',
+    );
     expect(JSON.stringify(job.steps)).not.toMatch(/actions\/cache|type=gha|type=local/);
     // Before doctl signs the runner in.
     expect(index).toBeLessThan(job.steps.findIndex(({ uses }) => uses?.startsWith("digitalocean/")));
