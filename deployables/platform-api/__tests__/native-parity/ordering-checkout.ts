@@ -255,6 +255,8 @@ export async function confirms(bench: Bench) {
     [117, "too many ways", [open("wide", 5), locked("plain")], 2],
     [118, "too many ways in few parcels", [open("wide", 6)], 2, { optimizationGoal: "fewest-shipments" }],
     [119, "one that makes a large event", [locked("bulky")], 1],
+    [120, "one without an id", [locked("plain")], 1, { checkoutSessionId: "" }],
+    [121, "one with a long id", [locked("plain")], 1, { checkoutSessionId: "\u00e9".repeat(300) }],
   ] as const satisfies readonly (readonly [number, string, readonly Line[], number, Line?, CallerName?])[]) {
     const asked = body(n, lines, more);
     const seen = await compare.same(`${name}, seen`, 200, post(bench, previewPath, asked, caller));
@@ -434,8 +436,6 @@ export async function earlier(bench: Bench) {
   ] as const)
     for (const door of ["front", "back"] as const) await refused(bench, name, again(n), message, door);
   must(bench, "what is claimed of one that another started", await left(bench, checkouts.ofAnother), "");
-  // The TypeScript API looks for one only where windows can be opened, which is nowhere in this test.
-  await compare.alone("one a window has", "native", again(checkouts.bound), "front", 400);
   await align(bench);
 
   // Its limits and the place at its seller are given back first, so the same can be bought again.

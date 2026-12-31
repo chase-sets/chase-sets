@@ -36,7 +36,7 @@ asks another service.
 One of Ordering's routes is not here: `POST /account/purchases/{id}/cleanup-authority`. The host relays it
 and every other request under `/api/marketplace`. A test reads the TypeScript routes and fails when another
 one is missing. A confirm that names an evidence window, in `x-evidence-window-id` or
-`x-evidence-window-sub-invocation`, is relayed too: only the TypeScript says what becomes of it.
+`x-evidence-window-sub-invocation`, is relayed too, and the TypeScript refuses it.
 Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
@@ -151,7 +151,7 @@ For the changes it needs besides:
 2. `USAGE` on the sequence `event_store_events_global_position_seq`.
 3. `SELECT` on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
    `ordering_inventory_hold_inputs`, `ordering_catalog_card_variants`, `ordering_offer_order_admissions`,
-   `ordering_evidence_window_sources`, `ordering_listing_quantity_start` and `platform_policy_documents`.
+   `ordering_listing_quantity_start` and `platform_policy_documents`.
 4. `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `ordering_order_source_claims`,
    `ordering_seller_open_order_claims`, `ordering_listing_purchase_limit_claims` and
    `ordering_listing_quantity_claims`.
@@ -193,12 +193,10 @@ Of a change:
 Of a checkout:
 
 1. A body that is no JSON object is 400, as in the TypeScript, and so is one of more than 250 lines.
-2. A checkout id is 1 to 256 bytes. The TypeScript says so only where evidence windows are configured.
-3. A checkout that an evidence window has bound is refused without the window's headers, everywhere.
-4. A quantity that is no positive whole number is 400 before anything is read.
-5. A checkout that would make no order is refused before anything is claimed. The TypeScript claims first and
+2. A quantity that is no positive whole number is 400 before anything is read.
+3. A checkout that would make no order is refused before anything is claimed. The TypeScript claims first and
    gives that back, which leaves a row of order capacity for a seller without a limit.
-6. Shipping rates are read for each request. The TypeScript uses them for a second.
+4. Shipping rates are read for each request. The TypeScript uses them for a second.
 
 ## Proof
 

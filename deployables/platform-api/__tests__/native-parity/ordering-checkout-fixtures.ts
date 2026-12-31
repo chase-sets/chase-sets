@@ -350,7 +350,6 @@ export const checkouts = {
   interrupted: 716,
   compensating: 717,
   compensatingAnother: 718,
-  bound: 719,
   empty: 720,
   numbered: 721,
   interruptedAnother: 722,
@@ -545,19 +544,6 @@ const tables = [
         claim_id: id("ord", orders.interrupted[0]),
         source_id: source(checkouts.interrupted),
       }),
-    ],
-  ],
-  [
-    "ordering_evidence_window_sources",
-    [
-      {
-        window_id: "0123456789abcdef0123456789abcdef",
-        sub_invocation: "2a",
-        source_type: "cart-checkout",
-        source_reference_id: source(checkouts.bound),
-        buyer_account_id: accounts.owner,
-        window_opened_at: ago(hour),
-      },
     ],
   ],
   [

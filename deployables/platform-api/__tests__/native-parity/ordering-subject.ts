@@ -33,7 +33,7 @@ export const ordering: Subject = {
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_subscription_applications, event_subscription_checkpoints`,
       `SELECT ON ordering_market_listing_inputs, ordering_inventory_item_inputs, ordering_inventory_hold_inputs,
-        ordering_catalog_card_variants, ordering_offer_order_admissions, ordering_evidence_window_sources,
+        ordering_catalog_card_variants, ordering_offer_order_admissions,
         platform_policy_documents`,
       `SELECT, INSERT, UPDATE, DELETE ON ordering_order_source_claims, ordering_seller_open_order_claims,
         ordering_listing_purchase_limit_claims, ordering_listing_quantity_claims`,

@@ -116,7 +116,7 @@ const fn relayed(path: &'static str) -> Relayed {
     }
 }
 
-/// A confirm that names an evidence window: only the TypeScript says what becomes of it.
+/// A confirm that names an evidence window, which the TypeScript refuses.
 const fn windowed(header: &'static str) -> Relayed {
     Relayed {
         method: Method::POST,

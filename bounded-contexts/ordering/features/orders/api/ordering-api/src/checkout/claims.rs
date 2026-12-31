@@ -39,13 +39,6 @@ FROM ordering_order_source_claims
 WHERE source_type = $1
   AND source_reference_id = $2";
 
-const LOCK_IDENTITY: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
-
-/// `readEvidenceWindowSourceByIdentity`
-const BOUND: &str = "\
-SELECT 1 FROM ordering_evidence_window_sources
-WHERE source_type = $1 AND source_reference_id = $2 AND buyer_account_id = $3";
-
 const INSERT: &str = "\
 INSERT INTO ordering_order_source_claims (
   source_type, source_reference_id, buyer_account_id, order_ids, status, created_at, updated_at
@@ -227,37 +220,6 @@ impl Source {
         ]
     }
 
-    /// `assertIdentity`
-    fn check(&self) -> Result<(), Stop> {
-        let is_one = |id: &str| (1..=256).contains(&id.len());
-        if is_one(&self.reference) && is_one(&self.buyer) {
-            Ok(())
-        } else {
-            Err(Stop::refused("Evidence window source identity is invalid."))
-        }
-    }
-
-    async fn is_bound(&self, session: &mut Session) -> Result<bool, Stop> {
-        Ok(!session.query(BOUND, &self.of()).await?.is_empty())
-    }
-
-    /// A source an evidence window has bound is ordered through that window alone.
-    async fn refuse_bound(&self, session: &mut Session) -> Result<(), Stop> {
-        if self.is_bound(session).await? {
-            let told = "Evidence window source requires admitted creation context.";
-            return Err(Stop::refused(told));
-        }
-        Ok(())
-    }
-
-    /// Keeps a window from binding it before this transaction ends.
-    async fn lock(&self, session: &mut Session) -> Result<(), Stop> {
-        let identity = json!([self.kind, self.reference, self.buyer]);
-        let key = format!("ordering.source:{identity}");
-        session.query(LOCK_IDENTITY, &[(&key, Type::TEXT)]).await?;
-        Ok(())
-    }
-
     async fn claimed(&self, session: &mut Session) -> Result<Option<Found>, Stop> {
         let rows = session.query(CLAIM, &self.of()[..2]).await?;
         let Some(row) = rows.first() else {
@@ -385,8 +347,6 @@ pub async fn earlier(
     source: &Source,
     maker: &Maker,
 ) -> Result<Option<Vec<String>>, Stop> {
-    source.check()?;
-    source.refuse_bound(session).await?;
     let mut found = source.claimed(session).await?;
     if let Some(Found { claim, status }) = &found
         && status == "compensating"
@@ -413,8 +373,6 @@ pub async fn earlier(
 pub async fn claim(session: &mut Session, claim: &Claim) -> Result<Option<Vec<String>>, Stop> {
     let source = &claim.source;
     let first = together(session, async |session| {
-        source.lock(session).await?;
-        source.refuse_bound(session).await?;
         if claim.run(session, INSERT, None).await? {
             return Ok(None);
         }
@@ -431,7 +389,7 @@ pub async fn claim(session: &mut Session, claim: &Claim) -> Result<Option<Vec<St
     }
 }
 
-/// `completeOrderSourceClaimInTransaction`: `made` has the orders there are.
+/// `completeOrderSourceClaim`: `made` has the orders there are.
 async fn complete(session: &mut Session, made: &Claim) -> Result<(), Stop> {
     if made.run(session, COMPLETE, None).await? {
         return Ok(());
@@ -525,17 +483,14 @@ pub async fn give_up(
     finish(session, claim, maker).await
 }
 
-/// Locks a claim, where there is still one that made nothing and no evidence window has it.
+/// Locks a claim, where there is still one that made nothing.
 async fn is_without_orders(
     session: &mut Session,
     claim: &Claim,
     lock: &str,
     seconds: Option<f64>,
 ) -> Result<bool, Stop> {
-    claim.source.lock(session).await?;
-    Ok(claim.run(session, lock, seconds).await?
-        && claim.made(session).await?.0 == 0
-        && !claim.source.is_bound(session).await?)
+    Ok(claim.run(session, lock, seconds).await? && claim.made(session).await?.0 == 0)
 }
 
 /// `finishOrderSourceCompensation`: the released orders name their sellers until each is told.
@@ -811,21 +766,5 @@ mod tests {
         for wrong in [json!(null), json!([]), json!(["ord_1", " "]), json!([1])] {
             assert_eq!(ids(&wrong), None, "{wrong}");
         }
-    }
-
-    #[test]
-    fn a_source_has_ids_of_a_length_a_window_can_bind() {
-        let is_one = |reference: &str, buyer: &str| {
-            let source = Source {
-                kind: "buy-now".into(),
-                reference: reference.into(),
-                buyer: buyer.into(),
-            };
-            source.check().is_ok()
-        };
-        assert!(is_one("chk_1", "acc_1") && is_one(&"c".repeat(256), "acc_1"));
-        assert!(!is_one("", "acc_1") && !is_one("chk_1", ""));
-        // Counted in bytes.
-        assert!(!is_one(&"\u{e9}".repeat(129), "acc_1"));
     }
 }

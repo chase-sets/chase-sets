@@ -20,7 +20,6 @@ const ORDER: &str = include_str!("../../../domain/domain.ts");
 const PLANS: &str = include_str!("../../../domain/demand-plans.ts");
 const COMMON: &str = include_str!("../../../domain/common.ts");
 const SOURCES: &str = include_str!("../../../../../../../contracts/checkout-order-source/index.ts");
-const WINDOWS: &str = include_str!("../../evidence-window-source-release.ts");
 const SUPPLY: &str = include_str!("../../../integrations/supply/supply-queries.ts");
 const POLICIES: &str = include_str!("../../../domain/policies.ts");
 const DELIVERY: &str = include_str!("../../../domain/fulfillment-delivery-promise.ts");
@@ -285,7 +284,7 @@ fn the_typescript_is_the_one_this_follows() {
             UNITS,
             "export async function claimCheckoutListingQuantities(",
             "\n}\n",
-            0xa5f4_0024_2428_ed6b,
+            0xaed0_c3ad_7db2_8f7f,
         ),
         (
             CLAIMS,
@@ -411,7 +410,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/purchases/checkout\",",
             "\n  });\n",
-            0x9650_654d_fdce_18aa,
+            0xbf46_b0cb_a9bd_baee,
         ),
         (
             RUNTIME,
@@ -423,19 +422,19 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  const reconcileAndSignalSellerCapacity = async (",
             "\n  };\n",
-            0xb826_a8db_aaa9_95af,
+            0x6121_efcc_d5f2_120d,
         ),
         (
             RUNTIME,
             "  const completedOrderSourceResult = async (",
             "\n  };\n",
-            0xb3ff_4431_bce4_a4fa,
+            0xd96f_d33d_948b_8aea,
         ),
         (
             RUNTIME,
             "  const createOrdersFromPlan = async (",
             "\n  const buildAcceptedOfferPlan",
-            0xe208_1c5e_8f7f_855d,
+            0xefd6_46ea_8b59_7ff6,
         ),
         (
             RUNTIME,
@@ -447,7 +446,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0xb8e1_f85a_726f_f1a7,
+            0xa0cc_ec7e_72ff_061e,
         ),
         (
             CAPACITY,
@@ -465,19 +464,19 @@ fn the_typescript_is_the_one_this_follows() {
             CAPACITY,
             "async function recordOpenOrders(",
             "\n/**\n * Releases",
-            0x6238_0abd_8b79_ed49,
+            0xd488_a919_6550_7e30,
         ),
         (
             CAPACITY,
             "export async function reconcileSellerOrderCapacity(",
             "\n}\n",
-            0x4d6c_8f53_711f_c2cf,
+            0x0cdf_1622_a714_21d1,
         ),
         (
             LIMITS,
             "export const listingPurchaseLimitReachedReason",
             "\n/** Runs in the transaction",
-            0x0542_3411_623c_2459,
+            0x8d9c_c358_2d82_dff0,
         ),
         (
             LIMITS,
@@ -495,25 +494,7 @@ fn the_typescript_is_the_one_this_follows() {
             CLAIMS,
             "export async function claimOrderSource(",
             "",
-            0x6bcc_7bc9_eae3_324a,
-        ),
-        (
-            WINDOWS,
-            "function assertIdentity(",
-            "\n}\n",
-            0xa930_c342_195a_f5e8,
-        ),
-        (
-            WINDOWS,
-            "export async function lockEvidenceWindowSourceIdentity(",
-            "\n}\n",
-            0x89ef_8898_0605_ba74,
-        ),
-        (
-            WINDOWS,
-            "export async function readEvidenceWindowSourceByIdentity(",
-            "\n}\n",
-            0x71d1_8b86_befd_9905,
+            0xf9fc_ac00_a365_711b,
         ),
         (
             SUPPLY,
@@ -693,7 +674,7 @@ fn mounted(api: &str, build: &str, prefixes: &[&str]) -> Vec<Route> {
     sorted(offered)
 }
 
-/// What an evidence window asks, which the TypeScript still answers.
+/// What the TypeScript still answers.
 const LEFT: [&str; 1] = ["/api/marketplace/account/purchases/{id}/cleanup-authority"];
 
 /// Whether a rule would take a request.
