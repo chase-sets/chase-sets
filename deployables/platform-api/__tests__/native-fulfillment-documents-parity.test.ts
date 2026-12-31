@@ -14,6 +14,7 @@ describeParity(
     "what a request may say": async () => (await documents()).asked,
     "what cannot be read": async () => (await documents()).unread,
     "a review where no labels are sold": async () => (await import("./native-parity/fulfillment-previews")).unsold,
+    "labels where none are sold": async () => (await import("./native-parity/fulfillment-purchases")).unsold,
     "a host without an account": async () => (await documents()).withoutAccount,
     "everything stored": async () => (await documents()).stored,
   },

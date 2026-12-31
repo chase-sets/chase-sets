@@ -245,14 +245,15 @@ stored it.
 8. The purchase says `invoking`, and that is committed, before the label is asked for. When the commit is not
    certain, nothing is asked. EasyPost is asked once. When its answer is not known for certain, the purchase is
    `ambiguous`, and no request asks again: the [reconciliation](../postage-operation-runner/README.md) looks up
-   what became of it. A label at another price than the reviewed one is not bought.
+   what became of it. A label that costs more than its review said is not bought.
 9. A label is stored first, and then charged and recorded on its orders. When the second step does not happen, the
    next request or the reconciliation does it, and it is charged once.
 10. A label without the insurance that was asked for is not used and not charged. Its void is reserved in the
     statement that takes it from its purchase.
 11. When something cannot be read or stored, no other package begins in that request. When only the state of a
     package's orders cannot be told now, that package waits, and the others go on.
-12. Prices are used for 15 minutes from the confirmation. A purchase that has not asked for its label by then ends.
+12. Another label for an order that has one is only begun within 15 minutes of its confirmation. After that its
+    purchase ends.
 
 ## What the packing slips of a batch say
 

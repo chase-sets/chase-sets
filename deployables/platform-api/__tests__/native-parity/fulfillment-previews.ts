@@ -28,7 +28,7 @@ const operations = "fulfillment_postage_label_operations";
 const quoted = "fulfillment.channel-postage-review.quoted";
 const reviewOf = (name: string) => `fulfillment.channel-postage-review-${batchOf(name)}`;
 
-type Review = Readonly<{
+export type Review = Readonly<{
   attempt: string;
   digest: string;
   packages: readonly Readonly<{
@@ -50,22 +50,22 @@ type Review = Readonly<{
 const post = ({ at }: Bench, body: unknown, caller: CallerName = buyer): Ask =>
   at(path, caller, { method: "POST", body });
 const of = (...names: readonly string[]) => ({ recordIds: names.map(recordOf) });
-const expects = (bench: Bench, name: string, is: unknown, right: unknown) => {
+export const expects = (bench: Bench, name: string, is: unknown, right: unknown) => {
   const [one, other] = [JSON.stringify(is), JSON.stringify(right)];
   bench.compare.note(name, one === other ? null : `is ${one}, not ${other}`);
 };
 
 /** JSON with the keys of each object in one order. */
-const ordered = (value: unknown) =>
+export const ordered = (value: unknown) =>
   JSON.stringify(value, (_, inner: unknown) =>
     inner && typeof inner === "object" && !Array.isArray(inner)
       ? Object.fromEntries(Object.entries(inner).sort(([left], [right]) => (left < right ? -1 : 1)))
       : inner,
   );
-const says = ({ carriers }: Bench, script?: Script) => {
+export const says = ({ carriers }: Bench, script?: Script) => {
   for (const side of sides) carriers![side].says(script);
 };
-const looked = ({ carriers }: Bench): Readonly<Record<Side, readonly Asked[]>> => ({
+export const looked = ({ carriers }: Bench): Readonly<Record<Side, readonly Asked[]>> => ({
   typescript: carriers!.typescript.asked(),
   native: carriers!.native.asked(),
 });
@@ -110,21 +110,21 @@ const inventory = async ({ databases }: Bench, sql: string, ...values: readonly 
   for (const side of sides) await databases.on(side, "inventory").query(sql, [...values]);
 };
 /** The place that all these orders ship from has the address they were accepted with. */
-const placed = (bench: Bench) =>
+export const placed = (bench: Bench) =>
   inventory(
     bench,
     "UPDATE inventory_storage_locations SET ship_from_address = $2 WHERE storage_location_id = $1",
     places.ten,
     JSON.stringify(shop),
   );
-async function opened(bench: Bench) {
+export async function opened(bench: Bench) {
   await connected(bench);
   await placed(bench);
   says(bench);
 }
 
-const letter = { ...parcel, mailpieceClass: "letter", serviceLevel: "letter", weightOunces: 1.2 };
-const planned = (box: Data, policy?: Data) => ({
+export const letter = { ...parcel, mailpieceClass: "letter", serviceLevel: "letter", weightOunces: 1.2 };
+export const planned = (box: Data, policy?: Data) => ({
   packagePlan: { packageCount: 1, packages: [box], ...(policy ? { postagePolicySnapshot: policy } : {}) },
 });
 const services = ({ packages }: Review) => packages.map(({ service }) => service);
@@ -239,7 +239,7 @@ export async function offered(bench: Bench) {
 
 const test = { status: "effect-applied", provider_mode: "test" };
 /** A purchase of a test label for an order. */
-const buys = (bench: Bench, name: string, order: string, change: Data = {}) =>
+export const buys = (bench: Bench, name: string, order: string, change: Data = {}) =>
   works(bench, name, order, keyOf(`cpb_${name}`, order), { ...test, target_key: target(order, "test"), ...change });
 
 /** Why an order gets no label, and what is left of a review then. */
