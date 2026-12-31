@@ -7,6 +7,10 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { ofGuests, seedGuests } from "./auth-guests";
+import { ofPasskeys, seedPasskeys } from "./auth-passkey-holders";
+import { ofRequests, seedRequests } from "./auth-requests";
+import { kepts, seedWhoSignIn } from "./auth-who-signs-in";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
@@ -102,8 +106,11 @@ export const spare = Object.fromEntries(
   }),
 ) as Readonly<Record<Spare, Readonly<{ sessionId: string; secret: string; headers: Readonly<{ cookie: string }> }>>>;
 
-/** What the two stores are called where grants are closed, as if either held several owners. */
-export const store = (name: "auth" | "marketplace") => ({ storeId: `parity-${name}`, incarnation: "parity" });
+/** What the stores are called where grants are closed. Identity alone wants its own to have its name. */
+export const store = (name: "auth" | "identity" | "marketplace") => ({
+  storeId: name === "identity" ? name : `parity-${name}`,
+  incarnation: "parity",
+});
 
 /** How many of them are user 1's, how many are others', and how many more a colleague has. */
 export const owned = 6;
@@ -260,7 +267,7 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
   try {
     const db = api.pools.auth;
     for (const source of sources) await noteEvents(api.pools[source], source, noted + 1);
-    for (const name of ["auth", "marketplace"] as const)
+    for (const name of ["auth", "identity", "marketplace"] as const)
       await initializeConfigurationConsumer(api.pools[name], store(name));
     const { callers, tokens } = await seedCallers(db, api.pools.identity);
     const agent = async (
@@ -295,8 +302,13 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
     await seedSessions(db);
     await seedSpares(db);
     await seedCapabilities(db);
+    await seedWhoSignIn(db);
+    await seedPasskeys(db);
+    await seedGuests(db);
+    await seedRequests(db, api.pools["public-presence"]);
     const spared = Object.values(spare).map(({ secret }) => secret);
-    const secrets = [...spared, ...tokens, ...agents, ...Object.values(invented), ...Object.values(credential)];
+    const own = [...Object.values(invented), ...Object.values(credential)];
+    const secrets = [...spared, ...tokens, ...agents, ...own, ...kepts, ...ofPasskeys, ...ofGuests, ...ofRequests];
     return { callers, secrets };
   } finally {
     await api.close();

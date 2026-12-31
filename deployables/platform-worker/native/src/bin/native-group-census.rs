@@ -390,6 +390,7 @@ fn error_name(error: Error) -> &'static str {
         Error::TransactionBudget => "transaction-budget",
         Error::Overrun => "overrun",
         Error::Unsettled => "unsettled",
+        Error::Waiting => "waiting",
         Error::Database => "database",
         Error::Cursor => "cursor",
         Error::Drain => "drain",

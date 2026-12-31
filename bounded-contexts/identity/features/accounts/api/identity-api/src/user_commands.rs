@@ -14,10 +14,10 @@ use chase_sets_projection_runner::{js, time};
 use http::StatusCode;
 use serde_json::{Value, json};
 
-const CREATED: &str = "identity.user.created";
+pub const CREATED: &str = "identity.user.created";
 const REACHED: &str = "identity.user.contact-method-added";
-const VERIFIED: &str = "identity.user.contact-method-verified";
-const ENABLED: &str = "identity.user.auth-method-enabled";
+pub const VERIFIED: &str = "identity.user.contact-method-verified";
+pub const ENABLED: &str = "identity.user.auth-method-enabled";
 const DISABLED: &str = "identity.user.auth-method-disabled";
 const SUSPENDED: &str = "identity.user.suspended";
 const REACTIVATED: &str = "identity.user.reactivated";
@@ -30,6 +30,8 @@ pub const WAYS: [&str; 5] = [
     "sms-code",
     "social-login",
 ];
+/// Of which one is a code to a phone.
+pub const BY_CODE: &str = "sms-code";
 pub const UNMADE: &str = "User must be created first.";
 pub const IN_USE: &str = "Another user already has this contact method.";
 pub const NO_SUCH_WAY: &str = "Auth method is invalid.";
@@ -184,7 +186,7 @@ pub async fn suspend(
 
 /// `ContactMethodType`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Sort {
+pub enum Sort {
     Email,
     Phone,
 }
@@ -195,7 +197,7 @@ impl Sort {
         known.find(|sort| sort.name() == given)
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Email => "email",
             Self::Phone => "phone",
@@ -203,7 +205,7 @@ impl Sort {
     }
 
     /// `normalizeContactValue`
-    fn told(self, value: &str) -> String {
+    pub fn told(self, value: &str) -> String {
         match self {
             Self::Email => email(value),
             Self::Phone => phone(value),
