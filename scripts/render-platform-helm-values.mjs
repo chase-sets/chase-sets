@@ -652,7 +652,18 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 export const nativeApiContexts = {
   catalog: ["marketplace"],
   channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
-  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
+  checkout: [
+    "ordering",
+    "commercial-terms",
+    "inventory",
+    "marketplace",
+    "identity",
+    "pricing",
+    "settlement",
+    "payments",
+    "control",
+    "auth",
+  ],
   collections: ["catalog"],
   "commercial-terms": [],
   "customer-feedback": [],
@@ -720,8 +731,16 @@ export const nativeApiProductionExcept = ["collections:writes", "notifications:w
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
   catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
-  // What an order would cost is worked out by Ordering's code.
-  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"],
+  // What an order would cost is worked out by Ordering's code, and a confirmation asks Inventory, Ordering,
+  // Marketplace and Payments.
+  checkout: [
+    "CHASE_SETS_CHECKOUT_CLOSED",
+    "CHASE_SETS_OFFER_LIFECYCLE_OPEN",
+    "CHASE_SETS_TRUST_FORWARDED_HEADERS",
+    "STRIPE_PUBLISHABLE_KEY",
+    "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
+    ...listingPhotoSettings,
+  ],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
     "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
