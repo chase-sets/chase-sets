@@ -316,6 +316,24 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             DOMAIN,
+            "    case \"ChargeSpendHold\": {",
+            "    case \"RefundBalanceCredit\": {",
+            0x3cb6_2e22_c9e9_70b9,
+        ),
+        (
+            RUNTIME,
+            "    async chargeSpendHold(",
+            "\n    },\n",
+            0xcb19_bca6_731e_b5bc,
+        ),
+        (
+            PREPAID_TS,
+            "export function drawPrepaidPortions(",
+            "\n}\n",
+            0x819a_f786_83df_8a19,
+        ),
+        (
+            DOMAIN,
             "    case \"RefundBalanceCredit\": {",
             "    case \"ReleaseSpendHold\": {",
             0xcc29_0a5d_22bf_57f7,
