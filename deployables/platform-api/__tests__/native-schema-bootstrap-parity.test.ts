@@ -1,0 +1,533 @@
+import { spawn } from "node:child_process";
+import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bootstrapContextDatabase, withSchemaBootstrapLock } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { bootstrapPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { apiContextRegistry } from "../src/context-registry";
+import { CONTROL_DATABASE, exportSchema, type SchemaExport } from "../src/schema-export";
+import { clusterName, parityConfig } from "./native-parity/config";
+
+const config = parityConfig();
+const names = [CONTROL_DATABASE, ...apiContextRegistry.map(({ contextName }) => contextName)];
+const text = exportSchema({ contexts: apiContextRegistry });
+const schema = JSON.parse(text) as SchemaExport;
+const exported = new Map([schema.control, ...schema.contexts].map((database) => [database.name, database]));
+/** The contexts with migrations that run TypeScript, which are the ones a first bootstrap can go wrong in. */
+const stepping = schema.contexts.filter(({ migrations }) => migrations.some(({ whenEmpty }) => whenEmpty));
+const steps = stepping.flatMap(({ name, migrations }) =>
+  migrations.filter(({ whenEmpty }) => whenEmpty).map(({ id }) => ({ name, id })),
+);
+
+/** What the native bootstrap keeps for itself. */
+const own = "bounded_context_schema_versions";
+const ledger = "bounded_context_schema_migrations";
+
+const mine = "n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_'";
+/** Everything a dump of the schema tells, by the server's own words for it. */
+const catalog: Readonly<Record<string, string>> = {
+  relations: `SELECT c.relname, c.relkind, c.relpersistence, c.reloptions, c.relrowsecurity, c.relforcerowsecurity, c.relreplident,
+      c.relacl::text, c.relowner::regrole::text AS owner, pg_get_expr(c.relpartbound, c.oid) AS bound,
+      pg_get_partkeydef(c.oid) AS partition, CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid) END AS view
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE ${mine} AND c.relname NOT LIKE '${own}%'`,
+  columns: `SELECT c.relname, a.attnum, a.attname, a.attisdropped, format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull,
+      a.attidentity, a.attgenerated, a.attstorage, a.attcompression, a.attstattarget, a.attacl::text,
+      a.attcollation::regcollation::text AS collation, pg_get_expr(d.adbin, d.adrelid) AS default
+    FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+    WHERE ${mine} AND a.attnum > 0 AND c.relname NOT LIKE '${own}%'`,
+  constraints: `SELECT c.conrelid::regclass::text AS relation, c.conname, c.contype, c.convalidated, c.condeferrable,
+      c.condeferred, pg_get_constraintdef(c.oid) AS definition
+    FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+    WHERE ${mine} AND c.conrelid::regclass::text <> '${own}'`,
+  indexes: `SELECT i.indexrelid::regclass::text AS name, pg_get_indexdef(i.indexrelid) AS definition, i.indisvalid, i.indisready,
+      i.indisclustered, i.indisreplident
+    FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${mine} AND c.relname <> '${own}'`,
+  triggers: `SELECT t.tgrelid::regclass::text AS relation, pg_get_triggerdef(t.oid) AS definition, t.tgenabled
+    FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${mine} AND NOT t.tgisinternal`,
+  functions: `SELECT p.oid::regprocedure::text AS name, p.prokind, p.proacl::text,
+      CASE WHEN p.prokind IN ('f', 'p') THEN pg_get_functiondef(p.oid) END AS definition
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE ${mine} AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')`,
+  types: `SELECT t.typname, t.typtype, t.typnotnull, t.typdefault, format_type(t.typbasetype, t.typtypmod) AS base,
+      (SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder)::text FROM pg_enum e WHERE e.enumtypid = t.oid) AS labels
+    FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE ${mine} AND t.typtype IN ('d', 'e', 'r') AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = t.oid AND d.deptype = 'e')`,
+  sequences: `SELECT schemaname, sequencename, data_type::text, start_value, min_value, max_value, increment_by, cycle, cache_size, last_value
+    FROM pg_sequences`,
+  policies: "SELECT * FROM pg_policies",
+  rules: "SELECT * FROM pg_rules WHERE schemaname NOT IN ('pg_catalog', 'information_schema')",
+  extensions: "SELECT extname, extversion, extnamespace::regnamespace::text AS schema FROM pg_extension",
+  schemas: `SELECT n.nspname, n.nspacl::text FROM pg_namespace n WHERE ${mine}`,
+  statistics: "SELECT pg_get_statisticsobjdef(oid) AS definition FROM pg_statistic_ext",
+  publications: "SELECT pubname, puballtables FROM pg_publication",
+  comments: `SELECT d.classoid::regclass::text AS of, pg_describe_object(d.classoid, d.objoid, d.objsubid) AS object, d.description
+    FROM pg_description d WHERE d.objoid >= 16384
+      AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.classid = d.classoid AND e.objid = d.objoid AND e.deptype = 'e')`,
+  roles: `SELECT COALESCE(r.rolname, 'any') AS role, s.setconfig::text AS settings
+    FROM pg_db_role_setting s LEFT JOIN pg_roles r ON r.oid = s.setrole
+    WHERE s.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+};
+
+type Picture = Readonly<Record<string, readonly string[]>>;
+
+/** The whole database as text: its schema, and every row with a time in it told only as being there. */
+async function picture(db: PgTransactionalPool): Promise<Picture> {
+  const parts: Record<string, readonly string[]> = {};
+  for (const [part, sql] of Object.entries(catalog)) {
+    const { rows } = await db.query<{ row: string }>(`SELECT row_to_json(part)::text AS row FROM (${sql}) AS part`);
+    parts[part] = rows.map(({ row }) => row).sort();
+  }
+  const tables = await db.query<{ name: string; times: string[] }>(
+    `SELECT c.oid::regclass::text AS name,
+        ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0
+          AND a.atttypid IN ('timestamptz'::regtype, 'timestamp'::regtype)) AS times
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE ${mine} AND c.relkind IN ('r', 'p') AND c.relname <> '${own}'`,
+  );
+  for (const { name, times } of tables.rows) {
+    const { rows } = await db.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(t) AS row FROM ${name} AS t`);
+    parts[`rows of ${name}`] = rows
+      .map(({ row }) =>
+        JSON.stringify({
+          ...row,
+          ...Object.fromEntries(times.map((time) => [time, row[time] === null ? null : "then"])),
+        }),
+      )
+      .sort();
+  }
+  return parts;
+}
+
+/** Names what differs instead of printing two databases. */
+function differences(left: Picture, right: Picture): string[] {
+  const all = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...all].flatMap((part) => {
+    const [one, other] = [left[part], right[part]];
+    if (!one || !other) return [`${part}: only one has it`];
+    const [first, second] = [new Set(one), new Set(other)];
+    return [
+      ...one.filter((row) => !second.has(row)).map((row) => `${part} -${row.slice(0, 400)}`),
+      ...other.filter((row) => !first.has(row)).map((row) => `${part} +${row.slice(0, 400)}`),
+      ...(one.length === other.length ? [] : [`${part}: ${one.length} and ${other.length}`]),
+    ];
+  });
+}
+
+type Side = Readonly<{
+  /** The superuser's pool of each database. */
+  pools: Readonly<Record<string, PgTransactionalPool>>;
+  names: readonly string[];
+  database: (name: string) => string;
+}>;
+type Ran = Readonly<{ code: number | null; output: string }>;
+
+describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one", { timeout: 600_000 }, () => {
+  const { url, binary, marker, major } = config ?? {
+    url: new URL("postgresql://none"),
+    binary: "",
+    marker: "",
+    major: 0,
+  };
+  const cleanups: (() => Promise<unknown>)[] = [];
+  let admin: PgTransactionalPool;
+  let directory: string;
+  let proxyPort: number;
+  let ca: string;
+  let made = 0;
+
+  const addressOf = (database: string) => {
+    const address = new URL(url);
+    address.pathname = `/${database}`;
+    return address.href;
+  };
+
+  beforeAll(async () => {
+    const pools = createMultiContextTestPools({ admin: url.href });
+    cleanups.push(() => closeMultiContextTestPools(pools));
+    admin = pools.admin;
+    const fresh = await admin.query<{ fresh: boolean }>(
+      `SELECT current_database() = $1 AND shobj_description(d.oid, 'pg_database') = $2
+          AND current_setting('server_version_num')::int / 10000 = $3
+          AND NOT EXISTS (SELECT FROM pg_database WHERE datname NOT IN ($1, 'postgres', 'template0', 'template1')) AS fresh
+        FROM pg_database d WHERE d.datname = current_database()`,
+      [clusterName, `platform-api-native-parity:${marker}`, major],
+    );
+    if (fresh.rows[0]?.fresh !== true) throw new Error("the parity cluster is not the fresh, marked one it must be");
+    directory = await mkdtemp(join(tmpdir(), "schema-bootstrap-"));
+    cleanups.push(() => rm(directory, { recursive: true, force: true }));
+    const certificates = await createCertificates(directory);
+    ca = join(directory, "schema-bootstrap-ca.pem");
+    await copyFile(certificates.caA, ca);
+    const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(url.port) });
+    cleanups.push(() => proxy.close());
+    proxyPort = proxy.port;
+    await admin.query("CREATE DATABASE schema_bootstrap_lock");
+  });
+  afterAll(async () => {
+    for (const cleanup of cleanups.reverse()) await cleanup();
+  });
+
+  /** New empty databases for these. */
+  async function empty(of: readonly string[] = names): Promise<Side> {
+    made += 1;
+    const prefix = `schema_bootstrap_${made}_`;
+    const database = (name: string) => `${prefix}${name.replaceAll("-", "_")}`;
+    for (const name of of) await admin.query(`CREATE DATABASE ${database(name)}`);
+    const pools = createMultiContextTestPools(Object.fromEntries(of.map((name) => [name, addressOf(database(name))])));
+    cleanups.push(() => closeMultiContextTestPools(pools));
+    return { pools, names: of, database };
+  }
+
+  async function typescript(side: Side, asLocked: <T>(action: () => Promise<T>) => Promise<T> = (action) => action()) {
+    const work = async () => {
+      for (const { contextName, module } of apiContextRegistry) {
+        const pool = side.pools[contextName];
+        if (pool)
+          await bootstrapContextDatabase(module as Parameters<typeof bootstrapContextDatabase>[0], pool, {
+            advisoryLockMode: "held-by-caller",
+            lockTimeoutRetryBudgetMs: 5_000,
+          });
+      }
+    };
+    const control = side.pools[CONTROL_DATABASE];
+    if (control) await bootstrapPlatformControlPlane(control);
+    await asLocked(work);
+  }
+
+  /** `heard` is given everything it said so far, whenever it says more, and a way to kill it. */
+  async function native(
+    side: Side,
+    options: Readonly<{
+      tableLockMs?: number;
+      retryMs?: number;
+      file?: string;
+      heard?: (output: string, kill: () => void) => void;
+    }> = {},
+  ): Promise<Ran> {
+    const file = join(directory, "schema.json");
+    const contexts = schema.contexts.filter(({ name }) => side.names.includes(name));
+    await writeFile(file, options.file ?? JSON.stringify({ ...schema, contexts }));
+    const throughTls = (database: string) => {
+      const address = new URL(addressOf(database));
+      address.hostname = "localhost";
+      address.port = String(proxyPort);
+      address.search = String(new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: ca }));
+      return address.href;
+    };
+    const child = spawn(binary, [], {
+      stdio: ["pipe", "pipe", "inherit"],
+      env: { PATH: process.env.PATH, DEPLOYMENT_ENVIRONMENT: "test", CHASE_SETS_DEV_POSTGRES_CA: ca },
+    });
+    let output = "";
+    child.stdout.on("data", (said: Buffer) => {
+      output += said.toString();
+      options.heard?.(output, () => child.kill("SIGKILL"));
+    });
+    child.stdin.end(
+      JSON.stringify({
+        file,
+        lock: throughTls("schema_bootstrap_lock"),
+        urls: Object.fromEntries(side.names.map((name) => [name, throughTls(side.database(name))])),
+        tableLockMs: options.tableLockMs ?? 5_000,
+        retryMs: options.retryMs ?? 5_000,
+      }),
+    );
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    return { code, output };
+  }
+
+  const succeeded = ({ code, output }: Ran) => expect(code === 0 ? "" : output).toBe("");
+
+  async function same(left: Side, right: Side, of: readonly string[] = left.names) {
+    const found: string[] = [];
+    for (const name of of)
+      found.push(
+        ...differences(await picture(left.pools[name]!), await picture(right.pools[name]!)).map(
+          (it) => `${name}: ${it}`,
+        ),
+      );
+    expect(found.slice(0, 40)).toEqual([]);
+  }
+
+  const digests = async (side: Side) => {
+    const found: Record<string, string[]> = {};
+    for (const name of side.names) {
+      const { rows } = await side.pools[name]!.query<{ digest: string }>(`SELECT digest FROM ${own}`);
+      found[name] = rows.map(({ digest }) => digest);
+    }
+    return found;
+  };
+  const wanted = (of: readonly string[]) => Object.fromEntries(of.map((name) => [name, [exported.get(name)!.digest]]));
+  const forget = (side: Side, name: string, ids: readonly string[]) =>
+    side.pools[name]!.query(`DELETE FROM ${ledger} WHERE migration_id = ANY($1::text[])`, [ids]);
+  const store = (db: PgTransactionalPool) =>
+    db.query(
+      `WITH stream AS (INSERT INTO event_store_streams VALUES ('parity.thing-1', 1, now()))
+       INSERT INTO event_store_events (event_id, stream_id, stream_version, event_type, tenant_id, performed_by_user_id,
+         for_account_id, payload, metadata, occurred_at, recorded_at, stream_context_name, stream_category)
+       VALUES ('evt_1', 'parity.thing-1', 1, 'parity.thing.happened', 'tnt_1', 'usr_1', 'acc_1', '{}', '{}', now(), now(),
+         'parity', 'parity.thing')`,
+    );
+
+  /** A database's statements that define anything fail once its ledger has this many rows. */
+  const stopAt = async (db: PgTransactionalPool, rows: number) => {
+    await db.query(`CREATE FUNCTION public.stop_here() RETURNS event_trigger LANGUAGE plpgsql AS $$
+      DECLARE recorded bigint := 0;
+      BEGIN
+        IF to_regclass('${ledger}') IS NOT NULL THEN SELECT count(*) INTO recorded FROM ${ledger}; END IF;
+        IF recorded >= ${rows} THEN RAISE EXCEPTION 'stopped here'; END IF;
+      END $$`);
+    await db.query("CREATE EVENT TRIGGER stop_here ON ddl_command_start EXECUTE FUNCTION public.stop_here()");
+  };
+  const goOn = async (db: PgTransactionalPool) => {
+    await db.query("DROP EVENT TRIGGER stop_here");
+    await db.query("DROP FUNCTION public.stop_here()");
+  };
+
+  let first: Side;
+  let incumbent: Side;
+
+  it("makes the same of empty databases, their rows included", async () => {
+    [first, incumbent] = [await empty(), await empty()];
+    succeeded(await native(first));
+    await typescript(incumbent);
+    await same(incumbent, first);
+    expect(await digests(first)).toEqual(wanted(names));
+  });
+
+  it("changes nothing when either runs after the other", async () => {
+    const again = await native(first);
+    succeeded(again);
+    expect(again.output.match(/with 0 new migrations/g)).toHaveLength(names.length);
+    await same(incumbent, first);
+
+    const over = await native(incumbent);
+    succeeded(over);
+    expect(over.output.match(/with 0 new migrations/g)).toHaveLength(names.length);
+    await typescript(first);
+    await same(incumbent, first);
+    expect(await digests(incumbent)).toEqual(wanted(names));
+  });
+
+  it("goes on after a first bootstrap that stopped, with every migration that runs TypeScript still to come", async () => {
+    const of = stepping.map(({ name }) => name);
+    const side = await empty([CONTROL_DATABASE, ...of]);
+    for (const { name, migrations } of stepping) {
+      const db = side.pools[name]!;
+      const at = migrations.map(({ whenEmpty }) => Boolean(whenEmpty));
+      // After the first ledger row, and right before the first and the last of them. The row that says it began counts.
+      for (const rows of new Set([2, at.indexOf(true) + 1, at.lastIndexOf(true) + 1])) {
+        await stopAt(db, rows);
+        const alone = { ...side, names: [CONTROL_DATABASE, name] };
+        const stopped = await native(alone);
+        // What is next may define nothing, and then it is stopped a little later, or not at all by the last ones.
+        if (stopped.code !== 0) expect(stopped.output).toContain("stopped here");
+        await goOn(db);
+        if (stopped.code !== 0) {
+          const kept = await db.query(`SELECT to_regclass('${own}') IS NULL AS unfinished`);
+          expect(kept.rows).toEqual([{ unfinished: true }]);
+        }
+      }
+      succeeded(await native({ ...side, names: [CONTROL_DATABASE, name] }));
+    }
+    await same(incumbent, side);
+    expect(await digests(side)).toEqual(wanted(side.names));
+  });
+
+  it("goes on after it was killed, each time at another place", async () => {
+    const side = await empty();
+    let output = "";
+    for (const after of [1, 3, 9, 12]) {
+      const killed = await native(side, {
+        heard: (said, kill) => {
+          if ((said.match(/ finished /g)?.length ?? 0) >= after) kill();
+        },
+      });
+      expect(killed.code).toBeNull();
+      output += killed.output;
+    }
+    expect(output).toContain("finished catalog");
+    succeeded(await native(side));
+    await same(incumbent, side);
+    expect(await digests(side)).toEqual(wanted(names));
+  });
+
+  it("ends the same when what only has statements is applied again", async () => {
+    const [left, right] = [await empty(), await empty()];
+    await typescript(left);
+    await typescript(right);
+    const outcomes: string[] = [];
+    for (const { name, migrations } of schema.contexts) {
+      const plain = migrations.filter(({ whenEmpty }) => !whenEmpty).map(({ id }) => id);
+      for (const side of [left, right]) await forget(side, name, plain);
+      const ran = await native({ ...left, names: [CONTROL_DATABASE, name] });
+      const code = await typescript({ ...right, pools: { [name]: right.pools[name]! } }).then(
+        () => undefined,
+        (error: { code?: string }) => error.code ?? "no code",
+      );
+      if (code !== undefined || ran.code !== 0) outcomes.push(name);
+      if (code === undefined) succeeded(ran);
+      else expect(ran.output).toContain(`(${code})`);
+    }
+    await same(right, left);
+    // Those that cannot be repeated on a current schema cannot be by either.
+    expect(outcomes).toEqual([]);
+  });
+
+  it.each(steps)("leaves $id to TypeScript in a database that is not empty", async ({ name, id }) => {
+    const side = { ...first, names: [CONTROL_DATABASE, name] };
+    const db = side.pools[name]!;
+    await forget(side, name, [id]);
+    for (const has of ["other migrations", "an event"]) {
+      if (has === "an event") await store(db);
+      const before = await picture(db);
+      const refused = await native(side);
+      expect([has, refused.code]).toEqual([has, 1]);
+      expect(refused.output).toContain(`lacks migrations that run TypeScript: ${id}.`);
+      expect(differences(before, await picture(db))).toEqual([]);
+    }
+    await db.query("DELETE FROM event_store_streams");
+    await db.query(`INSERT INTO ${ledger} SELECT $1, $2, now()`, [
+      id,
+      exported.get(name)!.migrations.find((migration) => migration.id === id)!.description,
+    ]);
+  });
+
+  it("does not go on without TypeScript when somebody stored an event in between", async () => {
+    const side = await empty([CONTROL_DATABASE, "inventory"]);
+    const db = side.pools.inventory!;
+    await stopAt(db, 12);
+    expect((await native(side)).output).toContain("stopped here");
+    await goOn(db);
+    await store(db);
+    const refused = await native(side);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("inventory is not empty");
+  });
+
+  it("takes turns with the TypeScript bootstrap", async () => {
+    const side = await empty();
+    const lock = createMultiContextTestPools({ lock: addressOf("schema_bootstrap_lock") });
+    try {
+      const [ran] = await Promise.all([
+        native(side),
+        typescript(side, (action) => withSchemaBootstrapLock(lock.lock, {}, action)),
+      ]);
+      succeeded(ran);
+    } finally {
+      await closeMultiContextTestPools(lock);
+    }
+    await same(incumbent, side);
+  });
+
+  describe("when others are in the way", () => {
+    /** Another session has the table for as long as `during` takes, or until it asks for the end. */
+    async function holding<T>(db: PgTransactionalPool, during: (end: () => Promise<void>) => Promise<T>): Promise<T> {
+      const client = await db.connect();
+      let isHeld = true;
+      const end = async () => {
+        if (isHeld) await client.query("ROLLBACK");
+        isHeld = false;
+      };
+      try {
+        await client.query("BEGIN");
+        await client.query("LOCK TABLE event_store_events IN ACCESS EXCLUSIVE MODE");
+        return await during(end);
+      } finally {
+        await end();
+        client.release();
+      }
+    }
+    const side = () => ({ ...first, names: [CONTROL_DATABASE, "collections"] });
+
+    it("names who holds a table, and is through once it is free", async () => {
+      const { pools } = side();
+      const ran = await holding(pools.collections!, (end) =>
+        native(side(), {
+          tableLockMs: 200,
+          retryMs: 30_000,
+          heard: (output) => {
+            if (output.includes("retryable failure")) void end();
+          },
+        }),
+      );
+      succeeded(ran);
+      expect(ran.output).toContain("holds table locks: {");
+      expect(ran.output).toContain("event_store_events AccessExclusiveLock");
+      expect(ran.output).toContain("condition=lock_timeout code=55P03 attempt=1");
+      await same(incumbent, first, ["collections"]);
+    });
+
+    it("gives up when the time is over", async () => {
+      const ran = await holding(side().pools.collections!, () => native(side(), { tableLockMs: 200, retryMs: 2_000 }));
+      expect(ran.code).toBe(1);
+      expect(ran.output).toMatch(/hit PostgreSQL lock_timeout for \d+ attempts/);
+    });
+
+    it("stops when it loses the lock", async () => {
+      let ended = false;
+      const ran = await holding(side().pools.collections!, () =>
+        native(side(), {
+          tableLockMs: 20_000,
+          retryMs: 30_000,
+          heard: (output) => {
+            if (ended || !output.includes("finished platform-control")) return;
+            ended = true;
+            void admin.query(
+              `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted
+                AND database = (SELECT oid FROM pg_database WHERE datname = 'schema_bootstrap_lock')`,
+            );
+          },
+        }),
+      );
+      expect(ran.code).toBe(1);
+      expect(ran.output).toContain("the session with the schema bootstrap lock ended");
+    });
+  });
+
+  it("builds an index again that an interrupted build left invalid", async () => {
+    const building = schema.contexts.flatMap(({ name, migrations }) =>
+      migrations.flatMap(({ id, statements }) =>
+        statements.flatMap(({ builds }) =>
+          builds && id !== "20260628_event_store_events_concurrent_indexes" ? [{ name, id, index: builds }] : [],
+        ),
+      ),
+    );
+    let rebuilt = 0;
+    for (const { name, id, index } of building) {
+      const db = first.pools[name]!;
+      const { rowCount } = await db.query("UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass($1)", [
+        index,
+      ]);
+      if (rowCount !== 1) continue; // A later migration dropped it.
+      await forget(first, name, [id]);
+      rebuilt += 1;
+    }
+    expect(rebuilt).toBeGreaterThan(10);
+    succeeded(await native(first));
+    await same(incumbent, first);
+  });
+
+  it("applies nothing from a file that was changed", async () => {
+    const side = await empty([CONTROL_DATABASE, "collections"]);
+    const ran = await native(side, { file: text.replace("CREATE TABLE IF NOT EXISTS", "CREATE  TABLE IF NOT EXISTS") });
+    expect(ran).toEqual({ code: 1, output: "the schema of platform-control is not the one its digest names\n" });
+    const { rows } = await side.pools[CONTROL_DATABASE]!.query(
+      "SELECT to_regclass('platform_worker_quiesces') AS made",
+    );
+    expect(rows).toEqual([{ made: null }]);
+  });
+});
