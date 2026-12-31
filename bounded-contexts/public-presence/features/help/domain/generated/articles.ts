@@ -1389,7 +1389,7 @@ export const helpArticles = [
           "When support decides against a refund for an item that came back, the refund isn't sent and the item is still the buyer's.",
         issues: ["#14989"],
         tests: [
-          "bounded-contexts/platform-operations/features/support-requests/domain/return-decision.test.ts",
+          "bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts",
           "bounded-contexts/payments/tests/refund-effect-durability.db.test.ts",
         ],
       },

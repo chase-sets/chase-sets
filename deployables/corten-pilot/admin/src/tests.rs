@@ -1289,7 +1289,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed" | "/ops/req_return_waits_remedy"
             | "/ops/req_return_back_remedy" | "/ops/req_return_back_proposed" | "/ops/req_return_back_refused"
             | "/ops/req_return_disputed_remedy" | "/ops/req_return_waits_expired" | "/ops/req_return_back_expired"
-            | "/ops/req_return_back_corrected",
+            | "/ops/req_return_back_corrected" | "/ops/req_return_declined",
         ) => {
             // The last word says whether a remedy decides its refund.
             let (rest, remedy) = match rest.rsplit_once('_') {

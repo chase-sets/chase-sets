@@ -29,7 +29,7 @@ promiseTable:
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.test.ts"]
   - claim: When support decides against a refund for an item that came back, the refund isn't sent and the item is still the buyer's.
     issues: ["#14989"]
-    tests: ["bounded-contexts/platform-operations/features/support-requests/domain/return-decision.test.ts", "bounded-contexts/payments/tests/refund-effect-durability.db.test.ts"]
+    tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/payments/tests/refund-effect-durability.db.test.ts"]
   - claim: Platform-covered remedies present the approved refund, return obligation, funding allocation, and next action in neutral customer language.
     issues: ["#5222"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"]
