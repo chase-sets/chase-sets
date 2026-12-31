@@ -18,8 +18,10 @@ const ofApi = (environment) =>
   `{service_name=~"${typescriptApi}|${nativeApi}",deployment_environment="${environment}"}[1h]`;
 const seriesOf = (metric) => (environment) =>
   `count by (service_name) (count_over_time(${metric}${ofApi(environment)}))`;
+// The highest count of each pod seen in the hour. `increase` would leave out the first request of a new pod, and after a
+// release that is often the only one.
 const eventsOf = (metric, label) => (environment) =>
-  `sum by (service_name, ${label}) (increase(${metric}${ofApi(environment)}))`;
+  `sum by (service_name, ${label}) (max_over_time(${metric}${ofApi(environment)}))`;
 
 /** What the two hosts of the API sent. `answers` has the rows of each question, or nothing where it got no answer. */
 function judgeApiHosts(answers) {
@@ -43,18 +45,18 @@ function judgeApiHosts(answers) {
 /** Every question there is. `labels` are the only ones whose values are printed. */
 export const lists = {
   "api-hosts": {
-    title: "The API's two hosts, the last hour",
+    title: "The API's two hosts, pods of the last hour",
     questions: [
       { title: "Series of requests", metric: requests, labels: ["service_name"], query: seriesOf(requests) },
       { title: "Series of freshness checks", metric: waits, labels: ["service_name"], query: seriesOf(waits) },
       {
-        title: "Requests by status",
+        title: "Requests by status since each pod started",
         metric: requests,
         labels: ["service_name", "status_class"],
         query: eventsOf(requests, "status_class"),
       },
       {
-        title: "Freshness checks by outcome",
+        title: "Freshness checks by outcome since each pod started",
         metric: waits,
         labels: ["service_name", "outcome"],
         query: eventsOf(waits, "outcome"),

@@ -34,11 +34,11 @@ describe("questions to Prometheus", () => {
         : [[{ service_name: nativeApi, status_class: "2xx", outcome: "satisfied", route: "/hidden" }, 41.6]],
     );
     expect(lines).toEqual([
-      "The API's two hosts, the last hour, in staging:",
+      "The API's two hosts, pods of the last hour, in staging:",
       "Series of requests (chase_sets_http_server_requests_total): platform-api 12, platform-api-native 3.",
       "Series of freshness checks (chase_sets_projection_freshness_evaluations_total): platform-api 12, platform-api-native 3.",
-      "Requests by status (chase_sets_http_server_requests_total): platform-api-native 2xx 42.",
-      "Freshness checks by outcome (chase_sets_projection_freshness_evaluations_total): platform-api-native satisfied 42.",
+      "Requests by status since each pod started (chase_sets_http_server_requests_total): platform-api-native 2xx 42.",
+      "Freshness checks by outcome since each pod started (chase_sets_projection_freshness_evaluations_total): platform-api-native satisfied 42.",
     ]);
   });
 
@@ -62,7 +62,7 @@ describe("questions to Prometheus", () => {
       `count by (service_name) (count_over_time(chase_sets_http_server_requests_total${of}))`,
     );
     expect(questions[3].query(environment)).toBe(
-      `sum by (service_name, outcome) (increase(chase_sets_projection_freshness_evaluations_total${of}))`,
+      `sum by (service_name, outcome) (max_over_time(chase_sets_projection_freshness_evaluations_total${of}))`,
     );
   });
 
