@@ -2291,3 +2291,60 @@ describe("the printing of items that share a title and a subtitle", () => {
     }
   }, 120_000);
 });
+
+describe("similar items of a large catalog", () => {
+  let largePool: PgTransactionalPool;
+
+  beforeAll(async () => {
+    if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery similar items DB lane.");
+    const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "similar_items");
+    await ensureMultiContextTestDatabases(databaseBaseUrl, databaseUrls);
+    const pools = createMultiContextTestPools(databaseUrls);
+    largePool = pools.discovery;
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(discoveryModule, largePool);
+    // Every third item is a draft, so the nearest ones are not all there to be shown.
+    await largePool.query(
+      `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, search_embedding)
+       SELECT 'item_' || n, 'item-' || n, 'Item ' || n % 40, CASE WHEN n % 3 = 0 THEN 'draft' ELSE 'active' END, '["cards"]',
+              (SELECT array_agg(random() - 0.5) FROM generate_series(1, 1024) WHERE n > 0)::real[]::halfvec
+       FROM generate_series(1, 4000) AS n`,
+    );
+    await largePool.query("ANALYZE discovery_search_items");
+  }, 120_000);
+
+  afterAll(async () => {
+    if (largePool) await closeMultiContextTestPools({ discovery: largePool });
+  });
+
+  it("come from the vector index, as many as the page shows", async () => {
+    const asked: { sql: string; values: readonly unknown[] }[] = [];
+    const db: PgQueryable = {
+      query: (sql: string, values: readonly unknown[] = []) => {
+        asked.push({ sql, values });
+        return largePool.query(sql, [...values]);
+      },
+    };
+    const full = async () => {
+      for (const reference of ["item_1", "item_2", "item_3998"]) {
+        const similar = await findSimilarDiscoveryItems(db, reference);
+        expect(similar, reference).toMatchObject({ mode: "semantic", count: 8 });
+        expect(similar?.items.map((item) => item.catalog_item_id)).not.toContain(reference);
+      }
+    };
+    await full();
+    const semantic = asked.find(({ sql }) => sql.includes("semantic_similarity"));
+    const { rows } = await largePool.query<{ "QUERY PLAN": string }>(`EXPLAIN ${semantic?.sql}`, [
+      ...(semantic?.values ?? []),
+    ]);
+    const plan = rows.map((row) => row["QUERY PLAN"]).join("\n");
+    expect(plan).toMatch(/Index Scan using \S*embedding\S* on discovery_search_items/);
+    expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
+
+    // The versions that a rewrite leaves behind stay in the index until the next vacuum.
+    for (let rewrite = 0; rewrite < 3; rewrite += 1) {
+      await largePool.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
+    }
+    await full();
+  }, 120_000);
+});
