@@ -2,7 +2,7 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Bench, Subject } from "./bench";
 import { id, insert } from "./callers";
 import { sides, type Side } from "./databases";
-import { tell } from "./settlement-preview";
+import { letters, tell } from "./settlement-preview";
 import { payout } from "./settlement-fixtures";
 import { asks, settlementAtStripe } from "./settlement-stripe";
 import { tellWallet, walletOf, type WalletEvent } from "./settlement-wallets";
@@ -20,11 +20,9 @@ export const settlementHears: Subject = {
     ...settlementAtStripe.grants,
     settlement: [
       ...(settlementAtStripe.grants.settlement ?? []),
-      `SELECT, INSERT, UPDATE ON settlement_provider_operations, settlement_provider_idempotency_keys,
-        notification_outbox`,
+      "SELECT, INSERT, UPDATE ON settlement_provider_operations, settlement_provider_idempotency_keys",
       "SELECT, INSERT ON settlement_money_movement_webhook_events",
       "SELECT ON settlement_work_claims",
-      "USAGE ON SEQUENCE notification_outbox_outbox_id_seq",
     ],
   },
 };
@@ -84,14 +82,7 @@ export async function stored(bench: Bench, name: string, n: number) {
     `provider_object_reference LIKE '%${n}%'`,
     "provider_event_id",
   );
-  // A write that was given up has taken a number of its sequence.
-  await of(
-    "outbox",
-    "notification_outbox",
-    `${whole} - 'outbox_id'`,
-    `idempotency_key LIKE '%${digits}%'`,
-    "delivery_id",
-  );
+  await letters(bench, name, digits);
 }
 
 /** Both sides take in a delivery to the same end, ask Stripe the same, and store the same of its seller. */

@@ -4,6 +4,7 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { MarketplaceApiEnv } from "../../../api";
+import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
 import { createAccountOfferMatchRoutes, createAccountSubmittedOfferRoutes } from "./route";
 import { createMarketplaceOfferRuntime, type MarketplaceOfferServices } from "./runtime";
 
@@ -47,10 +48,12 @@ function app(services: MarketplaceOfferServices) {
   return routes;
 }
 
+let sends = 0;
 async function send(services: MarketplaceOfferServices, method: string, path: string, body?: unknown) {
   const response = await app(services).request(`/account${path}`, {
     method,
-    headers: { "Content-Type": "application/json" },
+    // Each from its own address, so the limit on Offers from one address stays out of these tests.
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": `192.0.2.${(sends += 1)}` },
     ...(method === "GET" ? {} : { body: typeof body === "string" ? body : JSON.stringify(body ?? {}) }),
   });
   return { status: response.status, body: await response.json() };
@@ -205,6 +208,102 @@ describe("Offer requests that fail", () => {
         body,
         400,
       ]);
+  });
+
+  const long = "a".repeat(1025);
+  it.each([
+    ["an item title", { itemTitle: long }, "The item's title must be 1024 characters or fewer."],
+    [
+      "an address line",
+      { shippingDestinationSnapshot: { ...address, line1: long } },
+      "Each line of the shipping address must be 1024 characters or fewer.",
+    ],
+  ])("refuses %s too long to be read back", async (_case, change, message) => {
+    const { eventStore, services } = offerService();
+    expect(await send(services, "POST", "/offers/submitted", { ...request, ...change })).toEqual({
+      status: 400,
+      body: { error: { code: "validation_failed", message } },
+    });
+    expect(await eventStore.readAll()).toEqual([]);
+  });
+
+  it("takes the longest text its own history can be read back with", async () => {
+    const { services } = offerService();
+    const longest = "a".repeat(1024);
+    const body = { ...request, itemTitle: longest, shippingDestinationSnapshot: { ...address, line1: longest } };
+    expect(await send(services, "POST", "/offers/submitted", body)).toMatchObject({ status: 201 });
+    expect(await send(services, "POST", "/offers/submitted/off_1/pause", {})).toMatchObject({ status: 200 });
+  });
+
+  it("changes the other Offers of a bulk request when one cannot be read", async () => {
+    const { eventStore, services } = offerService();
+    for (const [index, offerId] of ["off_1", "off_3"].entries())
+      await send(services, "POST", "/offers/submitted", {
+        ...request,
+        offerId,
+        attemptId: `offer_bulk_attempt_000${index}`,
+      });
+    await eventStore.appendToStream({
+      streamId: "marketplace.offer-off_2",
+      expectedVersion: "no_stream",
+      context,
+      events: [{ eventType: "marketplace.offer.from-a-later-release", payload: {} }],
+    });
+    const answer = await send(services, "POST", "/offers/submitted/bulk", {
+      action: "pause",
+      offerIds: ["off_1", "off_2", "off_3"],
+    });
+    expect(answer).toMatchObject({
+      status: 200,
+      body: {
+        items: [
+          { offerId: "off_1", outcome: "changed", status: "paused" },
+          { offerId: "off_2", outcome: "rejected", code: "history_incomplete" },
+          { offerId: "off_3", outcome: "changed", status: "paused" },
+        ],
+      },
+    });
+  });
+
+  it("answers an Offer sent twice at once with its own result", async () => {
+    const { eventStore, services } = offerService();
+    const submitted = "marketplace.offer-off_1";
+    const readStream = eventStore.readStream.bind(eventStore);
+    let raced = false;
+    // The first send is stored after the second has looked for the attempt and before it reads the Offer.
+    vi.spyOn(eventStore, "readStream").mockImplementation(async (input) => {
+      if (input.streamId === submitted && !raced) {
+        raced = true;
+        expect(await send(services, "POST", "/offers/submitted", request)).toMatchObject({ status: 201 });
+      }
+      return readStream(input);
+    });
+    expect(await send(services, "POST", "/offers/submitted", request)).toMatchObject({
+      status: 201,
+      body: { id: "off_1", version: 1 },
+    });
+    expect(await readStream({ streamId: submitted })).toHaveLength(1);
+    // Another request for the same Offer is still refused.
+    expect(
+      await send(services, "POST", "/offers/submitted", { ...request, attemptId: "offer_refusal_attempt_0002" }),
+    ).toMatchObject({ status: 400, body: { error: { message: "Offer has already been submitted." } } });
+  });
+
+  it("says that the sales fee is more than the Offer", async () => {
+    const services = {
+      previewOfferAcceptanceTerms: async () => {
+        throw new SalesFeeExceedsPriceError();
+      },
+    } as unknown as MarketplaceOfferServices;
+    expect(await send(services, "GET", "/offers/matches/off_1/terms-preview?listingId=lst_1")).toEqual({
+      status: 400,
+      body: {
+        error: {
+          code: "validation_failed",
+          message: "The sales fee is more than this offer, so accepting it would cost you money.",
+        },
+      },
+    });
   });
 
   it("names no stored data for an Offer event it does not know", async () => {
