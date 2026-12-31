@@ -188,7 +188,7 @@ export async function accounts(bench: Bench) {
 const count = async (bench: Bench, n: number, kind: string) => {
   const { rows } = await bench.databases.on("native", "settlement").query<{
     events: number;
-  }>("SELECT count(*)::int AS events FROM event_store_events WHERE stream_id LIKE $1 AND event_type = $2", [`%${namesOf(n).account.slice("acc_".length)}%`, kind]);
+  }>("SELECT count(*)::int AS events FROM event_store_events WHERE strpos(stream_id, $1) > 0 AND event_type = $2", [namesOf(n).account.slice("acc_".length), kind]);
   return rows[0]!.events;
 };
 
