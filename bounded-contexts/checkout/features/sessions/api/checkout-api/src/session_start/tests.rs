@@ -39,6 +39,7 @@ fn a_cart_begins_with_its_lines_and_the_parcels_they_come_in() {
         readiness: judged(&["cli_1", "cli_2"], &["lst_1", "lst_2"]),
         presented: Some("anon_1".into()),
         preview: None,
+        lasts: None,
     };
     let event = new.event("chk_1", "acc_1", "T1").unwrap();
     assert_eq!(event.kind, "checkout.session.started");

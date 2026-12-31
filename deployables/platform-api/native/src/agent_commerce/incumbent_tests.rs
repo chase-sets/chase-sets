@@ -202,7 +202,9 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    },",
             0x30f2_8773_65cc_193e,
         ),
-: (event) => {",
+        (
+            MAIN,
+            "    negotiationRejected: (event) => {",
             "\n    },",
             0xf078_499a_9619_cfa3,
         ),

@@ -53,7 +53,7 @@ pub struct Sent<'a> {
     pub method: &'a str,
     pub path: &'a str,
     pub query: &'a str,
-    pub header: &'a dyn Fn(&str) -> Option<String>,
+    pub header: &'a (dyn Fn(&str) -> Option<String> + Sync),
 }
 
 #[derive(Debug, Eq, PartialEq)]

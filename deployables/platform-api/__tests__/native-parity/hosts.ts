@@ -29,6 +29,7 @@ import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import {
+  createUcpProfileKeyResolver,
   createUcpProfileResolver,
   publicUcpBusinessSigningKeys,
   type UcpBusinessSigningKeySet,
@@ -266,6 +267,8 @@ export async function startTypeScriptApi(
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
+  const profileResolver = urls.control ? createUcpProfileResolver({ db: pools.control }) : undefined;
+  const agentGrantRateLimiter = createAgentGrantRateLimiter();
   const app = buildPlatformApiApp(runtime, {
     controlPlane,
     projectionInlineApplyEnabled,
@@ -274,7 +277,14 @@ export async function startTypeScriptApi(
     realtimeObserver: { wakeWaitEnded: () => undefined },
     ucp: {
       businessSigningKeys: signingKeys,
-      ...(urls.control ? { profileResolver: createUcpProfileResolver({ db: pools.control }) } : {}),
+      ...(profileResolver ? { profileResolver } : {}),
+      ...(callsKept && profileResolver
+        ? {
+            idempotencyStore: callsKept.checkoutsKept,
+            signatureVerification: { keyResolver: createUcpProfileKeyResolver(profileResolver) },
+            agentGrantRateLimiter,
+          }
+        : {}),
     },
     // As `main.ts` reads them from the files.
     widgetResources: (uri) => widgets.find((one) => one.uri === uri && one.html.trim())?.html,
@@ -295,7 +305,7 @@ export async function startTypeScriptApi(
           mcp: {
             ...callsKept,
             toolCallLimiter: createMcpToolCallLimiterFromRealtime(realtimeStreamLimiter),
-            agentGrantRateLimiter: createAgentGrantRateLimiter(),
+            agentGrantRateLimiter,
           },
         }
       : {}),
