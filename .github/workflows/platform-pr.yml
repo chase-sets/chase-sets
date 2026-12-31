@@ -52,7 +52,7 @@ jobs:
       typecheck_required: ${{ steps.gate-plan.outputs.typecheck_required }}
       unit_tests_required: ${{ steps.gate-plan.outputs.unit_tests_required }}
       db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}
-      discovery_parity: ${{ steps.discovery-parity.outputs.selected }}
+      db_test_groups_json: ${{ steps.db-test-groups.outputs.groups_json }}
       native_crates_json: ${{ steps.native-crates.outputs.crates_json }}
       e2e_tests_required: ${{ steps.gate-plan.outputs.e2e_tests_required }}
       catalog_uat_synthetic_required: ${{ steps.gate-plan.outputs.catalog_uat_synthetic_required }}
@@ -105,6 +105,16 @@ jobs:
           set -euo pipefail
           selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
           echo "selected=$selected" >> "$GITHUB_OUTPUT"
+
+      - name: Select DB test groups
+        id: db-test-groups
+        env:
+          AFFECTED_WORKSPACES: ${{ steps.scope.outputs.affected_workspaces }}
+          DISCOVERY_PARITY: ${{ steps.discovery-parity.outputs.selected }}
+        run: |
+          set -euo pipefail
+          groups="$(node ./scripts/db-test-groups.mjs)"
+          echo "groups_json=$groups" >> "$GITHUB_OUTPUT"
 
       - name: Select native crates to test
         id: native-crates
@@ -311,14 +321,13 @@ jobs:
   db-tests:
     name: DB Profile Tests (${{ matrix.db-workspace-group }})
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.db-workspace-group == 'api' && 30 || 45 }}
+    timeout-minutes: ${{ startsWith(matrix.db-workspace-group, 'api-') && 30 || 45 }}
     needs: change-scope
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'
     strategy:
       fail-fast: false
       matrix:
-        # Only an explicit negative selection omits the independent proof.
-        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other-1","other-2","other-3"]' || '["api","other-1","other-2","other-3","discovery-parity"]') }}
+        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.db_test_groups_json) }}
     services:
       postgres:
         image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
@@ -344,9 +353,9 @@ jobs:
           --health-retries 5
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-      # API keeps two workers on its own database. Every other workspace runs
-      # on one of three shards, three at a time, each shard with its own database.
-      DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}
+      # The platform API's two partitions each have a job. Every other workspace runs
+      # on one of three shards, three at a time. Each job has its own database.
+      DB_WORKSPACE_CONCURRENCY: ${{ startsWith(matrix.db-workspace-group, 'api-') && '2' || '3' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -384,7 +393,7 @@ jobs:
         env:
           AFFECTED_WORKSPACES: ${{ needs['change-scope'].outputs.affected_workspaces }}
         run: |
-          if [[ "${{ matrix.db-workspace-group }}" != "api" ]]; then
+          if [[ "${{ matrix.db-workspace-group }}" != api-* ]]; then
             echo "selected=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -402,7 +411,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$DB_WORKSPACE_GROUP" in
-            api) selection=(--db-workspace-group=api --command-timeout-ms=600000) ;;
+            api-1) selection=(--db-workspace-group=api --shard=1/2 --command-timeout-ms=600000) ;;
+            api-2) selection=(--db-workspace-group=api --shard=2/2 --command-timeout-ms=600000) ;;
             other-1) selection=(--db-workspace-group=other --shard=1/3 --command-timeout-ms=900000) ;;
             other-2) selection=(--db-workspace-group=other --shard=2/3 --command-timeout-ms=900000) ;;
             other-3) selection=(--db-workspace-group=other --shard=3/3 --command-timeout-ms=900000) ;;
@@ -473,7 +483,7 @@ jobs:
         if: always() && steps.platform-api-selected.outputs.selected == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: bootstrap-db-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: bootstrap-db-evidence-${{ matrix.db-workspace-group }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: deployables/platform-api/artifacts/bootstrap-db-evidence
           if-no-files-found: error
           retention-days: 14

@@ -19,6 +19,7 @@ import { parse } from "yaml";
 import { ADMIN_WEB_API_DEPENDENCIES } from "./admin-shell-smoke-matrix.mjs";
 import { runtimeSecretEnv } from "./apply-runtime-secret.mjs";
 import { classifyChanges } from "./change-scope.mjs";
+import { DB_TEST_GROUPS } from "./db-test-groups.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER, gitListingOptions } from "./lib/git-listing.mjs";
@@ -5299,7 +5300,7 @@ console.log("db-prod-1");
     );
 
     const dbProfileJob = workflowJob(platformPrWorkflow, "db-tests");
-    expect(dbProfileJob).toContain("timeout-minutes: ${{ matrix.db-workspace-group == 'api' && 30 || 45 }}");
+    expect(dbProfileJob).toContain("timeout-minutes: ${{ startsWith(matrix.db-workspace-group, 'api-') && 30 || 45 }}");
     expect(dbProfileJob).toContain(
       "image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
     );
@@ -5343,10 +5344,16 @@ console.log("db-prod-1");
       'if [[ -z "$AFFECTED_WORKSPACES" || ",$AFFECTED_WORKSPACES," == *",@chase-sets/app-platform-api,"* ]]; then',
     );
     expect(dbProfileJob).toContain("if: always() && steps.platform-api-selected.outputs.selected == 'true'");
-    expect(dbProfileJob).toContain("name: bootstrap-db-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
+    // Both platform API jobs upload evidence, and an artifact name can be used only once in a run.
+    expect(dbProfileJob).toContain(
+      "name: bootstrap-db-evidence-${{ matrix.db-workspace-group }}-${{ github.run_id }}-${{ github.run_attempt }}",
+    );
     expect(dbProfileJob).toContain("path: deployables/platform-api/artifacts/bootstrap-db-evidence");
     expect(dbProfileJob).toContain("if-no-files-found: error");
-    expect(dbProfileJob).toContain("DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}");
+    expect(selection).toContain('if [[ "${{ matrix.db-workspace-group }}" != api-* ]]; then');
+    expect(dbProfileJob).toContain(
+      "DB_WORKSPACE_CONCURRENCY: ${{ startsWith(matrix.db-workspace-group, 'api-') && '2' || '3' }}",
+    );
     expect(readFileSync(resolve("package.json"), "utf8")).toContain(
       '"verify:test-db": "node ./scripts/db-test-preflight.mjs && node ./scripts/run-workspaces.mjs \\"test:db*\\" --concurrency=2"',
     );
@@ -5466,7 +5473,9 @@ console.log("db-prod-1");
   it("selects a separate Discovery parity cell from the original changed files", () => {
     const scope = parse(platformPrWorkflow).jobs["change-scope"];
     const selector = scope.steps.find((step) => step.id === "discovery-parity");
-    expect(scope.outputs.discovery_parity).toBe("${{ steps.discovery-parity.outputs.selected }}");
+    const groups = scope.steps.find((step) => step.id === "db-test-groups");
+    expect(groups.env.DISCOVERY_PARITY).toBe("${{ steps.discovery-parity.outputs.selected }}");
+    expect(scope.steps.indexOf(groups)).toBeGreaterThan(scope.steps.indexOf(selector));
     expect(selector.env.CHANGED_FILES_JSON).toBe("${{ steps.scope.outputs.changed_files_json }}");
     for (const [files, expected] of [
       ['["bounded-contexts/catalog/package.json"]', "false"],
@@ -5494,7 +5503,7 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("runs API and all three shards of the other DB workspaces, and refuses an unknown matrix group", () => {
+  it("runs both API partitions and all three shards of the other DB workspaces, and refuses an unknown matrix group", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
     expect(step.env).toEqual({
@@ -5511,12 +5520,14 @@ cat "$GITHUB_OUTPUT"`,
         },
         encoding: "utf8",
       });
-    for (const [group, selection] of [
-      ["api", ["--db-workspace-group=api", "--command-timeout-ms=600000"]],
-      ["other-1", ["--db-workspace-group=other", "--shard=1/3", "--command-timeout-ms=900000"]],
-      ["other-2", ["--db-workspace-group=other", "--shard=2/3", "--command-timeout-ms=900000"]],
-      ["other-3", ["--db-workspace-group=other", "--shard=3/3", "--command-timeout-ms=900000"]],
-    ]) {
+    expect([...DB_TEST_GROUPS]).toEqual([
+      ["api-1", ["--db-workspace-group=api", "--shard=1/2"]],
+      ["api-2", ["--db-workspace-group=api", "--shard=2/2"]],
+      ["other-1", ["--db-workspace-group=other", "--shard=1/3"]],
+      ["other-2", ["--db-workspace-group=other", "--shard=2/3"]],
+      ["other-3", ["--db-workspace-group=other", "--shard=3/3"]],
+    ]);
+    for (const [group, selection] of DB_TEST_GROUPS) {
       const result = run(group);
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout.trim().split(/\r?\n/)).toEqual([
@@ -5525,9 +5536,10 @@ cat "$GITHUB_OUTPUT"`,
         "--concurrency=3",
         "--workspace-list=@chase-sets/a,@chase-sets/b",
         ...selection,
+        `--command-timeout-ms=${group.startsWith("api-") ? 600000 : 900000}`,
       ]);
     }
-    for (const group of ["", "other", "other-4", "discovery-parity"]) {
+    for (const group of ["", "api", "api-3", "other", "other-4", "discovery-parity"]) {
       const result = run(group);
       expect(result.status, group).toBe(1);
       expect(result.stdout, group).toBe("");
@@ -5540,12 +5552,11 @@ cat "$GITHUB_OUTPUT"`,
     expect(job.strategy).toEqual({
       "fail-fast": false,
       matrix: {
-        "db-workspace-group":
-          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2","other-3"]\' || \'["api","other-1","other-2","other-3","discovery-parity"]\') }}',
+        "db-workspace-group": "${{ fromJSON(needs['change-scope'].outputs.db_test_groups_json) }}",
       },
     });
     expect(job["continue-on-error"]).toBeUndefined();
-    expect(job["timeout-minutes"]).toBe("${{ matrix.db-workspace-group == 'api' && 30 || 45 }}");
+    expect(job["timeout-minutes"]).toBe("${{ startsWith(matrix.db-workspace-group, 'api-') && 30 || 45 }}");
     const execution = job.steps.filter((step) => step.name === "Run DB-profile tests");
     expect(execution).toHaveLength(1);
     expect(execution[0].if).toBe("matrix.db-workspace-group != 'discovery-parity'");

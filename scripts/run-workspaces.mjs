@@ -31,6 +31,11 @@ const summaryRootKeys = [
 ];
 export const DEFAULT_TEST_COMMAND_TIMEOUT_MS = 10 * 60 * 1000;
 export const DB_TEST_SCRIPT_SELECTOR = "test:db*";
+const API_WORKSPACE = "@chase-sets/app-platform-api";
+// Workspaces whose numbered test:db scripts each pass alone on an empty database, so a sharded run may put them on
+// different machines. Other workspaces keep their scripts together and in order.
+const independentDbPartitionWorkspaces = new Set([API_WORKSPACE]);
+const dbPartitionScriptPattern = /^test:db:\d+$/;
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -67,6 +72,12 @@ function assertDurationHintScript(value, label) {
   if (typeof value !== "string" || !durationHintScripts.has(value)) {
     throw new Error(`${label} must be test, test:unit or test:db.`);
   }
+}
+
+function assertSummaryTaskScript(value, summaryScriptName, label) {
+  if (summaryScriptName === "test:db" && dbPartitionScriptPattern.test(value)) return;
+  assertDurationHintScript(value, label);
+  if (value !== summaryScriptName) throw new Error(`${label} must match the summary scriptName.`);
 }
 
 function isWorkspaceEligibleForDurationHint(workspace, scriptName) {
@@ -148,7 +159,7 @@ export function validateRunWorkspacesSummary(summary) {
     const label = `Run-workspaces summary unhintedTasks[${index}]`;
     assertExactKeys(task, ["workspace", "script"], label, { ordered: true });
     assertWorkspaceIdentity(task.workspace, `${label}.workspace`);
-    assertDurationHintScript(task.script, `${label}.script`);
+    assertSummaryTaskScript(task.script, summary.scriptName, `${label}.script`);
   }
 
   for (const [index, task] of summary.tasks.entries()) {
@@ -160,10 +171,7 @@ export function validateRunWorkspacesSummary(summary) {
       { ordered: true },
     );
     assertWorkspaceIdentity(task.workspace, `${label}.workspace`);
-    assertDurationHintScript(task.script, `${label}.script`);
-    if (task.script !== summary.scriptName) {
-      throw new Error(`${label}.script must match the summary scriptName.`);
-    }
+    assertSummaryTaskScript(task.script, summary.scriptName, `${label}.script`);
     assertBoundedInteger(task.estimatedDurationSeconds, 1, 3600, `${label}.estimatedDurationSeconds`);
     if (typeof task.usedFallback !== "boolean") {
       throw new Error(`${label}.usedFallback must be a boolean.`);
@@ -342,7 +350,7 @@ function isDurationScheduledInvocation(options) {
 function isShardableDurationScheduledInvocation(options) {
   return (
     isDurationScheduledInvocation(options) &&
-    (options.scriptName !== DB_TEST_SCRIPT_SELECTOR || options.dbWorkspaceGroup === "other")
+    (options.scriptName !== DB_TEST_SCRIPT_SELECTOR || options.dbWorkspaceGroup !== undefined)
   );
 }
 
@@ -370,7 +378,7 @@ function filterWorkspaces(workspaces, options) {
     // Intersect the eligible set, never turn an empty group into all workspaces.
     return (
       options.dbWorkspaceGroup === undefined ||
-      (workspace.name === "@chase-sets/app-platform-api") === (options.dbWorkspaceGroup === "api")
+      (workspace.name === API_WORKSPACE) === (options.dbWorkspaceGroup === "api")
     );
   });
 }
@@ -388,6 +396,40 @@ export function workspaceScriptNames(workspace, scriptName) {
     return partitionScripts;
   }
   return typeof scripts["test:db"] === "string" ? ["test:db"] : [];
+}
+
+// The scripts a sharded DB run may schedule apart, for each workspace that has more than one.
+export function dbWorkspacePartitions(workspaces) {
+  return new Map(
+    workspaces
+      .filter((workspace) => independentDbPartitionWorkspaces.has(workspace.name))
+      .map((workspace) => [workspace.name, workspaceScriptNames(workspace, DB_TEST_SCRIPT_SELECTOR)])
+      .filter(([, scripts]) => scripts.length > 1),
+  );
+}
+
+// Adds a workspace's DB partitions back together into one test:db result. A workspace with a missing or unknown
+// partition is left out, because its sum would pass for the whole suite.
+export function joinDbPartitions(tasks, partitions) {
+  const seen = new Set();
+  const byWorkspace = new Map();
+  for (const task of tasks) {
+    const key = `${task.workspace} ${task.script}`;
+    if (seen.has(key)) throw new Error(`Duplicate DB result for ${key}.`);
+    seen.add(key);
+    byWorkspace.set(task.workspace, [...(byWorkspace.get(task.workspace) ?? []), task]);
+  }
+  return [...byWorkspace].flatMap(([workspace, parts]) => {
+    if (parts.length === 1 && parts[0].script === "test:db") return parts;
+    const expected = partitions.get(workspace) ?? [];
+    if (parts.length !== expected.length || !expected.every((script) => seen.has(`${workspace} ${script}`))) return [];
+    return {
+      ...parts[0],
+      script: "test:db",
+      actualDurationMs: parts.reduce((total, part) => total + part.actualDurationMs, 0),
+      outcome: parts.every((part) => part.outcome === "passed") ? "passed" : "failed",
+    };
+  });
 }
 
 async function runWorkspace(workspace, options) {
@@ -432,8 +474,7 @@ async function runConcurrent(tasks, options) {
 
   function needsSeedApiExclusion(task) {
     return (
-      (task.workspace.name === "@chase-sets/marketplace-seed-testing" ||
-        task.workspace.name === "@chase-sets/app-platform-api") &&
+      (task.workspace.name === "@chase-sets/marketplace-seed-testing" || task.workspace.name === API_WORKSPACE) &&
       (task.scriptNames ?? [options.scriptName]).some((script) => script === "test:db" || script.startsWith("test:db:"))
     );
   }
@@ -455,7 +496,7 @@ async function runConcurrent(tasks, options) {
       const taskResult = options.taskResults
         ? {
             workspace: workspace.name,
-            script: options.scriptName,
+            script: task.partition ?? options.scriptName,
             estimatedDurationSeconds: task.estimatedDurationSeconds,
             usedFallback: task.usedFallback,
             actualDurationMs: 0,
@@ -530,12 +571,32 @@ function scheduleEligibleWorkspaces(workspaces, registry, scriptName) {
         usedFallback: estimatedDurationSeconds === undefined,
       };
     })
-    .sort(
-      (left, right) =>
-        Number(right.usedFallback) - Number(left.usedFallback) ||
-        right.estimatedDurationSeconds - left.estimatedDurationSeconds ||
-        (left.workspace.name < right.workspace.name ? -1 : left.workspace.name > right.workspace.name ? 1 : 0),
-    );
+    .sort(byDispatchPriority);
+}
+
+function byDispatchPriority(left, right) {
+  return (
+    Number(right.usedFallback) - Number(left.usedFallback) ||
+    right.estimatedDurationSeconds - left.estimatedDurationSeconds ||
+    (left.workspace.name < right.workspace.name ? -1 : left.workspace.name > right.workspace.name ? 1 : 0)
+  );
+}
+
+// Schedules independent DB partitions as tasks of their own. The hint covers the whole suite, so each gets an equal part.
+function splitDbPartitions(tasks) {
+  const partitions = dbWorkspacePartitions(tasks.map((task) => task.workspace));
+  return tasks
+    .flatMap((task) =>
+      partitions.has(task.workspace.name)
+        ? task.scriptNames.map((partition) => ({
+            ...task,
+            partition,
+            scriptNames: [partition],
+            estimatedDurationSeconds: Math.ceil(task.estimatedDurationSeconds / task.scriptNames.length),
+          }))
+        : [task],
+    )
+    .sort(byDispatchPriority);
 }
 
 function selectShardTasks(tasks, shard, dbExecution) {
@@ -548,9 +609,13 @@ function selectShardTasks(tasks, shard, dbExecution) {
     ? tasks.toSorted((left, right) => Number(left.usedFallback) - Number(right.usedFallback))
     : tasks;
   for (const task of placement) {
-    let target = 0;
-    for (let index = 1; index < loads.length; index += 1) {
-      if (loads[index] < loads[target]) target = index;
+    // Two partitions of one workspace have never run at the same time on one database, so keep them apart.
+    const free = loads.map((_load, index) =>
+      partitions[index].every((placed) => placed.workspace.name !== task.workspace.name),
+    );
+    let target = Math.max(0, free.indexOf(true));
+    for (let index = target + 1; index < loads.length; index += 1) {
+      if (free[index] === free[target] && loads[index] < loads[target]) target = index;
     }
     partitions[target].push(task);
     loads[target] += task.estimatedDurationSeconds;
@@ -599,6 +664,31 @@ function renderRunWorkspacesSummaryMarkdown(summary) {
   return `${lines.join("\n")}\n`;
 }
 
+function readDurationHintRegistry() {
+  return JSON.parse(readFileSync(durationHintRegistryUrl, "utf8"));
+}
+
+function planTasks({ parsed, allWorkspaces, registry }) {
+  const workspaces = filterWorkspaces(allWorkspaces, parsed);
+  const scriptName = parsed.scriptName === DB_TEST_SCRIPT_SELECTOR ? "test:db" : parsed.scriptName;
+  const entries = registry
+    ? scheduleEligibleWorkspaces(workspaces, registry, scriptName)
+    : workspaces.map((workspace) => ({ workspace }));
+  const scheduled = entries.map((task) => ({
+    ...task,
+    scriptNames: workspaceScriptNames(task.workspace, parsed.scriptName),
+  }));
+  if (parsed.shard === undefined) return scheduled;
+  const dbExecution = scriptName === "test:db";
+  return selectShardTasks(dbExecution ? splitDbPartitions(scheduled) : scheduled, parsed.shard, dbExecution);
+}
+
+// Whether a DB test group has anything to run for these workspaces, by the same selection the job itself uses.
+export function hasDbTests(argv, allWorkspaces) {
+  const parsed = parseRunWorkspacesArgs(argv);
+  return planTasks({ parsed, allWorkspaces, registry: readDurationHintRegistry() }).length > 0;
+}
+
 export async function runWorkspaceScripts(options) {
   const {
     appendSummary = appendFileSync,
@@ -615,7 +705,7 @@ export async function runWorkspaceScripts(options) {
   const parsed = parseRunWorkspacesArgs(argv);
 
   if (parsed.shard !== undefined && !isShardableDurationScheduledInvocation(parsed)) {
-    throw new Error("--shard requires a scheduled unit suite or test:db* --db-workspace-group=other.");
+    throw new Error("--shard requires a scheduled unit suite or test:db* with --db-workspace-group.");
   }
 
   if (parsed.scriptName.startsWith("test")) {
@@ -633,24 +723,9 @@ export async function runWorkspaceScripts(options) {
   const summaryScriptName = parsed.scriptName === DB_TEST_SCRIPT_SELECTOR ? "test:db" : parsed.scriptName;
   const dbExecution = summaryScriptName === "test:db" || summaryScriptName.startsWith("test:db:");
   const registry = durationScheduled
-    ? validateDurationHintRegistry(
-        durationHintRegistry ?? JSON.parse(readFileSync(durationHintRegistryUrl, "utf8")),
-        allWorkspaces,
-      )
+    ? validateDurationHintRegistry(durationHintRegistry ?? readDurationHintRegistry(), allWorkspaces)
     : undefined;
-  const workspaces = filterWorkspaces(allWorkspaces, parsed);
-  const scheduledTasks = durationScheduled
-    ? scheduleEligibleWorkspaces(workspaces, registry, summaryScriptName).map((task) => ({
-        ...task,
-        scriptNames: workspaceScriptNames(task.workspace, parsed.scriptName),
-      }))
-    : workspaces.map((workspace) => ({
-        workspace,
-        scriptNames: workspaceScriptNames(workspace, parsed.scriptName),
-      }));
-  const selectedTasks =
-    parsed.shard === undefined ? scheduledTasks : selectShardTasks(scheduledTasks, parsed.shard, dbExecution);
-  const tasks = selectedTasks.toSorted(
+  const tasks = planTasks({ parsed, allWorkspaces, registry }).toSorted(
     (left, right) =>
       Number(parsed.exclusiveWorkspaceNames?.has(right.workspace.name) ?? false) -
       Number(parsed.exclusiveWorkspaceNames?.has(left.workspace.name) ?? false),
@@ -663,7 +738,7 @@ export async function runWorkspaceScripts(options) {
   const unhintedTasks = durationScheduled
     ? tasks
         .filter((task) => task.usedFallback)
-        .map((task) => ({ workspace: task.workspace.name, script: summaryScriptName }))
+        .map((task) => ({ workspace: task.workspace.name, script: task.partition ?? summaryScriptName }))
     : [];
   if (unhintedTasks.length > 0) {
     console.error(
@@ -711,6 +786,7 @@ function annotateDbDurationDrift(summary, readBaseline) {
       const ratified = baseline?.workspaces[task.workspace];
       if (ratified === undefined) unbaselined.push(task.workspace);
       else if (task.actualDurationMs > driftBound(ratified)) {
+        // One partition of a split suite stays below this whole-suite bound. The scheduled report adds them up.
         console.log(
           `::warning title=DB duration drift::${task.workspace} test:db ${task.actualDurationMs} ms > drift bound ${driftBound(ratified)} ms (ratified ${ratified} ms)`,
         );
