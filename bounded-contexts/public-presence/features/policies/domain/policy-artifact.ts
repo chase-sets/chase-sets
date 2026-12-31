@@ -11,7 +11,11 @@ import { canonicalClaimIds, type CanonicalClaimId } from "./canonical-claims";
 export { publicPolicyHrefsByKey, publicPolicyKeys, publicPolicyPublicationStatuses };
 export type { PublicPolicyKey, PublicPolicyPublicationStatus, PublicPolicyVersion };
 
-export const publicPolicySectionReviewStatuses = ["counsel-required", "counsel-approved"] as const;
+/**
+ * `owner-approved` records the business owner's decision to go ahead before general availability. It never stands for a
+ * lawyer's review: that is `counsel-approved`, with its own reference.
+ */
+export const publicPolicySectionReviewStatuses = ["counsel-required", "owner-approved", "counsel-approved"] as const;
 export type PublicPolicySectionReviewStatus = (typeof publicPolicySectionReviewStatuses)[number];
 
 /** One assumption the draft rests on, tied to the code or test that proves it. */
@@ -83,6 +87,8 @@ export type PublicPolicyPublicationMetadata<Key extends PublicPolicyKey = Public
       publicationStatus: PublicPolicyPublicationStatus;
       effectiveAt: string | null;
       counselApprovalReference: string | null;
+      /** Where the owner's own approval is recorded. Never a lawyer's review. */
+      ownerApprovalReference?: string;
       rolloutJurisdictionsOrProductLimits: readonly string[];
       launchRequired: boolean;
     }>
@@ -122,6 +128,7 @@ const metadataFields = [
   "publicationStatus",
   "effectiveAt",
   "counselApprovalReference",
+  "ownerApprovalReference",
   "rolloutJurisdictionsOrProductLimits",
   "launchRequired",
 ] as const;
@@ -139,6 +146,7 @@ const canonicalClaimFields = ["claimId", "productTruthRefs"] as const;
 const claimDisclosureFields = ["claimId"] as const;
 
 const policyVersionPattern = /^v[1-9][0-9]*$/;
+const operativePlaceholderPattern = /\[[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\]/;
 const canonicalClaimEvidenceRefPattern = /^(?:[\w./-]+:\d+(-\d+)?|[\w./-]+#[a-z][a-z0-9-]*)$/;
 
 /**
@@ -197,6 +205,9 @@ export function validatePublicPolicyArtifactStructure(artifact: PublicPolicyArti
     if (metadata.counselApprovalReference !== null && typeof metadata.counselApprovalReference !== "string") {
       errors.push(`${label} artifact counsel approval reference must be null or a string.`);
     }
+    if (metadata.ownerApprovalReference !== undefined && typeof metadata.ownerApprovalReference !== "string") {
+      errors.push(`${label} artifact owner approval reference must be a string when present.`);
+    }
     if (!isStringArray(metadata.rolloutJurisdictionsOrProductLimits)) {
       errors.push(`${label} artifact rollout jurisdictions or product limits must be an array of non-empty strings.`);
     }
@@ -209,15 +220,16 @@ export function validatePublicPolicyArtifactStructure(artifact: PublicPolicyArti
     errors.push(`${label} artifact requires at least one section.`);
   } else {
     const seenIds = new Set<string>();
+    const published = metadata?.publicationStatus === "published";
     for (const section of raw.sections as readonly unknown[]) {
-      validateSection(errors, label, section, seenIds);
+      validateSection(errors, label, section, seenIds, published);
     }
   }
 
   return errors;
 }
 
-function validateSection(errors: string[], label: string, section: unknown, seenIds: Set<string>) {
+function validateSection(errors: string[], label: string, section: unknown, seenIds: Set<string>, published: boolean) {
   if (!isPlainObject(section)) {
     errors.push(`${label} artifact sections must be objects.`);
     return;
@@ -239,6 +251,8 @@ function validateSection(errors: string[], label: string, section: unknown, seen
   }
   if (typeof raw.draftText !== "string") {
     errors.push(`${sectionLabel} draft text must be a string.`);
+  } else if (published && operativePlaceholderPattern.test(raw.draftText)) {
+    errors.push(`${sectionLabel} contains an operative placeholder.`);
   }
   if (
     typeof raw.reviewStatus !== "string" ||
@@ -362,9 +376,13 @@ function validateSection(errors: string[], label: string, section: unknown, seen
 }
 
 /**
- * The counsel-gate readiness evaluation shared by every corpus document. The
- * structural closed-schema validation runs first, so a malformed artifact can
- * never read as publication-ready.
+ * The readiness evaluation shared by every corpus document. The structural
+ * closed-schema validation runs first, so a malformed artifact can never read
+ * as publication-ready. Each section needs counsel's approval or, before
+ * general availability, the owner's, and each kind needs its own reference:
+ * the owner's reference never stands in for counsel's. A published document
+ * without `effectiveAt` is approved but not in effect, and nobody can be
+ * asked to accept it.
  */
 export function evaluatePublicPolicyPublicationReadiness(
   artifact: PublicPolicyArtifact,
@@ -384,8 +402,12 @@ export function evaluatePublicPolicyPublicationReadiness(
   if (!isPublicPolicyEffectiveAt(metadata.effectiveAt)) {
     errors.push(`${label} publication requires an effective ISO timestamp.`);
   }
-  if (!isApprovalReference(metadata.counselApprovalReference)) {
+  const ownerApproved = artifact.sections.filter((section) => section.reviewStatus === "owner-approved").length;
+  if (ownerApproved < artifact.sections.length && !isApprovalReference(metadata.counselApprovalReference)) {
     errors.push(`${label} publication requires a non-placeholder counsel approval reference.`);
+  }
+  if (ownerApproved > 0 && !isApprovalReference(metadata.ownerApprovalReference ?? null)) {
+    errors.push(`${label} publication requires a non-placeholder owner approval reference.`);
   }
   if (metadata.rolloutJurisdictionsOrProductLimits.length === 0) {
     errors.push(`${label} publication requires at least one reviewed rollout jurisdiction or product limit.`);
@@ -404,7 +426,7 @@ export function evaluatePublicPolicyPublicationReadiness(
   // informational section may publish placeholder or unreviewed copy.
   for (const section of artifact.sections) {
     const subjectLabel = requiredSubjectIdSet.has(section.id) ? "subject" : "additional subject";
-    if (section.reviewStatus !== "counsel-approved") {
+    if (section.reviewStatus === "counsel-required") {
       errors.push(`${label} ${subjectLabel} '${section.id}' requires counsel-approved copy.`);
     }
     if (section.draftText.trim().length === 0) {

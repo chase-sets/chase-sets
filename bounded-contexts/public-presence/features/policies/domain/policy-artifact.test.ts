@@ -173,6 +173,29 @@ describe("public policy artifact closed schema", () => {
 });
 
 describe("publication-to-activation invariant", () => {
+  it("rejects publication and activation while the Terms liability floor is still a placeholder", () => {
+    const sectionId = "disclaimers-and-liability-limits";
+    const draftText = termsOfServicePolicyArtifact.sections.find((section) => section.id === sectionId)?.draftText;
+    expect(draftText).toContain("[LIABILITY-CAP-FLOOR-AMOUNT]");
+    expect(validatePublicPolicyArtifactStructure(termsOfServicePolicyArtifact)).toEqual([]);
+
+    const approved = approvedTermsArtifact();
+    const artifact: PublicPolicyArtifact = {
+      ...approved,
+      sections: approved.sections.map((section) =>
+        section.id === sectionId ? { ...section, draftText: draftText ?? "" } : section,
+      ),
+    };
+
+    const error = "Terms of Service section 'disclaimers-and-liability-limits' contains an operative placeholder.";
+    expect(validatePublicPolicyArtifactStructure(artifact)).toContain(error);
+    expect(evaluatePublicPolicyPublicationReadiness(artifact, requiredTermsOfServiceSubjectIds)).toEqual({
+      ready: false,
+      errors: [error],
+    });
+    expect(isConsentActivatable(artifact, requiredTermsOfServiceSubjectIds)).toBe(false);
+  });
+
   it("keeps counsel-pending artifacts non-activatable and flips only for a published, readiness-valid artifact", () => {
     expect(isConsentActivatable(termsOfServicePolicyArtifact, requiredTermsOfServiceSubjectIds)).toBe(false);
     expect(isConsentActivatable(approvedTermsArtifact(), requiredTermsOfServiceSubjectIds)).toBe(true);
