@@ -28,7 +28,7 @@ export type PublicPolicyReviewAssumption = Readonly<{
  */
 export type PublicPolicyCanonicalClaimRef = Readonly<{
   claimId: CanonicalClaimId;
-  /** 'path:line' or 'path:start-end' references; required only when the
+  /** 'path:line', 'path:start-end' or named 'path#anchor' references; required only when the
    *  claim's canonical status is settled. */
   productTruthRefs: readonly string[];
 }>;
@@ -139,7 +139,7 @@ const canonicalClaimFields = ["claimId", "productTruthRefs"] as const;
 const claimDisclosureFields = ["claimId"] as const;
 
 const policyVersionPattern = /^v[1-9][0-9]*$/;
-const canonicalClaimEvidenceRefPattern = /^[\w./-]+:\d+(-\d+)?$/;
+const canonicalClaimEvidenceRefPattern = /^(?:[\w./-]+:\d+(-\d+)?|[\w./-]+#[a-z][a-z0-9-]*)$/;
 
 /**
  * Closed-schema structural validation for one Public Policy Artifact. Every
@@ -326,7 +326,7 @@ function validateSection(errors: string[], label: string, section: unknown, seen
           )
         ) {
           errors.push(
-            `${sectionLabel} review manifest canonical claim product truth refs must be an array of 'path:line' or 'path:start-end' references.`,
+            `${sectionLabel} review manifest canonical claim product truth refs must be an array of 'path:line', 'path:start-end' or named 'path#anchor' references.`,
           );
         }
       }
