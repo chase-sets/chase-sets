@@ -9,7 +9,7 @@ of what a facility took in, under
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all twenty-six changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all twenty-seven changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Two changes ask EasyPost: a shipment's label is bought or voided. Nothing here sends a file, prices postage,
@@ -59,6 +59,7 @@ The other changes are these.
 | `POST /account/sales/channel-picks/session` | A list is opened where it was left, or what was counted of it is saved | `pick_session.rs`, `pick_list.rs` |
 | `POST /account/sales/channel-postage/ready` | The orders to choose from for labels, and the batches that are not finished. It ends a purchase that waited for its package | `postage.rs`, `pick_queue.rs`, `channel_labels.rs` |
 | `POST /account/sales/channel-postage/batch` | How a batch stands. It stores nothing | `postage.rs`, `label_words.rs` |
+| `POST /account/sales/channel-postage/documents` | The packing slips of a batch, and which packages its sheets of labels have. It may keep a corrected address longer | `label_slips.rs`, `label_plan.rs` |
 | `POST /account/sales/channel-postage/drop` | Another label for an order is given up before it is bought | `postage.rs`, `channel_labels.rs` |
 | `POST /account/sales/channel-postage/ship-to` | Where a channel's order ships, and whether the seller may correct it. It may keep a correction longer | `ship_to.rs`, `pick_sources.rs` |
 | `POST /account/sales/channel-postage/ship-to/correct` | The address of such an order is corrected, or the marketplace's is used again | `ship_to.rs` |
@@ -182,7 +183,7 @@ stored it.
    TypeScript. How each package stands is read from its purchase in `fulfillment_postage_label_operations`, so
    a batch is told the same whichever host or worker bought it.
 2. A batch is read only by the seller who confirmed it, and only while each of its orders is still theirs.
-   `ready` and `batch` need `fulfillment.view`, and `drop` needs `fulfillment.manage` too. None of them asks
+   `ready` and `batch` need `fulfillment.view`, and `drop` and `documents` need `fulfillment.manage` too. None asks
    EasyPost for anything, but all are left to the TypeScript API while the host has no account there: which
    labels count is a matter of the account's mode.
 3. `ready` tells the orders to pick without those that have a label or one that is being bought, and up to five
@@ -197,6 +198,22 @@ stored it.
    goes on from there, and the money is returned once. A test account holds none.
 6. A label that was confirmed more than 15 minutes ago and has no purchase is never bought. Dropping it stores
    nothing.
+
+## What the packing slips of a batch say
+
+1. `documents` tells one slip for each package, in the order of the batch, and which packages each sheet of
+   labels has. A sheet is of one size and one mode, for each hundred packages, so a part always names the
+   same packages. Nothing is bought, and the labels themselves are sent by the TypeScript.
+2. A package with an order that cannot be read any longer, or that was cancelled, has no slip and is counted in
+   `omittedCount`.
+3. A slip has the address its label was bought for. A correction cannot change while the label stands, so when the
+   marketplace gives another address since, the slip still has the corrected one.
+4. A slip names a sender only when it is the one the label was bought with: an address of the order or of its
+   place that has the hash the confirmation kept. A batch from before that hash is planned again, and its sender
+   told when all that was asked of the carrier is the same. Otherwise `shipFromMissing` says why there is none.
+5. What each card is comes from the same sources as the pick list. When they cannot be read, a line has only
+   what its order says, and `cardDetailsIncomplete` is set. The slip of a second box lists no cards.
+6. How a package was packed and sent, and what its channel made of it, is read from the package's own events.
 
 ## Where a channel's order ships
 
@@ -214,7 +231,7 @@ stored it.
    label. So a change is either seen by the purchase or refused because of it.
 5. A correction is deleted 90 days after the marketplace's address beside it was received. If that was a day ago or
    longer and there is a later read of the same address, the correction is kept as long as that one. That is
-   the only thing `ship-to` stores. When a correction was deleted, its last event says so, and the
+   the only thing `ship-to` and `documents` store. When a correction was deleted, its last event says so, and the
    order ships nowhere until the seller chooses again.
 6. Names and addresses are in the answers and in the seller's own row. No event, error or log has one: the
    event names only which parts changed.
@@ -415,6 +432,9 @@ Of the others:
 12. The marketplace's address and when it was received are read once for a correction. The TypeScript reads
    them again before it saves, and refuses the change as stale if they are others by then. A read that arrives in
    that moment is seen here by the next request, which tells the seller that the address changed.
+13. The slips of a batch with an order whose address only its channel has are left to the TypeScript API, before
+   anything is stored. Where Fulfillment's own corrections cannot be read, this is a 500. The TypeScript API
+   tells the slips then, without the addresses that may have been corrected.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
 host's README says. One that finds no connection is told what its handler makes of a database that fails.
@@ -424,7 +444,8 @@ host's README says. One that finds no connection is told what its handler makes 
 `deployables/platform-api/__tests__/native-fulfillment-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-fulfillment-labels-parity.test.ts` does it for a
-shipment's label, and `native-fulfillment-postage-parity.test.ts` for label batches and
+shipment's label, `native-fulfillment-postage-parity.test.ts` for label batches,
+`native-fulfillment-documents-parity.test.ts` for their packing slips and
 `native-fulfillment-ship-to-parity.test.ts` for where an order ships, each side with a stand-in for EasyPost of
 its own. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),

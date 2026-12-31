@@ -857,3 +857,169 @@ impl Postage<'_> {
         Ok(Answer::ok(answer))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packed(batch: &str, version: i64, mode: &str, packed: i64) -> Value {
+        json!({
+            "packageId": "a",
+            "packageVersion": version,
+            "batchId": batch,
+            "mode": mode,
+            "members": [{
+                "recordId": "one",
+                "lines": [{"lineId": "x", "quantity": 2, "packedQuantity": packed}],
+            }],
+        })
+    }
+
+    fn after(events: &[(&str, Value)]) -> Option<Stands> {
+        events.iter().fold(None, |before, (kind, data)| {
+            Stands::after(before, kind, data)
+        })
+    }
+
+    fn order(id: &str) -> Order {
+        Order {
+            record: json!({"channelFulfillmentRecordId": id, "providerKey": "ebay"}),
+            is_labeled: false,
+            is_dispatched: false,
+        }
+    }
+
+    fn left(state: &str) -> Value {
+        json!({
+            "packageVersion": 2,
+            "occurredAt": "2026-12-01T00:00:00.000Z",
+            "trackingIdentifier": "9400",
+            "members": [{"recordId": "one", "attemptKey": "first", "state": state}],
+        })
+    }
+
+    #[test]
+    fn a_package_stands_as_its_events_say() {
+        let stands = after(&[(PACKED, packed("b", 1, "line", 1))]).unwrap();
+        assert_eq!((stands.packing, stands.version), ("packing", 1));
+        assert!(stands.on_channel(&order("one")).is_none());
+        let stands = after(&[(PACKED, packed("b", 1, "all", 0))]).unwrap();
+        assert_eq!(stands.packing, "packed");
+        // Another batch starts the package again, unless it left.
+        let again = [
+            (PACKED, packed("b", 1, "all", 2)),
+            (PACKED, packed("c", 2, "line", 1)),
+        ];
+        let stands = after(&again).unwrap();
+        assert_eq!((stands.batch.as_str(), stands.packing), ("c", "packing"));
+        assert!(!stands.is_dispatched);
+        let sent = [
+            (PACKED, packed("b", 1, "all", 2)),
+            (LEFT, left("pending")),
+            (PACKED, packed("c", 3, "all", 2)),
+        ];
+        let stands = after(&sent).unwrap();
+        assert!(stands.is_dispatched);
+        assert_eq!(stands.tracking, "9400");
+        assert_eq!(stands.orders[0].1.len(), 1);
+        // Nothing happens to a package that was never packed.
+        assert!(after(&[(LEFT, left("pending"))]).is_none());
+    }
+
+    #[test]
+    fn a_channel_is_told_or_says_why_not() {
+        const TOLD: &str = "fulfillment.channel-package.write-back-recorded";
+        let answer = |key: &str, state: &str, reason: Value| {
+            let answer = json!({
+                "recordId": "one", "attemptKey": key, "state": state,
+                "reason": reason, "packageVersion": 3,
+            });
+            (TOLD, answer)
+        };
+        let state = |first: &str, rest: &[(&str, Value)]| {
+            let began = [(PACKED, packed("b", 1, "all", 2)), (LEFT, left(first))];
+            let stands = after(&[&began[..], rest].concat()).unwrap();
+            assert!(stands.on_channel(&order("another")).is_none());
+            let told = stands.on_channel(&order("one")).unwrap();
+            told["state"].as_str().unwrap().to_owned()
+        };
+        let retried = json!({"recordId": "one", "attemptKey": "second", "packageVersion": 4});
+        assert_eq!(state("pending", &[]), "sending");
+        assert_eq!(state("applied", &[]), "sent");
+        assert_eq!(state("not-sent", &[]), "manual");
+        for (key, to, reason, right) in [
+            ("first", "applied", Value::Null, "sent"),
+            ("first", "unknown", Value::Null, "check"),
+            ("first", "rejected", Value::Null, "refused"),
+            ("first", "rejected", "permission-needed".into(), "reconnect"),
+            ("first", "rejected", "not-connected".into(), "manual"),
+            ("second", "rejected", Value::Null, "sending"),
+        ] {
+            let answers = [answer(key, to, reason)];
+            assert_eq!(state("pending", &answers), right, "{key} {to}");
+        }
+        let again = [answer("first", "rejected", Value::Null), (RETRIED, retried)];
+        assert_eq!(state("pending", &again), "sending");
+    }
+
+    #[test]
+    fn a_sheet_names_the_same_packages_whatever_was_bought_since() {
+        let bought = |n: usize| {
+            json!({
+                "state": if n == 1 { "waiting" } else { "bought" },
+                "void": if n == 2 { "asking" } else { "refused" },
+                "replaced": n == 3,
+                "replacing": n == 4,
+                "labelSize": if n.is_multiple_of(2) { "4x6" } else { "7x3" },
+                "real": n != 100,
+            })
+        };
+        let packages: Vec<Value> = (0..150).map(bought).collect();
+        let sheets = sheets(&packages, |package| package["real"] == true);
+        let told = sheets.iter().map(|sheet| {
+            let is = |name: &str| sheet[name].as_u64().unwrap();
+            let numbers = [
+                is("part"),
+                is("count"),
+                is("testCount"),
+                is("firstPackage"),
+                is("lastPackage"),
+            ];
+            (
+                sheet["size"].as_str().unwrap(),
+                sheet["mode"].as_str().unwrap(),
+                numbers,
+            )
+        });
+        let right = [
+            ("4x6", "production", [1, 48, 0, 1, 99]),
+            ("4x6", "production", [2, 24, 0, 103, 149]),
+            ("4x6", "test", [2, 1, 1, 101, 101]),
+            ("7x3", "production", [1, 48, 0, 6, 100]),
+            ("7x3", "production", [2, 25, 0, 102, 150]),
+        ];
+        assert_eq!(told.collect::<Vec<_>>(), right);
+        assert!(super::sheets(&[], |_| true).is_empty());
+    }
+
+    #[test]
+    fn a_line_says_what_is_known_of_its_card() {
+        let cards = Cards::default();
+        let line = json!({
+            "productId": null, "itemTitle": "Umbreon \u{b7} Neo Discovery \u{b7} 13/75", "quantity": 2,
+            "listing": {"singleCard": true, "condition": ""},
+        });
+        let told = cards.line("acc", &json!({}), &line);
+        assert_eq!(told["itemTitle"], "Umbreon");
+        assert_eq!(told["number"], "13/75");
+        assert_eq!(told["condition"], Value::Null);
+        assert_eq!(told["quantity"], 2);
+        let linked =
+            json!({"productId": "p", "catalogItemId": "c", "itemTitle": "As sold", "quantity": 1});
+        let told = cards.line("acc", &json!({}), &linked);
+        assert_eq!(
+            (&told["itemTitle"], &told["setName"]),
+            (&"As sold".into(), &Value::Null)
+        );
+    }
+}
