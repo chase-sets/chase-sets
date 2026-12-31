@@ -335,6 +335,19 @@ times in ten minutes, is for the rate limit policy to change.
 
 Each host counts for itself, so an account whose requests are split may send as many to each.
 
+## What Checkout asks
+
+The review of a Sell List shows what each offer would pay its seller, and whether the listing has the photos it was
+published for. Checkout's native routes ask `for_checkout.rs`, as the TypeScript asks through the ports of its host.
+It is the work of `GET /account/offers/matches/{offerId}/terms-preview` with the same refusals, and stores nothing. They
+work it out there even where the environment does not name `marketplace`. It needs `SELECT` in Marketplace on
+`marketplace_account_pages`, `marketplace_listing_pages`, `marketplace_offer_pages`,
+`marketplace_offer_seller_declines`, `marketplace_buyer_offer_policy_pages`,
+`marketplace_buyer_offer_policy_memberships`, `marketplace_managed_offer_audit`,
+`marketplace_seller_listing_availability_pages`, `marketplace_supply_items`, `marketplace_supply_holds` and
+`event_store_events`, in Commercial Terms on `commercial_terms_account_pages` and `platform_policy_documents`, and in
+Identity on `event_store_events`.
+
 ## Database access
 
 The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For the changes its login needs

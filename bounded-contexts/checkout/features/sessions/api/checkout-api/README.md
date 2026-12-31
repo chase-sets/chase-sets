@@ -1,8 +1,8 @@
 # Checkout API
 
 What is in a cart, how it is changed, whether it can be bought and what it costs delivered, how a checkout
-begins, is changed and is cancelled, what goes into a Sell List and out of it, and thirteen reads of what an
-account buys and sells, under `/api/marketplace`, for the
+begins, is changed and is cancelled, what goes into a Sell List and out of it, what a Sell List
+comes to, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
 write the same tables, so requests may be split between them. Nothing here asks the payment provider.
@@ -19,6 +19,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | the same six under `/guest/cart` | `cart_commands.rs`, `cart_attempt.rs` |
 | `POST /guest/cart/merge-to-account` | `cart_merge.rs` |
 | `GET /account/sell-list` | `sell_list.rs` |
+| `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
@@ -35,14 +36,15 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
 | `GET /account/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /guest/sell-list` | `sell_list.rs` |
+| `GET /guest/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
 | `POST /account/sell-list`, `/commands`, `/{lineId}/remove` | `list_change.rs`, `list_lines.rs` |
 | the same three under `/guest/sell-list` | `list_change.rs`, `list_lines.rs` |
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-where a checkout is sent and its confirmation, and the review of a Sell List with its terms, how it is
-confirmed and how a guest's becomes that of an account.
+where a checkout is sent and its confirmation, and whether a Sell List can be confirmed, its confirmation and
+how a guest's becomes that of an account.
 
 ## Who may read what
 
@@ -70,7 +72,9 @@ confirmed and how a guest's becomes that of an account.
    A Sell List is changed by the account of the session, which is not a guest's, or under the name the caller
    says. Adding to one without an account has the same limit, counted apart. Taking out has none.
 6. What confirms a payment with the provider is told only while the payment can be confirmed.
-7. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
+7. What a Sell List comes to is told to its seller with the terms of the account, and to anybody who names a
+   list without an account with the standard terms alone. No offers, stock or photos are told there.
+8. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
    `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
 
 ## What a change stores
@@ -141,7 +145,7 @@ Neither has to be there.
 ## Database access
 
 The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
-`DATABASE_URL_INVENTORY` and `DATABASE_URL_MARKETPLACE` to start, besides what every context needs. In Checkout
+`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE` and `DATABASE_URL_IDENTITY` to start, besides what every context needs. In Checkout
 its login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
@@ -149,9 +153,10 @@ its login needs `SELECT` on:
 2. `checkout_sell_offer_pages`, `checkout_marketplace_seller_options`, `checkout_seller_accounts` and
    `checkout_buyer_offer_standing`.
 3. `checkout_session_pages`, `checkout_payment_summary_pages` and `checkout_payment_affordance_pages`.
-4. `checkout_cart_line_pages`, `checkout_cart_claims`, `checkout_catalog_items` and
+4. `checkout_supply_items`, `checkout_supply_locations` and `checkout_supply_holds`.
+5. `checkout_cart_line_pages`, `checkout_cart_claims`, `checkout_catalog_items` and
    `checkout_catalog_item_pictures`.
-5. `event_projection_blocked_streams`, `event_projection_group_generations`,
+6. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
    `event_subscription_checkpoints`.
@@ -162,7 +167,7 @@ To make changes it needs besides:
 2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
 3. `DELETE` on `checkout_sell_list_line_pages`.
 
-Three things are worked out by the code of other contexts, over the databases of those contexts and with the
+Four things are worked out by the code of other contexts, over the databases of those contexts and with the
 access their READMEs list, even where the environment does not name them:
 
 1. A preview, by [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#what-checkout-asks).
@@ -171,6 +176,9 @@ access their READMEs list, even where the environment does not name them:
 3. The release of a hold, by
    [Inventory](../../../../../inventory/features/inventory-items/api/inventory-api/README.md). It writes to
    Inventory and settles in Marketplace.
+4. What a sale to an offer comes to, by
+   [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
+   from Commercial Terms and Identity.
 
 ## What it refuses and what it keeps
 
@@ -224,12 +232,16 @@ access their READMEs list, even where the environment does not name them:
     another context's the TypeScript route says 400. Where a hold may or may not be gone, both say 400.
 18. What a cart costs delivered is asked for 3 seconds. After that the cart is told with `quote-timeout`. No
     refusal of Ordering or Payments fails the read: the answer says what is missing.
+19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
+    The TypeScript route tells the seller the error itself. An offer that a product could be sold to is left out
+    then, on both.
 
 ## Proof
 
 `native-checkout-parity.test.ts` and, for what changes a cart, a Sell List or a checkout,
 `native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts`,
-`native-checkout-session-parity.test.ts` and `native-checkout-entry-parity.test.ts` in
+`native-checkout-session-parity.test.ts` and `native-checkout-entry-parity.test.ts`, and for what a Sell List
+comes to `native-checkout-review-parity.test.ts`, in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for
