@@ -6,24 +6,26 @@ The Terms of Service is one tenant of the public policy registry (`features/poli
 
 ## Current posture
 
-The checked-in `v1` artifact is intentionally marked `counsel-review-required`. Its required subject taxonomy, stable link, locale, consent key, version, and original counsel-ready draft wording for every subject (10 wallet subjects plus the full marketplace taxonomy, #5686) are implemented; its effective timestamp, counsel approval reference, and reviewed rollout jurisdictions or product limits are intentionally unset, and every subject remains `counsel-required` rather than `counsel-approved`. The visible page labels every subject as requiring counsel-approved language and does not represent the draft as effective terms.
+The checked-in `v2` artifact is approved by the owner under [Todd's interim decision](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-6115402920), for use before general availability only, and is on `/terms` to read. No lawyer's review is recorded, so its sections are `owner-approved`, `ownerApprovalReference` names the decision and `counselApprovalReference` stays `null`. Its status is `approved-not-in-effect` and it has no effective date: the page says the version is not in effect, `consentActivatable` is `false`, and no Consent Activation Authority is active. `v1` was a draft and never took effect. Old recorded consents to `v1` do not count for `v2`, because acceptance matches the exact version.
 
-Qualified counsel must review the actual launch jurisdictions and wallet purchase/payout capabilities, including prepaid access, money transmission, stored value, unclaimed property, consumer notice and error resolution, and state-specific cash-refund implications. Store the resulting non-privileged approval reference in the artifact metadata; do not commit privileged advice.
+`v2` states what the product does today. Where a point was open, the text takes the cautious reading, and that section's `reviewManifest.openQuestions` starts with "Cautious default for v2". Questions only counsel can answer are shown on the page as unresolved.
+
+Before general availability, qualified counsel must review the actual launch jurisdictions and wallet purchase/payout capabilities, including prepaid access, money transmission, stored value, unclaimed property, consumer notice and error resolution, and state-specific cash-refund implications. Store the resulting non-privileged approval reference in the artifact metadata; do not commit privileged advice. The liability cap follows [Todd's decision](https://github.com/chase-sets/chase-sets/issues/4388#issuecomment-6125484645).
 
 ## Publication procedure
 
 Use the shared [Legal Corpus Publication runbook](../../../docs/runbooks/legal-corpus-publication.md) for the document revision, authenticated activation, readback and rollback path. Saving a policy document is not activation. These mechanics do not supply counsel approval or an authenticated display-and-affirmation journey.
 
-1. Replace each subject placeholder with the counsel-approved wording without changing Settlement product truth silently.
-2. Record `counsel-approved` on every rendered operative section, including additional sections, and add the external approval reference.
-3. Record the reviewed rollout jurisdictions or product limits and an ISO effective timestamp.
-4. Change the artifact publication status to `published`, regenerate the `@chase-sets/public-docs` metadata contract with the corpus compile script, and activate the same version through Identity's `identity.terms-of-service-active-version` policy.
-5. Run the Public Presence and Identity suites, the public-copy launch audit in launch mode, script tests, and static checks before production promotion.
+1. Resolve every subject placeholder in the exact approved version without changing Settlement product truth silently. An approved text with a placeholder is refused.
+2. Record who approved it on every rendered operative section, including additional sections: `owner-approved` with `ownerApprovalReference`, before general availability only, or `counsel-approved` with `counselApprovalReference`.
+3. Record the reviewed rollout jurisdictions or product limits. Leave `effectiveAt` as `null`.
+4. Change the artifact publication status to `approved-not-in-effect`, regenerate the `@chase-sets/public-docs` metadata contract with the corpus compile script, and run the Public Presence and Identity suites, the public-copy launch audit, script tests, and static checks before production promotion.
+5. Verify the deployed page. Putting the text into effect is a separate release and activation, with its own conditions in the shared runbook. Activation uses the same version through Identity's `identity.terms-of-service-active-version` policy.
 
 If counsel requires a product behavior change, keep the artifact non-effective and create a fixed-scope issue in the behavior-owning bounded context. Do not reshape Settlement behavior inside Public Presence policy copy.
 
 ## Launch and change guard
 
-`evaluateTermsOfServicePublicationReadiness` rejects missing subjects, unreviewed copy, a non-published status, a missing or invalid effective timestamp, a placeholder approval reference, and an empty rollout-scope record. The deployed public-copy audit independently reads `/terms` machine metadata and rejects launch mode unless the canonical key, canonical version, published status, and effective timestamp are present.
+`evaluateTermsOfServicePublicationReadiness` rejects missing subjects, unreviewed copy, a non-published status, a missing or invalid effective timestamp, a missing or placeholder reference for the kind of approval recorded, and an empty rollout-scope record. The deployed public-copy audit independently reads `/terms` machine metadata and rejects launch mode unless the canonical key, canonical version, published status, and effective timestamp are present.
 
 A material revision receives a new monotonically increasing `vN` artifact. Historical versions remain immutable in git history; publication and Identity activation use the same generated metadata so the consent gate cannot drift from the linked public artifact.

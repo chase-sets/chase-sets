@@ -194,11 +194,13 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
+ "opentelemetry",
  "ryu-js",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -505,6 +507,7 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
+ "unicode-normalization",
  "url",
 ]
 
@@ -1345,6 +1348,15 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "chase-sets-commercial-terms-public-fee-windows"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "ryu-js",
+ "serde_json",
 ]
 
 [[package]]
@@ -2537,6 +2549,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-public-gallery"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-review-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -2923,6 +2944,29 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-payments-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-payment-outcome-runner",
+ "chase-sets-payments-refund-effect-runner",
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
+ "futures-util",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
  "url",
 ]
 
@@ -3315,11 +3359,11 @@ dependencies = [
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-payments-account-risk-runner",
+ "chase-sets-payments-api",
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-dispute-submission-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-payments-payment-email-runner",
- "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-payment-runner",
  "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-refund-email-runner",
@@ -3396,6 +3440,18 @@ dependencies = [
  "tracing",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "chase-sets-policy-documents"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

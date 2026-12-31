@@ -67,7 +67,7 @@ const sampleValues = {
       enabled: true,
       kind: "job",
       replicas: 1,
-      command: "pnpm --filter @chase-sets/app-platform-api run bootstrap:production",
+      command: "node --enable-source-maps deployables/platform-api/dist/bootstrap.js",
       env: [{ name: "STRIPE_SECRET_KEY", secret: true, secretKey: "STRIPE_SECRET_KEY" }],
       resources: {},
       topologySpreadConstraints: [],

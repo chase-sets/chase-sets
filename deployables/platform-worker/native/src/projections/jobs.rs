@@ -44,7 +44,7 @@ use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
 use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
 use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
-use chase_sets_payments_payment_outcome_runner::postgres as payments;
+use chase_sets_payments_api::reconciliation as payments;
 use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
 use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
 use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;

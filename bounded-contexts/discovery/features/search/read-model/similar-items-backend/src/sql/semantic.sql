@@ -5,5 +5,5 @@ SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, i
 FROM public.discovery_similar_items_reader
 WHERE catalog_item_id <> $2
   AND search_embedding IS NOT NULL
-ORDER BY search_embedding <#> $1::halfvec(1024), title ASC, catalog_item_id ASC
+ORDER BY search_embedding <#> $1::halfvec(1024)
 LIMIT $5

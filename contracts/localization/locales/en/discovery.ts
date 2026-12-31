@@ -36,6 +36,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.api.route.forbidden": "You do not have permission to view seller details.",
   "discovery.features.itemDetail.api.route.item.not.found": "Item not found.",
   "discovery.features.search.api.route.card.variants.count": "Ask for the printings of 1 to 250 items.",
+  "discovery.features.search.api.route.card.sets.count": "Ask for the sets of 1 to 50 items.",
   "discovery.features.itemDetail.domain.productResolution.catalog.item.id.is.required": "Catalog item id is required.",
   "discovery.features.itemDetail.domain.productResolution.selection.is.not.allowed.for.this":
     "Selection is not allowed for this catalog item.",
