@@ -289,18 +289,7 @@ impl Wallet {
     /// set aside in the open lots, and available balance less what holds reserve of
     /// it, which money owed lowers.
     pub fn spendable(&self) -> String {
-        format_cents(self.spendable_cents())
-    }
-
-    pub(super) fn spendable_cents(&self) -> i64 {
-        (self.open_lots() + self.available - self.held).max(0)
-    }
-
-    /// What a new hold of this amount reserves of the lots. None when that is nothing.
-    pub(super) fn draw_unreserved(&self, cents: i64) -> Result<Option<Value>, Stop> {
-        let portions = self.draw(cents, &[], cents);
-        let some = (!portions.is_empty()).then(|| written(&portions));
-        some.transpose()
+        format_cents((self.open_lots() + self.available - self.held).max(0))
     }
 
     /// The portions an entry moves, and what they are of. The rest of its amount is
