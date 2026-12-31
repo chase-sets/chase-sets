@@ -80,6 +80,17 @@ impl fmt::Debug for Hidden {
     }
 }
 
+/// The small deposits its buyer has to confirm before a bank account pays (`ProcessorBankDepositConfirmation`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deposits {
+    /// `amounts` or `descriptor-code`.
+    pub kind: &'static str,
+    /// When they should be at the bank, in seconds.
+    pub arrive: Option<f64>,
+    /// Where the buyer confirms them.
+    pub url: Hidden,
+}
+
 /// Who bears a dispute of a payment, by its 3-D Secure check
 /// (`ProcessorLiabilityShiftOutcome`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +126,25 @@ impl Stripe {
             Some(intent) => self.borne(standing, intent).await,
             None => Ok(standing),
         }
+    }
+
+    /// `standing`, with the deposits Stripe waits for its buyer to confirm.
+    pub async fn standing_and_deposits(
+        &self,
+        reference: &str,
+    ) -> Result<Option<(Payment, Option<Deposits>)>, Error> {
+        let Some(both) = self.both(reference).await? else {
+            return Ok(None);
+        };
+        let Some(standing) = both.payment()? else {
+            return Ok(None);
+        };
+        let Some(intent) = &both.intent else {
+            return Ok(Some((standing, None)));
+        };
+        let deposits = deposits(intent)?;
+        let standing = self.borne(Some(standing), intent).await?;
+        Ok(standing.map(|standing| (standing, deposits)))
     }
 
     /// Whether the payment intent or Checkout Session `reference` can still be completed.
@@ -336,8 +366,12 @@ impl Stripe {
         Ok(self.client.post(self.at(path)?).header(CONTENT_TYPE, FORM))
     }
 
-    /// The address of a path under `/v1`, whose every part is one segment.
     fn at(&self, path: &[&str]) -> Result<Url, Error> {
+        self.address(&[&["v1"], path].concat())
+    }
+
+    /// The address of a path whose every part is one segment.
+    pub(crate) fn address(&self, path: &[&str]) -> Result<Url, Error> {
         if path.iter().any(|part| matches!(*part, "" | "." | "..")) {
             return Err(Error::Unreadable);
         }
@@ -345,7 +379,6 @@ impl Stripe {
         url.path_segments_mut()
             .map_err(|()| Error::Unreadable)?
             .pop_if_empty()
-            .push("v1")
             .extend(path);
         Ok(url)
     }
@@ -402,6 +435,33 @@ impl Both {
     }
 }
 
+/// Whether an address is one a buyer may be sent to.
+fn is_secure(url: &&str) -> bool {
+    let scheme = url.get(..8);
+    scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+}
+
+/// `bankDepositAction`
+fn deposits(intent: &Value) -> Result<Option<Deposits>, Error> {
+    let action = &intent["next_action"];
+    if intent["status"] != "requires_action" || action["type"] != "verify_with_microdeposits" {
+        return Ok(None);
+    }
+    let told = &action["verify_with_microdeposits"];
+    let url = text(told, "hosted_verification_url")?.filter(is_secure);
+    let Some(url) = hidden(url) else {
+        return Ok(None);
+    };
+    Ok(Some(Deposits {
+        kind: match told["microdeposit_type"].as_str() {
+            Some("descriptor_code") => "descriptor-code",
+            _ => "amounts",
+        },
+        arrive: told["arrival_date"].as_f64().filter(|at| *at > 0.0),
+        url,
+    }))
+}
+
 /// `mapPaymentIntentReconciliationResult`. None for anything but a payment intent.
 pub(crate) fn payment(intent: &Value) -> Result<Option<Payment>, Error> {
     if !intent.is_object() {
@@ -428,11 +488,7 @@ pub(crate) fn payment(intent: &Value) -> Result<Option<Payment>, Error> {
         Outcome::Captured => "amount_received",
         _ => "amount",
     };
-    let secure = |url: &&str| {
-        let scheme = url.get(..8);
-        scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
-    };
-    let next = text(&intent["next_action"]["redirect_to_url"], "url")?.filter(secure);
+    let next = text(&intent["next_action"]["redirect_to_url"], "url")?.filter(is_secure);
     Ok(Some(Payment {
         kind: Kind::Intent,
         reference: reference.to_owned(),

@@ -49,6 +49,72 @@ async fn a_payment_says_how_its_buyer_goes_on_and_why_it_failed() {
     }
 }
 
+#[tokio::test]
+async fn a_payment_by_bank_says_which_deposits_its_buyer_confirms() {
+    let url = "https://bank.example.test/deposits";
+    let waits = |more: Value| {
+        let mut told = json!({
+            "arrival_date": 1_798_761_600,
+            "hosted_verification_url": format!(" {url} "),
+            "microdeposit_type": "descriptor_code",
+        });
+        let more = more.as_object().unwrap().clone();
+        told.as_object_mut().unwrap().extend(more);
+        let kind = "verify_with_microdeposits";
+        json!({ "status": "requires_action", "next_action": { "type": kind, kind: told } })
+    };
+    let right = |kind, arrive| {
+        let url = Hidden(url.to_owned());
+        Some(Deposits { kind, arrive, url })
+    };
+    let at = Some(1_798_761_600.0);
+    let mut captured = waits(json!({}));
+    captured["status"] = json!("succeeded");
+    let mut card = waits(json!({}));
+    card["next_action"]["type"] = json!("use_stripe_sdk");
+    for (more, expected) in [
+        (waits(json!({})), right("descriptor-code", at)),
+        (
+            waits(json!({ "microdeposit_type": "amounts" })),
+            right("amounts", at),
+        ),
+        (
+            waits(json!({ "microdeposit_type": null })),
+            right("amounts", at),
+        ),
+        (
+            waits(json!({ "arrival_date": 0 })),
+            right("descriptor-code", None),
+        ),
+        (
+            waits(json!({ "arrival_date": "1" })),
+            right("descriptor-code", None),
+        ),
+        (
+            waits(json!({ "hosted_verification_url": "http://bank.example.test" })),
+            None,
+        ),
+        (waits(json!({ "hosted_verification_url": null })), None),
+        (captured, None),
+        (card, None),
+        (json!({}), None),
+    ] {
+        let ask = async |s: &Stripe| s.standing_and_deposits("pi_1").await;
+        let (told, requests) = asking(&[ok(intent(more.clone()))], ask).await;
+        let (payment, deposits) = told.unwrap().unwrap();
+        assert_eq!(payment.payment_id.as_deref(), Some("pay_1"));
+        assert_eq!(deposits, expected, "{more}");
+        assert!(!format!("{deposits:?}").contains("bank.example.test"));
+        assert_eq!(parts(&requests[0]).0, "GET /v1/payment_intents/pi_1");
+    }
+    // Those of the payment within a session count, and a session without one has none.
+    let ask = async |s: &Stripe| s.standing_and_deposits("cs_test_1").await;
+    let within = session(json!({ "payment_intent": "pi_1" }));
+    let (told, _) = asking(&[ok(within), ok(intent(waits(json!({}))))], ask).await;
+    assert_eq!(told.unwrap().unwrap().1, right("descriptor-code", at));
+    let (told, _) = asking(&[ok(session(json!({})))], ask).await;
+    assert_eq!(told.unwrap().unwrap().1, None);
+}
 pub(super) fn session(more: Value) -> Value {
     let mut session = json!({
         "id": "cs_test_1",
