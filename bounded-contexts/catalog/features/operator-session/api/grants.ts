@@ -51,6 +51,11 @@ function grantsCatalogManage(
     resolveRolePermissions(decision.roleKey).includes("catalog.manage")
   );
 }
+function authorityDecisionUnavailable(decision: unknown): boolean {
+  if (!decision || typeof decision !== "object") return true;
+  const kind = (decision as { kind?: unknown }).kind;
+  return kind !== "granted" && kind !== "denied";
+}
 
 export type OperatorObservationRecorders = Readonly<{
   tcgplayerSetNames?: TcgplayerSetNameObservationRecorder;
@@ -126,7 +131,8 @@ export function createOperatorSessionGrants(
       if (decision?.kind === "denied" && decision.reason === "authority-unavailable") {
         throw authorityUnavailable();
       }
-      if (!decision || !grantsCatalogManage(decision)) {
+      if (authorityDecisionUnavailable(decision)) throw authorityUnavailable();
+      if (!grantsCatalogManage(decision)) {
         await revokeForLostAuthority(bound, grant.id, hash);
         throw authorityLost();
       }
@@ -220,9 +226,13 @@ export function createOperatorSessionGrants(
               if (!catalogOperatorAuthority?.forActor) throw new Error("catalog-operator-authority-unavailable");
               authority = await catalogOperatorAuthority.forActor(actor);
             } catch {
-              throw new OperatorSessionRequestError("forbidden", 403);
+              throw authorityUnavailable();
             }
-            if (!authority || !grantsCatalogManage(authority)) throw new OperatorSessionRequestError("forbidden", 403);
+            if (authorityDecisionUnavailable(authority)) throw authorityUnavailable();
+            if (authority.kind === "denied" && authority.reason === "authority-unavailable") {
+              throw authorityUnavailable();
+            }
+            if (!grantsCatalogManage(authority)) throw new OperatorSessionRequestError("forbidden", 403);
             const bearer = randomBytes(32).toString("base64url");
             return withPgTransaction(bound, async (db) => {
               await revoke(db, "replaced");

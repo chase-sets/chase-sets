@@ -67,7 +67,7 @@ it("does not treat an absent or throwing catalog authority as a mint grant", asy
       catalogOperatorAuthority ? { ...catalogOperatorAuthority, forGrantCreator: vi.fn() } : undefined,
     );
     const response = await services.execute("mint", request(), actor);
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(503);
     expect(fake.state.inserts).toBe(0);
     expect(fake.state.revokeUpdates).toBe(0);
   }
