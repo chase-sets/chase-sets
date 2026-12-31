@@ -107,6 +107,18 @@ describe("the host's schedule of its jobs", () => {
     ]);
   });
 
+  it("fails only the job whose reply it cannot read", () => {
+    const { connection, loop, observer, onError, onRan, say } = started();
+    say({ event: "began", job: "one" });
+    say({ event: "began", job: "two" });
+    say({ event: "ended", job: "one", token: "7", reply: "ran 1 2 0", runMs: 1 });
+    const error = new Error(PROJECTION_HOST_UNAVAILABLE);
+    expect(onError.mock.calls).toEqual([[error, { name: "one", kind: "job" }]]);
+    expect(observer.runnerFailed.mock.calls).toEqual([[{ ...lease("one", "7"), error }]]);
+    expect(onRan).not.toHaveBeenCalled();
+    expect([connection.told, loop.status().activeRunnerCount]).toEqual([[], 1]);
+  });
+
   it("says when the host cannot read which jobs are due, and goes on when a report throws", () => {
     const { connection, onDue, onRan, say } = started();
     say({ event: "due", read: false });
@@ -123,7 +135,6 @@ describe("the host's schedule of its jobs", () => {
     ["a line that is no event", "null"],
     ["an event it does not know", { event: "paused", job: "one" }],
     ["a job it did not name", { event: "began", job: "three" }],
-    ["a reply it cannot read", { event: "ended", job: "one", token: "7", reply: "ran", runMs: 1 }],
   ])("hangs up on %s", (_, line) => {
     const { connection, say } = started();
     say(line);

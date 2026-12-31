@@ -24,6 +24,9 @@ struct Fake {
     statuses: RefCell<Vec<Status>>,
     asked: RefCell<Vec<&'static str>>,
     reply: RefCell<Option<Result<&'static str, Cause>>>,
+    /// The control plane's one connection, and how long a look at what is due has it.
+    connection: tokio::sync::Mutex<()>,
+    looks: Cell<Duration>,
     /// How long a job takes, its wait for a turn with it.
     takes: Cell<Duration>,
 }
@@ -52,10 +55,12 @@ impl WorkerLeaseStore for Fake {
 
     async fn renew(&self, _: &str, _: [&str; 2], fence: i64, _: &str) -> Result<u64, Failure> {
         assert_eq!(fence, 7);
+        let _connection = self.connection.lock().await;
         Ok(u64::from(!self.loses.get()))
     }
 
     async fn release(&self, _: &str, [name, _]: [&str; 2], _: i64) -> Result<(), Failure> {
+        let _connection = self.connection.lock().await;
         self.held.borrow_mut().retain(|held| held != name);
         Ok(())
     }
@@ -70,6 +75,8 @@ impl World for Fake {
 
     async fn due(&self, _: &str, jobs: &[(&str, &str)]) -> Result<Vec<usize>, Failure> {
         self.reads.set(self.reads.get() + 1);
+        let _connection = self.connection.lock().await;
+        sleep(self.looks.get()).await;
         if self.unreadable.get() {
             return Err(Cause::Connect.into());
         }
@@ -372,6 +379,22 @@ async fn a_job_that_waits_for_its_turn_when_the_schedule_ends_is_called_off() {
     assert_eq!(began.elapsed(), Duration::from_secs(20));
     assert_eq!(lines.last().unwrap()["reply"], "contended");
     assert_eq!(fake.statuses.borrow().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_during_a_look_leaves_the_connection_to_the_jobs_under_way() {
+    let fake = Fake::default();
+    fake.due.replace(vec![HOURLY]);
+    fake.takes.set(Duration::from_secs(20));
+    let stopped = during(&fake, async || {
+        seconds(0.5).await;
+        fake.looks.set(Duration::from_secs(3));
+        seconds(1.5).await;
+        assert!(fake.connection.try_lock().is_err());
+    });
+    // Its lease is renewed after 10 s and given back at the end.
+    let ended = timeout(Duration::from_secs(60), stopped).await;
+    assert!(ended.is_ok(), "the look kept the connection");
 }
 
 #[test]

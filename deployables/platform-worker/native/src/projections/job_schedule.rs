@@ -357,7 +357,7 @@ impl<'r, W: World> Schedule<'r, W> {
     async fn run(&self, stop: impl Future<Output = ()>) {
         let mut stop = pin!(stop);
         let mut running: Vec<Running<'_>> = Vec::new();
-        let mut look = pin!(self.look(Duration::ZERO));
+        let mut look = Box::pin(self.look(Duration::ZERO));
         let mut unread = 0;
         let mut looked = self.began;
         loop {
@@ -393,6 +393,8 @@ impl<'r, W: World> Schedule<'r, W> {
                 }
             }
         }
+        // A read that is cut off here must not keep the connection from the leases' renewals.
+        drop(look);
         self.stopped.set(true);
         for turn in self.turns.iter().filter(|turn| turn.active.get()) {
             turn.job.called_off.set(true);

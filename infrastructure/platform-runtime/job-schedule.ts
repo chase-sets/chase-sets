@@ -91,8 +91,14 @@ export function createNativeJobSchedule(
         active.add(job);
         return;
       case "ended": {
-        const reply = parseJobReply(String(event.reply) + "\n");
         active.delete(job);
+        let reply: JobReply;
+        try {
+          reply = parseJobReply(String(event.reply) + "\n");
+        } catch {
+          // As where this worker asks for the job: only that one has failed.
+          return fail(job, PROJECTION_HOST_UNAVAILABLE, event.token);
+        }
         if (reply.kind === "ran") tell(() => input.onRan(job, reply, Number(event.runMs)));
         return tell(() =>
           input.observer?.runnerCompleted?.({
