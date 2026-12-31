@@ -16,6 +16,7 @@ use crate::{
     ship_to::{self, ShipTo},
     shipments::{self, Side},
     unshipped,
+    webhook::{self, Secret},
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount,
@@ -70,6 +71,8 @@ const RECONCILE: &str =
 const SUPPORT: &str = "/api/marketplace/operations/seller-shipping-support";
 const SUPPORT_OF: &str = "/api/marketplace/operations/accounts/{accountId}/seller-shipping-support";
 const UNSHIPPED: &str = "/api/marketplace/operations/accounts/{accountId}/unshipped-orders";
+/// Where EasyPost reports.
+const REPORTS: &str = "/api/fulfillment/provider/postage/webhooks";
 
 const CATALOG: &str = "catalog";
 const CHANNELS: &str = "channels";
@@ -237,6 +240,14 @@ pub static CONTEXT: Context = Context {
             rule(EXPECTED, TAKE_IN, INTAKE_WORDS, Waits::All),
             intake_change(CORRECTIONS),
             intake_change(RECONCILE),
+            // Its signature says who sends it.
+            Rule {
+                method: Method::POST,
+                path: REPORTS,
+                access: Access::Open,
+                refusals: NO_WORDS,
+                waits: Waits::None,
+            },
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -258,7 +269,13 @@ pub static CONTEXT: Context = Context {
     // For the cards and the places a pick list names, the orders a channel shows, who is an operator,
     // the postage policy in force, and the wallet that a label which is not bought gives its money back to.
     reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING, SETTLEMENT],
-    settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE, LIVE_LABELS],
+    settings: &[
+        EASYPOST_KEY,
+        EASYPOST_MODE,
+        EASYPOST_BASE,
+        EASYPOST_SECRET,
+        LIVE_LABELS,
+    ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -266,6 +283,8 @@ pub static CONTEXT: Context = Context {
 const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
 const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
 const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+/// What the carrier signs its reports with. Nothing says it either.
+const EASYPOST_SECRET: Setting = optional("EASYPOST_WEBHOOK_SECRET");
 /// Whether labels for channel orders that cost money are sold here.
 const LIVE_LABELS: Setting = optional("CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED");
 
@@ -292,6 +311,8 @@ struct Routes {
     db: Pool,
     /// The account that labels are bought with, where this host has it.
     easypost: Option<EasyPost>,
+    /// What that account's reports are signed with, where this host has it.
+    secret: Option<Secret>,
     /// Labels for channel orders are sold with a real account too.
     is_live: bool,
     ordering: Pool,
@@ -305,6 +326,7 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             easypost: account(|setting| hosted.setting(setting.name)),
+            secret: hosted.setting(EASYPOST_SECRET.name).and_then(Secret::new),
             is_live: is_on(hosted.setting(LIVE_LABELS.name)),
             ordering: hosted.database(ORDERING),
             identity: hosted.database(IDENTITY),
@@ -383,6 +405,10 @@ impl Routes {
             RECOVERY => return self.recovery(call).await,
             CORRECTIONS => return intake::correct(&self.db, call).await,
             RECONCILE => return intake::reconcile(&self.db, call).await,
+            REPORTS => {
+                let secret = self.easypost.as_ref().and(self.secret.as_ref());
+                return webhook::hear(&self.db, secret, REPORTS, call).await;
+            }
             _ if !is_read => return self.change(rule, call).await,
             _ => {}
         }

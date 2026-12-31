@@ -4,6 +4,7 @@
 
 mod actions;
 mod batches;
+mod carrier_events;
 mod changes;
 mod channel_labels;
 mod command_center;
@@ -36,6 +37,7 @@ mod setup;
 mod ship_to;
 mod shipments;
 mod unshipped;
+mod webhook;
 
 pub use routes::CONTEXT;
 

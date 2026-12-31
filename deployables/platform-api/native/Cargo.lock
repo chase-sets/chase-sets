@@ -787,9 +787,11 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-easypost",
  "chase-sets-event-store",
+ "chase-sets-fulfillment-carrier-event-retry-runner",
  "chase-sets-fulfillment-order-observation-runner",
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
  "chase-sets-projection-runner",
  "futures-util",
  "getrandom 0.4.4",
@@ -803,6 +805,17 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-carrier-event-retry-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -841,6 +854,15 @@ dependencies = [
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-return-label-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
  "serde_json",
 ]
 

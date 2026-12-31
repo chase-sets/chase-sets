@@ -9,9 +9,11 @@ base64 = "0.23"
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-easypost = { path = "../../../../../../infrastructure/easypost-postage/native" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-fulfillment-carrier-event-retry-runner = { path = "../carrier-event-retry-runner" }
 chase-sets-fulfillment-order-observation-runner = { path = "../../../channel-fulfillment/integrations/order-observation-runner" }
 chase-sets-fulfillment-order-source-runner = { path = "../../integrations/source/order-source-runner" }
 chase-sets-fulfillment-postage-operation-runner = { path = "../postage-operation-runner", features = ["easypost"] }
+chase-sets-fulfillment-return-label-runner = { path = "../../../return-shipments/api/return-label-runner" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
