@@ -214,7 +214,9 @@ fn declined(error: &Value) -> Option<Declined> {
             .as_str()
             .filter(|code| is_code(code))
             .map(str::to_owned),
-        message: message.map_or_else(|| Error::Refused(402).to_string(), str::to_owned),
+        message: message
+            .unwrap_or("Stripe request failed with status 402.")
+            .to_owned(),
     })
 }
 
