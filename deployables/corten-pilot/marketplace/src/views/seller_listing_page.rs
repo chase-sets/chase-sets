@@ -900,7 +900,7 @@ fn NamePhotos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, photos: &'a 
     let unmatched: Vec<_> = photos.iter().enumerate().filter(|(_, photo)| !matched(photo)).collect();
     let only = needed.len() == 1 && unmatched.len() == 1;
     let said = |photo: &str, slot: &str| format!("{photo}={slot}");
-    let chosen = |value: &str| match &screen.edits.photo_views {
+    let chosen = move |value: &str| match &screen.edits.photo_views {
         Some(sent) => sent.iter().any(|sent| sent == value),
         None => only,
     };

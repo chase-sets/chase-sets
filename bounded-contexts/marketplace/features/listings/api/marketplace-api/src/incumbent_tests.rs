@@ -236,7 +236,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "export function listingErrorResponse(",
             "\n}\n",
-            0x3433_8663_58a0_66ba,
+            0x9e25_8cd3_91eb_d9d8,
         ),
         (
             QUERIES,
@@ -1404,7 +1404,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0x1b8e_66c7_e602_aa8b,
+            0x3d91_d753_7d74_cb38,
         ),
         (
             RUNTIME,
