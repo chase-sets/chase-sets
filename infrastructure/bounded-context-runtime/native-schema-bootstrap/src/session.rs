@@ -103,10 +103,11 @@ impl Session {
             let _ = driver.await;
         });
         let session = Self { client, driver };
-        let patience = patience.as_millis();
+        // The shorter one says that a lock was in the way, which the other would hide.
+        let (lock, patience) = (patience.as_millis() / 2, patience.as_millis());
         let sql = format!(
             "SET default_transaction_read_only TO on;
-SET lock_timeout TO '{patience}ms';
+SET lock_timeout TO '{lock}ms';
 SET statement_timeout TO '{patience}ms'"
         );
         session.execute(&sql).await.map_err(Unopened::Sql)?;

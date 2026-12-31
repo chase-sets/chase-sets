@@ -256,7 +256,7 @@ impl std::error::Error for Failure {}
 
 /// Looks at every database and changes none: the server refuses each write of these sessions, and they hold nothing
 /// once a short read is done. `tell` gets one answer for each database, also after one that could not be read.
-/// `patience` is for each statement.
+/// `patience` is for each statement, and half of it for a lock.
 pub async fn look(
     schema: &Schema,
     url_of: impl Fn(&str) -> Option<String>,

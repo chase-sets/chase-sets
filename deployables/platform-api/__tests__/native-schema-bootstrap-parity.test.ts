@@ -547,7 +547,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
         BEGIN
           IF NEW.migration_id = ANY(TG_ARGV) AND NOT EXISTS (
             SELECT FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'relation' AND granted
-              AND relation = 'event_store_events'::regclass AND mode = 'ShareLock'
+              AND relation = to_regclass('event_store_events') AND mode = 'ShareLock'
           ) THEN RAISE EXCEPTION 'an event could be stored during %', NEW.migration_id; END IF;
           RETURN NEW;
         END $$`);
