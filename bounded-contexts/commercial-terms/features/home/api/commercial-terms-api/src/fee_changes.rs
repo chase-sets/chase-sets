@@ -11,7 +11,7 @@ use serde_json::{Map, Number, Value, json};
 const ANY: &str = "any";
 pub const NOT_ANY: &str = "Authenticity fee band category must be \"any\".";
 
-const fn schema(policy: Policy) -> &'static str {
+pub(crate) const fn schema(policy: Policy) -> &'static str {
     match policy {
         Policy::Checkout => {
             "{ enabledJurisdictions: string[], base: { percentageBps, fixedAmount }, methodAdjustments: [{ paymentMethodCategory, percentageBpsDelta, fixedAmountDelta }] }"
@@ -19,7 +19,9 @@ const fn schema(policy: Policy) -> &'static str {
         Policy::Authenticity => {
             "{ optInThresholdAmount: string, bands: [{ minOrderValueAmount, category: \"any\", flatAmount, percentageBps, capAmount }] }"
         }
-        Policy::Marketplace => "",
+        Policy::Marketplace => {
+            "{ label, marketplaceSalesFeePercentageBps, marketplaceSalesFeeFixedAmount, marketplaceSalesFeeCapAmount, shippingAllowancePercentageBps }"
+        }
     }
 }
 
