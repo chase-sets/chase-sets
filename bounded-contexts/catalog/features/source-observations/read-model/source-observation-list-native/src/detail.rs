@@ -12,8 +12,8 @@ const DETAIL_SQL: &str = concat!(
     "FROM catalog_source_observations WHERE observation_id = $1",
 );
 
-const REDACTION_POLICY: &str =
-    include_str!("../../../domain/provider-data-redaction-patterns.json");
+/// The Catalog's own list, kept beside this crate because a host's image is built from crates alone.
+const REDACTION_POLICY: &str = include_str!("provider-data-redaction-patterns.json");
 static REDACTED_SEGMENTS: OnceLock<Option<Vec<String>>> = OnceLock::new();
 
 fn parse_redaction_policy(source: &str) -> Option<Vec<String>> {
@@ -146,6 +146,8 @@ mod tests {
     #[test]
     fn requires_both_groups_and_a_supported_nonempty_pattern_in_each() {
         assert!(parse_redaction_policy(REDACTION_POLICY).is_some());
+        let incumbent = include_str!("../../../domain/provider-data-redaction-patterns.json");
+        assert_eq!(REDACTION_POLICY, incumbent, "copy the TypeScript's list again");
         for invalid in [
             r#"{"sharedSensitivePathPatterns":["token"]}"#,
             r#"{"sharedSensitivePathPatterns":["token"],"providerControlledCommercePatterns":[]}"#,

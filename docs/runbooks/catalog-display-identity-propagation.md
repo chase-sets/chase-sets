@@ -47,6 +47,15 @@ After the display identities, the same pass takes up to 50 items and then up to 
 - Claim, recovery, and failure work as described above: a claim lasts 15 minutes, and a failed target retries after 1 to 256 minutes with no limit on attempts. Two things differ. There is no settle delay, and a new alias change clears the error and the attempts and makes the target due at once.
 - Health: `pending`, `running`, `completed`, `pendingWithError` and `latestFailureMessage` mean the same as under Health Checks. `oldestPendingAt` is when the unfinished target that has been left alone longest was last queued, tried or put back, so here a retry does move it.
 
+### On The Native Host
+
+A worker whose `WORKER_NATIVE_JOBS` lists `catalog.display-identity-recompute` hands the job to its native host. No environment lists it. The switch above still decides whether the job runs at all, and the rules above hold there too, except for these:
+
+- One transaction stores the new words or aliases, publishes them and closes the claim. A worker that loses its claim has therefore written nothing and does not queue the target again.
+- The log line is `Native scheduled job completed.` with the type `catalog.display-identity-recompute`. `due` is the number of targets the pass took, `ran` how many it finished and `acted` for how many of those it published something. A target that failed for the first time, or otherwise than before, has a line of its own.
+- While a projection holds the job, `due` is the number of projections that are not current and `ran` is 0. Which ones they are is in the projection entries of `/internal/workers/status`; `held` stays `null`.
+- The health of the queues in `/internal/workers/status` is the same for both runtimes.
+
 ### Turn It On
 
 Turning it on publishes everything already queued, not only new changes. Titles and subtitles change for buyers and sellers, public item addresses change (old ones redirect), and Discovery, Google Shopping, Marketplace, Inventory, Pricing and Collections all process the new facts. Queued alias changes are published as well, and Discovery adds those of items to search.
