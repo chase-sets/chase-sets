@@ -5,6 +5,7 @@
 use crate::{
     Line, PASS_LIMIT,
     reach::{Database, Reach},
+    telemetry,
 };
 use chase_sets_projection_runner::postgres::Error;
 use chase_sets_projection_schedule::{
@@ -90,9 +91,22 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
         self.run(work, |_, _, _| {}).await
     }
 
+    async fn run<T>(
+        &self,
+        work: impl Future<Output = Result<Option<T>, Error>>,
+        ended: impl FnOnce(&Guard<'_, L, D>, &Result<Option<T>, Error>, Duration),
+    ) -> Result<Option<T>, Error> {
+        let began = Instant::now();
+        let done = self.admitted(work, ended).await;
+        if let Err(error) = &done {
+            telemetry::unfinished(&self.asker, error, began.elapsed());
+        }
+        done
+    }
+
     /// Ok(None), as for work another worker has, when a database it uses refuses: that
     /// is no failure of this group, and it runs once the database answers.
-    async fn run<T>(
+    async fn admitted<T>(
         &self,
         work: impl Future<Output = Result<Option<T>, Error>>,
         ended: impl FnOnce(&Guard<'_, L, D>, &Result<Option<T>, Error>, Duration),

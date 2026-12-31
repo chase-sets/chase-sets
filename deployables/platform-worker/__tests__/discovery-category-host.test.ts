@@ -2019,6 +2019,35 @@ describe("Discovery category host configuration", () => {
     });
   });
 
+  it("tells the host how to send its log lines only when it is to send them", async () => {
+    const root = await socketRoot();
+    const { children, spawnProcess } = fakeSpawn();
+    const telemetry = {
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318",
+      OTEL_SERVICE_NAME: "platform-worker-native",
+    };
+    const start = async (told?: typeof telemetry) => {
+      const host = await startDiscoveryCategoryHost({
+        urls,
+        logger,
+        spawnProcess,
+        socketRoot: root,
+        buildFile: await buildFile(root),
+        environment: { ...telemetry, DEPLOYMENT_ENVIRONMENT: "production" },
+        ...(told ? { telemetry: told } : {}),
+      });
+      const stopping = host.stop();
+      children.at(-1)!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+      return children.at(-1)!.env;
+    };
+    const without = await start();
+    expect(Object.keys(without).filter((name) => name.startsWith("OTEL_"))).toEqual([]);
+    expect(Object.fromEntries(Object.entries(await start(telemetry)).filter(([name]) => !(name in without)))).toEqual(
+      telemetry,
+    );
+  });
+
   it("gives the host this worker's owner id and pooled control plane only with the schedule", async () => {
     const root = await socketRoot();
     const { children, spawnProcess } = fakeSpawn();
