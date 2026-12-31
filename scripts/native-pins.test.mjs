@@ -204,6 +204,14 @@ it.each([
   expect(run().output).toMatch(/\n {2}copy\.ts, from "export function total\("[\s\S]*2 pins read, 1 stale\./);
 });
 
+it("does not read a pin by a closure below it, or by a local name of an outer module", () => {
+  const closure = 'let of = |name: &str| part(RULES, &format!("export function {name}("), "\\n}\\n");';
+  write(TESTS, crate(`${PINS}\n(of("total"), ${TOTAL}),\n${closure}\nlet local = include_str!("../../rules.ts");`));
+  write("crate/src/incumbent_tests/more.rs", `(local, "export function total(", "\\n}\\n", ${TOTAL}),\n`);
+  commit();
+  expect(run().output).toContain("3 pins read, 0 stale.\nNot read: 2 hashes");
+});
+
 it("names a file whose unread hash belongs to a source of an outer module", () => {
   const inner = "crate/src/incumbent_tests/more.rs";
   write(inner, 'signed("other", 0x1111_2222_3333_4444);\n');

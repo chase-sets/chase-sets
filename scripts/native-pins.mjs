@@ -26,7 +26,7 @@ const PIN = new RegExp(
   "dg",
 );
 const CONSTANT = new RegExp(
-  String.raw`\b(?:const|static|let) (?<name>\w+)(?:: &(?:'static )?str)? =\s*(?<value>\w+!\(\s*"[^"]+"\s*,?\s*\)|${STRING})\s*;`,
+  String.raw`\b(?<kind>const|static|let) (?<name>\w+)(?:: &(?:'static )?str)? =\s*(?<value>\w+!\(\s*"[^"]+"\s*,?\s*\)|${STRING})\s*;`,
   "g",
 );
 // let method = |name: &str| part(STORE, &format!("async {name}("), "\n}\n");
@@ -96,8 +96,8 @@ function createReader(root) {
   };
   const constantsOf = (file) => {
     if (constants.has(file)) return constants.get(file);
-    const found = [...(read(file) ?? "").matchAll(CONSTANT)].map(({ groups: { name, value }, index }) => {
-      return { name, index, value: valueOf(file, value) };
+    const found = [...(read(file) ?? "").matchAll(CONSTANT)].map(({ groups: { kind, name, value }, index }) => {
+      return { name, index, local: kind === "let", value: valueOf(file, value) };
     });
     constants.set(file, found);
     return found;
@@ -110,12 +110,15 @@ function createReader(root) {
     const outer = names.filter((name) => name !== file && read(name) !== undefined);
     return top ? outer : outer.flatMap((module) => [module, ...outerModules(module)]);
   };
-  /** The one of that name above this place, since tests may each define their own, else a later one. */
+  /** The one of that name above this place, since tests may each define their own, else a later one that is not local. */
   const nearest = (found, name, index) =>
-    found.findLast((one) => one.name === name && one.index < index) ?? found.find((one) => one.name === name);
-  /** A constant of the file itself, else of the modules around it. */
+    found.findLast((one) => one.name === name && one.index < index) ??
+    found.find((one) => one.name === name && !one.local);
+  /** A constant of the file itself, else of the modules around it, whose local ones it cannot see. */
   const constant = (file, name, index) =>
-    [file, ...outerModules(file)].map((module) => nearest(constantsOf(module), name, index)?.value).find(Boolean);
+    [constantsOf(file), ...outerModules(file).map((module) => constantsOf(module).filter((one) => !one.local))]
+      .map((found) => nearest(found, name, index)?.value)
+      .find(Boolean);
   /** What an argument stands for: a text, or the file whose text it is. */
   const valueOf = (file, argument, index) => {
     if (argument.startsWith('"')) return { text: rustString(argument) };
@@ -134,7 +137,7 @@ function createReader(root) {
     }
     const closures = closed ? [...read(file).matchAll(CLOSURE)] : [];
     const closure = nearest(
-      closures.map((one) => ({ name: one.groups.name, index: one.index, ...one })),
+      closures.map((one) => ({ name: one.groups.name, index: one.index, local: true, ...one })),
       call,
       index,
     )?.groups;
