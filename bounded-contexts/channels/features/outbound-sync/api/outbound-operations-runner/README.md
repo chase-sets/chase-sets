@@ -25,6 +25,9 @@ provider's limits or of how often an export is asked for, so a pass may find not
    one, up to 10 seconds into the pass and at most 64 of them, and one that fails is left to
    the next pass. A clear-up that fails does not hold up the listings.
 2. The Live exports that are due are asked for, up to 15 seconds into the pass.
+   One is due ahead of its time while a change waits for what TCGplayer shows: one that nobody
+   could confirm, or one held since the listing's last change was moved to Live. At most one is
+   asked for in 30 minutes that way.
 3. Up to 20 seconds into the pass, one claim takes the operations that are due, one for each
    listing and no more than the provider's budget allows. Those held back by the kill switch,
    by an operator or by a seller who is switching over stay as they are.

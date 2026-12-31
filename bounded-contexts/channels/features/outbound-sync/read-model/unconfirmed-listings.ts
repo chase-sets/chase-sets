@@ -16,15 +16,29 @@ export const unconfirmedChanges = {
 /**
  * Whether a connection's Live inventory should be read before its next scheduled time: something is waiting for a
  * read, no newer one was asked for, and none was asked for recently. A failed read is tried again, no sooner than that.
+ *
+ * Two things wait for one: a change nobody could confirm, and a change of a listing whose last one was moved to Live
+ * after the newest read. Without that read nobody can tell what the listing now shows, so a sold copy would stay for
+ * sale. One read follows each move, whatever else holds the listing.
  */
 export function liveExportWantedSql(connectionId: string, at: string): string {
-  return `(EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
+  return `((EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
       WHERE waiting.connection_id = ${connectionId} AND waiting.blocked_operation_id IS NOT NULL
         AND waiting.blocked_reason = 'outcome-unknown'
         AND waiting.blocked_at <= ${at} - interval '${unconfirmedChanges.liveReadAfterSeconds} seconds'
         AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
           WHERE newer.connection_id = waiting.connection_id AND newer.status <> 'failed'
             AND newer.enqueued_at >= waiting.blocked_at + interval '${unconfirmedChanges.liveReadAfterSeconds} seconds'))
+    OR EXISTS (SELECT 1 FROM channel_outbound_operations AS held
+      JOIN channel_sync_run_rows AS moved ON moved.channel_listing_id = held.channel_listing_id
+        AND moved.member_kind <> 'refused'
+      JOIN channel_sync_runs AS run ON run.run_id = moved.run_id AND run.connection_id = held.connection_id
+        AND run.move_attempted_at IS NOT NULL
+      WHERE held.connection_id = ${connectionId} AND held.status = 'pending'
+        AND held.last_rejection_code = 'staged-liveSnapshot'
+        AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
+          WHERE newer.connection_id = held.connection_id AND newer.status <> 'failed'
+            AND newer.enqueued_at >= run.move_attempted_at)))
     AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS recent
       WHERE recent.connection_id = ${connectionId}
         AND recent.enqueued_at > ${at} - interval '${unconfirmedChanges.earlyExportEverySeconds} seconds'))`;
