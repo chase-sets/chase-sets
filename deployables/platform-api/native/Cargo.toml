@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 base64 = "0.22"
+chase-sets-agent-authorizations-api = { path = "../../../bounded-contexts/auth/support/ucp-support/agent-authorizations-api" }
 chase-sets-agent-documents-api = { path = "../../../infrastructure/platform-runtime/native-agent-documents" }
 chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-auth-api = { path = "../../../bounded-contexts/auth/support/runtime-support/auth-api" }

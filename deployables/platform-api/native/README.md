@@ -181,8 +181,9 @@ a context taken out takes its exceptions with it.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
-   in its place, and so has a context that reads the platform's own database, `control`. The mount
-   `operator-session` is no context either, and reads the Catalog's, as `catalog-promotions` does. Every
+   in its place, and so has a context that reads the platform's own database, `control`. The mounts
+   `operator-session` and `catalog-promotions`, which read the Catalog's, and `agent-authorizations`,
+   which has the platform's besides those of Auth, Identity and Marketplace, are no contexts either. Every
    connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
@@ -208,8 +209,8 @@ a context taken out takes its exceptions with it.
    TypeScript API. So an environment that sets the first for `platform-control` turns on the streams of its enabled
    contexts too, unless it sets the second to something else, for example `local`.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
-   the streams of callers who are not signed in are counted by their address. `agent-documents` and
-   `operator-session` believe a proxy's headers only where it is `true`. `REALTIME_CURSOR_SIGNING_SECRET`: where it is set, `/api/realtime` stays with the
+   the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
+   `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`. `REALTIME_CURSOR_SIGNING_SECRET`: where it is set, `/api/realtime` stays with the
    TypeScript API, since this host reads no signed cursor.
 10. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: with the setting before it, for the mount `agent-documents`, which
    is no context and has no database. Its
@@ -233,10 +234,13 @@ a context taken out takes its exceptions with it.
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
     turned off and there is no key, or a number that cannot be read. The TypeScript API without a key only
     compares words.
-14. The settings of the mount `notification-webhooks`, one of them a secret:
+14. `CHASE_SETS_MARKETPLACE_ORIGIN`, `UCP_OAUTH_*_TTL_MS` and `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_*`: the TypeScript API's
+    settings of the same names, for `agent-authorizations`. Its
+    [README](../../../bounded-contexts/auth/support/ucp-support/agent-authorizations-api/README.md) lists them.
+15. The settings of the mount `notification-webhooks`, one of them a secret:
    [README](../../../bounded-contexts/notifications/features/notification-center/api/notifications-api/README.md#webhooks).
    It uses the database of `notifications`. Its log and error texts hold only the names of settings.
-15. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+16. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 A route of an enabled context that point 7 or 13 leaves to the TypeScript API is named in a warning at the
@@ -295,8 +299,8 @@ What the host's login needs whichever context it answers. A context's own README
 1. In Auth, `SELECT` on `auth_identity_accounts`, `auth_identity_memberships`,
    `auth_identity_user_memberships`, `auth_identity_users`, `event_store_events`,
    `identity_guest_checkout_tokens` and `identity_session_tokens`.
-2. In Identity, `SELECT` on `identity_linked_platform_authorizations`, and with `agent-tools` or
-   `operator-session` on `event_store_events`.
+2. In Identity, `SELECT` on `identity_linked_platform_authorizations`, and with `agent-authorizations`,
+   `agent-tools` or `operator-session` on `event_store_events`.
 3. In Platform Operations, `SELECT` on `platform_policy_documents`.
 4. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED`, in the database of each context it answers, `SELECT` on
    `event_projection_blocked_streams`, `event_projection_group_generations`,

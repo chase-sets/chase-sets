@@ -9,6 +9,7 @@ use crate::{
     streams::{self, Control},
     wakes::Wakes,
 };
+use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience, Relayed, proofs::CONTROL as PROOFS};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
@@ -101,7 +102,8 @@ fn database_setting(name: &str) -> String {
 }
 
 /// The mounts that are no context and have no database of their own.
-const NO_DATABASE: [&str; 6] = [
+const NO_DATABASE: [&str; 7] = [
+    AGENT_AUTHORIZATIONS,
     AGENT_DOCUMENTS,
     AGENT_TOOLS,
     CATALOG_PROMOTIONS,
@@ -453,7 +455,7 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // Four read the databases of the others, and the other two have none.
+                // Five read the databases of the others, and the other two have none.
                 .filter(|name| !NO_DATABASE.contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = database_setting(context);

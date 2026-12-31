@@ -25,6 +25,7 @@ use relay::Relay;
 
 /// Every context this build can answer. Which of them it does answer is configuration.
 pub static CONTEXTS: &[&Context] = &[
+    &chase_sets_agent_authorizations_api::CONTEXT,
     &chase_sets_agent_documents_api::CONTEXT,
     &agent_tools::CONTEXT,
     &chase_sets_auth_api::CONTEXT,
@@ -79,6 +80,7 @@ pub fn app(config: config::Config) -> App {
     app.api(|api| native::routes::api(api).errors(errors::shape))
         .api(|api| native::well_known::api(api).errors(errors::shape))
         .api(|api| native::agents::api(api).errors(errors::shape))
+        .api(|api| native::agent_access::api(api).errors(errors::shape))
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native))

@@ -644,6 +644,11 @@ pub trait Answers: Send + Sync {
     ) -> Answering {
         self.answer(rule, call)
     }
+
+    /// Headers of whatever this host answers under `rule` once its handler began, a failure too.
+    fn always(&self, _rule: &Rule) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
 }
 
 #[cfg(test)]

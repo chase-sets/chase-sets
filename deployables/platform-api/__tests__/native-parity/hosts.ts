@@ -19,7 +19,9 @@ import { parseCapabilityAdministrationAuthority } from "@chase-sets/identity/ser
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
+import { createPostgresAgentGrantConsentDirectory } from "@chase-sets/platform-runtime/agent-guardrails";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
@@ -259,6 +261,8 @@ export async function startTypeScriptApi(
     // As `main.ts` has them.
     ...(controlPool
       ? {
+          agentGrantConsent: createPostgresAgentGrantConsentDirectory(controlPool),
+          agentGrantActivity: createPostgresMcpAuditLog(controlPool),
           getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
           readinessChecks: [
             { name: "control.database", check: async () => void (await controlPool.query("SELECT 1")) },

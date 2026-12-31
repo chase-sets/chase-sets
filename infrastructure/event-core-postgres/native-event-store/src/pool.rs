@@ -159,6 +159,12 @@ impl Pool {
         self.wakes
     }
 
+    /// Whether both take from the same connections, as contexts of one database do. Whoever holds one of
+    /// them must not wait for another.
+    pub fn shares_connections_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
     /// A connection for one use, kept until it is dropped.
     pub async fn session(&self) -> Result<Session, DbError> {
         let shared = &self.shared;

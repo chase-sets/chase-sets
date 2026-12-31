@@ -89,14 +89,15 @@ const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${
  * or two days, a support request after twelve hours, three days or 14, what the platform bears is reserved for a
  * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
  * and keeps stock for 15 minutes and then for 5 more, and somebody is signed in for two weeks and has ten minutes to
- * choose an account and fifteen to use a link. A founder is one for sixty days. A time that only one side puts ahead
- * still differs, because the two may not be `apart`.
+ * choose an account or to let an agent in, whose token lasts an hour, and fifteen to use a link. A founder is one for
+ * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
   0,
   5 * minute,
   10 * minute,
   15 * minute,
+  hour,
   4 * hour,
   12 * hour,
   day,
@@ -320,7 +321,7 @@ export class Comparison {
    * Both sides answer `status`, the same headers and the same body. An answer the native host only
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash or hashes an
    * answer must hold, where they are of something each side said on its own, such as a time. `told` is
-   * the body to compare, for a list whose order the API leaves open.
+   * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
    */
   async same(
     name: string,
@@ -331,11 +332,13 @@ export class Comparison {
       relayed = door === "back",
       hashOf,
       told = ({ text }) => readable(text),
+      place = (to) => to,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | readonly string[] | null;
       told?: (answer: Answer) => string;
+      place?: (to: string) => string;
     }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
@@ -369,7 +372,8 @@ export class Comparison {
       if (left === picturePolicy && right !== undefined && right === own[header]) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
-        const difference = this.twins.difference(headerText(header, left), headerText(header, right));
+        const written = (value: string) => (header === "location" ? place(value) : headerText(header, value));
+        const difference = this.twins.difference(written(left), written(right));
         this.note(name, difference && `header ${header}: ${difference}`);
       }
     }
