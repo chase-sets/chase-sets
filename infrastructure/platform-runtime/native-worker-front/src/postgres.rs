@@ -115,9 +115,11 @@ pub(crate) const WORKFLOWS: [Workflow; 6] = [
     },
 ];
 
-/// One connection to the control database and one to each context that has such jobs, each opened
+/// Two connections to the control database and one to each context that has such jobs, each opened
 /// when it is first needed.
 pub struct Postgres<'a> {
+    /// Of the readiness and of this worker's own line, which must not wait for a status.
+    own: Reader<'a>,
     control: Reader<'a>,
     contexts: Vec<(&'a str, Reader<'a>)>,
 }
@@ -127,6 +129,7 @@ impl<'a> Postgres<'a> {
     pub fn new(control: Address<'a>, contexts: &[(&'a str, Address<'a>)]) -> Self {
         let contexts = contexts.iter();
         Self {
+            own: Reader::new(control),
             control: Reader::new(control),
             contexts: contexts
                 .map(|(name, at)| (*name, Reader::new(*at)))
@@ -180,11 +183,11 @@ fn camel(row: Named) -> Named {
 
 impl Board for Postgres<'_> {
     async fn is_alive(&self) -> Result<(), Failure> {
-        self.control.rows("SELECT 1").await.map(drop)
+        self.own.rows("SELECT 1").await.map(drop)
     }
 
     async fn beat(&self, sql: &'static str, of: [&str; 3]) -> Result<(), Failure> {
-        self.control.run(sql, &of).await.map(drop)
+        self.own.run(sql, &of).await.map(drop)
     }
 
     async fn status(&self) -> Result<Map<String, Value>, Failure> {

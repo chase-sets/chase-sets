@@ -529,8 +529,6 @@ pub fn listing_photos(
     Some(Some(Some(studio)))
 }
 
-/// What the lane that promotes the providers' records goes by, if it is hosted. The worker keeps
-/// it to itself where a provider send window may be armed.
 /// Where the Catalog's pictures are made and kept.
 pub fn studio(
     names: [&str; 8],
@@ -548,6 +546,8 @@ pub fn studio(
     })
 }
 
+/// What the lane that promotes the providers' records goes by, if it is hosted. The worker keeps
+/// it to itself where a provider send window may be armed.
 fn catalog_reviews(
     asked: bool,
     get: impl Fn(&str) -> Option<String>,

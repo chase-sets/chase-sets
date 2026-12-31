@@ -21,7 +21,7 @@ type Parts = Omit<
 /**
  * What this worker's settings give the native host: its databases, what it serves beside the listed
  * groups and jobs, and the accounts and decisions of those. A worker without Node makes the same of
- * the same variables, and `scripts/native-worker-settings.mjs` holds it to this.
+ * the same variables, and `scripts/native-worker-host.mjs` holds it to this.
  */
 export function nativeHostParts(
   config: PlatformWorkerConfig,

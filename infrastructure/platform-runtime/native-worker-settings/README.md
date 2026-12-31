@@ -43,6 +43,8 @@ names each part with the reason. A group or job that it does not know is refused
 - `WORKER_NATIVE_TURNS` counts by itself. In TypeScript it has no effect unless the host has the schedule, which a
   worker without Node always has.
 - What needs a registry or a parser of its own is handed on as it was given: whether a group or job exists, the keyring
-  of sales channels, and what allows evidence files to be deleted. Who uses it refuses it.
-- Only the Node process needs the sizes of its pools, the number of its lanes and loops, and how it starts the native
-  host. They are not read, so a wrong value there stops only the Node worker.
+  of sales channels, and what allows evidence files to be deleted. Who uses it refuses it, and the worker's host refuses
+  a keyring that it cannot read even when none of its jobs needs one.
+- Only the Node process needs the sizes of its pools (`DATABASE_POOL_*`), the number of its lanes and loops, the time
+  limit of a query's embedding, and how it starts the native host. They are not read, so a wrong value there stops only
+  the Node worker.

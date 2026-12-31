@@ -1,7 +1,7 @@
 //! What the platform worker's environment variables say, by the rules of
 //! `deployables/platform-worker/src/config.ts` and of the few parts of the product that read one
-//! themselves: the same variables, defaults and refusals. A worker that
-//! runs without Node reads them here, so one deployment can start either.
+//! themselves: the same variables, defaults and refusals, but for the differences in the README. A
+//! worker that runs without Node reads them here, so one deployment can start either.
 //!
 //! What only the Node process needs is not read. `cases.json` names it, and why.
 

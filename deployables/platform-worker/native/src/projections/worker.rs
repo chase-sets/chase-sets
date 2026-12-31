@@ -16,6 +16,7 @@ use crate::{
 };
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::rollout::{ENVIRONMENT, Rollout, Work};
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
+use chase_sets_channels_ebay::Keyring;
 use chase_sets_discovery_voyage::{self as voyage, Voyage};
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_object_storage::{Bucket, Settings as BucketSettings};
@@ -248,6 +249,11 @@ impl Worker<'_> {
                 None
             }
         };
+        // No worker starts with keys that it cannot read, whether a job here needs them or not.
+        let keyring = self.settings.channel_keyring.as_ref();
+        if keyring.is_some_and(|keyring| Keyring::read(Some(keyring)).is_err()) {
+            missing.push(refused("host", "keyring"));
+        }
         let mut bound = Bound::default();
         let direct = |context: &str| self.direct(context);
         if !bound.take(&["catalog", "discovery", "control"], direct) {
@@ -373,7 +379,9 @@ impl Worker<'_> {
         Binding::parse(evidence.binding.as_deref(), scope).ok()
     }
 
-    /// What the host has whatever it serves.
+    /// What the host has whatever it serves. How it trusts a database's certificate also depends on
+    /// variables that it reads from its own process (`TRUST_ENVIRONMENT` in the TypeScript worker), so
+    /// this is enough only for a host in the worker's process, not for a child of it.
     fn own(&self) -> Given {
         let socket = |name: &str| format!("{}/{name}.sock", self.sockets);
         let aliases = self.settings.decisions.searches_aliases;

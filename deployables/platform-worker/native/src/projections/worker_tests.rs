@@ -197,6 +197,16 @@ fn pictures_need_the_program_that_makes_them() {
 }
 
 #[test]
+fn a_keyring_nobody_can_read_is_refused_without_a_job_that_needs_it() {
+    let key = "CHANNELS_CREDENTIAL_KEYRING_JSON";
+    let jobs = ("WORKER_NATIVE_JOBS", Some("work-signals.cleanup"));
+    assert!(started(&with(&[jobs]), true).is_ok());
+    let refused = [("host".to_owned(), "keyring".to_owned())];
+    let env = with(&[jobs, (key, Some("not a keyring"))]);
+    assert_eq!(refusals(&env, true), BTreeSet::from(refused));
+}
+
+#[test]
 fn only_a_development_stack_names_a_ca() {
     let refused = [("host".to_owned(), "development-ca".to_owned())];
     let env = with(&[("CHASE_SETS_DEV_POSTGRES_CA", Some("/home/dev/ca.crt"))]);

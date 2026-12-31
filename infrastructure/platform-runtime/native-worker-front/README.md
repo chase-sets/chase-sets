@@ -25,7 +25,7 @@ The first one is written before any work begins (`heartbeat::beat`), then one at
 
 ## Connections
 
-One to the control database and one to each context with long jobs, each opened when it is first needed. They are apart from those that renew leases, so a long read never delays a renewal. The control role needs `SELECT` on the tables of the status and `SELECT`, `INSERT` and `UPDATE` on `platform_worker_heartbeats`. A context's role needs `SELECT` on its tables of parts.
+Two to the control database and one to each context with long jobs, each opened when it is first needed. They are apart from those that renew leases, so a long read never delays a renewal. Readiness and the heartbeat have one of the two to themselves: the kubelet waits one second for an answer by default, and a status can take longer to read. The control role needs `SELECT` on the tables of the status and `SELECT`, `INSERT` and `UPDATE` on `platform_worker_heartbeats`. A context's role needs `SELECT` on its tables of parts.
 
 ## Differences To The TypeScript Worker
 
