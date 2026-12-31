@@ -1555,6 +1555,7 @@ const observabilityDockerCompose = readFileSync(
   resolve("infrastructure/digitalocean/observability/templates/docker-compose.yml.tftpl"),
   "utf8",
 );
+const observabilityLokiConfig = readFileSync(resolve("infrastructure/observability/stack/loki-config.yml"), "utf8");
 const observabilityCollectorTemplate = readFileSync(
   resolve("infrastructure/digitalocean/observability/templates/collector-config.yml.tftpl"),
   "utf8",
@@ -6686,6 +6687,54 @@ cat "$GITHUB_OUTPUT"`,
     // longer exports canary_prometheus_* outputs. The scoped query-auth token
     // (X-Chase-Sets-Observability-Query, asserted above) stays for dashboards.
     expect(observabilityOutputs).not.toContain("canary_prometheus");
+  });
+
+  it("limits every service on the shared observability host and leaves it the rest of its 8 GB", () => {
+    const { services } = parse(observabilityDockerCompose);
+    const mib = (size) => Number(/^(\d+)(?:m|MiB|MB)$/.exec(size)[1]);
+    expect(observabilityVariables).toContain('default     = "s-4vcpu-8gb"');
+    expect(observabilityMain).toContain("resize_disk = false");
+    expect(Object.values(services).reduce((sum, service) => sum + mib(service.mem_limit), 0)).toBeLessThanOrEqual(6976);
+    for (const name of ["prometheus", "loki", "tempo", "otel-collector"]) {
+      expect(mib(services[name].environment.GOMEMLIMIT), name).toBeLessThan(mib(services[name].mem_limit));
+    }
+    expect(mib(parse(observabilityLokiConfig).ingester.wal.replay_memory_ceiling)).toBeLessThan(
+      mib(services.loki.environment.GOMEMLIMIT),
+    );
+    expect(parse(observabilityCollectorTemplate).processors.memory_limiter.limit_mib).toBeLessThan(
+      mib(services["otel-collector"].environment.GOMEMLIMIT),
+    );
+  });
+
+  it("drops unused process labels from metrics, and keeps the ones that tell two series apart", () => {
+    const { processors, service } = parse(observabilityCollectorTemplate);
+    const { attributes } = processors["resource/metric_labels"];
+    const dropped = attributes.map(({ key }) => key);
+    expect(attributes.every(({ action }) => action === "delete")).toBe(true);
+    expect(dropped).toContain("process.command_args");
+    for (const key of ["service.name", "k8s.pod.name", "k8s.node.name", "process.runtime.name"]) {
+      expect(dropped).not.toContain(key);
+    }
+    expect(service.pipelines.metrics.processors).toContain("resource/metric_labels");
+  });
+
+  it("has DigitalOcean email the operators when the shared observability host is short of memory", () => {
+    const alert = /resource "digitalocean_monitor_alert" "host_memory" \{\n[\s\S]*?\n\}/.exec(observabilityMain)?.[0];
+    expect(alert).toContain('"v1/insights/droplet/memory_utilization_percent"');
+    expect(alert).toContain("entities    = [digitalocean_droplet.observability.id]");
+    expect(alert).toContain("email = var.alert_emails");
+  });
+
+  it("has DigitalOcean check the shared observability host from outside and email the operators when it is down", () => {
+    const block = (kind, name) =>
+      new RegExp(`resource "${kind}" "${name}" \\{\\n[\\s\\S]*?\\n\\}`).exec(observabilityMain)?.[0];
+    const check = block("digitalocean_uptime_check", "grafana");
+    expect(check).toContain('"https://${local.primary_grafana_domain}/api/health"');
+    expect(check).toContain("enabled = true");
+    const alert = block("digitalocean_uptime_alert", "grafana_down");
+    expect(alert).toContain("check_id   = digitalocean_uptime_check.grafana.id");
+    expect(alert).toContain('type       = "down_global"');
+    expect(alert).toContain("email = var.alert_emails");
   });
 
   it("keeps every checked-in observability stack file deployed or explicitly excluded", () => {

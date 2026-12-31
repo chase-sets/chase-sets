@@ -636,7 +636,7 @@ describe("platform Kubernetes deployment", () => {
     });
     expect(manifest.spec.template.spec.serviceAccountName).toBe(access.items[0].metadata.name);
     expect(container.args).toEqual([
-      "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- pnpm --filter @chase-sets/app-platform-api run bootstrap:production",
+      "node ./infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs -- node --enable-source-maps deployables/platform-api/dist/bootstrap.js",
     ]);
     expect(env.get("PLATFORM_DATA_PROFILES")).toEqual({ name: "PLATFORM_DATA_PROFILES", value: "scenario-seed" });
     expect(env.get("CHASE_SETS_QUIESCE_MODE")?.value).toBe("scenario-seed");
@@ -738,7 +738,7 @@ describe("platform Kubernetes deployment", () => {
 
     expect(manifest.spec.template.spec.serviceAccountName).toBeUndefined();
     expect(manifest.spec.template.spec.imagePullSecrets).toEqual([{ name: "chase-sets" }]);
-    expect(container.args).toEqual(["pnpm --filter @chase-sets/app-platform-api run bootstrap:production"]);
+    expect(container.args).toEqual(["node --enable-source-maps deployables/platform-api/dist/bootstrap.js"]);
     expect(env.has("CHASE_SETS_QUIESCE_DEPLOYMENTS")).toBe(false);
     expect(env.has("CHASE_SETS_QUIESCE_RESTORE_ON_FAILURE")).toBe(false);
     expect(env.get("DATABASE_POOL_MAX")).toEqual({ name: "DATABASE_POOL_MAX", value: "1" });
