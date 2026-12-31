@@ -46,10 +46,9 @@ type Resolution = Readonly<{
 type AgreedOf = (side: Side) => unknown;
 
 /** What each side says has to be agreed to. It is of another moment on each. */
-async function toAgree(bench: Bench, name: string, door: Door = "front", by: CallerName = "nobody", relayed?: boolean) {
+async function toAgree(bench: Bench, name: string, door: Door = "front", by: CallerName = "nobody") {
   const answers = await bench.compare.same(name, 200, bench.at(consent, by), {
     door,
-    ...(relayed === undefined ? {} : { relayed }),
     told: ({ text }: Answer) => readable(text).replace(/(?<="signature":")[A-Za-z0-9_-]{43}(?=")/u, "signed"),
   });
   const agreed: AgreedOf = (side) => ({ resolution: answers[side].json<Resolution>(), affirmed: false });
@@ -443,11 +442,37 @@ export async function lostRegistering(bench: Bench) {
   await bench.admit();
 }
 
-/** Without a key the native host leaves what is agreed to to the other one, and registers nobody. */
+/** Without a key of its own each host makes the same one, but never of a secret everybody can read. */
 export async function withoutAKey(bench: Bench) {
   const { compare, databases, restart } = bench;
-  await restart({ REGISTRATION_ADMISSION_MODE: "open", REGISTRATION_CONSENT_SIGNING_SECRET: " " });
-  const agreed = await toAgree(bench, "to agree to without a key", "front", "nobody", true);
+  const unset = { REGISTRATION_ADMISSION_MODE: "open", REGISTRATION_CONSENT_SIGNING_SECRET: " " };
+  const setting = "REGISTRATION_CONSENT_SIGNING_SECRET";
+  process.env[setting] = unset[setting];
+  try {
+    await restart(unset);
+    for (const [n, door] of doors.entries()) {
+      const name = `to agree to with a key that is made, ${door}`;
+      const email = nobodys();
+      const agreed = await toAgree(bench, name, door);
+      const ask = await registers(bench, email, { agreed, body: { password: password() } });
+      await begun(bench, name, ask, doors[1 - n]!);
+      await made(bench, name, email, 3);
+    }
+    const before = nobodys();
+    const old = () => ({ resolution: signed({}, consentKeys.previous), affirmed: false });
+    await begun(bench, "signed before a key is made", await registers(bench, before, { agreed: old }));
+    await made(bench, "signed before a key is made", before, 3);
+    const another = () => ({ resolution: signed(), affirmed: false });
+    const nobody = await registers(bench, nobodys(), { agreed: another });
+    await refused(bench, "signed with a key that is not set", 400, reason("signature-invalid"), nobody);
+  } finally {
+    process.env[setting] = consentKeys.current;
+  }
+
+  const known = { PLATFORM_INTERNAL_AUTH_SECRET: "dev-platform-internal-auth-secret" };
+  await restart({ ...unset, ...known, DEPLOYMENT_ENVIRONMENT: "staging" });
+  await compare.alone("to agree to without a key", "native", bench.at(consent, "nobody"), "front", 500);
+  const agreed = () => ({ resolution: signed(), affirmed: false });
   const email = nobodys();
   const tries = "SELECT count(*) || ' ' || coalesce(sum(attempts), 0) AS row FROM auth_attempt_counts";
   const counted = async () => (await databases.on("native", "auth").query<{ row: string }>(tries)).rows[0]!.row;

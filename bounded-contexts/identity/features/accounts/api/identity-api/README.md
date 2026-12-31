@@ -342,7 +342,8 @@ Auth keeps of it.
    was held for, which takes it again. The row holds what was proved. No event, failure or log does.
 9. A registration agrees to no policy, because none asks for it yet. A test fails when one does. Whoever registers by a
    page still sends the empty list back that `registration_consent.rs` signed for it: with HMAC-SHA256, by the key of the
-   setting `REGISTRATION_CONSENT_SIGNING_SECRET`, which Auth's routes hand over. It is compared with every key we have,
+   setting `REGISTRATION_CONSENT_SIGNING_SECRET`, or one made of `PLATFORM_INTERNAL_AUTH_SECRET` as the TypeScript
+   API makes it. Auth's routes hand both over. It is compared with every key we have,
    in the same time. A list that names a policy all the same registers nobody.
 10. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
    does not fit what is there is 409 as well.

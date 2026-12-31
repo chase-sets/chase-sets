@@ -258,16 +258,6 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it.each([
-    ["staging", nativeApiStagingContexts, nativeApiStagingHost, nativeApiStagingExcept],
-    ["production", nativeApiProductionContexts, nativeApiProductionHost, nativeApiProductionExcept],
-    ["preview", nativeApiContexts, nativeApiPreviewHost, []],
-  ])("has the key it registers people with in %s", (_environment, answered, { nativeHost }, except) => {
-    // The TypeScript API makes one of another secret where it has none, and the native host has neither then.
-    const registers = "auth" in answered && !except.includes("auth:writes");
-    expect(nativeHost.componentEnv.includes("REGISTRATION_CONSENT_SIGNING_SECRET")).toBe(registers);
-  });
-
-  it.each([
     ["staging", nativeApiStagingContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
     ["preview", nativeApiContexts, nativeApiPreviewHost],

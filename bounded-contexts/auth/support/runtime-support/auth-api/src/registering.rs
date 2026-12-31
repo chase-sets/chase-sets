@@ -2,10 +2,10 @@
 //! and `GET /registration-consent` beside it. Identity says what has to be agreed to and whether it was.
 
 use crate::{
-    admission::Admission,
+    admission::{self, Admission},
     attempts::{Attempts, Surface, Try},
     changes::{Changes, Ended, Evidence},
-    first_proof, is_said, member, passkey_making, password_change,
+    first_proof, guests, is_said, member, passkey_making, password_change,
     passwords::{self, Stored},
     reached,
     secrets::{Compared, Passwords},
@@ -24,10 +24,12 @@ use http::StatusCode;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// What Identity signs with. The TypeScript API makes a key of another secret where the first is not set, and this
-/// host is not given that one.
+/// What Identity signs with. Where the first is not set, it signs with a key made of [`guests::SECRET`].
 pub const KEY: &str = "REGISTRATION_CONSENT_SIGNING_SECRET";
 pub const OLDER_KEYS: &str = "REGISTRATION_CONSENT_PREVIOUS_SIGNING_SECRETS";
+/// `DEFAULT_DEV_INTERNAL_AUTH_SECRET`. Everybody can read it, so it makes no key but where we develop.
+pub const KNOWN: &str = "dev-platform-internal-auth-secret";
+const DEVELOPING: [&str; 4] = ["test", "dev", "local", "remote-dev"];
 /// What says that a host is for the pages before the launch, where nobody registers unless the second says so.
 pub const PROFILE: &str = "CHASE_SETS_RUNTIME_PROFILE";
 pub const OPENED: &str = "ADMIN_REGISTRATION_ENABLED";
@@ -78,6 +80,13 @@ const MEMBERSHIP: &str = "INSERT INTO auth_identity_user_memberships \
         role_permissions = EXCLUDED.role_permissions, status = EXCLUDED.status, \
         updated_at = EXCLUDED.updated_at";
 
+pub fn keys<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> Option<Keys> {
+    let is_developed = setting(admission::ENVIRONMENT).is_some_and(|it| DEVELOPING.contains(&it));
+    let internal = setting(guests::SECRET);
+    let internal = internal.filter(|secret| js::trim(secret) != KNOWN || is_developed);
+    Keys::of(setting(KEY), setting(OLDER_KEYS), internal)
+}
+
 pub struct Registering {
     tries: Attempts,
     keys: Option<Keys>,
@@ -119,17 +128,19 @@ impl Registering {
     pub fn new(hosted: &Hosted) -> Self {
         Self {
             tries: Attempts::by_place(hosted, MOST, BY_PLACE),
-            keys: Keys::of(hosted.setting(KEY), hosted.setting(OLDER_KEYS)),
+            keys: keys(|name| hosted.setting(name)),
             is_closed: is_closed(hosted.setting(PROFILE), hosted.setting(OPENED)),
         }
     }
 
-    /// What has to be agreed to. The TypeScript API is asked where this host has no key.
+    fn keys(&self) -> Result<&Keys, Failed> {
+        let keys = self.keys.as_ref();
+        keys.ok_or_else(|| Failed("no key signs what is agreed to".into()))
+    }
+
+    /// What has to be agreed to.
     pub fn consent(&self) -> Result<Answer, Failed> {
-        match &self.keys {
-            Some(keys) => keys.mint(now()?),
-            None => Ok(Answer::relayed()),
-        }
+        self.keys()?.mint(now()?)
     }
 
     pub fn closed(&self) -> Option<Answer> {
@@ -146,8 +157,7 @@ impl Registering {
         from: &str,
     ) -> Result<Answer, Ended> {
         // Before anything is counted or stored: nobody can agree to what nobody signed.
-        let keys = self.keys.as_ref();
-        let keys = keys.ok_or_else(|| Failed("no key signs what is agreed to".into()))?;
+        let keys = self.keys()?;
         let said = Said::read(body)?;
         // Three in an hour are few for somebody who is choosing a password.
         if let Some(weak) = said.password.as_deref().and_then(weakness) {

@@ -135,6 +135,12 @@ fn hash(text: &str) -> u64 {
 }
 
 #[test]
+fn a_key_is_made_with_the_same_label() {
+    let named = format!("_KEY_LABEL = \"{}\";", registration_consent::LABEL);
+    assert_eq!(SIGNING.matches(&named).count(), 1);
+}
+
+#[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
         (
@@ -145,9 +151,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SIGNING,
-            "export function resolveRegistrationConsentSigningKeys(",
-            "\n}\n",
-            0x8ef7_b1cf_c35f_7d9e,
+            "const REGISTRATION_CONSENT_SIGNING_KEY_LABEL = ",
+            "",
+            0x725a_b216_c4a6_aaef,
         ),
         (
             PAYLOAD_SIGNING,

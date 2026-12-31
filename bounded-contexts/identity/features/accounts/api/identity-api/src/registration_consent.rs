@@ -27,6 +27,9 @@ pub const NOT_OURS: &str = "registration_consent_not_server_minted";
 pub const EXPIRED: &str = "registration_consent_expired";
 pub const UNAFFIRMED: &str = "registration_consent_affirmation_required";
 
+/// `REGISTRATION_CONSENT_SIGNING_KEY_LABEL`. With another one, what was signed with a key made of it counts no more.
+pub const LABEL: &str = "chase-sets:registration-consent-resolution:v1";
+
 /// Every reason one is refused for, with what whoever sent it is told. A test finds each in the TypeScript.
 pub const ABSENT: &str = "A server-minted registration consent resolution is required.";
 pub const NO_OBJECT: &str = "The registration consent submission must be an object.";
@@ -88,14 +91,20 @@ struct Sent<'a> {
 }
 
 impl Keys {
-    /// As the two settings hold them, the second with a comma between each. None without a first.
-    pub fn of(current: Option<&str>, previous: Option<&str>) -> Option<Self> {
-        let current = js::trim(current?);
+    /// `resolveRegistrationConsentSigningKeys`: as the two settings hold them, the second with a comma between each.
+    /// Without a first, one is made of the secret our own servers send each other. None without either.
+    pub fn of(
+        current: Option<&str>,
+        previous: Option<&str>,
+        internal: Option<&str>,
+    ) -> Option<Self> {
+        let is_set = |it: &&str| !it.is_empty();
+        let current = current.map(js::trim).filter(is_set).map(str::to_owned);
+        let made = || Some(signed(internal.map(js::trim).filter(is_set)?, LABEL));
         let previous = previous.unwrap_or_default().split(',').map(js::trim);
-        let previous = previous.filter(|key| !key.is_empty());
-        (!current.is_empty()).then(|| Self {
-            current: current.to_owned(),
-            previous: previous.map(str::to_owned).collect(),
+        Some(Self {
+            current: current.or_else(made)?,
+            previous: previous.filter(is_set).map(str::to_owned).collect(),
         })
     }
 
@@ -251,7 +260,7 @@ mod tests {
     const AT: i64 = 1_767_323_045_678;
 
     fn keys() -> Keys {
-        Keys::of(Some(" new "), Some("old,, older ")).unwrap()
+        Keys::of(Some(" new "), Some("old,, older "), Some("between us")).unwrap()
     }
 
     fn minted(keys: &Keys) -> Value {
@@ -287,9 +296,24 @@ mod tests {
     #[test]
     fn there_is_no_key_unless_one_is_set() {
         for none in [None, Some(""), Some("  ")] {
-            assert!(Keys::of(none, Some("old")).is_none());
+            assert!(Keys::of(none, Some("old"), none).is_none());
         }
         assert_eq!(keys().previous, ["old", "older"]);
+    }
+
+    #[test]
+    fn without_a_key_one_is_made_of_the_secret_between_our_servers() {
+        for none in [None, Some(""), Some("  ")] {
+            let keys = Keys::of(none, Some("old"), Some(" between us ")).unwrap();
+            assert_eq!(keys.previous, ["old"]);
+            // Both made with `createHmac` of Node.
+            assert_eq!(keys.current, "BCRNznPDb2h2IFCxDHnyz3WjCOtCpHuJ89O-Pjqm0XE");
+            let minted = keys.mint(AT).unwrap().body;
+            assert_eq!(
+                minted["signature"],
+                "T-PEQHGdlgwSlP1RccHt8HYQNEcW4gOXJEnIYSNOKsY"
+            );
+        }
     }
 
     #[test]
@@ -316,7 +340,7 @@ mod tests {
     fn what_we_signed_counts_for_a_day_under_any_key_of_ours() {
         let nothing = Ok(Agreed::NOTHING);
         for key in ["new", "old", "older"] {
-            let sent = minted(&Keys::of(Some(key), None).unwrap());
+            let sent = minted(&Keys::of(Some(key), None, None).unwrap());
             assert_eq!(keys().agreed(Some(&sent), AT), nothing, "{key}");
         }
         let sent = minted(&keys());
@@ -334,7 +358,7 @@ mod tests {
             );
             assert!(told.is_none_or(|it| it["code"] == EXPIRED));
         }
-        let other = minted(&Keys::of(Some("other"), None).unwrap());
+        let other = minted(&Keys::of(Some("other"), None, None).unwrap());
         assert_eq!(why(&other).0, "signature-invalid");
     }
 
