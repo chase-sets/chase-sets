@@ -27,6 +27,16 @@ pub struct History {
     pub origins: Vec<Origin>,
 }
 
+impl History {
+    /// Events nobody's name is looked for in.
+    pub fn of(facts: Vec<Fact>) -> Self {
+        Self {
+            facts,
+            origins: Vec::new(),
+        }
+    }
+}
+
 /// The first events of each stream, as many as one page has.
 const FIRST: &str = "SELECT event.* FROM unnest($1::text[]) AS stream(id) CROSS JOIN LATERAL ( \
     SELECT stream_id, event_id, stream_version, global_position, event_type, payload, metadata, \
@@ -43,6 +53,11 @@ pub struct Origin {
 /// A stream with a gap is not read in part, and neither is one of more than `most` events.
 pub async fn whole(db: &Pool, stream: &str, most: Option<usize>) -> Result<History, Failed> {
     pages(db, stream, most).await?
+}
+
+/// The same, where one that can never be read is none, and only a database that fails is a failure.
+pub async fn readable(db: &Pool, stream: &str, most: usize) -> Result<Option<History>, Failed> {
+    Ok(pages(db, stream, Some(most)).await?.ok())
 }
 
 /// The inner failure is of the events, which cannot be read the next time either. The outer one is the

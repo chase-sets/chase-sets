@@ -266,17 +266,17 @@ const escalated: Then = () => [
   { escalatedAt: at(hour), reason: caseWords, escalatedByAccountId: accounts.owner, escalatedByRole: "buyer" },
 ];
 
-const source = "support-order-refund-source-projection";
+export const source = "support-order-refund-source-projection";
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, context).query(sql, [...values]);
 };
 /** What is known of an order's money: nothing, too little, or what was paid and what of it went back. */
-type Money = "unknown" | "unrecorded" | readonly [paid: string, refunded: string];
-const whole: Money = ["58.70", "0.00"];
-const less: Money = ["58.70", "10.00"];
+export type Money = "unknown" | "unrecorded" | readonly [paid: string, refunded: string];
+export const whole: Money = ["58.70", "0.00"];
+export const less: Money = ["58.70", "10.00"];
 const related = (one: string, prefix: "ord" | "pay") => one.replace("sup_", `${prefix}_`);
 /** Two cards for 48.00, 4.00 for shipping and 5.20 of tax. */
-async function pay(bench: Bench, one: string, money: Money) {
+export async function pay(bench: Bench, one: string, money: Money) {
   if (money === "unknown") return;
   const order = related(one, "ord");
   await everywhere(
@@ -295,7 +295,7 @@ async function pay(bench: Bench, one: string, money: Money) {
   );
 }
 /** From here on the worker says that it has read every order and payment. */
-const known = (bench: Bench) =>
+export const known = (bench: Bench) =>
   everywhere(
     bench,
     `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
@@ -846,7 +846,7 @@ export async function across(bench: Bench) {
           ] as const);
       const became = async (when: string, outcome: string) => {
         const look = looks(bench, one, step, hash, key, caller);
-        const { native } = await compare.same(`${name}: ${when}`, 200, look, { relayed: true });
+        const { native } = await compare.same(`${name}: ${when}`, 200, look);
         expected(bench, `${name}: ${when}`, native, () => native.json<Line>().outcome, outcome);
       };
       await became("before it", "not-recorded");

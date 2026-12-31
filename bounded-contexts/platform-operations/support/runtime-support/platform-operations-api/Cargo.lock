@@ -169,6 +169,7 @@ dependencies = [
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
+ "chase-sets-support-hold-collision-runner",
  "chase-sets-support-request-page-runner",
  "http",
  "serde_json",
@@ -233,6 +234,15 @@ name = "chase-sets-reported-content-facts"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-support-hold-collision-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

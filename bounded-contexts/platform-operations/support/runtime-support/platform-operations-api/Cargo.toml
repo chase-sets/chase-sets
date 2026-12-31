@@ -12,6 +12,7 @@ chase-sets-platform-support-deadline-window = { path = "../../../features/suppor
 chase-sets-policy-documents = { path = "../../../../../infrastructure/platform-policy/native-policy-documents" }
 chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-reported-content-facts = { path = "../../../../../infrastructure/event-core-postgres/native-reported-content" }
+chase-sets-support-hold-collision-runner = { path = "../../../features/support-requests/integrations/inventory-collision/hold-collision-runner" }
 chase-sets-support-request-page-runner = { path = "../../../features/support-requests/read-model/support-request-page-runner" }
 http = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }

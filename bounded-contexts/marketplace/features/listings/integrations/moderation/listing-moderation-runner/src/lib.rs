@@ -25,6 +25,7 @@ pub const EVENT_TYPES: [&str; 1] = [REMOVAL_DIRECTED];
 pub const OWNED_TABLES: &[&str] = &[];
 
 pub const OPERATOR_UNLISTED: &str = "marketplace.listing.operator-unlisted";
+pub const AUTO_UNLISTED: &str = "marketplace.listing.auto-unlisted";
 
 const OPERATOR_SOURCE: &str = "operator-unlist";
 const REPORT_SOURCE: &str = "automatic-report-threshold";
@@ -117,6 +118,8 @@ pub struct Listing {
     /// `state.accountId` as stored, `None` where that is undefined.
     pub account: Option<Value>,
     pub active: bool,
+    /// Which event of the history last put it on sale.
+    pub activated: Option<usize>,
     /// `appliedListingEnforcements`: each removal's source action and own id.
     applied: Vec<(String, String)>,
 }
@@ -304,6 +307,11 @@ fn photos(data: &Value) -> Result<(), Stop> {
 }
 
 impl Listing {
+    /// Whether an operator's action or a report has removed it before.
+    pub fn is_removed_for(&self, action: &str) -> bool {
+        self.applied.iter().any(|(applied, _)| applied == action)
+    }
+
     /// `applyListingEnforcement`.
     fn remove(&mut self, removal: &Enforcement<'_>) -> Result<(), Stop> {
         let repeated =
@@ -330,9 +338,11 @@ pub fn fold(history: &[Fact]) -> Result<Listing, Stop> {
         created: false,
         account: Some(Value::Null),
         active: false,
+        activated: None,
         applied: Vec::new(),
     };
-    for event in history {
+    for (at, event) in history.iter().enumerate() {
+        let was_active = listing.active;
         let data = &event.payload;
         let kind = event.kind.strip_prefix("marketplace.listing.");
         match kind.ok_or(Stop::Poison)? {
@@ -343,6 +353,7 @@ pub fn fold(history: &[Fact]) -> Result<Listing, Stop> {
                     created: data.get("listingId") != Some(&Value::Null),
                     account: data.get("accountId").cloned(),
                     active: false,
+                    activated: None,
                     applied: Vec::new(),
                 };
             }
@@ -373,37 +384,84 @@ pub fn fold(history: &[Fact]) -> Result<Listing, Stop> {
             | "offer-commitment-recorded" => {}
             _ => return Err(Stop::Poison),
         }
+        if listing.active && !was_active {
+            listing.activated = Some(at);
+        }
     }
     Ok(listing)
 }
 
-/// `decideListingRemoval` over the listing's complete history, for a removal
-/// given the id `id`. `None` for one that changes nothing: a directive already
-/// followed, even if the listing was published again since, or a listing that
-/// is not on sale.
-pub fn decide(history: &[Fact], command: &Command, id: &str) -> Result<Option<Decision>, Stop> {
-    let listing = fold(history)?;
+/// `decideListingRemoval`: the record of a removal given the id `id`. `None` for
+/// one that changes nothing: a source already followed, even if the listing was
+/// published again since, or a listing that is not on sale.
+fn removal(
+    listing: &Listing,
+    (source, action, at): (&str, &str, &str),
+    id: &str,
+) -> Result<Option<Value>, Stop> {
     refuse(!listing.created)?;
     let account = text(listing.account.as_ref().ok_or(Stop::Poison)?)?;
-    let mut applied = listing.applied.iter();
-    if applied.clone().any(|(action, _)| *action == command.action) {
+    if listing.is_removed_for(action) {
         return Ok(None);
     }
-    refuse(applied.any(|(_, used)| used == id))?;
-    if !listing.active {
-        return Ok(None);
-    }
-    Ok(Some(Decision {
+    refuse(listing.applied.iter().any(|(_, used)| used == id))?;
+    Ok(listing.active.then(|| {
+        json!({
+            "version": 1,
+            "listingEnforcementActionId": id,
+            "accountId": account,
+            "occurredAt": at,
+            "source": source,
+            "sourceActionId": action,
+        })
+    }))
+}
+
+/// What an operator's directive decides over the listing's complete history.
+pub fn decide(history: &[Fact], command: &Command, id: &str) -> Result<Option<Decision>, Stop> {
+    let source = (
+        OPERATOR_SOURCE,
+        command.action.as_str(),
+        command.directed_at.as_str(),
+    );
+    let removal = removal(&fold(history)?, source, id)?;
+    Ok(removal.map(|removal| Decision {
         kind: OPERATOR_UNLISTED,
-        payload: json!({
-            "listingEnforcement": {
-                "version": 1,
-                "listingEnforcementActionId": id,
-                "accountId": account,
-                "occurredAt": command.directed_at,
-                "source": OPERATOR_SOURCE,
-                "sourceActionId": command.action,
-            },
-        }),
+        payload: json!({ "listingEnforcement": removal }),
+    }))
+}
+
+/// `AutoUnlistListing`: the report that takes a listing off sale because as many
+/// reported it as are enough.
+#[derive(Clone, Copy, Debug)]
+pub struct Reported<'a> {
+    pub report: &'a str,
+    pub at: &'a str,
+    pub count: i64,
+    pub threshold: i64,
+}
+
+/// What enough reports decide, which the reaction above never does.
+pub fn unlist(
+    listing: &Listing,
+    reported: Reported<'_>,
+    id: &str,
+) -> Result<Option<Decision>, Stop> {
+    let Reported { report, at, .. } = reported;
+    let Some(removal) = removal(listing, (REPORT_SOURCE, report, at), id)? else {
+        return Ok(None);
+    };
+    let payload = json!({
+        "reportId": report,
+        "reportCount": reported.count,
+        "threshold": reported.threshold,
+        "autoUnlistedAt": at,
+        "listingEnforcement": removal,
+    });
+    // What could not be read again is not stored.
+    auto_unlisted(&payload)?;
+    Ok(Some(Decision {
+        kind: AUTO_UNLISTED,
+        payload,
     }))
 }
