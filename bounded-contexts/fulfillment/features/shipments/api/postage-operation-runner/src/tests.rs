@@ -172,6 +172,8 @@ mod shipment {
     use chase_sets_projection_runner::Fact;
     use serde_json::{Value, json};
 
+    mod carrier;
+
     fn place(name: &str) -> Value {
         json!({
             "name": name, "company": null, "line1": "1 Main St", "line2": null, "city": "Austin",

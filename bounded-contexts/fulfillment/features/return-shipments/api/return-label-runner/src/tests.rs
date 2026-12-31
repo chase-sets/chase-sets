@@ -1,5 +1,6 @@
 use super::*;
 
+mod scan;
 mod support;
 
 const AT: &str = "2026-12-24T12:00:00.000Z";
