@@ -1,4 +1,4 @@
-//! How the evidence for a dispute is sent.
+//! How the evidence for a dispute is sent, and which disputes a payment has.
 use super::*;
 use crate::disputes::*;
 
@@ -163,4 +163,119 @@ fn the_request_is_the_incumbent_s() {
         "    async parseWebhook(input) {",
     );
     assert_eq!(call, 0xbb6d_ce97_3416_e5c2);
+}
+
+/// A dispute of 20.60 that cost 15.00, with this changed.
+fn disputed(more: Value) -> Value {
+    let mut dispute = json!({
+        "id": "dp_1", "status": "needs_response", "payment_intent": "pi_1", "charge": "ch_1", "amount": 2060,
+        "currency": "usd", "balance_transactions": [{ "fee": 1500, "currency": "usd" }],
+    });
+    let more = more.as_object().unwrap().clone();
+    dispute.as_object_mut().unwrap().extend(more);
+    dispute
+}
+
+async fn found(answer: Value) -> (Result<Vec<Standing>, Error>, Vec<String>) {
+    let ask = async |s: &Stripe| s.disputes_of("pi_1").await;
+    asking(&[ok(answer)], ask).await
+}
+
+#[tokio::test]
+async fn a_payment_s_disputes_are_read_as_their_reports_would_be() {
+    let (none, requests) = found(json!({ "data": [], "has_more": false })).await;
+    assert_eq!(none, Ok(vec![]));
+    let path = "GET /v1/disputes?payment_intent=pi_1&limit=100";
+    assert_eq!(parts(&requests[0]), (path, None, ""));
+    for (change, lifecycle, amount, fee) in [
+        (json!({}), Some("updated"), Some(2060), Some(1500)),
+        (
+            json!({ "payment_intent": { "id": "pi_1" } }),
+            Some("updated"),
+            Some(2060),
+            Some(1500),
+        ),
+        (
+            json!({ "status": " won " }),
+            Some("won"),
+            Some(2060),
+            Some(1500),
+        ),
+        (
+            json!({ "status": "warning_closed" }),
+            Some("won"),
+            Some(2060),
+            Some(1500),
+        ),
+        (
+            json!({ "status": "lost" }),
+            Some("lost"),
+            Some(2060),
+            Some(1500),
+        ),
+        (
+            json!({ "status": "prevented" }),
+            Some("lost"),
+            Some(2060),
+            Some(1500),
+        ),
+        (
+            json!({ "status": "charge_refunded" }),
+            Some("lost"),
+            Some(2060),
+            Some(1500),
+        ),
+        (json!({ "status": "settled" }), None, Some(2060), Some(1500)),
+        (json!({ "status": "WON" }), None, Some(2060), Some(1500)),
+        (
+            json!({ "currency": "eur" }),
+            Some("updated"),
+            None,
+            Some(1500),
+        ),
+        (json!({ "amount": null }), Some("updated"), None, Some(1500)),
+        (
+            json!({ "balance_transactions": null }),
+            Some("updated"),
+            Some(2060),
+            None,
+        ),
+    ] {
+        let list = json!({ "data": [disputed(change.clone())], "has_more": false });
+        let standing = Standing {
+            id: "dp_1".into(),
+            lifecycle,
+            amount,
+            fee,
+        };
+        assert_eq!(found(list).await.0, Ok(vec![standing]), "{change}");
+    }
+}
+
+#[tokio::test]
+async fn disputes_that_are_not_all_told_are_not_told() {
+    let whole =
+        |more: Value| json!({ "data": [disputed(json!({})), disputed(more)], "has_more": false });
+    for unread in [
+        json!({ "data": [], "has_more": true }),
+        json!({ "data": [] }),
+        json!({ "has_more": false }),
+        json!([]),
+        json!({ "data": [null], "has_more": false }),
+        whole(json!({ "id": " " })),
+        whole(json!({ "status": null })),
+        whole(json!({ "payment_intent": "pi_2" })),
+        whole(json!({ "payment_intent": null })),
+        whole(json!({ "amount": 5.5 })),
+        whole(json!({ "currency": 5 })),
+    ] {
+        assert_eq!(
+            found(unread.clone()).await.0,
+            Err(Error::Unreadable),
+            "{unread}"
+        );
+    }
+    let ask = async |s: &Stripe| s.disputes_of("pi_1").await;
+    let failed = [reply("500 Internal Server Error", "{}")];
+    assert_eq!(asking(&failed, ask).await.0, Err(Error::Refused(500)));
 }
