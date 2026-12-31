@@ -1,6 +1,8 @@
+import { request as httpRequest } from "node:http";
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, insert } from "./callers";
 import { sides } from "./databases";
+import { publicHost } from "./hosts";
 import { files, records } from "./inventory-file-reads";
 import { card, cards, product, words } from "./inventory-words";
 import { expected } from "./payments-reads";
@@ -82,8 +84,48 @@ export async function exports(bench: Bench) {
   const { native: last } = await compare.same("an option that comes last", 200, at(stock, "recovery"));
   const columns = () => last.text.split("\n", 1)[0]!.includes("option:late");
   expected(bench, "an option that comes last", last, columns, true);
+
+  // What the native host would have to hold for the file is too much, so it leaves the file to the other.
+  const options = `jsonb_build_array(jsonb_build_object('dimensionId', 'form', 'optionId', repeat(right(item_id, 1), 400000)))`;
+  const wide = "item_id LIKE 'itm_many_0000%' AND item_id < 'itm_many_00005'";
+  await everywhere(`UPDATE inventory_items SET selected_options = ${options} WHERE ${wide}`);
+  await compare.same("options too large to hold", 200, at(stock, "recovery"), { relayed: true });
+  await everywhere(`UPDATE inventory_items SET selected_options = '[]' WHERE ${wide}`);
+  await everywhere("UPDATE inventory_items SET item_id = item_id || repeat('x', 300) WHERE item_id LIKE 'itm_many_%'");
+  await compare.same("too many ids to hold", 200, at(stock, "recovery"), { relayed: true });
+  await everywhere("UPDATE inventory_items SET item_id = left(item_id, 14) WHERE item_id LIKE 'itm_many_%'");
+  await anItemThatGoes(bench);
   await everywhere("DELETE FROM inventory_items WHERE item_id LIKE 'itm_many_%'");
   await everywhere("DELETE FROM inventory_storage_locations WHERE storage_location_id = ANY($1)", [
     [id("loc", 801), id("loc", 802)],
   ]);
+}
+
+/** A file whose last item is removed while its caller has only begun to read ends before its end. */
+async function anItemThatGoes({ at, databases, native }: Bench) {
+  const db = databases.on("native", "inventory");
+  // Far more than the buffers between the host and a caller who doesn't read take.
+  const place = "'loc_' || repeat('x', 3000)";
+  await db.query(`UPDATE inventory_items SET catalog_catalog_item_id = ${place} WHERE item_id LIKE 'itm_many_%'`);
+  const { path, headers } = at(stock, "recovery")("native");
+  const ended = await new Promise<Readonly<{ isWhole: boolean; bytes: number }>>((resolve, reject) => {
+    const asked = httpRequest(
+      { host: "127.0.0.1", port: native().port, agent: false, path, headers: { ...headers, host: publicHost } },
+      (answer) => {
+        let bytes = 0;
+        // Nothing is read until the item is gone.
+        const gone = db.query(
+          `DELETE FROM inventory_items WHERE item_id = (SELECT item_id FROM inventory_items
+             WHERE account_id = $1 ORDER BY updated_at ASC, item_id DESC LIMIT 1)`,
+          [accounts.recovery],
+        );
+        gone.then(() => answer.on("data", (part: Buffer) => (bytes += part.length)), reject);
+        answer.on("error", () => {});
+        answer.on("close", () => resolve({ isWhole: answer.complete, bytes }));
+      },
+    );
+    asked.on("error", reject);
+    asked.end();
+  });
+  if (ended.isWhole || ended.bytes === 0) throw new Error(`a file that lacks an item: ${JSON.stringify(ended)}`);
 }

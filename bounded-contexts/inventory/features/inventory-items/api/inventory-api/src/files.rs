@@ -52,21 +52,28 @@ pub const LOGGED: usize = 50;
 const PAGE: usize = 500;
 
 /// How many bytes of ids one export may hold until its end: those of about 33,000 items. More of them at
-/// once would keep the memory of all answers from others for as long as their callers take to read.
-const HELD: usize = 1024 * 1024;
+/// once would keep the memory of all answers from others for as long as their callers take to read. The
+/// different selections of options, which are read for their columns first, may be as many.
+const HELD: i64 = 1024 * 1024;
 
 const PLACES: &str = "SELECT storage_location_id, name FROM inventory_storage_locations \
     WHERE account_id = $1 AND is_archived = false ORDER BY is_archived ASC, name ASC";
 
 /// The items in the order of the file, one id to a line, and each selection of options where it first
-/// comes. The pages keep to this order whatever changes meanwhile.
+/// comes. The pages keep to this order whatever changes meanwhile. Neither is put together, or sent, where
+/// one of them has more than [`HELD`] bytes.
 const STOCK: &str = "WITH item AS MATERIALIZED (\
         SELECT item_id, selected_options, ROW_NUMBER() OVER (ORDER BY updated_at DESC, item_id ASC) AS place \
-        FROM inventory_items WHERE account_id = $1) \
-    SELECT (SELECT string_agg(item_id, E'\\n' ORDER BY place) FROM item) AS ids, \
-        (SELECT jsonb_agg(selected_options ORDER BY place) FROM (\
-            SELECT selected_options, MIN(place) AS place FROM item GROUP BY selected_options) AS chosen) \
-            AS options";
+        FROM inventory_items WHERE account_id = $1), \
+    chosen AS MATERIALIZED (\
+        SELECT selected_options, MIN(place) AS place FROM item GROUP BY selected_options), \
+    size AS MATERIALIZED (SELECT \
+        (SELECT COALESCE(SUM(octet_length(item_id) + 1), 0) FROM item) <= $2 \
+        AND (SELECT COALESCE(SUM(octet_length(selected_options::text)), 0) FROM chosen) <= $2 AS fits) \
+    SELECT fits, \
+        CASE WHEN fits THEN (SELECT string_agg(item_id, E'\\n' ORDER BY place) FROM item) END AS ids, \
+        CASE WHEN fits THEN (SELECT jsonb_agg(selected_options ORDER BY place) FROM chosen) END AS options \
+    FROM size";
 
 const ITEMS: &str = "SELECT item.item_id, item.catalog_catalog_item_id AS catalog_item_id, \
         item.storage_location_id, item.total_quantity, item.selected_options, \
@@ -106,8 +113,12 @@ pub async fn template(db: &Pool, account: &str) -> Result<Answer, Failed> {
 
 /// `GET /import-batches/exports/native-csv`
 pub async fn export(db: &Pool, account: &str) -> Result<Answer, Failed> {
-    let mut stock = rows::all(db, STOCK, &[Bind::Text(account)]).await?;
+    let of = [Bind::Text(account), Bind::Whole(HELD)];
+    let mut stock = rows::all(db, STOCK, &of).await?;
     let mut stock = stock.pop().ok_or_else(rows::unread)?;
+    if stock["fits"] != true {
+        return Ok(Answer::relayed());
+    }
     let options = stock["options"].take();
     let from = Reading {
         db: db.clone(),
@@ -121,9 +132,6 @@ pub async fn export(db: &Pool, account: &str) -> Result<Answer, Failed> {
         unreadable: Unreadable::default(),
     };
     let holds = from.ids.len();
-    if holds > HELD {
-        return Ok(Answer::relayed());
-    }
     let file = File::in_chunks(csv::MEDIA, EXPORT_NAME, from, Reading::page).await?;
     Ok(Answer::file(file.holding(holds)))
 }
@@ -153,7 +161,12 @@ impl Reading {
         let page: Vec<&str> = left.split_terminator('\n').take(PAGE).collect();
         if !page.is_empty() {
             let of = [Bind::Text(&self.account), Bind::Texts(&page)];
-            for row in rows::all(&self.db, ITEMS, &of).await? {
+            let items = rows::all(&self.db, ITEMS, &of).await?;
+            // The file would not say that it lacks one.
+            if items.len() != page.len() {
+                return Err(Failed("an item was removed during its export".into()));
+            }
+            for row in items {
                 let unread = tell(&mut lines, &self.columns, &row)?;
                 self.unreadable.add(text(&row, "item_id")?, unread);
             }

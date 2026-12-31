@@ -367,10 +367,13 @@ For its changes it also needs:
 25. The export says which items it has, in which order, and which options have a column at one moment. It
     then reads 500 items at a time, each page once the one before it is on its way, so an item that
     changes meanwhile is told as it is when its page is read. The TypeScript reads all of them at once. When a page
-    cannot be read, or an item has an option by then that has no column, the connection ends before the end of the
-    file, which no caller takes for all of it. The first page is read before the answer begins, and then it is 500.
+    cannot be read, an item of it is gone, or one has an option by then that has no column, the connection ends
+    before the end of the file, which no caller takes for all of it. The first page is read before the answer
+    begins, and then it is 500. No transaction stays open for the whole file: it would last as long as its caller
+    takes to read, and keep a connection.
 26. The ids of the items an export has are held until its end and count towards the memory of all answers. A
-    seller with more than 1 MiB of them, about 33,000 items, gets the file from the TypeScript API.
+    seller with more than 1 MiB of them, about 33,000 items, or of different selections of options gets the file
+    from the TypeScript API. PostgreSQL adds up both before it sends either.
 
 ## Proof
 
