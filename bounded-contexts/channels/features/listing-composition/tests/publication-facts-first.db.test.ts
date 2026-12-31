@@ -19,8 +19,11 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
 import { module as channelsModule } from "../../../index";
-import { createChannelListingCompositionRuntime } from "../api/runtime";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
+import { tcgplayerCompositionProfiles } from "../../tcgplayer-csv/domain/profile";
+import { createChannelListingCompositionRuntime, type ChannelListingCompositionServices } from "../api/runtime";
 import { createChannelCompositionProfileRegistry } from "../domain/canonical";
+import type { ChannelCompositionProfile } from "../domain/contracts";
 import { syntheticProfile } from "./test-support";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -35,7 +38,15 @@ const FACTS = [
   "channel-owned-publication-state",
 ];
 const REACTION = "channel-listing-desired-state-reaction";
+/** A channel that keeps its own category, as eBay and TCGplayer do: only the seller's list of categories needs the card's. */
+const keepsCategory = {
+  ...syntheticProfile,
+  category: { ...syntheticProfile.category, mode: "snapshot-preserved" as const },
+  requiresProviderProductReference: false,
+  requiresProviderCatalogItemReference: false,
+};
 const nearMint = [{ dimensionId: "condition", optionId: "near-mint" }];
+const tcgplayerListing = tcgplayerExternalListingId("product:1", "Near Mint");
 const context: EventStoreContext = {
   tenantId: "tnt_facts_first" as never,
   audit: { performedByUserId: "usr_facts_first" as never, forAccountId: "account" as never },
@@ -46,6 +57,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
   let facts: readonly ContextSubscriptionRunner[];
   let reaction: readonly ContextSubscriptionRunner[];
   let versions: Map<string, number>;
+  let composition: ChannelListingCompositionServices;
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "channel_facts_first");
@@ -323,13 +335,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
   });
 
   it("never queues a new listing whose category the seller left out, though the category comes late", async () => {
-    // A channel that keeps its own category: only the seller's list of categories holds the listing back.
-    reaction = createRunners({
-      ...syntheticProfile,
-      category: { ...syntheticProfile.category, mode: "snapshot-preserved" },
-      requiresProviderProductReference: false,
-      requiresProviderCatalogItemReference: false,
-    }).filter((runner) => runner.projectionName === REACTION);
+    reaction = createRunners(keepsCategory).filter((runner) => runner.projectionName === REACTION);
     await connect();
     await saveSettings();
     await settle();
@@ -343,20 +349,224 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     expect(await composed("new")).toEqual(["channels.channel-listing.publication-blocked"]);
   });
 
-  function createRunners(profile = syntheticProfile): readonly ContextSubscriptionRunner[] {
+  it.each(["waiting", "stopped"] as const)(
+    "takes a listing a channel already has down with the stock while its creation is %s",
+    async (creation) => {
+      await newListingBehind(creation);
+      await connectTcgplayer("tcgplayer", 8, 1_800);
+      await link("connection", "live-listing");
+      await link("tcgplayer", tcgplayerListing);
+      // What the seller confirmed for the first channel. The second shows less than there is, which can wait.
+      expect(await asked("connection")).toMatchObject({ intent: "update", quantity: 10, price: 2_000 });
+      expect(await asked("tcgplayer")).toBeNull();
+
+      await append("marketplace", "marketplace.listing-new", "marketplace.listing.price-updated", {
+        priceAmount: "25.00",
+        priceCurrencyCode: "USD",
+      });
+      await adjust("item-new", -3);
+      await goOnWithoutTheCreation();
+      expect(await asked("connection")).toMatchObject({ intent: "update", quantity: 7, price: 2_000 });
+      expect(await asked("tcgplayer")).toMatchObject({ intent: "update", quantity: 7, price: 1_800 });
+
+      // Success asks for what is due next, which is still no higher price. More stock waits too.
+      await succeed("connection");
+      await succeed("tcgplayer");
+      await adjust("item-new", 2);
+      await goOnWithoutTheCreation();
+      expect(await asked("connection")).toMatchObject({ quantity: 7, price: 2_000 });
+      expect(await asked("tcgplayer")).toMatchObject({ quantity: 7, price: 1_800 });
+
+      await append("inventory", "inventory.hold-hold-new", "inventory.hold.placed", {
+        holdId: "hold-new",
+        itemId: "item-new",
+        quantity: 9,
+      });
+      await goOnWithoutTheCreation();
+      expect(await asked("connection")).toMatchObject({ intent: "delist" });
+      expect(await asked("tcgplayer")).toMatchObject({ intent: "delist" });
+
+      await append("inventory", "inventory.hold-hold-new", "inventory.hold.released", { holdId: "hold-new" });
+      if (creation === "stopped") await retryTheCard();
+      await settle();
+      expect(await asked("connection")).toMatchObject({ intent: "update", quantity: 9, price: 2_500 });
+      expect(await asked("tcgplayer")).toMatchObject({ intent: "update", quantity: 9, price: 2_500 });
+    },
+  );
+
+  it("takes a sold out listing nothing was sent for off sale while its creation waits", async () => {
+    await newListingBehind("waiting");
+    await connectTcgplayer("tcgplayer", 10, 1_800);
+    await link("tcgplayer", tcgplayerListing);
+    expect(await asked("tcgplayer")).toBeNull();
+
+    await adjust("item-new", -10);
+    await goOnWithoutTheCreation();
+    expect(await asked("tcgplayer")).toMatchObject({ intent: "delist" });
+  });
+
+  it.each(["waiting", "stopped"] as const)(
+    "takes a listing off a channel that is disconnected while its creation is %s",
+    async (creation) => {
+      await newListingBehind(creation);
+      await link("connection", "live-listing");
+      await succeed("connection");
+      await append("channels", "channels.connection-connection", "channels.connection.disconnected", {
+        connectionId: "connection",
+      });
+      await goOnWithoutTheCreation();
+      expect(await asked("connection")).toMatchObject({ intent: "delist" });
+    },
+  );
+
+  it("keeps every listing of the same stock safe, and other sellers going, while one listing's stream is stopped", async () => {
+    await newListingBehind("stopped");
+    await connectTcgplayer("tcgplayer", 10, 1_800);
+    await link("connection", "live-listing");
+    await link("tcgplayer", tcgplayerListing);
+    // Another listing of the same stock, and a second seller's.
+    await append("marketplace", "marketplace.listing-again", "marketplace.listing.created", listed("again", "new"));
+    await append("marketplace", "marketplace.listing-again", "marketplace.listing.published", {});
+    await connect("other-connection", "other-account");
+    await saveSettings("other-connection");
+    await list("other", { published: true, account: "other-account" });
+    await goOnWithoutTheCreation();
+    await link("connection", "other-live-listing", "again");
+    expect(await asked("other-connection", "other")).toMatchObject({ intent: "publish", quantity: 10 });
+
+    await adjust("item-new", -3);
+    await adjust("item-other", -1);
+    await goOnWithoutTheCreation();
+    expect(await asked("connection")).toMatchObject({ quantity: 7 });
+    expect(await asked("tcgplayer")).toMatchObject({ quantity: 7 });
+    expect(await asked("connection", "again")).toMatchObject({ quantity: 7 });
+    expect(await asked("other-connection", "other")).toMatchObject({ quantity: 9 });
+    expect((await stoppedStreams()).map((row) => row.stream_id)).toEqual([
+      "catalog.item-card-new",
+      "marketplace.listing-again",
+      "marketplace.listing-new",
+    ]);
+  });
+
+  /** A new listing whose card isn't written down: the reaction waits with its creation, or has stopped on it. */
+  async function newListingBehind(creation: "waiting" | "stopped") {
+    reaction = createRunners(keepsCategory).filter((runner) => runner.projectionName === REACTION);
+    await connect();
+    await saveSettings();
+    await settle();
+    if (creation === "stopped")
+      await pools.channels.query(
+        "ALTER TABLE channels_catalog_item_category_facts ADD CONSTRAINT refuse_card CHECK (catalog_item_id <> 'card-new')",
+      );
+    await list("new");
+    await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
+    if (creation === "stopped") {
+      await importCard("after");
+      await settle();
+    } else await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
+  }
+  async function retryTheCard() {
+    await pools.channels.query("ALTER TABLE channels_catalog_item_category_facts DROP CONSTRAINT refuse_card");
+    const retry = (runners: readonly ContextSubscriptionRunner[], source: ContextName, streamId: string) =>
+      runners.find((runner) => runner.sourceContextName === source)!.retryBlockedStream(streamId);
+    await retry(facts, "catalog", "catalog.item-card-new");
+    await retry(reaction, "marketplace", "marketplace.listing-new");
+  }
+  /**
+   * Every other source of the group goes on, as it will once a wait or a stopped stream of one source no longer holds
+   * the others. The worker of today stops at the first of them, so this runs the sources themselves.
+   */
+  async function goOnWithoutTheCreation() {
+    const stopped = (await stoppedStreams()).length > 0;
+    await drain(facts.filter((runner) => stopped || runner.sourceContextName !== "catalog"));
+    await drain(reaction.filter((runner) => stopped || ["inventory", "channels"].includes(runner.sourceContextName)));
+  }
+  async function connectTcgplayer(connectionId: string, quantity: number, priceAmountMinor: number) {
+    await connect(connectionId, "account", "tcgplayer");
+    await saveSettings(connectionId);
+    await goOnWithoutTheCreation();
+    await pools.channels.query(
+      `INSERT INTO channel_inventory_snapshots (snapshot_id,snapshot_generation,connection_id,provider_key,surface,
+         parsed_row_count,completeness,ingested_at,captured_at,captured_at_source)
+       VALUES ('snapshot',1,$1,'tcgplayer','live',1,'unverified',now(),now(),'ingest')`,
+      [connectionId],
+    );
+    await pools.channels.query(
+      `INSERT INTO channel_inventory_snapshot_rows (snapshot_id,snapshot_generation,connection_id,provider_key,surface,
+         external_key,condition_text,total_quantity,pending_quantity_delta,price_amount_text,price_amount_minor,currency,
+         reference_columns,row_number,ingested_at,captured_at,captured_at_source)
+       VALUES ('snapshot',1,$1,'tcgplayer','live','product:1','Near Mint',$2,0,$3::text,$3::bigint,'USD','{}',2,now(),now(),'ingest')`,
+      [connectionId, quantity, priceAmountMinor],
+    );
+  }
+  async function link(connectionId: string, externalListingId: string, listingId = "new") {
+    const input = { connectionId, listingId, inventoryItemId: "item-new", externalListingId };
+    expect((await composition.linkExistingChannelListing(input, context)).kind).toBe("applied");
+    await drain(facts.filter((runner) => runner.projectionName === "channel-owned-publication-state"));
+  }
+  async function adjust(itemId: string, quantityDelta: number) {
+    await append("inventory", `inventory.item-${itemId}`, "inventory.item.adjusted", { itemId, quantityDelta });
+  }
+  /** The channel took what it was asked for last. */
+  async function succeed(connectionId: string) {
+    const last = (await lastAsked(connectionId, "new"))!;
+    const recorded = await composition.recordChannelListingPublicationOutcome(
+      {
+        connectionId,
+        channelListingId: last.channelListingId,
+        operationId: `operation-${last.channelListingId}-${last.desiredStateSequence}`,
+        reportedDesiredStateSequence: last.desiredStateSequence,
+        reportedListingRevision: last.listingRevision,
+        reportedDesiredStateHash: last.desiredStateHash,
+        outcome: {
+          kind: "succeeded",
+          externalListingId: connectionId === "tcgplayer" ? tcgplayerListing : "live-listing",
+        },
+        expectedStreamVersion: last.desiredStateSequence,
+      },
+      context,
+    );
+    expect(recorded.kind).toBe("applied");
+    await drain(facts.filter((runner) => runner.projectionName === "channel-owned-publication-state"));
+  }
+  async function lastAsked(connectionId: string, listing: string) {
+    const result = await pools.channels.query<{
+      payload: {
+        channelListingId: string;
+        desiredStateSequence: number;
+        listingRevision: number;
+        desiredStateHash: string;
+        intent: string;
+        draft?: { quantity: number; price: { amountMinor: number } };
+      };
+    }>(
+      `SELECT payload FROM event_store_events WHERE event_type='channels.channel-listing.desired-state-changed'
+         AND payload->>'connectionId'=$1 AND payload->>'listingId'=$2 ORDER BY global_position DESC LIMIT 1`,
+      [connectionId, listing],
+    );
+    return result.rows[0]?.payload ?? null;
+  }
+  /** What a connection was asked to show for the listing last. */
+  async function asked(connectionId: string, listing = "new") {
+    const last = await lastAsked(connectionId, listing);
+    return last && { intent: last.intent, quantity: last.draft?.quantity, price: last.draft?.price.amountMinor };
+  }
+
+  function createRunners(profile: ChannelCompositionProfile = syntheticProfile): readonly ContextSubscriptionRunner[] {
     const eventStore = createPostgresEventStore({ pool: pools.channels });
+    composition = createChannelListingCompositionRuntime({
+      eventStore,
+      transactionalEventStore: eventStore,
+      db: pools.channels,
+      profiles: createChannelCompositionProfileRegistry([profile, ...tcgplayerCompositionProfiles]),
+    });
     const services = {
       ...channelsModule.createServices(pools.channels, {
         channelSaleRecorder: async (): Promise<never> => {
           throw new Error("not reached");
         },
       }),
-      listingComposition: createChannelListingCompositionRuntime({
-        eventStore,
-        transactionalEventStore: eventStore,
-        db: pools.channels,
-        profiles: createChannelCompositionProfileRegistry([profile]),
-      }),
+      listingComposition: composition,
     };
     return (channelsModule.buildSubscriptions?.(services) ?? [])
       .filter((entry) => [...FACTS, REACTION].includes(entry.projectionName))
@@ -462,58 +672,49 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await settle();
     expect(await wanted(listing)).toMatchObject({ quantity: 10, price: { amountMinor: 2_000 } });
   }
-  async function connect() {
-    const connection = "channels.connection-connection";
+  async function connect(connectionId = "connection", accountId = "account", providerKey = "synthetic-provider") {
+    const connection = `channels.connection-${connectionId}`;
+    const configuration = `channels.channel-publication-configuration-${connectionId}`;
     await append("channels", connection, "channels.connection.connected", {
-      connectionId: "connection",
-      accountId: "account",
-      providerKey: "synthetic-provider",
+      connectionId,
+      accountId,
+      providerKey,
       environment: "sandbox",
     });
-    await append("channels", connection, "channels.connection.activated", { connectionId: "connection" });
+    await append("channels", connection, "channels.connection.activated", { connectionId });
     const mappings = [
       ["category", "catalog-category:cards", "trading-cards"],
       ["condition", "selected-option:condition:near-mint", "near-mint"],
     ] as const;
-    await append(
-      "channels",
-      "channels.channel-publication-configuration-connection",
-      "channels.channel-publication-configuration.mapping-candidate-recorded",
-      {
-        connectionId: "connection",
-        provenance: "compose-discovered",
-        candidates: mappings.map(([dimension, sourceKey, targetKey]) => ({
-          dimension,
-          sourceKey,
-          proposedTargetKey: targetKey,
-          confidenceTier: "high",
-          evidence: { listingId: "one", derivedFrom: "facts-first" },
-        })),
-      },
-    );
+    await append("channels", configuration, "channels.channel-publication-configuration.mapping-candidate-recorded", {
+      connectionId,
+      provenance: "compose-discovered",
+      candidates: mappings.map(([dimension, sourceKey, targetKey]) => ({
+        dimension,
+        sourceKey,
+        proposedTargetKey: targetKey,
+        confidenceTier: "high",
+        evidence: { listingId: "one", derivedFrom: "facts-first" },
+      })),
+    });
     for (const [dimension, sourceKey, targetKey] of mappings)
-      await append(
-        "channels",
-        "channels.channel-publication-configuration-connection",
-        "channels.channel-publication-configuration.mapping-review-decided",
-        {
-          connectionId: "connection",
-          dimension,
-          sourceKey,
-          targetKey,
-          confidenceTier: "manual",
-          reviewStatus: "accepted",
-          evidence: { listingId: "one", derivedFrom: "facts-first" },
-        },
-      );
+      await append("channels", configuration, "channels.channel-publication-configuration.mapping-review-decided", {
+        connectionId,
+        dimension,
+        sourceKey,
+        targetKey,
+        confidenceTier: "manual",
+        reviewStatus: "accepted",
+        evidence: { listingId: "one", derivedFrom: "facts-first" },
+      });
   }
-  async function saveSettings() {
+  async function saveSettings(connectionId = "connection") {
     await append(
       "channels",
-      "channels.channel-publication-configuration-connection",
+      `channels.channel-publication-configuration-${connectionId}`,
       "channels.channel-publication-configuration.settings-replaced",
       {
-        connectionId: "connection",
+        connectionId,
         settings: {
           titlePrefix: "",
           titleSuffix: "",
@@ -526,7 +727,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
   }
   async function list(
     listing: string,
-    options: Readonly<{ published: boolean; category?: string }> = { published: true },
+    options: Readonly<{ published: boolean; category?: string; account?: string }> = { published: true },
   ) {
     const catalogItem = `catalog.item-card-${listing}`;
     await append("catalog", catalogItem, "catalog.catalog-item.category-assigned", {
@@ -543,7 +744,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     });
     await append("inventory", `inventory.item-item-${listing}`, "inventory.item.created", {
       itemId: `item-${listing}`,
-      accountId: "account",
+      accountId: options.account ?? "account",
       catalogItemId: `card-${listing}`,
       storageLocationId: "location",
       totalQuantity: 10,
@@ -552,15 +753,15 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
       "marketplace",
       `marketplace.listing-${listing}`,
       "marketplace.listing.created",
-      listed(listing, listing),
+      listed(listing, listing, options.account),
     );
     if (options.published)
       await append("marketplace", `marketplace.listing-${listing}`, "marketplace.listing.published", {});
   }
-  function listed(listing: string, card: string): JsonObject {
+  function listed(listing: string, card: string, accountId = "account"): JsonObject {
     return {
       listingId: listing,
-      accountId: "account",
+      accountId,
       inventoryItemId: `item-${card}`,
       catalogItemId: `card-${card}`,
       priceAmount: "20.00",

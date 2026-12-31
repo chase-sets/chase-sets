@@ -46,7 +46,8 @@ export function reactionCheckpointKey(sourceContextName: FactsSource): string {
 /**
  * Which of these listings the reaction has not composed for the first time: their creation is written down, but the
  * reaction has yet to handle it, or stopped on it. It may be waiting for the card's category and references, so
- * nothing else composes the listing before. Handling the creation does, from all that is written down by then.
+ * until then no channel gets the listing for the first time or shows more of it than it does. Handling the
+ * creation composes the listing from all that is written down by then.
  */
 export async function readListingsAwaitingCreation(
   db: PgQueryable,
@@ -54,15 +55,15 @@ export async function readListingsAwaitingCreation(
 ): Promise<ReadonlySet<string>> {
   if (listingIds.length === 0) return new Set();
   const result = await db.query<{ stream_id: string }>(
-    `SELECT created.stream_id FROM event_subscription_applications AS created
-     WHERE created.projection_key=$1 AND created.stream_id=ANY($3::text[])
-       AND created.event_type='marketplace.listing.created' AND created.status='applied'
-       AND (created.global_position>COALESCE(
-           (SELECT last_global_position FROM event_subscription_checkpoints WHERE checkpoint_key=$2),0)
-         OR EXISTS (SELECT 1 FROM event_projection_blocked_streams AS blocked
-           WHERE blocked.projection_key=$2 AND blocked.stream_id=created.stream_id
-             AND blocked.state IN ('blocked','retrying')
-             AND blocked.first_blocked_global_position<=created.global_position))`,
+    `SELECT stream_id FROM event_subscription_applications
+     WHERE projection_key=$1 AND stream_id=ANY($3::text[])
+       AND event_type='marketplace.listing.created' AND status='applied'
+       AND global_position>COALESCE(
+         (SELECT last_global_position FROM event_subscription_checkpoints WHERE checkpoint_key=$2),0)
+     UNION
+     SELECT stream_id FROM event_projection_blocked_streams
+     WHERE projection_key=$2 AND stream_id=ANY($3::text[]) AND state IN ('blocked','retrying')
+       AND first_blocked_stream_version=1`,
     [
       factsProjection("marketplace").checkpointKey,
       reactionCheckpointKey("marketplace"),
