@@ -48,6 +48,7 @@ import {
   type AgentGrantGuardrailViolation,
   type AgentGrantRateLimiter,
 } from "./agent-guardrails";
+import { stringifyAgentAnswer } from "./agent-answers";
 import { platformMcpAuditLogSchemaSql } from "./mcp-audit-log";
 import { type UcpProfileResolver } from "./ucp-profile-resolver";
 import { mcpWidgetResourceContent, type McpWidgetResourceProvider } from "./mcp-widget-resources";
@@ -1011,7 +1012,7 @@ export function createPostgresUcpIdempotencyStore<TResponse = UcpEnvelope>(
          WHERE key = $1
            AND request_hash = $2
            AND status = 'pending'`,
-        [record.key, record.requestHash, JSON.stringify(record.response), expiresAt],
+        [record.key, record.requestHash, stringifyAgentAnswer(record.response), expiresAt],
       );
       if ((result.rowCount ?? 0) === 0) {
         throw new Error("Idempotency reservation was not pending when completion was recorded.");
@@ -1042,7 +1043,7 @@ export function createPostgresUcpIdempotencyStore<TResponse = UcpEnvelope>(
            updated_at
          ) VALUES ($1, $2, $3::jsonb, 'completed', $4::timestamptz, $5::timestamptz, now())
          ON CONFLICT (key) DO NOTHING`,
-        [record.key, record.requestHash, JSON.stringify(record.response), record.createdAt, expiresAt],
+        [record.key, record.requestHash, stringifyAgentAnswer(record.response), record.createdAt, expiresAt],
       );
     },
     pruneExpired: async (now = options.now?.() ?? new Date()) => {

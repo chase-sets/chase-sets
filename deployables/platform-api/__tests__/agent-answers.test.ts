@@ -58,7 +58,9 @@ function host(actor: ResolvedActor, idempotencyStore?: McpIdempotencyStore) {
   };
   const app = buildPlatformApiApp(
     {
-      mountedContexts: [],
+      mountedContexts: [
+        { contextName: "payments", mountRole: "active", module, services, pool: {}, projectionHandlerSets: [] },
+      ],
       mountedModules: [{ module, services }],
       services: { auth: {}, identity: { agentGrantRevocations: { isActiveGrant: async () => true } } },
       projectionGroups: [],
@@ -131,9 +133,17 @@ describe("answers to agents", () => {
       },
     };
     const store = { reserve: vi.fn(() => ({ outcome: "completed", record })) } as unknown as McpIdempotencyStore;
-    const answer = await host(agent, store).rpc("tools/call", {
-      name: "payments.confirm-payment-method-setup",
-      arguments: { accountId: "acc_buyer", setupReferenceId: "scs_1", idempotencyKey: "again" },
+    const seller = { ...buyer, permissions: ["payouts.setup"] } as ResolvedActor;
+    const answer = await host(seller, store).rpc("tools/call", {
+      name: "settlement.create-payout-onboarding-link",
+      arguments: {
+        accountId: "acc_buyer",
+        returnUrl: "https://app.example/return",
+        refreshUrl: "https://app.example/refresh",
+        reason: "Set up payouts",
+        confirmationText: "Set up payouts",
+        idempotencyKey: "again",
+      },
     });
 
     expect(store.reserve).toHaveBeenCalledOnce();

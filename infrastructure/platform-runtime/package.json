@@ -8,6 +8,7 @@
     "./api": "./api.ts",
     "./analytics-bridge": "./analytics-bridge.ts",
     "./analytics-recorder": "./analytics-recorder.ts",
+    "./agent-answers": "./agent-answers.ts",
     "./agent-guardrails": "./agent-guardrails.ts",
     "./auth": "./auth.ts",
     "./bulk-append-lane": "./bulk-append-lane.ts",
