@@ -29,11 +29,11 @@ export const HOSTS = ["category-host", "api-host"];
 export const WORKFLOW = ".github/workflows/native-release-hosts.yml";
 export const compileJobName = (host, digest) => `Compile ${host} ${digest}`;
 /**
- * How long a release waits for hosts that main is still compiling. Of 126 compiles on main on 2026-12-31 none failed
- * and the slowest took 553 s; the 25 releases that compiled a host main was compiling too would have waited 29 to
- * 473 s. Compiling here takes about 5 minutes for one host and 11 for both.
+ * How long a release waits for hosts that main is still compiling. A release starts to wait about a minute after main
+ * starts. Of 84 runs that compiled a host in the days up to 2026-12-31, one in ten took over 582 s and one over 610 s.
+ * Compiling here takes about 5 minutes for one host and 11 for both.
  */
-export const WAIT_LIMIT_MS = 8 * 60_000;
+export const WAIT_LIMIT_MS = 10 * 60_000;
 const POLL_MS = 15_000;
 const MAX_FAILED_READS = 3;
 // Part of every digest: raise it when this file changes what an artifact holds.

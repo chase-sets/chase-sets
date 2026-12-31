@@ -131,6 +131,22 @@ function schemaPool(raw: PgTransactionalPool, schema: Schema): PgTransactionalPo
   };
 }
 
+/** Runs the work while a session of its own holds what `busy` took, as another worker would. */
+async function holding<T>(pool: PgTransactionalPool, work: (busy: PgQueryable) => Promise<T>) {
+  const busy = await pool.connect();
+  try {
+    await busy.query("BEGIN");
+    const told = await work(busy);
+    await busy.query("COMMIT");
+    return told;
+  } catch (error) {
+    await busy.query("ROLLBACK");
+    throw error;
+  } finally {
+    busy.release();
+  }
+}
+
 async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
@@ -1279,7 +1295,7 @@ it.skipIf(!config)(
         const killedPaid = { "GET pi_killedpaid": [stands("killedpaid", "succeeded")] };
         stripe.says(killedPaid);
         await comeDue([control]);
-        await withPgTransaction(orders, async (busy) => {
+        await holding(orders, async (busy) => {
           await busy.query("SELECT FROM ordering_listing_purchase_limit_usage FOR UPDATE");
           const cancelling = start();
           await waits();
@@ -1309,7 +1325,7 @@ it.skipIf(!config)(
         const stolen = { "GET pi_stolen": [stands("stolen", "succeeded")] };
         stripe.says(stolen);
         await comeDue([control]);
-        const { losing } = await withPgTransaction(orders, async (busy) => {
+        const { losing } = await holding(orders, async (busy) => {
           await busy.query(streamOf("stolennext") + " FOR UPDATE");
           const losing = start();
           await waits();
@@ -1424,7 +1440,7 @@ it.skipIf(!config)(
         // Somebody will not let go of an order.
         for (const id of ["locked", "unlocked"]) await place(id);
         await prepare();
-        await withPgTransaction(orders, async (busy) => {
+        await holding(orders, async (busy) => {
           await busy.query(streamOf("locked") + " FOR UPDATE");
           await alone("l-locked");
         });

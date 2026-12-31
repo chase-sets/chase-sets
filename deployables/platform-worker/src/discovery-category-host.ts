@@ -50,6 +50,7 @@ import {
   validNativeEvidence,
   validNativeGoogleShopping,
   validNativeJobInterval,
+  validNativeJobFrom,
   validNativeJobRecipients,
   validNativeStripeAccount,
   validNativeVoyageAccount,
@@ -495,7 +496,7 @@ function sharedGroups(names: readonly string[] | undefined): readonly NativeShar
   return groups as readonly NativeSharedGroupName[];
 }
 
-/** Registered scheduled jobs, each once and with an interval and recipients the host accepts; anything else is refused. */
+/** Registered scheduled jobs, each once and with an interval, recipients and a time the host accepts; anything else is refused. */
 function scheduledJobs(jobs: readonly NativeJobSchedule[] | undefined): readonly NativeJobSchedule[] {
   const listed = jobs ?? [];
   const names = listed.map((job) => job.name);
@@ -505,7 +506,8 @@ function scheduledJobs(jobs: readonly NativeJobSchedule[] | undefined): readonly
         isNativeJobName(job.name) &&
         names.indexOf(job.name) === i &&
         validNativeJobInterval(job.intervalMs) &&
-        validNativeJobRecipients(job),
+        validNativeJobRecipients(job) &&
+        validNativeJobFrom(job),
     )
   )
     refused();
@@ -735,11 +737,12 @@ export function categoryHostEnvironment(
     }
   }
   scheduledJobs(jobs);
-  for (const { name, intervalMs, recipients, socket: path } of jobs) {
+  for (const { name, intervalMs, recipients, from, socket: path } of jobs) {
     if (!commitWakes) refused();
     env[nativeJobVariable(name, "SOCKET")] = path;
     env[nativeJobVariable(name, "INTERVAL_MS")] = String(intervalMs);
     if (recipients) env[nativeJobVariable(name, "RECIPIENTS")] = recipients.join(",");
+    if (from) env[nativeJobVariable(name, "FROM")] = from;
     // A job may append to its further contexts too, each by that context's own decision.
     const contexts = [NATIVE_JOBS[name].targetContextName, ...nativeJobFurtherContexts(name)];
     env[nativeJobVariable(name, "WAKES")] = contexts.filter(commitWakes).join(",") || "off";
@@ -923,6 +926,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   idle?: DiscoveryCategoryHostUrls;
   /** Also serve the schedule of its own groups, which reads through the idle check's URLs. */
   schedule?: HostSchedule;
+  /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
+  telemetry?: Readonly<Record<string, string>>;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -1127,7 +1132,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const run = () => {
     // A pipe host drains and exits once its standard input closes.
     const current = launch(binary, [], {
-      env: environment(),
+      env: { ...options.telemetry, ...environment() },
       stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
       windowsHide: true,
     });
@@ -2453,6 +2458,8 @@ export async function startDiscoveryCategoryNative(
      * being asked for each pass. It then admits its own passes, under this worker's owner id.
      */
     schedule?: HostSchedule & Readonly<{ pollIntervalMs: number; turns: "one" | "small" }>;
+    /** What the host sends its own log lines by (see nativeHostTelemetry); without it, it sends none. */
+    telemetry?: Readonly<Record<string, string>>;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -2721,6 +2728,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}),
       ...(input.listingPictures ? { listingPictures: input.listingPictures } : {}),
       ...(idle ? { idle } : {}),
+      ...(input.telemetry ? { telemetry: input.telemetry } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     const start = (selected: HostSchedule | undefined) =>

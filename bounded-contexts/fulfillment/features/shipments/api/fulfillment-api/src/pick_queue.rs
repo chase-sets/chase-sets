@@ -3,6 +3,7 @@
 
 use crate::{
     Row,
+    channel_labels::Labels,
     pick_list::{record_id, unconfirmed},
     pick_sources::{self, Product, Sources, details, held, maybe, request, safe, sales},
     recovery::hex,
@@ -251,12 +252,14 @@ async fn unsized_ones(db: &Pool, rows: &[&Row]) -> Result<HashSet<String>, Faile
     Ok(only)
 }
 
-/// `readyQueue`
+/// `readyQueue`. With the seller's `labels`, those orders are left out that have a label, or one that is
+/// being bought.
 pub async fn read(
     db: &Pool,
     sources: &Sources,
     asks: &Asks<'_>,
     cursor: Option<&str>,
+    labels: Option<&Labels<'_>>,
 ) -> Result<Queue, Failed> {
     let Asks {
         seller,
@@ -285,6 +288,13 @@ pub async fn read(
         return Ok(Queue::Unprepared);
     }
     let (pending, rows): (Vec<&Row>, Vec<&Row>) = found.iter().partition(|row| is(row, "failed"));
+    let skipped = match labels {
+        Some(labels) => {
+            let ids: Result<Vec<&str>, Failed> = rows.iter().map(|row| text(row, "id")).collect();
+            labels.holding(&ids?).await?
+        }
+        None => HashMap::new(),
+    };
     let mut requests = Vec::new();
     for row in &rows {
         let summary = &row["summary"];
@@ -342,12 +352,18 @@ pub async fn read(
     let mut next = None;
     for (row, picked) in rows.iter().zip(&picked) {
         let summary = &row["summary"];
+        let id = text(row, "id")?;
+        if skipped.contains_key(id) {
+            // A page that began after an order that is left out since still begins there.
+            is_after = is_after || cursor == Some(cursors.after(id).as_str());
+            continue;
+        }
         let (lines, order) = (lines(summary)?, &summary["externalOrderReference"]);
         if lines.is_empty() || picked.iter().any(|one| matches!(one, Picked::Unsold)) {
             continue;
         }
         let Some(package) = summary["packageId"].as_str().filter(|id| !id.is_empty()) else {
-            let why = if unsized_ones.contains(text(row, "id")?) {
+            let why = if unsized_ones.contains(id) {
                 (UNSIZED, UNSIZED_NEXT)
             } else {
                 (PACKAGE, PACKAGE_NEXT)

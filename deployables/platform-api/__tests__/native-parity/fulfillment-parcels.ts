@@ -273,7 +273,7 @@ function batchNamed(name: string) {
   return `cpb_${sha(`channel-postage-batch/v1\n${seller}\n${attemptOf(name)}`)}`;
 }
 /** `packageKeyDigest` */
-const keyOf = (batch: string, record: string) => sha(`channel-postage-package/v1\n${batch}\n${record}`);
+export const keyOf = (batch: string, record: string) => sha(`channel-postage-package/v1\n${batch}\n${record}`);
 /** `channelLabelVoidDigest` */
 export const voidKeyOf = (purchase: string) => sha(`channel-postage-void/v1\n${purchase}`);
 

@@ -12,6 +12,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import { module as orderingModule } from "../../../index";
 import { buildOrderingFulfillmentCancellationProjectionHandlers } from "../integrations/fulfillment/fulfillment-projection";
+import { buildOrderingMoneyTimelineProjectionHandlers } from "../integrations/money-timeline/money-timeline-projection";
 import { buildOrderingPaymentDisputeProjectionHandlers } from "../integrations/payment-disputes/payment-dispute-projection";
 import { buildOrderingOrderProjectionHandlers } from "../read-model/projection";
 import { claimSellerOrderCapacity } from "./order-capacity";
@@ -442,6 +443,113 @@ describeDb("seller self-service cancellation db", () => {
       dayQuantity: 0,
       accountQuantity: 0,
       capacity: "released",
+    });
+  });
+
+  describe("a payment refunded in full", () => {
+    const refundedAt = "2026-09-09T23:00:00.000Z";
+    const now = "2026-09-10T00:00:00.000Z";
+    async function refund(orderId: string, at = refundedAt, status = "issued") {
+      const handlers = buildOrderingMoneyTimelineProjectionHandlers(pools.ordering);
+      const refundId = `rfd_${orderId}`;
+      const deliver = (type: string, streamVersion: number, data: Record<string, unknown>) =>
+        handlers[type]!({ type, streamVersion, data } as never);
+      await deliver("payments.refund-requested", 1, {
+        refundId,
+        orderIds: [orderId],
+        paymentId: "pay_1",
+        amount: "24.99",
+        currencyCode: "usd",
+        requestedAt: at,
+      });
+      if (status !== "issued") return;
+      await deliver("payments.refund-issued", 2, { refundId, issuedAt: at });
+      await deliver("payments.payment-refunded", 3, {
+        refundedOrderAmounts: [{ orderId, amount: "24.99" }],
+        currencyCode: "usd",
+        refundedAt: at,
+      });
+    }
+    const run = (inFull = true, limit = 100) =>
+      services.cancelOrdersRefundedInFull({ now, limit, readOrderRefundedInFull: async () => inFull }, context);
+
+    it("cancels the order once and gives the buyer's limit back", async () => {
+      const order = await createOrder("ord_refunded", "ready-for-fulfillment");
+      await seedReleaseClaims(order);
+      await applyShipmentCreated("ord_refunded");
+      await refund("ord_refunded", refundedAt, "requested");
+      await expect(run()).resolves.toEqual({ checked: 0, cancelled: 0, kept: 0, failed: 0 });
+      await refund("ord_refunded");
+
+      await expect(run()).resolves.toEqual({ checked: 1, cancelled: 1, kept: 0, failed: 0 });
+      // The order's page has not caught up yet: a second pass changes nothing.
+      await expect(run()).resolves.toMatchObject({ cancelled: 0, failed: 0 });
+
+      const events = await cancellationEvents(order.streamId);
+      expect(events).toHaveLength(1);
+      expect(events[0]?.payload).toMatchObject({
+        reason: "support-cancel-order",
+        statusBeforeCancellation: "ready-for-fulfillment",
+      });
+      expect(await releaseSnapshot("ord_refunded", order.buyerAccountId, order.listingId)).toMatchObject({
+        purchaseLimit: "released",
+        accountQuantity: 0,
+      });
+    });
+
+    it.each([
+      ["packing began", async () => applyShipmentState("ord_kept", "fulfillment.shipment.packing-started")],
+      ["it was packed", async () => applyShipmentState("ord_kept", "fulfillment.shipment.package-prepared")],
+      ["it was shipped", async () => applyShipmentState("ord_kept", "fulfillment.shipment.dispatched")],
+      ["its shipment is not known yet", async () => undefined],
+      ["it was refunded just now", async () => applyShipmentCreated("ord_kept"), "2026-09-09T23:59:30.000Z"],
+    ])("leaves the order alone when %s", async (_name, arrange, at = refundedAt) => {
+      const order = await createOrder("ord_kept", "ready-for-fulfillment");
+      await arrange();
+      await refund("ord_kept", at);
+
+      await expect(run()).resolves.toMatchObject({ checked: 0, cancelled: 0 });
+      expect(await cancellationEvents(order.streamId)).toHaveLength(0);
+    });
+
+    it("leaves the order alone when packing begins while Payments is asked", async () => {
+      const order = await createOrder("ord_kept", "ready-for-fulfillment");
+      await applyShipmentCreated("ord_kept");
+      await refund("ord_kept");
+      const readOrderRefundedInFull = async () => {
+        await applyShipmentState("ord_kept", "fulfillment.shipment.packing-started");
+        return true;
+      };
+      await expect(services.cancelOrdersRefundedInFull({ now, readOrderRefundedInFull }, context)).resolves.toEqual({
+        checked: 1,
+        cancelled: 0,
+        kept: 0,
+        failed: 0,
+      });
+      expect(await cancellationEvents(order.streamId)).toHaveLength(0);
+    });
+
+    it("keeps partly refunded orders without holding back later ones, and goes on past a failure", async () => {
+      const orders = [];
+      for (const orderId of ["ord_a", "ord_b", "ord_c"]) {
+        orders.push(await createOrder(orderId, "ready-for-fulfillment"));
+        await applyShipmentCreated(orderId);
+        await refund(orderId);
+      }
+      await expect(run(false, 2)).resolves.toMatchObject({ checked: 2, kept: 2, cancelled: 0 });
+      await expect(run(false, 2)).resolves.toMatchObject({ checked: 1, kept: 1, cancelled: 0 });
+      for (const { streamId } of orders) expect(await cancellationEvents(streamId)).toHaveLength(0);
+
+      const readOrderRefundedInFull = async ({ orderId }: Readonly<{ orderId: string }>) => {
+        if (orderId === "ord_a") throw new Error("Payments did not answer.");
+        return orderId === "ord_c";
+      };
+      await expect(services.cancelOrdersRefundedInFull({ now, readOrderRefundedInFull }, context)).resolves.toEqual({
+        checked: 3,
+        cancelled: 1,
+        kept: 1,
+        failed: 1,
+      });
     });
   });
 
