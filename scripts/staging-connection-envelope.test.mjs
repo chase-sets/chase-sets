@@ -168,7 +168,7 @@ describe("staging aggregate direct backend envelope", () => {
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host passes.
       drains: { advisory: 27, bootstrap: 27 },
-      productionDrains: { bootstrap: 12 },
+      productionDrains: { bootstrap: 13 },
       trigger: 315,
       limit: 394,
       workerMaxConcurrentStarts: 2,
@@ -193,12 +193,12 @@ describe("staging aggregate direct backend envelope", () => {
         steady: 2,
         rolling: 4,
       },
-      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds two beside it.
-      nonLockProductionPhases: { steady: 53, rolling: 63, bootstrap: 75 },
-      productionPhases: { steady: 55, rolling: 67, bootstrap: 77 },
-      productionHeadroom: { steady: 39, rolling: 27, bootstrap: 17 },
-      productionRollingTriggerHeadroom: 8,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 73, fitsTrigger: true, fitsLimit: true },
+      // Production's admitted holder replaces its two starting workers' sessions, and its long job holds three beside it.
+      nonLockProductionPhases: { steady: 54, rolling: 64, bootstrap: 76 },
+      productionPhases: { steady: 56, rolling: 68, bootstrap: 78 },
+      productionHeadroom: { steady: 38, rolling: 26, bootstrap: 16 },
+      productionRollingTriggerHeadroom: 7,
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 74, fitsTrigger: true, fitsLimit: true },
     });
     // The capacity evidence leaves the host out of its totals but counts these passes before
     // it calls any listener expansion a fit.
@@ -385,11 +385,11 @@ describe("staging aggregate direct backend envelope", () => {
       rolling: 12,
       bootstrap: 6,
     });
-    // Each further listener per process adds two to production's rollout: four reach its trigger, five pass it.
+    // Each further listener per process adds two to production's rollout: three stay under its trigger, four pass it.
     expect(
-      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 6 }).productionPhases.rolling,
-    ).toBe(75);
-    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 7 })).toThrow(
+      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 5 }).productionPhases.rolling,
+    ).toBe(74);
+    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 6 })).toThrow(
       "Production direct backend envelope exceeds",
     );
     for (const key of ["apiWorkSignalPoolMax", "productionApiWorkSignalPoolMax"]) {
@@ -412,9 +412,9 @@ describe("staging aggregate direct backend envelope", () => {
     ).toEqual({ steady: 2, rolling: 4, representative: 2, advisory: 2, bootstrap: 2 });
     // Production would count a scaler as soon as it rendered one.
     expect(enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 }).productionPhases).toEqual({
-      steady: 57,
-      rolling: 71,
-      bootstrap: 79,
+      steady: 58,
+      rolling: 72,
+      bootstrap: 80,
     });
     for (const key of ["kedaScalerSessions", "productionKedaScalerSessions"]) {
       for (const value of [NaN, undefined, -1]) {
@@ -589,9 +589,9 @@ describe("staging aggregate direct backend envelope", () => {
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
     // Staging hands the host seventeen long jobs and the ten dispatchers, which alone wait on another service, and
-    // production eight long jobs.
+    // production nine long jobs.
     expect(input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|authoring-bulk|unlisted-stock|import-batch|live-export|retention-sweeps/u,
+      /notification-dispatcher|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|import-batch|live-export|retention-sweeps/u,
     );
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
       /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
@@ -600,11 +600,11 @@ describe("staging aggregate direct backend envelope", () => {
     // The long ones pass one at a time, the widest being the job that prices and lists unlisted stock, and a
     // dispatcher beside them.
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(10);
-    // Production's open its own context's and control's, one job at a time.
+    // Production's open their own context's and control's, one job at a time, and the Catalog lane Marketplace's too.
     expect(
       input.productionNativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0),
-    ).toHaveLength(8);
-    expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(2);
+    ).toHaveLength(9);
+    expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(3);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
     expect(nativeDispatchPassSessions("retention-sweeps,settlement.liability-reconciliation", true)).toBe(0);
     // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.
