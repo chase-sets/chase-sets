@@ -14,6 +14,7 @@ import { module as catalogModule } from "../../../index";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
 import { createScopeSyncBatchMcpHandlers } from "../../scope-sync-batches/api/mcp";
 import { integrationJobRoutes } from "../../source-observations/api/route-modules/integration-job-routes";
+import type { CatalogSyncScope } from "../../source-observations/api/catalog-sync-scope-planner";
 import type { CatalogSyncRun } from "../../source-observations/api/runtime";
 import type { ScopeSyncBatchPreview } from "../../scope-sync-batches/domain/batch";
 import type { ScopeSyncBatchSnapshot } from "../../scope-sync-batches/read-model/store";
@@ -113,7 +114,7 @@ describeDb("durable Scope Sync set-name requests", () => {
       await next();
     });
     admin.route("/", integrationJobRoutes(services.sourceObservations));
-    const scope = (scopeRecordId = magic) => ({
+    const scope = (scopeRecordId = magic): CatalogSyncScope => ({
       productDomain: "magic",
       reference: { kind: "product-line", scopeRecordId },
       providerParticipation: { requiredUnitKeys: [magicUnit] },
