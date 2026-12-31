@@ -150,6 +150,8 @@ pub struct Policy {
     pub split_needs_two: bool,
     pub hours: i64,
     pub exceptions: Vec<String>,
+    /// Why a case can be taken further. They are only told.
+    pub escalations: Vec<String>,
 }
 
 fn refused(message: String) -> Stop {
@@ -258,7 +260,7 @@ pub fn decode(value: &Value, version: String) -> Result<Policy, Stop> {
         of("returnExceptionReasonCodes"),
         "Return exception reason codes",
     )?;
-    texts(of("escalationReasonCodes"), "Escalation reason codes")?;
+    let escalations = texts(of("escalationReasonCodes"), "Escalation reason codes")?;
     Ok(Policy {
         version,
         reasons,
@@ -271,6 +273,7 @@ pub fn decode(value: &Value, version: String) -> Result<Policy, Stop> {
         split_needs_two: is_set("splitFundingRequiresDualControl"),
         hours: hours as i64,
         exceptions,
+        escalations,
     })
 }
 

@@ -4,7 +4,7 @@ use crate::{
     Creation, Decision, Price, Stock,
     create::{self, CREATED},
     engine, hash,
-    price::UPDATED,
+    price::{CAPPED, UPDATED},
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     listing::{PAUSED, PUBLISHED},
@@ -74,20 +74,48 @@ const UPDATE_PRICE: Mutation = Mutation {
     target: "listing",
     terminal: &[UPDATED],
 };
-const CREATE: Mutation = Mutation {
+/// A listing of an item, which is its target.
+pub static CREATE: Mutation = Mutation {
     kind: "listing.create",
     target: "inventory-item",
     terminal: &[CREATED],
 };
-const PAUSE: Mutation = Mutation {
+/// A listing off sale. What is asked for names the listing and the reason.
+pub static PAUSE: Mutation = Mutation {
     kind: "listing.pause",
     target: "listing",
     terminal: &[PAUSED],
 };
-const PUBLISH: Mutation = Mutation {
+/// A listing put on sale.
+pub static PUBLISH: Mutation = Mutation {
     kind: "listing.publish",
     target: "listing",
     terminal: &[PUBLISHED],
+};
+/// How many units a listing offers.
+pub static QUANTITY: Mutation = Mutation {
+    kind: "listing.update-quantity",
+    target: "listing",
+    terminal: &[CAPPED],
+};
+
+/// A listing taken off sale for good.
+pub static WITHDRAW: Mutation = Mutation {
+    kind: "listing.withdraw",
+    target: "listing",
+    terminal: &["marketplace.listing.withdrawn"],
+};
+/// How many units of a listing one buyer can have.
+pub static PURCHASE_LIMITS: Mutation = Mutation {
+    kind: "listing.update-purchase-limits",
+    target: "listing",
+    terminal: &["marketplace.listing.purchase-limits-updated"],
+};
+/// The number of the certificate of a graded card.
+pub static CERTIFICATION: Mutation = Mutation {
+    kind: "listing.set-certification-number",
+    target: "listing",
+    terminal: &["marketplace.listing.certification-number-set"],
 };
 
 /// Whether a seller's listings and offers are to be had.
@@ -127,6 +155,20 @@ pub fn fingerprint(account: &str, kind: &str, of: &str, target: &str, key: &str)
     hash(&js::identity(&json!([account, kind, target, key])))
 }
 
+/// What `marketplaceListingCanonicalRequest` makes of a price.
+fn priced(price: &Price) -> Value {
+    json!({
+        "listingId": price.listing,
+        "priceAmount": shortest(&price.amount),
+        "priceCurrencyCode": price.currency,
+    })
+}
+
+/// The hash of what a price asks for, whether or not an attempt can name its listing.
+pub fn price_hash(price: &Price) -> String {
+    hash(&js::identity(&priced(price)))
+}
+
 /// `ListingAttempt`.
 pub struct Attempt {
     mutation: &'static Mutation,
@@ -140,11 +182,7 @@ pub struct Attempt {
 
 impl Attempt {
     pub fn price(account: &str, key: &Key, price: &Price) -> Option<Self> {
-        let request = json!({
-            "listingId": price.listing,
-            "priceAmount": shortest(&price.amount),
-            "priceCurrencyCode": price.currency,
-        });
+        let request = priced(price);
         Self::of(&UPDATE_PRICE, account, key, &price.listing, &request)
     }
 
@@ -214,9 +252,27 @@ impl Attempt {
         Self::of(mutation, account, key, account, request)
     }
 
+    /// Of a command for one listing, or for the item one is to be of. `request` is what
+    /// `marketplaceListingCanonicalRequest` makes of it. `None` for a target no attempt
+    /// can name.
+    pub fn listing(
+        mutation: &'static Mutation,
+        account: &str,
+        key: &Key,
+        listing: &str,
+        request: &Value,
+    ) -> Option<Self> {
+        Self::of(mutation, account, key, listing, request)
+    }
+
     /// `mutationKind`.
     pub fn kind(&self) -> &'static str {
         self.mutation.kind
+    }
+
+    /// `attemptKeyFingerprint` and `requestHash`.
+    pub fn hashes(&self) -> (&str, &str) {
+        (&self.fingerprint, &self.request)
     }
 
     /// Whether what is asked for has this hash.
@@ -338,12 +394,19 @@ pub fn derived_id(prefix: &str, parts: &Value) -> String {
     })
 }
 
-/// `canonicalMarketplaceMoneyAmount` of an amount with two decimals: none of the
-/// zeros it ends in. Any other text stays as it is.
-fn shortest(amount: &str) -> &str {
-    let decimal = |b: u8| b.is_ascii_digit() || b == b'.';
-    if !amount.contains('.') || !amount.bytes().all(decimal) {
+/// `canonicalMarketplaceMoneyAmount`: a decimal without the spaces around it and without
+/// the zeros that say nothing. Any other text stays as it is.
+pub fn shortest(amount: &str) -> &str {
+    let given = js::trim(amount);
+    let (whole, part) = given.split_once('.').unwrap_or((given, "0"));
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || !digits(part) {
         return amount;
     }
-    amount.trim_end_matches('0').trim_end_matches('.')
+    let zeros = whole.bytes().take_while(|b| *b == b'0').count();
+    let kept = &given[zeros.min(whole.len() - 1)..];
+    match kept.contains('.') {
+        true => kept.trim_end_matches('0').trim_end_matches('.'),
+        false => kept,
+    }
 }

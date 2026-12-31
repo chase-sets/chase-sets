@@ -453,6 +453,16 @@ export const doksProductionNativeProjectionGroups = [
   "offer-work",
   // Shipping measures of an item's products, published once `catalog-item` has applied the item's fact.
   "measure-publish",
+  // Listings a seller's stock pauses and returns, and repricing signals.
+  "inventory-supply",
+  "repricing-signal",
+  // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates and closed
+  // accounts. `listing-stock` waits for `inventory-supply`.
+  "card-variant",
+  "listing-stock",
+  "observe-retry",
+  "order-webhook",
+  "account-closure",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -486,16 +496,7 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups.flatMap((group) =>
     group === "shipment-source" ? [group, "collision-case"] : group,
   ),
-  // Listings a seller's stock pauses and returns, and repricing signals.
-  "inventory-supply",
-  "repricing-signal",
-  // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates, closed
-  // accounts and sign-in emails. `listing-stock` waits for `inventory-supply`.
-  "card-variant",
-  "listing-stock",
-  "observe-retry",
-  "order-webhook",
-  "account-closure",
+  // Sign-in emails.
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
   // The coverage groups decide on what `payment-source` keeps.
@@ -648,8 +649,8 @@ export const nativeApiContexts = {
   discovery: [],
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
-  payments: ["commercial-terms", "settlement"],
-  settlement: ["identity"],
+  payments: ["commercial-terms", "settlement", "identity"],
+  settlement: ["identity", "payments"],
 };
 
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
@@ -704,11 +705,18 @@ const nativeApiContextSettings = {
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
+// Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API
+// (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
+const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
+
 /** The TypeScript API's settings the native host needs too, by name. */
-function nativeApiSettings(contexts) {
+function nativeApiSettings(contexts, more) {
   // Sessions, permissions and rate limits, whichever context answers.
   const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
-  const own = new Set(Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []));
+  const own = new Set([
+    ...Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []),
+    ...more,
+  ]);
   return [
     "DEPLOYMENT_ENVIRONMENT",
     "NODE_ENV",
@@ -749,7 +757,7 @@ export const nativeApiRelay = {
 };
 
 /** The same host where it answers contexts itself. */
-function nativeApiHostOf(contexts, except = []) {
+function nativeApiHostOf(contexts, except = [], more = []) {
   return {
     ...nativeApiRelay,
     nativeHost: {
@@ -758,13 +766,17 @@ function nativeApiHostOf(contexts, except = []) {
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
       },
-      componentEnv: nativeApiSettings(contexts),
+      componentEnv: nativeApiSettings(contexts, more),
     },
   };
 }
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
-export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
+export const nativeApiStagingHost = nativeApiHostOf(
+  nativeApiStagingContexts,
+  nativeApiStagingExcept,
+  nativeApiStagingSettings,
+);
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, nativeApiProductionExcept);
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
