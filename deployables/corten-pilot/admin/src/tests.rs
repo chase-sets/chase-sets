@@ -1649,6 +1649,26 @@ async fn operator_pages() {
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
 
+/// Promote on an observation's page in a browser, with and without its script: what its preview
+/// refuses starts no job, and a job that was started is told with a link to look again.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to an observation's page"]
+async fn observation_promotion() {
+    let calls = exercise_browser("../scripts/smoke-operator-pages.mjs", "promotes").await;
+    let calls = calls.lock().unwrap();
+    let writes: Vec<_> = calls
+        .iter()
+        .filter(|call| call.method != Method::GET)
+        .map(|call| {
+            let sent: Value = serde_json::from_str(&call.body).unwrap();
+            let step = call.path.trim_start_matches("/api/catalog/source-observations/");
+            format!("{step} {}", sent["observationIds"][0].as_str().unwrap_or_default())
+        })
+        .collect();
+    let each = ["bulk-promote/preview obs_blocked", "bulk-promote/preview obs_product", "bulk-promote/jobs obs_product"];
+    assert_eq!(writes, each.repeat(8), "two widths, two themes, with and without a script");
+}
+
 /// Pictures whose files do not load, on the pages that draw one.
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for changes to pictures"]
