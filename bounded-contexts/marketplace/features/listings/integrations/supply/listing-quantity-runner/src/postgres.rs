@@ -164,16 +164,16 @@ impl Projection for Reservations {
         } = reservation;
         // Each wait is transient, as the incumbent's dependency wait is.
         let recorded = keyed(handler, LISTINGS, order).await?;
-        let recorded: Value = column(recorded.first().ok_or(Error::Source)?, 0)?;
+        let recorded: Value = column(recorded.first().ok_or(Error::Waiting)?, 0)?;
         let listings = reserved(&recorded, request).map_err(stopped)?;
         if listings.is_empty() {
             return Ok(());
         }
         let hold = keyed(handler, HOLD, hold).await?;
-        let hold = hold.first().ok_or(Error::Source)?;
+        let hold = hold.first().ok_or(Error::Waiting)?;
         let (item, status): (String, String) = (column(hold, 0)?, column(hold, 1)?);
         if !sold && status == "active" {
-            return Err(Error::Source);
+            return Err(Error::Waiting);
         }
         // An order that is recorded has its id.
         let order = order.ok_or(Error::State)?;
@@ -214,7 +214,7 @@ impl Projection for ChannelSales {
         };
         // Transient, as the incumbent's dependency wait is.
         if !handler.target_projection_applied(SUPPLY_KEY).await? {
-            return Err(Error::Source);
+            return Err(Error::Waiting);
         }
         let sold = Change::Sold {
             units: &units,
@@ -252,7 +252,7 @@ async fn cancelled(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
     // Transient, as the incumbent's dependency wait is.
     let applied = handler.target_projection_applied_event(SUPPLY_KEY, change, &stream, position);
     if !applied.await? {
-        return Err(Error::Source);
+        return Err(Error::Waiting);
     }
     let returned = Change::Returned { unless_set: true };
     commit(handler, listing, sale, returned).await?;
