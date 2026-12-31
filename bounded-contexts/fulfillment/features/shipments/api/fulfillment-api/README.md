@@ -274,7 +274,9 @@ stored it.
 5. A purchase whose label was stored and not charged is charged. In any other state `check` changes nothing.
 6. `void` takes a label that was bought with this account, in this mode, and whose package was not sent off. Its void
    is stored under the lock of its purchase, which marking the package shipped takes too, and before EasyPost is
-   asked. There is one void for each label. Asked again, `void` goes on with that one.
+   asked. There is one void for each label. Asked again, `void` goes on with that one. It is read under that lock
+   and only stored where there is none, so requests about one label at once never wait for each other in a circle.
+   The TypeScript API tries to store it each time.
 7. Once EasyPost takes the request, the purchase closes, with the places of the package's other orders, so that each
    order can have a new label. The postage goes back to the wallet once, when EasyPost says that it is refunded.
    Until then the void stays open for the [reconciliation](../postage-operation-runner/README.md).

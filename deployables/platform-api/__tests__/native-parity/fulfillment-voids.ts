@@ -446,6 +446,7 @@ export async function refunded(bench: Bench) {
     ["money nobody asks back", tells("rejected"), without, notBought, refunding],
     ["money that is back all the same", tells("refunded"), without, notBought, refunding],
     ["money whose refund fails", { refund: failed }, {}, "bought", { look: 2, refund: 1 }],
+    ["money whose refund is lost", { refund: lost }, {}, "bought", refunding],
   ] as const satisfies readonly (readonly [string, Script, Data, string, Acts])[]) {
     await labelled(bench, name);
     const ask = about(bench, "void", name, name, more);
@@ -454,6 +455,12 @@ export async function refunded(bench: Bench) {
     says(bench);
     if (states === notBought) await does(bench, `void of ${name}, again`, ask, notBought);
   }
+  // Whoever was not told looks at the shipment first. The refund is not asked for again, and is paid back once.
+  const unheard = "money whose refund is lost";
+  says(bench, { look: { more: { refund_status: "refunded" } } });
+  await does(bench, `void of ${unheard}, once more`, about(bench, "void", unheard, unheard), notBought, { look: 1 });
+  says(bench);
+  await does(bench, `void of ${unheard}, again`, about(bench, "void", unheard, unheard), notBought);
   // The carrier answers once. Its seller may still give the label up.
   const no = "money that does not come";
   await does(bench, `void of ${no}, again`, about(bench, "void", no, no), "bought");

@@ -284,9 +284,7 @@ export async function atOnce(
   asks: readonly Ask[],
   doors: readonly Door[] = ["front", "back"],
 ) {
-  const answers = await Promise.all(
-    asks.map((ask, n) => compare.alone(name, "native", ask, doors[n % doors.length])),
-  );
+  const answers = await Promise.all(asks.map((ask, n) => compare.alone(name, "native", ask, doors[n % doors.length])));
   const other = answers.filter(({ status }) => !allowed.includes(status));
   compare.note(name, other.length === 0 ? null : other.map(({ status, text }) => `${status} ${text}`).join(" | "));
   return answers;

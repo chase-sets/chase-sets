@@ -768,6 +768,23 @@ export async function paid(bench: Bench) {
     await again(bench, name, ask, states);
   }
 
+  // The native host waits 30 seconds for a sale and the TypeScript API for as long as it takes, so there the answer
+  // is lost. The label is sold either way, and a check finds it. What was held for it pays for it, once.
+  const tardy = "money for a sale told too late";
+  const slowly = await reviews(bench, tardy, await one(`is ${tardy}`), 1);
+  let ended = () => {};
+  const saleOver = new Promise<void>((resolve) => (ended = resolve));
+  bench.carriers!.typescript.says({ buy: { hangsUp: true } });
+  bench.carriers!.native.says({
+    buy: { first: () => new Promise((resolve) => setTimeout(() => (resolve(), ended()), 32_000)) },
+  });
+  await confirms(bench, tardy, slowly, "checking", sale(1));
+  await saleOver;
+  says(bench);
+  const check = post(bench, "check", { attempt: attemptOf(tardy), recordId: recordOf(`is ${tardy}`) });
+  await confirms(bench, `check of ${tardy}`, () => check, "bought", { look: 1 });
+  await again(bench, tardy, slowly, "bought");
+
   // Nobody can read the wallet, so its label is not bought, and the purchase ends once it can be read.
   const blind = await confirmed(bench, "a wallet nobody reads", await one("with a wallet nobody reads"), 1);
   const renames = async (from: string, to: string) => {
