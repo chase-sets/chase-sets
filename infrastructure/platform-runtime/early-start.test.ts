@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkerRunnerLoop, type WorkerRunner, type WorkerRunnerLoop } from "./worker";
 
 const POLL_MS = 1_000;
-/** A round has 16 turns, and an early start may push it back by less than two polls. */
-const LONGEST_ROUND_MS = 18 * POLL_MS;
+/** A round has 16 turns. Between two turns of a job the sender may start early twice, before and after its own turn. */
+const LONGEST_ROUND_MS = 19 * POLL_MS;
 const OTHERS = Array.from({ length: 15 }, (_, index) => `other-${index + 1}`);
 /** The sender's place in the round: eleven others come before it. */
 const ORDER = [...OTHERS.slice(0, 11), "sender", ...OTHERS.slice(11)];
@@ -69,7 +69,10 @@ describe("a job that says it has work", () => {
     [runs, questions, errors, elsewhere] = [[], 0, [], new Set()];
   });
   afterEach(async () => {
-    await loop?.stop();
+    // The loop waits for the pass that is under way, and that pass for the clock.
+    const stopped = loop?.stop();
+    await vi.advanceTimersByTimeAsync(100);
+    await stopped;
     loop = undefined;
     vi.useRealTimers();
   });
@@ -122,6 +125,12 @@ describe("a job that says it has work", () => {
     // Twice a round at most, and more than once: it does start early.
     expect(turns("sender").length).toBeLessThanOrEqual(2 * (least + 1));
     if (errors.length === 0) expect(turns("sender").length).toBeGreaterThan(least + 1);
+    else {
+      // It has work all the time, and still keeps the pause after each failure.
+      const [first, second, third] = turns("sender").map(({ at }) => at) as [number, number, number];
+      expect(second - first).toBeGreaterThanOrEqual(5 * POLL_MS);
+      expect(third - second).toBeGreaterThanOrEqual(10 * POLL_MS);
+    }
   });
 
   it("keeps no other job waiting while another worker has its lease", async () => {

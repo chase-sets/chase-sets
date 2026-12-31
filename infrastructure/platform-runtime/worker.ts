@@ -1629,8 +1629,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     let limit: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<boolean>((resolve) => {
       limit = setTimeout(() => {
-        options.onError?.(new Error("The runner did not say in time whether it has work."), runner);
         resolve(false);
+        options.onError?.(new Error("The runner did not say in time whether it has work."), runner);
       }, HAS_WORK_LIMIT_MS);
       limit.unref?.();
     });
