@@ -1,4 +1,4 @@
-//! What native jobs ask Voyage, as `createVoyageEmbeddingProvider` asks it. An error
+//! What native processes ask Voyage, as `createVoyageEmbeddingProvider` asks it. An error
 //! never carries the key, a text or anything Voyage wrote.
 use reqwest::{
     Client, Url,
@@ -29,6 +29,10 @@ const LARGEST_BATCH: usize = 1000;
 /// Far above what Voyage writes for one number, and for everything that is not one.
 const NUMBER: usize = 64;
 const REST: usize = 1 << 16;
+
+/// For what is searched for: how many connections are kept for the next question, and for how long.
+const KEPT_CONNECTIONS: usize = 4;
+const KEPT_FOR: Duration = Duration::from_secs(30);
 
 /// The incumbent's `VOYAGE_EMBEDDING_*` settings, with its defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +149,31 @@ impl Voyage {
     /// endpoint that is not a plain HTTPS address. Plain HTTP is taken from this
     /// machine only, for a stand-in.
     pub fn new(key: &str, endpoint: Option<&str>, settings: Settings) -> Option<Self> {
+        Self::keeping(0, key, endpoint, settings)
+    }
+
+    /// For [`Voyage::query`]. Somebody waits for the answer, so connections are kept: it does not
+    /// pay for a new one each time. How long to wait is the caller's to say. `stand_in` is an
+    /// address on this machine to ask instead of Voyage, and no other address is taken.
+    pub fn for_queries(key: &str, stand_in: Option<&str>, model: &str) -> Option<Self> {
+        if stand_in.is_some_and(|address| !address.starts_with("http://")) {
+            return None;
+        }
+        let settings = Settings {
+            model: model.to_owned(),
+            timeout: LONGEST_REQUEST,
+            attempts: 1,
+            ..Settings::default()
+        };
+        Self::keeping(KEPT_CONNECTIONS, key, stand_in, settings)
+    }
+
+    fn keeping(
+        connections: usize,
+        key: &str,
+        endpoint: Option<&str>,
+        settings: Settings,
+    ) -> Option<Self> {
         let key = key.trim();
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) || !settings.valid() {
             return None;
@@ -152,7 +181,8 @@ impl Voyage {
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
-            .pool_max_idle_per_host(0)
+            .pool_max_idle_per_host(connections)
+            .pool_idle_timeout(KEPT_FOR)
             .build()
             .ok()?;
         Some(Self {
@@ -169,10 +199,20 @@ impl Voyage {
 
     /// The embeddings of `texts` as documents, by one request (`requestBatch`).
     pub async fn documents(&self, texts: &[&str]) -> Result<Embeddings, Error> {
+        self.embed(texts, "document").await
+    }
+
+    /// The embedding of what somebody searches for, by one request.
+    pub async fn query(&self, text: &str) -> Result<Vec<f64>, Error> {
+        let mut told = self.embed(&[text], "query").await?;
+        told.vectors.pop().ok_or(Error::Unreadable)
+    }
+
+    async fn embed(&self, texts: &[&str], input_type: &'static str) -> Result<Embeddings, Error> {
         let ask = Ask {
             input: texts,
             model: &self.settings.model,
-            input_type: "document",
+            input_type,
             output_dimension: DIMENSIONS,
             output_dtype: "float",
         };

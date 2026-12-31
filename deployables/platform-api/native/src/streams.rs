@@ -34,8 +34,9 @@ use tokio::{
 
 /// The routes that answer with a stream. Without the platform's own database they stay with the
 /// TypeScript API.
-pub const ROUTES: [&str; 8] = [
+pub const ROUTES: [&str; 9] = [
     "/api/catalog/bulk-authoring-jobs/{jobId}/events",
+    "/api/inventory/import-batches/jobs/{jobId}/events",
     "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
     "/api/marketplace/account/recommendation-jobs/{jobId}/events",
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",

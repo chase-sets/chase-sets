@@ -6,7 +6,7 @@ use serde::Serialize;
 mod http;
 mod outcome;
 mod read;
-pub use http::{ObservedSearch, SearchObservation, SearchResponse, read_search};
+pub use http::{ItemSearch, ObservedSearch, SearchObservation, SearchResponse, read_search};
 pub use outcome::{
     SearchActor, SearchOutcomePort, SearchSessionAppend, SearchSessionEvent, SearchSessionPayload,
     complete_item_search,
