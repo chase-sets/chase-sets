@@ -8,7 +8,10 @@ use super::{
     Error, Fault, Handler, Held, PAYMENTS, Reach, TIME_SPENT, Tally, lock, now, record_key,
     wallet::{Need, acknowledge},
 };
-use crate::{Branch, Credit, Payment, RESENDING_MS, Reason, Status, reason::reason, replay};
+use crate::{
+    Branch, Credit, ON_ITS_WAY_MS, Payment, RESENDING_MS, Reason, SEARCH_BEHIND_MS, Status,
+    reason::reason, replay,
+};
 use chase_sets_stripe::{
     creation::{Created, Request},
     payments::{self, Outcome},
@@ -39,7 +42,7 @@ pub(crate) const CLAIM: &str = "WITH candidates AS (
 /// `lockPaymentCreationClaim`.
 pub(crate) const HOLD: &str =
     "SELECT operation.provider_name, operation.operation_kind, operation.idempotency_key,
-       operation.creation_replay_blocked_at IS NOT NULL,
+       floor(extract(epoch FROM operation.creation_replay_blocked_at) * 1000)::bigint,
        floor(extract(epoch FROM claim.claim_expires_at) * 1000)::bigint,
        operation.inline_dispatched_at IS NOT NULL
      FROM payments_provider_operations AS operation
@@ -161,8 +164,8 @@ pub(super) async fn settle(reach: &mut Reach<'_, '_>, tally: &mut Tally) -> Resu
 /// ends (`withClaim`).
 struct Claimed {
     held: Held,
-    /// Whether it may not be asked for again.
-    blocked: bool,
+    /// Since when it may not be asked for again, in milliseconds.
+    blocked: Option<i64>,
     /// Until when it is this pass's, in milliseconds.
     until: i64,
     /// Whether a new card's request was marked as sent, which happens before it is.
@@ -229,15 +232,15 @@ async fn reconcile(reach: &mut Reach<'_, '_>, work: &Work) -> Result<Option<Left
     let Some(claimed) = reach.on(read).await? else {
         return Ok(None);
     };
-    let never_sent = claimed.never_sent();
+    let (never_sent, blocked) = (claimed.never_sent(), claimed.blocked);
     let payment = claimed.held.payment;
     let mut acted = false;
     let mut why = None;
     if payment.status == Status::ProviderPending {
         let made = match payment.branch {
             Some(Branch::Balance) => attach(reach, work, None).await,
-            _ if never_sent => reject(reach, work, None).await,
-            _ => find_out(reach, work, &payment).await,
+            _ if never_sent => reject(reach, work, Ended::NeverSent).await,
+            _ => find_out(reach, work, &payment, blocked).await,
         };
         match made {
             Ok(()) => acted = true,
@@ -261,12 +264,28 @@ async fn reconcile(reach: &mut Reach<'_, '_>, work: &Work) -> Result<Option<Left
 
 /// Has Stripe make a payment or say what it made of it, and records that. Otherwise a
 /// reason why nobody knows.
-async fn find_out(reach: &mut Reach<'_, '_>, work: &Work, payment: &Payment) -> Result<(), Fault> {
-    let why = match send(reach, work, payment).await {
+///
+/// A payment with a saved method that Stripe refused and that is not there never will be, and
+/// ends. That is known at once from a request that Stripe calls invalid, for it repeats the
+/// first answer to a key, and otherwise once its search cannot be behind any more.
+async fn find_out(
+    reach: &mut Reach<'_, '_>,
+    work: &Work,
+    payment: &Payment,
+    blocked: Option<i64>,
+) -> Result<(), Fault> {
+    let mut refused = blocked.is_some_and(|since| clock() >= since + SEARCH_BEHIND_MS);
+    let why = match send(reach, work, payment, &mut refused).await {
         Err(Fault::Left(reason)) if reason.code != TIME_SPENT.code => reason,
         sent => return sent,
     };
-    let seen = look_up(reach, payment).await?.ok_or(Fault::Left(why))?;
+    let Some(seen) = look_up(reach, payment).await? else {
+        // A look for a session also finds none when it is not sure.
+        return match payment.branch {
+            Some(Branch::Saved) if refused => reject(reach, work, Ended::Invalid).await,
+            _ => Err(Fault::Left(why)),
+        };
+    };
     if payment.made(&seen) && payment.capture_mismatch(&seen).is_none() {
         attach(reach, work, Some(&seen)).await
     } else {
@@ -275,8 +294,14 @@ async fn find_out(reach: &mut Reach<'_, '_>, work: &Work, payment: &Payment) -> 
 }
 
 /// Sends the request for a payment again and records what came of it. A reason when that
-/// may not be done, or does not say what became of the payment.
-async fn send(reach: &mut Reach<'_, '_>, work: &Work, payment: &Payment) -> Result<(), Fault> {
+/// may not be done, or does not say what became of the payment. `refused` is set when Stripe
+/// has now said that it made none.
+async fn send(
+    reach: &mut Reach<'_, '_>,
+    work: &Work,
+    payment: &Payment,
+    refused: &mut bool,
+) -> Result<(), Fault> {
     let (request, until) = reach
         .on(async |handler: &mut Handler<'_>| permit(handler, work).await)
         .await?;
@@ -291,9 +316,9 @@ async fn send(reach: &mut Reach<'_, '_>, work: &Work, payment: &Payment) -> Resu
     match answer.await? {
         Ok(Created::Made(made)) if payment.made(&made) => attach(reach, work, Some(&made)).await,
         Ok(Created::Made(_)) => Err(Fault::Left(UNCLEAR)),
-        Ok(Created::Declined(reference)) => reject(reach, work, Some(&reference)).await,
-        // Stripe did not take the request as it is, and never will.
-        Err(chase_sets_stripe::Error::Refused(400)) => {
+        Ok(Created::Declined(reference)) => reject(reach, work, Ended::Declined(&reference)).await,
+        // An earlier one may have been taken.
+        Ok(Created::NotTaken { invalid }) => {
             let block = async |handler: &mut Handler<'_>| {
                 lock(handler, &format!("payment:{}", work.payment)).await?;
                 let block = handler.prepare(BLOCK).await?;
@@ -303,6 +328,9 @@ async fn send(reach: &mut Reach<'_, '_>, work: &Work, payment: &Payment) -> Resu
                     .map(|_| Ok(()))
             };
             reach.keep(block).await?;
+            // Until then the first request may not have reached Stripe.
+            let arrived = |asked| clock() >= asked + ON_ITS_WAY_MS;
+            *refused = invalid && payment.asked_ms().is_some_and(arrived);
             Err(Fault::Left(BLOCKED))
         }
         // It may have made the payment.
@@ -358,7 +386,7 @@ async fn permit(
     work: &Work,
 ) -> Result<Result<(Request, i64), Reason>, Error> {
     let claimed = match work.hold(handler).await? {
-        Ok(Some(claimed)) if !claimed.blocked => claimed,
+        Ok(Some(claimed)) if claimed.blocked.is_none() => claimed,
         Ok(_) => return Ok(Err(NOT_REPEATED)),
         Err(reason) => return Ok(Err(reason)),
     };
@@ -433,13 +461,19 @@ async fn attach(
     reach.keep(attach).await
 }
 
-/// Records that there is no payment: the card was declined, and Stripe kept `reference` of it, or nothing was
-/// ever sent.
-async fn reject(
-    reach: &mut Reach<'_, '_>,
-    work: &Work,
-    reference: Option<&str>,
-) -> Result<(), Fault> {
+/// Why there is no payment.
+#[derive(Clone, Copy)]
+enum Ended<'a> {
+    /// Nothing was ever sent.
+    NeverSent,
+    /// The card was declined, and Stripe kept this of it.
+    Declined(&'a str),
+    /// Stripe refused the request for a saved method, and has no payment.
+    Invalid,
+}
+
+/// Records that there is no payment.
+async fn reject(reach: &mut Reach<'_, '_>, work: &Work, ended: Ended<'_>) -> Result<(), Fault> {
     let at = now()?;
     let reject = async |handler: &mut Handler<'_>| {
         let claimed = match work.hold(handler).await? {
@@ -450,12 +484,21 @@ async fn reject(
         if claimed.held.payment.status != Status::ProviderPending {
             return Ok(Ok(()));
         }
-        // What may have been sent is never taken for what was not.
-        if reference.is_none() && !claimed.never_sent() {
-            return Ok(Err(UNCERTAIN));
-        }
+        let never_sent = claimed.never_sent();
         let mut held = claimed.held;
-        if let Err(reason) = held.payment.reject(reference, &at) {
+        let payment = &mut held.payment;
+        let rejected = match ended {
+            Ended::Declined(reference) => payment.reject(Some(reference), &at),
+            Ended::NeverSent if never_sent => payment.reject(None, &at),
+            Ended::Invalid
+                if payment.branch == Some(Branch::Saved) && payment.reference().is_none() =>
+            {
+                payment.reject_invalid(&at)
+            }
+            // What may have been sent is never taken for what was not.
+            _ => Err(UNCERTAIN),
+        };
+        if let Err(reason) = rejected {
             return Ok(Err(reason));
         }
         held.record(handler).await?;
