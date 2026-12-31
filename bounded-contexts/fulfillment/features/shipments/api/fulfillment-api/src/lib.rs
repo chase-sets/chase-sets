@@ -6,6 +6,7 @@ mod actions;
 mod changes;
 mod command_center;
 mod evidence;
+pub mod for_checkout;
 #[cfg(test)]
 mod incumbent_tests;
 mod intake;

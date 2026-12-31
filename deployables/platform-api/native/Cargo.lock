@@ -697,11 +697,13 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-fulfillment-api",
  "chase-sets-inventory-api",
  "chase-sets-marketplace-api",
  "chase-sets-ordering-api",
  "chase-sets-payments-api",
  "chase-sets-projection-runner",
+ "chase-sets-settlement-api",
  "futures-util",
  "http",
  "icu_collator",

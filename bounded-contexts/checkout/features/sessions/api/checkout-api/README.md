@@ -1,8 +1,8 @@
 # Checkout API
 
 What is in a cart, how it is changed, whether it can be bought and what it costs delivered, how a checkout
-begins, is changed and is cancelled, what goes into a Sell List and out of it, what a Sell List
-comes to, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
+begins, is changed and is cancelled, what goes into a Sell List and out of it, how a guest's becomes that
+of an account, what a Sell List comes to, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
 write the same tables, so requests may be split between them. Nothing here asks the payment provider.
@@ -20,6 +20,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `POST /guest/cart/merge-to-account` | `cart_merge.rs` |
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
+| `POST /account/sell-list/readiness` | `list_checkout.rs`, `list_readiness.rs`, `list_plan.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
@@ -37,14 +38,15 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /guest/sell-list` | `sell_list.rs` |
 | `GET /guest/sell-list/composite-review` | `list_review.rs`, `list_screen.rs` |
+| `POST /guest/sell-list/readiness` | `list_checkout.rs`, `list_readiness.rs`, `list_sale.rs` |
 | `POST /account/sell-list`, `/commands`, `/{lineId}/remove` | `list_change.rs`, `list_lines.rs` |
 | the same three under `/guest/sell-list` | `list_change.rs`, `list_lines.rs` |
+| `POST /guest/sell-list/merge-to-account` | `list_merge.rs` |
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
-The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-where a checkout is sent and its confirmation, and whether a Sell List can be confirmed, its confirmation and
-how a guest's becomes that of an account.
+The two `POST` of `/cart/readiness` ask with a body and change nothing. The host relays the rest:
+where a checkout is sent and its confirmation, and the confirmation of a Sell List.
 
 ## Who may read what
 
@@ -74,6 +76,8 @@ how a guest's becomes that of an account.
 6. What confirms a payment with the provider is told only while the payment can be confirmed.
 7. What a Sell List comes to is told to its seller with the terms of the account, and to anybody who names a
    list without an account with the standard terms alone. No offers, stock or photos are told there.
+   Whether a list can be confirmed is told to the same people. A seller reads only the reviews and preparations
+   that were stored for their own account.
 8. Support looks up a reference that a buyer or a seller reads out. That takes the role `platform-admin` and
    `support.manage`. The answer says how far the checkout came, and neither whose it is nor what was paid.
 
@@ -106,7 +110,6 @@ how a guest's becomes that of an account.
    Offer added again takes its terms as they are now, in the line it has.
 10. Taking out a line its list does not have is no failure. A page that still shows it is cleared of it, and
     that is the one row this host deletes.
-
 11. A choice for a checkout is one event of `checkout.session-{sessionId}`, a guest's as well. It is stored even
     where it changes nothing, and what the checkout comes to has to be asked anew. It names no attempt: where
     something else was stored meanwhile it is 400 `concurrency_conflict`, and nobody decides again for the buyer.
@@ -127,6 +130,24 @@ how a guest's becomes that of an account.
     of its own, and is stored as cancelled after that. Where it is not known whether a hold is gone, it is
     400 and still open, and to cancel again goes on from there. A checkout that is cancelled already is told as
     it is. One that has an order, a payment or an Offer is 409 `checkout_session_not_cancellable`.
+16. A guest's Sell List is taken into that of the account it signed in to, under `merge-to-account`. What the
+    guest said of how it ships is ended in Fulfillment first, so that nobody else can take the list later. Then
+    both lists are read from their events, and what one gains and the other loses is one transaction. A line
+    the account has already stays as it is there. One for an Offer takes the quantity the Offer has now. Where
+    a list changed meanwhile both are read again, and the fourth time it is 409 `conflict`. A line that the
+    account's list does not take is 400, and a list another account has taken is 500. No line moves then. The
+    TypeScript API stores each line by itself and does not read again, so it may have moved those before it.
+    To ask again is safe either way.
+17. What a seller chose for each line of a Sell List is stored as a review, once, in a stream that is named after
+    the hash of all it says: `checkout.sell-list-review-v1-{fingerprint}`. It is told again as long as its lines,
+    offers and seller are as they were. After that it is 400 `checkout_readiness_stale`.
+18. With that review and the id of a confirmation, what the confirmation is made of is stored as well, once, in
+    `checkout.sell-list-handoff-v1-{fingerprint}`, while the list stays at the version that was read. The seller
+    has to be ready for it: 400 `checkout_seller_not_ready` names the reasons. Asked again it is the same, and with
+    other details, or of a list that changed, it is 409 `checkout_confirmation_changed`. The terms and the estimate
+    stay as they were then. Whether the photos of a listing are complete is looked at again each time.
+19. A seller who saved how they ship before Fulfillment knew their account has shipping turned on when their
+    readiness is asked. That is the one thing stored for a list without a review, and Fulfillment stores it.
 
 ## Settings
 
@@ -145,8 +166,8 @@ Neither has to be there.
 ## Database access
 
 The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
-`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE` and `DATABASE_URL_IDENTITY` to start, besides what every context needs. In Checkout
-its login needs `SELECT` on:
+`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_FULFILLMENT`
+and `DATABASE_URL_SETTLEMENT` to start, besides what every context needs. In Checkout its login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
    `checkout_sell_payout_readiness_pages` and `checkout_ship_from_addresses`.
@@ -167,7 +188,7 @@ To make changes it needs besides:
 2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
 3. `DELETE` on `checkout_sell_list_line_pages`.
 
-Four things are worked out by the code of other contexts, over the databases of those contexts and with the
+Six things are worked out by the code of other contexts, over the databases of those contexts and with the
 access their READMEs list, even where the environment does not name them:
 
 1. A preview, by [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#what-checkout-asks).
@@ -179,6 +200,11 @@ access their READMEs list, even where the environment does not name them:
 4. What a sale to an offer comes to, by
    [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
    from Commercial Terms and Identity.
+5. What a seller said of how they ship, and the end of what a guest said of it, by
+   [Fulfillment](../../../../../fulfillment/features/shipments/api/fulfillment-api/README.md#what-checkout-asks).
+   It writes to Fulfillment.
+6. Whether anything is held against a seller, by
+   [Settlement](../../../../../settlement/features/payouts/api/settlement-api/README.md#what-checkout-asks).
 
 ## What it refuses and what it keeps
 
@@ -235,13 +261,20 @@ access their READMEs list, even where the environment does not name them:
 19. Where the terms of an offer cannot be read, its line says "Offer terms are unavailable.", and the log says why.
     The TypeScript route tells the seller the error itself. An offer that a product could be sold to is left out
     then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
+20. Where a stored line of a Sell List or one of its events makes no sense, whether the list can be confirmed is 500,
+    because its seller cannot mend that. The TypeScript route tells some of these as 400. A stored review or
+    preparation that makes no sense is refused alike, and a database that does not answer is 500 on both. What
+    cannot be read of another context, of payouts or of terms is no failure on either: the seller is not ready then,
+    or the sale has no estimate, and the log says why.
 
 ## Proof
 
 `native-checkout-parity.test.ts` and, for what changes a cart, a Sell List or a checkout,
 `native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts`,
 `native-checkout-session-parity.test.ts` and `native-checkout-entry-parity.test.ts`, and for what a Sell List
-comes to `native-checkout-review-parity.test.ts`, in
+comes to and how a guest's is taken over `native-checkout-review-parity.test.ts` and
+`native-checkout-list-merge-parity.test.ts`, and for whether it can be confirmed
+`native-checkout-list-readiness-parity.test.ts`, in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for
