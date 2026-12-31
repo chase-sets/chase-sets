@@ -427,17 +427,20 @@ pub(crate) async fn write(
         // Marketplace's default intent is a password.
         _ => {
             let body = json!({ "displayName": form.display_name, "email": form.email, "password": form.password });
-            match agreement.given() {
-                Some(_) => call_written(&caller, client, "/api/auth/register", agreement.with(body)).await,
+            let submission = match agreement.given() {
+                Some(given) => Ok(given.clone()),
                 // A page from before the terms were drawn sends none, and this route wants the
                 // server's answer sent back: nobody agreed, so it says so.
-                None => match caller.read::<Value>("/api/auth/registration-consent", AUTH).await {
-                    Ok(resolution) => {
-                        let unanswered = Answer::Given(json!({ "resolution": resolution, "affirmed": false }));
-                        call_written(&caller, client, "/api/auth/register", unanswered.with(body)).await
-                    }
-                    Err(error) => Err(error),
-                },
+                None => caller
+                    .read::<Value>("/api/auth/registration-consent", AUTH)
+                    .await
+                    .map(|resolution| json!({ "resolution": resolution, "affirmed": false })),
+            };
+            match submission {
+                Ok(submission) => {
+                    call_written(&caller, client, "/api/auth/register", Answer::Given(submission).with(body)).await
+                }
+                Err(error) => Err(error),
             }
         }
     };
