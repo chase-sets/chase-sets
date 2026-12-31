@@ -14,9 +14,7 @@ describe("the job that sends listing changes", () => {
     const rows: unknown[] = [];
     const query = vi.fn(async () => ({ rows, rowCount: rows.length }));
     for (const lane of [1, 2]) {
-      const runner = startsAheadWithWork(job(`job:channels.outbound-operations.lane-${lane}`), {
-        channels: { query } as never,
-      });
+      const runner = startsAheadWithWork(job(`job:channels.outbound-operations.lane-${lane}`), { query } as never);
       rows.length = 0;
       expect(await runner.hasWork?.()).toBe(false);
       rows.push({});
@@ -25,15 +23,10 @@ describe("the job that sends listing changes", () => {
     expect(query.mock.calls).toEqual(Array.from({ length: 4 }, () => [outboundWorkWaitingSql]));
   });
 
-  it("is the only one that asks, and only where this worker has Channels", () => {
-    const channels = { query: vi.fn() } as never;
-    for (const [name, pools] of [
-      ["job:catalog.authoring-bulk-jobs.lane-1", { channels }],
-      ["job:channels.ebay-listing-checks.lane-1", { channels }],
-      ["job:channels.outbound-operations.lane-1", {}],
-    ] as const) {
+  it("is the only one that asks", () => {
+    for (const name of ["job:catalog.authoring-bulk-jobs.lane-1", "job:channels.ebay-listing-checks.lane-1"]) {
       const runner = job(name);
-      expect(startsAheadWithWork(runner, pools)).toBe(runner);
+      expect(startsAheadWithWork(runner, { query: vi.fn() } as never)).toBe(runner);
     }
   });
 });

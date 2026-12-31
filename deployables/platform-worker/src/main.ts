@@ -1046,7 +1046,7 @@ const runnerGroups = [
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
   createRunnerGroup(
     "jobs",
-    jobRunners.jobs.map((runner) => startsAheadWithWork(runner, pools)),
+    jobRunners.jobs.map((runner) => startsAheadWithWork(runner, pools.channels)),
     config.jobMaxConcurrentRunners,
   ),
   createRunnerGroup("inventory-jobs", jobRunners["inventory-jobs"], config.inventoryImportBatchJobMaxConcurrentRunners),
