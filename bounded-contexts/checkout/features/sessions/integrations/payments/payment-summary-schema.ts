@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS checkout_payment_summary_pages (
   amount text NOT NULL,
   currency_code text NOT NULL,
   processor_client_secret text NULL,
+  marketplace_checkout_fee_amount text NULL,
   status text NOT NULL,
   created_at timestamptz NULL,
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -29,6 +30,14 @@ export const checkoutPaymentSummarySchemaMigrations: readonly BcSchemaMigration[
     statements: [
       `ALTER TABLE checkout_payment_summary_pages
   ADD COLUMN IF NOT EXISTS processor_client_secret text NULL;`,
+    ],
+  },
+  {
+    migrationId: "20261231_checkout_payment_summary_fee",
+    description: "Keep the checkout fee a payment stored in Checkout's local payment projection.",
+    statements: [
+      `ALTER TABLE checkout_payment_summary_pages
+  ADD COLUMN IF NOT EXISTS marketplace_checkout_fee_amount text NULL;`,
     ],
   },
 ];
