@@ -99,7 +99,7 @@ Migration `20261229_catalog_product_measure_profiles_by_card_variant` removes fo
 
 ### Sizes The Maker States
 
-Nobody at Chase Sets measured these. Each side and the weight are the largest value the maker, or the maker's listing in a shop, states for a product of that form, rounded up to a tenth. Their profiles have the confidence `provider`. Once a copy is measured, revise the profile with `catalog.revise-product-measure-profile`, the confidence `measured` and a new measure version. All were read on 2026-12-31; a dash is a value the listing does not state.
+Nobody at Chase Sets measured these. Each side and the weight are the largest value the maker, or the maker's listing in a shop, states for a product of that form, rounded up to a tenth. Their profiles have the confidence `provider`. Once a copy is measured, revise the profile with `catalog.revise-product-measure-profile` and the confidence `measured`. All were read on 2026-12-31; a dash is a value the listing does not state.
 
 | Profile | Size (in) and weight (oz) | Listings: size, weight |
 | --- | --- | --- |
