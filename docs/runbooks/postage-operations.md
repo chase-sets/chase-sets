@@ -44,6 +44,8 @@ The job logs `A carrier event needs attention.` with the event's id and one of t
 - `failed`: the try stopped on an error. It is tried again unless `lastTry` is true.
 - `no-subject-found`: the last try found no shipment or return. The event stays `unmatched` until retention deletes it 90 days after it arrived.
 
+A worker whose `WORKER_NATIVE_JOBS` lists the job hands it to its native host, which names each such event among the pass's items with a code in place of these problems: `given-up-` stands before the code on the last try, and `given-up-no-subject-found` is the second problem. The [runner's README](../../bounded-contexts/fulfillment/features/shipments/api/carrier-event-retry-runner/README.md) lists the codes.
+
 Use this query to list the events that nothing was found for. `provider-event` rows carry no tracking number and are never tried again.
 
 ```sql

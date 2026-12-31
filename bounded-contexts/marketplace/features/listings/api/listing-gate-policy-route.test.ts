@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { PlatformPolicyDomainError } from "@chase-sets/platform-policy/domain";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
@@ -193,6 +194,23 @@ describe("marketplace listing-gate policy routes", () => {
   });
 
   it.each([
+    ["POST", "/"],
+    ["PUT", "/pol_missing"],
+  ])("answers 400 when the policy machinery refuses a %s", async (method, path) => {
+    const refuse = vi.fn(async () => {
+      throw new PlatformPolicyDomainError("Policy document must be created before it can be revised.");
+    });
+    const app = createApp({ createPolicyDocument: refuse, revisePolicyDocument: refuse }, ["platform-policy.manage"]);
+    const response = await app.request(path, {
+      method,
+      body: JSON.stringify({}),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "listing_gate_policy_invalid" } });
+  });
+
+  it.each([
     ["POST", "/", "createPolicyDocument", 201],
     ["PUT", "/pol_1", "revisePolicyDocument", 200],
   ] as const)(
@@ -221,6 +239,7 @@ describe("marketplace listing-gate policy routes", () => {
       expect(stored).toHaveLength(1);
     },
   );
+
   it("returns 404 for a document id that does not belong to this policy", async () => {
     const getPolicyDocument = vi.fn(async () => ({
       document_id: "pol_other",

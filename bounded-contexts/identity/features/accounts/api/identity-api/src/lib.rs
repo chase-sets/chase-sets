@@ -37,6 +37,7 @@ mod routes;
 mod shapes;
 mod user_commands;
 mod users;
+mod wallet;
 
 pub use history::{Membership, membership};
 pub use routes::CONTEXT;

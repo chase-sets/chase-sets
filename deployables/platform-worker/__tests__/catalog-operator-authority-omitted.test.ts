@@ -39,6 +39,6 @@ it("omits Catalog creator authority and fails closed without calling a port", as
         headers: { authorization: `Bearer ${bearer}` },
       }),
     ),
-  ).rejects.toMatchObject({ code: "authority-lost", status: 403 });
-  expect(fake.state.revocations).toBe(1);
+  ).rejects.toMatchObject({ code: "authority-unavailable", status: 503 });
+  expect(fake.state.revocations).toBe(0);
 });

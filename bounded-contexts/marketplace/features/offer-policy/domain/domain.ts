@@ -55,7 +55,8 @@ export class BuyerOfferPolicyError extends Error {
       | "invalid_authority"
       | "stale_preview"
       | "enforcement_unavailable"
-      | "operation_conflict",
+      | "operation_conflict"
+      | "too_many_offers",
     message: string,
   ) {
     super(message);
