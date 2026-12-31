@@ -17,8 +17,8 @@ import type { SettlementApiEnv } from "../../../api";
 import type { WalletServices } from "./runtime";
 import {
   StaleWalletBalanceError,
-  WalletAdjustmentHaltedError,
   WalletAdjustmentLimitExceededError,
+  WalletAdjustmentUnavailableError,
   type WalletAdjustmentServices,
 } from "./wallet-adjustment-runtime";
 import {
@@ -410,7 +410,7 @@ function handleWriteError(c: { json: (body: unknown, status: number) => Response
   if (error instanceof StaleWalletBalanceError || error instanceof WalletAdjustmentRefusal) {
     return c.json(apiErrorResponse("conflict", error.message, [{ code: error.code, message: error.message }]), 409);
   }
-  if (error instanceof WalletAdjustmentHaltedError) {
+  if (error instanceof WalletAdjustmentUnavailableError) {
     return c.json({ error: { code: error.code, message: error.message } }, 503);
   }
   if (error instanceof WalletAdjustmentLimitExceededError) {

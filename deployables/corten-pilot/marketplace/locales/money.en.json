@@ -293,7 +293,7 @@
   "status.order_not_ready": "One or more orders are not ready for payment.",
   "status.payout_setup_incomplete": "Finish payout setup before you request a payout.",
   "status.payout_setup_refresh_required": "Check your payout setup again before you request a payout.",
-  "status.payout_destination_cooling_period": "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
+  "status.payout_destination_cooling_period": "Your payout destination changed recently. You can request a payout once the waiting period ends.",
   "status.provider_requirements_open": "Finish the payout details Stripe asks for before you request a payout.",
   "status.no_available_wallet_balance": "Your available balance is zero.",
   "status.payout_request_permission_required": "Your role on this account doesn't include requesting payouts.",

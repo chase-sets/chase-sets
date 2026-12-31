@@ -9,6 +9,7 @@ import {
   parseStrictTypedUlid,
   parseSupportRequestId,
   parseUserId,
+  typedUlidTime,
   type EnforcementActionId,
   type ListingEnforcementActionId,
   type OrderGroupId,
@@ -289,4 +290,17 @@ describe("listing enforcement ids", () => {
     expectTypeOf<EnforcementActionId>().not.toMatchTypeOf<ListingEnforcementActionId>();
     expectTypeOf<ReportedContentActionId>().not.toMatchTypeOf<ListingEnforcementActionId>();
   });
+});
+
+describe("typedUlidTime", () => {
+  it("reads when a typed ULID was made", () => {
+    expect(typedUlidTime("acc_01ARZ3NDEKTSV4RRFFQ69G5FAV")).toBe(Date.parse("2016-07-30T23:54:10.259Z"));
+  });
+
+  it.each(["acc_seller", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "acc_01arz3ndektsv4rrffq69g5fav", ""])(
+    "has no time for %j",
+    (value) => {
+      expect(typedUlidTime(value)).toBeNull();
+    },
+  );
 });

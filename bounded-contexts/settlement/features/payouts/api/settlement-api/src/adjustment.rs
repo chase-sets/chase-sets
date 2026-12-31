@@ -54,8 +54,6 @@ pub struct Request<'a> {
     pub explanation: Option<&'a str>,
     pub evidence: &'a [String],
     pub by: &'a str,
-    /// Whether the account is the operator's own.
-    pub is_own: bool,
     /// The adjustment it takes back.
     pub reverses: Option<&'a str>,
 }
@@ -82,7 +80,7 @@ impl Request<'_> {
                 "reversalOfAdjustmentId": self.reverses,
                 "requestedBy": self.by,
                 "requestedAt": at,
-                "selfBenefiting": self.is_own,
+                "selfBenefiting": false,
             }),
             metadata: Value::Null,
         })
@@ -505,7 +503,6 @@ mod tests {
             explanation: None,
             evidence: &[],
             by: "usr_1",
-            is_own: false,
             reverses: None,
         }
     }
@@ -672,10 +669,12 @@ mod tests {
         };
         let told = refusal(held.approve(&of_own, AT));
         assert_eq!(told["details"][0]["code"], "approver_account_blocked");
-        let held = requested(&Request {
-            is_own: true,
-            ..asked()
+        // An earlier release let an operator ask for their own.
+        let asked = asked().event(AT).map(|mut event| {
+            event.payload["selfBenefiting"] = true.into();
+            Some(event)
         });
+        let held = after(&Adjustment::default(), asked).0;
         for approval in [approval(&controls), of_own] {
             let told = refusal(held.approve(&approval, AT));
             assert_eq!(told["details"][0]["code"], "self_benefiting_blocked");

@@ -73,6 +73,7 @@ const IN_PREVIEWS: &[&str] = &[
     "POST /api/marketplace/google-shopping/sync-jobs",
     "POST /api/marketplace/guest/product-alert-intents",
     "POST /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/settlement/accounts/{accountId}/support-holds/{supportRequestId}/release",
     "POST /api/settlement/clearance-policy",
     "POST /api/settlement/payout-bounds-policy",
     "POST /api/settlement/payouts/reconciliation/run",
@@ -118,6 +119,7 @@ const PRODUCTION_READS: &[(&str, &[&str])] = &[
         &[
             "/api/settlement/account-status",
             "/api/settlement/accounts/{accountId}/payout-review-hold",
+            "/api/settlement/accounts/{accountId}/support-holds",
             "/api/settlement/clearance-policy",
             "/api/settlement/clearance-policy/{id}",
             "/api/settlement/payout-bounds-policy",

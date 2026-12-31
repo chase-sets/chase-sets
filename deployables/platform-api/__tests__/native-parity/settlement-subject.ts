@@ -7,6 +7,11 @@ export const settlement: Subject = {
   others: ["payments", "fulfillment"],
   projections: ["platform-policy-document-projection", "settlement-wallet-projection"],
   grants: {
+    identity: [
+      `SELECT ON identity_user_memberships, event_store_events, event_projection_group_generations,
+        event_projection_blocked_streams, event_projection_recovery_markers, event_subscription_checkpoints,
+        event_subscription_applications`,
+    ],
     settlement: [
       `SELECT ON settlement_wallet_pages, settlement_ledger_entry_pages, settlement_wallet_adjustment_pages,
         settlement_wallet_spend_holds, settlement_support_holds, settlement_support_hold_releases,
