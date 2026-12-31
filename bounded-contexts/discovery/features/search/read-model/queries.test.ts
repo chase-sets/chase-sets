@@ -649,6 +649,22 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(semanticCall?.values.at(-1)).toBe(24);
   });
 
+  it("orders the candidates of an unfiltered search by the distance alone, so that the vector index can give them", async () => {
+    const { db, calls } = createCapturingDb();
+
+    await searchDiscoverySemanticItems(
+      db,
+      { search: "ignored by vector filter" },
+      Array.from({ length: 1_024 }, () => 1),
+    );
+
+    const sql = calls.find((call) => call.sql.includes("semantic_similarity"))?.sql;
+    expect(sql).toMatch(/ORDER BY item\.search_embedding <#> \$2::halfvec\(1024\) ASC\s+LIMIT \$4\) AS nearest/);
+    expect(sql).toMatch(
+      /WHERE semantic_similarity >= \$3\s+ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC$/,
+    );
+  });
+
   it.each([
     {
       sort: "title_asc",

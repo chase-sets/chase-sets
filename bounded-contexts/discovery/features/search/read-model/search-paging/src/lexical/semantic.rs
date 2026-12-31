@@ -157,17 +157,26 @@ pub fn compile(
     let limit_slot = vector_slot + 2;
     let distance = format!("item.search_embedding <#> ${vector_slot}::halfvec({WIDTH})");
     let mut conditions = filter.conditions;
+    // PostgreSQL 16 uses the vector index only where nothing but the distance orders the
+    // rows. The index knows no filter besides the status and reads 40 candidates, more
+    // than a search asks for, so a filtered one compares every match.
+    let by_index = conditions.len() == 1;
     conditions.push("item.search_embedding IS NOT NULL".into());
-    conditions.push(format!("-({distance}) >= ${minimum_slot}"));
+    if !by_index {
+        conditions.push(format!("-({distance}) >= ${minimum_slot}"));
+    }
     let mut bindings = filter.bindings;
     bindings.extend([
         Binding::Halfvec(vector),
         Binding::Float8(MINIMUM_SIMILARITY),
         Binding::Bigint(candidate_limit.clamp(1, 200) as i64),
     ]);
-    Ok(Statement {
-        kind: Some(super::StatementKind::SemanticCandidates),
-        sql: format!(
+    let order = if by_index {
+        ""
+    } else {
+        ", item.title ASC, item.catalog_item_id ASC"
+    };
+    let nearest = format!(
             "SELECT item.catalog_item_id, item.slug, item.language_code, item.title_i18n, item.title,
                     item.subtitle_i18n, item.subtitle, item.description_i18n, item.description,
                     item.display_badges,
@@ -177,12 +186,24 @@ pub fn compile(
                     {}
              FROM {}
              WHERE {}
-             ORDER BY {distance} ASC, item.title ASC, item.catalog_item_id ASC
+             ORDER BY {distance} ASC{order}
              LIMIT ${limit_slot}",
             super::card_variant_column("item.catalog_item_id"),
             filter.from,
             conditions.join(" AND "),
-        ),
+        );
+    let sql = if by_index {
+        format!(
+            "SELECT * FROM ({nearest}) AS nearest
+             WHERE semantic_similarity >= ${minimum_slot}
+             ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC"
+        )
+    } else {
+        nearest
+    };
+    Ok(Statement {
+        kind: Some(super::StatementKind::SemanticCandidates),
+        sql,
         bindings,
     })
 }
