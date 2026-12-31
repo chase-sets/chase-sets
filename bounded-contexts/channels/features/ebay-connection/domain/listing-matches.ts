@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { identifyingCertificate } from "./condition";
 import { EbaySetupError } from "./setup-material";
-import type { EbayOfferBlocker } from "./offer-details";
+import type { EbayOfferBlocker, EbayUnknownQuantity } from "./offer-details";
 import { ebaySku, ebayVariation } from "./sku";
 import type { ChannelExistingOffer } from "../../listing-composition/domain/contracts";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
@@ -33,6 +33,8 @@ export type EbayOffer = Readonly<{
   ended?: boolean;
   /** The Inventory API gave no card details, or a grader and grade without the certificate. */
   undescribed?: boolean;
+  /** What the Inventory API said of a quantity that is not known. */
+  unknownQuantity?: EbayUnknownQuantity;
   /** Why the listing can't be managed, first reason first. Absent on checks saved before it was kept. */
   blockers?: readonly EbayOfferBlocker[];
 }>;
@@ -182,6 +184,7 @@ export function matchEbayListings(
       soldOut: _soldOut,
       ended: _ended,
       undescribed: _undescribed,
+      unknownQuantity: _unknownQuantity,
       blockers: _blockers,
       ...offer
     }): EbayOffer => offer,
