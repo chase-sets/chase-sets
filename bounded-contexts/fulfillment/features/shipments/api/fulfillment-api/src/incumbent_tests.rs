@@ -3,12 +3,12 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, actions, changes, command_center, intake, label_words,
+    CONTEXT, actions, changes, command_center, evidence, intake, label_words,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, return_words,
     returns, review_words,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
-    ship_to, shipments,
+    ship_to, shipments, taking,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -29,6 +29,8 @@ const FUNDING: &str =
     include_str!("../../../../../../settlement/features/wallets/api/channel-label-funding.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
 const HOST: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
+const HOST_START: &str = include_str!("../../../../../../../deployables/platform-api/src/main.ts");
+const CONFIG: &str = include_str!("../../../../../../../deployables/platform-api/src/config.ts");
 const PICKS: &str = include_str!("../../../../channel-fulfillment/api/pick-route.ts");
 const PICK_SESSION: &str = include_str!("../../../../channel-fulfillment/api/pick-session.ts");
 const PICK_CONTRACT: &str = include_str!("../../../../channel-fulfillment/api/pick-contract.ts");
@@ -121,6 +123,7 @@ const RETURN_QUERIES: &str = include_str!("../../../../return-shipments/read-mod
 const RETURN_EVENTS: &str = include_str!("../../../../return-shipments/domain/domain.ts");
 const INTAKE: &str = include_str!("../../../../return-shipments/domain/facility-intake.ts");
 const UNNAMED: &str = include_str!("../../../../return-shipments/domain/unidentified-package.ts");
+const EVIDENCE: &str = include_str!("../../../../return-shipments/api/evidence.ts");
 const RETURN_RULES: &str = include_str!("../../../../return-shipments/domain/common.ts");
 const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
 const COMMANDS: &str =
@@ -808,6 +811,80 @@ fn the_typescript_is_the_one_this_follows() {
             "export function normalizeRequiredText(",
             "",
             0x61d2_2c62_11bb_e383,
+        ),
+        (
+            RETURNS,
+            "function readUnidentifiedPackageId(",
+            "\n}\n",
+            0xe785_06c0_7964_9bc4,
+        ),
+        (
+            RETURNS,
+            "  app.get(\"/evidence/:attachmentId\"",
+            "\n  });\n",
+            0xc20b_a4ec_9b8c_32a4,
+        ),
+        (
+            RETURNS,
+            "  app.post(\"/:returnShipmentId/complete\"",
+            "\n  });\n",
+            0xcf95_0f4e_55c8_8589,
+        ),
+        (
+            RETURNS,
+            "  app.post(\"/unidentified\", async",
+            "\n  });\n",
+            0xe7bf_b866_e717_9201,
+        ),
+        (
+            RETURN_RUNTIME,
+            "    completeFacilityIntake: async (",
+            "\n    uploadEvidence",
+            0x3621_f3aa_7c85_f915,
+        ),
+        (
+            RETURN_RUNTIME,
+            "    getEvidence: async (",
+            "\n    processTrackingEvent",
+            0x9846_9565_d19f_e4d3,
+        ),
+        (
+            RETURN_QUERIES,
+            "export async function getReturnIntakeEvidenceReference(",
+            "\n}\n",
+            0xb505_9765_535a_b6dc,
+        ),
+        (
+            RETURN_EVENTS,
+            "    case \"CompleteReturnShipmentFacilityIntake\": {",
+            "\n    case \"",
+            0x002e_cb89_2166_144c,
+        ),
+        (INTAKE, "function oneOf<", "\n}\n", 0x3d45_27ac_a3ef_2764),
+        (
+            INTAKE,
+            "export function normalizeReturnIntakeEvidence(",
+            "\nexport function normalizeReturnShipmentIntakeCorrection(",
+            0x09b2_c699_c16a_c43c,
+        ),
+        (UNNAMED, "function oneOf<", "\n}\n", 0x3d45_27ac_a3ef_2764),
+        (
+            UNNAMED,
+            "export const decideUnidentifiedReturnPackage:",
+            "\n    case \"ReconcileUnidentifiedReturnPackage\":",
+            0x718b_6b96_d3dc_7575,
+        ),
+        (
+            EVIDENCE,
+            "function facilityStorageSegment(",
+            "\nfunction hasExpectedSignature(",
+            0xa28c_27ff_b42c_d59a,
+        ),
+        (
+            EVIDENCE,
+            "export async function verifyStoredReturnIntakeEvidence(",
+            "",
+            0x90bc_cef4_6766_7267,
         ),
         (
             COMMAND_KEY,
@@ -2505,12 +2582,9 @@ fn labels_are_voided_as_the_incumbent_does() {
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 5] = [
-    "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
+const LEFT: [&str; 2] = [
     "POST /api/marketplace/account/sales/channel-postage/labels",
     "POST /api/marketplace/operations/return-intake/evidence",
-    "POST /api/marketplace/operations/return-intake/unidentified",
-    "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
 ];
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
@@ -2716,6 +2790,94 @@ fn a_caller_reads_the_same_words() {
         ),
         (UNNAMED, &[intake::NOT_RECORDED, intake::ANOTHER_RETURN]),
         (UNNAMED, &[intake::NO_RECONCILER, intake::NO_RECONCILING]),
+        (RETURNS, &[taking::NO_PACKAGE_ID]),
+        (RETURNS, &[evidence::NOT_FOUND, evidence::EXPIRED]),
+        (
+            EVIDENCE,
+            &[evidence::ELSEWHERE, evidence::MISSING, evidence::ALTERED],
+        ),
+        (RETURN_EVENTS, &[taking::NO_REMEDY, taking::NOT_OURS]),
+        (RETURN_EVENTS, &[taking::OTHER_FACILITY, taking::NOT_ROUTED]),
+        (
+            INTAKE,
+            &[
+                taking::NOT_UPLOADED,
+                taking::NOT_RETAINED,
+                taking::SHORT_RETENTION,
+            ],
+        ),
+        (
+            INTAKE,
+            &[
+                taking::OTHER_RETENTION,
+                taking::LATE_EVIDENCE,
+                taking::NOT_CLEAN,
+            ],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_TYPE, taking::OTHER_EVIDENCE, taking::UNSHOWN],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_OWNER, taking::NO_NEXT, taking::NOT_RECEIVED],
+        ),
+        (
+            INTAKE,
+            &[
+                taking::NO_EVIDENCE,
+                taking::EVIDENCE_TWICE,
+                taking::NO_STATE,
+            ],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_DISPOSITION, taking::NOT_DONE, taking::NO_WEIGHT],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_FACILITY, taking::NO_STATION, taking::NO_OPERATOR],
+        ),
+        (
+            INTAKE,
+            &[taking::NO_PACKAGE, taking::NO_SEAL, taking::NO_CUSTODY],
+        ),
+        (
+            UNNAMED,
+            &[
+                taking::UNNAMED_REUSED,
+                taking::UNNAMED_OTHER,
+                taking::UNNAMED_NOT_RECEIVED,
+            ],
+        ),
+        (
+            UNNAMED,
+            &[
+                taking::UNNAMED_NO_EVIDENCE,
+                taking::UNNAMED_EVIDENCE_TWICE,
+                taking::UNNAMED_NO_WEIGHT,
+            ],
+        ),
+        (
+            UNNAMED,
+            &[
+                taking::UNNAMED_NO_FACILITY,
+                taking::UNNAMED_NO_STATION,
+                taking::UNNAMED_NO_OPERATOR,
+            ],
+        ),
+        (
+            UNNAMED,
+            &[
+                taking::UNNAMED_NO_PACKAGE,
+                taking::UNNAMED_NO_SEAL,
+                taking::UNNAMED_NO_CUSTODY,
+            ],
+        ),
+        (
+            UNNAMED,
+            &[taking::UNNAMED_NO_OWNER, taking::UNNAMED_NO_NEXT],
+        ),
     ] {
         for told in told {
             let is_said = source.contains(&format!("\"{told}\""));
@@ -2839,4 +3001,65 @@ fn a_card_is_known_by_the_same_words() {
         let line = format!(" {name}: \"{id}\" as SeedFieldId,");
         assert_eq!(SEED.matches(&line).count(), 1, "{name}");
     }
+}
+
+/// What a facility can find, in the words of the TypeScript, and how long a picture of it is kept.
+#[test]
+fn what_a_facility_finds_is_named_the_same() {
+    for (list, known) in [
+        ("returnIntakeDiscrepancyTypes", &taking::TYPES[..]),
+        ("returnIntakePackageConditions", &taking::PACKAGES),
+        ("returnIntakeSealConditions", &taking::SEALS),
+        ("returnIntakeDispositions", &taking::DISPOSITIONS),
+    ] {
+        let list = format!("export const {list} = [");
+        assert_eq!(listed(INTAKE, &list, "]"), known, "{list}");
+    }
+    let days = format!(
+        "export const RETURN_INTAKE_EVIDENCE_RETENTION_DAYS = {};",
+        taking::RETENTION_DAYS
+    );
+    assert_eq!(INTAKE.matches(&days).count(), 1);
+    assert_eq!(evidence::MOST, 10 * 1024 * 1024);
+    let most = "export const RETURN_INTAKE_EVIDENCE_MAX_BYTES = 10 * 1024 * 1024;";
+    assert_eq!(EVIDENCE.matches(most).count(), 1);
+    let kinds = part(EVIDENCE, "const contentTypeExtensions = {", "}");
+    let kinds: Vec<&str> = kinds.split('"').skip(1).step_by(2).collect();
+    let known = evidence::KINDS.map(|(kind, ending)| [kind, ending]);
+    assert_eq!(kinds, known.concat());
+    let [none, long, odd] = taking::KEY_WORDS;
+    let name = "The idempotency key";
+    assert_eq!(
+        COMMAND_KEY.matches(&format!("name = \"{name}\"")).count(),
+        1
+    );
+    for (told, words) in [
+        (none, "`${name} is required.`"),
+        (long, "`${name} must be ${maxLength} characters or fewer.`"),
+        (odd, "`${name} contains characters that cannot be used.`"),
+    ] {
+        assert_eq!(COMMAND_KEY.matches(words).count(), 1, "{words}");
+        let words = words
+            .replace("${name}", name)
+            .replace("${maxLength}", "200");
+        assert_eq!(words, format!("`{told}`"));
+    }
+}
+
+/// The bucket is the one that the TypeScript API is given for the pictures of a listing.
+#[test]
+fn a_bucket_is_named_as_the_typescript_names_it() {
+    let names = part(CONFIG, "function loadListingPhotoStorageConfig(", "\n}\n");
+    for setting in evidence::SETTINGS {
+        let named = format!("EnvName: \"{}\",", setting.name);
+        assert_eq!(names.matches(&named).count(), 1, "{}", setting.name);
+    }
+    let made = part(
+        HOST_START,
+        "function createReturnIntakeEvidenceStorage(",
+        "\n  }\n",
+    );
+    assert!(made.contains("createS3ObjectStorage({ ...storageConfig,"));
+    let given = "createReturnIntakeEvidenceStorage(config.listingPhotoStorage)";
+    assert_eq!(HOST_START.matches(given).count(), 1);
 }

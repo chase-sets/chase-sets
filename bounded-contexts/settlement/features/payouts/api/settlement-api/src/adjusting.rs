@@ -9,7 +9,7 @@ use crate::{
     NAME, Stop,
     adjustment::{self, Adjustment, Approval, Moved, Request},
     asking::{Asked, Money, digest},
-    conflict, milliseconds, not_found,
+    conflict, memberships, milliseconds, not_found,
     rules::{self, Activity, Controls, Limits, PAST_ALL_MONEY},
     signals::Signal,
     wallet,
@@ -196,6 +196,8 @@ enum Committed {
 /// An operator who adjusts wallets.
 pub struct Adjuster {
     db: Pool,
+    /// Knows which accounts are theirs.
+    identity: Pool,
     /// The account they are signed in to.
     own: String,
     /// Who they are, and the account whose money it is.
@@ -204,7 +206,7 @@ pub struct Adjuster {
 }
 
 impl Adjuster {
-    pub fn of(call: &Call, db: Pool) -> Result<Self, Failed> {
+    pub fn of(call: &Call, db: Pool, identity: Pool) -> Result<Self, Failed> {
         let caller = call.signed_in()?;
         let context = Context {
             tenant_id: caller.tenant_id.clone(),
@@ -214,6 +216,7 @@ impl Adjuster {
         };
         Ok(Self {
             db,
+            identity,
             own: caller.account_id.clone(),
             context,
             commits: call.commits.clone(),
@@ -226,6 +229,24 @@ impl Adjuster {
 
     fn is_own(&self, account: &str) -> bool {
         self.own == account
+    }
+
+    /// Whether the account is their own, which it is without a look where they are signed in to it.
+    async fn belongs_to(&self, account: &str) -> Result<bool, Stop> {
+        Ok(self.is_own(account) || self.is_member(account).await?)
+    }
+
+    /// `isOwnAccount`: whether they belong to the account, whichever one they are signed in to.
+    async fn is_member(&self, account: &str) -> Result<bool, Stop> {
+        let accounts = memberships::of(&self.identity, self.user(), None).await;
+        let accounts = accounts.ok_or_else(|| {
+            Stop::Refused(Answer::error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                memberships::UNREAD_CODE,
+                memberships::UNREAD,
+            ))
+        })?;
+        Ok(accounts.iter().any(|own| own == account))
     }
 
     /// `requireRecentAuthentication`
@@ -504,7 +525,6 @@ impl Adjuster {
             explanation: new.explanation,
             evidence: new.evidence,
             by: self.user(),
-            is_own: self.is_own(money.account),
             reverses: new.reverses,
         };
         for _ in 0..TRIES {
@@ -514,6 +534,12 @@ impl Adjuster {
                 return Ok(held);
             }
             let limits = self.not_halted("request", money.account).await?;
+            if self.belongs_to(money.account).await? {
+                return Err(adjustment::coded(
+                    "self_benefiting_blocked",
+                    "You can't request a Wallet Adjustment on your own account.",
+                ));
+            }
             if let Some(previewed) = new.revision {
                 let (wallet, _) = self.wallet(money.account).await?;
                 if wallet.revision() != previewed {
@@ -576,10 +602,11 @@ impl Adjuster {
         }
         // One that was approved and not posted may be finished at any time, by whoever may approve it.
         let is_new = status != "approved";
-        let is_own = self.is_own(money.account);
         if is_new {
             self.not_halted("approve", money.account).await?;
-        } else {
+        }
+        let is_own = self.belongs_to(money.account).await?;
+        if !is_new {
             held.may_approve(self.user(), is_own)?;
         }
 
@@ -715,6 +742,18 @@ impl Adjuster {
 
     /// `POST /wallet-adjustments/:adjustmentId/reject`, which nothing halts.
     pub async fn reject(&self, id: &str, reason: Option<&str>) -> Result<Value, Stop> {
+        let (held, _) = self.adjustment(id).await?;
+        // Whoever asked for it has an answer of their own.
+        let is_open = held.status() == Some("requested");
+        if is_open && held.text("requested_by") != Some(self.user()) {
+            let account = held.text("target_account_id").unwrap_or_default();
+            if self.is_member(account).await? {
+                return Err(adjustment::coded(
+                    "approver_account_blocked",
+                    "You can't reject a Wallet Adjustment on your own account.",
+                ));
+            }
+        }
         let at = now();
         let decide = |held: &Adjustment| held.reject(self.user(), reason, &at);
         let held = self.decide(id, "RejectWalletAdjustment", decide).await?;
@@ -737,7 +776,7 @@ impl Adjuster {
             _ => return Err(conflict(adjustment::NOT_POSTED)),
         }
         let money = original.moved()?;
-        if self.is_own(money.account) {
+        if self.belongs_to(money.account).await? {
             return Err(adjustment::coded(
                 "self_benefiting_blocked",
                 "You can't ask to reverse a Wallet Adjustment on your own account.",

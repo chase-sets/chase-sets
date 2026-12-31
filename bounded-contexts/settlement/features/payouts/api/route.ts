@@ -60,7 +60,7 @@ function errorMessage(error: unknown) {
 
 function validationErrorCode(error: unknown) {
   const message = errorMessage(error);
-  return message.includes("Confirm it is you before requesting a payout") ? "step_up_required" : "validation_failed";
+  return message.includes("Your payout destination changed recently.") ? "step_up_required" : "validation_failed";
 }
 
 function validationErrorMessage(error: unknown) {
@@ -451,7 +451,6 @@ export function createPayoutRoutes(services: PayoutServices) {
         destinationReference: typeof body.destinationReference === "string" ? body.destinationReference : null,
         note: typeof body.note === "string" ? body.note : null,
         actorUserId: access.actor.userId,
-        sensitiveActionToken: typeof body.sensitiveActionToken === "string" ? body.sensitiveActionToken : null,
         ...(typeof body.notificationEmail === "string" ? { notificationEmail: body.notificationEmail } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}),
       };

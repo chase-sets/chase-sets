@@ -5,7 +5,7 @@ use crate::{
     NAME,
     changes::{self, Step},
     channel_labels::Labels,
-    command_center, intake, label_check, label_purchase,
+    command_center, evidence, intake, label_check, label_purchase,
     label_review::{self, Carrier},
     labels::{self, Act},
     operator, packages, pick_session,
@@ -15,7 +15,7 @@ use crate::{
     setup::{self, Owner, acting_for},
     ship_to::{self, ShipTo},
     shipments::{self, Side},
-    unshipped,
+    taking, unshipped,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount,
@@ -23,6 +23,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{Pool, room::changes_only_databases};
+use chase_sets_object_storage::Bucket;
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -73,6 +74,9 @@ const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
 const INTAKE: &str = "/api/marketplace/operations/return-intake";
 const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
+const COMPLETE: &str = "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
+const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
+const PICTURE: &str = "/api/marketplace/operations/return-intake/evidence/{attachmentId}";
 const CORRECTIONS: &str =
     "/api/marketplace/operations/return-intake/{returnShipmentId}/corrections";
 const RECONCILE: &str =
@@ -255,6 +259,9 @@ pub static CONTEXT: Context = Context {
             refusing(UNSHIPPED, Waits::All),
             rule(INTAKE, TAKE_IN, INTAKE_WORDS, Waits::All),
             rule(EXPECTED, TAKE_IN, INTAKE_WORDS, Waits::All),
+            rule(PICTURE, TAKE_IN, INTAKE_WORDS, Waits::All),
+            intake_change(COMPLETE),
+            intake_change(UNNAMED),
             intake_change(CORRECTIONS),
             intake_change(RECONCILE),
         ],
@@ -278,7 +285,7 @@ pub static CONTEXT: Context = Context {
     // For the cards and the places a pick list names, the orders a channel shows, who is an operator,
     // the postage policy in force, and the wallet that a label which is not bought gives its money back to.
     reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING, SETTLEMENT],
-    settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE, LIVE_LABELS],
+    settings: &SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -288,6 +295,24 @@ const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
 const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
 /// Whether labels for channel orders that cost money are sold here.
 const LIVE_LABELS: Setting = optional("CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED");
+
+/// The account at the carrier, and where a facility's pictures are.
+const SETTINGS: [Setting; 11] = {
+    let [kind, bucket, region, endpoint, key, secret, style] = evidence::SETTINGS;
+    [
+        EASYPOST_KEY,
+        EASYPOST_MODE,
+        EASYPOST_BASE,
+        LIVE_LABELS,
+        kind,
+        bucket,
+        region,
+        endpoint,
+        key,
+        secret,
+        style,
+    ]
+};
 
 const fn optional(name: &'static str) -> Setting {
     Setting {
@@ -318,6 +343,8 @@ struct Routes {
     identity: Pool,
     settlement: Pool,
     sources: Sources,
+    /// Where a facility's pictures are.
+    pictures: Option<Bucket>,
 }
 
 impl Routes {
@@ -335,6 +362,7 @@ impl Routes {
                 inventory: hosted.database(INVENTORY),
                 ordering: hosted.database(ORDERING),
             },
+            pictures: evidence::bucket(hosted),
         }
     }
 }
@@ -404,6 +432,9 @@ impl Routes {
             }
             RECOVERY => return self.recovery(call).await,
             CORRECTIONS => return intake::correct(&self.db, call).await,
+            COMPLETE => return taking::complete(&self.db, self.pictures.as_ref(), call).await,
+            UNNAMED => return taking::record(&self.db, self.pictures.as_ref(), call).await,
+            PICTURE => return evidence::picture(&self.db, self.pictures.as_ref(), call).await,
             RECONCILE => return intake::reconcile(&self.db, call).await,
             _ if !is_read => return self.change(rule, call).await,
             _ => {}
@@ -795,6 +826,16 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        // A bucket nothing is asked of.
+        let settings = evidence::SETTINGS.map(|setting| {
+            let value = match setting.name.rsplit('_').next() {
+                Some("KIND") => "s3",
+                Some("ENDPOINT") => "http://127.0.0.1:9",
+                Some("STYLE") => "true",
+                _ => "any",
+            };
+            (setting.name, value.to_owned())
+        });
         let hosted = Hosted::new(
             CONTEXT
                 .reads
@@ -806,6 +847,7 @@ mod tests {
             [("EASYPOST_API_KEY", key.to_owned())]
                 .into_iter()
                 .filter(|(_, key)| !key.is_empty())
+                .chain(settings)
                 .collect(),
             Arc::new(Limits::new(pool)),
         );
@@ -843,7 +885,7 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let query = match rule.path {
                 PACKING_SLIPS => "shipmentIds=shp_1",
-                INTAKE | EXPECTED => "facilityId=fac_1&identifier=9400",
+                INTAKE | EXPECTED | PICTURE => "facilityId=fac_1&identifier=9400",
                 _ => "",
             };
             let told = answered(rule, query).await;
@@ -851,7 +893,7 @@ mod tests {
             // Some have words of their own for it.
             let code = match rule.path {
                 SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
-                CORRECTIONS | RECONCILE | POSTAGE_READY => None,
+                COMPLETE | UNNAMED | CORRECTIONS | RECONCILE | POSTAGE_READY => None,
                 BUY_LABEL => Some((400, "label_purchase_failed")),
                 VOID_LABEL => Some((400, "label_void_failed")),
                 _ if rule.method == Method::POST => Some((400, "validation_failed")),

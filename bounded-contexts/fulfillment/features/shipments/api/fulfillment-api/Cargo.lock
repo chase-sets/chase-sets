@@ -177,6 +177,7 @@ dependencies = [
  "chase-sets-fulfillment-order-observation-runner",
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-object-storage",
  "chase-sets-projection-runner",
  "futures-util",
  "getrandom 0.4.4",
@@ -240,6 +241,19 @@ dependencies = [
  "tokio-postgres",
  "tokio-postgres-rustls",
  "url",
+]
+
+[[package]]
+name = "chase-sets-object-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "hmac",
+ "md-5",
+ "reqwest",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]

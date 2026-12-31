@@ -4,13 +4,12 @@
 #[cfg(test)]
 mod incumbent_tests;
 mod keys;
-mod origin;
 
 pub use keys::PublicKeys;
 
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Hosted, Mount, Refusals, Rule, Setting,
-    Waits,
+    Waits, origin,
 };
 use http::{HeaderValue, Method, header};
 use serde_json::Value;
@@ -22,8 +21,6 @@ pub const NAME: &str = "agent-documents";
 /// The keys this business signs with, as a JSON array of public JWKs. None of them is a secret, and
 /// the host does not start on one that is.
 pub const SIGNING_KEYS: &str = "UCP_BUSINESS_SIGNING_PUBLIC_JWKS";
-/// Whether a proxy in front says which host and protocol a caller used. The TypeScript API's setting.
-const TRUST_FORWARDED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 
 const PROFILE: &str = "/.well-known/ucp";
 const SIGN_IN: &str = "/.well-known/oauth-authorization-server";
@@ -63,7 +60,7 @@ pub static CONTEXT: Context = Context {
             is_needed: false,
         },
         Setting {
-            name: TRUST_FORWARDED,
+            name: origin::TRUST_FORWARDED,
             is_needed: false,
         },
     ],
@@ -80,9 +77,7 @@ impl Documents {
         let keys = hosted.setting(SIGNING_KEYS);
         Self {
             keys: keys.and_then(|keys| PublicKeys::read(keys).ok()),
-            trusts_forwarded: hosted
-                .setting(TRUST_FORWARDED)
-                .is_some_and(|told| told.eq_ignore_ascii_case("true")),
+            trusts_forwarded: origin::trusts_forwarded(|name| hosted.setting(name)),
         }
     }
 

@@ -7,6 +7,7 @@ mod batches;
 mod changes;
 mod channel_labels;
 mod command_center;
+mod evidence;
 #[cfg(test)]
 mod incumbent_tests;
 mod intake;
@@ -41,6 +42,7 @@ mod routes;
 mod setup;
 mod ship_to;
 mod shipments;
+mod taking;
 mod unshipped;
 
 pub use routes::CONTEXT;

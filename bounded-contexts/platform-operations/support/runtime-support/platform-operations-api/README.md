@@ -234,6 +234,8 @@ Of a change:
 17. A policy is set by a document with an id of its own, or a document is changed whole: what the body leaves
     out is not kept from before. It holds from now where the body does not say from when, and is in force
     unless `status` is `inactive`. No two in force may be of one policy at one time, which the table is asked.
+    One is put in force, or changed while it is, only while every other document of its policy is still as the
+    table shows it.
 18. The value is checked before it is stored, and stored as it was asked for: the limits with their numbers
     made numbers, the deadlines with everything `flows` holds. A limit that is no number is refused
     before anything else of the policy is looked at.
