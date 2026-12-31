@@ -177,6 +177,9 @@ function capitals(body: Data) {
   return { "x-timestamp": at, "x-hmac-signature-v2": `HMAC-SHA256-HEX=${signed}` };
 }
 
+/** A shipment that has a label, as its page says too: a report finds it only where both name one tenant. */
+const parcel = (bench: Bench, kept: Parameters<typeof sold>[1] = {}, page: Data = {}) =>
+  sold(bench, kept, { tenant_id: known(0, {}).tenant_id, ...page });
 const sent = did("dispatched", { dispatchedAt: ago(4 * day) });
 const arrived = did("delivered", { deliveredAt: ago(2 * day) });
 
@@ -193,23 +196,24 @@ export async function scans(bench: Bench) {
     ["a parcel nobody has yet", [], "pre_transit", {}, "recorded"],
     ["a scan without a status", [], null, {}, "recorded"],
   ] as const satisfies readonly (readonly [string, readonly Stored[], string | null, Data, string])[]) {
-    const n = await sold(bench, { events: (n) => [...labelled(n), ...events] });
+    const n = await parcel(bench, { events: (n) => [...labelled(n), ...events] });
     await hears(bench, name, scan(`9400${n}`, status, more), result);
   }
-  const twice = await sold(bench);
+  const twice = await parcel(bench);
   await hears(bench, "the last scan first", scan(`9400${twice}`, "delivered"), "delivered");
   await hears(bench, "the first scan last", scan(`9400${twice}`, "in_transit"), "recorded");
-  const parcel = await sold(bench);
-  const named = { shipment_id: ` eps_old_${parcel} ` };
+  const third = await parcel(bench);
+  const named = { shipment_id: ` eps_old_${third} ` };
   await hears(bench, "a parcel by its shipment", scan(null, "in_transit", named), "dispatched");
   // Its label came off, or is not there yet, or was bought with an account of another mode.
   const without = await ready(bench, { page: soldPage(0) });
-  await everywhere(bench, "UPDATE fulfillment_shipment_pages SET tracking_identifier = $2 WHERE shipment_id = $1", [
+  await everywhere(bench, "UPDATE fulfillment_shipment_pages SET tracking_identifier = $2, tenant_id = $3 WHERE shipment_id = $1", [
     id("shp", without),
     `9400${without}`,
+    known(0, {}).tenant_id,
   ]);
   await hears(bench, "a label the shipment does not have", scan(`9400${without}`, "delivered"), "unmatched", "pending");
-  const live = await sold(bench);
+  const live = await parcel(bench);
   const real = scan(`9400${live}`, "delivered", { mode: "production" });
   await hears(bench, "a parcel of another mode", real, "unmatched", "pending");
 }
@@ -256,7 +260,7 @@ export async function refunds(bench: Bench) {
     ["a refund without a void", [voided], null, "refunded"],
     ["a refund after another label", [voided, did("label-attached", labelOf(9))], {}, "refunded"],
   ] as const satisfies readonly (readonly [string, readonly Stored[], Data | null, string])[]) {
-    const n = await sold(bench, { events: (n) => [...labelled(n), ...events] });
+    const n = await parcel(bench, { events: (n) => [...labelled(n), ...events] });
     if (change)
       for (const side of sides)
         await insert(databases.on(side, context), "fulfillment_postage_label_operations", work(n, change));
@@ -267,10 +271,10 @@ export async function refunds(bench: Bench) {
   }
 }
 
-let parcels = 400;
+let returns = 400;
 /** A return whose label the carrier knows. Its number. */
 async function comesBack({ databases }: Bench, after: readonly Stored[] = [], change: Data = {}) {
-  const n = (parcels += 1);
+  const n = (returns += 1);
   const labels = { tracking_identifier: `parity-scan-${n}`, postage_provider_shipment_id: `eps_back_${n}` };
   for (const side of sides) {
     const db = databases.on(side, context);
@@ -318,13 +322,13 @@ export async function returned(bench: Bench) {
 /** Reports about what is not as its rows say. Each is set aside. */
 export async function contradicted(bench: Bench) {
   const tenant = "tnt_other";
-  const theirs = await sold(bench, { tenant: { tenant_id: tenant } }, { tenant_id: tenant });
+  const theirs = await parcel(bench, { tenant: { tenant_id: tenant } }, { tenant_id: tenant });
   await hears(bench, "a shipment of another tenant", scan(`9400${theirs}`, "delivered"), "quarantined", "authority-mismatch");
-  const another = await sold(bench, { tenant: { seller_account_id: accounts.stranger } }, {
+  const another = await parcel(bench, { tenant: { seller_account_id: accounts.stranger } }, {
     seller_account_id: accounts.stranger,
   });
   await hears(bench, "a shipment of another seller", scan(`9400${another}`, "delivered"), "quarantined", "authority-mismatch");
-  const two = [await sold(bench), await sold(bench)];
+  const two = [await parcel(bench), await parcel(bench)];
   for (const n of two)
     await everywhere(bench, "UPDATE fulfillment_shipment_pages SET tracking_identifier = 'both' WHERE shipment_id = $1", [
       id("shp", n),
@@ -339,7 +343,7 @@ export async function withoutSecret(bench: Bench) {
     { EASYPOST_API_KEY: "" },
   ] as readonly Readonly<Record<string, string>>[]) {
     await bench.restart(settings);
-    const told = scan(`9400${await sold(bench)}`, "in_transit");
+    const told = scan(`9400${await parcel(bench)}`, "in_transit");
     await bench.compare.same(`a host with ${JSON.stringify(settings)}`, 200, delivery(told), { relayed: true });
   }
   await bench.restart();
@@ -355,7 +359,7 @@ export async function failing(bench: Bench) {
     ["the event", held.inserted(dispatched)],
     ["the report", { ...settling, on: `BEFORE INSERT ON ${table}`, when: "NEW.handoff_state = 'reserved'" }],
   ] as const satisfies readonly (readonly [string, Caught])[]) {
-    const told = scan(`9400${await sold(bench)}`, "in_transit");
+    const told = scan(`9400${await parcel(bench)}`, "in_transit");
     const undo = await Promise.all(sides.map((side) => trap(databases.on(side, context), true, write)));
     await compare.same(`${name} is refused`, 500, delivery(told));
     for (const drop of undo) await drop();
@@ -365,7 +369,7 @@ export async function failing(bench: Bench) {
   }
   // The connection is lost while the host commits. It looks, and does it again.
   const native = databases.on("native", context);
-  const told = scan(`9400${await sold(bench)}`, "in_transit");
+  const told = scan(`9400${await parcel(bench)}`, "in_transit");
   const drop = await trap(native, false, deaths(dispatched)[1][1]);
   let answer: ReturnType<typeof compare.alone> | undefined;
   await holding(native, async (caught) => {
@@ -414,7 +418,7 @@ export async function cut(bench: Bench) {
   const { compare, databases } = bench;
   const native = databases.on("native", context);
   for (const [name, write, isStored] of deaths(dispatched)) {
-    const n = await sold(bench);
+    const n = await parcel(bench);
     const told = scan(`9400${n}`, "in_transit");
     await strike(bench, context, name, delivery(told), write, isStored);
     const first = await compare.alone(`${name}, again`, "native", delivery(told), "front", 200);
@@ -434,11 +438,11 @@ export async function cut(bench: Bench) {
 /** One report many times, and many reports of one parcel, half of them at either host. */
 export async function atOnce(bench: Bench) {
   for (let round = 0; round < 3; round += 1) {
-    const told = scan(`9400${await sold(bench)}`, "in_transit");
+    const told = scan(`9400${await parcel(bench)}`, "in_transit");
     const same = Array.from({ length: crowded }, () => delivery(told));
     await crowd(bench, "one report", [200], same, () => 1);
-    const parcel = `9400${await sold(bench)}`;
-    const different = Array.from({ length: crowded }, () => delivery(scan(parcel, "in_transit")));
+    const tracking = `9400${await parcel(bench)}`;
+    const different = Array.from({ length: crowded }, () => delivery(scan(tracking, "in_transit")));
     // The TypeScript answers 500 to one that another came before.
     await crowd(bench, "many reports", [200, 500], different, () => 1);
   }

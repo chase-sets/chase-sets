@@ -260,7 +260,7 @@ impl Report {
 
     /// What it is recognized by when it comes again: `fulfillmentMutationRequestHash`.
     pub fn hash(&self) -> String {
-        hex(js::identity(&json!({
+        hex(js::stringify(&canonical(json!({
             "schemaVersion": 1,
             "providerName": PROVIDER,
             "providerMode": self.mode,
@@ -271,7 +271,36 @@ impl Report {
             "statusDetail": self.detail,
             "occurredAt": self.at,
             "payload": self.payload,
-        })))
+        }))))
+    }
+}
+
+/// `canonicalize` of mutation-attempt.ts: the fields of each object by their code points, but as JavaScript keeps
+/// them, which has those that count something first.
+fn canonical(value: Value) -> Value {
+    let counts = |name: &str| {
+        let number = name
+            .parse::<u32>()
+            .ok()
+            .filter(|number| *number < u32::MAX)?;
+        (number.to_string() == name).then_some(number)
+    };
+    match value {
+        Value::Array(items) => items.into_iter().map(canonical).collect(),
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields.into_iter().collect();
+            fields.sort_by_cached_key(|(name, _)| {
+                let number = counts(name);
+                (number.is_none(), number, name.clone())
+            });
+            let fields = fields.into_iter();
+            Value::Object(
+                fields
+                    .map(|(name, value)| (name, canonical(value)))
+                    .collect(),
+            )
+        }
+        other => other,
     }
 }
 
@@ -528,6 +557,14 @@ mod tests {
         ] {
             assert_eq!(read(payload), None);
         }
+    }
+
+    #[test]
+    fn a_report_is_known_by_what_it_says_in_any_order() {
+        let told = r#"{"b":[{"d":1.0,"c":null}],"10":"x","2":"y","02":"z","4294967295":0,"é":1,"~":2,"\ud83d\ude00":3,"\uff5e":4}"#;
+        let ordered = r#"{"2":"y","10":"x","02":"z","4294967295":0,"b":[{"c":null,"d":1}],"~":2,"é":1,"～":4,"😀":3}"#;
+        let told = canonical(serde_json::from_str(told).unwrap());
+        assert_eq!(js::stringify(&told), ordered);
     }
 
     #[test]

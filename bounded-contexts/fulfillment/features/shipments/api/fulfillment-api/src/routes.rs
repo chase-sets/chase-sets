@@ -827,6 +827,8 @@ mod tests {
             let code = match rule.path {
                 SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
                 CORRECTIONS | RECONCILE | POSTAGE_READY => None,
+                // Without a secret it is left to the TypeScript API, which is not there.
+                REPORTS => Some((502, "")),
                 BUY_LABEL => Some((400, "label_purchase_failed")),
                 VOID_LABEL => Some((400, "label_void_failed")),
                 _ if rule.method == Method::POST => Some((400, "validation_failed")),
@@ -838,7 +840,8 @@ mod tests {
                 let code = told.body["error"]["code"].as_str().map(str::to_owned);
                 (told.status.as_u16(), code)
             });
-            let code = code.map(|(status, code)| (status, Some(code.to_owned())));
+            let code =
+                code.map(|(status, code)| (status, (!code.is_empty()).then(|| code.to_owned())));
             assert_eq!(told, code, "{}", rule.path);
         }
     }
