@@ -175,8 +175,8 @@ stored it.
 12. While a dispute of the payment holds the order, and once it was lost, no label is bought for it: 409
     `payment_disputed`. That is looked at before the operation is stored, and again just before the carrier is asked.
     An order held in between gets the same answer, and its operation ends as `payment-disputed` without a request to
-    the carrier. The TypeScript route looks only the first time. When the second look fails, the operation ends the
-    same way without a reason, so the seller can start a new purchase. A repeat of an earlier purchase is still told
+    the carrier. When the second look fails, the operation ends the same way without a reason, so the seller can
+    start a new purchase. The TypeScript leaves that one for the reconciliation. A repeat of an earlier purchase is still told
     what became of it, and a label may still be voided.
 
 ## What a seller picks
@@ -244,7 +244,8 @@ stored it.
    it is 409 `rates_changed` with the new review in `preview`, and nothing is stored or bought.
 2. A confirmation is stored once, before anything is bought. The same one sent again goes on with the same batch,
    and another one with that `attempt` is refused. One with more than 100 orders or 60 KiB is stored in up to
-   16 parts, all in one transaction.
+   16 parts, all in one transaction. When it is sent twice at once, the request whose own review is refused looks
+   for the batch of the other one, and goes on with that.
 3. A request buys four packages at a time and begins none after 8 seconds. The answer tells the batch as it stands,
    and the same request goes on with the rest. Only the packages the wallet paid for in the review are bought.
    The host answers 503 after 30 seconds. What the request began still goes on to its end, and the same request
@@ -292,7 +293,7 @@ stored it.
    is stored under the lock of its purchase, which marking the package shipped takes too, and before EasyPost is
    asked. There is one void for each label. Asked again, `void` goes on with that one. It is read under that lock
    and only stored where there is none, so requests about one label at once never wait for each other in a circle.
-   The TypeScript API tries to store it each time.
+   A request that waited until the label was given up tells how its void stands.
 7. Once EasyPost takes the request, the purchase closes, with the places of the package's other orders, so that each
    order can have a new label. The postage goes back to the wallet once, when EasyPost says that it is refunded.
    Until then the void stays open for the [reconciliation](../postage-operation-runner/README.md).

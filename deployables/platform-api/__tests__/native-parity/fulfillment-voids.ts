@@ -2,7 +2,7 @@ import { atOnce, type Bench } from "./bench";
 import { accounts, refusal, type CallerName } from "./callers";
 import type { Script } from "./carrier";
 import { strike, type Caught } from "./collections-failures";
-import type { Ask, Door } from "./compare";
+import type { Ask } from "./compare";
 import { sides } from "./databases";
 import { noObject, refused } from "./fulfillment-choices";
 import { addressWords, seedStreams, type Data } from "./fulfillment-histories";
@@ -378,18 +378,16 @@ export async function crowd(bench: Bench) {
   for (const round of [1, 2, 3]) {
     const name = `asked by many, ${round}`;
     await unknown(bench, name, lost);
-    // Only the native host is asked here. Above, both are compared one request at a time.
-    for (const [step, allowed, states, acts, doors] of [
-      ["check", [200], "bought", { look: 1 }, ["front", "back"]],
-      ["void", [200, 409], notBought, refunding, ["front"]],
-    ] as const satisfies readonly (readonly [Step, readonly number[], string, Acts, readonly Door[]])[]) {
+    for (const [step, states, acts] of [
+      ["check", "bought", { look: 1 }],
+      ["void", notBought, refunding],
+    ] as const satisfies readonly (readonly [Step, string, Acts])[]) {
       const ask = about(bench, step, name, name);
       await atOnce(
         bench,
         `${step} ${name}`,
-        allowed,
+        [200],
         many(() => ask),
-        doors,
       );
       acting(bench, `${step} ${name}`, "native", carriers!.native.asked(), acts);
       await goesOn(bench, `${step} ${name}`, ask, states, {});

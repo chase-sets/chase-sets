@@ -721,8 +721,8 @@ export async function crowd(bench: Bench) {
     await atOnce(
       bench,
       once,
-      // One that is still reviewing them when another one buys them is told that they changed.
-      [200, 409],
+      // One that is still reviewing them when another one buys them goes on with those purchases.
+      [200],
       many(() => ask),
     );
     acting(bench, once, "native", carriers!.native.asked(), sale(names.length));
@@ -871,7 +871,7 @@ export async function paidAtOnce(bench: Bench) {
     await atOnce(
       bench,
       name,
-      [200, 409],
+      [200],
       many(() => ask("native")),
     );
     acting(bench, name, "native", carriers!.native.asked(), sale(1));
