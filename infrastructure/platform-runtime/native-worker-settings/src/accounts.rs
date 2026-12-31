@@ -473,6 +473,11 @@ pub struct Voyage {
 }
 
 impl Voyage {
+    /// Whether search texts are embedded: there is a key, and the operator did not switch it off.
+    pub fn embeds(&self) -> bool {
+        self.api_key.is_some() && crate::decisions::is_on(self.rollout.as_deref())
+    }
+
     pub(crate) fn read(env: &Env<'_>) -> Self {
         let of = |name: &str, default| env.positive(&format!("VOYAGE_EMBEDDING_{name}"), default);
         Self {

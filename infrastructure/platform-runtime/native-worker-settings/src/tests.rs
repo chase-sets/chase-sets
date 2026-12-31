@@ -45,6 +45,7 @@ fn told(settings: &Settings) -> Map<String, Value> {
         ebay,
         ebay_listings,
         rechecks_channel_listings,
+        decisions,
     } = settings;
     let mut told = Map::new();
     let mut put = |group: &str, value: Value| match value {
@@ -96,6 +97,20 @@ fn told(settings: &Settings) -> Map<String, Value> {
     );
     put("rechecksChannelListings", json!(rechecks_channel_listings));
     put("hasChannelKeyring", json!(channel_keyring.is_some()));
+    let Decisions {
+        announced,
+        searches_aliases,
+        is_indexed,
+        keeps_added_funds,
+    } = decisions;
+    put(
+        "decisions",
+        json!({
+            "announced": announced, "searchesAliases": searches_aliases, "isIndexed": is_indexed,
+            "keepsAddedFunds": keeps_added_funds,
+        }),
+    );
+    put("voyage", json!({ "embeds": voyage.embeds() }));
     for (variable, interval) in intervals.named() {
         put("intervals", json!({ variable: interval }));
     }

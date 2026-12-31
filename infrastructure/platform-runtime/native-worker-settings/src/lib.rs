@@ -1,11 +1,13 @@
 //! What the platform worker's environment variables say, by the rules of
-//! `deployables/platform-worker/src/config.ts`: the same variables, defaults and refusals. A worker that
+//! `deployables/platform-worker/src/config.ts` and of the few parts of the product that read one
+//! themselves: the same variables, defaults and refusals. A worker that
 //! runs without Node reads them here, so one deployment can start either.
 //!
 //! What only the Node process needs is not read. `cases.json` names it, and why.
 
 mod accounts;
 mod contexts;
+mod decisions;
 mod env;
 mod intervals;
 mod work;
@@ -15,6 +17,7 @@ pub use accounts::{
     PostageMode, Store, Stripe, StripeAccount, Voyage,
 };
 pub use contexts::{Databases, Named, contexts};
+pub use decisions::Decisions;
 pub use intervals::Intervals;
 pub use work::{GoogleShopping, Operations, Pace, Relay, Turns, Wakes};
 
@@ -126,6 +129,7 @@ pub struct Settings {
     pub ebay: Option<Ebay>,
     pub ebay_listings: EbayListings,
     pub rechecks_channel_listings: bool,
+    pub decisions: Decisions,
 }
 
 impl Settings {
@@ -202,6 +206,7 @@ impl Settings {
             ebay,
             ebay_listings,
             rechecks_channel_listings,
+            decisions: Decisions::read(env),
         })
     }
 }
