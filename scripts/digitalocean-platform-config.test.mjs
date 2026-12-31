@@ -5350,7 +5350,8 @@ console.log("db-prod-1");
     );
     expect(dbProfileJob).toContain("path: deployables/platform-api/artifacts/bootstrap-db-evidence");
     expect(dbProfileJob).toContain("if-no-files-found: error");
-    expect(selection).toContain('if [[ "${{ matrix.db-workspace-group }}" != api-* ]]; then');
+    expect(selection).toContain("DB_WORKSPACE_GROUP: ${{ matrix.db-workspace-group }}");
+    expect(selection).toContain('if [[ "$DB_WORKSPACE_GROUP" != api-* ]]; then');
     expect(dbProfileJob).toContain(
       "DB_WORKSPACE_CONCURRENCY: ${{ startsWith(matrix.db-workspace-group, 'api-') && '2' || '3' }}",
     );
