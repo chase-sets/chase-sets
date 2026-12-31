@@ -48,3 +48,5 @@ names each part with the reason. A group or job that it does not know is refused
 - Only the Node process needs the sizes of its pools (`DATABASE_POOL_*`), the number of its lanes and loops, the time
   limit of a query's embedding, and how it starts the native host. They are not read, so a wrong value there stops only
   the Node worker.
+- `WORKER_NATIVE_TELEMETRY` only says whether the host that Node starts sends its own log lines. A worker without Node is
+  that host, so whoever builds it has to decide whether the setting still has a meaning.
