@@ -557,7 +557,10 @@ impl Routes {
         }
         match rule.path {
             PASSKEYS if !is_own => return Ok(not_theirs(passkeys::OWN_SESSION)),
-            PASSKEYS => return Ok(theirs(passkeys::listed(db, &self.providers, user).await?)),
+            PASSKEYS => {
+                let listed = passkeys::listed(db, &self.identity, &self.providers, user);
+                return Ok(theirs(listed.await?));
+            }
             PASSWORD if !is_own => return Ok(not_theirs(passwords::OWN_SESSION)),
             PASSWORD => return Ok(theirs(passwords::stands(db, user).await?)),
             _ => {}
@@ -645,11 +648,12 @@ impl Routes {
         let lifetimes = self.password.lifetimes;
         match path {
             CHOICES => choosing::choices(&changes, &body).await,
-            CHOOSE => choosing::complete(&changes, lifetimes, &body).await,
+            CHOOSE => choosing::complete(&changes, lifetimes, &self.identity, &body).await,
             CHALLENGE => passkey_sign_in::ask(&changes, lifetimes, &body).await,
             PASSKEY_SIGN_IN => {
                 let site = self.sites.asked(&call);
-                passkey_sign_in::sign_in(&changes, lifetimes, site, &body).await
+                let of = (&self.identity, site);
+                passkey_sign_in::sign_in(&changes, lifetimes, of, &body).await
             }
             REGISTER_PASSKEY => {
                 let from = call.address();
@@ -701,7 +705,10 @@ impl Routes {
                 let codes = &self.phone_codes;
                 codes.sign_in(&changes, lifetimes, with, &body, &from).await
             }
-            _ => self.password.with(&changes, &body, &call.address()).await,
+            _ => {
+                let (identity, from) = (&self.identity, call.address());
+                self.password.with(&changes, identity, &body, &from).await
+            }
         }
     }
 
@@ -887,6 +894,7 @@ impl Routes {
             reached: self.reached(&call, acting.as_ref()),
             caller: call.caller.as_ref(),
             since: acting.as_ref().and_then(|it| it.signed_in_at.as_deref()),
+            session: acting.as_ref().and_then(|it| it.session_id.as_deref()),
             site: &site,
             query: call.query.raw(),
         };

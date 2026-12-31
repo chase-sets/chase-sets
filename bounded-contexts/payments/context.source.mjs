@@ -46,7 +46,7 @@ export const contextManifest = {
   streamPrefix: "payments.",
   apiBasePath: "/api/marketplace",
   slices: ["payments", "refunds", "wallet-funding"],
-  allowedSupportDirectories: ["request-support", "runtime-support", "seed-support", "ucp-support"],
+  allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
   publicExports: [".", "./context", "./seed-support/*", "./server"],
   allowedContextDependencies: ["@chase-sets/marketplace", "@chase-sets/ordering"],
   seedRequirements: ["identity", "marketplace", "ordering"],
@@ -516,12 +516,6 @@ export const contextManifest = {
       purpose: "Provide reusable seed-support assets shared by payments-owned features and composition seams.",
       expectedConsumers: ["Multiple payments slices", "Deployable composition for payments"],
       crossCuttingRuntimeComposition: true,
-    },
-    "ucp-support": {
-      classification: "support",
-      purpose:
-        "Provide Payments-owned UCP payment-handler declarations and stored-payment-method completion decisions coordinated by Checkout sessions.",
-      expectedConsumers: ["Checkout UCP completion adapter", "Platform UCP route composition"],
     },
     routes: {
       classification: "routes",

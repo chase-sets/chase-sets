@@ -3,8 +3,11 @@
 use super::{
     Wallet, format_cents,
     prepaid::{Dispute, Lot, Reservation, Status},
+    signed_cents,
 };
+use crate::Stop;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 impl Wallet {
     /// What refunds of all the lots could ask for together. What a lost dispute left in
@@ -28,6 +31,24 @@ impl Wallet {
         self.holds.iter().any(|hold| hold.active)
             || refunds.any(|own| own.status == Status::Active)
             || self.added.disputes.iter().any(|own| own.pending)
+    }
+
+    /// `payoutsNotReturned` of `api/account-wallet-reader.ts`: the payouts whose money left the wallet and was not
+    /// all put back.
+    pub fn payouts_out(&self) -> Result<Vec<&str>, Stop> {
+        let mut taken = BTreeMap::<&str, i64>::new();
+        for entry in self.entries.iter().filter(|entry| !entry.unpaid) {
+            let payout = entry.payout.as_deref().ok_or(Stop::Data)?;
+            let cents = signed_cents(&entry.amount).ok_or(Stop::Poison)?;
+            let out = if entry.direction == "debit" {
+                cents
+            } else {
+                -cents
+            };
+            *taken.entry(payout).or_default() += out;
+        }
+        let out = taken.into_iter().filter(|(_, cents)| *cents > 0);
+        Ok(out.map(|(payout, _)| payout).collect())
     }
 
     /// `WalletPrepaidBalanceDetail` of this account, which nobody may have opened.
@@ -120,10 +141,7 @@ mod tests {
         refund::{Refund, Report},
     };
     use super::*;
-    use crate::{
-        Stop,
-        tests::{fold, with},
-    };
+    use crate::tests::{fold, with};
 
     #[test]
     fn a_lot_tells_what_became_of_it() {
@@ -196,6 +214,34 @@ mod tests {
             assert_eq!(wallet.is_unfinished(), is_unfinished, "{}", event.0);
         }
         assert_eq!(wallet.added_left(), 600);
+    }
+
+    #[test]
+    fn a_payout_is_out_until_all_of_it_is_put_back() {
+        let of = |entry, direction, amount, payout: Value| {
+            posted(entry, direction, amount, 3, json!({ "payoutId": payout }))
+        };
+        let mut wallet = fold(&[
+            opened(),
+            earned("25.00"),
+            posted("led_1", "debit", "1.00", 3, json!({})),
+            of("led_2", "debit", "12.21", json!("pyo_1")),
+            of("led_3", "debit", "0.29", json!("pyo_1")),
+            of("led_4", "debit", "2.00", json!("pyo_2")),
+        ])
+        .unwrap();
+        assert_eq!(wallet.payouts_out(), Ok(vec!["pyo_1", "pyo_2"]));
+        for (entry, amount, out) in [
+            ("led_5", "12.21", vec!["pyo_1", "pyo_2"]),
+            ("led_6", "0.29", vec!["pyo_2"]),
+        ] {
+            let back = of(entry, "credit", amount, json!("pyo_1"));
+            wallet.record(&[back]).unwrap();
+            assert_eq!(wallet.payouts_out(), Ok(out));
+        }
+        let unnamed = of("led_7", "debit", "1.00", json!(7));
+        wallet.record(&[unnamed]).unwrap();
+        assert_eq!(wallet.payouts_out(), Err(Stop::Data));
     }
 
     #[test]

@@ -27,7 +27,7 @@ Supporting evidence, replay, reapply, rollback impact, semantic comparison, fixt
 
 ## Read Model
 
-`CatalogPrimaryWorkbenchReadModel` is the server DTO for the rebuilt workbench:
+`CatalogPrimaryWorkbenchReadModel` is the model the API builds for the workbench. A surface route (daily, governance, health) sends only the parts its pages draw, as listed in `catalogPrimaryWorkbenchSurfaceParts` in `api/admin/primary-workbench-surface-read.ts`. `schemaVersion` and `securityPrivacy` are checked while the model is built and are not sent.
 
 | Field | Purpose |
 | --- | --- |
@@ -37,18 +37,16 @@ Supporting evidence, replay, reapply, rollback impact, semantic comparison, fixt
 | `providerScope` | Generic provider/unit/scope options with active profile pointers; no provider-specific UI branches. |
 | `readiness` | Rollout, RBAC, transport, fixture, profile, read-model, and audit evidence readiness. |
 | `healthTriage` | Support-workspace read model for readiness KPIs, ingestion-unit health, provider adapter transport, rollout controls, active jobs, read-model freshness, and audit lifecycle preview. |
-| `profileAuthoring` | Support-workspace read model for selected profile overview, active/profile-version options, lifecycle restrictions, immutable clone facts, view-only state, stale selection, and draft creation. |
-| `importJobs` | Durable job state, operator state, unit/scope context, profile snapshot, Catalog consistency policy, observation links, and job blockers. |
+| `profileAuthoring` | Support-workspace read model for selected profile overview, lifecycle restrictions, immutable clone facts, view-only state, stale selection, and draft creation. |
+| `importJobs` | Durable job state, operator state, unit/scope context, profile snapshot, Catalog consistency policy, and job blockers. |
 | `sourceObservationReview` | Counts, cursor, selected observations, redaction marker, duplicate conflicts, and promotion-ready count. |
-| `promotionPreview` | Preview id, dispositions, command plan hash, confirmation requirement, destructive count, and blockers. |
+| `promotionPreview` | Preview id, command plan hash, confirmation requirement, destructive count, and blockers. |
 | `promotionPreview.previewCommittable` | Daily API offer for the held `promotionPreviewId`, using its own preview of the location's full selected ids and draft choice. False without a token, manage permission, successful complete preview, or fresh evidence. Admission's stale-token 409 remains authoritative. Preview actions return this verdict with `currentFingerprint`; admin-web requires equality to its original receipt fingerprint and fails closed on missing or failed reads. API deploys first; older reads cannot authorize a commit. |
 | `promotionResult` | Promoted Catalog Item ids, promoted reference ids, skipped observations, and audit evidence ids. |
 | `actions` | Command availability with explicit action states, blocker categories, and copy keys. |
-| `deploySkew` | Fail-closed version skew policy; unsupported UI/API pairings cannot use fallbacks. |
 | `securityPrivacy` | Required redaction and governed-data markers; missing fields fail closed. |
-| `instrumentation` | Redaction-safe dimensions for primary-path telemetry and blocker analysis. |
 
-The contract validator fails closed when the schema version, route context, deploy-skew policy, security/privacy fields, or redaction-safe instrumentation are missing or unknown.
+The contract validator fails closed when the schema version, route context or security/privacy fields are missing or unknown.
 
 ## Workbench Sections
 
@@ -162,23 +160,6 @@ Every blocked, denied, degraded, unsafe, unavailable, or disabled action must ex
 
 All blocker contracts set `failClosed: true`, map to primary-path copy keys, and emit the redaction-safe `blocker_category` instrumentation dimension. The UI must render blocker categories through `primary-workbench-copy.ts`, which gives each category a human label, reason, next step, support target, and language group. It must not derive visible copy by splitting category slugs.
 
-## Deploy Skew
-
-The contract supports only the `current` UI/API pairing. `old-ui-new-api` and `new-ui-old-api` are unsupported deploy-skew states and must fail closed with `deploy-skew-unsupported-version`.
-
-Forbidden fallback examples include:
-
-- legacy provider selector;
-- retired module coupling;
-- raw JSON broad patch;
-- silent active-profile fallback;
-- raw provider payload fallback;
-- generic disabled state;
-- support-only legacy route;
-- compatibility redirect.
-
-These are not temporary launch aids. They are prohibited implementation outcomes for this milestone.
-
 ## Retirement Rule
 
 For this control plane rebuild, "retire", "remove", "deprecate", and "cleanup" mean complete removal, not soft deprecation. Retired behavior must be deleted from runtime code, API routes, UI modules, product patterns, read-model contracts, clients, tests, fixtures, seeds, screenshots, documentation, runbooks, release notes, operator instructions, route aliases, feature flags, hidden flags, fallback branches, redirects, compatibility aliases, compatibility shims, migration shims, and support-only routes.
@@ -189,14 +170,13 @@ Forbidden outcomes include compatibility shims, legacy support paths, migration 
 
 | Consumes | Required fields |
 | --- | --- |
-| Profile overview and draft creation support detour | `profileAuthoring.status`, `profileAuthoring.selectedProfile`, `profileAuthoring.availableProfiles`, `profileAuthoring.cloneDraft` |
+| Profile overview and draft creation support detour | `profileAuthoring.status`, `profileAuthoring.selectedProfile`, `profileAuthoring.cloneDraft` |
 | Primary workbench assembly | `schemaVersion`, `routeContext`, `providerScope`, `readiness`, `importJobs`, `sourceObservationReview`, `promotionPreview`, `actions` |
 | Provider/scope/import controls | `providerScope.providers.units.importScopes`, `readiness.providerTransport`, `importJobs.jobs.consistency` |
-| Source Observation review | `sourceObservationReview.counts`, `sourceObservationReview.cursor`, `sourceObservationReview.evidenceSummariesRedacted`, `promotionPreview.dispositions` |
-| Promotion preview and execution | `promotionPreview.commandPlanHash`, `promotionPreview.dispositions`, `promotionResult.auditEvidenceIds` |
+| Source Observation review | `sourceObservationReview.counts`, `sourceObservationReview.cursor`, `sourceObservationReview.evidenceSummariesRedacted` |
+| Promotion preview and execution | `promotionPreview.commandPlanHash`, `promotionResult.auditEvidenceIds` |
 | Route-context preservation | `routeContext.providerKey`, `routeContext.unitKey`, `routeContext.importScope`, `routeContext.selectedObservationIds`, `routeContext.promotionPreviewId` |
 | Operator copy and blocked-state clarity | `actions.copyKey`, `readiness.blockers`, `primary-workbench-copy.ts`, `catalogPrimaryWorkbenchBlockerCopy`, `catalogPrimaryWorkbenchProviderTransportCopy`, `catalogPrimaryWorkbenchGlossaryTerms` |
-| Telemetry and instrumentation | `instrumentation.dimensions`, `instrumentation.redactionSafe` |
 | Real-provider proof | `providerScope.providers.providerKey`, `readiness.providerTransport`, `promotionResult.promotedCatalogItemIds` |
 | Durable-job edge cases | `importJobs.jobs.consistency`, `promotionPreview.blockers` |
 | Security/privacy | `securityPrivacy.redactionApplied`, `securityPrivacy.unsafeEvidenceBlocked`, `securityPrivacy.missingSecurityFieldsBlocker` |

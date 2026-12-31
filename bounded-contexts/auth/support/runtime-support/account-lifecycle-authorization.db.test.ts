@@ -556,6 +556,45 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
     expect((await signIn(way)).status).toBe(200);
   });
 
+  it.each(SIGN_INS)("%s signs nobody in while its method is switched off", async (way) => {
+    const methods: Readonly<Record<(typeof SIGN_INS)[number], string>> = {
+      password: "password",
+      "magic link": "magic-link",
+      "phone code": "sms-code",
+      passkey: "passkey",
+      "account selection": "password",
+      invitation: "password",
+      "guest claim": "magic-link",
+    };
+    await prepareSignIns();
+    const before = await writeCounts();
+    upstream.readContactProof.mockResolvedValue({
+      proven: true,
+      contactMethods: [],
+      switchedOffAuthMethods: [methods[way]],
+    } as never);
+
+    try {
+      expect((await signIn(way)).status).toBe(way === "invitation" ? 403 : 401);
+      upstream.readContactProof.mockRejectedValue(new Error("synthetic Identity outage"));
+      expect((await signIn(way)).status).toBeGreaterThanOrEqual(500);
+      expect(await writeCounts()).toMatchObject({ sessions: before.sessions, tokens: before.tokens });
+      for (const write of [
+        upstream.verifyEmailContactMethod,
+        upstream.verifyPhoneContactMethod,
+        upstream.enablePasswordCredential,
+        upstream.enableSmsCode,
+        upstream.registerPasskeyCredential,
+        upstream.acceptInvitationForUser,
+        upstream.claimGuestAccount,
+      ])
+        expect(write).not.toHaveBeenCalled();
+    } finally {
+      upstream.readContactProof.mockResolvedValue({ proven: true, contactMethods: [] });
+    }
+    expect((await signIn(way)).status).toBe(200);
+  });
+
   it("answers a wrong password and a link request alike for a suspended, an active and an unknown email", async () => {
     await prepareSignIns();
     const answers = [];

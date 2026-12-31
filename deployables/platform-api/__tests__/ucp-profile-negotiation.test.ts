@@ -117,6 +117,43 @@ function signedHeaders(body: string, headers: Record<string, string> = {}) {
 }
 
 describe("platform API UCP profile negotiation", () => {
+  it("answers 429 on REST and MCP when one address names too many profiles, and serves the next address", async () => {
+    const { app, fetch } = fixture();
+    const search = (id: number, address: string) =>
+      app.request("/ucp/v1/catalog/search", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "UCP-Agent": `profile="https://platform.example/profiles/${id}.json"`,
+          "X-Forwarded-For": address,
+        },
+        body: "{}",
+      });
+    for (let id = 0; id < 10; id++) expect((await search(id, "203.0.113.1")).status).toBe(200);
+
+    const refused = await search(10, "203.0.113.1");
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect((await refused.json()).messages[0].code).toBe("rate_limited");
+
+    const tool = await app.request("/ucp/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.1" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "search_catalog", arguments: { meta: { "ucp-agent": { profile: profileUrl } } } },
+      }),
+    });
+    expect(tool.status).toBe(429);
+    expect(Number(tool.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect((await tool.json()).error).toMatchObject({ code: -32001, data: { code: "rate_limited" } });
+
+    expect(fetch).toHaveBeenCalledTimes(10);
+    expect((await search(10, "203.0.113.2")).status).toBe(200);
+  });
+
   it("serves the pinned create_checkout argument-meta example without leaking meta to the handler", async () => {
     const { app, handler } = fixture();
     const args = {
