@@ -328,13 +328,13 @@ impl Config {
             }
         }
 
-        if !is_open(Work::Promotion, &set) {
+        if !is_open(Work::Promotion, set) {
             ownership.hand_back(&Method::POST, ADMITTED);
         }
-        if !is_open(Work::Reapply, &set) {
+        if !is_open(Work::Reapply, set) {
             ownership.hand_back(&Method::POST, REAPPLY);
         }
-        if !is_open(Work::Activation, &set) {
+        if !is_open(Work::Activation, set) {
             ownership.hand_back(&Method::POST, ACTIVATED);
         }
 
