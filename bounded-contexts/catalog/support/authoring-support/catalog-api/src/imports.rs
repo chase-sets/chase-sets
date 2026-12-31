@@ -88,15 +88,23 @@ pub fn told(row: &Row, caller: &Caller) -> Result<Option<Value>, Failed> {
     project_public_job(snapshot, &owner(caller)).map_err(unread)
 }
 
+/// The same of a job that was just queued, which nobody has claimed.
+pub fn queued(row: &Row, caller: &Caller) -> Result<Option<Value>, Failed> {
+    let mut row = row.clone();
+    row.insert("is_unclaimed".into(), true.into());
+    told(&row, caller)
+}
+
 pub async fn one(db: Pool, id: String, caller: Caller) -> Result<Option<Value>, Failed> {
     let rows = rows::all(&db, READ, &[Bind::Text(&id), Bind::Texts(&VISIBLE)]).await?;
     rows.first().map_or(Ok(None), |row| told(row, &caller))
 }
 
-/// The caller's imports that are under way, the oldest first.
-pub async fn active(db: &Pool, caller: &Caller) -> Result<Value, Failed> {
+/// The first jobs of these kinds that the caller has open, the oldest first, and whether there are
+/// more.
+async fn open(db: &Pool, kinds: &[&str], caller: &Caller) -> Result<(Vec<Value>, bool), Failed> {
     let binds = [
-        Bind::Texts(&VISIBLE),
+        Bind::Texts(kinds),
         Bind::Text(&caller.tenant_id),
         Bind::Text(&caller.account_id),
         Bind::Text(&caller.user_id),
@@ -106,11 +114,20 @@ pub async fn active(db: &Pool, caller: &Caller) -> Result<Value, Failed> {
     for row in rows.iter().take(MOST) {
         items.extend(told(row, caller)?);
     }
-    let completeness = if rows.len() > MOST {
-        "incomplete"
-    } else {
-        "complete"
-    };
+    Ok((items, rows.len() > MOST))
+}
+
+/// The jobs by which the caller has observations promoted once more, those that wait or go on.
+pub async fn reapplying(db: &Pool, caller: &Caller) -> Result<Vec<Value>, Failed> {
+    let (mut jobs, _) = open(db, &["reapply"], caller).await?;
+    jobs.retain(|job| job["operatorStatus"] == "queued" || job["operatorStatus"] == "running");
+    Ok(jobs)
+}
+
+/// The caller's imports that are under way, the oldest first.
+pub async fn active(db: &Pool, caller: &Caller) -> Result<Value, Failed> {
+    let (items, has_more) = open(db, &VISIBLE, caller).await?;
+    let completeness = if has_more { "incomplete" } else { "complete" };
     Ok(json!({
         "items": items,
         "total": items.len(),

@@ -1451,15 +1451,51 @@ describe("source observation routes: integration discovery and profile administr
     });
   });
 
-  it("returns structured diagnostics when provider profile activation is blocked", async () => {
-    const services = {} as SourceObservationRouteServices;
+  it("activates a clone that still gives what the cases of its profile expect", async () => {
     const store = mutableProfileStore();
-    const app = buildApp(services, store);
+    const app = buildApp({} as SourceObservationRouteServices, store);
     await app.request("/source-observations/provider-profiles/tcgdex/2026.06.03/clone", {
       method: "POST",
       body: JSON.stringify({ targetProfileVersion: "2026.06.04" }),
       headers: { "content-type": "application/json" },
     });
+    await store.changeProfileVersion("tcgdex", "2026.06.04", null, (clone) => ({
+      ...clone!,
+      migrationEvidence: { evidenceText: "Replayed the committed fixtures.", recordedAt: "2026-06-04T00:00:00.000Z" },
+    }));
+
+    const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.04/activate", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ profileVersion: "2026.06.04", active: true });
+    await expect(store.getProfileVersion("tcgdex", "2026.06.04")).resolves.toMatchObject({ lifecycle: "active" });
+  });
+
+  it("returns structured diagnostics when provider profile activation is blocked", async () => {
+    const services = {} as SourceObservationRouteServices;
+    const source = profileVersion("tcgdex", {});
+    const contract = source.executableMappingContract!;
+    const store = mutableProfileStore([
+      source,
+      {
+        ...source,
+        profileVersion: "2026.06.04",
+        lifecycle: "draft",
+        active: false,
+        executableMappingContract: {
+          ...contract,
+          profileVersion: "2026.06.04",
+          lifecycle: "draft",
+          normalizedObservation: {
+            ...contract.normalizedObservation,
+            fields: { ...contract.normalizedObservation.fields, name: contract.normalizedObservation.languageCode },
+          },
+        },
+      },
+    ]);
+    const app = buildApp(services, store);
 
     const response = await app.request("/source-observations/provider-profiles/tcgdex/2026.06.04/activate", {
       method: "POST",
@@ -1472,7 +1508,7 @@ describe("source observation routes: integration discovery and profile administr
         diagnostics: expect.arrayContaining([
           expect.objectContaining({
             code: "fixture-harness-failure",
-            path: "fixtures.coveredFlows.normal",
+            path: "normalized.name",
             severity: "error",
           }),
         ]),

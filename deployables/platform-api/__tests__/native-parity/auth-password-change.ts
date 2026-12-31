@@ -35,6 +35,8 @@ export type How = Readonly<{
   row?: Readonly<Record<string, unknown>>;
   /** Whether they signed in long ago. */
   isLate?: true;
+  /** What their own sign-in began with, unless it was the password. */
+  signedInBy?: "magic-link" | "passkey" | "google";
   /** How many other sign-ins they have. */
   others?: number;
   /** Whether a choice of an account is open. */
@@ -67,7 +69,7 @@ export type Somebody = Readonly<{
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const secretOf = () => randomBytes(18).toString("base64url");
 /** A password nobody has yet. */
-const fresh = () => `Changed ${secretOf()}`;
+export const fresh = () => `Changed ${secretOf()}`;
 /** None of it may be logged. */
 const secrets: string[] = [];
 const known: string[] = [];
@@ -164,7 +166,7 @@ export async function somebody({ databases }: Bench, how: How = {}): Promise<Som
           userId: user,
           accountId: accounts.owner,
           availableAccountIds: [accounts.owner],
-          authenticationMethod: "password",
+          authenticationMethod: how.signedInBy ?? "password",
           expiresAt: ago(-day),
         },
         context,
@@ -212,7 +214,7 @@ export const asks = ({ at }: Bench, to: string, by: By, body: unknown, more = {}
   typeof by === "string"
     ? at(to, by, { method: "POST", body, headers: { ...elsewhere(), ...ours, ...more } })
     : at(to, "nobody", { method: "POST", body, headers: { ...elsewhere(), ...ours, ...by.headers, ...more } });
-const change = (bench: Bench, by: By, newPassword: unknown, currentPassword?: unknown, more = {}) => {
+export const change = (bench: Bench, by: By, newPassword: unknown, currentPassword?: unknown, more = {}) => {
   if (typeof newPassword === "string") secrets.push(newPassword);
   return asks(bench, path, by, { newPassword, currentPassword }, more);
 };

@@ -123,7 +123,7 @@ describe("Catalog primary workbench read model - per-surface slicing", () => {
       "integration-health-summary",
       "import-job-progress-summary",
     ]);
-    expect(scoped.profileAuthoring.availableProfiles).toEqual([]);
+    expect(scoped.profileAuthoring.sectionWorkspaces).toEqual([]);
     const daily = buildCatalogPrimaryWorkbenchReadModelForSurface("daily", {
       ...input,
       controlPlaneOverview: dailyOverview,
@@ -147,7 +147,7 @@ describe("Catalog primary workbench read model - per-surface slicing", () => {
     });
     expect(model.auditEvidence.selection).toMatchObject({ state: "resolved", deepLinkOpen: true });
     expect(model.auditEvidence.timeline.map((row) => row.observationId)).toEqual(["obs_001"]);
-    expect(model.profileAuthoring.availableProfiles).toEqual([]);
+    expect(model.profileAuthoring.sectionWorkspaces).toEqual([]);
     expect(model.validationReadiness.dryRunEvidence).toEqual([]);
     expect(model.lifecycleRecovery.recentAuditEvents).toEqual([]);
     expect(model.governanceControls.freshness).toBe("partial");
@@ -260,7 +260,6 @@ describe("Catalog primary workbench read model - per-surface slicing", () => {
     expect(daily.auditEvidence.projectionState.missingProjection).toBe(true);
     expect(daily.validationReadiness.freshness).not.toBe("fresh");
     expect(daily.profileAuthoring.status).toBe("missing-profile");
-    expect(daily.profileAuthoring.availableProfiles).toEqual([]);
     expect(daily.profileAuthoring.sectionWorkspaces).toEqual([]);
     expect(daily.validationReadiness.fixtureFlows).toEqual([]);
     expect(daily.validationReadiness.dryRunEvidence).toEqual([]);
@@ -283,7 +282,6 @@ describe("Catalog primary workbench read model - per-surface slicing", () => {
       "sourceObservationReview",
       "promotionPreview",
       "securityPrivacy",
-      "deploySkew",
       "promotionResult",
     ] as const) {
       expect(daily[slice], `core slice ${slice}`).toEqual(full[slice]);

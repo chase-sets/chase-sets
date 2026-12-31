@@ -198,12 +198,12 @@ export async function peopled(bench: Bench) {
   const ways = `${users}/${made}/auth-methods`;
   const drop = (way: string, of = ways) => does(bench, `${of}/${way}`, undefined, staff, "DELETE");
   await same(bench, "a way to sign in, no JSON", 500, does(bench, ways, "{"));
-  await same(bench, "a way they have not, dropped", 200, drop("passkey"), active(4, 0));
+  await same(bench, "a way they have not, dropped", 200, drop("passkey"), active(6, 2));
   for (const [n, authMethod] of ["passkey", "sms-code"].entries())
-    await same(bench, `${authMethod} to sign in`, 200, does(bench, ways, { authMethod }), active(5 + n));
-  await same(bench, "a way they have", 200, does(bench, ways, { authMethod: "passkey" }), active(6, 0), "back");
-  await same(bench, "a way, dropped", 200, drop("passkey"), active(7), "back");
-  await same(bench, "a way, dropped again", 200, drop("passkey"), active(7, 0));
+    await same(bench, `${authMethod} to sign in`, 200, does(bench, ways, { authMethod }), active(7 + n));
+  await same(bench, "a way they have", 200, does(bench, ways, { authMethod: "passkey" }), active(8, 0), "back");
+  await same(bench, "a way, dropped", 200, drop("passkey"), active(9), "back");
+  await same(bench, "a way, dropped again", 200, drop("passkey"), active(9, 0));
   await same(bench, "a way nobody knows, dropped", 400, drop("pigeon"));
   await same(bench, "a way of nobody, dropped", 400, drop("passkey", `${nobody}/auth-methods`));
   const nobodys = does(bench, `${nobody}/auth-methods`, { authMethod: "passkey" });
@@ -211,9 +211,9 @@ export async function peopled(bench: Bench) {
 
   const state = (what: string, of = made) => does(bench, `${users}/${of}/${what}`);
   await same(bench, "an active person given back", 400, state("reactivate"));
-  await same(bench, "a suspended person", 200, state("suspend"), suspended(8));
+  await same(bench, "a suspended person", 200, state("suspend"), suspended(10));
   await same(bench, "a suspended person, again", 400, state("suspend"), {}, "back");
-  await same(bench, "a person given back", 200, state("reactivate"), active(9), "back");
+  await same(bench, "a person given back", 200, state("reactivate"), active(11), "back");
   for (const what of ["suspend", "reactivate"]) await same(bench, `nobody, ${what}`, 400, state(what, user.nobody));
   await bench.sync();
   for (const of of [made, other]) await bench.compare.same(`${of} after all`, 200, bench.at(`${users}/${of}`, staff));
@@ -303,14 +303,14 @@ export async function commanders(bench: Bench) {
       const ask = does(bench, path, body, name as CallerName, method);
       await bench.compare.same(`${method} ${path} by ${name}`, wanted, ask);
     }
-  // Their own ways to sign in are their own to change.
+  // Their own ways to sign in are their own to change, but for the last one.
   const ways = `${users}/${id("usr", 1)}/auth-methods`;
-  for (const [name, body, method] of [
-    ["added", { authMethod: "magic-link" }, "POST"],
-    ["dropped", undefined, "DELETE"],
+  for (const [name, body, method, status] of [
+    ["added", { authMethod: "magic-link" }, "POST", 200],
+    ["dropped", undefined, "DELETE", 409],
   ] as const) {
     const path = method === "DELETE" ? `${ways}/magic-link` : ways;
-    await bench.compare.same(`a way of their own, ${name}`, 200, does(bench, path, body, "owner", method));
+    await bench.compare.same(`a way of their own, ${name}`, status, does(bench, path, body, "owner", method));
     await bench.compare.same(`a way of another, ${name}`, 403, does(bench, path, body, "stranger", method));
   }
 }

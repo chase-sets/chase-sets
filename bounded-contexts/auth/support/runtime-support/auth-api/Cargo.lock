@@ -198,6 +198,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-easypost"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-event-core-postgres-read-model"
 version = "0.1.0"
 
@@ -229,10 +237,12 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
  "chase-sets-identity-account-state",
  "chase-sets-owner-writes",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "chase-sets-settlement-fulfillment-source-runner",
@@ -276,6 +286,18 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "chase-sets-policy-documents"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

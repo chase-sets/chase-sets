@@ -11,8 +11,8 @@ import {
 //
 // Resolved Display Identity owns product-facing display copy. Accepted Catalog
 // Aliases are reviewed Catalog facts, so display identity is allowed to surface
-// an accepted English alias as the primary display name for an English-locale
-// viewer — but only an accepted, locale-appropriate, non-generated alias.
+// an accepted English alias as the primary display name, whatever language the
+// card itself is printed in — but only an accepted, non-generated alias.
 //
 // This module is the single place the display policy lives. It reads only the
 // publishable (accepted / auto-accepted) aliases for a target and

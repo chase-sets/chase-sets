@@ -4229,6 +4229,44 @@ pub struct Suggestion {
     /// The item's page's slug (`/items/{slug}`), which the header search's suggestion opens.
     #[serde(default)]
     pub slug: Option<String>,
+    /// The code of the language the card is in, where a page has asked for its set ([`CardSets`]).
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+/// The sets of the catalog items a page has found, and those a listing's title names
+/// (`/api/marketplace/items/cards/sets`).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct CardSets {
+    pub items: Vec<CardSet>,
+    pub title_sets: Vec<TitleSet>,
+}
+
+impl CardSets {
+    pub fn of(&self, item: &str) -> Option<&CardSet> {
+        self.items.iter().find(|set| set.catalog_item_id == item)
+    }
+}
+
+/// What the catalog knows of one card's set. What it does not know is left out, never guessed.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct CardSet {
+    pub catalog_item_id: String,
+    pub language_code: String,
+    pub set_name: Option<String>,
+    /// The codes the set goes by, in lower case.
+    pub set_codes: Vec<String>,
+    /// The count printed after a card's number: 198 in 124/198.
+    pub set_size: Option<u32>,
+    pub release_year: Option<u16>,
+    pub product_line_id: Option<String>,
+}
+
+/// A set whose whole name a title has.
+#[derive(Clone, Debug, Deserialize)]
+pub struct TitleSet {
+    pub name: String,
+    pub product_line_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -4303,6 +4341,8 @@ pub trait ListingCreate {
     async fn preview_terms(&self, price: &str) -> Result<TermsPreview, ApiError>;
     async fn evidence_readiness(&self, item: &str, price: &str) -> Result<EvidenceReadiness, ApiError>;
     async fn suggest(&self, words: &str) -> Result<Vec<Suggestion>, ApiError>;
+    /// The sets of the catalog items `ids`, 1 to 50, and the sets `title` names.
+    async fn card_sets(&self, ids: &[&str], title: &str) -> Result<CardSets, ApiError>;
     /// The catalog item by that id, or `None`. Its status says whether the catalog still offers it.
     async fn catalog_item(&self, id: &str) -> Result<Option<CatalogItem>, ApiError>;
     /// Claims a guest's draft for the signed-in account.
@@ -4351,6 +4391,11 @@ impl ListingCreate for Caller<'_> {
     async fn suggest(&self, words: &str) -> Result<Vec<Suggestion>, ApiError> {
         let path = format!("{ITEMS}/suggest?q={}", segment(words));
         Ok(self.read::<Suggestions>(&path, DISCOVERY).await?.items)
+    }
+
+    async fn card_sets(&self, ids: &[&str], title: &str) -> Result<CardSets, ApiError> {
+        let (ids, title) = (segment(&ids.join(",")), segment(title));
+        self.read(&format!("{ITEMS}/cards/sets?catalogItemIds={ids}&title={title}"), DISCOVERY).await
     }
 
     async fn catalog_item(&self, id: &str) -> Result<Option<CatalogItem>, ApiError> {
@@ -5091,6 +5136,8 @@ pub struct CommandCenterItem {
     pub total_quantity: u64,
     /// When the shipment was created, which is when its order was paid.
     pub observed_at: String,
+    /// As [`ShipmentDetail::payment_hold`].
+    pub payment_hold: Option<String>,
     pub plan: ActionPlan,
 }
 
@@ -5327,6 +5374,9 @@ pub struct ShipmentDetail {
     pub exceptions: Vec<ShipmentException>,
     pub postage_label_operations: Vec<PostageOperation>,
     pub postage_provider_events: Vec<PostageProviderEvent>,
+    /// While a dispute of the payment keeps a parcel that has not left from being packed or shipped:
+    /// `open` or `lost`. Only the seller's read says it, and a bank's inquiry holds nothing.
+    pub payment_hold: Option<String>,
     /// What the shipment's state lets its seller do next; only the seller's read carries it.
     pub action_plan: Option<ActionPlan>,
 }
@@ -10630,6 +10680,9 @@ pub struct SupportRequest {
     pub opened_by_role: String,
     pub opened_at: String,
     pub seller_response_due_at: Option<String>,
+    /// The seller can't ship while the payment is disputed, so their time to answer stands still and
+    /// has no end for now.
+    pub seller_response_paused: bool,
     pub support_review_due_at: Option<String>,
     pub seller_condition_attestation_due_at: Option<String>,
     pub checklist: Vec<SupportChecklistItem>,
@@ -10643,7 +10696,7 @@ pub struct SupportRequest {
     /// The return's shipment while the buyer sends the item back.
     pub return_shipping: Option<ReturnShipping>,
     /// What the refund of a return waits for: `awaiting-return-delivery`, `awaiting-return-inspection`,
-    /// `return-condition-disputed`, `return-refund-released` or none.
+    /// `return-condition-disputed`, `return-refund-released`, `return-refund-declined` or none.
     pub return_refund_gate_status: Option<String>,
     /// When the seller's time to check a returned item ends and its refund goes out.
     pub return_refund_release_due_at: Option<String>,
@@ -11016,6 +11069,8 @@ pub enum ReturnCheck {
     Open,
     /// Support: the seller said that something is wrong with it.
     Disputed,
+    /// Nothing: support decided against a refund, so the item goes back to the buyer.
+    Refused,
 }
 
 impl ReturnCheck {
@@ -11023,6 +11078,7 @@ impl ReturnCheck {
         match gate {
             "awaiting-return-inspection" => Some(ReturnCheck::Open),
             "return-condition-disputed" => Some(ReturnCheck::Disputed),
+            "return-refund-declined" => Some(ReturnCheck::Refused),
             _ => None,
         }
     }

@@ -35,7 +35,11 @@ const plain = { address: true } as const;
 type Sent = Readonly<{ tokenId: string; token: string }>;
 let sentSoFar = 0;
 /** A link as it was sent to an address. */
-async function sent({ databases }: Bench, email: string, row: Readonly<Record<string, unknown>> = {}): Promise<Sent> {
+export async function sent(
+  { databases }: Bench,
+  email: string,
+  row: Readonly<Record<string, unknown>> = {},
+): Promise<Sent> {
   const one = { tokenId: id("cmd", 7_000 + (sentSoFar += 1)), token: `magic_${randomBytes(18).toString("hex")}` };
   const [created_at, expires_at] = [ago(minute), ago(-hour / 6)];
   for (const side of sides)
@@ -51,8 +55,13 @@ async function sent({ databases }: Bench, email: string, row: Readonly<Record<st
     });
   return one;
 }
-const use = (bench: Bench, { token }: Pick<Sent, "token">, more: object = {}, headers = elsewhere(), by?: CallerName) =>
-  post(bench, path, { token, ...more }, by, headers);
+export const use = (
+  bench: Bench,
+  { token }: Pick<Sent, "token">,
+  more: object = {},
+  headers = elsewhere(),
+  by?: CallerName,
+) => post(bench, path, { token, ...more }, by, headers);
 const useNew = async (bench: Bench, { email }: Readonly<{ email: string }>, more: object = {}) =>
   use(bench, await sent(bench, email), more);
 

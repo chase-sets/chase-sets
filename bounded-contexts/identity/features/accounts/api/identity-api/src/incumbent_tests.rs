@@ -3,11 +3,12 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
-    attempts::Action, cohort, consents, fences, hub, invitations, memberships, owners, preferences,
-    registering, registration_consent, reports, user_commands, users,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, account_commands, accounts, activation, addresses, api_keys,
+    attempts::Action, capabilities, cohort, consents, fences, hub, invitations, memberships,
+    owners, preference_changes, preferences, registering, registration_consent, reports,
+    user_commands, users,
 };
-use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
+use chase_sets_api_mounts::{Access, PLATFORM_ADMIN, Waits};
 use http::Method;
 use serde_json::Value;
 
@@ -103,11 +104,17 @@ const PREFERENCE_DOMAIN: &str = include_str!("../../../../preferences/domain/dom
 const PREFERENCE_QUERIES: &str = include_str!("../../../../preferences/read-model/queries.ts");
 const PREFERENCE_SCHEMA: &str = include_str!("../../../../preferences/read-model/schema.ts");
 const ADDRESS_ROUTES: &str = include_str!("../../../../shipping-addresses/api/route.ts");
+const ADDRESS_CHECK: &str =
+    include_str!("../../../../shipping-addresses/api/address-verification.ts");
+const ADDRESS_ERRORS: &str = include_str!("../../../../shipping-addresses/domain/errors.ts");
+const EASYPOST: &str =
+    include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
 const OWNERSHIP: &str = include_str!("../../../../users/api/social-login-ownership.ts");
 const HOLDER: &str = include_str!("../../../../users/api/contact-method-holder.ts");
+const SWITCHED_OFF: &str = include_str!("../../../../users/api/switched-off-methods.ts");
 const USER_RUNTIME: &str = include_str!("../../../../users/api/runtime.ts");
 const USER_DOMAIN: &str = include_str!("../../../../users/domain/domain.ts");
 const USER_QUERIES: &str = include_str!("../../../../users/read-model/queries.ts");
@@ -125,6 +132,22 @@ const TYPED_IDS: &str = include_str!("../../../../../../../contracts/primitives/
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/identity.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
+const CAPABILITY_DOMAIN: &str = include_str!("../../../../account-capabilities/domain/domain.ts");
+const CAPABILITY_RUNTIME: &str = include_str!("../../../../account-capabilities/api/runtime.ts");
+const CAPABILITY_AUTHORITY: &str =
+    include_str!("../../../../account-capabilities/api/authority.ts");
+const CAPABILITY_ADMISSION: &str =
+    include_str!("../../../../account-capabilities/api/admission.ts");
+const CAPABILITY_CHANGES: &str =
+    include_str!("../../../../account-capabilities/api/administration.ts");
+const PREFERENCE_ATTEMPTS: &str = include_str!("../../../../preferences/domain/write-attempt.ts");
+const PREFERENCE_COOKIE: &str = include_str!("../../../../preferences/api/color-mode-cookie.ts");
+const TERMS_ACCEPTANCE: &str = include_str!("../../../../consents/read-model/terms-acceptance.ts");
+const HOST_CONFIG: &str =
+    include_str!("../../../../../../../deployables/platform-api/src/config.ts");
+const CONSENT_POLICIES: &str =
+    include_str!("../../../../consents/domain/terms-of-service-policy.ts");
+const CASES: &str = include_str!("../../../../../../platform-operations/context.json");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
@@ -279,7 +302,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "async function planPersonalIdentityRegistration(",
             "\n}\n",
-            0x6b53_f7a2_07ab_65c6,
+            0xe99f_73ea_b015_d481,
         ),
         (
             API,
@@ -297,7 +320,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "async function enableSmsCodeForAuth(",
             "\n}\n",
-            0x371f_0ab9_0065_1523,
+            0xb789_a3f4_cd87_7a3b,
         ),
         (
             API,
@@ -327,7 +350,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
             "\n  });\n",
-            0x2d0d_a579_0794_18a1,
+            0xf0e4_49e3_8f21_3160,
         ),
         (
             API,
@@ -375,31 +398,31 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "async function enablePasswordCredentialForAuth(",
             "\n}\n",
-            0xdae2_b39f_9f2c_72a1,
+            0x0c54_5236_0846_d233,
         ),
         (
             API,
             "  app.post(\"/internal/auth/users/:id/password-credential\", async (c) => {",
             "\n  });\n",
-            0x46a9_bc8d_92f8_6fb8,
+            0x502e_e6ff_842a_edcd,
         ),
         (
             API,
             "async function registerPasskeyCredentialForAuth(",
             "\n}\n",
-            0xed41_8072_21a7_d28e,
+            0x63fd_c5ec_0ad1_d8fe,
         ),
         (
             API,
             "async function disablePasskeySignInForAuth(",
             "\n}\n",
-            0xa3bb_6997_1a3f_4fc8,
+            0x5023_03f7_30a3_483e,
         ),
         (
             API,
             "  app.post(\"/internal/auth/users/:id/passkey-credential\", async (c) => {",
             "\n  });\n",
-            0x9430_9d14_b1a4_558e,
+            0x1677_0891_e392_738b,
         ),
         (
             API,
@@ -423,13 +446,13 @@ fn the_typescript_is_the_one_this_follows() {
             OWNERSHIP,
             "export function parseSocialLoginLinkBody(",
             "\n}\n",
-            0x3526_b682_2116_a77b,
+            0xcc8c_178b_53cc_c4da,
         ),
         (
             OWNERSHIP,
             "export async function linkSocialLogin(",
             "\n}\n",
-            0xf592_2f0b_4688_c3bd,
+            0x09aa_3230_50c2_d002,
         ),
         (
             USER_DOMAIN,
@@ -1220,6 +1243,78 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ADDRESS_ROUTES,
+            "type AddressBody =",
+            "function canAccessAccount(",
+            0xd44b_454b_6594_d4ef,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.post(\"/\",",
+            "\n  });\n",
+            0x5604_4aa4_685b_b1db,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.put(\"/:shippingAddressId\",",
+            "\n  });\n",
+            0xe872_d31b_6707_c284,
+        ),
+        (
+            ADDRESS_CHECK,
+            "export type AddressVerificationDecision =",
+            "",
+            0x90dc_1502_7545_058b,
+        ),
+        (
+            ADDRESS_ERRORS,
+            "export const SHIPPING_ADDRESS_REQUIRED_MESSAGES =",
+            "",
+            0xbdc3_505b_7073_1abe,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function normalizeOptionalText(",
+            "function activeAddresses(",
+            0xb122_0e0a_cf99_376c,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function requireAccount(",
+            "function newestActiveFallback(",
+            0x85e2_cad2_f254_473e,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "    case \"AddShippingAddress\": {\n",
+            "    case \"SetDefaultShippingAddress\": {\n",
+            0xcce2_360e_53f3_27f1,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"shipping-address-book\": {\n",
+            "\n    }\n",
+            0xf2d9_a7fa_71d4_6bd7,
+        ),
+        (
+            EASYPOST,
+            "function normalizeAddress(",
+            "\n}\n",
+            0x4b52_db99_4064_82b7,
+        ),
+        (
+            EASYPOST,
+            "function postageAddressFromEasyPost(",
+            "/** EasyPost's names, in lower case,",
+            0x364a_dc0c_d85c_eb7b,
+        ),
+        (
+            EASYPOST,
+            "    async verifyAddress(request) {",
+            "\n    },\n",
+            0xad92_1eab_62b5_39c6,
+        ),
+        (
+            ADDRESS_ROUTES,
             "function accountIdParam(",
             "\n}\n",
             0x691e_a137_2182_d940,
@@ -1672,7 +1767,37 @@ fn the_typescript_is_the_one_this_follows() {
             USER_ROUTES,
             "  app.post(\"/:id/contact-methods\", async (c) => {",
             "\n  app.get(",
-            0x0d14_ed71_1c14_6920,
+            0x4a0e_af69_a57e_5203,
+        ),
+        (
+            SWITCHED_OFF,
+            "const MAX_ATTEMPTS = 5;\n",
+            "",
+            0xa3e3_466d_0333_72d2,
+        ),
+        (
+            USER_RUNTIME,
+            "    enableOwnAuthMethod: (params) =>\n",
+            "    getUserByEmail:",
+            0xdc74_700e_367f_d10e,
+        ),
+        (
+            MEMBERSHIP_QUERIES,
+            "export async function isPlatformAdminUser(",
+            "\n}\n",
+            0xcb13_c63c_5f37_f9e0,
+        ),
+        (
+            COMMON,
+            "export const IDENTITY_BOOTSTRAP_USER_ID = ",
+            ";\n",
+            0xc669_68ca_6e4c_74b6,
+        ),
+        (
+            API,
+            "  app.get(\"/internal/auth/users/:id/contact-proof\", async (c) => {",
+            "\n  });\n",
+            0xf0e4_49e3_8f21_3160,
         ),
         (
             HOLDER,
@@ -1702,7 +1827,7 @@ fn the_typescript_is_the_one_this_follows() {
             USER_DOMAIN,
             "    case \"AddContactMethod\":\n",
             "    case \"AttachPasswordCredential\":\n",
-            0x6912_c8fc_6029_f88f,
+            0xd63a_234f_8a3c_9e3e,
         ),
         (
             USER_DOMAIN,
@@ -1806,6 +1931,96 @@ fn the_typescript_is_the_one_this_follows() {
             ";",
             0xbea9_6f3a_dffb_b04c,
         ),
+        (
+            CAPABILITY_DOMAIN,
+            "const ID_SEGMENT =",
+            "",
+            0x7157_3bef_b7e2_4db2,
+        ),
+        (
+            CAPABILITY_RUNTIME,
+            "export function createAccountCapabilityRuntime(",
+            "",
+            0x6e4f_14f0_7322_0159,
+        ),
+        (
+            CAPABILITY_ROUTES,
+            "export function accountCapabilityRoutes(",
+            "",
+            0xbf21_d9dd_77e8_376c,
+        ),
+        (
+            CAPABILITY_AUTHORITY,
+            "export const DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY:",
+            "",
+            0x8787_707f_c8b1_633e,
+        ),
+        (
+            CAPABILITY_ADMISSION,
+            "export function mintAccountCapabilityAssignmentAdmission(",
+            "",
+            0xdae8_6b72_da3a_9692,
+        ),
+        (
+            CAPABILITY_CHANGES,
+            "export const AUTHORITY_RECEIPT_STREAM =",
+            "",
+            0x75dd_b55a_db3a_72d2,
+        ),
+        (
+            PREFERENCE_ATTEMPTS,
+            "export const preferenceWriteAttemptEventType =",
+            "",
+            0x2b53_7111_6670_aafe,
+        ),
+        (
+            PREFERENCE_COOKIE,
+            "export const USER_PREFERENCES_COLOR_MODE_COOKIE_NAME =",
+            "",
+            0xaea5_7614_7689_4380,
+        ),
+        (
+            PREFERENCE_DOMAIN,
+            "const supportedColorModes =",
+            "",
+            0xe40a_81ac_2ae0_ef92,
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            "export class PreferenceWriteConflict extends",
+            "",
+            0x74e0_5680_e05e_4420,
+        ),
+        (
+            PREFERENCE_ROUTES,
+            "  app.put(\"/\", async (c) => {",
+            "",
+            0x102e_2f5c_c44e_7305,
+        ),
+        (
+            TERMS_ROUTES,
+            "export function termsOfServiceConsentRoutes(",
+            "",
+            0xa752_e2d4_ca7a_9e5a,
+        ),
+        (
+            TERMS_ACCEPTANCE,
+            "export async function resolveTermsAcceptanceStatus(",
+            "",
+            0xa68c_3511_fd45_5f79,
+        ),
+        (
+            ACTIVATION_ROUTES,
+            "export const CONSENT_ACTIVATION_RECENT_AUTH_MAX_AGE_MINUTES =",
+            "",
+            0x4639_a220_1f77_d941,
+        ),
+        (
+            HOST_CONFIG,
+            "    capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(",
+            "\n    ),\n",
+            0xe59a_3cd7_bd24_c19a,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1820,19 +2035,11 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, about credentials, what a provider is asked for, or proved from streams and what this release was built or deployed with.
-const LEFT: [&str; 30] = [
-    "GET /api/identity/account-capabilities/{accountId}/{capabilityKey}",
-    "GET /api/identity/consents/terms-of-service",
+/// Between services, or whose key a secret is.
+const LEFT: [&str; 20] = [
     "GET /api/identity/internal/auth/registration-consent",
     "GET /api/identity/internal/auth/users/{id}/contact-proof",
-    "POST /api/identity/account-capabilities/grant",
-    "POST /api/identity/account-capabilities/revoke",
-    "POST /api/identity/accounts/{accountId}/shipping-addresses",
-    "POST /api/identity/admin/consents/{policyKey}/activate",
-    "POST /api/identity/admin/consents/{policyKey}/deactivate",
     "POST /api/identity/api-keys/resolve",
-    "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/internal/auth/guest-accounts",
     "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
     "POST /api/identity/internal/auth/invitations/{id}/accept",
@@ -1850,8 +2057,6 @@ const LEFT: [&str; 30] = [
     "POST /api/identity/internal/auth/users/{id}/phone-verification",
     "POST /api/identity/internal/auth/users/{id}/sms-code",
     "POST /api/identity/internal/auth/users/{id}/social-login-link",
-    "PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}",
-    "PUT /api/identity/preferences",
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
@@ -1941,16 +2146,8 @@ fn every_route_is_here_or_left_on_purpose() {
 /// Every change is made here, with a key or without. What came of one with a key is looked up where it was made.
 #[test]
 fn every_change_is_made_and_looked_up_in_one_place() {
-    let mut looked_up = Vec::new();
-    for relayed in CONTEXT.mount.relayed {
-        let Some(Asked::Query("action", action)) = relayed.asked else {
-            panic!("{relayed:?}");
-        };
-        let path = "/api/identity/account-management/attempts";
-        assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
-        looked_up.push(action);
-    }
-    looked_up.extend(Action::ALL.map(Action::name));
+    assert!(CONTEXT.mount.relayed.is_empty());
+    let mut looked_up = Action::ALL.map(Action::name);
     let fields = part(
         ATTEMPT_CONTRACT,
         "export const actionFields = {\n",
@@ -1966,7 +2163,7 @@ fn every_change_is_made_and_looked_up_in_one_place() {
         .collect();
     known.sort_unstable();
     looked_up.sort_unstable();
-    assert_eq!(looked_up, known);
+    assert_eq!(looked_up[..], known);
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -2204,14 +2401,31 @@ fn a_caller_reads_the_same_words() {
             "consents.api.route.consent.superseded",
             consents::SUPERSEDED,
         ),
+        (
+            "consents.api.termsRoute.authentication.required",
+            SIGNED_OUT,
+        ),
+        (
+            "consents.api.termsRoute.no.active.version",
+            activation::NOT_IN_FORCE,
+        ),
         ("preferences.api.route.authentication.required", SIGNED_OUT),
+        (
+            "preferences.api.route.validation.failed",
+            preference_changes::INVALID,
+        ),
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),
+        (
+            "shippingAddresses.api.route.address.standardization.suggested",
+            addresses::SUGGESTED,
+        ),
         ("users.api.route.forbidden", FORBIDDEN),
         ("users.api.route.user.not.found", users::NOT_FOUND),
         (
             "users.api.route.auth.method.invalid",
             user_commands::NO_SUCH_WAY,
         ),
+        ("users.api.route.auth.method.last", user_commands::LAST),
         (
             "users.api.route.contact.method.in.use",
             user_commands::IN_USE,
@@ -2241,6 +2455,52 @@ fn a_caller_reads_the_same_words() {
     let roles = part(COMMON, "export const ROLE_KEYS =", ";\n");
     let known = format!("[\"{PLATFORM_ADMIN}\", {}]", named.join(", "));
     assert!(roles.contains(&known), "{roles}");
+}
+
+/// `activation.rs` puts no text in force and takes nobody's consent to one, because nobody can agree to those that
+/// are published. Once they can agree to one, do both as `consent-activation-route.ts` and `terms-route.ts` do.
+#[test]
+fn nobody_can_agree_to_a_text_that_is_published() {
+    let published = [
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/privacy-policy-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/seller-agreement-publication.ts"
+        ),
+        include_str!(
+            "../../../../../../../contracts/public-docs/generated/payments-terms-publication.ts"
+        ),
+    ];
+    let known = part(
+        CONSENT_POLICIES,
+        "export const IDENTITY_CONSENT_POLICY_KEYS = [",
+        "] as const",
+    );
+    for (text, publication) in activation::TEXTS.into_iter().zip(published) {
+        assert!(publication.contains(&format!("\"{text}\"")), "{text}");
+        assert_eq!(
+            publication.matches("consentActivatable: false").count(),
+            1,
+            "{text}"
+        );
+        let corpus = format!("\"{text}\": publicPolicyPublicationRecords[\"{text}\"]");
+        assert_eq!(BUNDLES.matches(&corpus).count(), 1, "{text}");
+    }
+    assert_eq!(known.matches(",\n").count(), activation::TEXTS.len());
+}
+
+/// The one thing an account may be given beyond its role, which it does not have until then.
+#[test]
+fn what_an_account_is_given_is_declared() {
+    let declared = json(CASES);
+    let mut declared = list(&declared["accountCapabilities"]).iter();
+    let one = declared.find(|one| one["key"] == capabilities::ANY_CASE);
+    assert_eq!(one.unwrap()["kind"], "boolean");
+    assert_eq!(one.unwrap()["defaultValue"], false);
 }
 
 /// Somebody new is told why they are not registered, and has no policy to agree to yet. Once one is published for
@@ -2336,6 +2596,10 @@ fn what_is_fixed_here_is_fixed_there() {
         (
             HUB_RUNTIME,
             format!("const MAX_FOCUS_ID_LENGTH = {};", hub::LONGEST_ID),
+        ),
+        (
+            PREFERENCE_RUNTIME,
+            format!("super(\"{}\");", preference_changes::OVERTAKEN),
         ),
         (HUB_QUERIES, "const apiKeyRotationIntervalDays = 90;".into()),
         (HUB_QUERIES, "const apiKeyRotationWarningDays = 14;".into()),

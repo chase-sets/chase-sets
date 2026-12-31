@@ -7,11 +7,13 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    cart_merge, found, list_change, list_confirmation, offer_match,
+    cart_merge, found, list_change, list_confirmation,
+    list_review::{self, Reviewer},
+    list_screen, offer_match,
     others::Others,
     payments,
     readiness::Decisions,
-    sell_list, session_cancel,
+    sell_list, session_address, session_cancel,
     session_change::{self, Chooser},
     session_entry::{self, Entry, Source},
     session_preview, session_start,
@@ -25,6 +27,7 @@ use chase_sets_api_mounts::{
     Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
     launch::{self, Checkout},
 };
+use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use chase_sets_ordering_api::for_checkout;
 use chase_sets_projection_runner::js;
@@ -53,6 +56,9 @@ const LIST: &str = "/api/marketplace/account/sell-list";
 const READINESS: &str = "/api/marketplace/account/sell-list/payout-readiness";
 const ADDRESSES: &str = "/api/marketplace/account/sell-list/ship-from-addresses";
 const MATCH: &str = "/api/marketplace/account/sell-list/offer-matches/{offerId}";
+/// What the list comes to: each line with its terms, and whether it can be confirmed.
+const REVIEW: &str = "/api/marketplace/account/sell-list/composite-review";
+const GUEST_REVIEW: &str = "/api/marketplace/guest/sell-list/composite-review";
 const GUEST_LIST: &str = "/api/marketplace/guest/sell-list";
 const LIST_COMMANDS: &str = "/api/marketplace/account/sell-list/commands";
 const LIST_REMOVE: &str = "/api/marketplace/account/sell-list/{lineId}/remove";
@@ -64,6 +70,7 @@ const CONFIRMATION: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/payment-confirmation";
 const SESSION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}";
 const SHIPPING: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-option";
+const DESTINATION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address";
 const AUTHENTICITY: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in";
 const GOAL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal";
@@ -218,6 +225,18 @@ pub static CONTEXT: Context = Context {
             asked(LIST, Access::SignedIn, Some(SIGNED_OUT)),
             asked(LIST_COMMANDS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(LIST_REMOVE, Access::SignedIn, Some(SIGNED_OUT)),
+            signed_in(
+                REVIEW,
+                Waits::On(&[
+                    "checkout.sell-list-projection",
+                    "checkout.offer-standing-projection",
+                    "checkout-marketplace-listing-options-projection",
+                    "checkout-seller-accounts-projection",
+                    "checkout-inventory-supply-projection",
+                    "checkout-catalog-item-projection",
+                ]),
+            ),
+            guest(GUEST_REVIEW, Waits::On(&["checkout.sell-list-projection"])),
             signed_in(READINESS, Waits::All),
             signed_in(ADDRESSES, Waits::All),
             signed_in(MATCH, Waits::All),
@@ -232,6 +251,7 @@ pub static CONTEXT: Context = Context {
             signed_in(SESSION, Waits::On(&["checkout.session-projection"])),
             asked(SESSIONS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(SHIPPING, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(DESTINATION, Access::SignedIn, Some(SIGNED_OUT)),
             asked(AUTHENTICITY, Access::SignedIn, Some(SIGNED_OUT)),
             asked(GOAL, Access::SignedIn, Some(SIGNED_OUT)),
             asked(PREVIEW, Access::SignedIn, Some(SIGNED_OUT)),
@@ -265,8 +285,15 @@ pub static CONTEXT: Context = Context {
             "checkout.payment-affordance-projection": "payments" "v1";
         },
     },
-    // Ordering's preview is made from the first two and Checkout's own, a hold is let go in the others.
-    reads: &["ordering", "commercial-terms", "inventory", "marketplace"],
+    // Ordering's preview is made from the first two and Checkout's own, and a hold is let go in the next two.
+    // What a sale comes to is Marketplace's to say, by Commercial Terms and who the seller is.
+    reads: &[
+        "ordering",
+        "commercial-terms",
+        "inventory",
+        "marketplace",
+        "identity",
+    ],
     settings: &[
         Setting {
             name: PUBLISHABLE_KEY,
@@ -279,9 +306,17 @@ pub static CONTEXT: Context = Context {
         },
         optional(for_checkout::SETTINGS[0]),
         optional(for_checkout::SETTINGS[1]),
+        EASYPOST_KEY,
+        EASYPOST_MODE,
+        EASYPOST_BASE,
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
+
+/// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
+const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
+const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
+const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
 
 const fn optional(name: &'static str) -> Setting {
     Setting {
@@ -290,9 +325,18 @@ const fn optional(name: &'static str) -> Setting {
     }
 }
 
+/// The account the environment names, or None where it names none that can be used.
+fn account(hosted: &Hosted) -> Option<EasyPost> {
+    let setting = |setting: Setting| hosted.setting(setting.name);
+    let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
+    EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
+}
+
 struct Routes {
     db: Pool,
     others: Others,
+    /// Who knows whether mail can be delivered to an address, where this host may ask.
+    easypost: Option<EasyPost>,
     publishable_key: Option<String>,
     checkout: Checkout,
     signals: Signals,
@@ -306,6 +350,7 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             others: Others::new(hosted),
+            easypost: account(hosted),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             checkout: Checkout::told(hosted.setting(launch::CLOSED)),
             signals: Signals::for_service(),
@@ -370,6 +415,10 @@ impl Routes {
                 return self.judged(&owner, None, Actor::Guest, call.body).await;
             }
             GUEST_LIST => return sell_list::guest(db, owner(&call, LIST_OWNER).as_deref()).await,
+            GUEST_REVIEW => {
+                let owner = owner(&call, LIST_OWNER);
+                return list_review::guest(&self.reviewer(), owner.as_deref()).await;
+            }
             GUEST_ATTEMPT => {
                 let Some(owner) = attempt_owner(&call) else {
                     return Ok(unnamed());
@@ -417,6 +466,13 @@ impl Routes {
                 }))
             }
             LIST => sell_list::account(db, account).await,
+            REVIEW => {
+                let compares = call.query.get("includeStandardComparison") == Some("true");
+                let path = call.query.get("sellListPath");
+                let path = path.filter(|path| *path == list_screen::DESK_PATH);
+                let path = path.unwrap_or(list_screen::USUAL_PATH);
+                list_review::account(&self.reviewer(), account, compares, path).await
+            }
             READINESS => sell_list::payout_readiness(db, account).await,
             ADDRESSES => sell_list::ship_from_addresses(db, account).await,
             MATCH => offer_match::read(db, account, named("offerId")).await,
@@ -437,6 +493,13 @@ impl Routes {
             SESSION => self.session(account, named("sessionId"), actor).await,
             ATTEMPT => attempts::lookup(db, account, named("attemptId"), &call.query).await,
             _ => Err(unhandled()),
+        }
+    }
+
+    fn reviewer(&self) -> Reviewer<'_> {
+        Reviewer {
+            db: &self.db,
+            quotes: &self.others.quotes,
         }
     }
 
@@ -554,6 +617,11 @@ impl Routes {
         };
         match session_way(rule.path) {
             Some(way) => session_change::choose(&chooser, way, body).await,
+            None if rule.path == DESTINATION => match &self.easypost {
+                Some(easypost) => session_address::send(&chooser, easypost, body).await,
+                // Where nobody can be asked about an address, the TypeScript API takes the request.
+                None => Ok(Answer::relayed()),
+            },
             None if rule.path == PREVIEW => {
                 session_preview::preview(&chooser, &self.others, body).await
             }
@@ -773,7 +841,7 @@ fn forbidden(message: &str) -> Answer {
 /// What a guest is told on a route that is not for guests. One may look up the entry it sent itself.
 fn refused_to_a_guest(path: &str, kind: Option<&str>) -> Option<&'static str> {
     match path {
-        LIST | READINESS | ADDRESSES | MATCH | CONFIRMED => Some(NOT_A_SELLER),
+        LIST | REVIEW | READINESS | ADDRESSES | MATCH | CONFIRMED => Some(NOT_A_SELLER),
         QUOTE => Some(FORBIDDEN),
         ATTEMPT if kind != Some(ENTRY) => Some(FORBIDDEN),
         _ => None,
@@ -959,7 +1027,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_begins_is_changed_in_five_ways_and_read_in_two() {
+    fn a_session_begins_is_changed_in_six_ways_and_read_in_two() {
         let of_sessions = CONTEXT.mount.rules.iter();
         let of_sessions = of_sessions.filter(|rule| rule.path.starts_with(SESSIONS));
         let changes = of_sessions
@@ -968,7 +1036,15 @@ mod tests {
         let changes: Vec<&str> = changes.map(|rule| rule.path).collect();
         assert_eq!(
             changes,
-            [SESSIONS, SHIPPING, AUTHENTICITY, GOAL, PREVIEW, CANCEL]
+            [
+                SESSIONS,
+                SHIPPING,
+                DESTINATION,
+                AUTHENTICITY,
+                GOAL,
+                PREVIEW,
+                CANCEL
+            ]
         );
         assert_eq!(of_sessions.count(), changes.len() + 2);
     }
