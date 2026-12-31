@@ -134,6 +134,21 @@ describe("release image", () => {
     expect(result.calls.some((call) => call.endsWith(earlier[2]))).toBe(!source);
   });
 
+  it("replaces a host's stage with files main compiled, and only with those", () => {
+    const contexts = "category-host=/t/category-host api-host=/t/api-host";
+    const result = build({ env: { NATIVE_HOST_CONTEXTS: contexts } });
+    expect(result.outputs).toEqual({ image, built: "true" });
+    expect(result.writes).toEqual([
+      `docker buildx build --pull --build-context category-host=/t/category-host --build-context api-host=/t/api-host --cache-to type=inline --load --tag ${image} .`,
+    ]);
+    expect(build({ env: { NATIVE_HOST_CONTEXTS: "" } }).writes.join()).not.toContain("--build-context");
+    for (const invalid of ["runtime=/t", "api-host=docker-image://x", "/t"]) {
+      const refused = build({ env: { NATIVE_HOST_CONTEXTS: invalid } });
+      expect(refused.error).toBe("NATIVE_HOST_CONTEXTS is invalid.");
+      expect(refused.calls).toEqual([]);
+    }
+  });
+
   it("creates only the registry when there is none", () => {
     const result = build({ registry: "" });
     expect(result.outputs).toEqual({ image, built: "true" });
