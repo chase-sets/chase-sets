@@ -133,7 +133,7 @@ parcel has not been handed over. It then reads the payment's history in Payments
 order only when the bank gave back the whole of what was paid for it, balance included.
 
 Every other order stays. The worker's log names up to eight of a pass with the reason, failures
-first; Operations Attention lists them all:
+first. Operations Attention lists each one an hour after its dispute was lost:
 
 - `kept-for-staff`: the bank gave back a part of its payment.
 - `outcome-unclear`: Payments does not say, or not yet, that the payment was lost.
