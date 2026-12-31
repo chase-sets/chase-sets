@@ -46,6 +46,10 @@ const labelled: readonly FulfillmentShipmentCommand[] = [
     carrierName: "USPS",
     labelReference: "lbl",
     trackingIdentifier: "trk",
+    postageProviderName: "synthetic-postage",
+    postageProviderMode: "test",
+    postageProviderShipmentId: "provider_shipment",
+    postageProviderLabelId: "provider_label",
     postageAmountCents: 499,
     postageCurrency: "USD",
     attachedAt: at,
@@ -77,6 +81,14 @@ describeDb("A shipment whose payment is disputed", () => {
     purchasedAt: at,
   }));
 
+  const voidLabel = vi.fn(async () => ({
+    providerName: "synthetic-postage",
+    providerMode: "test",
+    refundReference: "refund",
+    refundStatus: "submitted",
+    voidedAt: at,
+  }));
+
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(adminDatabaseUrl!, ["fulfillment"], "fulfillment_dispute_hold");
     await ensureMultiContextTestDatabases(adminDatabaseUrl!, urls);
@@ -84,6 +96,7 @@ describeDb("A shipment whose payment is disputed", () => {
   });
   beforeEach(async () => {
     purchaseUspsLabel.mockClear();
+    voidLabel.mockClear();
     await resetMultiContextTestSchemas({ fulfillment: pool });
     await bootstrapContextDatabase(fulfillmentModule, pool);
   });
@@ -99,6 +112,7 @@ describeDb("A shipment whose payment is disputed", () => {
         providerName: "synthetic-postage",
         providerMode: "test",
         purchaseUspsLabel,
+        voidLabel,
       } as unknown as PostageLabelProvider,
     });
     const streamId = "fulfillment.shipment-shp_held";
@@ -248,6 +262,145 @@ describeDb("A shipment whose payment is disputed", () => {
       expect(purchaseUspsLabel).toHaveBeenCalledOnce();
     },
   );
+
+  describe.each([
+    {
+      name: "purchase",
+      before: pack,
+      run: (s: Services, mutationAttemptId: string) =>
+        s.purchaseUspsLabel({ ...seller, ...parcel, mutationAttemptId }, context),
+    },
+    {
+      name: "void",
+      before: labelled,
+      run: (s: Services, mutationAttemptId: string) => s.voidLabel({ ...seller, mutationAttemptId }, context),
+    },
+  ])("a label $name that fails before the carrier is asked", ({ name, before, run }) => {
+    const query = () => pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    const updates = (sql: unknown) => String(sql).includes("UPDATE fulfillment_postage_label_operations");
+    const operations = async () =>
+      (
+        await pool.query(
+          "SELECT status, closed_reason, provider_invoked FROM fulfillment_postage_label_operations ORDER BY created_at",
+        )
+      ).rows;
+    async function ready() {
+      const made = await shipment(...before);
+      if (name === "void") {
+        await pool.query(
+          `UPDATE fulfillment_shipment_pages
+           SET postage_provider_name = 'synthetic-postage', postage_provider_mode = 'test',
+               postage_provider_shipment_id = 'provider_shipment', postage_provider_label_id = 'provider_label',
+               tracking_identifier = 'trk'`,
+        );
+      }
+      return made;
+    }
+    /** Runs the request while the database fails the statements `fails` picks, before or after they are done. */
+    async function failing(
+      request: () => Promise<unknown>,
+      fails: (sql: unknown, count: number) => "before" | "after" | null,
+    ) {
+      const real = query();
+      let count = 0;
+      const spy = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
+        const when = fails(args[0], updates(args[0]) ? ++count : count);
+        if (when === "before") throw new Error("connection lost");
+        const result = await real(...args);
+        if (when === "after") throw new Error("connection lost");
+        return result;
+      }) as never);
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        return await request().then(
+          () => "done",
+          (error: Error) => error.message,
+        );
+      } finally {
+        spy.mockRestore();
+        logged.mockRestore();
+      }
+    }
+    const closed = `Postage label ${name} was closed before it reached the carrier. Start a new one.`;
+    const pending = `Postage label ${name} is pending durable reconciliation.`;
+    const row = { status: "failed-safe", closed_reason: "failed-before-carrier", provider_invoked: false };
+
+    // Updates of the operation in order: the claim, the step to the carrier, the close.
+    it.each([
+      ["the claim fails", 1, "before"],
+      ["the claim's answer is lost", 1, "after"],
+      ["the step to the carrier fails", 2, "before"],
+      ["its answer is lost", 2, "after"],
+    ] as const)("is closed when %s", async (_, nth, when) => {
+      const { services } = await ready();
+      const key = randomUUID();
+      const answer = await failing(
+        () => run(services, key),
+        (sql, count) => (updates(sql) && count === nth ? when : null),
+      );
+      expect(answer).toBe(closed);
+      expect(await operations()).toEqual([row]);
+      await expect(run(services, key)).rejects.toThrow(closed);
+      expect(purchaseUspsLabel).not.toHaveBeenCalled();
+      expect(voidLabel).not.toHaveBeenCalled();
+      // Nothing is left for the reconciliation, and a new request goes through.
+      const stale = await services.listStalePostageOperationLocators({ staleBefore: "2999-01-01T00:00:00.000Z" });
+      expect(stale).toEqual([]);
+      await expect(run(services, randomUUID())).resolves.toBeDefined();
+      expect(name === "void" ? voidLabel : purchaseUspsLabel).toHaveBeenCalledOnce();
+    });
+
+    it("is said to be pending when it can't be closed either", async () => {
+      const { services } = await ready();
+      const key = randomUUID();
+      const answer = await failing(
+        () => run(services, key),
+        (sql) => (updates(sql) ? "before" : null),
+      );
+      expect(answer).toBe(pending);
+      expect(await operations()).toEqual([{ status: "reserved", closed_reason: null, provider_invoked: false }]);
+      await expect(run(services, key)).rejects.toThrow(pending);
+      await expect(run(services, randomUUID())).rejects.toThrow("already owns this label target");
+    });
+
+    it("stays with the reconciliation once the carrier was asked", async () => {
+      const { services } = await ready();
+      (name === "void" ? voidLabel : purchaseUspsLabel).mockRejectedValueOnce(new Error("no answer"));
+      await expect(run(services, randomUUID())).rejects.toThrow("outcome is ambiguous");
+      expect(await operations()).toEqual([
+        { status: "ambiguous", closed_reason: "invocation-outcome-unknown", provider_invoked: true },
+      ]);
+    });
+  });
+
+  it("buys no label when the second look for a dispute fails", async () => {
+    const { services } = await shipment(...pack);
+    const real = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    let looks = 0;
+    const spy = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
+      if (
+        /^SELECT .*fulfillment_payment_dispute_holds/s.test(String(args[0]).trim()) &&
+        /AS payment_hold$/.test(String(args[0]).trim()) &&
+        ++looks === 2
+      )
+        throw new Error("connection lost");
+      return real(...args);
+    }) as never);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(
+        services.purchaseUspsLabel({ ...seller, ...parcel, mutationAttemptId: randomUUID() }, context),
+      ).rejects.toThrow("was closed before it reached the carrier");
+      expect(logged).toHaveBeenCalledOnce();
+    } finally {
+      spy.mockRestore();
+      logged.mockRestore();
+    }
+    expect(looks).toBe(2);
+    const rows = await pool.query("SELECT status, closed_reason FROM fulfillment_postage_label_operations");
+    expect(rows.rows).toEqual([{ status: "failed-safe", closed_reason: "failed-before-carrier" }]);
+    expect(purchaseUspsLabel).not.toHaveBeenCalled();
+  });
 
   it("is not held by an inquiry, by another order's dispute, or after it shipped", async () => {
     const { services } = await shipment(start);
