@@ -277,7 +277,9 @@ pub async fn standard(db: &Pool, amount: &str, at: &str) -> Result<Standard, Unq
     let schedule = schedule(db, at).await?.ok_or_else(|| {
         Stop::refused("No active published marketplace sales fee schedule was found.")
     })?;
-    let cost = published(&schedule).ok_or_else(unknown)?.of_cents(cents)?;
+    let cost = published(&schedule)
+        .ok_or_else(|| Stop::from(unknown()))?
+        .of_cents(cents)?;
     Ok(Standard {
         cost,
         shipping: schedule.shipping,
