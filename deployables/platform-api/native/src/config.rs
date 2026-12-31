@@ -9,6 +9,7 @@ use crate::{
     streams::{self, Control},
     wakes::Wakes,
 };
+use chase_sets_agent_authorizations_api::NAME as AGENT_AUTHORIZATIONS;
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
@@ -276,6 +277,7 @@ impl Config {
                 .filter(|name| {
                     let without = [
                         realtime::NAME,
+                        AGENT_AUTHORIZATIONS,
                         AGENT_DOCUMENTS,
                         AGENT_TOOLS,
                         OPERATOR_SESSION,

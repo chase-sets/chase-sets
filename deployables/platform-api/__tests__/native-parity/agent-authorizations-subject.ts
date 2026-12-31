@@ -1,0 +1,299 @@
+import { createHash, randomBytes } from "node:crypto";
+import { platformAgentGuardrailsSchemaSql } from "@chase-sets/platform-runtime/agent-guardrails";
+import { platformMcpAuditLogSchemaSql } from "@chase-sets/platform-runtime/mcp-audit-log";
+import type { Subject } from "./bench";
+import { accounts, id, insert, seedCallers } from "./callers";
+import { composeTypeScriptApi } from "./hosts";
+
+const hour = 3_600_000;
+const ago = (hours: number) => new Date(Date.now() - hours * hour).toISOString();
+const hashed = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** The grants, by what is told of each. */
+export const grant = {
+  whole: id("upa", 50),
+  second: id("upa", 51),
+  ended: id("upa", 52),
+  foreign: id("upa", 53),
+  odd: id("upa", 54),
+  leaving: id("upa", 55),
+  adopted: id("upa", 56),
+} as const;
+export const client = { plain: "parity-plain", calling: "parity-calling", local: "parity-local" } as const;
+
+/** Tokens nobody signs in with. */
+export const token = Object.fromEntries(
+  ["access", "refresh", "late", "lateRefresh", "ended", "endless"].map((name) => [
+    name,
+    `ucp_at_${randomBytes(24).toString("base64url")}`,
+  ]),
+) as Readonly<Record<"access" | "refresh" | "late" | "lateRefresh" | "ended" | "endless", string>>;
+export const secret = `whsec_${randomBytes(32).toString("base64url")}`;
+export const address = "https://agent.example.test/orders?from=chase-sets";
+
+/** Why calls ended, of each outcome there is and one there is not. */
+const reasons: readonly (readonly [outcome: string, reason: string | null])[] = [
+  ["allowed", null],
+  ["allowed", "idempotency-replay"],
+  ["allowed", "something else"],
+  ["failed", "a message of the handler"],
+  ["failed", null],
+  ["unknown", "Invalid MCP tool arguments."],
+  ...[
+    "operator-authority-no-membership",
+    "operator-authority-inactive",
+    "operator-authority-not-platform-admin",
+    "operator-authority-membership-mismatch",
+    "operator-authority-authority-unavailable",
+    "operator-authority-",
+    "operator-grant-scope-missing",
+    "operator-role-permission-missing",
+    "MCP tool accountId must match the authenticated actor account.",
+    "MCP resource accountId must match the authenticated actor account.",
+    "Invalid MCP tool arguments.",
+    "Invalid MCP tool arguments",
+    "Owner-authoritative tools require a canonical UUIDv4 idempotency key.",
+    "An idempotency key is required for this MCP tool.",
+    "Idempotency key was already used with different MCP tool arguments.",
+    "Too many MCP tool calls are already running for this principal.",
+    "Too many MCP tool calls are already running. Retry shortly.",
+    "This agent grant is sending writes too quickly. Retry after the rate-limit window.",
+    "MCP tool call limiter is unavailable.",
+    "Missing required OAuth scope: listings:write",
+    "Missing required permission: listings.manage",
+    "Confirmation is required for this tool.",
+    "Confirmation text does not match.",
+    "Confirmation input field confirm is missing.",
+    "dryRun is not supported here.",
+    "The idempotency key is too long.",
+    "No runtime handler is registered for this tool.",
+    "idempotency-replay",
+    "",
+  ].map((reason) => ["denied", reason] as const),
+];
+
+type Pools = ReturnType<typeof composeTypeScriptApi>["pools"];
+
+async function seedGrants(auth: NonNullable<Pools["auth"]>, identity: NonNullable<Pools["identity"]>) {
+  for (const row of [
+    { client_id: client.plain, client_name: "Plain Agent", client_uri: "https://plain.example.test" },
+    {
+      client_id: client.calling,
+      client_name: null,
+      client_uri: null,
+      webhook_callback_url: address,
+      webhook_signing_secret: secret,
+      webhook_signing_secret_created_at: ago(48),
+    },
+    {
+      client_id: client.local,
+      client_name: "",
+      client_uri: "",
+      webhook_callback_url: "http://127.0.0.1:9000/orders",
+      webhook_signing_secret: "short",
+      webhook_signing_secret_created_at: null,
+    },
+  ])
+    await insert(auth, "identity_ucp_oauth_clients", {
+      platform_profile_url: "https://agent.example.test/profile",
+      ...row,
+    });
+  const granted = (own: Readonly<Record<string, unknown>>) =>
+    insert(identity, "identity_linked_platform_authorizations", {
+      platform_profile_url: "https://agent.example.test/profile",
+      client_id: client.plain,
+      user_id: id("usr", 1),
+      account_id: accounts.owner,
+      scopes: ["dev.ucp.shopping.order:read"],
+      status: "active",
+      access_token_hash: hashed(randomBytes(24).toString("hex")),
+      access_token_expires_at: ago(-24),
+      granted_at: "2026-12-05T00:00:00.000Z",
+      updated_at: "2026-12-06T07:08:09.123456Z",
+      ...own,
+    });
+  await granted({
+    authorization_id: grant.whole,
+    scopes: ["orders:unknown", "support:write", "operations:write", "catalog:read", "catalog:read", 7, "account:read"],
+    access_token_hash: hashed(token.access),
+    refresh_token_hash: hashed(token.refresh),
+    access_token_expires_at: "2099-01-02T03:04:05.678901Z",
+    refresh_token_expires_at: "2099-02-02T03:04:05Z",
+    absolute_expires_at: "2099-03-02T03:04:05Z",
+    last_refreshed_at: "2026-12-06T07:08:09Z",
+    refresh_token_rotated_at: "2026-12-06T07:08:09Z",
+  });
+  await granted({
+    authorization_id: grant.second,
+    client_id: client.calling,
+    access_token_hash: hashed(token.late),
+    refresh_token_hash: hashed(token.lateRefresh),
+    access_token_expires_at: "2026-12-01T00:00:00Z",
+    refresh_token_expires_at: "2026-12-02T00:00:00Z",
+  });
+  await granted({
+    authorization_id: grant.ended,
+    client_id: "https://documents.example.test/agent.json",
+    access_token_hash: hashed(token.ended),
+    status: "revoked",
+    revoked_at: "2026-12-07T00:00:00Z",
+    revocation_reason: "token_revocation",
+  });
+  await granted({
+    authorization_id: grant.foreign,
+    client_id: client.calling,
+    user_id: id("usr", 3),
+    account_id: accounts.stranger,
+  });
+  await granted({
+    authorization_id: grant.odd,
+    client_id: client.local,
+    scopes: { "catalog:read": true },
+    access_token_expires_at: "2026-12-01T00:00:00Z",
+    refresh_token_hash: hashed(token.endless),
+    refresh_token_expires_at: ago(-24),
+    granted_at: "2026-12-04T00:00:00Z",
+  });
+  await granted({ authorization_id: grant.leaving, granted_at: "2026-12-03T00:00:00Z" });
+  await granted({
+    authorization_id: grant.adopted,
+    granted_at: "2026-12-02T00:00:00Z",
+    status: "revoked",
+    revoked_at: "2026-12-08T00:00:00Z",
+    revocation_reason: null,
+  });
+}
+
+/** What came of deliveries, the newest first: to which address, how it is, and what its last try said. */
+const sent: readonly (readonly [to: string, status: string, error: string | null, response: number | null])[] = [
+  ["https://elsewhere.example.test/", "failed", "callback_destination_refused", null],
+  [address, "failed", "agent_grant_revoked", null],
+  [address, "sending", "delivery_http_error", 500],
+  [address, "pending", null, null],
+  [address, "pending", "delivery_http_error", 503],
+  [address, "sent", null, 204],
+  [address, "failed", "delivery_outcome_unknown", null],
+];
+
+async function seedDeliveries(auth: NonNullable<Pools["auth"]>) {
+  const delivery = (n: number, own: Readonly<Record<string, unknown>>) =>
+    insert(auth, "identity_agent_webhook_deliveries", {
+      delivery_id: `delivery-${n}`,
+      idempotency_key: `delivery-${n}`,
+      client_id: client.calling,
+      account_id: accounts.owner,
+      callback_url: address,
+      source_event_id: id("evt", n),
+      event_type: "order.updated",
+      order_id: id("ord", n),
+      order_status: "shipped",
+      payload_json: "{}",
+      status: "sent",
+      attempt_count: 1,
+      next_attempt_at: ago(1),
+      created_at: ago(n),
+      updated_at: ago(n),
+      ...own,
+    });
+  for (const [index, [to, status, error, response]] of sent.entries())
+    await delivery(index + 1, {
+      callback_url: to,
+      status,
+      last_error: error,
+      last_response_status: response,
+      attempt_count: index,
+      delivered_at: status === "sent" ? ago(index + 1) : null,
+    });
+  // As many as one answer may hold, and more, all before the address was saved.
+  for (let n = 100; n < 220; n += 1) await delivery(n, { status: n % 3 ? "sent" : "failed" });
+  // Of the same moment, the one that was stored last comes first.
+  for (let n = 220; n < 224; n += 1) await delivery(n, { created_at: "2026-12-01T00:00:00Z" });
+  await delivery(300, { account_id: accounts.stranger, created_at: ago(0) });
+}
+
+async function seedControl(control: NonNullable<Pools["platform-operations"]>) {
+  await control.query(platformAgentGuardrailsSchemaSql);
+  await control.query(platformMcpAuditLogSchemaSql);
+  const mandate = (grant_id: string, own: Readonly<Record<string, unknown>>) =>
+    insert(control, "platform_agent_grant_spending_mandates", { grant_id, account_id: accounts.owner, ...own });
+  await mandate(grant.whole, {
+    max_per_order_cents: 12_500,
+    daily_cap_cents: null,
+    monthly_cap_cents: 0,
+    human_present_required: false,
+    allowed_rails: ["stored-pm", "handoff-only", "stored-pm"],
+  });
+  await mandate(grant.second, { max_per_order_cents: -5, allowed_rails: ["wire", 4] });
+  await mandate(grant.ended, { daily_cap_cents: 2_147_483_647, allowed_rails: {} });
+  const spent = (n: number, grant_id: string, amount_cents: number, hours: number) =>
+    insert(control, "platform_agent_grant_spend_authorizations", {
+      operation_id: `operation-${n}`,
+      grant_id,
+      account_id: accounts.owner,
+      operation: "checkout.complete",
+      amount_cents,
+      authorized_at: ago(hours),
+      window_started_at: ago(hours),
+    });
+  await spent(1, grant.whole, 1_250, 12);
+  await spent(2, grant.whole, 300, 240);
+  await spent(3, grant.whole, 9_999, 960);
+  for (let n = 4; n < 8; n += 1) await spent(n, grant.second, 2_147_483_647, 100);
+  await spent(8, grant.odd, 5, 960);
+  const call = (n: number, own: Readonly<Record<string, unknown>>) =>
+    insert(control, "platform_mcp_audit_log", {
+      id: id("mal", n),
+      occurred_at: new Date(Date.parse("2026-12-10T00:00:00Z") + Math.floor(n / 2) * 1_000).toISOString(),
+      outcome: "allowed",
+      method: "tools/call",
+      account_id: accounts.owner,
+      agent_grant_id: grant.whole,
+      ...own,
+    });
+  for (const [n, [outcome, reason]] of reasons.entries())
+    await call(n, {
+      outcome,
+      reason,
+      ...(n % 2
+        ? { tool_name: "chase_sets_search_catalog", audit_event_name: "catalog.searched", target_type: "catalog-item" }
+        : { method: "resources/read", resource_uri: "chase-sets://listings", limit_kind: "grant" }),
+    });
+  for (let n = 100; n < 330; n += 1) await call(n, { tool_name: `tool-${n}` });
+  await call(400, { account_id: accounts.stranger });
+  await call(401, { agent_grant_id: grant.second });
+}
+
+/** The grants are Identity's, the webhooks Auth's, and the control tables are the platform's own. */
+export const agentAuthorizations: Subject = {
+  context: "platform-operations",
+  control: "agent-authorizations",
+  others: [],
+  grants: {
+    auth: [
+      "SELECT ON identity_agent_webhook_deliveries, identity_ucp_oauth_clients",
+      `UPDATE (webhook_callback_url, webhook_signing_secret, webhook_signing_secret_created_at)
+        ON identity_ucp_oauth_clients`,
+    ],
+    identity: [
+      "SELECT ON event_store_events, event_store_streams",
+      // To hold a grant as it is. None is written.
+      "UPDATE (updated_at) ON identity_linked_platform_authorizations",
+    ],
+    "platform-operations": [
+      "SELECT ON platform_agent_grant_spend_authorizations, platform_mcp_audit_log",
+      "SELECT, INSERT, UPDATE ON platform_agent_grant_spending_mandates",
+    ],
+  },
+  seed: async (urls) => {
+    const { pools, close } = composeTypeScriptApi(urls);
+    try {
+      const { callers, tokens } = await seedCallers(pools.auth!, pools.identity!);
+      await seedGrants(pools.auth!, pools.identity!);
+      await seedDeliveries(pools.auth!);
+      await seedControl(pools["platform-operations"]!);
+      return { callers, secrets: [...tokens, ...Object.values(token), secret] };
+    } finally {
+      await close();
+    }
+  },
+};

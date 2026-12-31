@@ -489,6 +489,14 @@ async fn answer_agent_lists(
     matched(signal, request).await
 }
 
+async fn answer_agent_access(
+    _: Params<agent_access::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
 async fn matched(signal: Signal, mut request: Request) -> Answered {
     let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
         tracing::error!(
@@ -500,9 +508,9 @@ async fn matched(signal: Signal, mut request: Request) -> Answered {
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them, and others for `/.well-known` and `/mcp`: Corten's are types, one for each
-/// address, while these are data a context's crate lists and configuration turns on. The relay has
-/// matched the rule.
+/// One route for all of them, and others for `/.well-known`, `/mcp` and `/ucp/oauth`: Corten's are
+/// types, one for each address, while these are data a context's crate lists and configuration turns
+/// on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
     #[route("/api")]
@@ -531,6 +539,17 @@ pub mod agents {
     pub struct Talk;
 
     #[route("/mcp/{*rest}", any = answer_agent_lists)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = AccessRoot)]
+pub mod agent_access {
+    #[route("/ucp/oauth")]
+    pub struct AccessRoot;
+
+    #[route("/ucp/oauth/{*rest}", any = answer_agent_access)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }

@@ -12,7 +12,9 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { createPostgresAgentGrantConsentDirectory } from "@chase-sets/platform-runtime/agent-guardrails";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
@@ -148,6 +150,8 @@ export async function startTypeScriptApi(
     // As `main.ts` has them.
     ...(controlPool
       ? {
+          agentGrantConsent: createPostgresAgentGrantConsentDirectory(controlPool),
+          agentGrantActivity: createPostgresMcpAuditLog(controlPool),
           getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
           readinessChecks: [
             { name: "control.database", check: async () => void (await controlPool.query("SELECT 1")) },

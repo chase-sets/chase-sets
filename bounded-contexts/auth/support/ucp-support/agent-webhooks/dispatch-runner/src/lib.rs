@@ -5,7 +5,6 @@
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-#[cfg(any(test, feature = "native-postgres"))]
 mod destination;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
@@ -21,6 +20,13 @@ compile_error!("loopback-receiver is for tests, and no release build may have it
 pub const SIGNATURE: &str = "agent-webhook-signature";
 pub const ID: &str = "agent-webhook-id";
 pub const EVENT_TYPE: &str = "agent-webhook-event-type";
+
+/// `isAcceptedAgentWebhookCallbackUrl`: whether a platform may have its webhooks sent to this address. A
+/// sender asks again, and also what its host stands for.
+pub fn accepts(address: &str) -> bool {
+    let address = url::Url::parse(address);
+    address.is_ok_and(|url| destination::Reach::Public.allows(&url))
+}
 
 /// `signAgentWebhookPayload`: what a platform checks a webhook of this time against.
 pub fn signature(secret: &str, body: &str, seconds: u64) -> String {
