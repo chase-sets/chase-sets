@@ -5,6 +5,7 @@
 //! request. `middleware/auth-context.ts` of the TypeScript host asks for that before anything else.
 
 use crate::{
+    SIGNED_OUT,
     attempts::{Attempts, Surface, Try},
     changes::{Changes, Ended},
     member, reached, secrets,
@@ -372,7 +373,8 @@ pub fn sign_in_first() -> Answer {
 
 /// To whoever is none of our own servers.
 pub fn unknown() -> Answer {
-    Answer::refused(StatusCode::UNAUTHORIZED, "authentication_required", None)
+    let code = "authentication_required";
+    Answer::error(StatusCode::UNAUTHORIZED, code, SIGNED_OUT)
 }
 
 #[cfg(test)]

@@ -202,7 +202,8 @@ pub async fn by_passkey(
         .as_ref()
         .and_then(|asked| asked.answered_by(body, site));
     let (Some(asked), Some(new)) = (asked, new) else {
-        return Ok(passkey_sign_in::expired());
+        let body = json!({ "error": passkey_sign_in::EXPIRED });
+        return Ok(Answer::new(StatusCode::UNAUTHORIZED, body));
     };
     let since = first_proof::clock(changes).await?;
     if let Some(refused) = taken(db, &contact.email).await? {
