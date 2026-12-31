@@ -180,7 +180,8 @@ misspelled hand-back cannot pass for one.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
-   in its place. Every connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
+   in its place, and so has a context that reads the platform's own database, `control`. Every connection
+   is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for
