@@ -762,7 +762,7 @@ fn the_rules_are_the_incumbent_text() {
             JOBS,
             "  async function processNextBulkReviewJob(",
             "\n  }\n",
-            0xa6c7_847d_6534_ef6f,
+            0x9572_5dfb_7791_759a,
         ),
         (
             JOBS,
@@ -792,7 +792,7 @@ fn the_rules_are_the_incumbent_text() {
             CANDIDATE_JOBS,
             "  async function processNextCatalogMergeCandidateBulkJob(",
             "\n  }\n",
-            0x0469_08e6_f91b_a24b,
+            0x25cb_c1e6_1ef2_ba55,
         ),
         (
             CANDIDATE_JOBS,
