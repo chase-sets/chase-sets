@@ -4,7 +4,7 @@ import {
   nativeWorkbenchFile,
   readNativeWorkbenchCase,
   type NativeWorkbenchSources as Stored,
-} from "./primary-workbench-native-cases-test-support";
+} from "./primary-workbench-native-cases.test-data";
 import { lifecycleImpact } from "./primary-workbench-read-model-test-support";
 import {
   controlPlaneOverview,

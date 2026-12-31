@@ -220,7 +220,10 @@ export const change = (bench: Bench, by: By, newPassword: unknown, currentPasswo
 };
 const confirm = (bench: Bench, by: By, password: unknown, more = {}) => asks(bench, confirming, by, { password }, more);
 
-/** What was changed for somebody: emails, sign-ins that ended, and events of Identity. */
+/** How many events somebody began with in Identity. */
+export const begun = new Map<string, number>();
+
+/** What was changed for somebody since: emails, sign-ins that ended, and events of Identity. */
 export type Did = readonly [emails: number, ended: number, recorded: number];
 export async function did({ compare, databases }: Bench, name: string, { user }: Somebody, wanted: Did) {
   const count = async (context: PlatformApiContextName, sql: string) => {
@@ -236,7 +239,7 @@ export async function did({ compare, databases }: Bench, name: string, { user }:
     await count(
       "identity",
       `SELECT count(*) FROM event_store_events WHERE stream_id = 'identity.user-' || $1
-        AND performed_by_user_id = 'usr_identity_system'`,
+        AND performed_by_user_id = 'usr_identity_system' AND stream_version > ${begun.get(user) ?? 0}`,
     ),
   ];
   compare.note(name, String(found) === String(wanted) ? null : `left ${String(found)}, not ${String(wanted)}`);

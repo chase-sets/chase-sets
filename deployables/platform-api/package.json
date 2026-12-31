@@ -13,6 +13,7 @@
     "bootstrap": "tsx --env-file=.env.example --env-file-if-exists=.env.local src/bootstrap.ts",
     "bootstrap:production": "node --enable-source-maps dist/bootstrap.js",
     "dev": "tsx watch --env-file=.env.example --env-file-if-exists=.env.local src/main.ts",
+    "export-schema": "tsx src/export-schema.ts",
     "representative-commerce-state": "tsx --env-file=.env.example --env-file-if-exists=.env.local src/representative-commerce-state.ts",
     "representative-commerce-state:production": "node --enable-source-maps dist/representative-commerce-state.js",
     "start": "tsx --env-file=.env.example --env-file-if-exists=.env.local src/main.ts",

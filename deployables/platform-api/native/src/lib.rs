@@ -84,6 +84,10 @@ pub fn app(config: config::Config) -> App {
         .api(|api| native::well_known::api(api).errors(errors::shape))
         .api(|api| native::agents::api(api).errors(errors::shape))
         .api(|api| native::agent_access::api(api).errors(errors::shape))
+        .api(|api| {
+            let slow = native::slow::api(api).errors(errors::shape);
+            slow.deadline(native::SLOWLY)
+        })
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native))

@@ -58,6 +58,7 @@ mod adjustments;
 mod asking;
 mod attention;
 mod collections;
+pub mod for_checkout;
 mod health;
 mod holds;
 #[cfg(test)]

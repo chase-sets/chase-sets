@@ -7,7 +7,14 @@ import { ago, day, hour, minute } from "./times";
 export type Data = Readonly<Record<string, unknown>>;
 export type Stored = readonly [type: string, payload: Data];
 /** What is stored at the end of a stream, by whom. */
-export type Appended = Readonly<{ stream: string; events: readonly Stored[]; tenant?: string; account?: string }>;
+export type Appended = Readonly<{
+  stream: string;
+  events: readonly Stored[];
+  tenant?: string;
+  account?: string;
+  /** How many events the stream has already that are not among these. */
+  after?: number;
+}>;
 
 /** Of an address or of what an answer says of a change. No log holds it. */
 export const addressWords = "parity-address-words";
@@ -205,7 +212,7 @@ export const unknownWork = [
   [223, 104, { status: "resolved", tenant_id: "tnt_other", seller_account_id: accounts.owner }],
   [224, 105, null],
 ] as const satisfies readonly (readonly [number, number, Data | null])[];
-const known = (shipment: number, change: Data) => ({
+export const known = (shipment: number, change: Data) => ({
   shipment_id: id("shp", shipment),
   tenant_id: tenant,
   seller_account_id: accounts.owner,
@@ -233,7 +240,7 @@ const support = (prepaid: string, later: string) => ({
   "prepaid-label": prepaid,
   "seller-label-later": later,
 });
-const asked = {
+export const asked = {
   origin: {
     name: ` ${addressWords} `,
     line1: "2 Side St",
@@ -245,15 +252,15 @@ const asked = {
   },
   labelPreference: "seller-label-later",
 };
-const kept = {
+export const kept = {
   origin: { ...asked.origin, name: addressWords, line2: null, country: "US" },
   labelPreference: asked.labelPreference,
   shipFromLocationId: "sfl_parity",
 };
 type Owner = Readonly<{ kind: "account"; accountId: string } | { kind: "anonymous"; anonymousSellListId: string }>;
-const guest = (name: string): Owner => ({ kind: "anonymous", anonymousSellListId: `anon_${name}` });
-const seller = (accountId: string): Owner => ({ kind: "account", accountId });
-const streamOf = (owner: Owner) =>
+export const guest = (name: string): Owner => ({ kind: "anonymous", anonymousSellListId: `anon_${name}` });
+export const seller = (accountId: string): Owner => ({ kind: "account", accountId });
+export const streamOf = (owner: Owner) =>
   `fulfillment.seller-shipping-${owner.kind === "account" ? `account:${owner.accountId}` : `anonymous:${owner.anonymousSellListId}`}`;
 
 const both = support("enabled", "enabled");
@@ -266,7 +273,7 @@ const stateOf = (owner: Owner, revision: number, change: Data = {}) => ({
   mergedIntoAccountId: null,
   ...change,
 });
-const setUp = (owner: Owner, revision: number, change: Data = {}): Stored => [
+export const setUp = (owner: Owner, revision: number, change: Data = {}): Stored => [
   "fulfillment.seller-shipping.setup-recorded.v1",
   {
     state: stateOf(owner, revision, { setup: kept, ...change }),
@@ -292,7 +299,7 @@ const supported = (owner: Owner, revision: number, setup: Data | null, before: D
     },
   ];
 };
-const left = (owner: Owner, revision: number): Stored => [
+export const left = (owner: Owner, revision: number): Stored => [
   "fulfillment.seller-shipping.anonymous-invalidated.v1",
   {
     state: stateOf(owner, revision, { setup: kept, support: less, mergedIntoAccountId: accounts.owner }),
@@ -302,7 +309,7 @@ const left = (owner: Owner, revision: number): Stored => [
 ];
 
 /** How a setup came to be, up to each status it can have. */
-const course = (owner: Owner) => [
+export const course = (owner: Owner) => [
   supported(owner, 1, null, null),
   setUp(owner, 2, { support: both }),
   supported(owner, 3, kept, both),
@@ -360,8 +367,8 @@ export const historied = eventsOf(appended);
 export async function seedStreams(pool: PgTransactionalPool, streams: readonly Appended[]) {
   const store = createPostgresEventStore({ pool });
   const lengths = new Map<string, number>();
-  for (const { stream, events, tenant: of = tenant, account = accounts.owner } of streams) {
-    const length = lengths.get(stream) ?? 0;
+  for (const { stream, events, tenant: of = tenant, account = accounts.owner, after = 0 } of streams) {
+    const length = lengths.get(stream) ?? after;
     await store.appendToStream({
       streamId: stream,
       expectedVersion: length || "no_stream",
