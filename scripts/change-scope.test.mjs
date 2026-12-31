@@ -851,7 +851,12 @@ const changeKinds = [
     name: "a context's metadata",
     changedFiles: ["bounded-contexts/pricing/context.json"],
     flags: [...runtimeChange, "integrationRiskRequired", "cortenPilotCheckRequired"],
-    direct: ["@chase-sets/app-platform-api", "@chase-sets/platform-runtime", "@chase-sets/pricing"],
+    direct: [
+      "@chase-sets/app-platform-api",
+      "@chase-sets/app-platform-worker",
+      "@chase-sets/platform-runtime",
+      "@chase-sets/pricing",
+    ],
   },
   {
     name: "a provider adapter",
@@ -1406,6 +1411,34 @@ describe("change-scope", () => {
       expect(scope.directlyAffectedWorkspaces).toEqual(["@test/app-platform-api", "@test/platform-runtime"]);
       expect(scope.directlyTestOnlyAffectedWorkspaces).toEqual(["@test/app-platform-api", "@test/platform-runtime"]);
     }
+  });
+
+  it.each([
+    ["bounded-contexts/checkout/features/sell-list/api/marketplace-handoff.ts", "@chase-sets/marketplace"],
+    ["bounded-contexts/checkout/support/request-support/checkout-confirmation.ts", "@chase-sets/marketplace"],
+    ["deployables/platform-api/__tests__/listing-channel-activation-composition.db.test.ts", "@chase-sets/marketplace"],
+    ["scripts/check-structure/marketplace-attempt-callers.mjs", "@chase-sets/marketplace"],
+    ["deployables/platform-worker/src/context-registry.ts", "@chase-sets/app-platform-api"],
+    ["bounded-contexts/authenticity/context.json", "@chase-sets/app-platform-worker"],
+    ["bounded-contexts/checkout/tests/worker-graph.contract.json", "@chase-sets/app-platform-worker"],
+    [
+      "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner/src/lib.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    [
+      "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/src/apply.rs",
+      "@chase-sets/app-platform-worker",
+    ],
+    ["scripts/workspace-source-aliases.mjs", "@chase-sets/app-tcgplayer-connector-extension"],
+    ["infrastructure/digitalocean/observability/locals.tf", "@chase-sets/observability"],
+    ["infrastructure/helm/platform/templates/observability-config.yaml", "@chase-sets/observability"],
+    ["deployables/platform-worker/src/main.ts", "@chase-sets/observability"],
+    ["bounded-contexts/checkout/features/sessions/api/checkout-observability-contract.ts", "@chase-sets/observability"],
+  ])("runs the unit tests that read %s from outside their dependencies", (changedFile, workspaceName) => {
+    expect(existsSync(changedFile)).toBe(true);
+    const scope = classifyChanges({ changedFiles: [changedFile] });
+    expect(scope.affectedWorkspaces).toContain(workspaceName);
+    expect(scope.runtimeAffectedWorkspaces).not.toContain(workspaceName);
   });
 
   it("escalates pricing event-subscription metadata to targeted DB admission", () => {

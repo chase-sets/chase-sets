@@ -251,6 +251,41 @@ const contextMetadataRoutePatterns = [
   /^infrastructure\/platform-runtime\/source-context-wake-registry\/[^/]+\.ts$/,
   /^docs\/architecture\/push-first-projection-migration\.md$/,
 ];
+// Files a workspace's unit tests read from outside its dependencies, where those tests are too slow to run for every
+// change. scripts/repository-wide-tests.mjs lists the ones that do run every time.
+const foreignTestInputPatterns = new Map([
+  [
+    "bounded-contexts/marketplace",
+    [
+      /^bounded-contexts\/checkout\/(?:features\/sell-list\/api\/marketplace-handoff|support\/request-support\/checkout-confirmation)\.ts$/,
+      /^deployables\/platform-api\/__tests__\/listing-channel-activation-composition\.db\.test\.ts$/,
+      /^scripts\/check-structure\/marketplace-attempt-callers\.mjs$/,
+    ],
+  ],
+  [
+    "deployables/platform-api",
+    [/^deployables\/platform-worker\/src\/(?:context-registry|test-support\/provider-gateways)\.ts$/],
+  ],
+  [
+    "deployables/platform-worker",
+    [
+      boundedContextManifest,
+      /^bounded-contexts\/[^/]+\/tests\/worker-graph\.contract\.json$/,
+      /^bounded-contexts\/discovery\/features\/item-detail\/read-model\/item-detail-runner\/src\/lib\.rs$/,
+      /^bounded-contexts\/discovery\/features\/google-shopping-operations\/read-model\/feed-row-projection-backend\/src\/apply\.rs$/,
+    ],
+  ],
+  ["deployables/tcgplayer-connector-extension", [/^scripts\/(?:workspace-source-aliases|lib\/repo)\.mjs$/]],
+  [
+    "infrastructure/observability",
+    [
+      /^infrastructure\/digitalocean\/observability\//,
+      /^infrastructure\/helm\/platform\/templates\/observability-/,
+      /^deployables\/platform-worker\/src\/main\.ts$/,
+      /^bounded-contexts\/checkout\/features\/sessions\/api\/checkout-observability-contract\.ts$/,
+    ],
+  ],
+]);
 
 const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
 const terraformPatterns = [/^infrastructure\/digitalocean\//, /^scripts\/terraform-offline-plan\.sh$/];
@@ -580,6 +615,12 @@ export function classifyChanges({
         directlyTestOnlyAffectedWorkspaces,
         testOnlyFilesByWorkspace,
       );
+    }
+
+    for (const { root, dirName, name } of workspaces) {
+      if (matchesAny(filePath, foreignTestInputPatterns.get(`${root}/${dirName}`) ?? [])) {
+        directlyTestOnlyAffectedWorkspaces.add(name);
+      }
     }
 
     // A native host input rebuilds the platform image even where the workspace excludes Rust.
