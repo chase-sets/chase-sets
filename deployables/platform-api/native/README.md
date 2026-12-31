@@ -43,7 +43,10 @@ Here, for a route this host owns (`src/native.rs`):
    a write from another site (403), and an answer takes at most 30 seconds.
 4. The caller (`chase-sets-auth-request-actor`), then the route's permission. Any failure to look
    the caller up is 500, never a caller without a session. A route open to everyone looks up nobody.
-5. The wait for the projections a read names, for `HEAD` as for `GET`.
+5. The wait for the projections a read names, for `HEAD` as for `GET`. It is counted under the names and labels of
+   the TypeScript API (`src/freshness.rs`), because alerts are written for them. Three things differ: a context in
+   a receipt that no projection here reads is `other`, a count in a label stops at 100, and a read of streams, which
+   waits for nothing, is not counted. A request that is handed over after its wait is counted by both.
 6. The handler: its own limits, then the body, up to 1 MiB (413 beyond that), then the command. Each
    context recognizes a repeated command itself. A write runs to its end when its caller leaves, and so does a
    `GET` whose context says that it stores something (`Answers::stores`).

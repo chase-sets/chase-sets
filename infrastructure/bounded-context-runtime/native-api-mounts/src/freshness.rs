@@ -87,7 +87,77 @@ pub struct Waited {
     pub has_looked: bool,
     /// None unless the read waited by handled events and something was behind.
     pub handled: Option<HandledEventWaits>,
+    /// None when nothing is counted: a read that waits for nothing, or one whose wait broke.
+    pub audit: Option<Audit>,
     pub outcome: Result<(), Unfresh>,
+}
+
+/// What is counted of a wait: `ReadConsistencyAuditRecord`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Audit {
+    /// `fresh`, `timeout`, `failed` or `missing-receipt`.
+    pub outcome: &'static str,
+    /// The projections the route names, each with its context. Empty when it waits for all of its mount's.
+    pub on: Vec<(&'static str, &'static str)>,
+    /// The contexts the receipt names, as its caller wrote them.
+    pub sources: Vec<String>,
+    /// How many events the receipt names.
+    pub events: usize,
+    /// What it stopped waiting for.
+    pub pending: Vec<Pending>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pending {
+    pub context: &'static str,
+    pub projection: &'static str,
+    pub source: &'static str,
+    pub state: &'static str,
+    /// `globalPositionLag`
+    pub lag: f64,
+}
+
+impl Audit {
+    /// `missing-receipt` is counted for a route that names its projections, and for no other.
+    fn of(mount: &Mount, waits: Waits, sources: &[Source]) -> Option<Self> {
+        let named = |name: &&str| {
+            let of = mount.projections.iter().find(|one| one.name == *name)?;
+            Some((of.context, of.name))
+        };
+        let on: Vec<_> = match waits {
+            Waits::None => return None,
+            Waits::On(names) | Waits::Through { on: names, .. } => {
+                names.iter().filter_map(named).collect()
+            }
+            Waits::All if sources.is_empty() => return None,
+            Waits::All => Vec::new(),
+        };
+        Some(Self {
+            outcome: if sources.is_empty() {
+                "missing-receipt"
+            } else {
+                "fresh"
+            },
+            on,
+            sources: sources.iter().map(|one| one.context.clone()).collect(),
+            events: sources.iter().map(|one| one.events.len()).sum(),
+            pending: Vec::new(),
+        })
+    }
+
+    /// The read ended without these.
+    fn without(&mut self, outcome: &'static str, items: &[Item]) {
+        self.outcome = outcome;
+        self.pending = items.iter().map(Item::pending).collect();
+    }
+}
+
+impl Waited {
+    fn stopped(&mut self, outcome: &'static str, items: &[Item]) {
+        if let Some(audit) = &mut self.audit {
+            audit.without(outcome, items);
+        }
+    }
 }
 
 /// Why a read did not go on.
@@ -152,20 +222,34 @@ pub(crate) struct Item {
 }
 
 impl Item {
-    fn json(&self) -> Value {
+    fn state(&self) -> &'static str {
         // A reaction may be past an event and still not have recorded what it made of it.
-        let state = match self.status.has_reached(&self.required) {
+        match self.status.has_reached(&self.required) {
             _ if self.status.degraded => "degraded",
             true => "caught-up",
             false => "behind",
-        };
+        }
+    }
+
+    fn pending(&self) -> Pending {
+        let number = |position: &str| position.parse::<f64>().unwrap_or_default();
+        Pending {
+            context: self.context,
+            projection: self.projection,
+            source: self.source,
+            state: self.state(),
+            lag: (number(&self.required) - number(&self.status.position)).max(0.0),
+        }
+    }
+
+    fn json(&self) -> Value {
         json!({
             "targetContextName": self.context,
             "projectionName": self.projection,
             "sourceContextName": self.source,
             "requiredGlobalPosition": self.required,
             "lastGlobalPosition": self.status.position,
-            "state": state,
+            "state": self.state(),
             "lastError": null,
         })
     }
@@ -184,18 +268,20 @@ pub async fn wait(
     let mut waited = Waited {
         has_looked: false,
         handled: None,
+        audit: None,
         outcome: Ok(()),
     };
-    waited.outcome = until_fresh(
-        mount,
-        rule,
-        headers,
-        hosted,
-        patience,
-        &mut waited.has_looked,
-        &mut waited.handled,
-    )
-    .await;
+    if rule.method != Method::GET || rule.waits == Waits::None {
+        return waited;
+    }
+    let receipt = crate::text_of(headers, READ_AFTER_WRITE);
+    let sources = receipt.and_then(|text| sources(&text, now_ms()));
+    let sources = sources.unwrap_or_default();
+    waited.audit = Audit::of(mount, rule.waits, &sources);
+    waited.outcome = until_fresh(mount, rule, &sources, hosted, patience, &mut waited).await;
+    if matches!(waited.outcome, Err(Unfresh::Failed(_))) {
+        waited.audit = None;
+    }
     waited
 }
 
@@ -251,28 +337,20 @@ async fn in_time(db: &Pool, checkpoints: &[&str], is_so: impl Fn(&Statuses) -> b
 async fn until_fresh(
     mount: &Mount,
     rule: &Rule,
-    headers: &HeaderMap,
+    sources: &[Source],
     hosted: &Hosted,
     patience: Patience,
-    has_looked: &mut bool,
-    handled: &mut Option<HandledEventWaits>,
+    waited: &mut Waited,
 ) -> Result<(), Unfresh> {
-    if rule.method != Method::GET || rule.waits == Waits::None {
-        return Ok(());
-    }
-    let receipt = crate::text_of(headers, READ_AFTER_WRITE);
-    let sources = receipt
-        .and_then(|text| sources(&text, now_ms()))
-        .unwrap_or_default();
-    let wanted = wanted(mount, rule.waits, &sources);
+    let wanted = wanted(mount, rule.waits, sources);
     let mut following = match rule.waits {
-        Waits::Through { reaction, .. } => Following::of(mount.name, reaction, &sources),
+        Waits::Through { reaction, .. } => Following::of(mount.name, reaction, sources),
         Waits::None | Waits::On(_) | Waits::All => None,
     };
     if wanted.is_empty() && following.is_none() {
         return Ok(());
     }
-    *has_looked = true;
+    waited.has_looked = true;
     let db = hosted.database(mount.name);
     let mut keys: Vec<&str> = wanted.iter().map(|one| one.checkpoint).collect();
     keys.extend(following.iter().flat_map(Following::checkpoints));
@@ -290,6 +368,7 @@ async fn until_fresh(
             None => Seen::default(),
         };
         if !seen.failed.is_empty() {
+            waited.stopped("failed", &seen.failed);
             return Err(Unfresh::Told(REFUSED.answer(
                 mount,
                 rule.waits,
@@ -301,7 +380,7 @@ async fn until_fresh(
         let applied = applied(&db, &wanted, &late).await;
         late.retain(|(at, _)| !applied.contains(at));
         let count = pending.len() + late.len() + seen.readers.len();
-        if patience.handled_events_only && handled.is_none() && count > 0 {
+        if patience.handled_events_only && waited.handled.is_none() && count > 0 {
             // What a reaction appends comes after the receipt, which cannot say what its readers need.
             let asked: Vec<_> = match rule.waits {
                 Waits::Through { .. } => Vec::new(),
@@ -309,7 +388,7 @@ async fn until_fresh(
             };
             let (found, query_failed) = handled::requirements(hosted, &db, &asked).await;
             let is_skipped = |one: &&Requirement| one.required == one.judged;
-            *handled = Some(HandledEventWaits {
+            waited.handled = Some(HandledEventWaits {
                 skipped: found.values().filter(is_skipped).count(),
                 kept_checkpoint_rule: count - found.len(),
                 query_failed,
@@ -328,6 +407,7 @@ async fn until_fresh(
         }
         let left = patience.timeout.saturating_sub(started.elapsed());
         if left.is_zero() {
+            waited.stopped("timeout", &pending);
             return Err(Unfresh::Told(LATE.answer(mount, rule.waits, &pending)));
         }
         tokio::time::sleep(patience.poll.min(left)).await;
@@ -578,6 +658,49 @@ mod tests {
             },
         ],
     };
+
+    #[test]
+    fn a_wait_is_counted_by_what_the_route_and_the_receipt_name() {
+        let from = |context: &str, events: usize| Source {
+            context: context.into(),
+            position: "12".into(),
+            events: vec!["evt_1".into(); events],
+        };
+        let sources = [from("lists", 2), from("elsewhere", 1)];
+        let on = Waits::On(&["lists-names"]);
+        let mut audit = Audit::of(&MOUNT, on, &sources).unwrap();
+        assert_eq!(
+            audit,
+            Audit {
+                outcome: "fresh",
+                on: vec![("lists", "lists-names")],
+                sources: vec!["lists".into(), "elsewhere".into()],
+                events: 3,
+                pending: Vec::new(),
+            }
+        );
+        let item = |required: &str, position: &str| Item {
+            context: "lists",
+            projection: "lists-names",
+            source: "lists",
+            required: required.into(),
+            status: Status {
+                position: position.into(),
+                degraded: false,
+            },
+        };
+        audit.without("timeout", &[item("12", "5"), item("12", "20")]);
+        let told = audit.pending.iter().map(|one| (one.state, one.lag));
+        assert!(told.eq([("behind", 7.0), ("caught-up", 0.0)]));
+        assert_eq!(audit.outcome, "timeout");
+        // A route that names nothing has no receipt to miss.
+        let missing = Audit::of(&MOUNT, on, &[]).map(|one| one.outcome);
+        assert_eq!(missing, Some("missing-receipt"));
+        assert_eq!(Audit::of(&MOUNT, Waits::All, &[]), None);
+        assert_eq!(Audit::of(&MOUNT, Waits::None, &sources), None);
+        let all = Audit::of(&MOUNT, Waits::All, &sources).unwrap();
+        assert!(all.on.is_empty());
+    }
 
     fn receipt(observed: &str, rest: &str) -> String {
         format!(r#"{{"observedAtMs":{observed}{rest}}}"#).replace('"', "%22")
@@ -832,6 +955,7 @@ mod tests {
         let waited = wait(&MOUNT, &read, &headers, &hosted, patience).await;
         assert!(matches!(waited.outcome, Err(Unfresh::Failed(_))));
         assert_eq!((waited.has_looked, waited.handled), (true, None));
+        assert_eq!(waited.audit, None);
         // A second receipt makes neither one the caller's.
         headers.append(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         assert_eq!(
@@ -843,6 +967,7 @@ mod tests {
     const NOTHING: Waited = Waited {
         has_looked: false,
         handled: None,
+        audit: None,
         outcome: Ok(()),
     };
 }

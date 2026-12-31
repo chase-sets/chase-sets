@@ -26,6 +26,9 @@ What a caller has to know:
    write the statement ends as `Lost`, and its connection is closed. The room also knows
    whether the write had sent anything that may be stored. Outside a room, as in a worker, nothing counts.
 
+A host that calls `watch` is told of each page read and each append: its name, whether it was done and how long it
+took. The native API counts them as `observeEventStoreOperation` does.
+
 Not here, because no native API route needs it yet: a time of occurrence for one of several streams, owner
 predicates, configuration grants, request terminals, snapshots and projections applied inside the
 request.
