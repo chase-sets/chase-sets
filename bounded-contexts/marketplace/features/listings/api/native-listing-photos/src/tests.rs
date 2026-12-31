@@ -153,14 +153,21 @@ fn the_sizes_and_types_are_the_incumbents() {
     assert!(RUNTIME_TS.contains(&format!(
         "const LISTING_PHOTO_UPLOAD_CONTENT_TYPES = new Set([{types}]);"
     )));
-    #[cfg(feature = "native-postgres")]
+    #[cfg(feature = "studio")]
     {
-        use crate::studio::{CACHED, PIXELS};
+        use crate::studio::{CACHED, LARGEST_JPEG, PIXELS, STORED_PIXELS};
         assert!(MAKING_TS.contains(&format!(
             "const LISTING_PHOTO_CACHE_CONTROL = \"{CACHED}\";"
         )));
         let pixels = GOVERNANCE_TS.replace('_', "");
         assert!(pixels.contains(&format!("MAXSOURCEPIXELS = {PIXELS};")));
+        let runtime = RUNTIME_TS.replace('_', "");
+        for (name, value) in [
+            ("STOREDLISTINGPHOTOMAXPIXELS", STORED_PIXELS as usize),
+            ("LISTINGPHOTOJPEGMAXBYTES", LARGEST_JPEG),
+        ] {
+            assert!(runtime.contains(&format!("const {name} = {value};")));
+        }
     }
 }
 
@@ -373,7 +380,24 @@ fn a_photo_is_recorded_as_the_incumbent_records_it() {
     assert_eq!(photos::hydrated(&photo).unwrap(), photo);
 }
 
-#[cfg(feature = "native-postgres")]
+#[cfg(feature = "studio")]
+#[test]
+fn only_a_whole_jpeg_of_the_maker_counts() {
+    use crate::studio::read_jpeg;
+    for (said, jpeg) in [
+        (&b"{\"jpeg\":[2,3,4]}\nmade"[..], Some(&b"made"[..])),
+        (b"{\"jpeg\":[2,3,4]}\nmad", None),
+        (b"{\"jpeg\":[2,3,4]}\nmade1", None),
+        (b"{\"jpeg\":[2,3,0]}\n", None),
+        (b"{\"error\":\"Input image exceeds pixel limit\"}\n", None),
+        (b"{\"jpeg\":[2,3,4]}made", None),
+        (b"", None),
+    ] {
+        assert_eq!(read_jpeg(said).as_deref(), jpeg);
+    }
+}
+
+#[cfg(feature = "studio")]
 #[test]
 fn only_a_whole_answer_of_the_maker_counts() {
     use crate::studio::read;

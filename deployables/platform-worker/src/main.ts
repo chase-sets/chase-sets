@@ -200,6 +200,7 @@ import {
   placeNativeJobs,
   type NativeJobName,
 } from "./native-jobs";
+import { startsAheadWithWork } from "./early-jobs";
 
 import { runStartupRetry } from "./startup-retry";
 
@@ -1052,7 +1053,11 @@ const isHosted = (runner: WorkerRunner) => hostedJobRunners.includes(runner);
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
-  createRunnerGroup("jobs", jobRunners.jobs, config.jobMaxConcurrentRunners),
+  createRunnerGroup(
+    "jobs",
+    jobRunners.jobs.map((runner) => startsAheadWithWork(runner, pools.channels)),
+    config.jobMaxConcurrentRunners,
+  ),
   createRunnerGroup("inventory-jobs", jobRunners["inventory-jobs"], config.inventoryImportBatchJobMaxConcurrentRunners),
   createRunnerGroup(
     "dispatch",

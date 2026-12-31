@@ -1,0 +1,512 @@
+//! The TypeScript whose answers these routes give. When one of these tests fails, compare the changed
+//! TypeScript with this crate before the new value goes in. What the adapters say of their units is held
+//! by the test that writes `readiness/units.ndjson`.
+
+macro_rules! observations {
+    ($path:literal) => {
+        include_str!(concat!("../../../../features/source-observations/", $path))
+    };
+}
+const ROUTES: &str = observations!("api/route-modules/provider-options-routes.ts");
+const PAGE: &str = observations!("api/route.ts");
+const LOAD: &str = observations!("api/route-modules/control-plane-overview-load.ts");
+const OVERVIEW: &str = observations!("api/admin/admin-control-plane-overview.ts");
+const WINDOW: &str = observations!("api/providers/provider-send-runtime.ts");
+const JOBS: &str = observations!("api/source-observation-integration-job-runtime.ts");
+const WORDS: &str = observations!("ui/localization/locales/en/api-detail-mapping.ts");
+const JOB_STORE: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const SPEND: &str =
+    include_str!("../../../../features/scope-sync-batches/domain/count-acquisition.ts");
+const API: &str = include_str!("../../api.ts");
+const RUNTIME: &str = observations!("api/runtime.ts");
+const READS: &str = observations!("api/governance/catalog-integration-readiness-evidence.ts");
+const TELLS: &str = observations!("api/governance/catalog-integration-control-plane-readiness.ts");
+const SCRYDEX: &str = observations!("api/providers/scrydex/adapter.ts");
+const OPTIONS: &str = observations!("api/providers/provider-option-queries.ts");
+const TCGPLAYER: &str = observations!("api/providers/tcgplayer/adapter.ts");
+const TCGDEX: &str = observations!("api/providers/tcgdex/adapter.ts");
+const SURFACES: &str = observations!("api/route-modules/primary-workbench-surface-routes.ts");
+const SURFACE_READ: &str = observations!("api/admin/primary-workbench-surface-read.ts");
+const PLACE: &str = observations!("api/admin/scope-detail-workbench-location.ts");
+const RUNS: &str = observations!("api/source-observation-catalog-sync-run-runtime.ts");
+const SESSION: &str = include_str!(
+    "../../../../features/operator-session/ui/admin-panel/operator-session-admin-types.ts"
+);
+const SCOPES: &str = observations!("read-model/queries.ts");
+const REVIEWS: &str = observations!("api/providers/provider-profile-review.ts");
+const VERSIONS: &str = observations!("api/providers/provider-integration-profile-store.ts");
+const COUNTS: &str =
+    include_str!("../../../../features/scope-sync-batches/read-model/count-store.ts");
+
+/// From the one place where a source says `from` to where it next says `to`.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let end = rest.find(to).unwrap_or_else(|| panic!("no end of {from}"));
+    format!("{from}{}", &rest[..end])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            PAGE,
+            "  app.get(\"/integration-control-plane/overview\",",
+            "\n  });\n",
+            0x20a9_2f67_f115_189b,
+        ),
+        (
+            LOAD,
+            "export async function loadCatalogIntegrationControlPlaneOverview(",
+            "\n}\n",
+            0x1735_2245_97e2_6018,
+        ),
+        // All that puts the page together, to the end of the file.
+        (
+            OVERVIEW,
+            "export function buildCatalogIntegrationControlPlaneOverview(",
+            "\n    status: \"unknown\",\n    diagnosticCodes: [],\n",
+            0x84be_d2a8_37ba_211c,
+        ),
+        (
+            WINDOW,
+            "export async function readProviderSendWindow(",
+            "\n}\n",
+            0xab9c_91bc_15a4_c562,
+        ),
+        (
+            JOBS,
+            "    listRecentIntegrationJobs: async ({ context, limit }) => {",
+            "\n    },\n",
+            0xd887_caf5_1c83_752d,
+        ),
+        (
+            JOB_STORE,
+            "    listRecent: async (input = {}) => {",
+            "\n    },\n",
+            0x36e0_c10e_f1d4_814f,
+        ),
+        (
+            COUNTS,
+            "  async function history(limit = 50, before?: string)",
+            "\n  }\n",
+            0x3f59_f358_06f6_5e80,
+        ),
+        (
+            SPEND,
+            "export function projectCountSpend(",
+            "\n}\n",
+            0x1e9e_eb86_51e1_14c1,
+        ),
+        (
+            SPEND,
+            "export const countSpendSchema = z",
+            ";\n",
+            0x4fed_fb49_6d2e_4b46,
+        ),
+        // Which credits are told, and of whose account.
+        (
+            API,
+            "    sourceObservationRoutes(",
+            "\n      //",
+            0x7bae_6b9d_5960_2b80,
+        ),
+        (
+            ROUTES,
+            "  app.get(\"/integration-control-plane/readiness\",",
+            "\n  });\n",
+            0xfcdb_778e_976e_dead,
+        ),
+        // Which providers there are, and in which order.
+        (
+            RUNTIME,
+            "  const providerAdapterRegistry = new ProviderAdapterRegistry([",
+            "\n  ]);\n",
+            0xf6f1_8b73_0884_de08,
+        ),
+        (
+            READS,
+            "export async function readCatalogIntegrationReadiness<Unit>(",
+            "\n}\n",
+            0x144d_124e_09fd_fe36,
+        ),
+        (
+            TELLS,
+            "function projectUnit({",
+            "\n}\n",
+            0x031a_9dbc_3013_dbb9,
+        ),
+        (
+            TELLS,
+            "export function isActiveSourceObservationImportProfileVersion(",
+            "\n}\n",
+            0xa566_ff4e_c027_3878,
+        ),
+        (
+            SCRYDEX,
+            "    async getCredentialReadiness() {",
+            "\n    },\n",
+            0x51be_82c1_91c8_ec03,
+        ),
+        (
+            SCRYDEX,
+            "    async getTransportDiagnostics() {",
+            "\n    },\n",
+            0xa0e5_4444_ab14_9739,
+        ),
+        (
+            OPTIONS,
+            "export function scrydexOnePieceCredentialsFromEnv(",
+            "\n}\n",
+            0xbc56_395a_9c79_6ce3,
+        ),
+        (
+            SCRYDEX,
+            "async function getScrydexUsageReadiness(",
+            "\n}\n",
+            0x6695_4f3e_7c7c_0419,
+        ),
+        (
+            SCRYDEX,
+            "function createScrydexUsageObservationCache(",
+            "\n}\n",
+            0x8a4e_6e11_38b0_6f86,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexUsageSnapshot(",
+            "\n}\n",
+            0xeb8c_f718_3188_0021,
+        ),
+        (
+            SCRYDEX,
+            "function scrydexUsageTransportDiagnostics(",
+            "\n}\n",
+            0x1475_36d8_3868_dccb,
+        ),
+        (
+            SCRYDEX,
+            "async function fetchScrydexJson(",
+            "\n}\n",
+            0x7c20_44f0_1ec1_0021,
+        ),
+        (
+            SCRYDEX,
+            "async function scrydexTransportError(",
+            "\n}\n",
+            0x0ce6_a32f_86a3_cbed,
+        ),
+        (
+            SCRYDEX,
+            "function retryAfterSecondsFromHeader(",
+            "\n}\n",
+            0xf5d5_e543_6c42_50ba,
+        ),
+        (
+            TCGPLAYER,
+            "    async listIntegrationUnits(): ",
+            "\n    },\n",
+            0x984b_dfb4_95c6_9317,
+        ),
+        (
+            TCGDEX,
+            "    async listIntegrationUnits() {",
+            "\n    },\n",
+            0x1aad_9772_974b_b57f,
+        ),
+        (
+            VERSIONS,
+            "async function listProfileVersions(",
+            "\n}\n",
+            0x63d6_deab_162d_9438,
+        ),
+        (
+            VERSIONS,
+            "async function getActiveProfileVersion(",
+            "\n}\n",
+            0x0afa_198a_16ea_20e2,
+        ),
+        (
+            COUNTS,
+            "    retainUsage: async (snapshot",
+            "\n    },\n",
+            0xc0ef_1f45_c4b8_2f8a,
+        ),
+        // The settings page of the workbench and a provider's: their route, what they read, and what is
+        // ready to be put in force.
+        (
+            SURFACES,
+            "  app.get(\"/workbench-surfaces/:surface\",",
+            "\n  });\n",
+            0xa252_3b84_5f15_52be,
+        ),
+        (
+            SURFACES,
+            "function workbenchSurfaceKey(",
+            "\n}\n",
+            0xccd6_3ac7_4fbb_3bd8,
+        ),
+        (
+            SURFACES,
+            "function workbenchLocation(",
+            "\n}\n",
+            0x6080_cbf4_58b6_b3dd,
+        ),
+        (
+            SURFACES,
+            "    canManageCatalog: ",
+            "\n    listSourceObservations: ",
+            0x4ad7_896f_1362_91c7,
+        ),
+        (
+            SURFACES,
+            "    getProviderProfileAuthoringModel: ",
+            "\n    queryIntegrationOptions: ",
+            0x5b41_2c9f_4b9f_f2a2,
+        ),
+        (
+            SURFACE_READ,
+            "  governance: [",
+            "\n  ],\n",
+            0xe6f3_887a_e0c8_ea9b,
+        ),
+        (
+            SURFACE_READ,
+            "  health: [",
+            "\n  ],\n",
+            0x687b_83e6_51fd_b7f6,
+        ),
+        (
+            SURFACE_READ,
+            "async function readProviderRefreshSchedules(",
+            "\n}\n",
+            0xf175_c26b_04ce_a5ca,
+        ),
+        (
+            SURFACE_READ,
+            "export async function readCatalogPrimaryWorkbenchSurface(",
+            "\n}\n",
+            0xeb1d_2793_43fc_b1d2,
+        ),
+        (
+            SURFACE_READ,
+            "async function loadIntegrationsBaseline(",
+            "\nfunction surfaceParts(",
+            0x8941_4ef4_ccef_c71b,
+        ),
+        (
+            SURFACE_READ,
+            "function namedProfileSelector(",
+            "\nasync function selectedProviderSourceOptionPages(",
+            0xf359_2101_7846_2b28,
+        ),
+        // The daily page: what is read for what it selects, and the page of a Scope Record.
+        (
+            SURFACES,
+            "async function dailyLocation(",
+            "\nfunction invalidLocationResponse(",
+            0xab2b_dd11_c38c_bea1,
+        ),
+        (
+            SURFACES,
+            "    listSourceObservations: ",
+            "\n    getProviderProfileAuthoringModel: ",
+            0x9687_19da_bf56_03db,
+        ),
+        (
+            SURFACES,
+            "    previewCatalogSyncScope: ",
+            "\n  };\n",
+            0x3770_98a9_cdaf_66e7,
+        ),
+        (
+            SURFACE_READ,
+            "  daily: [",
+            "\n  ],\n",
+            0xdd93_8bfa_0370_6dcf,
+        ),
+        (
+            SURFACE_READ,
+            "async function readDailySurface(",
+            "\n}\n",
+            0xb4e4_c9b1_20b5_258a,
+        ),
+        (
+            SURFACE_READ,
+            "function normalizedDailyRouteContext(",
+            "\nfunction namedProfileSelector(",
+            0x7a19_c52a_05e4_8bf7,
+        ),
+        // The lists of the daily page: which are read, all of each, and what is said of one that is not told.
+        (
+            SURFACES,
+            "  app.get(\"/workbench-surfaces/daily/source-options\",",
+            "\n  });\n",
+            0xab18_9345_28c4_8682,
+        ),
+        (
+            SURFACES,
+            "    queryIntegrationOptions: ",
+            "\n    previewCatalogSyncScope: ",
+            0xede6_296b_5074_82f5,
+        ),
+        (
+            SURFACE_READ,
+            "export async function readCatalogPrimaryWorkbenchDeferredSourceOptions(",
+            "\n}\n",
+            0xde34_5bf3_ed4b_d389,
+        ),
+        (
+            SURFACE_READ,
+            "async function selectedProviderSourceOptionPages(",
+            "\nclass CatalogSourceOptionPageTimeoutError ",
+            0x7544_7150_3607_24ef,
+        ),
+        (
+            SURFACE_READ,
+            "const SOURCE_OPTIONS_UNAVAILABLE =",
+            "\nfunction withSourceOptionPageTimeout<",
+            0xb48d_63e6_d480_b869,
+        ),
+        (
+            SURFACE_READ,
+            "function sourceOptionPageError(",
+            "\nfunction sourceOptionRefusalBody(",
+            0x44c3_5d42_3656_3333,
+        ),
+        (
+            PLACE,
+            "export const CATALOG_SCOPE_RECORD_QUERY_KEYS = [",
+            "\nexport function catalogScopeDetailCommandSubmission(",
+            0x42d2_50d7_8c97_c323,
+        ),
+        (
+            PLACE,
+            "function importScopeInsideScopeRecord(",
+            "\nfunction setNullable(",
+            0xf851_b265_f26b_cfba,
+        ),
+        (
+            RUNS,
+            "  async function previewCatalogSyncScope(",
+            "\n  }\n",
+            0x9282_0f8e_250b_9a37,
+        ),
+        (
+            RUNS,
+            "  async function listCatalogSyncUnitsNeedingCreditLimit(",
+            "\n  }\n",
+            0x7012_2ff2_f8fc_1f16,
+        ),
+        (
+            SCOPES,
+            "export async function listSourceObservationIntegrationScopes(",
+            "\n}\n",
+            0x4f18_3c9b_892b_f63a,
+        ),
+        (
+            SCOPES,
+            "function buildSourceObservationIntegrationScopeSummaryFilter(",
+            "\n}\n",
+            0x7205_f237_d4b6_b8af,
+        ),
+        (
+            REVIEWS,
+            "export async function getCatalogProviderProfileAuthoringModel(",
+            "\n}\n",
+            0x3614_2622_7576_39f9,
+        ),
+        (
+            REVIEWS,
+            "async function findCompetingActiveProfileVersion(",
+            "\n}\n",
+            0x09d8_01d6_3ed7_4044,
+        ),
+        (
+            REVIEWS,
+            "function authoringFixtureCasesForVersion(",
+            "\n}\n",
+            0x68c7_7e6a_0bf9_f040,
+        ),
+        (
+            REVIEWS,
+            "function toActivationReadiness(",
+            "\n}\n",
+            0x3d88_c215_584c_7b70,
+        ),
+        (
+            REVIEWS,
+            "function sourceMappingFingerprint(",
+            "\n}\n",
+            0xfa60_ed76_8c8c_3891,
+        ),
+        (
+            REVIEWS,
+            "function migrationEvidenceRequired(",
+            "\n}\n",
+            0xaa89_15f8_2396_9e46,
+        ),
+        (
+            REVIEWS,
+            "function hasMigrationEvidence(",
+            "\n}\n",
+            0x292c_8554_eb6d_f548,
+        ),
+    ];
+    let moved = pins.into_iter().filter_map(|(source, from, to, pinned)| {
+        let now = hash(&part(source, from, to));
+        (now != pinned).then(|| format!("{from} is now {now:#x}"))
+    });
+    assert_eq!(moved.collect::<Vec<_>>(), Vec::<String>::new());
+}
+
+#[test]
+fn scrydex_is_asked_where_the_typescript_asks_it() {
+    let address = "const scrydexAccountBaseUrl = \"https://api.scrydex.com/account/v1\";";
+    assert_eq!(SCRYDEX.matches(address).count(), 1);
+}
+
+/// Each text of the page that has something put in.
+#[test]
+fn the_words_are_those_of_the_typescript() {
+    let words = crate::overview::words();
+    let audit = words.profile_audit;
+    for (name, says) in [
+        ("job.summary", words.job_summary),
+        ("profile.created", audit.created),
+        ("profile.lifecycle", audit.lifecycle),
+        ("profile.sections.edited", audit.edited),
+    ] {
+        let line = format!(
+            "  \"catalog.features.sourceObservations.api.adminControlPlaneOverview.{name}\":\n    \"{says}\",\n"
+        );
+        assert!(WORDS.replace('\r', "").contains(&line), "{line}");
+    }
+}
+
+#[test]
+fn an_operators_session_is_offered_where_the_typescript_offers_it() {
+    let provider = crate::workbench::OF_A_SESSION;
+    let line = format!("export const operatorSessionProviderKey = \"{provider}\";\n");
+    assert!(SESSION.replace('\r', "").contains(&line), "{line}");
+}
+
+#[test]
+fn the_refusals_of_the_workbench_are_those_of_the_typescript() {
+    use crate::workbench::{NO_LOCATION, NO_SURFACE};
+    for (name, says) in [("surface", NO_SURFACE), ("location", NO_LOCATION)] {
+        let line = format!(
+            "  \"catalog.features.sourceObservations.api.route.workbench.{name}.invalid\":\n    \"{says}\",\n"
+        );
+        assert!(WORDS.replace('\r', "").contains(&line), "{line}");
+    }
+}

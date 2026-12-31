@@ -53,3 +53,7 @@ infrastructure/helm/*/templates/*.yaml
 .env.*
 !.env.example
 !**/.env.example
+# What the tests of Catalog's workbench write for the native crates, kept byte-for-byte as they compare it
+bounded-contexts/catalog/features/source-observations/read-model/workbench-native/src/words.json
+bounded-contexts/catalog/features/source-observations/read-model/workbench-native/src/cases/*.json
+bounded-contexts/catalog/support/authoring-support/catalog-api/src/authoring/**/*.json
