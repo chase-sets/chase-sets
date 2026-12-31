@@ -1,5 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { module as authModule } from "@chase-sets/auth";
+import { AUTH_SESSION_COOKIE_NAME, resolveRolePermissions } from "@chase-sets/auth-context";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import {
+  initializeConfigurationConsumer,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
@@ -34,6 +41,12 @@ export const credential = {
 /** One of the platform admin's, with the same grant. */
 export const administers = { authorization: `Bearer ucp_at_${randomBytes(24).toString("base64url")}` } as const;
 
+/** Agents of the owner's whose grants hold more than Auth writes, and something else than a list. */
+const bearer = () => ({ authorization: `Bearer ucp_at_${randomBytes(24).toString("base64url")}` }) as const;
+export const oddly = bearer();
+export const unscoped = bearer();
+const oddScopes = ["offers:write", "operations:read", 7, "made:up", "account:read", "offers:write", null];
+
 /** Sign-ins by name. Those of the callers themselves are in their streams alone. */
 export const session = {
   current: id("ses", 101),
@@ -48,17 +61,61 @@ export const session = {
   "of the platform admin": id("ses", 114),
   nobodys: id("ses", 999),
 } as const;
+/** Who has sign-ins to end and to move: an owner here, and a viewer in the two others. */
+export const mover = 21;
+const spares = [
+  "witness",
+  "ended by an administrator",
+  "left",
+  "left behind",
+  "moved",
+  "moves away",
+  "strands",
+  "over",
+  "relied on",
+  "relied on and moved",
+  "relied on to the end",
+  "crash after the end",
+  "left everywhere",
+  "held",
+  "held at its events",
+  "crash journal",
+  "crash event",
+  "crash commit",
+  "crash move",
+  "race of ends",
+  "race of moves",
+  "race of both",
+  "by Google",
+  "by Google for staff",
+  "by Facebook",
+  "changing",
+] as const;
+export type Spare = (typeof spares)[number];
+
+/** Sign-ins with a history, unlike those that are read. */
+export const spare = Object.fromEntries(
+  spares.map((name, n) => {
+    const secret = `session_${randomBytes(24).toString("base64url")}`;
+    const headers = { cookie: `${AUTH_SESSION_COOKIE_NAME}=${secret}` };
+    return [name, { sessionId: id("ses", 300 + n), secret, headers }];
+  }),
+) as Readonly<Record<Spare, Readonly<{ sessionId: string; secret: string; headers: Readonly<{ cookie: string }> }>>>;
+
+/** What the two stores are called where grants are closed, as if either held several owners. */
+export const store = (name: "auth" | "marketplace") => ({ storeId: `parity-${name}`, incarnation: "parity" });
+
 /** How many of them are user 1's, how many are others', and how many more a colleague has. */
 export const owned = 6;
 export const others = 4;
 export const more = 60;
 
 async function seedPeople(db: PgQueryable) {
-  await db.query("UPDATE auth_identity_users SET display_name = $1, primary_email = $2 WHERE user_id = $3", [
-    invented.juniper,
-    invented.email,
-    id("usr", 1),
-  ]);
+  const verified = [{ type: "email", value: invented.email, verifiedAt: "2026-12-01T00:00:00.000Z" }];
+  await db.query(
+    "UPDATE auth_identity_users SET display_name = $1, primary_email = $2, contact_methods = $3 WHERE user_id = $4",
+    [invented.juniper, invented.email, JSON.stringify(verified), id("usr", 1)],
+  );
   await db.query("UPDATE auth_identity_accounts SET display_name = $1, name = $2 WHERE account_id = $3", [
     invented.cards,
     invented.legal,
@@ -116,13 +173,103 @@ async function seedSessions(db: PgQueryable) {
     });
 }
 
+/** How those sign-ins were made that were not by passkey. */
+const made: Partial<
+  Record<Spare, Readonly<{ authenticationMethod: "google" | "facebook"; adminWorkspaceSso?: true }>>
+> = {
+  "by Google": { authenticationMethod: "google" },
+  "by Google for staff": { authenticationMethod: "google", adminWorkspaceSso: true },
+  "by Facebook": { authenticationMethod: "facebook" },
+};
+
+/** What accounts were granted beside their roles. The names are nobody's: whichever stands there is told. */
+export const capabilities = { first: "parity.first", second: "parity.second" } as const;
+async function seedCapabilities(db: PgQueryable) {
+  for (const [n, account_id, capability_key, change] of [
+    [1, accounts.owner, capabilities.second, {}],
+    [2, accounts.owner, capabilities.first, { version: 7 }],
+    [3, accounts.owner, "parity.revoked", { status: "revoked" }],
+    [4, accounts.owner, "parity.elsewhere", { tenant_id: "tnt_other" }],
+    [5, accounts.recovery, capabilities.first, {}],
+    [6, accounts.platform, capabilities.first, {}],
+  ] as const)
+    await insert(db, "auth_identity_account_capabilities", {
+      tenant_id: "tnt_identity",
+      account_id,
+      capability_key,
+      assignment_id: id("cap", n),
+      version: 1,
+      status: "granted",
+      ...change,
+    });
+}
+
+async function seedSpares(db: PgTransactionalPool) {
+  await insert(db, "auth_identity_users", {
+    user_id: id("usr", mover),
+    display_name: "Member Mover",
+    given_name: "Member",
+    family_name: "Mover",
+    primary_email: "member-mover@example.test",
+    status: "active",
+    contact_methods: [{ type: "email", value: "member-mover@example.test", verifiedAt: "2026-12-01T00:00:00.000Z" }],
+    social_login_links: [],
+  });
+  for (const [n, account_id, role_key] of [
+    [121, accounts.owner, "owner"],
+    [122, accounts.stranger, "viewer"],
+    [123, accounts.recovery, "viewer"],
+  ] as const)
+    await insert(db, "auth_identity_user_memberships", {
+      membership_id: id("mbr", n),
+      user_id: id("usr", mover),
+      account_id,
+      role_key,
+      role_permissions: resolveRolePermissions(role_key),
+      status: "active",
+    });
+  const services = authModule.createServices(db, {});
+  for (const [name, { sessionId, secret }] of Object.entries(spare)) {
+    await services.sessions.commandHandler({
+      streamId: `auth.session-${sessionId}`,
+      command: {
+        type: "StartSession",
+        sessionId: sessionId as ReturnType<typeof id<"ses">>,
+        userId: id("usr", mover),
+        accountId: accounts.owner,
+        availableAccountIds: [accounts.owner, accounts.stranger, accounts.recovery],
+        authenticationMethod: "passkey",
+        expiresAt: ago(-day),
+        ...made[name as Spare],
+      },
+      context: {
+        tenantId: "tnt_identity",
+        audit: { performedByUserId: id("usr", mover), forAccountId: accounts.owner },
+      } as unknown as EventStoreContext,
+    });
+    await insert(db, "identity_session_tokens", {
+      session_id: sessionId,
+      token_hash: createHash("sha256").update(secret).digest("hex"),
+      expires_at: ago(-day),
+    });
+  }
+}
+
 export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
   const api = composeTypeScriptApi(urls);
   try {
     const db = api.pools.auth;
     for (const source of sources) await noteEvents(api.pools[source], source, noted + 1);
+    for (const name of ["auth", "marketplace"] as const)
+      await initializeConfigurationConsumer(api.pools[name], store(name));
     const { callers, tokens } = await seedCallers(db, api.pools.identity);
-    const agent = async (n: number, { authorization }: typeof manages, user: number, account_id: string) => {
+    const agent = async (
+      n: number,
+      { authorization }: typeof manages,
+      user: number,
+      account_id: string,
+      scopes: unknown = ["account:manage"],
+    ) => {
       const secret = authorization.slice("Bearer ".length);
       await insert(api.pools.identity, "identity_linked_platform_authorizations", {
         authorization_id: id("upa", n),
@@ -130,7 +277,7 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
         client_id: "parity-agent",
         user_id: id("usr", user),
         account_id,
-        scopes: ["account:manage"],
+        scopes,
         status: "active",
         access_token_hash: createHash("sha256").update(secret).digest("hex"),
         access_token_expires_at: ago(-hour),
@@ -138,10 +285,18 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
       });
       return secret;
     };
-    const agents = [await agent(90, manages, 1, accounts.owner), await agent(91, administers, 9, accounts.platform)];
+    const agents = [
+      await agent(90, manages, 1, accounts.owner),
+      await agent(91, administers, 9, accounts.platform),
+      await agent(92, oddly, 1, accounts.owner, oddScopes),
+      await agent(93, unscoped, 1, accounts.owner, { 0: "account:read" }),
+    ];
     await seedPeople(db);
     await seedSessions(db);
-    const secrets = [...tokens, ...agents, ...Object.values(invented), ...Object.values(credential)];
+    await seedSpares(db);
+    await seedCapabilities(db);
+    const spared = Object.values(spare).map(({ secret }) => secret);
+    const secrets = [...spared, ...tokens, ...agents, ...Object.values(invented), ...Object.values(credential)];
     return { callers, secrets };
   } finally {
     await api.close();

@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod records;
+pub mod sql;
 #[cfg(test)]
 mod tests;
 
@@ -22,7 +24,7 @@ pub(crate) const COUNTED: &str = "settlement.payout.monthly-request-counted";
 pub(crate) const RELEASED: &str = "settlement.payout.monthly-request-released";
 
 /// The only currency Settlement moves.
-pub(crate) const USD: &str = "usd";
+pub const USD: &str = "usd";
 const MS_PER_DAY: i64 = 86_400_000;
 /// How long a payout may keep being tried before a person is asked to look at it.
 const TRYING_MS: i64 = 60 * 60 * 1000;
@@ -38,8 +40,7 @@ pub struct Refused {
     pub why: &'static str,
 }
 
-#[cfg(any(test, feature = "native-postgres"))]
-pub(crate) const MISSING: Refused = Refused {
+pub const MISSING: Refused = Refused {
     code: "payout-missing",
     why: "Payout was not found.",
 };
@@ -52,7 +53,7 @@ pub(crate) const ANOTHER_PAYOUT: Refused = Refused {
     code: "another-payout",
     why: "This failure names another provider payout.",
 };
-pub(crate) const ANOTHER_COMPLETION: Refused = Refused {
+pub const ANOTHER_COMPLETION: Refused = Refused {
     code: "another-payout",
     why: "This completion names another provider payout.",
 };
@@ -261,17 +262,17 @@ impl Payout {
     /// `RecordPayoutProviderReferences` on an active payout. None when it says nothing new.
     pub fn referenced(
         &self,
-        transfer: &str,
+        transfer: Option<&str>,
         payout: Option<&str>,
         status: Option<&str>,
         at: &str,
     ) -> Option<Event> {
         let known =
             |new: Option<&str>, own: &Option<String>| new.is_none() || new == own.as_deref();
-        let told = known(Some(transfer), &self.transfer)
+        let told = known(transfer, &self.transfer)
             && known(payout, &self.payout)
             && known(status, &self.provider_status);
-        (!told).then(|| self.named(Some(transfer), payout, status, at))
+        (!told).then(|| self.named(transfer, payout, status, at))
     }
 
     /// What Stripe calls it.
@@ -324,7 +325,7 @@ impl Payout {
             let mut data = json!({
                 "payoutId": self.id,
                 "accountId": self.account,
-                "providerStatus": status,
+                "providerStatus": Some(status).filter(|status| !status.is_empty()),
                 "amount": self.requested,
                 "requestedAmount": self.requested,
                 "feeAmount": self.fee,
@@ -362,7 +363,7 @@ impl Payout {
         let mut data = json!({
             "payoutId": self.id,
             "failureReason": failure.reason,
-            "providerStatus": failure.status,
+            "providerStatus": Some(failure.status).filter(|status| !status.is_empty()),
             "providerFailureCode": failure.code,
             "providerFailureMessage": failure.message,
             "requestedAmount": self.requested,
@@ -475,6 +476,68 @@ pub struct Ledger {
     credited: bool,
 }
 
+/// What the entries of a wallet read so far say of one payout, for a caller that reads its events in pages.
+pub struct Tally {
+    payout: String,
+    /// The payout's debit and credit, and those of its fee, by the ids they are posted under.
+    named: [String; 4],
+    /// The cents of the first entry under each.
+    posted: [Option<i64>; 4],
+    wallet: Wallet,
+    held: i64,
+}
+
+impl Tally {
+    pub fn of(payout: &str) -> Self {
+        let entry = |kind| format!("led_payout{kind}_{payout}");
+        Self {
+            payout: payout.to_owned(),
+            named: ["", "_reversal", "_fee", "_fee_reversal"].map(entry),
+            posted: [None; 4],
+            wallet: Wallet::default(),
+            held: 0,
+        }
+    }
+
+    /// The next event of the wallet's stream.
+    pub fn apply(&mut self, kind: &str, payload: &Value) -> Result<(), Refused> {
+        self.wallet.apply(kind, payload).map_err(|_| WALLET)?;
+        if kind != wallet::POSTED {
+            return Ok(());
+        }
+        let of = |field| payload.get(field).and_then(Value::as_str);
+        let amount = of("amount").and_then(wallet::signed_cents);
+        let (Some(cents), Some(id), Some(direction)) =
+            (amount, of("ledgerEntryId"), of("direction"))
+        else {
+            return Err(WALLET);
+        };
+        if of("payoutId") == Some(&self.payout) {
+            self.held += match direction {
+                "debit" => cents,
+                "credit" => -cents,
+                _ => 0,
+            };
+        }
+        if let Some(at) = self.named.iter().position(|named| named == id) {
+            self.posted[at].get_or_insert(cents);
+        }
+        Ok(())
+    }
+
+    /// What they came to, once there are no more.
+    pub fn ledger(self) -> Ledger {
+        let [debit, credit, fee, fee_credit] = self.posted;
+        Ledger {
+            wallet: self.wallet,
+            held: self.held,
+            net: debit.filter(|_| credit.is_none()),
+            fee: fee.filter(|_| fee_credit.is_none()),
+            credited: credit.is_some(),
+        }
+    }
+}
+
 /// The credits that give a wallet its money back.
 pub struct Refund {
     pub events: Vec<Event>,
@@ -484,44 +547,11 @@ pub struct Refund {
 
 impl Ledger {
     pub fn read(history: &[Fact], payout: &str) -> Result<Self, Refused> {
-        let wallet = Wallet::fold(history).map_err(|_| WALLET)?;
-        let entries: Vec<_> = history
-            .iter()
-            .filter(|fact| fact.kind == wallet::POSTED)
-            .map(|fact| {
-                let of = |field| fact.payload.get(field).and_then(Value::as_str);
-                let cents = wallet::signed_cents(of("amount")?)?;
-                Some((
-                    of("ledgerEntryId")?,
-                    of("payoutId"),
-                    of("direction")?,
-                    cents,
-                ))
-            })
-            .collect::<Option<_>>()
-            .ok_or(WALLET)?;
-        let held = entries
-            .iter()
-            .filter(|(_, paid, ..)| *paid == Some(payout))
-            .map(|(_, _, direction, cents)| match *direction {
-                "debit" => *cents,
-                "credit" => -cents,
-                _ => 0,
-            })
-            .sum();
-        let posted = |kind: &str| {
-            let id = format!("led_payout{kind}_{payout}");
-            let found = entries.iter().find(|(entry, ..)| *entry == id);
-            found.map(|(.., cents)| *cents)
-        };
-        let due = |debit, credit| posted(debit).filter(|_| posted(credit).is_none());
-        Ok(Self {
-            held,
-            net: due("", "_reversal"),
-            fee: due("_fee", "_fee_reversal"),
-            credited: posted("_reversal").is_some(),
-            wallet,
-        })
+        let mut tally = Tally::of(payout);
+        for fact in history {
+            tally.apply(&fact.kind, &fact.payload)?;
+        }
+        Ok(tally.ledger())
     }
 
     /// Whether the wallet still pays for the payout, so that it may be sent.

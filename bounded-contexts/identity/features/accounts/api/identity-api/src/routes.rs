@@ -11,6 +11,7 @@ use crate::{
     consents, display, hub, invitations, memberships,
     owners::Kind,
     preferences, reports, user_commands, users,
+    wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Commits, Context, Failed,
@@ -29,6 +30,7 @@ const ACCOUNTS: &str = "/api/identity/accounts";
 const ACCOUNT: &str = "/api/identity/accounts/{id}";
 const SUSPEND: &str = "/api/identity/accounts/{id}/suspend";
 const REACTIVATE: &str = "/api/identity/accounts/{id}/reactivate";
+const CLOSE: &str = "/api/identity/accounts/{id}/close";
 const BADGES: &str = "/api/identity/accounts/{id}/badges";
 const BADGE: &str = "/api/identity/accounts/{id}/badges/{badgeKey}";
 const REPORTS: &str = "/api/identity/accounts/{accountId}/profile-reports";
@@ -188,6 +190,7 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, ACCOUNTS, MANAGE),
             command(Method::POST, SUSPEND, MANAGE),
             command(Method::POST, REACTIVATE, MANAGE),
+            command(Method::POST, CLOSE, MANAGE),
             command(Method::POST, BADGES, MANAGE),
             command(Method::DELETE, BADGE, MANAGE),
             command(Method::POST, USERS, SECURITY),
@@ -224,7 +227,7 @@ pub static CONTEXT: Context = Context {
             "identity-profile-redaction-reaction": "platform-operations" "v1";
         },
     },
-    reads: &[MARKETPLACE],
+    reads: &[MARKETPLACE, SETTLEMENT],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -232,6 +235,7 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     db: Pool,
     marketplace: Pool,
+    settlement: Pool,
 }
 
 impl Routes {
@@ -239,6 +243,7 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             marketplace: hosted.database(MARKETPLACE),
+            settlement: hosted.database(SETTLEMENT),
         }
     }
 }
@@ -370,11 +375,18 @@ impl Routes {
                 for_admin()?;
                 account_commands::create(&commands, &json_of(body).await?).await
             }
-            SUSPEND | REACTIVATE => {
+            SUSPEND | REACTIVATE | CLOSE => {
                 let id = account()?;
                 allowed(is_admin || caller.account_id == id)?;
                 let body = body.read().await?;
-                account_commands::enforce(&commands, id, path == SUSPEND, &body).await
+                match path {
+                    SUSPEND => account_commands::suspend(&commands, id, &body).await,
+                    REACTIVATE => account_commands::reactivate(&commands, id, &body).await,
+                    _ => {
+                        let settlement = &self.settlement;
+                        account_commands::close(&commands, settlement, id, is_admin, &body).await
+                    }
+                }
             }
             BADGES => {
                 let id = account()?;
@@ -590,6 +602,9 @@ mod tests {
     use http::{HeaderMap, StatusCode};
     use std::{collections::HashMap, time::Duration};
 
+    /// A reason for which an operator closes an account whatever its wallet holds.
+    const ENFORCED: &str = r#"{"reason":"payment-risk","reference":null}"#;
+
     /// What a read answers over a database that never does.
     async fn answered(path: &str, acting: Option<Acting>) -> Result<Answer, Failed> {
         asked(Method::GET, path, acting, |_| {}).await
@@ -611,7 +626,8 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = HashMap::from([NAME, MARKETPLACE].map(|name| (name, pool.clone())));
+        let databases =
+            HashMap::from([NAME, MARKETPLACE, SETTLEMENT].map(|name| (name, pool.clone())));
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));
         let caller = Caller {
             tenant_id: "tnt_1".into(),
@@ -1205,6 +1221,48 @@ mod tests {
             ),
             (
                 "POST",
+                "accounts/usr_1/close",
+                "owner",
+                UNREAD,
+                400,
+                "accountId must",
+            ),
+            (
+                "POST",
+                "accounts/acc_2/close",
+                "owner",
+                UNREAD,
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "accounts/acc_1/close",
+                "owner",
+                Ok(r#"{"reason":"issue-resolved","reference":null}"#),
+                400,
+                "invalid for this action",
+            ),
+            // Then what the wallet holds, which here nobody can say. An operator's reason does not wait for it, but
+            // a reason to close is no operator's from a member.
+            (
+                "POST",
+                "accounts/acc_1/close",
+                "owner",
+                Ok(ENFORCED),
+                503,
+                "account_close_wallet_unavailable",
+            ),
+            (
+                "POST",
+                "accounts/acc_2/close",
+                staff,
+                Ok(""),
+                503,
+                "account_close_wallet_unavailable",
+            ),
+            (
+                "POST",
                 "accounts/usr_1/badges",
                 "owner",
                 UNREAD,
@@ -1470,6 +1528,7 @@ mod tests {
             ),
             ("POST", "accounts/acc_1/suspend", "owner", ""),
             ("POST", "accounts/acc_2/reactivate", PLATFORM_ADMIN, "{}"),
+            ("POST", "accounts/acc_2/close", PLATFORM_ADMIN, ENFORCED),
             ("POST", "accounts/acc_2/badges", PLATFORM_ADMIN, "{"),
             (
                 "POST",
