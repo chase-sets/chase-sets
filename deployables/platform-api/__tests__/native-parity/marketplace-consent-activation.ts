@@ -208,6 +208,27 @@ export async function consentsActivated(bench: Bench) {
         await refused(bench, `${name}, ${door}`, code, send(bench, asked(one)), { ...conflict, door });
     });
   }
+  // Nothing is decided about a text whose history says what no command writes.
+  const [kind, told] = activated(text);
+  const other = "identity.terms-of-service-active-version";
+  const saying = (more: Row): Told => [kind, { ...told, activation: { ...(told?.activation as Row), ...more } }];
+  for (const [name, ...history] of [
+    ["another policy's text", ["registered", { policyKey: other, registration }]],
+    ["another policy's version", registered, [kind, { ...told, policyKey: other }]],
+    ["a version that says more", registered, saying({ note: 1 })],
+    ["a version without a document", registered, saying({ documentId: null })],
+    ["a version of no time", registered, saying({ activatedAt: "soon" })],
+    ["an event nobody knows", registered, ["parity", {}]],
+    ["a version before its text", activated(text)],
+  ] as const satisfies readonly (readonly [string, ...Told[]])[]) {
+    await only(bench, ...history);
+    await storing(bench, name, 0, async () => {
+      for (const door of ["front", "back"] as const) {
+        const status = { status: 503, door };
+        await refused(bench, `${name}, ${door}`, "activation_unavailable", send(bench, asked(one)), status);
+      }
+    });
+  }
   // A version without a number is no version to come after, and what is in force is told to buyers at once.
   await only(bench, ...ended);
   await put(bench, "the version that stays", 1, { activationCount: 2 }, "front", one);
