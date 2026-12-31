@@ -40,7 +40,7 @@ const created = "identity.api-key.created";
 const proved = "identity.api-key.verifier-recorded";
 
 type Said = Told &
-  Readonly<{ id?: string; version?: number; status?: string; secret?: string; secretState?: string; keyPrefix?: string }>;
+  Readonly<{ current?: Readonly<{ id: string }>; id?: string; version?: number; status?: string; secret?: string; secretState?: string; keyPrefix?: string }>;
 /** What is asked of each side, which may be about what that side made. */
 type Of = (side: Side) => string;
 
@@ -59,7 +59,7 @@ const hashed = (text: string) => createHash("sha256").update(text).digest("hex")
 const secretOf = (answer: Answer) => answer.json<Said>().secret ?? "";
 const idOf = (answer: Answer) => {
   const said = answer.json<Said>();
-  return said.id ?? (said.current as Readonly<{ id: string }>).id;
+  return said.id ?? said.current!.id;
 };
 
 type Row = Readonly<{ user_id: string; key_prefix: string; secret_hash: string }>;
