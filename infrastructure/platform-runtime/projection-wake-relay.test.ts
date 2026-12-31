@@ -1089,6 +1089,31 @@ describe("projection wake relay active runtime", () => {
     expect(controlPlane.advances).toMatchObject([{ sourceContextName: "checkout", lastFanOutPosition: "101" }]);
   });
 
+  it("reads a source's events without their payloads, which a wake does not carry", async () => {
+    const abortController = new AbortController();
+    const events = eventStoreWithRows([storedEvent({ position: "101", eventType: "CheckoutSessionCreated" })]);
+    const { store, inputs } = recordingWorkSignalStore();
+
+    const result = await runProjectionWakeRelayActiveSession({
+      workerId: "worker-a",
+      controlPlane: recordingRelayControlPlane(),
+      projectionInterestIndex: checkoutProjectionIndex({ eventTypes: ["CheckoutSessionCreated"] }),
+      workSignalStore: store,
+      sources: [{ sourceContextName: "checkout", eventStore: events }],
+      relayConfigs: checkoutRelayConfigs(),
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+      signal: abortController.signal,
+      observer: {
+        sourceCatchUpCompleted: () => abortController.abort(),
+      },
+    });
+
+    expect(result).toMatchObject({ status: "stopped", caughtUpEventCount: 1, cursorAdvanceCount: 1 });
+    expect(inputs).toHaveLength(1);
+    expect(events.reads.map((read) => [read?.limit, read?.omitPayloads])).toEqual([[100, true]]);
+  });
+
   it("treats stale out-of-order notifications as no-ops once the cursor has advanced past their positions", async () => {
     const abortController = new AbortController();
     const listener = new FakeRelayListenerClient();
@@ -1419,13 +1444,17 @@ function recordingRelayControlPlane(options: { rejectCursorAdvance?: boolean; mi
 }
 
 function eventStoreWithRows(rows: ReturnType<typeof storedEvent>[]) {
+  const reads: (Readonly<{ limit?: number; omitPayloads?: boolean | undefined }> | undefined)[] = [];
   return {
     rows,
+    reads,
     readAll: async (input?: {
       afterGlobalPosition?: ReturnType<typeof parseGlobalPosition>;
       streamPrefixes?: readonly string[];
       limit?: number;
+      omitPayloads?: boolean | undefined;
     }) => {
+      reads.push(input);
       const after = BigInt(input?.afterGlobalPosition ?? "0");
       const prefixes = input?.streamPrefixes ?? [];
       const limit = input?.limit ?? 500;

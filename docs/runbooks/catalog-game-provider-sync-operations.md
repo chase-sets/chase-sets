@@ -282,6 +282,7 @@ Pokemon Catalog sync draws from TCGdex; TCGplayer remains a Pokemon provider key
 
 Operator notes:
 
+- An import asks TCGdex for a set or card again when it answers 429, 502, 503, 504 or 520 to 524, or when the connection drops or times out: at most three more times, after about 1, 4 and 15 seconds, or after `Retry-After` up to 30 seconds. All pauses of one set together stay within two minutes. Every try counts as a request. After that the set fails and an operator can retry its unit. An import of a whole series or language reads the list of its sets before each set, by the same rule; if that list stays unavailable, the job fails. Any other refusal fails at once.
 - TCGdex public transport does not require credentials; TCGplayer needs none because its server transport is retired, under the shared credential posture above.
 - Because TCGplayer is shared with Magic, Yu-Gi-Oh!, One Piece, and Lorcana, do not use a broad TCGplayer enablement as proof that Pokemon TCGplayer units are approved; production Pokemon enablement must name the Pokemon unit/profile evidence, and the other domains' TCGplayer units must remain independently governed.
 - Only TCGdex and TCGplayer Pokemon image URI evidence may enter the shared importer/review surfaces, and only when the provider-data signoff covers image evidence for that source. Official Pokemon (pokemon.com) images remain comparison-only.
