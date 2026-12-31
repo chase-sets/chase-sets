@@ -91,10 +91,33 @@ const ucpOAuthAuthorizeIpRateLimiter = createAuthRateLimit("auth.ucp-oauth.autho
 });
 
 function publicOAuthRateLimitKey(request: Request) {
-  const key = publicClientRequestKey(request);
-  // The deployed ingress supplies a real client address. A direct local request has no
-  // trustworthy address; give it a private bucket rather than collapsing all callers into `local`.
-  return key === "local" ? `local:${randomUUID()}` : key;
+  return publicClientRequestKey(request);
+}
+
+function oauthRateLimitResponse(response: Response): Response {
+  if (response.status !== 429) return response;
+  return new Response(
+    JSON.stringify({
+      error: "temporarily_unavailable",
+      error_description: "Too many OAuth requests. Please retry after the rate-limit window.",
+    }),
+    {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": response.headers.get("Retry-After") ?? "60",
+      },
+    },
+  );
+}
+
+async function checkOAuthRateLimit(
+  limiter: ReturnType<typeof createAuthRateLimit>,
+  db: UcpOAuthAuthServices["db"],
+  request: Request,
+) {
+  const response = await limiter.check(db, publicOAuthRateLimitKey(request));
+  return response ? oauthRateLimitResponse(response) : null;
 }
 
 export const authUcpOAuthSchemaSql = `
@@ -337,10 +360,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   }
 
   app.post("/register", async (c) => {
-    const rateLimitResponse = await ucpOAuthRegistrationIpRateLimiter.check(
-      options.auth.db,
-      publicOAuthRateLimitKey(c.req.raw),
-    );
+    const rateLimitResponse = await checkOAuthRateLimit(ucpOAuthRegistrationIpRateLimiter, options.auth.db, c.req.raw);
     if (rateLimitResponse) return rateLimitResponse;
     const contentType = c.req.raw.headers.get("content-type") ?? "";
     if (!contentType.includes("application/json")) {
@@ -433,10 +453,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   });
 
   app.get("/authorize", async (c) => {
-    const rateLimitResponse = await ucpOAuthAuthorizeIpRateLimiter.check(
-      options.auth.db,
-      publicOAuthRateLimitKey(c.req.raw),
-    );
+    const rateLimitResponse = await checkOAuthRateLimit(ucpOAuthAuthorizeIpRateLimiter, options.auth.db, c.req.raw);
     if (rateLimitResponse) return rateLimitResponse;
     const url = new URL(c.req.url);
     const redirectUri = url.searchParams.get("redirect_uri")?.trim() ?? "";
@@ -542,6 +559,8 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   });
 
   app.get("/consent", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(ucpOAuthAuthorizeIpRateLimiter, options.auth.db, c.req.raw);
+    if (rateLimitResponse) return rateLimitResponse;
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
     const actor = await options.resolveActor(c.req.raw);
@@ -586,6 +605,8 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
   });
 
   app.post("/authorize", async (c) => {
+    const rateLimitResponse = await checkOAuthRateLimit(ucpOAuthAuthorizeIpRateLimiter, options.auth.db, c.req.raw);
+    if (rateLimitResponse) return rateLimitResponse;
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
     if (

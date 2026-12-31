@@ -3134,7 +3134,7 @@ async function consentFixture(redirectUri = "https://agent.example/callback") {
 }
 
 it("limits anonymous OAuth registrations by client address before storing a client", async () => {
-  const db = createAuthorizationCodeDb({ rateLimitAttempts: 11 });
+  const db = createAuthorizationCodeDb({ rateLimitAttempts: 121 });
   const base = createOAuthOptions();
   const options = createOAuthOptions({ auth: { ...base.auth, db } });
   const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
@@ -3146,6 +3146,11 @@ it("limits anonymous OAuth registrations by client address before storing a clie
   );
 
   expect(response.status).toBe(429);
+  await expect(response.json()).resolves.toEqual({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(response.headers.get("Retry-After")).toBeTruthy();
   expect(db.clients.size).toBe(0);
 });
 
@@ -3170,6 +3175,11 @@ it("limits OAuth authorization address resolution by client address", async () =
   );
 
   expect(response.status).toBe(429);
+  await expect(response.json()).resolves.toEqual({
+    error: "temporarily_unavailable",
+    error_description: expect.any(String),
+  });
+  expect(response.headers.get("Retry-After")).toBeTruthy();
   expect(fetchClientIdMetadata).not.toHaveBeenCalled();
 });
 
