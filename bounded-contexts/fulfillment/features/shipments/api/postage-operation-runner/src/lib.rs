@@ -1,8 +1,12 @@
-//! Fulfillment's two postage reconciliations as leased scheduled jobs.
+//! Fulfillment's three postage reconciliations as leased scheduled jobs.
 //!
 //! `fulfillment.postage-label-void-reconciliation` follows the voids of channel order
 //! labels that the carrier had not answered or decided, and gives a refunded label's
 //! postage back to the wallet that paid for it. It buys no label and starts no void.
+//!
+//! `fulfillment.channel-label-purchase-reconciliation` finishes the purchases of channel
+//! order labels and return labels: it charges what the carrier already sold, asks what
+//! became of the others and closes those nobody pays for. It buys no label either.
 //!
 //! `fulfillment.postage-operation-reconciliation` finishes the purchases and voids of
 //! shipments' own labels that their request left unfinished. It buys labels. See the
@@ -16,6 +20,7 @@ use serde_json::Value;
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod purchase;
 pub mod shipment;
 #[cfg(test)]
 mod tests;
