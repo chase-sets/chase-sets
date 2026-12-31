@@ -342,43 +342,6 @@ export type CatalogPrimaryWorkbenchProfileOptionQueryDetail = Readonly<{
   }>;
 }>;
 
-export type CatalogPrimaryWorkbenchProfileImportScopeControl = Readonly<{
-  scope: string;
-  label: string;
-  state: "selected" | "available" | "unavailable";
-  reason: string | null;
-  href: string | null;
-  importScope: string | null;
-  expectedObservationCount: number;
-  observedCount: number;
-  changedCount: number;
-  promotedCount: number;
-  rejectedCount: number;
-}>;
-
-export type CatalogPrimaryWorkbenchProfileMappingRow = Readonly<{
-  key: string;
-  label: string;
-  path: string;
-  summary: string;
-  owner: string | null;
-  redaction: string | null;
-  uses: readonly string[];
-  diagnostics: readonly Readonly<{
-    path: string;
-    diagnosticText: string;
-    severity: "error" | "warning";
-  }>[];
-  previewAvailable: boolean;
-  affordances: Readonly<{
-    duplicate: boolean;
-    reorder: boolean;
-    remove: boolean;
-    inlineDiagnostics: boolean;
-    longPathSafe: boolean;
-  }>;
-}>;
-
 export type CatalogPrimaryWorkbenchProfileSectionWorkspace = Readonly<{
   sectionKey: CatalogProviderProfileEditableSectionKey;
   displayName: string;
@@ -399,8 +362,6 @@ export type CatalogPrimaryWorkbenchProfileSectionWorkspace = Readonly<{
   sectionFingerprint: string;
   fields: readonly CatalogPrimaryWorkbenchProfileSectionField[];
   optionQueries: readonly CatalogPrimaryWorkbenchProfileOptionQueryDetail[];
-  importScopeControls: readonly CatalogPrimaryWorkbenchProfileImportScopeControl[];
-  mappingRows: readonly CatalogPrimaryWorkbenchProfileMappingRow[];
   diagnostics: readonly Readonly<{
     path: string;
     diagnosticText: string;
@@ -429,7 +390,6 @@ export type CatalogPrimaryWorkbenchProfileAuthoringReadModel = Readonly<{
   generatedAt: string;
   selectedProfile: CatalogPrimaryWorkbenchProfileOverview | null;
   activeProfile: CatalogPrimaryWorkbenchProfileOption | null;
-  availableProfiles: readonly CatalogPrimaryWorkbenchProfileOption[];
   returnToPrimaryHref: string;
   sectionGroups: readonly Readonly<{
     key: CatalogPrimaryWorkbenchProfileSectionGroupKey;
@@ -514,12 +474,6 @@ export function assertPrimaryWorkbenchProfileAuthoring(
     if (!Array.isArray(workspace.optionQueries)) {
       throw new Error(`Primary workbench profile section ${workspace.sectionKey} option-query details are required.`);
     }
-    if (!Array.isArray(workspace.importScopeControls)) {
-      throw new Error(`Primary workbench profile section ${workspace.sectionKey} import-scope controls are required.`);
-    }
-    if (!Array.isArray(workspace.mappingRows)) {
-      throw new Error(`Primary workbench profile section ${workspace.sectionKey} mapping rows are required.`);
-    }
     for (const optionQuery of workspace.optionQueries) {
       if (!optionQuery.queryKind || !optionQuery.displayName || !optionQuery.scope || !optionQuery.operation) {
         throw new Error(
@@ -534,30 +488,6 @@ export function assertPrimaryWorkbenchProfileAuthoring(
       if (!optionQuery.cacheState.label || !optionQuery.cacheState.description) {
         throw new Error(
           `Primary workbench profile section ${workspace.sectionKey} option-query cache state must be explainable.`,
-        );
-      }
-    }
-    for (const importScope of workspace.importScopeControls) {
-      if (!importScope.scope || !importScope.label) {
-        throw new Error(
-          `Primary workbench profile section ${workspace.sectionKey} import-scope controls must name the scope.`,
-        );
-      }
-      if (importScope.state === "unavailable" && !importScope.reason) {
-        throw new Error(
-          `Primary workbench profile section ${workspace.sectionKey} unavailable import scopes need a reason.`,
-        );
-      }
-    }
-    for (const mappingRow of workspace.mappingRows) {
-      if (!mappingRow.key || !mappingRow.label || !mappingRow.path || !mappingRow.summary) {
-        throw new Error(
-          `Primary workbench profile section ${workspace.sectionKey} mapping rows must expose row metadata.`,
-        );
-      }
-      if (!mappingRow.affordances.inlineDiagnostics || !mappingRow.affordances.longPathSafe) {
-        throw new Error(
-          `Primary workbench profile section ${workspace.sectionKey} mapping rows must support diagnostics and long paths.`,
         );
       }
     }
