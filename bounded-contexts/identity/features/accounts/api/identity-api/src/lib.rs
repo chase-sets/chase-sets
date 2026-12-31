@@ -7,7 +7,9 @@
 mod accepting;
 mod account_commands;
 mod accounts;
+mod address_checks;
 mod addresses;
+mod api_key_changes;
 mod api_keys;
 mod attempts;
 mod books;

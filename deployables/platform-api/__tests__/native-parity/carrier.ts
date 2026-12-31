@@ -7,8 +7,11 @@ export const carrierKey = "parity-carrier-account";
 /** What its reports are signed with. No log holds it either. */
 export const reportSecret = "parity-carrier-reports";
 
-/** What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, say how one stands, or take it back. */
-export type Act = "rate" | "buy" | "look" | "refund";
+/**
+ * What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, say how one stands, take
+ * it back, or say whether mail can be delivered to an address.
+ */
+export type Act = "rate" | "buy" | "look" | "refund" | "address";
 /** The mode of the account it is asked with, and what it says of all it sells. */
 export type Mode = "test" | "production";
 type Reply = Readonly<{
@@ -30,6 +33,7 @@ type Parcel = Readonly<{
   shipment?: Readonly<{ reference?: string; to_address?: Address; from_address?: Address }>;
   insurance?: string;
   rate?: Readonly<{ id?: string }>;
+  address?: Readonly<Record<string, unknown>>;
 }>;
 
 /** What it knows to do, by the method and what its address names. */
@@ -38,6 +42,7 @@ const acts: ReadonlyMap<string, Act> = new Map([
   ["GET one", "look"],
   ["POST buy", "buy"],
   ["POST refund", "refund"],
+  ["POST address", "address"],
 ]);
 const service = (name: string, rate: string) => ({
   id: `rate_${name}`,
@@ -74,6 +79,8 @@ export async function startCarrier(mode: Mode, isLive = false) {
   const twice: string[] = [];
   let script: Script = {};
   const usual = (act: Act, about: string, sent: Parcel | null) => {
+    if (act === "address")
+      return { ...sent?.address, mode, verifications: { delivery: { success: true, errors: [] } } };
     if (act === "rate") return { id: about, mode, rates: services };
     if (act === "look") {
       const refund_status = refunds.get(about) ?? null;
@@ -97,9 +104,10 @@ export async function startCarrier(mode: Mode, isLive = false) {
       const body = text ? (JSON.parse(text) as Parcel) : null;
       const path = /^\/v2\/shipments(?:\/([^/]+)(?:\/(buy|refund))?)?$/u.exec(request.url ?? "");
       const [, id, last = id === undefined ? "all" : "one"] = path ?? [];
+      const isAddress = request.url === "/v2/addresses";
       const authorization = `Basic ${Buffer.from(`${carrierKey}:`).toString("base64")}`;
       if (request.headers.authorization !== authorization) strangers.push(`${request.url}`);
-      const act = (path && acts.get(`${request.method} ${last}`)) ?? null;
+      const act = ((path || isAddress) && acts.get(`${request.method} ${isAddress ? "address" : last}`)) || null;
       let about = id ?? "";
       if (act === "rate") {
         const { to_address: to, from_address: from } = body?.shipment ?? {};

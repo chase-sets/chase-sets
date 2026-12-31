@@ -7,7 +7,7 @@ use crate::{
     attempts::Action, cohort, consents, fences, hub, invitations, memberships, owners, preferences,
     registering, registration_consent, reports, user_commands, users,
 };
-use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
+use chase_sets_api_mounts::{Access, PLATFORM_ADMIN, Waits};
 use http::Method;
 use serde_json::Value;
 
@@ -57,6 +57,11 @@ const HUB_RUNTIME: &str = include_str!("../../../../access-hub/api/runtime.ts");
 const HUB_QUERIES: &str = include_str!("../../../../access-hub/read-model/queries.ts");
 const CAPABILITY_ROUTES: &str = include_str!("../../../../account-capabilities/api/route.ts");
 const KEY_ROUTES: &str = include_str!("../../../../api-keys/api/route.ts");
+const KEY_STORE: &str = include_str!("../../../../api-keys/api/secret-store.ts");
+const KEY_ADAPTERS: &str = include_str!("../../../../api-keys/api/secret-adapters.ts");
+const DIGESTS: &str = include_str!("../../../../../support/runtime-support/secret-digests.ts");
+const KEY_DOMAIN: &str = include_str!("../../../../api-keys/domain/domain.ts");
+const TABLES: &str = include_str!("../../../../../support/runtime-support/schema.ts");
 const KEY_QUERIES: &str = include_str!("../../../../api-keys/read-model/queries.ts");
 const KEY_SCHEMA: &str = include_str!("../../../../api-keys/read-model/schema.ts");
 const CONSENT_ROUTES: &str = include_str!("../../../../consents/api/route.ts");
@@ -80,7 +85,6 @@ const INVITATION_ROUTES: &str = include_str!("../../../../invitations/api/route.
 const INVITATION_RUNTIME: &str = include_str!("../../../../invitations/api/runtime.ts");
 const INVITATION_DOMAIN: &str = include_str!("../../../../invitations/domain/domain.ts");
 const ACCEPTANCE: &str = include_str!("../../../../invitations/api/acceptance-operation.ts");
-const DIGESTS: &str = include_str!("../../../../../support/runtime-support/secret-digests.ts");
 const INVITATION_QUERIES: &str = include_str!("../../../../invitations/read-model/queries.ts");
 const INVITATION_SCHEMA: &str = include_str!("../../../../invitations/read-model/schema.ts");
 const MEMBERSHIP_ROUTES: &str = include_str!("../../../../memberships/api/route.ts");
@@ -97,6 +101,11 @@ const PREFERENCE_DOMAIN: &str = include_str!("../../../../preferences/domain/dom
 const PREFERENCE_QUERIES: &str = include_str!("../../../../preferences/read-model/queries.ts");
 const PREFERENCE_SCHEMA: &str = include_str!("../../../../preferences/read-model/schema.ts");
 const ADDRESS_ROUTES: &str = include_str!("../../../../shipping-addresses/api/route.ts");
+const ADDRESS_CHECK: &str =
+    include_str!("../../../../shipping-addresses/api/address-verification.ts");
+const ADDRESS_ERRORS: &str = include_str!("../../../../shipping-addresses/domain/errors.ts");
+const EASYPOST: &str =
+    include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
@@ -1214,6 +1223,78 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ADDRESS_ROUTES,
+            "type AddressBody =",
+            "function canAccessAccount(",
+            0xd44b_454b_6594_d4ef,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.post(\"/\",",
+            "\n  });\n",
+            0x5604_4aa4_685b_b1db,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.put(\"/:shippingAddressId\",",
+            "\n  });\n",
+            0xe872_d31b_6707_c284,
+        ),
+        (
+            ADDRESS_CHECK,
+            "export type AddressVerificationDecision =",
+            "",
+            0x90dc_1502_7545_058b,
+        ),
+        (
+            ADDRESS_ERRORS,
+            "export const SHIPPING_ADDRESS_REQUIRED_MESSAGES =",
+            "",
+            0xbdc3_505b_7073_1abe,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function normalizeOptionalText(",
+            "function activeAddresses(",
+            0xb122_0e0a_cf99_376c,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function requireAccount(",
+            "function newestActiveFallback(",
+            0x85e2_cad2_f254_473e,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "    case \"AddShippingAddress\": {\n",
+            "    case \"SetDefaultShippingAddress\": {\n",
+            0xcce2_360e_53f3_27f1,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"shipping-address-book\": {\n",
+            "\n    }\n",
+            0xf2d9_a7fa_71d4_6bd7,
+        ),
+        (
+            EASYPOST,
+            "function normalizeAddress(",
+            "\n}\n",
+            0x4b52_db99_4064_82b7,
+        ),
+        (
+            EASYPOST,
+            "function postageAddressFromEasyPost(",
+            "/** EasyPost's names, in lower case,",
+            0x364a_dc0c_d85c_eb7b,
+        ),
+        (
+            EASYPOST,
+            "    async verifyAddress(request) {",
+            "\n    },\n",
+            0xad92_1eab_62b5_39c6,
+        ),
+        (
+            ADDRESS_ROUTES,
             "function accountIdParam(",
             "\n}\n",
             0x691e_a137_2182_d940,
@@ -1728,6 +1809,72 @@ fn the_typescript_is_the_one_this_follows() {
             "    case \"ExpireInvitation\":\n",
             0x456f_06e8_3b2a_068b,
         ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xb177_a24a_723c_8084,
+        ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/:id/rotate\", async (c) => {",
+            "\n  });\n",
+            0xc88c_596a_8d9b_c7eb,
+        ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/:id/revoke\", async (c) => {",
+            "\n  });\n",
+            0x843b_6004_58f9_28c0,
+        ),
+        (
+            KEY_STORE,
+            "export async function upsertApiKeySecret(",
+            "",
+            0x2a08_a2ad_ffa5_62c3,
+        ),
+        (
+            KEY_ADAPTERS,
+            "export function createIdentitySecretAdapters(",
+            "",
+            0x299a_c610_27a4_3c72,
+        ),
+        (
+            DIGESTS,
+            "function isSha256HexDigest(",
+            "",
+            0x6e38_92dc_dce9_47a9,
+        ),
+        (
+            KEY_DOMAIN,
+            "export const initialApiKeyState:",
+            "\n};\n",
+            0xcdc6_1abf_5ed3_a764,
+        ),
+        (
+            KEY_DOMAIN,
+            "export const decideApiKey:",
+            "",
+            0x7a55_9ddf_2f4a_104f,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"api-key\":\n      if (request.action",
+            "      break;\n",
+            0xa494_05a2_7866_9f58,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.api-key.created\": object({",
+            "\n  \"identity.invitation.created\"",
+            0x0463_6e36_999e_bb92,
+        ),
+        (
+            TABLES,
+            "CREATE TABLE IF NOT EXISTS identity_api_key_secrets (",
+            ";",
+            0xbea9_6f3a_dffb_b04c,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1742,21 +1889,17 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, about credentials, what a provider is asked for, or proved from streams and what this release was built or deployed with.
-const LEFT: [&str; 33] = [
+/// Between services, about credentials, or proved from streams and what this release was built or deployed with.
+const LEFT: [&str; 28] = [
     "GET /api/identity/account-capabilities/{accountId}/{capabilityKey}",
     "GET /api/identity/consents/terms-of-service",
     "GET /api/identity/internal/auth/registration-consent",
     "GET /api/identity/internal/auth/users/{id}/contact-proof",
     "POST /api/identity/account-capabilities/grant",
     "POST /api/identity/account-capabilities/revoke",
-    "POST /api/identity/accounts/{accountId}/shipping-addresses",
     "POST /api/identity/admin/consents/{policyKey}/activate",
     "POST /api/identity/admin/consents/{policyKey}/deactivate",
-    "POST /api/identity/api-keys",
     "POST /api/identity/api-keys/resolve",
-    "POST /api/identity/api-keys/{id}/revoke",
-    "POST /api/identity/api-keys/{id}/rotate",
     "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/internal/auth/guest-accounts",
     "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
@@ -1775,7 +1918,6 @@ const LEFT: [&str; 33] = [
     "POST /api/identity/internal/auth/users/{id}/phone-verification",
     "POST /api/identity/internal/auth/users/{id}/sms-code",
     "POST /api/identity/internal/auth/users/{id}/social-login-link",
-    "PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}",
     "PUT /api/identity/preferences",
 ];
 
@@ -1866,16 +2008,8 @@ fn every_route_is_here_or_left_on_purpose() {
 /// Every change is made here, with a key or without. What came of one with a key is looked up where it was made.
 #[test]
 fn every_change_is_made_and_looked_up_in_one_place() {
-    let mut looked_up = Vec::new();
-    for relayed in CONTEXT.mount.relayed {
-        let Some(Asked::Query("action", action)) = relayed.asked else {
-            panic!("{relayed:?}");
-        };
-        let path = "/api/identity/account-management/attempts";
-        assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
-        looked_up.push(action);
-    }
-    looked_up.extend(Action::ALL.map(Action::name));
+    assert!(CONTEXT.mount.relayed.is_empty());
+    let mut looked_up = Action::ALL.map(Action::name);
     let fields = part(
         ATTEMPT_CONTRACT,
         "export const actionFields = {\n",
@@ -1891,7 +2025,7 @@ fn every_change_is_made_and_looked_up_in_one_place() {
         .collect();
     known.sort_unstable();
     looked_up.sort_unstable();
-    assert_eq!(looked_up, known);
+    assert_eq!(looked_up[..], known);
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -1975,7 +2109,7 @@ fn every_column_is_told_or_kept_back_on_purpose() {
 }
 
 /// The columns of a key are all that is told of one, and an event of the hub is known by its name, whom and
-/// when. No statement here gets to what proves a key.
+/// when. No statement of these reads gets to what proves a key.
 #[test]
 fn what_proves_a_key_is_never_read() {
     assert_eq!(
@@ -2099,6 +2233,7 @@ fn a_caller_reads_the_same_words() {
         ("accounts.api.route.account.not.found", accounts::NOT_FOUND),
         ("apiKeys.api.route.forbidden", FORBIDDEN),
         ("apiKeys.api.route.api.key.not.found", api_keys::NOT_FOUND),
+        ("apiKeys.api.route.user.not.found", users::NOT_FOUND),
         ("consents.api.route.authentication.required", SIGNED_OUT),
         ("invitations.api.route.forbidden", FORBIDDEN),
         (
@@ -2130,6 +2265,10 @@ fn a_caller_reads_the_same_words() {
         ),
         ("preferences.api.route.authentication.required", SIGNED_OUT),
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),
+        (
+            "shippingAddresses.api.route.address.standardization.suggested",
+            addresses::SUGGESTED,
+        ),
         ("users.api.route.forbidden", FORBIDDEN),
         ("users.api.route.user.not.found", users::NOT_FOUND),
         (

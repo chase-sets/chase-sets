@@ -1,4 +1,5 @@
 import type { Subject } from "./bench";
+import { carrierKey } from "./carrier";
 import { seedIdentity } from "./identity-fixtures";
 
 /** What it takes to close, at its source and where it was given, a grant that rests on a membership. */
@@ -23,10 +24,21 @@ export const identity: Subject = {
         event_projection_recovery_markers, event_subscription_applications, event_subscription_checkpoints`,
       "SELECT, UPDATE ON event_projection_group_generations, event_projection_group_revisions",
       "SELECT, INSERT ON identity_account_profile_report_attempts",
+      "SELECT, INSERT, UPDATE, DELETE ON identity_api_key_secrets",
       ...closing,
     ],
     marketplace: closing,
     settlement: ["SELECT ON event_store_events, settlement_wallet_funding_kept_facts"],
   },
   seed: seedIdentity,
+};
+
+/** The same with an account at the carrier, which is asked about addresses. */
+export const identityAddresses: Subject = {
+  ...identity,
+  carrier: "test",
+  seed: async (urls) => {
+    const { callers, secrets } = await seedIdentity(urls);
+    return { callers, secrets: [...secrets, carrierKey] };
+  },
 };

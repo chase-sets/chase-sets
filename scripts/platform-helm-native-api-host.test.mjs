@@ -93,8 +93,8 @@ const crates = {
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 /**
- * The account that labels are bought with, and what its reports are signed with. Without its key the host leaves both to
- * the TypeScript API.
+ * The account that labels are bought and addresses checked with, and what its reports are signed with. Without its key
+ * the host leaves all of it to the TypeScript API.
  */
 const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "EASYPOST_WEBHOOK_SECRET"];
 /**

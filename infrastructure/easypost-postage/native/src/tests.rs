@@ -694,7 +694,7 @@ fn cents_round_as_the_incumbent_rounds() {
 
 #[test]
 fn a_key_goes_only_to_an_https_address_or_this_machine() {
-    let base = |text| address(text);
+    let base = |text| base_address(text);
     assert_eq!(base(LIVE).as_deref(), Some(LIVE));
     assert_eq!(
         base("https://a.test/v2/").as_deref(),

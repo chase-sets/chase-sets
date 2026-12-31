@@ -2,7 +2,7 @@
 //! mounts.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
+    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts, addresses, api_key_changes, api_keys,
     attempts::{Action, Key},
     changes::{self, Changes, Outcome},
     closing::MARKETPLACE,
@@ -14,10 +14,11 @@ use crate::{
     wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Commits, Context, Failed,
-    Hosted, Mount, Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
+    Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::{Pool, Trace};
+use chase_sets_easypost::{EasyPost, Mode};
+use chase_sets_event_store::{Pool, Trace, room::changes_only_databases};
 use http::{Method, StatusCode};
 use serde_json::json;
 use std::sync::Arc;
@@ -35,6 +36,7 @@ const BADGES: &str = "/api/identity/accounts/{id}/badges";
 const BADGE: &str = "/api/identity/accounts/{id}/badges/{badgeKey}";
 const REPORTS: &str = "/api/identity/accounts/{accountId}/profile-reports";
 const ADDRESSES: &str = "/api/identity/accounts/{accountId}/shipping-addresses";
+const PLACE: &str = "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}";
 const USE: &str =
     "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default";
 const ARCHIVE: &str =
@@ -59,6 +61,8 @@ const CANCEL: &str = "/api/identity/invitations/{id}/cancel";
 const DECLINE: &str = "/api/identity/invitations/{id}/decline";
 const KEYS: &str = "/api/identity/api-keys";
 const KEY: &str = "/api/identity/api-keys/{id}";
+const ROTATE_KEY: &str = "/api/identity/api-keys/{id}/rotate";
+const REVOKE_KEY: &str = "/api/identity/api-keys/{id}/revoke";
 const HUB: &str = "/api/identity/access-hub";
 const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
 const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
@@ -87,15 +91,6 @@ const fn rule(method: Method, path: &'static str, access: Access, waits: Waits) 
             forbidden: Some(FORBIDDEN),
         },
         waits,
-    }
-}
-
-/// What came of a change that the TypeScript API makes.
-const fn look(action: &'static str) -> Relayed {
-    Relayed {
-        method: Method::GET,
-        path: ATTEMPTS,
-        asked: Some(Asked::Query("action", action)),
     }
 }
 
@@ -183,6 +178,8 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, REVOKE, INVITE),
             command(Method::POST, REINSTATE, INVITE),
             command(Method::PUT, ACCOUNT, MANAGE),
+            command(Method::POST, ADDRESSES, MANAGE),
+            command(Method::PUT, PLACE, MANAGE),
             command(Method::POST, USE, MANAGE),
             command(Method::POST, ARCHIVE, MANAGE),
             command(Method::POST, WITHDRAW, Access::SignedIn),
@@ -202,14 +199,11 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, REACTIVATE_USER, SECURITY),
             command(Method::POST, MEMBERSHIPS, INVITE),
             command(Method::POST, DECLINE, INVITE),
+            command(Method::POST, KEYS, SECURITY),
+            command(Method::POST, ROTATE_KEY, SECURITY),
+            command(Method::POST, REVOKE_KEY, SECURITY),
         ],
-        relayed: &[
-            look("create"),
-            look("update"),
-            look("create-api-key"),
-            look("rotate-api-key"),
-            look("revoke-api-key"),
-        ],
+        relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "identity-account-projection": "identity" "v1";
@@ -228,14 +222,34 @@ pub static CONTEXT: Context = Context {
         },
     },
     reads: &[MARKETPLACE, SETTLEMENT],
-    settings: &[],
+    settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
+
+/// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
+const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
+const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
+const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+
+const fn optional(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
+    }
+}
+
+/// The account the environment names, or None where it names none that can be used.
+fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost> {
+    let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
+    EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
+}
 
 struct Routes {
     db: Pool,
     marketplace: Pool,
     settlement: Pool,
+    /// Who knows whether mail can be delivered to an address, where this host may ask.
+    easypost: Option<EasyPost>,
 }
 
 impl Routes {
@@ -244,6 +258,7 @@ impl Routes {
             db: hosted.database(NAME),
             marketplace: hosted.database(MARKETPLACE),
             settlement: hosted.database(SETTLEMENT),
+            easypost: account(|setting| hosted.setting(setting.name)),
         }
     }
 }
@@ -278,6 +293,11 @@ impl Routes {
         }
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
         if rule.method != Method::GET {
+            // The TypeScript API may take the request as long as nothing is stored. That it then asks about the
+            // address again does no harm.
+            if [ADDRESSES, PLACE].contains(&rule.path) {
+                changes_only_databases();
+            }
             let action = takes_a_key(rule.path).filter(|_| call.headers.contains_key(KEYED));
             if let Some(action) = action {
                 return self.change(action, call, &acting).await;
@@ -334,6 +354,10 @@ impl Routes {
                 Ok(body) => body,
                 Err(refused) => return Ok(refused),
             };
+            // Where nobody can be asked about an address, the TypeScript API takes the request.
+            if action.says_where() && self.easypost.is_none() {
+                return Ok(Answer::relayed());
+            }
             coerce::parse(&body).ok_or_else(|| Failed("a body that is not JSON".into()))?
         };
         let target = match target {
@@ -413,6 +437,19 @@ impl Routes {
                 allowed(is_admin || caller.account_id == id)?;
                 account_commands::rename(&commands, id, &body).await
             }
+            ADDRESSES | PLACE => {
+                let id = crate::id(params.get("accountId"), "acc", "accountId")?;
+                allowed(is_admin || caller.account_id == id)?;
+                let body = body.read().await?;
+                let Some(easypost) = &self.easypost else {
+                    return Ok(Answer::relayed());
+                };
+                let body = coerce::parse(&body);
+                let body = body.ok_or_else(|| Failed("a body that is not JSON".into()))?;
+                let address = (path == PLACE).then(|| params.get("shippingAddressId"));
+                let address = address.map(|address| crate::id(address, "adr", "shippingAddressId"));
+                addresses::keep(&commands, easypost, id, address.transpose()?, &body).await
+            }
             USE | ARCHIVE => {
                 let id = crate::id(params.get("accountId"), "acc", "accountId")?;
                 allowed(is_admin || caller.account_id == id)?;
@@ -477,6 +514,19 @@ impl Routes {
                 let id = invitation()?;
                 invitations::decline(&commands, &caller.account_id, is_admin, id).await
             }
+            KEYS => {
+                let body = json_of(body).await?;
+                api_key_changes::create(&commands, &caller.user_id, is_admin, &body).await
+            }
+            ROTATE_KEY | REVOKE_KEY => {
+                let id = crate::id(params.get("id"), "key", "apiKeyId")?;
+                let user = &caller.user_id;
+                if path == ROTATE_KEY {
+                    api_key_changes::rotate(&commands, user, is_admin, id).await
+                } else {
+                    api_key_changes::revoke(&commands, user, is_admin, id).await
+                }
+            }
             _ => Err(unhandled().into()),
         }
     }
@@ -526,7 +576,8 @@ impl Routes {
         acting: Option<&'a Acting>,
         trace: Option<Trace>,
     ) -> Changes<'a> {
-        Changes::by(&self.db, &self.marketplace, caller, acting, trace)
+        let easypost = self.easypost.as_ref();
+        Changes::by(&self.db, &self.marketplace, easypost, caller, acting, trace)
     }
 
     fn commands<'a>(
@@ -555,8 +606,13 @@ fn takes_a_key(path: &str) -> Option<Action> {
         REVOKE => Action::Revoke,
         REINSTATE => Action::Reinstate,
         ACCOUNT => Action::UpdateProfile,
+        ADDRESSES => Action::CreateAddress,
+        PLACE => Action::UpdateAddress,
         USE => Action::UseAddress,
         ARCHIVE => Action::ArchiveAddress,
+        KEYS => Action::CreateApiKey,
+        ROTATE_KEY => Action::RotateApiKey,
+        REVOKE_KEY => Action::RevokeApiKey,
         _ => return None,
     })
 }
@@ -576,7 +632,7 @@ fn target<'a>(
     if action.kind() == Kind::Book {
         let account = crate::id(params.get("accountId"), "acc", "accountId")?;
         return if account == caller.account_id {
-            Ok(Some(params.get("shippingAddressId")))
+            Ok(action.of().map(|_| params.get("shippingAddressId")))
         } else {
             Err(crate::forbidden())
         };
@@ -1479,6 +1535,41 @@ mod tests {
                 400,
                 "invitationId must",
             ),
+            // The body, whose key it is to be, then who asks. A key has only its id to be looked at.
+            ("POST", "api-keys", "owner", UNREAD, 413, LARGE),
+            ("POST", "api-keys", "owner", Ok("[]"), 400, "userId must"),
+            (
+                "POST",
+                "api-keys",
+                staff,
+                Ok(r#"{"userId":"acc_1"}"#),
+                400,
+                "userId must",
+            ),
+            (
+                "POST",
+                "api-keys",
+                "owner",
+                Ok(r#"{"userId":"usr_2"}"#),
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "api-keys/usr_1/rotate",
+                "owner",
+                UNREAD,
+                400,
+                "apiKeyId must",
+            ),
+            (
+                "POST",
+                "api-keys/usr_1/revoke",
+                staff,
+                UNREAD,
+                400,
+                "apiKeyId must",
+            ),
         ] {
             let method: Method = method.parse().unwrap();
             let path = format!("/api/identity/{path}");
@@ -1572,6 +1663,10 @@ mod tests {
             ("POST", "users/usr_2/reactivate", PLATFORM_ADMIN, ""),
             ("POST", "memberships", "owner", granted),
             ("POST", "invitations/ivt_1/decline", "owner", ""),
+            ("POST", "api-keys", "owner", r#"{"userId":"usr_1"}"#),
+            ("POST", "api-keys", PLATFORM_ADMIN, r#"{"userId":"usr_2"}"#),
+            ("POST", "api-keys/key_1/rotate", "owner", "{"),
+            ("POST", "api-keys/key_1/revoke", "owner", "{"),
         ] {
             let method: Method = method.parse().unwrap();
             let path = format!("/api/identity/{path}");
@@ -1620,13 +1715,27 @@ mod tests {
             ("action=cancel-invitation", KEY),
             ("action=withdraw", KEY),
             ("action=withdraw&target=usr_1", KEY),
+            ("action=create-api-key&target=key_1", KEY),
+            ("action=rotate-api-key", KEY),
+            ("action=revoke-api-key&target=usr_1", KEY),
         ] {
             let told = look(query, key).await;
             assert_eq!(told, (200, true, nothing.into()), "{query}");
         }
         // Whether it was theirs to do depends on whose it was.
-        let told = look("action=withdraw&target=cns_1", KEY).await;
-        assert_eq!(told, (200, true, unknown.into()));
+        for asked in [
+            "action=withdraw&target=cns_1",
+            "action=create-api-key",
+            "action=create-api-key&target=",
+            "action=rotate-api-key&target=key_1",
+            "action=revoke-api-key&target=key_1",
+        ] {
+            assert_eq!(
+                look(asked, KEY).await,
+                (200, true, unknown.into()),
+                "{asked}"
+            );
+        }
     }
 
     async fn posted(
@@ -1670,6 +1779,27 @@ mod tests {
             let path = format!("{CONSENTS}/{id}/withdraw");
             let told = posted(&path, key, UNREAD).await;
             assert_eq!(told, (status, is_uncached, text.into()), "{id} {key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_of_a_program_is_asked_for_in_the_order_the_typescript_looks() {
+        const UNREAD: Result<&str, Unread> = Err(Unread::TooLarge);
+        const GOOD: &str = r#"{"userId":"usr_1","name":"x"}"#;
+        for (path, key, body, status, text) in [
+            ("", "", UNREAD, 413, "payload_too_large"),
+            ("", "usr_1", Ok("[]"), 400, "interruption-safe"),
+            ("", KEY, Ok("[]"), 400, "validation-failed"),
+            ("", KEY, Ok(GOOD), 503, "INDETERMINATE"),
+            ("/usr_1/rotate", "", UNREAD, 400, "apiKeyId must"),
+            ("/key_1/rotate", "", UNREAD, 400, "interruption-safe"),
+            ("/key_1/rotate", KEY, UNREAD, 503, "INDETERMINATE"),
+            ("/usr_1/revoke", KEY, UNREAD, 400, "apiKeyId must"),
+            ("/key_1/revoke", KEY, UNREAD, 503, "INDETERMINATE"),
+        ] {
+            let (found, _, told) = posted(&format!("{KEYS}{path}"), key, body).await;
+            assert_eq!(found, status, "{path} {text}");
+            assert!(told.contains(text), "{path} {text}");
         }
     }
 
