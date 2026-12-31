@@ -2011,7 +2011,7 @@ spec:
     // A bulk promotion brought the worker close to 1 GiB. Its limit must still leave its node some memory.
     const expectedLimits = {
       "platform-api": { cpu: "1", memory: "1Gi" },
-      "platform-worker": { cpu: "1", memory: "1536Mi" },
+      "platform-worker": { cpu: "1500m", memory: "1536Mi" },
     };
 
     expect(production.components, "production overlay must carry per-component resources").toBeDefined();
