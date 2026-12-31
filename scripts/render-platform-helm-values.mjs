@@ -701,6 +701,12 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  identity: [
+    "CHASE_SETS_DEPLOYMENT_INSTANCE",
+    "CHASE_SETS_IMPLEMENTATION_SHA",
+    "CHASE_SETS_TRUST_FORWARDED_HEADERS",
+    "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON",
+  ],
   ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };

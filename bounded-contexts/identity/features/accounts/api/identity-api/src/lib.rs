@@ -6,11 +6,13 @@
 
 mod account_commands;
 mod accounts;
+mod activation;
 mod addresses;
 mod api_key_changes;
 mod api_keys;
 mod attempts;
 mod books;
+mod capabilities;
 mod changes;
 mod closing;
 mod cohort;
@@ -28,6 +30,7 @@ mod members;
 mod memberships;
 mod names;
 mod owners;
+mod preference_changes;
 mod preferences;
 mod reports;
 mod routes;
@@ -96,6 +99,13 @@ fn id<'a>(given: &'a str, prefix: &str, field: &str) -> Result<&'a str, Answer> 
         "validation_failed",
         &message,
     ))
+}
+
+/// `sha256:` and a digest, as texts and settings are named by one.
+fn is_fingerprint(text: &str) -> bool {
+    let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    let digest = text.strip_prefix("sha256:");
+    digest.is_some_and(|digest| digest.len() == 64 && digest.bytes().all(is_digit))
 }
 
 /// A text that is there and not empty.

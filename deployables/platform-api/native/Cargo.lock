@@ -793,6 +793,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-identity-account-state",
  "chase-sets-owner-writes",
+ "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "chase-sets-settlement-fulfillment-source-runner",
