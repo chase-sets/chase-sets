@@ -6704,14 +6704,14 @@ cat "$GITHUB_OUTPUT"`,
     const mib = (size) => Number(/^(\d+)(?:m|MiB|MB)$/.exec(size)[1]);
     expect(observabilityVariables).toContain('default     = "s-2vcpu-4gb"');
     expect(Object.values(services).reduce((sum, service) => sum + mib(service.mem_limit), 0)).toBeLessThanOrEqual(3072);
-    for (const name of ["prometheus", "loki", "tempo"]) {
+    for (const name of ["prometheus", "loki", "tempo", "otel-collector"]) {
       expect(mib(services[name].environment.GOMEMLIMIT), name).toBeLessThan(mib(services[name].mem_limit));
     }
     expect(mib(parse(observabilityLokiConfig).ingester.wal.replay_memory_ceiling)).toBeLessThan(
       mib(services.loki.environment.GOMEMLIMIT),
     );
     expect(parse(observabilityCollectorTemplate).processors.memory_limiter.limit_mib).toBeLessThan(
-      mib(services["otel-collector"].mem_limit),
+      mib(services["otel-collector"].environment.GOMEMLIMIT),
     );
   });
 

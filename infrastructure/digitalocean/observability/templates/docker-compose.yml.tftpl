@@ -1,6 +1,6 @@
 # The host has 4 GB and no swap. The limits add up to 3 GiB, so a container that runs out of memory is
-# restarted alone and the host keeps the rest. GOMEMLIMIT makes the Go services collect garbage before
-# they reach their limit; the collector has its own memory_limiter.
+# restarted alone and the host keeps the rest. GOMEMLIMIT makes a Go service collect garbage before it
+# reaches its limit.
 services:
   caddy:
     image: $${CADDY_IMAGE}
@@ -109,6 +109,8 @@ services:
     image: $${OTEL_COLLECTOR_IMAGE}
     restart: unless-stopped
     mem_limit: 384m
+    environment:
+      GOMEMLIMIT: 300MiB
     command: ["--config=/etc/otelcol-contrib/config.yml"]
     depends_on:
       - prometheus
