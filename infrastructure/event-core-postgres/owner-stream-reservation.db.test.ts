@@ -7,11 +7,12 @@ import { createPgPool } from "./pool";
 import { eventCorePostgresSchemaSql } from "./schema";
 import { createPostgresEventStore } from "./event-store";
 import { initializeConfigurationConsumer } from "./configuration-epoch";
-import { withPgTransaction, type PgTransactionalPool, type PgPoolClient } from "./types";
+import { isPgCommitOutcomeUnknown, withPgTransaction, type PgTransactionalPool, type PgPoolClient } from "./types";
 import {
   applyOwnerStreamInvalidationInTransaction,
   beginOwnerStreamInvalidationInTransaction,
   createPostgresOwnerStreamReservationStore,
+  releaseSettledReservations,
   type PostgresOwnerStreamReservationStoreConfig,
 } from "./owner-stream-reservation";
 
@@ -165,6 +166,119 @@ describeDb("owner-stream reservations across separate real owner and consumer da
     await s.openRequestTerminal(binding(r));
     return binding(r);
   }
+
+  it("releases what final and overdue requests reserved, and nothing that is still in use", async () => {
+    const s = store();
+    const soon = new Date(Date.now() + 60_000).toISOString();
+    const place = async (id: string, overrides: Partial<ReserveOwnerStreamInput> = {}, deadline = soon) => {
+      const r = reservation(id, { operationId: id, consumer: { ...consumer, requestId: id }, ...overrides });
+      await s.reserve(r);
+      return { ...binding(r), preparationDeadline: deadline };
+    };
+    const committed = await place("committed");
+    await s.openRequestTerminal(committed);
+    await createPostgresEventStore({ pool: consumerPool }).appendToStreams!([append(committed)]);
+    await s.abortRequestTerminal(await place("aborted"));
+    await s.openRequestTerminal(await place("under-way"));
+    await s.openRequestTerminal(await place("overdue", {}, "2000-01-01T00:00:00.000Z"));
+    await s.openRequestTerminal(await place("own", {}, "2000-01-01T00:00:00.000Z"));
+    await place("without-terminal");
+    await s.abortRequestTerminal(await place("other-purpose", { purpose: "another" }));
+    await s.abortRequestTerminal(await place("other-resource", { resourceKey: "stock-2" }));
+    // Its terminal is final but names another reservation.
+    await s.abortRequestTerminal({
+      ...binding(reservation("someone", { consumer: { ...consumer, requestId: "foreign" } })),
+    });
+    await place("foreign");
+
+    const input = {
+      resourceKey: "stock-1",
+      purpose: "activation",
+      consumerStoreId: "consumer",
+      exceptRequestId: "own",
+    };
+    for (let pass = 0; pass < 2; pass += 1) {
+      await releaseSettledReservations({ ownerPool, consumerPool }, input);
+      expect(
+        (
+          await ownerPool.query(
+            "SELECT reservation_id AS id, release_status AS released FROM event_owner_stream_reservations ORDER BY 1",
+          )
+        ).rows,
+      ).toEqual([
+        { id: "aborted", released: "ABORTED" },
+        { id: "committed", released: "COMMITTED" },
+        { id: "foreign", released: null },
+        { id: "other-purpose", released: null },
+        { id: "other-resource", released: null },
+        { id: "overdue", released: "ABORTED" },
+        { id: "own", released: null },
+        { id: "under-way", released: null },
+        { id: "without-terminal", released: null },
+      ]);
+    }
+    expect(
+      (
+        await consumerPool.query(
+          "SELECT status FROM event_request_terminals WHERE request_id IN ('overdue', 'own') ORDER BY request_id",
+        )
+      ).rows,
+    ).toEqual([{ status: "ABORTED" }, { status: "OPEN" }]);
+  });
+
+  it("keeps what is reserved when the requests' store cannot be asked", async () => {
+    const s = store();
+    await s.abortRequestTerminal(await prepare(s));
+    const down: PgTransactionalPool = {
+      query: consumerPool.query.bind(consumerPool),
+      connect: async () => Promise.reject(new Error("down")),
+    };
+    await expect(
+      releaseSettledReservations(
+        { ownerPool, consumerPool: down },
+        { resourceKey: "stock-1", purpose: "activation", consumerStoreId: "consumer", exceptRequestId: "own" },
+      ),
+    ).rejects.toThrow("down");
+    expect((await s.getReservation("reservation-1"))?.status).toBe("OPEN");
+  });
+
+  it("says when an append may have been stored although its COMMIT failed", async () => {
+    const failing = (error: unknown) =>
+      wrap(consumerPool, (client) => ({
+        release: client.release.bind(client),
+        query: async <Row = Record<string, unknown>>(sql: string, values?: readonly unknown[]) => {
+          if (sql === "COMMIT") {
+            await client.query(sql);
+            throw error;
+          }
+          return client.query<Row>(sql, values);
+        },
+      }));
+    let stream = 0;
+    const appendWith = (error: unknown) =>
+      createPostgresEventStore({ pool: failing(error) }).appendToStreams!([
+        { ...append(undefined, `test.commit-${(stream += 1)}`), events: [] },
+      ]).then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+    for (const lost of [
+      new Error("Connection terminated unexpectedly"),
+      Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+    ]) {
+      const thrown = await appendWith(lost);
+      expect(thrown).toMatchObject({ code: "concurrency_conflict" });
+      expect(isPgCommitOutcomeUnknown(thrown)).toBe(true);
+    }
+    const refused = await appendWith(Object.assign(new Error("deferred check"), { code: "23505" }));
+    expect(refused).toMatchObject({ code: "concurrency_conflict" });
+    expect(isPgCommitOutcomeUnknown(refused)).toBe(false);
+    const stale = await createPostgresEventStore({ pool: consumerPool }).appendToStreams!([
+      { ...append(), expectedVersion: 3 },
+    ]).catch((thrown: unknown) => thrown);
+    expect(stale).toMatchObject({ code: "concurrency_conflict" });
+    expect(isPgCommitOutcomeUnknown(stale)).toBe(false);
+  });
 
   async function abortFirstScenario(mutant = process.env.OWNER_RESERVATION_MUTANT) {
     let abortObserved = false;

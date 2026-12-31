@@ -136,6 +136,8 @@ const COMMANDS: &str =
 const EVENT_STORE: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
 const SETUP: &str = include_str!("../../../../seller-checkout-readiness/api/route.ts");
+const SETUP_FACTS: &str =
+    include_str!("../../../../seller-checkout-readiness/read-model/queries.ts");
 const SETUP_RUNTIME: &str = include_str!("../../../../seller-checkout-readiness/api/runtime.ts");
 const SETUP_RULES: &str =
     include_str!("../../../../seller-checkout-readiness/domain/shipping-setup.ts");
@@ -624,6 +626,24 @@ fn the_typescript_is_the_one_this_follows() {
             "  async function loadStarted(",
             "\n  }\n",
             0x8f7c_877f_f6fe_9a1a,
+        ),
+        (
+            SETUP_RUNTIME,
+            "  const readReadiness:",
+            "\n  };\n",
+            0x8db1_ab19_3a3d_51f7,
+        ),
+        (
+            SETUP_RUNTIME,
+            "    async resolveOrigin(",
+            "\n    },\n",
+            0x665f_62fa_cf73_c86a,
+        ),
+        (
+            SETUP_FACTS,
+            "const labelPreferences:",
+            "",
+            0x3481_45e0_d110_b2a7,
         ),
         (
             SETUP_RULES,
@@ -1118,6 +1138,12 @@ fn the_typescript_is_the_one_this_follows() {
             "    async saveSetup(",
             "\n    async resolveOrigin(",
             0x3b88_056d_5a22_d2e5,
+        ),
+        (
+            SETUP_RUNTIME,
+            "    async invalidateAnonymousOwner(",
+            "\n    },\n",
+            0x84d8_4afe_c3f7_71d3,
         ),
         (
             SETUP_RULES,

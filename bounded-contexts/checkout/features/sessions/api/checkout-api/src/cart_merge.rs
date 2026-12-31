@@ -2,7 +2,7 @@
 //! cart gains and the other loses are stored together, so a line is always in one of the two.
 
 use crate::{
-    NAME,
+    NAME, Row,
     cart_attempt::Cart,
     cart_commands,
     cart_state::{
@@ -132,15 +132,6 @@ fn gained(target: &State, line: &Line, account: &str) -> Result<NewEvent, Refuse
 fn new_line(line: &Line) -> Option<NewLine> {
     let said = &line.said;
     let text = |name| optional(said, name).map(|text| text.map(str::to_owned));
-    let mut options: Vec<(String, String)> = Vec::new();
-    for chosen in said.get("selectedOptions")?.as_array()? {
-        let part = |name| required(chosen.get(name)?.as_str()?, "").ok();
-        let (dimension, option) = (part("dimensionId")?, part("optionId")?);
-        if options.iter().any(|(other, _)| other == dimension) {
-            return None;
-        }
-        options.push((dimension.to_owned(), option.to_owned()));
-    }
     Some(NewLine {
         id: line.id.clone(),
         item: line.item.clone(),
@@ -149,7 +140,7 @@ fn new_line(line: &Line) -> Option<NewLine> {
         title: said.get("itemTitle")?.as_str()?.to_owned(),
         subtitle: text("itemSubtitle")?,
         picture: Default::default(),
-        options,
+        options: options(said)?,
         summary: text("productSummary")?,
         quantity: line.quantity,
         wanted: Wanted {
@@ -159,6 +150,20 @@ fn new_line(line: &Line) -> Option<NewLine> {
             seen: seen(said)?,
         },
     })
+}
+
+/// `normalizeVersionSelection` of what a line says is chosen, as it is stored.
+pub(crate) fn options(said: &Row) -> Option<Vec<(String, String)>> {
+    let mut options: Vec<(String, String)> = Vec::new();
+    for chosen in said.get("selectedOptions")?.as_array()? {
+        let part = |name| required(chosen.get(name)?.as_str()?, "").ok();
+        let (dimension, option) = (part("dimensionId")?, part("optionId")?);
+        if options.iter().any(|(other, _)| other == dimension) {
+            return None;
+        }
+        options.push((dimension.to_owned(), option.to_owned()));
+    }
+    Some(options)
 }
 
 pub fn told(lines: usize) -> Answer {

@@ -11,6 +11,8 @@ export type Ask = Readonly<{
   headers?: Readonly<Record<string, string>>;
   /** Text and bytes go as they are, anything else as JSON. */
   body?: unknown;
+  /** Sends the body without saying how long it is. */
+  isUnsaid?: boolean;
 }>;
 export type Answer = Readonly<{
   status: number;
@@ -48,7 +50,10 @@ export function send(port: number, ask: Ask): Promise<Answer> {
           host: publicHost,
           ...(body === undefined
             ? {}
-            : { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) }),
+            : {
+                "content-type": "application/json",
+                ...(ask.isUnsaid ? {} : { "content-length": String(Buffer.byteLength(body)) }),
+              }),
           ...ask.headers,
         },
       },
@@ -75,7 +80,8 @@ export function send(port: number, ask: Ask): Promise<Answer> {
     request.on("error", (error) => {
       if (!answered) reject(error);
     });
-    request.end(body);
+    if (ask.isUnsaid) request.write(body);
+    request.end(ask.isUnsaid ? undefined : body);
   });
 }
 

@@ -14,10 +14,34 @@ const LISTED: &str = "create-listing";
 const STANDARD: &str = "public-standard-seller-terms";
 
 /// What was found out about a list.
-pub struct Review {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reviewed {
     pub offers: Vec<Value>,
     pub products: Vec<Value>,
     pub stock: Vec<Row>,
+}
+
+impl Reviewed {
+    /// `CheckoutSellListRawReview`, as it is stored with a confirmation that is prepared.
+    pub fn told(self) -> Value {
+        json!({
+            "offerReviews": self.offers,
+            "productOfferReviews": self.products,
+            "inventoryItems": self.stock,
+        })
+    }
+
+    /// None for what is not one.
+    pub fn stored(told: &Value) -> Option<Self> {
+        let of = |name: &str| told[name].as_array();
+        let stock = of("inventoryItems")?.iter();
+        let stock = stock.map(|item| item.as_object().cloned());
+        Some(Self {
+            offers: of("offerReviews")?.clone(),
+            products: of("productOfferReviews")?.clone(),
+            stock: stock.collect::<Option<_>>()?,
+        })
+    }
 }
 
 /// Who looks at it.
@@ -47,7 +71,7 @@ pub fn cents(price: &str) -> Option<i64> {
 }
 
 /// `aggregateAmount`
-fn amount(cents: i128) -> String {
+pub(crate) fn amount(cents: i128) -> String {
     format!("{}.{:02}", cents / 100, cents % 100)
 }
 
@@ -291,7 +315,7 @@ fn offered(
 }
 
 /// `deriveSellListCompositeReview`
-pub fn derive(lines: &[Row], review: Review, viewer: Viewer<'_>) -> Result<Value, Failed> {
+pub fn derive(lines: &[Row], review: Reviewed, viewer: Viewer<'_>) -> Result<Value, Failed> {
     let mut sums = Sums::default();
     let mut told = Map::new();
     let mut blocked: Option<String> = None;

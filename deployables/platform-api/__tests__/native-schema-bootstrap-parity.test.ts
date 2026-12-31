@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,6 +16,8 @@ import { CONTROL_DATABASE, databasesDigest, exportSchema, schemaDigest, type Sch
 import { clusterName, parityConfig } from "./native-parity/config";
 
 const config = parityConfig();
+/** Where an older commit is checked out and installed. */
+const older = process.env.PLATFORM_API_NATIVE_PARITY_OLDER;
 const names = [CONTROL_DATABASE, ...apiContextRegistry.map(({ contextName }) => contextName)];
 const text = exportSchema({ contexts: apiContextRegistry });
 const schema = JSON.parse(text) as SchemaExport;
@@ -112,17 +114,25 @@ async function picture(db: PgTransactionalPool): Promise<Picture> {
   return parts;
 }
 
+/** A row that is there twice counts as two. */
+function numbered(rows: readonly string[]): string[] {
+  const times = new Map<string, number>();
+  return rows.map((row) => {
+    times.set(row, (times.get(row) ?? 0) + 1);
+    return times.get(row) === 1 ? row : `${row} (${times.get(row)})`;
+  });
+}
+
 /** Names what differs instead of printing two databases. */
 function differences(left: Picture, right: Picture): string[] {
   const all = new Set([...Object.keys(left), ...Object.keys(right)]);
   return [...all].flatMap((part) => {
-    const [one, other] = [left[part], right[part]];
-    if (!one || !other) return [`${part}: only one has it`];
+    if (!left[part] || !right[part]) return [`${part}: only one has it`];
+    const [one, other] = [numbered(left[part]), numbered(right[part])];
     const [first, second] = [new Set(one), new Set(other)];
     return [
       ...one.filter((row) => !second.has(row)).map((row) => `${part} -${row.slice(0, 400)}`),
       ...other.filter((row) => !first.has(row)).map((row) => `${part} +${row.slice(0, 400)}`),
-      ...(one.length === other.length ? [] : [`${part}: ${one.length} and ${other.length}`]),
     ];
   });
 }
@@ -181,12 +191,13 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     for (const cleanup of cleanups.reverse()) await cleanup();
   });
 
-  /** New empty databases for these. */
-  async function empty(of: readonly string[] = names): Promise<Side> {
+  /** New databases for these: empty, or what `from` has. */
+  async function empty(of: readonly string[] = names, from?: Side): Promise<Side> {
     made += 1;
     const prefix = `schema_bootstrap_${made}_`;
     const database = (name: string) => `${prefix}${name.replaceAll("-", "_")}`;
-    for (const name of of) await admin.query(`CREATE DATABASE ${database(name)}`);
+    for (const name of of)
+      await admin.query(`CREATE DATABASE ${database(name)} TEMPLATE ${from?.database(name) ?? "template1"}`);
     const pools = createMultiContextTestPools(Object.fromEntries(of.map((name) => [name, addressOf(database(name))])));
     cleanups.push(() => closeMultiContextTestPools(pools));
     return { pools, names: of, database };
@@ -565,6 +576,86 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     expect(rebuilt).toBeGreaterThan(10);
     succeeded(await native(first));
     await same(incumbent, first);
+  });
+
+  describe.skipIf(!older)("in databases that an older release made and filled", () => {
+    /** That release's own bootstrap, with the seeds it has for a developer's machine. No provider has a key there. */
+    async function bootstrapped(): Promise<Side> {
+      const side = await empty();
+      const url = (name: string) => addressOf(side.database(name));
+      const cwd = join(older!, "deployables/platform-api");
+      // Every address the example has leads to this side's control database, so that no other server is asked.
+      const example = await readFile(join(cwd, ".env.example"), "utf8");
+      const addresses = [...example.matchAll(/^(\w+)=postgres(?:ql)?:/gmu)].map(([, name]) => name!);
+      expect(addresses).toContain("PLATFORM_CONTROL_DATABASE_URL");
+      const child = spawn("npx", ["--no-install", "tsx", "--env-file=.env.example", "src/bootstrap.ts"], {
+        cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          OBSERVABILITY_ENABLED: "false",
+          LOG_LEVEL: "error",
+          LOG_FILE_PATH: join(directory, "older.jsonl"),
+          CATALOG_ASSET_LOCAL_ROOT: join(directory, "older-assets"),
+          MARKETPLACE_LISTING_PHOTO_LOCAL_ROOT: join(directory, "older-photos"),
+          ...Object.fromEntries(addresses.map((name) => [name, url(CONTROL_DATABASE)])),
+          ...Object.fromEntries(
+            apiContextRegistry.map(({ contextName }) => [
+              `DATABASE_URL_${contextName.replaceAll("-", "_").toUpperCase()}`,
+              url(contextName),
+            ]),
+          ),
+        },
+      });
+      let said = "";
+      for (const stream of [child.stdout, child.stderr])
+        stream.on("data", (more: Buffer) => (said = (said + more.toString()).slice(-4_000)));
+      const code = await new Promise((resolve, reject) => child.on("error", reject).on("close", resolve));
+      expect(code === 0 ? "" : said).toBe("");
+      return side;
+    }
+
+    it("makes the same of them, their rows included", async () => {
+      const before = await bootstrapped();
+      const [left, right] = [await empty(names, before), await empty(names, before)];
+      const missing: { name: string; id: string }[] = [];
+      let rows = 0;
+      for (const { name, migrations } of schema.contexts) {
+        const db = right.pools[name]!;
+        const had = await db.query<{ id: string }>(`SELECT migration_id AS id FROM ${ledger}`);
+        const ids = new Set(had.rows.map(({ id }) => id));
+        missing.push(...migrations.filter(({ id }) => !ids.has(id)).map(({ id }) => ({ name, id })));
+        const events = await db.query<{ count: number }>("SELECT count(*)::int AS count FROM event_store_events");
+        rows += events.rows[0]!.count;
+      }
+      expect(missing.length).toBeGreaterThan(0);
+      expect(rows).toBeGreaterThan(0);
+
+      const typescriptOnly = steps.filter(({ id }) => missing.some((it) => it.id === id));
+      console.log(
+        `${missing.length} migrations are missing, ${typescriptOnly.length} of them for TypeScript, and ${rows} events are there.`,
+      );
+
+      await typescript(left);
+      if (typescriptOnly.length > 0) {
+        const refused = await native(right);
+        expect(refused.code).toBe(1);
+        for (const { id } of typescriptOnly) expect(refused.output).toContain(id);
+        await same(right, await empty(names, before));
+        for (const pool of Object.values(right.pools))
+          expect((await pool.query(`SELECT to_regclass('${own}') AS made`)).rows).toEqual([{ made: null }]);
+        // The native bootstrap does those that need no TypeScript in a copy of their own.
+        const others = names.filter((name) => !typescriptOnly.some((it) => it.name === name));
+        const alone = await empty(others, before);
+        succeeded(await native(alone));
+        await same(left, alone, others);
+        await typescript(right);
+      }
+      succeeded(await native(right));
+      await same(left, right);
+      expect(await digests(right)).toEqual(wanted(names));
+    });
   });
 
   it("applies nothing from a file that was changed", async () => {

@@ -327,6 +327,7 @@ mod tests {
             large: 32 * MIB,
             most: 16 * MIB,
             later: 0,
+            files: 0,
         };
         let room = Room::new(sizes, ms(20_000));
         let made = room.write(sheet(&easypost, Size::Parcel, &urls));

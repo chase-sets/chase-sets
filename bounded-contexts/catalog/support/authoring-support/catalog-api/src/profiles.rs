@@ -60,17 +60,22 @@ pub async fn all(db: &Pool) -> Result<Value, Failed> {
     let rows = rows::all(db, &sql, &[]).await?;
     let versions = rows.iter().map(Version::read);
     let versions: Vec<Version> = versions.collect::<Result<_, _>>()?;
+    let counts = references(db, &versions).await?;
+    let items = versions.iter().zip(counts);
+    let items = items.map(|(version, references)| told(version, references));
+    let items: Vec<Value> = items.collect::<Result<_, _>>()?;
+    Ok(json!({ "items": items, "total": items.len(), "count": items.len() }))
+}
+
+/// How many observations were read, or became items, by each.
+pub async fn references(db: &Pool, versions: &[Version]) -> Result<Vec<i64>, Failed> {
     let providers: Vec<String> = versions.iter().map(|one| lowered(&one.provider)).collect();
     let providers: Vec<&str> = providers.iter().map(String::as_str).collect();
     let names: Vec<&str> = versions.iter().map(|one| js::trim(&one.version)).collect();
     let binds = [Bind::Texts(&providers), Bind::Texts(&names)];
     let counts = rows::all(db, REFERENCES, &binds).await?;
     let counts = counts.iter().map(|row| row["count"].as_str()?.parse().ok());
-    let counts: Vec<i64> = counts.collect::<Option<_>>().ok_or_else(unread)?;
-    let items = versions.iter().zip(counts);
-    let items = items.map(|(version, references)| told(version, references));
-    let items: Vec<Value> = items.collect::<Result<_, _>>()?;
-    Ok(json!({ "items": items, "total": items.len(), "count": items.len() }))
+    counts.collect::<Option<_>>().ok_or_else(unread)
 }
 
 /// The version a request is about, as its address names it.
@@ -99,6 +104,16 @@ impl<'a> Named<'a> {
         let provider = lowered(self.provider);
         let binds = [Bind::Text(&provider), Bind::Text(js::trim(self.version))];
         self.of(&rows::all(db, &sql, &binds).await?)
+    }
+
+    /// The version, and all those of its provider.
+    pub async fn among_all(&self, db: &Pool) -> Result<(Version, Vec<Version>), Stop> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM catalog_provider_integration_profile_versions WHERE provider_key = $1 {ORDER}"
+        );
+        let provider = lowered(self.provider);
+        let all = read(&rows::all(db, &sql, &[Bind::Text(&provider)]).await?)?;
+        Ok((self.among(&all)?, all))
     }
 
     fn title(&self) -> String {
