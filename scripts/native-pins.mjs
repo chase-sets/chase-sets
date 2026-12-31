@@ -96,8 +96,9 @@ function createReader(root) {
   };
   const constantsOf = (file) => {
     if (constants.has(file)) return constants.get(file);
-    const found = new Map();
-    for (const { groups } of (read(file) ?? "").matchAll(CONSTANT)) found.set(groups.name, valueOf(file, groups.value));
+    const found = [...(read(file) ?? "").matchAll(CONSTANT)].map(({ groups: { name, value }, index }) => {
+      return { name, index, value: valueOf(file, value) };
+    });
     constants.set(file, found);
     return found;
   };
@@ -109,49 +110,54 @@ function createReader(root) {
     const outer = names.filter((name) => name !== file && read(name) !== undefined);
     return top ? outer : outer.flatMap((module) => [module, ...outerModules(module)]);
   };
+  /** The one of that name above this place, since tests may each define their own, else a later one. */
+  const nearest = (found, name, index) =>
+    found.findLast((one) => one.name === name && one.index < index) ?? found.find((one) => one.name === name);
   /** A constant of the file itself, else of the modules around it. */
-  const constant = (file, name) =>
-    [file, ...outerModules(file)].map((module) => constantsOf(module).get(name)).find(Boolean);
+  const constant = (file, name, index) =>
+    [file, ...outerModules(file)].map((module) => nearest(constantsOf(module), name, index)?.value).find(Boolean);
   /** What an argument stands for: a text, or the file whose text it is. */
-  const valueOf = (file, argument) => {
+  const valueOf = (file, argument, index) => {
     if (argument.startsWith('"')) return { text: rustString(argument) };
     const [, macro, name] = /^(\w+)!\(\s*("[^"]+")/.exec(argument) ?? [];
-    if (!macro) return constant(file, argument);
+    if (!macro) return constant(file, argument, index);
     const target = included(file, macro, [rustString(name)]);
     return target && { file: target };
   };
   /** The passages a match of PIN may stand for, likeliest first. `sure` when no other reading is known. */
-  const locate = (file, { call = "", closed }, args, sources) => {
-    const values = args.map((argument) => valueOf(file, argument));
+  const locate = (file, { call = "", closed }, args, index) => {
+    const values = args.map((argument) => valueOf(file, argument, index));
     if (call.endsWith("!") && values.every((value) => value?.text !== undefined)) {
       const texts = values.map(({ text }) => text);
       const source = included(file, call.slice(0, -1), texts);
       return { sure: true, places: source ? [{ source, from: "", to: "" }] : [] };
     }
-    const closure = closed && [...read(file).matchAll(CLOSURE)].find(({ groups }) => groups.name === call)?.groups;
+    const closures = closed ? [...read(file).matchAll(CLOSURE)] : [];
+    const closure = nearest(
+      closures.map((one) => ({ name: one.groups.name, index: one.index, ...one })),
+      call,
+      index,
+    )?.groups;
     if (closure) {
       const params = closure.params.split(",").map((param) => param.split(":")[0].trim());
       const given = (name) => values[params.indexOf(name)];
-      const source = (given(closure.source) ?? constant(file, closure.source))?.file;
+      const source = (given(closure.source) ?? constant(file, closure.source, index))?.file;
       const from = rustString(closure.from).replace(/\{\{|\}\}|\{(\w+)\}/g, (all, name) =>
         name ? (given(name)?.text ?? all) : all[0],
       );
       return { sure: true, places: source ? [{ source, from, to: rustString(closure.to) }] : [] };
     }
     const at = values.findIndex((value) => value?.file);
+    if (at < 0) return { places: [] };
+    const source = values[at].file;
     const texts = values.slice(at + 1).map((value) => value?.text ?? "");
-    const whole = { from: "", to: "" };
-    let ways = [];
-    if (texts.length === 2) {
-      const [from, to] = texts;
-      ways = from ? [{ from, to }] : [{ from, to }, whole];
-    } else if (at >= 0 && texts.length === 1) ways = [{ from: texts[0], to: "" }, { from: "", to: texts[0] }, whole];
-    else if (at >= 0 && texts.length === 0) ways = [whole];
-    // A list of bounds may belong to a source that is named around it.
-    const files = at >= 0 ? [values[at].file] : sources;
+    if (texts.length > 2) return { places: [] };
+    const [from = "", to] = texts;
+    const ways = [[from, to ?? ""]];
+    if (to === undefined) ways.push(["", from]);
+    if (from === "" || to === undefined) ways.push(["", ""]);
     // A helper other than `part` may cut its passage in a way of its own.
-    const sure = at >= 0 && (!closed || !call || call === "part");
-    return { sure, places: files.flatMap((source) => ways.map((way) => ({ source, named: at >= 0, ...way }))) };
+    return { sure: !closed || !call || call === "part", places: ways.map(([from, to]) => ({ source, from, to })) };
   };
   /** Every file whose text a test file includes, by itself or through the modules around it. */
   const sourcesOf = (file) => {
@@ -173,8 +179,9 @@ export function readPins(root) {
   // What this branch may affect: whatever differs from its last commit, from main, or from either side of its last merge.
   const base = git(root, ["merge-base", "HEAD", "origin/main"]).stdout.trim();
   const merge = git(root, ["rev-list", "-1", "--merges", "--parents", "HEAD", "^origin/main"]).stdout.trim();
-  const olds = new Set(["HEAD", base, ...merge.split(" ").slice(1)].filter(Boolean));
-  const changed = new Set([...olds].flatMap((old) => list("diff", "-z", "--name-only", old)));
+  const merging = git(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).stdout.trim();
+  const olds = [...new Set(["HEAD", merging, base, ...merge.split(" ").slice(1)].filter(Boolean))];
+  const changed = new Set(olds.flatMap((old) => list("diff", "-z", "--name-only", old)));
   const { read, locate, sourcesOf } = createReader(root);
   const history = createHistory(root);
   const pins = [];
@@ -188,13 +195,13 @@ export function readPins(root) {
     return { ...pin, ...found, now, held: now === pin.hash };
   };
   /** The reading that gives the pinned hash, now or in an earlier version; if it is not a sure one, there must be one. */
-  const choose = (candidates, sure) => {
+  const choose = (candidates, sure, commits) => {
     const examined = candidates.map(examine);
     const held = examined.find((pin) => pin.held);
     if (held) return held;
     const stale = examined
-      .filter((pin) => sure || pin.named || changed.has(pin.source))
-      .map((pin) => ({ ...pin, was: history(pin) }));
+      .filter((pin) => !commits || changed.has(pin.source))
+      .map((pin) => ({ ...pin, was: history(pin, commits) }));
     return stale.find((pin) => pin.was.commit) ?? (sure ? stale[0] : undefined);
   };
   for (const file of files) {
@@ -205,27 +212,27 @@ export function readPins(root) {
     const found = hashes.size;
     if (found === 0) continue;
     const sources = sourcesOf(file);
-    const take = (at, places, sure, rest = {}) => {
+    const take = (at, places, { sure, commits, ...rest }) => {
       if (!hashes.has(at)) return;
       const line = text.slice(0, at).split("\n").length;
       const known = { file, line, at, hash: hashes.get(at), ...rest };
       const candidates = places.map((place) => ({ ...known, ...place }));
-      const pin = choose(candidates, sure);
+      const pin = choose(candidates, sure, commits);
       if (pin && hashes.delete(at)) pins.push(pin);
     };
     for (const { groups, indices } of text.matchAll(PIN)) {
       const args = groups.args.match(new RegExp(ARGUMENT, "g"));
       const last = /^\d/.test(args.at(-1)) ? args.pop() : undefined;
-      const { places, sure } = locate(file, groups, args, sources);
+      const { places, sure } = locate(file, groups, args, indices[0][0]);
       const length = groups.length ?? last;
       const lengthAt = groups.length ? indices.groups.length[0] : last && indices.groups.args[1] - last.length;
-      take(indices.groups.hash[0], places, sure, { length, lengthAt });
+      take(indices.groups.hash[0], places, { sure, length, lengthAt });
     }
     // Whatever surrounds it, a hash of a whole file that is named here pins that file.
     const whole = sources.map((source) => ({ source, from: "", to: "" }));
-    for (const at of [...hashes.keys()]) take(at, whole, false);
+    for (const at of [...hashes.keys()]) take(at, whole, { commits: olds });
     const affected = sources.length === 0 || [file, ...sources].some((name) => changed.has(name));
-    if (hashes.size > 0 && (hashes.size < found || text.includes("include_str!"))) {
+    if (hashes.size > 0 && (hashes.size < found || sources.length > 0)) {
       unread.push({ file, count: hashes.size, affected });
     }
   }
@@ -242,10 +249,11 @@ function createHistory(root) {
   const heads = ["HEAD", "MERGE_HEAD"].filter(has);
   const shallow = git(root, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true";
   const histories = new Map();
-  const versionsOf = (source) => {
-    if (histories.has(source)) return histories.get(source);
-    const log = git(root, ["log", "--full-history", "--format=%H", ...heads, "--", source]).stdout;
-    const commits = log.split("\n").filter(Boolean);
+  const versionsOf = (source, only) => {
+    const key = [source, only].join();
+    if (histories.has(key)) return histories.get(key);
+    const log = () => git(root, ["log", "--full-history", "--format=%H", ...heads, "--", source]).stdout;
+    const commits = only ?? log().split("\n").filter(Boolean);
     const input = commits.map((commit) => `${commit}:${source}\n`).join("");
     const output = git(root, ["cat-file", "--batch"], { input, encoding: null, maxBuffer: 2 ** 30 }).stdout;
     const versions = [];
@@ -258,11 +266,11 @@ function createHistory(root) {
       versions.push({ commit, source: output.toString("utf8", offset, offset + Number(size)).replaceAll("\r", "") });
       offset += Number(size) + 1;
     }
-    histories.set(source, versions);
+    histories.set(key, versions);
     return versions;
   };
-  return ({ source, from, to, hash, problem }) => {
-    for (const version of versionsOf(source)) {
+  return ({ source, from, to, hash, problem }, only) => {
+    for (const version of versionsOf(source, only)) {
       const { text } = passage(version.source, from, to);
       if (text !== undefined && pinHash(text) === hash) return { commit: version.commit, text, problem };
     }

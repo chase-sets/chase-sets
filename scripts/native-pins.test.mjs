@@ -147,7 +147,6 @@ it.each([
   ["with its length", (hash, length) => `("total", part(RULES, "export function total(", END), ${length}, ${hash}),`],
   ["with a label", (hash) => `("total", RULES, "export function total(", "\\n}\\n", ${hash}),`],
   ["by a closure", (hash, length) => `(function("total"), ${length}, ${hash}),`],
-  ["in a list below its source", (hash) => `("export function total(", END, ${hash}),`],
   ["to the end", (hash) => `(RULES, "export function total(", ${hash}),`, ""],
 ])("reads a passage pinned %s and writes what it is now", (_, pin, to = "\n}\n") => {
   const closure = `let function = |name: &str| part(RULES, &format!("export function {name}("), "\\n}\\n");\n`;
@@ -178,6 +177,40 @@ it.each([
   expect(run().output).toContain(`${source}, from "" to the end`);
   expect(run("--accept", `${TESTS}:${pinHash(RULES)}`).output).toBe("Wrote 1 of 1 stale pins.");
   expect(tests()).toBe(crate(pin(pinHash(CHANGED))));
+});
+
+it("does not guess the file of a passage that is pinned away from it", () => {
+  write("copy.ts", RULES);
+  const pin = `const COPY: &str = include_str!("../../copy.ts");\n("export function total(", END, ${TOTAL}),`;
+  write(TESTS, crate(`${PINS}\n${pin}`));
+  commit();
+  expect(run().output).toContain("3 pins read, 0 stale.\nNot read: 1 hashes");
+});
+
+it.each([
+  ["closure", 'let of = |name: &str| part(RULES, &format!("export function {name}("), END);', '(of("total"), HASH),'],
+  ["constant", 'const TEXT: &str = include_str!("../../rules.ts");', '(TEXT, "export function total(", END, HASH),'],
+])("reads the %s defined last above a pin when there are two of that name", (_, define, use) => {
+  write("copy.ts", RULES);
+  const first = define.replace("RULES", "COPY").replace("rules.ts", "copy.ts").replace("END", '"\\n}\\n"');
+  const second = define.replace("END", '"\\n}\\n"');
+  const pin = use.replace("HASH", TOTAL);
+  write(TESTS, crate(`const COPY: &str = include_str!("../../copy.ts");\n${first}\n${pin}\n${second}\n${pin}`));
+  commit();
+  write("rules.ts", CHANGED);
+  expect(run().output).toMatch(/\n {2}rules\.ts, from "export function total\("[\s\S]*2 pins read, 1 stale\./);
+  write("rules.ts", RULES);
+  write("copy.ts", CHANGED);
+  expect(run().output).toMatch(/\n {2}copy\.ts, from "export function total\("[\s\S]*2 pins read, 1 stale\./);
+});
+
+it("names a file whose unread hash belongs to a source of an outer module", () => {
+  const inner = "crate/src/incumbent_tests/more.rs";
+  write(inner, 'signed("other", 0x1111_2222_3333_4444);\n');
+  write("crate/src/tables.rs", "const TABLE: [u64; 1] = [0x1111_2222_3333_4444];\n");
+  commit();
+  write("rules.ts", `${RULES}// more\n`);
+  expect(run().output).toMatch(new RegExp(`Not read: 1 hashes[\\s\\S]*tests in:\\n {2}1 in ${inner}$`));
 });
 
 it("writes nothing when the length beside a hash is not that of the pinned text", () => {
