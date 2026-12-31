@@ -91,6 +91,23 @@ describe("eBay offers the Inventory API describes only partly", () => {
     expect(missingEbayFacts([described])).toBeNull();
   });
 
+  it("shows the listing search's title when the Inventory API gives none that can be shown", async () => {
+    const shown = async (title: unknown, census: LegacyCensus) => {
+      const seen = describeOne(await observe({ product: { title } }), census);
+      return check(seen, census).screen.rows[0]!.title;
+    };
+    for (const title of [undefined, null, "", "Dragonite\t"]) {
+      expect(await shown(title, search({}, { title: "Dragonite 4/102" }))).toBe("Dragonite 4/102");
+      expect(await shown(title, search({}, { title: null }))).toBeNull();
+      expect(await shown(title, search({}, { listingId: "124" }))).toBeNull();
+      expect(await shown(title, { status: "unreadable" })).toBeNull();
+    }
+    expect(await shown("Dragonite", search({}, { title: "Dragonite 4/102" }))).toBe("Dragonite");
+    // It is only shown: what the seller reviewed or dismissed does not depend on it.
+    const seen = describeOne(await observe({ product: {} }), search());
+    expect(check(seen, search({}, { title: "Another" })).scan.proof).toBe(check(seen, search()).scan.proof);
+  });
+
   it("takes the quantity eBay shows: the offer's, the item's, or the smaller of both", async () => {
     const general = (quantity: unknown) => ({ availability: { shipToLocationAvailability: { quantity } } });
     for (const [offered, stocked, shown] of [

@@ -464,14 +464,14 @@ fn the_typescript_is_the_one_this_follows() {
             CATEGORIES,
             "export const initialCategoryState:",
             "\n};",
-            0xa9c5_28bb_692d_fd94,
+            0xca47_4620_fd65_c7c6,
         ),
-        (CATEGORIES, "const INT32_MIN", "", 0x39d5_6ee4_0cb4_a3bd),
+        (CATEGORIES, "const INT32_MIN", "", 0x0dbe_4ef1_7314_bfc3),
         (
             CATEGORY_ROUTES,
             "export function categoryRoutes(",
             "",
-            0xb7b6_8185_49ae_6721,
+            0x88c3_7112_4d8d_668d,
         ),
         (
             CATEGORY_RUNTIME,

@@ -272,7 +272,12 @@ export async function readNewListingFacts(
   if (!listingIds.length) return [];
   const { rows } = await db.query<
     ListingFactRow &
-      ListingStockRow & { storage_location_id: string | null; category_ids: string[]; products: string[] }
+      ListingStockRow & {
+        storage_location_id: string | null;
+        category_ids: string[];
+        ebay_game_categories: { categoryId: string; gameName: string | null }[];
+        products: string[];
+      }
   >(
     `SELECT listing.*,COALESCE(availability.status,'available') AS seller_availability_status,
        item.total_quantity,item.storage_location_id,
@@ -282,6 +287,11 @@ export async function readNewListingFacts(
          WHERE hold.item_id=listing.inventory_item_id AND hold.status='active') AS held_quantity,
        ARRAY(SELECT category.category_id FROM channels_catalog_item_category_facts category
          WHERE category.catalog_item_id=listing.catalog_item_id AND category.assigned ORDER BY category.category_id) AS category_ids,
+       COALESCE((SELECT jsonb_agg(jsonb_build_object('categoryId', category.category_id,
+           'gameName', category_fact.ebay_game_name) ORDER BY category.category_id)
+         FROM channels_catalog_item_category_facts category
+         LEFT JOIN channels_catalog_category_facts category_fact ON category_fact.category_id=category.category_id
+         WHERE category.catalog_item_id=listing.catalog_item_id AND category.assigned), '[]'::jsonb) AS ebay_game_categories,
        ARRAY(SELECT reference.external_key FROM channels_external_product_reference_facts reference
          WHERE reference.provider_key='ebay' AND reference.link_state='linked'
            AND reference.catalog_item_id=listing.catalog_item_id
@@ -305,5 +315,6 @@ export async function readNewListingFacts(
     inventoryItemId: row.inventory_item_id,
     storageLocationId: row.storage_location_id,
     products: row.products,
+    ebayGameCategories: row.ebay_game_categories,
   }));
 }

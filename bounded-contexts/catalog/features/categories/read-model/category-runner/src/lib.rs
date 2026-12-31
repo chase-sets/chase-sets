@@ -56,13 +56,13 @@ pub const REPLAY: Replay = Replay {
 };
 
 /// The created handler's upsert.
-pub const CREATED_SQL: &str = r#"INSERT INTO catalog_categories (category_id, key, name_i18n, name, description_i18n, description, status, parent_category_id, display_order, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 'draft', $7, $8, $9)
+pub const CREATED_SQL: &str = r#"INSERT INTO catalog_categories (category_id, key, name_i18n, name, description_i18n, description, status, parent_category_id, display_order, marketplace_facts, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'draft', $7, $8, $9, $10)
          ON CONFLICT (category_id) DO UPDATE
-         SET key = $2, name_i18n = $3, name = $4, description_i18n = $5, description = $6, parent_category_id = $7, display_order = $8, updated_at = $9"#;
+         SET key = $2, name_i18n = $3, name = $4, description_i18n = $5, description = $6, parent_category_id = $7, display_order = $8, marketplace_facts = $9, updated_at = $10"#;
 /// The revised handler's update.
 pub const REVISED_SQL: &str = r#"UPDATE catalog_categories
-         SET key = $2, name_i18n = $3, name = $4, description_i18n = $5, description = $6, parent_category_id = $7, display_order = $8, updated_at = $9
+         SET key = $2, name_i18n = $3, name = $4, description_i18n = $5, description = $6, parent_category_id = $7, display_order = $8, marketplace_facts = COALESCE($9::jsonb, marketplace_facts), updated_at = $10
          WHERE category_id = $1"#;
 pub const PUBLISHED_SQL: &str =
     r#"UPDATE catalog_categories SET status = 'active', updated_at = $2 WHERE category_id = $1"#;
@@ -179,6 +179,16 @@ pub fn plan_data(
     let key = bind(data.get("key"), "key")?;
     let parent = bind(data.get("parentCategoryId"), "parentCategoryId")?;
     let order = bind(data.get("displayOrder"), "displayOrder")?;
+    // Whatever was written is kept as JSON. A created category without any has
+    // none; a revision that says nothing of them leaves them as they are.
+    let facts = data.get("marketplaceFacts");
+    let facts = match kind {
+        CREATED => Some(match facts {
+            None | Some(Value::Null) => "{}".to_owned(),
+            Some(facts) => js::stringify(facts),
+        }),
+        _ => facts.map(js::stringify),
+    };
     Ok(Statement {
         sql,
         values: vec![
@@ -190,6 +200,7 @@ pub fn plan_data(
             Some(text::resolve(&description)),
             parent,
             order,
+            facts,
             Some(recorded_at.to_owned()),
         ],
     })
