@@ -7745,6 +7745,7 @@ export const englishTranslations = {
   "identity.features.accounts.api.closure.available": "The wallet has {amount} from sales. Withdraw it from the Money page, or contact support if it is too small to withdraw.",
   "identity.features.accounts.api.closure.enforcement": "To close it for enforcement, choose the reason that applies. Money left in the wallet then shows in Money Health.",
   "identity.features.accounts.api.closure.owed": "The wallet owes {amount}. Contact support to settle it.",
+  "identity.features.accounts.api.closure.payout": "A payout is still on its way to the bank. The account can be closed once it has arrived.",
   "identity.features.accounts.api.closure.pending": "{amount} from sales isn't available to withdraw yet.",
   "identity.features.accounts.api.closure.prepaid": "{amount} was added by card. Withdraw it to the card from the Money page, or spend it.",
   "identity.features.accounts.api.closure.refused": "This account can't be closed yet.",
