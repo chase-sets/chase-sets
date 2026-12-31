@@ -962,6 +962,7 @@ describe("render platform Helm values", () => {
       { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
+      { name: "WORKER_NATIVE_TURNS", value: "small" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -1016,9 +1017,9 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_SCHEDULER")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
-    // Only staging tries the allocator setting on its worker.
+    // Only staging tries the allocator setting and a second turn on its worker.
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.some(({ name }) => name === "MALLOC_ARENA_MAX")).toBe(false);
+      expect(env.some(({ name }) => ["MALLOC_ARENA_MAX", "WORKER_NATIVE_TURNS"].includes(name))).toBe(false);
     expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
       { name: "MALLOC_ARENA_MAX", value: "2" },
     ]);
