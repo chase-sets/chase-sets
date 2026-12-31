@@ -106,6 +106,7 @@ const LIABILITY = "settlement.liability-reconciliation";
 const PAYOUTS = "settlement.payout-reconciliation";
 const REQUESTED_PAYOUTS = "job:settlement.payout-reconciliation-jobs.lane-1";
 const DEADLINES = "ordering.payment-deadline-sweep";
+const LOST = "ordering.payment-dispute-lost";
 const PAYMENTS = "payments.reconciliation";
 const FUNDINGS = "payments.wallet-funding-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
@@ -403,6 +404,7 @@ describe("native scheduled jobs", () => {
       liabilityReconciliationIntervalMs: null,
       payoutReconciliationIntervalMs: null,
       paymentDeadlineSweepIntervalMs: null,
+      lostDisputeCancellationFrom: null as string | null,
       paymentReconciliationIntervalMs: null,
       marketRollupsCloserIntervalMs: null,
       customerFeedbackAttentionDigestIntervalMs: 900_000,
@@ -436,15 +438,27 @@ describe("native scheduled jobs", () => {
       { name: EMBEDDING, intervalMs: 1_000 },
       { name: MAINTENANCE, intervalMs: 86_400_000 },
     ]);
+    // Nobody cancels orders over lost disputes until it is said since when.
+    const from = "2027-01-15T00:00:00.000Z";
+    expect(nativeJobSchedules([LOST], intervals)).toEqual([]);
+    expect(nativeJobSchedules([LOST], { ...intervals, lostDisputeCancellationFrom: from })).toEqual([
+      { name: LOST, intervalMs: 300_000, from },
+    ]);
     // The refresh runs in neither runtime until it is given an interval; the lane is always due.
     expect(nativeJobSchedules([SCOPES, AUTHORING], intervals)).toEqual([{ name: AUTHORING, intervalMs: 1_000 }]);
   });
 
-  it("tells the host whom the job that addresses people is for, and no other job", () => {
-    const environment = (job: Readonly<{ name: string; recipients?: readonly string[] }>) => {
+  it("tells the host whom the job that addresses people is for, since when lost disputes count, and no other job", () => {
+    const environment = (job: Readonly<{ name: string; recipients?: readonly string[]; from?: string }>) => {
       const listed = [{ intervalMs: 60_000, ...job }] as Parameters<typeof categoryHostTargets>[4];
       const targets = categoryHostTargets(
-        { ...urls, marketplace, "customer-feedback": url("customer_feedback") },
+        {
+          ...urls,
+          marketplace,
+          "customer-feedback": url("customer_feedback"),
+          ordering: url("ordering"),
+          payments: url("payments"),
+        },
         false,
         [],
         {},
@@ -469,7 +483,13 @@ describe("native scheduled jobs", () => {
     // Nobody is an answer: the digest is recorded without a recipient.
     expect(environment({ name: DIGEST, recipients: [] })).toHaveProperty(variable, "");
     expect(Object.keys(environment({ name: RESTORES })).filter((name) => name.endsWith("_RECIPIENTS"))).toEqual([]);
+    const from = "2027-01-15T00:00:00.000Z";
+    expect(environment({ name: LOST, from })).toHaveProperty(nativeJobVariable(LOST, "FROM"), from);
+    expect(Object.keys(environment({ name: RESTORES })).filter((name) => name.endsWith("_FROM"))).toEqual([]);
     for (const refused of [
+      { name: LOST },
+      { name: LOST, from: "2027-01-15" },
+      { name: RESTORES, from },
       { name: DIGEST },
       { name: DIGEST, recipients: [""] },
       { name: DIGEST, recipients: ["usr_a,usr_b"] },
@@ -1396,6 +1416,8 @@ describe("native scheduled jobs", () => {
       REQUESTED_PAYOUTS,
       // Up to 100 overdue orders a pass, each of which waits on Stripe.
       DEADLINES,
+      // Up to 100 orders, each of which waits on Payments' database.
+      LOST,
       // Up to 50 waiting refunds of cancelled orders and 50 of support requests.
       "payments.refund-decisions",
       // Likewise up to 100 payments, creations or refunds each, and up to 100 wallet fundings.
@@ -2836,7 +2858,11 @@ describe("a job on the native host at boot", () => {
     const googleShopping = nativeGoogleShopping(settings);
     const googleMerchant = nativeGoogleMerchant(settings.googleMerchant, secret);
     const { started, env, errors } = await start({
-      jobs: nativeJobSchedules(listed, { ...settings, workSignalCleanupIntervalMs: 60_000 }),
+      jobs: nativeJobSchedules(listed, {
+        ...settings,
+        workSignalCleanupIntervalMs: 60_000,
+        lostDisputeCancellationFrom: null,
+      }),
       ...(voyage ? { voyage } : {}),
       ...(googleShopping ? { googleShopping } : {}),
       ...(googleMerchant ? { googleMerchant } : {}),

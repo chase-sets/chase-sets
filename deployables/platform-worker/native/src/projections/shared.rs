@@ -567,6 +567,20 @@ groups! {
     "metrics-support" => chase_sets_marketplace_seller_metrics_runner,
         selects: Support,
         streams: &[];
+    "metrics-disputes" => chase_sets_marketplace_seller_metrics_runner,
+        selects: Disputes,
+        streams: &[];
+    "dispute-holds" => chase_sets_payment_dispute_report_runner,
+        selects: Fulfillment,
+        streams: &[];
+    "dispute-orders" => chase_sets_payment_dispute_report_runner,
+        selects: Ordering,
+        streams: &[];
+    "dispute-support" => chase_sets_payment_dispute_report_runner,
+        selects: Support,
+        streams: &[];
+    "notice-disputes" => chase_sets_notification_source_facts_runner,
+        streams: &[];
     "offer-payment" => chase_sets_marketplace_offer_payment_authorization_runner,
         streams: chase_sets_marketplace_offer_payment_authorization_runner::STREAM_PREFIXES;
     "offer-policy" => chase_sets_marketplace_offer_policy_runner,
