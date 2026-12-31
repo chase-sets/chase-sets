@@ -437,9 +437,7 @@ pub(crate) async fn write(
                     .map(|resolution| json!({ "resolution": resolution, "affirmed": false })),
             };
             match submission {
-                Ok(submission) => {
-                    call_written(&caller, client, "/api/auth/register", Answer::Given(submission).with(body)).await
-                }
+                Ok(submission) => call_written(&caller, client, "/api/auth/register", Answer::Given(submission).with(body)).await,
                 Err(error) => Err(error),
             }
         }
