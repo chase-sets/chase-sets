@@ -699,7 +699,7 @@ The fourteenth step is one group too, and only staging lists it: Inventory's `or
 
 Its staging census was clean on 2026-12-31: 42 facts applied and none blocked. That day the live group was active and level, with no blocked stream and no unfinished rebuild, and the read that lists an order's holds took under 10 ms in both environments. But staging's last shipment was from July and production had none, so neither has shown the group at work. Before production lists it, watch at least one order in staging from its reservation to its dispatch:
 
-1. The item's total falls by the units of the order, once, and what is for sale stays the same.
+1. The item's total falls by the units of the order, once, and what is for sale stays the same. If the item is also listed on eBay, no lower quantity is queued for it.
 2. The order's hold ends as `consumed`. A later `delivered` fact changes nothing.
 
 Hand it back by removing it alone from the list, at once if a shipment takes units out twice or changes what is for sale, or if a shipped order's hold stays `active` for more than five minutes while the group is current. It differs from TypeScript in two cases. A shipment time it cannot read stalls the group at that shipment; hand it back, and TypeScript applies it. A repricing request that holds the item without an outcome is tried for a minute, and then that shipment's stream is blocked; retry it once the request has ended. For other blocked shipments see `inventory-order-dispatch-workflow` above. If the host cannot verify the credential of Inventory, Fulfillment or Marketplace, hand it back with the others that use it.
