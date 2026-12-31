@@ -132,11 +132,17 @@ const MAX_EBAY_GAME_NAME_LENGTH = 80;
 export function normalizeCategoryMarketplaceFacts(value: unknown): CategoryMarketplaceFacts {
   if (value === undefined) return {};
   assert(value !== null && typeof value === "object" && !Array.isArray(value), "marketplaceFacts must be an object.");
-  assert(Object.keys(value).every((key) => key === "ebay"), "marketplaceFacts has an unknown field.");
+  assert(
+    Object.keys(value).every((key) => key === "ebay"),
+    "marketplaceFacts has an unknown field.",
+  );
   const ebay = (value as Record<string, unknown>).ebay;
   if (ebay === undefined) return {};
   assert(ebay !== null && typeof ebay === "object" && !Array.isArray(ebay), "marketplaceFacts.ebay must be an object.");
-  assert(Object.keys(ebay).every((key) => key === "gameName"), "marketplaceFacts.ebay has an unknown field.");
+  assert(
+    Object.keys(ebay).every((key) => key === "gameName"),
+    "marketplaceFacts.ebay has an unknown field.",
+  );
   const gameName = (ebay as Record<string, unknown>).gameName;
   assert(typeof gameName === "string", "marketplaceFacts.ebay.gameName must be text.");
   const trimmed = gameName.trim();
