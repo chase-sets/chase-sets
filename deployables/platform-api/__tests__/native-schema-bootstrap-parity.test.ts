@@ -407,22 +407,13 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
     const [left, right] = [await empty(), await empty()];
     await typescript(left);
     await typescript(right);
-    const outcomes: string[] = [];
     for (const { name, migrations } of schema.contexts) {
       const plain = migrations.filter(({ whenEmpty }) => !whenEmpty).map(({ id }) => id);
       for (const side of [left, right]) await forget(side, name, plain);
-      const ran = await native({ ...left, names: [CONTROL_DATABASE, name] });
-      const code = await typescript({ ...right, pools: { [name]: right.pools[name]! } }).then(
-        () => undefined,
-        (error: { code?: string }) => error.code ?? "no code",
-      );
-      if (code !== undefined || ran.code !== 0) outcomes.push(name);
-      if (code === undefined) succeeded(ran);
-      else expect(ran.output).toContain(`(${code})`);
+      succeeded(await native({ ...left, names: [CONTROL_DATABASE, name] }));
+      await typescript({ ...right, pools: { [name]: right.pools[name]! } });
     }
     await same(right, left);
-    // One of the Catalog's first cannot follow its last, in either runtime. Nobody applies them in that order.
-    expect(outcomes).toEqual(["catalog"]);
   });
 
   it.each(steps)("leaves $id to TypeScript in a database that is not empty", async ({ name, id }) => {
