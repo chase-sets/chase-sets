@@ -2246,7 +2246,17 @@
     "not_active": "This connection isn't active, so pairing didn't start.",
     "how": "How pairing works",
     "how_browser": "Pair from the browser where the extension is installed. The extension finishes pairing with your Chase Sets sign-in in that browser, so stay signed in.",
-    "how_time": "A pairing request lasts 10 minutes. If it runs out, start a new one."
+    "how_time": "A pairing request lasts 10 minutes. If it runs out, start a new one.",
+    "how_move": "One browser is paired at a time. To move, unpair the one you use now, then open this page in the other browser and pair it there. To pair the same browser again, wait until its extension offers Pair this browser.",
+    "how_upload": "If you unpair during an upload to TCGplayer, that upload may still finish, so we don't send it again until we've read your TCGplayer listings. Other listing changes can wait about half an hour for this.",
+    "how_tracking": "If the old browser was sending a tracking number, check that order on TCGplayer.",
+    "idle": "Until a browser is paired, automatic listing changes wait and new TCGplayer orders aren't read.",
+    "move": "Move to another browser",
+    "unpair_title": "Unpair this extension?",
+    "unpair_about": "The browser that's paired now stops the next time it checks in. Until you pair another one, listing changes wait and new TCGplayer orders aren't read, so an item that sells there could also sell here. Your stock, prices, matches and settings stay as they are.",
+    "unpair": "Unpair",
+    "unpair_changed": "The pairing changed after you opened this page, so nothing was unpaired.",
+    "unpair_failed": "We couldn't unpair the extension. Try again."
   },
   "bulk_reprice": {
     "pages": "Bulk reprice pages",

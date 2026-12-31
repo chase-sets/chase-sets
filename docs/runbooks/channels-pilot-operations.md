@@ -163,6 +163,12 @@ connection has a paired extension, and `dark` otherwise.
   downloading the file pauses its listings on Chase Sets. Treat a TCGplayer sale
   as a manual inventory correction until the extension is paired again.
 
+To move the extension to another browser, the seller chooses Move to another browser
+on that page, then opens the page in the other browser and pairs it. Coverage is dark
+in between. An upload the old browser had started is recorded as unconfirmed when its
+lease ends (30 minutes by default), and its listings are sent again only after a read
+of the seller's Live inventory.
+
 Pausing covers every listing of the items in the file, also those the file does not
 name. It reads the listings' own history, not the listing pages, so it works while
 those pages are being rebuilt. If one listing's history can't be read, the others are
