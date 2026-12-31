@@ -170,7 +170,8 @@ in `PLATFORM_API_NATIVE_EXCEPT` single routes (`POST /api/collections/account/li
 all writes of a context (`collections:writes`, every route but its `GET`s). A `GET` that stores something is not
 among those and is named by itself.
 There is no data to convert. A name that is not known stops the process at its start, so a
-misspelled hand-back cannot pass for one.
+misspelled hand-back cannot pass for one. An exception for a context that is not named does the same, so
+a context taken out takes its exceptions with it.
 
 ## Configuration
 

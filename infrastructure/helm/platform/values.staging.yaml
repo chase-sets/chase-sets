@@ -230,8 +230,9 @@ components:
           cpu: "1"
           memory: "128Mi"
       env:
-        PLATFORM_API_NATIVE_CONTEXTS: "channels,checkout,collections,discovery,fulfillment,notifications,ordering,payments,platform-operations,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,checkout:writes,discovery:writes,fulfillment:writes,ordering:writes,payments:writes,platform-operations:writes,pricing:writes,public-presence:writes,settlement:writes"
+        PLATFORM_API_NATIVE_CONTEXTS: "channels,checkout,collections,discovery,fulfillment,marketplace,notifications,ordering,payments,platform-operations,pricing,public-presence,settlement"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,checkout:writes,discovery:writes,fulfillment:writes,marketplace:writes,ordering:writes,payments:writes,platform-operations:writes,pricing:writes,public-presence:writes,settlement:writes"
+        REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
         - "NODE_ENV"
@@ -247,6 +248,7 @@ components:
         - "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED"
         - "CATALOG_ASSET_PUBLIC_BASE_URL"
         - "CHASE_SETS_CHECKOUT_CLOSED"
+        - "CHASE_SETS_OFFER_LIFECYCLE_OPEN"
         - "CHASE_SETS_RUNTIME_PROFILE"
         - "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES"
         - "DISCOVERY_QUERY_EMBEDDING_CACHE_TTL_MS"
@@ -263,6 +265,7 @@ components:
         - "DATABASE_URL_CHECKOUT"
         - "DATABASE_URL_COLLECTIONS"
         - "DATABASE_URL_COMMERCIAL_TERMS"
+        - "PLATFORM_CONTROL_DATABASE_URL"
         - "DATABASE_URL_DISCOVERY"
         - "DATABASE_URL_FULFILLMENT"
         - "DATABASE_URL_IDENTITY"
