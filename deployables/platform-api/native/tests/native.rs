@@ -657,15 +657,13 @@ async fn a_read_its_handler_leaves_is_answered_by_the_typescript_api() {
     }
     // Neither a write nor what follows one is sent on because its handler says so.
     let internal = r#"{"error":{"code":"internal_error","message":"Internal server error."}}"#;
-    for (line, commits) in [
-        ("POST /api/lists/a/left", 0),
-        ("GET /api/lists/stored/left", 1),
-    ] {
+    // A read doesn't tell what it stored either.
+    for line in ["POST /api/lists/a/left", "GET /api/lists/stored/left"] {
         let named = ["chase-sets-commit-position"];
         let (status, headers, body) = ask(host, request(line, &[], ""), &named).await;
         assert_eq!(
             (status, headers.len(), body.as_str()),
-            (500, commits, internal),
+            (500, 0, internal),
             "{line}"
         );
     }

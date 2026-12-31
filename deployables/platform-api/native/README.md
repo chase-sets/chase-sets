@@ -50,8 +50,8 @@ Here, for a route this host owns (`src/native.rs`):
    (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
    A write may only if it has stored nothing, has read its body and said that it changes only databases.
    What it reads counts towards the memory all answers may hold at once (see below).
-7. The commit headers, on an error too if something was committed before it. The wake relay has
-   already been told of the commit, by the append itself.
+7. The commit headers of everything but a `GET`, on an error too if something was committed before
+   it. The wake relay has already been told of the commit, by the append itself.
 
 ## How much answers may hold
 
