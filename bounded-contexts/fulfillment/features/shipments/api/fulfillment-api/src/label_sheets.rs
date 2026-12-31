@@ -1,0 +1,281 @@
+//! The labels of a batch as one PDF to print: `labels` of `postage.ts` with `label-sheets.ts`. They are read
+//! from the carrier's files a few at a time, and each is let go once it is on the sheet.
+
+mod document;
+mod images;
+mod pdf;
+
+use crate::{
+    channel_labels::Purchase,
+    label_review::Carrier,
+    label_slips::{SHEET_PACKAGES, is_printable},
+    packages::uuid,
+    pick_sources::safe,
+    postage::{Batch, Postage},
+    ship_to,
+};
+use chase_sets_api_mounts::{Answer, Body, Failed, File, coerce, rows::unread};
+use chase_sets_easypost::{EasyPost, document::LARGEST};
+use chase_sets_event_store::room;
+use futures_util::{StreamExt, stream};
+use http::{HeaderName, HeaderValue, StatusCode, header};
+use pdf::{Kind, Sheet, Size};
+use serde_json::Value;
+use tokio::{sync::Mutex, task::spawn_blocking};
+
+/// How much the documents of one sheet may have together.
+const MOST_BYTES: usize = 32 * 1024 * 1024;
+/// How many are read at once.
+const AT_ONCE: usize = 4;
+/// How many sheets of each size and mode the largest batch prints as.
+const MOST_PARTS: i64 = 5;
+const UNAVAILABLE: (&str, &str) = (
+    "We couldn't put these labels into one file right now. Nothing was bought again.",
+    "Try again in a moment, or open each label from the list.",
+);
+const EMPTY: (&str, &str) = (
+    "This batch has no bought labels of that size.",
+    "Go back to the batch to see its labels.",
+);
+
+/// Which labels of a batch a sheet is asked for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Asked<'a> {
+    attempt: &'a str,
+    size: Size,
+    is_real: bool,
+    /// From 1.
+    part: usize,
+}
+
+impl<'a> Asked<'a> {
+    fn of(body: Option<&'a Value>) -> Option<Self> {
+        let fields = body?.as_object()?;
+        let part = match fields.get("part") {
+            None => 1,
+            Some(part) => safe(part).filter(|part| (1..=MOST_PARTS).contains(part))?,
+        };
+        let known = 3 + usize::from(fields.contains_key("part"));
+        let is_real = match fields.get("mode")?.as_str()? {
+            "production" => true,
+            "test" => false,
+            _ => return None,
+        };
+        (fields.len() == known).then_some(Self {
+            attempt: uuid(fields, "attempt")?,
+            size: Size::named(fields.get("size")?.as_str()?)?,
+            is_real,
+            part: usize::try_from(part).ok()?,
+        })
+    }
+
+    fn name(self) -> String {
+        let mode = if self.is_real { "production" } else { "test" };
+        let part = match self.part {
+            1 => String::new(),
+            part => format!("-{part}"),
+        };
+        format!("labels-{}-{mode}{part}.pdf", self.size.name())
+    }
+}
+
+/// Why there is no sheet.
+enum Stop {
+    /// A label could not be read, or not be put on it. None is left out.
+    Unavailable,
+    Failed(Failed),
+}
+
+/// What a sheet takes while it is made. The most it ever took counts until it is answered.
+#[derive(Default)]
+struct Taken(Mutex<[usize; 2]>);
+
+impl Taken {
+    async fn grows(&self, bytes: usize) -> Result<(), Stop> {
+        // One after the other, so that what is asked for next knows what there is already.
+        let mut taken = self.0.lock().await;
+        let [now, most] = &mut *taken;
+        *now += bytes;
+        let more = now.saturating_sub(*most);
+        *most += more;
+        let made = room::makes(more).await;
+        made.map_err(|error| Stop::Failed(error.into()))
+    }
+
+    async fn shrinks(&self, bytes: usize) {
+        let [now, _] = &mut *self.0.lock().await;
+        *now = now.saturating_sub(bytes);
+    }
+}
+
+async fn read(easypost: &EasyPost, url: &str, taken: &Taken) -> Result<Vec<u8>, Stop> {
+    let document = easypost.document(url).await.map_err(unread_by)?;
+    let most = document.most;
+    taken.grows(most).await?;
+    let mut bytes = document.read().await.map_err(unread_by)?;
+    bytes.shrink_to_fit();
+    taken.shrinks(most - bytes.len()).await;
+    Ok(bytes)
+}
+
+fn unread_by(error: chase_sets_easypost::Error) -> Stop {
+    tracing::warn!(error = %error.code(), "A label's document could not be read.");
+    Stop::Unavailable
+}
+
+/// Every label at these addresses, in this order.
+async fn sheet(easypost: &EasyPost, size: Size, urls: &[&str]) -> Result<Vec<u8>, Stop> {
+    let taken = Taken::default();
+    let reads = urls.iter().map(|url| read(easypost, url, &taken));
+    let mut documents = stream::iter(reads).buffered(AT_ONCE);
+    let mut sheet = Sheet::new(size);
+    let mut all = 0;
+    while let Some(bytes) = documents.next().await {
+        let bytes = bytes?;
+        let len = bytes.len();
+        all += len;
+        if all > MOST_BYTES {
+            return Err(Stop::Unavailable);
+        }
+        let kind = Kind::of(&bytes).ok_or(Stop::Unavailable)?;
+        let cost = kind.cost(&bytes);
+        taken.grows(cost).await?;
+        let before = sheet.len();
+        let drawn = spawn_blocking(move || {
+            let drawn = sheet.add(kind, &bytes);
+            (sheet, drawn)
+        });
+        let drawn = drawn.await;
+        let (grown, drawn) =
+            drawn.map_err(|error| Stop::Failed(Failed(format!("a sheet ended: {error}"))))?;
+        if drawn.is_err() {
+            tracing::warn!("A label's document could not be put on a sheet.");
+            return Err(Stop::Unavailable);
+        }
+        sheet = grown;
+        taken.shrinks(len + cost).await;
+        taken.grows(sheet.len() - before).await?;
+    }
+    Ok(sheet.finish())
+}
+
+fn refused(status: StatusCode, code: &str, (message, action): (&str, &str)) -> Answer {
+    ship_to::refused(status, code, message, action)
+}
+
+impl Postage<'_> {
+    async fn labels(
+        &self,
+        easypost: &EasyPost,
+        batch: &Batch,
+        asked: Asked<'_>,
+    ) -> Result<Answer, Failed> {
+        // The same packages a batch's documents count for this sheet, read the same way.
+        let told = self.told(batch, None).await?;
+        let told = told["packages"].as_array().ok_or_else(unread)?;
+        let purchases = self.purchases(batch).await?;
+        let part = told.chunks(SHEET_PACKAGES).nth(asked.part - 1);
+        let bought = |package: &Value| -> Option<&Purchase> {
+            let purchase = purchases.get(package["recordId"].as_str()?)?;
+            let is_on_it =
+                is_printable(package, asked.size.name()) && purchase.is_real == asked.is_real;
+            is_on_it.then_some(purchase)
+        };
+        let labels: Vec<&Purchase> = part.unwrap_or_default().iter().filter_map(bought).collect();
+        if labels.is_empty() {
+            return Ok(refused(StatusCode::NOT_FOUND, "no_labels", EMPTY));
+        }
+        let unavailable = || {
+            let status = StatusCode::SERVICE_UNAVAILABLE;
+            refused(status, "labels_unavailable", UNAVAILABLE).retry_after(5)
+        };
+        let urls = labels.iter().map(|label| {
+            let url = label.label["labelDocumentUrl"].as_str();
+            url.filter(|url| !url.is_empty())
+        });
+        let Some(urls) = urls.collect::<Option<Vec<&str>>>() else {
+            return Ok(unavailable());
+        };
+        let bytes = match sheet(easypost, asked.size, &urls).await {
+            Ok(bytes) => bytes,
+            Err(Stop::Unavailable) => return Ok(unavailable()),
+            Err(Stop::Failed(failed)) => return Err(failed),
+        };
+        let mut answer = Answer::file(File::shown("application/pdf", bytes));
+        let name = format!("inline; filename=\"{}\"", asked.name());
+        let name = HeaderValue::try_from(name).map_err(|error| Failed(error.to_string()))?;
+        answer.headers.extend([
+            (header::CONTENT_DISPOSITION, name),
+            (
+                HeaderName::from_static("x-label-count"),
+                HeaderValue::from(urls.len()),
+            ),
+        ]);
+        Ok(answer)
+    }
+}
+
+/// Answers for a seller who may. Without an account at the carrier there is no `postage` here.
+pub async fn make(
+    postage: Option<(&Postage<'_>, Carrier<'_>)>,
+    body: Body,
+) -> Result<Answer, Failed> {
+    let body = match body.read().await {
+        Ok(body) => coerce::parse(&body),
+        Err(refused) => return Ok(refused),
+    };
+    let Some((postage, carrier)) = postage else {
+        return Ok(Answer::relayed());
+    };
+    let Some(asked) = Asked::of(body.as_ref()) else {
+        let (status, code) = (StatusCode::BAD_REQUEST, "validation_failed");
+        return Ok(Answer::refused(status, code, None));
+    };
+    match postage.batch(asked.attempt).await? {
+        Some(batch) => postage.labels(carrier.easypost, &batch, asked).await,
+        None => Ok(Answer::refused(StatusCode::NOT_FOUND, "not_found", None)),
+    }
+}
+
+/// What reading documents at once may take before any is on a sheet.
+const _: () = assert!(AT_ONCE * LARGEST < MOST_BYTES);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_sheet_is_asked_for_by_its_batch_size_mode_and_part() {
+        let attempt = "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f";
+        let right = json!({ "attempt": attempt, "size": "4x6", "mode": "production" });
+        let asked = Asked::of(Some(&right)).unwrap();
+        assert_eq!((asked.attempt, asked.part), (attempt, 1));
+        assert_eq!(asked.name(), "labels-4x6-production.pdf");
+        let with = |name: &str, value: Value| {
+            let mut asked = right.clone();
+            asked[name] = value;
+            asked
+        };
+        let more = json!({ "attempt": attempt, "size": "7x3", "mode": "test", "part": 5 });
+        let name = Asked::of(Some(&more)).unwrap().name();
+        assert_eq!(name, "labels-7x3-test-5.pdf");
+        for wrong in [
+            with("attempt", "one".into()),
+            with("size", "8x11".into()),
+            with("size", Value::Null),
+            with("mode", "live".into()),
+            with("part", 0.into()),
+            with("part", 6.into()),
+            with("part", 1.5.into()),
+            with("part", "1".into()),
+            with("part", Value::Null),
+            with("more", 1.into()),
+            json!({ "attempt": attempt, "size": "4x6", "part": 1 }),
+            json!([]),
+        ] {
+            assert_eq!(Asked::of(Some(&wrong)), None, "{wrong}");
+        }
+        assert_eq!(Asked::of(None), None);
+    }
+}

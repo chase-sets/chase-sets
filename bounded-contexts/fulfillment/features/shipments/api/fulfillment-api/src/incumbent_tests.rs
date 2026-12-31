@@ -2638,11 +2638,8 @@ fn labels_are_voided_as_the_incumbent_does() {
 }
 const BASE: &str = "/api/marketplace";
 
-/// What the TypeScript still answers: it draws labels as sheets, and keeps files.
-const LEFT: [&str; 2] = [
-    "POST /api/marketplace/account/sales/channel-postage/labels",
-    "POST /api/marketplace/operations/return-intake/evidence",
-];
+/// What the TypeScript still answers: it keeps files.
+const LEFT: [&str; 1] = ["POST /api/marketplace/operations/return-intake/evidence"];
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
     ("createAccountShipmentRoutes", ROUTES),
