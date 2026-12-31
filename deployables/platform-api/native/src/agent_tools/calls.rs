@@ -30,7 +30,9 @@ pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
+    &chase_sets_inventory_api::agents::TOOLS,
     &chase_sets_marketplace_api::agents::TOOLS,
+    &chase_sets_ordering_api::agent_reads::TOOLS,
     &chase_sets_pricing_api::agents::TOOLS,
 ];
 
@@ -713,12 +715,19 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 5] = [
+        const COMPARED: [&str; 7] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity.ts"),
+            include_str!("../../../__tests__/native-parity/agent-inventory.ts"),
             include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
+            include_str!("../../../__tests__/native-parity/agent-ordering.ts"),
             include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
+        ];
+        /// What only asks, by a route that is sent a body to say what about.
+        const ASKS: [&str; 2] = [
+            "inventory.preview-stock-cost",
+            "ordering.preview-postage-policy",
         ];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
@@ -736,7 +745,9 @@ mod tests {
                 let offer = catalog.offers().find(|offer| offer.name == tool.name);
                 let offer = offer.unwrap_or_else(|| panic!("{} is not let in", tool.name));
                 let asked = &offer.boundary;
-                let is_read = method == Method::GET && !answers.stores(rule);
+                let is_get = method == Method::GET;
+                assert!(!(is_get && ASKS.contains(&tool.name)), "{}", tool.name);
+                let is_read = (is_get && !answers.stores(rule)) || ASKS.contains(&tool.name);
                 assert_eq!(asked.is_read, is_read, "{} stores or does not", tool.name);
                 let asks_one_of =
                     |these: &[&str]| asked.permissions.iter().any(|it| these.contains(&&**it));
