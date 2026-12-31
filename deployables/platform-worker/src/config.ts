@@ -162,7 +162,7 @@ export type PlatformWorkerConfig = Readonly<{
    * `small` a second one that has little to do and shares no database with the first.
    */
   nativeTurns: "one" | "small";
-  /** Whether that schedule also runs the native jobs that take turns with its groups. */
+  /** Whether that schedule also runs the native jobs. */
   nativeJobSchedule: "off" | "native";
   /**
    * Direct (session) URLs for the app roles the native host binds, by context.

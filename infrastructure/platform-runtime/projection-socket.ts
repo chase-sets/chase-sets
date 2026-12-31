@@ -449,21 +449,24 @@ const OWNER = /^[\x21-\x7e]{1,255}$/u;
 
 /**
  * The exact fingerprint line the schedule's socket must attest: the build, the worker whose
- * lease owner id the host admits its passes under, the jobs it leaves to that worker's other
- * admission, each context it reads as the idle check does, and the pool it publishes through.
+ * lease owner id the host admits its passes under, the jobs that run beside its groups, those
+ * of them that deliver, each context it reads as the idle check does, and the pool it publishes
+ * through.
  */
 export function scheduleHostFingerprint(
   input: Readonly<{
     build: string;
     ownerId: string;
     apart: readonly string[];
+    deliveries: readonly string[];
     pools: Readonly<Record<string, HostPool>>;
     control: HostPool;
     databases: HostDatabases;
   }>,
 ) {
-  const { build, ownerId, apart, pools, control, databases } = input;
+  const { build, ownerId, apart, deliveries, pools, control, databases } = input;
   if (!BUILD.test(build) || !OWNER.test(ownerId) || !apart.every((job) => JOB_NAME.test(job))) throw unavailable();
+  if (!deliveries.every((job) => apart.includes(job))) throw unavailable();
   const line =
     [
       "fingerprint v1",
@@ -471,6 +474,7 @@ export function scheduleHostFingerprint(
       "check=schedule",
       `owner=${ownerId}`,
       `apart=${apart.join(",")}`,
+      `deliveries=${deliveries.join(",")}`,
       ...pooledContexts(pools, databases),
       pooledDatabase(databases, "control", control),
     ].join(" ") + "\n";

@@ -16,6 +16,7 @@ struct Fake {
     unreadable: Cell<bool>,
     reads: Cell<u32>,
     finds: Cell<Option<bool>>,
+    compared: RefCell<Vec<Option<String>>>,
     /// Leases another worker has.
     elsewhere: RefCell<HashSet<String>>,
     held: RefCell<Vec<String>>,
@@ -85,8 +86,13 @@ impl World for Fake {
         Ok(due.iter().filter_map(place).collect())
     }
 
-    async fn finds(&self, context: &str, _: &'static str) -> Result<bool, Failure> {
-        assert_eq!(context, "marketplace");
+    async fn finds(
+        &self,
+        question: &'static Question,
+        compared: Option<&str>,
+    ) -> Result<bool, Failure> {
+        assert_eq!(question.context, "marketplace");
+        self.compared.borrow_mut().push(compared.map(Into::into));
         self.finds.get().ok_or_else(|| Cause::Connect.into())
     }
 
@@ -127,7 +133,18 @@ fn job(name: &'static str) -> ScheduledJob<'static> {
         "fixture.run",
         Arc::from("fixture\n"),
         uses,
+        None,
+        false,
     )
+}
+
+/// One that runs beside the groups, a slice at a time.
+fn long(compared: &str) -> ScheduledJob<'static> {
+    ScheduledJob {
+        compared: Some(compared.into()),
+        goes_on: true,
+        ..job(ASKS)
+    }
 }
 
 /// Runs a schedule of both jobs for as long as `script` does, and gives what it told.
@@ -140,7 +157,15 @@ async fn refusing(
     refused: &watch::Sender<Refused>,
     script: impl AsyncFnOnce(),
 ) -> Vec<Value> {
-    let jobs = [job(HOURLY), job(ASKS)];
+    scheduling(fake, &[job(HOURLY), job(ASKS)], refused, script).await
+}
+
+async fn scheduling(
+    fake: &Fake,
+    jobs: &[ScheduledJob<'static>],
+    refused: &watch::Sender<Refused>,
+    script: impl AsyncFnOnce(),
+) -> Vec<Value> {
     let pace = Pace {
         poll: Duration::from_secs(1),
         ttl_ms: 30_000,
@@ -176,33 +201,11 @@ async fn seconds(n: f32) {
     sleep(Duration::from_secs_f32(n)).await;
 }
 
-/// The worker asks with the same texts, on a connection whose search path is the schema.
 #[test]
-fn the_questions_are_the_typescript_ones() {
-    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let jobs = words(include_str!("../../../src/native-jobs.ts")).replace("\" + \"", "");
-    for name in [
-        "marketplace.review-opportunity-publication",
-        "marketplace.managed-offer-work",
-        "auth.agent-grant-revocation-recovery",
-    ] {
-        let (context, question) = question(name).unwrap();
-        let entry = jobs.split(&format!("\"{name}\": Object.freeze({{")).nth(1);
-        let entry = entry
-            .unwrap()
-            .split("Object.freeze({ target")
-            .next()
-            .unwrap();
-        assert!(
-            entry.contains(&format!("targetContextName: \"{context}\"")),
-            "{name}"
-        );
-        let question = question.replace("{schema}.", "");
-        assert!(
-            entry.contains(&format!("pendingSql: \"{question}\"")),
-            "{name}"
-        );
-    }
+fn a_job_that_waits_for_rows_has_its_question() {
+    let asked = question(ASKS).unwrap();
+    assert_eq!(asked.context, "marketplace");
+    assert!(asked.sql.starts_with("SELECT 1 FROM "), "{}", asked.sql);
     assert!(question(HOURLY).is_none());
 }
 
@@ -397,12 +400,54 @@ async fn a_stop_during_a_look_leaves_the_connection_to_the_jobs_under_way() {
     assert!(ended.is_ok(), "the look kept the connection");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_long_job_goes_on_at_once_until_nothing_is_left() {
+    let fake = Fake::default();
+    fake.due.replace(vec![ASKS]);
+    fake.finds.set(Some(true));
+    fake.takes.set(Duration::from_millis(300));
+    let refused = watch::Sender::default();
+    scheduling(&fake, &[long("model-1")], &refused, async || {
+        // At 0, 0.3, 0.6 and 0.9 s.
+        seconds(1.1).await;
+        assert_eq!(fake.asked.borrow().len(), 4);
+        fake.reply.replace(Some(Ok("ran 0 0 0\n")));
+        // The one under way ends at 1.2 s, the next at 2.5 s.
+        seconds(1.3).await;
+        assert_eq!(fake.asked.borrow().len(), 5);
+    })
+    .await;
+    let compared = fake.compared.borrow();
+    assert!(
+        compared
+            .iter()
+            .all(|with| with.as_deref() == Some("model-1"))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_job_that_fails_rests() {
+    let fake = Fake::default();
+    fake.due.replace(vec![ASKS]);
+    fake.finds.set(Some(true));
+    fake.reply.replace(Some(Ok("failed\n")));
+    let refused = watch::Sender::default();
+    scheduling(&fake, &[long("true")], &refused, async || {
+        seconds(4.5).await
+    })
+    .await;
+    assert_eq!(fake.asked.borrow().len(), 1);
+}
+
 #[test]
 fn only_a_job_of_the_schedule_is_called_off() {
     let jobs = JobSchedule::new(vec![job(HOURLY)]);
     assert!(!jobs.called_off(HOURLY) && !jobs.called_off("other"));
     jobs.jobs[0].called_off.set(true);
     assert!(jobs.called_off(HOURLY));
+    assert!(!jobs.runs());
+    jobs.running.set(true);
+    assert!(jobs.runs());
 }
 
 #[tokio::test(start_paused = true)]

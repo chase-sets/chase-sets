@@ -31,13 +31,14 @@ const fingerprintInput = {
   build: "build-1",
   ownerId: "worker-1:7",
   apart: [] as readonly string[],
+  deliveries: [] as readonly string[],
   pools: { discovery: pool("discovery-runtime"), catalog: pool("catalog-runtime") },
   control: pool("control-runtime"),
   databases,
 };
 // Byte for byte the line the native host attests for these bindings.
 const LINE =
-  "fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= " +
+  "fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= deliveries= " +
   "catalog=catalog_db.catalog.catalog_role@pooler:25061/catalog-runtime " +
   "discovery=discovery_db.discovery.discovery_role@pooler:25061/discovery-runtime " +
   "control=control_db.control.control_role@pooler:25061/control-runtime\n";
@@ -473,9 +474,11 @@ describe("the schedule's socket", () => {
 
   it("attests the same line as the host, and only a whole one", async () => {
     expect(scheduleHostFingerprint(fingerprintInput)).toBe(LINE);
-    expect(scheduleHostFingerprint({ ...fingerprintInput, apart: ["job-one", "job-two"] })).toContain(
-      " apart=job-one,job-two ",
+    const apart = ["job-one", "job-two"];
+    expect(scheduleHostFingerprint({ ...fingerprintInput, apart, deliveries: ["job-two"] })).toContain(
+      " apart=job-one,job-two deliveries=job-two ",
     );
+    expect(() => scheduleHostFingerprint({ ...fingerprintInput, apart, deliveries: ["job-three"] })).toThrow();
     expect(() => scheduleHostFingerprint({ ...fingerprintInput, ownerId: "worker 1" })).toThrow();
     expect(() => scheduleHostFingerprint({ ...fingerprintInput, apart: ["a,b"] })).toThrow();
     expect(() => scheduleHostFingerprint({ ...fingerprintInput, pools: {} })).toThrow();

@@ -1014,6 +1014,7 @@ nativeSchedule?.start();
 // ask one after another, each would wait only once the last had run, and the longer a turn
 // takes to come the later all of them would be.
 const turnTakingJobRunners = nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName));
+const apartJobRunners = nativeJobRunners.filter((runner) => nativeJobRunsApart(runner.name as NativeJobName));
 const readDueJobs = createDueScheduledRunnersRead(
   pools.control,
   config.workerId,
@@ -1036,38 +1037,41 @@ const dueJobs = async () => {
     throw error;
   }
 };
-// Default off. When native, the host's schedule also runs these jobs: it reads which are due, takes
-// their leases and tells what they did. Decided here for as long as this worker lives, so that never
-// both ask for them.
+// Default off. When native, the host's schedule also runs every job it hosts: it reads which are due,
+// takes their leases and the admissions of those that run apart, and tells what they did. Decided here
+// for as long as this worker lives, so that never both ask for them.
 const nativeJobSchedule =
   config.nativeJobSchedule === "native" && discoveryCategory.state === "native"
     ? discoveryCategory.jobSchedule
     : undefined;
+const isHosted = (runner: WorkerRunner) => hostedJobRunners.includes(runner);
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
   createRunnerGroup("jobs", jobRunners.jobs, config.jobMaxConcurrentRunners),
   createRunnerGroup("inventory-jobs", jobRunners["inventory-jobs"], config.inventoryImportBatchJobMaxConcurrentRunners),
-  createRunnerGroup("dispatch", jobRunners.dispatch, config.dispatchMaxConcurrentRunners),
+  createRunnerGroup(
+    "dispatch",
+    nativeJobSchedule ? jobRunners.dispatch.filter((runner) => !isHosted(runner)) : jobRunners.dispatch,
+    config.dispatchMaxConcurrentRunners,
+  ),
   createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
   // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
   // the host's admissions, which must not hold back the TypeScript jobs. Each
   // admission lets one pass in at a time, so where this worker asks for it one slot serves the
   // jobs under it. Those that deliver have the third admission and stay in the dispatch group,
-  // so no long job is ahead of them there.
+  // so no long job is ahead of them there. A host that runs its jobs by itself has them all here.
   createRunnerGroup(
     NATIVE_JOBS_RUNNER_GROUP,
-    turnTakingJobRunners,
+    nativeJobSchedule
+      ? [...turnTakingJobRunners, ...apartJobRunners, ...jobRunners.dispatch.filter(isHosted)]
+      : turnTakingJobRunners,
     nativeSchedule ? turnTakingJobRunners.length : 1,
     undefined,
     undefined,
     nativeSchedule ? dueJobs : undefined,
   ),
-  createRunnerGroup(
-    APART_NATIVE_JOBS_RUNNER_GROUP,
-    nativeJobRunners.filter((runner) => nativeJobRunsApart(runner.name as NativeJobName)),
-    1,
-  ),
+  createRunnerGroup(APART_NATIVE_JOBS_RUNNER_GROUP, nativeJobSchedule ? [] : apartJobRunners, 1),
   createRunnerGroup(
     "wakes",
     projectionWakeRunners,

@@ -1623,6 +1623,18 @@ describe("native scheduled jobs", () => {
       if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");
   });
 
+  it("tells the host's own schedule the question of every job that has one", async () => {
+    const questions = (Object.keys(NATIVE_JOBS) as NativeJobName[]).flatMap((name) => {
+      const job = NATIVE_JOBS[name];
+      return "pendingSql" in job ? [[name, { context: job.targetContextName, sql: job.pendingSql }] as const] : [];
+    });
+    // Text of the build, so no question may hold a value. The host gives one at most, as $1.
+    for (const [name, { sql }] of questions) expect(sql, name).not.toMatch(/\$(?!1\b)|\{schema\}/u);
+    await expect(JSON.stringify(Object.fromEntries(questions), null, 2) + "\n").toMatchFileSnapshot(
+      "../native/src/projections/job_questions.json",
+    );
+  });
+
   it("asks whether a search text waits exactly as the embedding job selects them", () => {
     const runner = readFileSync(
       new URL(
@@ -3016,7 +3028,6 @@ describe("platform-worker native job wiring", () => {
     );
     expect(flat).toContain('createRunnerGroup("jobs",jobRunners.jobs,');
     expect(flat).toContain('createRunnerGroup("inventory-jobs",jobRunners["inventory-jobs"],');
-    expect(flat).toContain('createRunnerGroup("dispatch",jobRunners.dispatch,');
     expect(flat).toContain('createRunnerGroup("scheduled",jobRunners.scheduled,');
     expect(flat.match(/\bjobComposition\b/gu)).toHaveLength(3);
     // Those that take turns with the projections wait for theirs together at a host with a schedule,
@@ -3025,13 +3036,13 @@ describe("platform-worker native job wiring", () => {
       "constturnTakingJobRunners=nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName));",
     );
     expect(flat).toContain(
-      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,turnTakingJobRunners,nativeSchedule?turnTakingJobRunners.length:1,undefined,undefined,nativeSchedule?dueJobs:undefined,),",
+      ":turnTakingJobRunners,nativeSchedule?turnTakingJobRunners.length:1,undefined,undefined,nativeSchedule?dueJobs:undefined,),",
     );
     expect(flat).toContain("constreadDueJobs=createDueScheduledRunnersRead(pools.control,config.workerId,");
     expect(flat).toContain("dueRunners:group.dueRunners,");
     // One slot for the admission of the long ones, so a long pass holds back no short job.
     expect(flat).toContain(
-      "createRunnerGroup(APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
+      "constapartJobRunners=nativeJobRunners.filter((runner)=>nativeJobRunsApart(runner.nameasNativeJobName));",
     );
     expect(flat).toContain(
       "runnerGroupCapacityInputs(runnerGroups.filter((group)=>group.name!==NATIVE_JOBS_RUNNER_GROUP&&group.name!==APART_NATIVE_JOBS_RUNNER_GROUP,),),",
