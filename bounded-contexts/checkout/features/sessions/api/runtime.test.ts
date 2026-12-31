@@ -493,8 +493,10 @@ describe("checkout session runtime", () => {
     }
 
     it("is refused in plain words before anything is stored", async () => {
+      // A line takes more than 256 bytes.
+      const lines = Math.ceil(eventStoreMaxPayloadBytes("checkout.session.started") / 256);
       const test = harness(
-        Array.from({ length: 200 }, (_, index) => ({
+        Array.from({ length: lines }, (_, index) => ({
           ...readyCartLine,
           line_id: `cli_${index}`,
           locked_listing_id: `lst_${index}`,

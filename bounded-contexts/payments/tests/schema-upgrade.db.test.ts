@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -52,7 +53,11 @@ async function readOrderSetIndex(pool: PgTransactionalPool): Promise<string | un
 
 /** A buyer's checkout of this many orders, as confirm reserves its payment. */
 function creation(paymentNumber: number, orders: number, buyerAccountId = "acc_order_set_buyer") {
-  const orderIds = Array.from({ length: orders }, (_, n) => `ord_${String(n).padStart(26, "0")}`);
+  // As random as real ids: PostgreSQL compresses an index row before it measures it.
+  const orderIds = Array.from(
+    { length: orders },
+    (_, n) => `ord_${createHash("sha256").update(String(n)).digest("hex").slice(0, 26)}`,
+  );
   return { paymentId: `pay_order_set_${paymentNumber}`, buyerAccountId, orderIds };
 }
 
