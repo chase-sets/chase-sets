@@ -1,15 +1,12 @@
 /** The host's own service name, so that what the two processes count is told apart; the host gives itself the same. */
 const HOST_SERVICE_NAME = "platform-worker-native";
 
-/** The settings `@chase-sets/observability` starts by, which the host reads too. */
+/** What of the worker's own export settings the host reads too. It sends no traces, so no sampling. */
 const FORWARDED = [
   "DEPLOYMENT_ENVIRONMENT",
-  "NODE_ENV",
   "OTEL_EXPORTER_OTLP_ENDPOINT",
   "OTEL_EXPORTER_OTLP_HEADERS",
   "OTEL_RESOURCE_ATTRIBUTES",
-  "OTEL_TRACES_SAMPLER",
-  "OTEL_TRACES_SAMPLER_ARG",
 ] as const;
 
 /**

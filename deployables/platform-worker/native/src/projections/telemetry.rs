@@ -20,10 +20,14 @@ pub struct Exporting(Option<chase_sets_observability::Telemetry>);
 
 /// Exports as the environment says, which the worker fills in only when it is to
 /// (`WORKER_NATIVE_TELEMETRY`). Without that nothing is said anywhere. Call it outside of an
-/// asynchronous runtime.
+/// asynchronous runtime. What a linked crate logs of its own is left out.
 pub fn start(build: &str) -> Exporting {
     std::panic::set_hook(Box::new(panicked));
-    Exporting(chase_sets_observability::init(SERVICE, build))
+    Exporting(chase_sets_observability::init_only(
+        SERVICE,
+        build,
+        module_path!(),
+    ))
 }
 
 impl Drop for Exporting {
@@ -89,6 +93,16 @@ pub fn unfinished(asker: &str, error: &Error, took: Duration) {
         error = name(error),
         durationMs = u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
         "A native pass did not finish."
+    );
+}
+
+/// A database that this one uses let it open no session, so it waits until that answers again.
+pub fn refused(asker: &str, error: &Error) {
+    tracing::warn!(
+        r#type = "native-host.refused",
+        asker,
+        error = name(error),
+        "A database refused a native pass, which waits for it."
     );
 }
 

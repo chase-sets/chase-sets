@@ -1129,7 +1129,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const run = () => {
     // A pipe host drains and exits once its standard input closes.
     const current = launch(binary, [], {
-      env: { ...environment(), ...options.telemetry },
+      env: { ...options.telemetry, ...environment() },
       stdio: pipes ? ["pipe", "ignore", "ignore"] : "ignore",
       windowsHide: true,
     });
