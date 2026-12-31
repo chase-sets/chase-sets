@@ -2,10 +2,14 @@ import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/inventory-reads");
 const files = () => import("./native-parity/inventory-file-reads");
+const exported = () => import("./native-parity/inventory-exports");
 const changes = () => import("./native-parity/inventory-changes");
 const locations = () => import("./native-parity/inventory-locations");
 const adjustments = () => import("./native-parity/inventory-adjustments");
 const sales = () => import("./native-parity/inventory-offline-sales");
+const rows = () => import("./native-parity/inventory-import-rows");
+const commits = () => import("./native-parity/inventory-import-commits");
+const creates = () => import("./native-parity/inventory-import-creates");
 const added = () => import("./native-parity/inventory-new-items");
 const counted = () => import("./native-parity/inventory-stock-intake");
 const holds = () => import("./native-parity/inventory-holds");
@@ -27,7 +31,9 @@ describeParity(
     "the listings of a channel": async () => (await reads()).links,
     "how long money is away": async () => (await reads()).money,
     "files that were imported": async () => (await files()).imports,
+    "imports that somebody watches": async () => (await files()).streams,
     "a seller's own record": async () => (await files()).switching,
+    "files that a seller saves": async () => (await exported()).exports,
     "every caller on every route": async () => (await reads()).callers,
     "rows nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,
@@ -108,6 +114,27 @@ describeParity(
     "what is said of all listings": async () => (await channel()).statements,
     "answers that wait for each other": async () => (await channel()).heldUp,
     "answers that are cut off": async () => (await channel()).failures,
+    "fixes nobody may make": async () => (await rows()).refused,
+    "a fix by every caller": async () => (await rows()).callers,
+    "a row of every kind of file": async () => (await rows()).read,
+    "rows that set stock": async () => (await rows()).planned,
+    "what a SKU names": async () => (await rows()).mapped,
+    "a fix that is sent again": async () => (await rows()).repeated,
+    "fixes that wait for each other": async () => (await rows()).heldUp,
+    "fixes that are cut off": async () => (await rows()).failures,
+    "files nobody may put into stock": async () => (await commits()).refused,
+    "a file put into stock by every caller": async () => (await commits()).callers,
+    "files that are put into stock": async () => (await commits()).asked,
+    "files that set stock": async () => (await commits()).planned,
+    "a file that is asked for again": async () => (await commits()).repeated,
+    "files that wait for each other": async () => (await commits()).heldUp,
+    "files that are cut off": async () => (await commits()).failures,
+    "files nobody can send": async () => (await creates()).refused,
+    "a file sent by every caller": async () => (await creates()).callers,
+    "files that are sent": async () => (await creates()).taken,
+    "a file that is sent again": async () => (await creates()).repeated,
+    "uploads that wait for each other": async () => (await creates()).heldUp,
+    "uploads that are cut off": async () => (await creates()).failures,
     "records nobody may hand in": async () => (await switched()).refused,
     "a record by every caller": async () => (await switched()).callers,
     "a record that is taken in parts": async () => (await switched()).taken,
@@ -127,6 +154,9 @@ describeParity(
     "decisions at one time": async () => (await returned()).races,
     "actions at one time": async () => (await recovered()).races,
     "answers at one time": async () => (await channel()).races,
+    "fixes at one time": async () => (await rows()).races,
+    "files at one time": async () => (await commits()).races,
+    "uploads at one time": async () => (await creates()).races,
     "records at one time": async () => (await switched()).races,
   },
 );

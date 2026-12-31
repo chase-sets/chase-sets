@@ -8,8 +8,8 @@ use crate::{
     streams::{self, Reader, Streams, known},
 };
 use chase_sets_api_mounts::{
-    self as mounts, Access, Answers, Call, Commits, Context, Failed, Hosted, Limits, Patience,
-    Query, Rule, Unfresh, Unread, wait,
+    self as mounts, Access, Answers, Call, Commits, Context, Failed, Hosted, LARGEST_BODY, Limits,
+    Patience, Query, Rule, Unfresh, Unread, wait,
 };
 use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{
@@ -28,7 +28,7 @@ use corten::{
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -229,11 +229,14 @@ impl Native {
                 None => return self.too_large(rule, None).await,
             }
         } else {
-            let size = size(&parts.headers);
-            let sent = Arc::new(OnceLock::new());
-            let keeps = sent.clone();
+            let size = mounts::body_length(&parts.headers);
+            let (sent, costly) = (Arc::new(OnceLock::new()), Arc::new(OnceLock::new()));
+            let (keeps, refuses) = (sent.clone(), costly.clone());
+            let unread = Arc::new(Mutex::new(Some(body)));
+            let still = unread.clone();
             let body = mounts::Body::up_to(async move |most| {
-                let body = read(body, size, most).await?;
+                let body = take(&still).ok_or(Unread::Broken)?;
+                let body = read(body, size, most, &refuses).await?;
                 Ok(keeps.get_or_init(|| body).clone())
             });
             // What a write has begun it also ends, so its caller's leaving never leaves it between
@@ -243,14 +246,19 @@ impl Native {
             let (answered, held) = signal
                 .finish(|_| async move { room.write(answering).await })
                 .await;
-            if held.had_no_room()
-                && held.left_nothing()
-                && !has_stored()
-                && let Some(body) = sent.get()
-            {
-                drop(answered);
-                let kept = held.keep(body.len());
-                return self.too_large(rule, Some((body.clone(), kept))).await;
+            // What is in a body can need too much too, whatever its handler made of that.
+            if held.left_nothing() && !has_stored() {
+                // A handler that needs nothing of a body leaves it unread.
+                let body = match (held.had_no_room(), take(&unread)) {
+                    (false, _) => costly.get().cloned(),
+                    (true, None) => sent.get().cloned(),
+                    (true, Some(body)) => bytes_up_to(body, LARGEST_BODY).await.ok().flatten(),
+                };
+                if let Some(body) = body {
+                    drop(answered);
+                    let kept = held.keep(body.len());
+                    return self.too_large(rule, Some((body, kept))).await;
+                }
             }
             sent_body = sent.get().cloned();
             (answered, held)
@@ -356,13 +364,19 @@ fn kept(text: String, held: Held) -> Body {
     Bytes::from_owner(Text(text, kept)).into()
 }
 
-/// How long a request's body says it is.
-fn size(headers: &HeaderMap) -> Option<usize> {
-    let size = headers.get(header::CONTENT_LENGTH)?;
-    size.to_str().ok()?.parse().ok()
+/// A body nobody has read yet.
+fn take(unread: &Mutex<Option<Body>>) -> Option<Body> {
+    let mut unread = unread.lock().unwrap_or_else(PoisonError::into_inner);
+    unread.take()
 }
 
-async fn read(body: Body, size: Option<usize>, most: usize) -> Result<Bytes, Unread> {
+/// A body. One that was read and would need too much is refused, and kept in `costly`.
+async fn read(
+    body: Body,
+    size: Option<usize>,
+    most: usize,
+    costly: &OnceLock<Bytes>,
+) -> Result<Bytes, Unread> {
     let size = size.unwrap_or(most);
     if size > most {
         return Err(Unread::TooLarge);
@@ -373,7 +387,10 @@ async fn read(body: Body, size: Option<usize>, most: usize) -> Result<Bytes, Unr
     match bytes_up_to(body, most).await {
         Ok(Some(bytes)) => match holds(&bytes, size).await {
             Ok(()) => Ok(bytes),
-            Err(Full::Never) => Err(Unread::TooLarge),
+            Err(Full::Never) => {
+                costly.get_or_init(|| bytes);
+                Err(Unread::TooLarge)
+            }
             Err(Full::Now) => Err(Unread::NoRoom),
         },
         Ok(None) => Err(Unread::TooLarge),

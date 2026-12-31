@@ -2,13 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import ts from "@chase-sets/typescript-compiler-api";
-import type { EmbeddedSurfaceTheme } from "@chase-sets/embedded-surface-theme";
 import { repositoryRoot } from "./token-contract";
 import {
   embeddedSurfaceThemeSnapshot,
   observeEmbeddedSurfaceTheme,
   resolveEmbeddedSurfaceTheme,
 } from "../theme/embedded-surface-theme";
+import type { EmbeddedSurfaceTheme } from "../theme/embedded-surface-theme-contract";
 
 const source = readFileSync(
   join(repositoryRoot(), "packages/design-system/src/theme/embedded-surface-theme.ts"),
