@@ -6,8 +6,7 @@ indexing decision and attests it). The opt-in `native-postgres` feature runs one
 `discovery.catalog-google-shopping-feed-row-projection` (Catalog to Discovery,
 revision 1, checkpoint `discovery-google-shopping-feed-row-projection:catalog:v2`)
 with the [backend](../feed-row-projection-backend/README.md). The caller
-supplies the worker's `CHASE_SETS_MARKETPLACE_INDEXING` decision. No
-environment lists it yet.
+supplies the worker's `CHASE_SETS_MARKETPLACE_INDEXING` decision.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. The backend is synchronous and chooses each statement from the
@@ -19,6 +18,10 @@ the group lease. `retry_fenced` is the operator retry of one blocked stream.
 
 ## Differences from the incumbent
 
+- **Cards without listings.** The incumbent reads a card's listings and saves and
+  clears a cascade cursor for every fact. This runner first asks in one read whether the
+  card has a listing or an earlier transaction began this fact's cascade. If neither, the
+  fact is done. The rows, requests, ledger and cursors are the incumbent's.
 - **Bounded cascade.** The incumbent now declares the same 500-listing
   cascade chunk (`projectionCascadeChunkSize`) with an explicit
   `checkpointBatchSize` of 100, and refreshes an item's listings through

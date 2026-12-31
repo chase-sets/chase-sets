@@ -13,8 +13,9 @@ export const inventory: Subject = {
       `SELECT ON inventory_catalog_items, inventory_catalog_dimension_options,
         inventory_catalog_external_product_references, inventory_catalog_external_catalog_item_references`,
       `SELECT ON inventory_import_batches, inventory_import_batch_rows, inventory_import_batch_jobs,
+        inventory_import_batch_job_events,
         inventory_import_connector_shadows, inventory_import_draft_listing_outbox,
-        inventory_import_account_sku_mappings`,
+        inventory_import_account_sku_mappings, inventory_catalog_gtins`,
       `SELECT, INSERT, UPDATE ON inventory_switch_runs, inventory_switch_revisions, inventory_switch_attempts,
         inventory_switch_cutover_baselines`,
       "SELECT, INSERT ON inventory_switch_parts, inventory_switch_members",
@@ -33,6 +34,13 @@ export const inventory: Subject = {
       // What a change stores.
       `SELECT, INSERT, UPDATE ON inventory_mutation_attempts, inventory_storage_locations,
         inventory_certificate_holders, inventory_item_adjustment_idempotency, event_store_streams`,
+      // What a seller picks for a row of a file.
+      "UPDATE ON inventory_import_batches, inventory_import_batch_rows",
+      "INSERT, UPDATE ON inventory_import_account_sku_mappings",
+      // What is left to the import jobs.
+      `INSERT ON inventory_import_batch_job_inputs, inventory_import_snapshot_rows, inventory_import_batches,
+        inventory_import_commit_inputs, inventory_import_batch_jobs`,
+      "SELECT, INSERT ON inventory_import_batch_job_events, inventory_import_batch_work_units",
       // Whoever changes stock closes it to those who decide on it first.
       "SELECT, INSERT, UPDATE ON event_owner_stream_invalidations",
       "SELECT, UPDATE ON event_owner_stream_reservations",
@@ -53,4 +61,5 @@ export const inventory: Subject = {
     checkout: ["SELECT ON event_store_events, event_store_streams"],
   },
   seed: seedInventory,
+  hasStreams: true,
 };

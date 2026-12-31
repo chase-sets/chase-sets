@@ -285,4 +285,87 @@ describeDb("Catalog Product Line projection", () => {
     );
     expect(await read()).toEqual({ product_line_reference_id: null, product_line_name: null, product_line_version: 4 });
   });
+
+  const createLine = (id: string, typeKey: string, partOf: string[] = []) =>
+    event("catalog.reference-record.created", `catalog.reference-record-${id}`, {
+      referenceRecordId: id,
+      typeKey,
+      name: id.toUpperCase(),
+      relationships: partOf.map((referenceId) => ({ relationshipType: "part-of", referenceId })),
+    });
+  const setField = (itemId: string, fieldId: string, referenceId: string) =>
+    event("catalog.catalog-item.field-value-set", `catalog.item-${itemId}`, { fieldId, value: { referenceId } });
+
+  it("takes the nearest Product Line, then the lowest id, whether the card or the record changed", async () => {
+    const handlers = buildPricingCatalogInputProjectionHandlers(pool);
+    const read = async () =>
+      (
+        await pool.query(
+          "SELECT product_line_reference_id AS line, product_line_version AS version FROM pricing_catalog_item_inputs WHERE catalog_item_id = 'cat_near'",
+        )
+      ).rows[0];
+    await handlers["catalog.catalog-item.created"]!(
+      event("catalog.catalog-item.created", "catalog.item-cat_near", { itemId: "cat_near", title: "Near" }),
+    );
+    for (const record of [
+      createLine("line_a", "product-line"),
+      createLine("line_b", "product-line"),
+      createLine("line_c", "product-line"),
+      // Two sets that are part of each other end the walk instead of repeating it.
+      createLine("set_1", "set", ["set_2"]),
+      createLine("set_2", "set", ["set_1", "line_a"]),
+    ])
+      await handlers["catalog.reference-record.created"]!(record);
+
+    await handlers["catalog.catalog-item.field-value-set"]!(setField("cat_near", "set", "set_1"));
+    expect(await read()).toEqual({ line: "line_a", version: 1 });
+    await handlers["catalog.catalog-item.field-value-set"]!(setField("cat_near", "line", "line_c"));
+    expect(await read()).toEqual({ line: "line_c", version: 2 });
+    await handlers["catalog.catalog-item.field-value-set"]!(setField("cat_near", "other", "line_b"));
+    expect(await read()).toEqual({ line: "line_b", version: 3 });
+    for (const id of ["line_a", "line_b", "line_c", "set_1", "set_2"]) {
+      const type = "catalog.reference-record.published";
+      await handlers[type]!(event(type, `catalog.reference-record-${id}`, {}));
+      expect(await read()).toEqual({ line: "line_b", version: 3 });
+    }
+  });
+
+  it("reads one card's references when one of its fields changes, however many cards there are", async () => {
+    const handlers = buildPricingCatalogInputProjectionHandlers(pool);
+    await handlers["catalog.reference-record.created"]!(createLine("line", "product-line"));
+    await handlers["catalog.reference-record.created"]!(createLine("set", "set", ["line"]));
+    await pool.query(`INSERT INTO pricing_catalog_item_inputs (catalog_item_id, title, slug, status, updated_at)
+      SELECT 'cat_' || n, 'Card', 'card-' || n, 'draft', now() FROM generate_series(1, 5000) AS n`);
+    await pool.query(`INSERT INTO pricing_catalog_reference_inputs (catalog_item_id, field_id, reference_id, updated_at, last_stream_version)
+      SELECT 'cat_' || n, 'field_' || f, CASE f WHEN 1 THEN 'set' END, now(), 1
+      FROM generate_series(1, 5000) AS n, generate_series(1, 4) AS f`);
+    await pool.query("ANALYZE pricing_catalog_item_inputs, pricing_catalog_reference_inputs");
+
+    const statements: { sql: string; values: unknown[] }[] = [];
+    const db = {
+      query: async (sql: string, values: unknown[] = []) => {
+        statements.push({ sql, values });
+        return pool.query(sql, values);
+      },
+    } as unknown as PgTransactionalPool;
+    await buildPricingCatalogInputProjectionHandlers(db)["catalog.catalog-item.field-value-set"]!(
+      setField("cat_77", "field_2", "line"),
+    );
+    const refresh = statements.at(-1)!;
+    expect(refresh.sql).toContain("UPDATE pricing_catalog_item_inputs");
+
+    type Node = Readonly<{
+      "Relation Name"?: string;
+      "Actual Rows": number;
+      "Actual Loops": number;
+      "Rows Removed by Filter"?: number;
+      Plans?: Node[];
+    }>;
+    const explained = await pool.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${refresh.sql}`, refresh.values);
+    const read = (node: Node): number =>
+      (/^pricing_catalog_(item|reference)_inputs$/.test(node["Relation Name"] ?? "")
+        ? node["Actual Loops"] * (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0))
+        : 0) + (node.Plans ?? []).reduce((sum, child) => sum + read(child), 0);
+    expect(read((explained.rows[0]!["QUERY PLAN"] as { Plan: Node }[])[0]!.Plan)).toBeLessThan(20);
+  });
 });
