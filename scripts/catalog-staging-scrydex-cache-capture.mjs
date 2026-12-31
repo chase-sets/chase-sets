@@ -3,7 +3,7 @@ import { appendFile, lstat, mkdir, readdir, readFile, writeFile } from "node:fs/
 import { join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runScrydexCacheCapture } from "../bounded-contexts/catalog/features/scope-sync-batches/api/scrydex-cache-capture-runner.ts";
-import { countCaptureContainsForbidden } from "../bounded-contexts/catalog/features/scope-sync-batches/domain/count-lifecycle-receipt.ts";
+import { receiptContainsForbidden } from "../bounded-contexts/catalog/features/scope-sync-batches/domain/receipt-leak.ts";
 import {
   classifyScrydexCacheCaptureRequest,
   scrydexCacheCaptureArtifactPath,
@@ -15,7 +15,7 @@ import {
   validateScrydexCacheCaptureReceipt,
 } from "../bounded-contexts/catalog/features/scope-sync-batches/domain/scrydex-cache-capture.ts";
 import { buildCatalogPrimaryWorkbenchSourceOptionRequests } from "../bounded-contexts/catalog/features/source-observations/ui/primary-workbench-source-options.ts";
-import { addCookieMarkers, watchSessionMarkers } from "./catalog-staging-count-lifecycle.mjs";
+import { addCookieMarkers, watchSessionMarkers } from "./lib/session-markers.mjs";
 import { selectStagingDeployGeneration } from "./staging-deploy-generation.mjs";
 
 // Hosted runner for the cache-only Scrydex capture. The staging Admin
@@ -260,7 +260,7 @@ export async function writeCaptureArtifact(receipt, forbiddenValues, env, worksp
   if (
     Buffer.byteLength(serialized) > scrydexCacheCaptureMaxBytes ||
     validateScrydexCacheCaptureReceipt(JSON.parse(serialized)).length > 0 ||
-    countCaptureContainsForbidden(serialized, forbiddenValues)
+    receiptContainsForbidden(serialized, forbiddenValues)
   )
     throw refused();
   const files = paths(env, workspace);
@@ -329,7 +329,7 @@ export async function validateCaptureUpload(env = process.env, workspace = proce
     const bytes = await readFile(files.artifact);
     const serialized = bytes.toString("utf8");
     const forbidden = credentialNames.map((key) => env[key]).filter(Boolean);
-    if (countCaptureContainsForbidden(serialized, forbidden)) throw refused();
+    if (receiptContainsForbidden(serialized, forbidden)) throw refused();
     const receipt = JSON.parse(serialized);
     if (validateScrydexCacheCaptureReceipt(receipt).length > 0) throw refused();
     if (JSON.stringify(receipt.runner) !== JSON.stringify(identity)) throw refused();

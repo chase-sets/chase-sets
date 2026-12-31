@@ -36,10 +36,9 @@ pub(crate) const UNCHECKED: &str =
 pub(crate) const UNQUOTED: &str = "Authenticity check opt-in requires a current fee quote.";
 pub(crate) const OPTIMIZED_AS_ORDERED: &str =
     "Optimization cannot change after orders are created.";
-pub(crate) const CHANGED: &str = "Expected stream version does not match current version.";
+pub(crate) const CHANGED: &str =
+    "Your checkout changed at the same time. Check it, then try again.";
 pub(crate) const TOO_MUCH: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
-/// What a text is made of, says JavaScript.
-pub(crate) const NO_TEXT: &str = "Cannot convert object to primitive value";
 
 /// The routes, each for one thing to choose.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,6 +87,12 @@ fn invalid(message: &'static str) -> Stop {
 
 fn refused(code: &'static str, message: &'static str) -> Stop {
     Stop::refused(code, message)
+}
+
+/// What the TypeScript throws at a value that no text can be made of, or that has no parts. It is a failure there
+/// as well, and its buyer is not told what of.
+pub(crate) fn unreadable() -> Stop {
+    Failed("a value of a checkout's request cannot be read".into()).into()
 }
 
 impl Chooser<'_> {
@@ -184,11 +189,7 @@ impl Way {
 
     fn asked(self, body: &Value) -> Result<Choice, Stop> {
         if body.is_null() {
-            return Err(invalid(match self {
-                Self::Shipping => "Cannot read properties of null (reading 'shippingOption')",
-                Self::Authenticity => "Cannot read properties of null (reading 'selected')",
-                Self::Goal => "Cannot read properties of null (reading 'optimizationGoal')",
-            }));
+            return Err(unreadable());
         }
         Ok(match self {
             Self::Shipping => {
@@ -196,7 +197,7 @@ impl Way {
                     .get("shippingOption")
                     .filter(|option| !option.is_null());
                 let option = option.map(coerce::string);
-                let option = option.map(|option| option.ok_or_else(|| invalid(NO_TEXT)));
+                let option = option.map(|option| option.ok_or_else(unreadable));
                 let option = option.transpose()?;
                 let option = option.as_deref().unwrap_or("standard");
                 let known = ["standard", "expedited", "priority"];
