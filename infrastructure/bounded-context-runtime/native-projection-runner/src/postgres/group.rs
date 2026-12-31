@@ -461,10 +461,7 @@ macro_rules! members {
             const RESETS: &'static [Option<Reset>] = &[$($member::RESET),+];
             const INDEPENDENT: &'static [bool] = &[$($member::INDEPENDENT),+];
             fn members(&self) -> Vec<Member<'_>> {
-                vec![$(Member {
-                    independent: $member::INDEPENDENT,
-                    ..Member::of(&self.$index)
-                }),+]
+                vec![$(Member::of_group(&self.$index)),+]
             }
         }
     };

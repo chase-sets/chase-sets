@@ -59,10 +59,17 @@ impl<'a> Member<'a> {
             reaction: P::REACTION,
             signals: P::SIGNALS,
             asks: P::ASKS,
-            // Only a group has sources that can be (`Members::members`).
             independent: false,
             terminals: P::TERMINALS,
             handlers: projection,
+        }
+    }
+
+    /// One of a group of several, whose sources may be independent of each other.
+    pub(super) fn of_group<P: Projection>(projection: &'a P) -> Self {
+        Self {
+            independent: P::INDEPENDENT,
+            ..Self::of(projection)
         }
     }
 
