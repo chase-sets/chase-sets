@@ -1,3 +1,4 @@
+import { administration } from "./native-parity/identity-authority";
 import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/identity-reads");
@@ -13,6 +14,8 @@ const memberships = () => import("./native-parity/identity-memberships");
 const commands = () => import("./native-parity/identity-commands");
 const plain = () => import("./native-parity/identity-plain");
 const programs = () => import("./native-parity/identity-keys");
+const wanted = () => import("./native-parity/identity-preferences");
+const administrators = () => import("./native-parity/identity-administration");
 const closure = () => import("./native-parity/identity-closure");
 
 describeParity(
@@ -38,6 +41,8 @@ describeParity(
     "every caller on every route": async () => (await reads()).callers,
     "streams nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,
+    "what an account may do beyond its role": async () => (await administrators()).given,
+    "which text of a consent is in force": async () => (await administrators()).enforced,
     "a profile that changes": async () => (await changes()).changed,
     "founder numbers that run out": async () => (await changes()).full,
     "changes that are none": async () => (await attempts()).refused,
@@ -93,6 +98,10 @@ describeParity(
     "a key or its receipt that is damaged": async () => (await programs()).damaged,
     "keys that somebody holds up": async () => (await programs()).heldUp,
     "hosts that die with a key": async () => (await programs()).died,
+    "pages that are not wanted another way": async () => (await wanted()).refused,
+    "pages that are wanted another way": async () => (await wanted()).changed,
+    "preferences or a receipt that is damaged": async () => (await wanted()).damaged,
+    "hosts that die with preferences": async () => (await wanted()).died,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await attempts()).races,
@@ -104,5 +113,10 @@ describeParity(
     "many commands at once": async () => (await commands()).thronged,
     "many changes without a key at once": async () => (await plain()).flocked,
     "many keys at once": async () => (await programs()).crowds,
+    "many preferences at once": async () => (await wanted()).crowds,
+    "one text ended by many": async () => (await administrators()).ended,
+    "who may say what an account may do": async () => (await administrators()).recorded,
+    "one thing given by many": async () => (await administrators()).fought,
   },
+  administration,
 );

@@ -157,7 +157,6 @@ export async function changed(bench: Bench) {
     "pages wanted another way",
     200,
     put(wanted, "owner", { colorMode: "light" }, { "Idempotency-Key": id("att", 1) }),
-    relayed,
   );
   // What somebody said last counts before it is applied.
   const { native: soon } = await compare.same("pages wanted another way, at once", 200, at(wanted, "owner"));
@@ -264,7 +263,6 @@ export async function relayed(bench: Bench) {
   await compare.same("what came of an address", 200, at(`${attempts}?action=create`, "owner"));
   await compare.same("what came of an address, to nobody", 401, at(`${attempts}?action=create`, "nobody"));
   for (const [name, status, ask] of [
-    ["pages wanted another way", 401, at(wanted, "nobody", { method: "PUT", body: {} })],
     ["a consent", 401, at(agreed, "nobody", post)],
     ["what is no part of an account", 404, at(`${one(accounts.owner)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${shown}/`, "owner")],

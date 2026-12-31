@@ -16,10 +16,13 @@ import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets
 import type { PostageLabelProvider, PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
+import { parseCapabilityAdministrationAuthority } from "@chase-sets/identity/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
+import { createPostgresAgentGrantConsentDirectory } from "@chase-sets/platform-runtime/agent-guardrails";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresMcpAuditLog } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
@@ -158,6 +161,7 @@ export function composeTypeScriptApi(
         secretKey: keys.secret,
         publishableKey: keys.publishable,
         webhookSecret: keys.webhook,
+        previousWebhookSecrets: [keys.webhookBefore],
         apiBaseUrl: stripe,
       })
     : createFakePaymentProcessorGateway();
@@ -169,7 +173,14 @@ export function composeTypeScriptApi(
     controlPlane,
     workSignalStore,
     hostPorts: {
-      capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+      capabilityAdministrationAuthority: parseCapabilityAdministrationAuthority(
+        process.env.SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON,
+        {
+          environment: "test",
+          deploymentInstance: process.env.CHASE_SETS_DEPLOYMENT_INSTANCE,
+          implementationSha: process.env.CHASE_SETS_IMPLEMENTATION_SHA,
+        },
+      ),
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: stripe
@@ -261,6 +272,8 @@ export async function startTypeScriptApi(
     // As `main.ts` has them.
     ...(controlPool
       ? {
+          agentGrantConsent: createPostgresAgentGrantConsentDirectory(controlPool),
+          agentGrantActivity: createPostgresMcpAuditLog(controlPool),
           getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
           readinessChecks: [
             { name: "control.database", check: async () => void (await controlPool.query("SELECT 1")) },

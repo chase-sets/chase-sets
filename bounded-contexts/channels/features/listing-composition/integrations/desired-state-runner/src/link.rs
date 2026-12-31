@@ -164,6 +164,13 @@ fn directive(data: &Fields) -> Result<(Price, i64), Stop> {
     Ok((price, count(data, "lastPublishedQuantity")?))
 }
 
+/// The last published price that a stored delist directive names, in minor units with its currency. None for what
+/// is no such directive.
+pub fn withdrawn(directed: &Value) -> Option<(i64, String)> {
+    let (price, _) = directive(directed.as_object()?).ok()?;
+    Some((price.amount, price.currency))
+}
+
 fn reasons(data: &Fields, key: &str) -> Result<Vec<&'static str>, Stop> {
     let known = |reason: &Value| {
         let found = REASONS.iter().find(|known| reason == **known);

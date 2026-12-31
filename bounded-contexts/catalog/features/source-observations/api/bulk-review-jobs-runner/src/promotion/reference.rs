@@ -212,6 +212,9 @@ pub struct Hierarchy<'a, R> {
     pub reads: &'a mut R,
     /// Whether what is missing is written. Otherwise it is only named.
     pub provisions: bool,
+    /// Whether a set that the read models do not show yet is left out: `projectedOnly`. Looking for
+    /// one holds up every append until the transaction ends.
+    is_only_shown: bool,
     /// The version of each stream the answer rests on.
     pub versions: HashMap<String, usize>,
     /// Why there is no answer yet, or none to go on with in this step.
@@ -225,9 +228,18 @@ impl<'a, R: Records> Hierarchy<'a, R> {
         Self {
             reads,
             provisions,
+            is_only_shown: false,
             versions: HashMap::new(),
             pause: None,
             is_held: false,
+        }
+    }
+
+    /// Of a preview that nothing is written from.
+    pub fn shown(reads: &'a mut R) -> Self {
+        Self {
+            is_only_shown: true,
+            ..Self::new(reads, false)
         }
     }
 
@@ -454,7 +466,10 @@ impl<'a, R: Records> Hierarchy<'a, R> {
         target: Target,
     ) -> Result<(Target, String), R::Error> {
         for key in wanted.keys() {
-            let holders = set_keys::holders(self, &key, &wanted.id).await?;
+            let holders = match self.is_only_shown {
+                true => set_keys::shown_holders(self, &key, &wanted.id).await?,
+                false => set_keys::holders(self, &key, &wanted.id).await?,
+            };
             if holders.is_empty() {
                 return Ok((target, key.into()));
             }

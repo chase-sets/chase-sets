@@ -74,6 +74,12 @@ pub fn commit_wakes(contexts: Vec<String>) -> bool {
     COMMIT_WAKES.set(contexts).is_ok()
 }
 
+/// Whether the appends of `context` notify the relay, for a store of its own beside a pass.
+pub fn wakes(context: &str) -> bool {
+    let contexts = COMMIT_WAKES.get();
+    contexts.is_some_and(|contexts| contexts.iter().any(|own| own == context))
+}
+
 /// One event a command decided. Its payload is stored as `JSON.stringify`
 /// renders it, so a number read from a stored fact is written as the
 /// incumbent writes it.
@@ -477,9 +483,7 @@ impl Handler<'_> {
             write.loaded.checked_add(events)
         });
         let versions = versions.collect::<Option<Vec<_>>>().ok_or(Error::State)?;
-        let waking = COMMIT_WAKES
-            .get()
-            .is_some_and(|contexts| contexts.iter().any(|c| c == self.target));
+        let waking = self.wakes.unwrap_or_else(|| wakes(self.target));
         let insert = self.prepare(INSERT).await?;
         let move_heads = self.prepare(MOVE_HEADS).await?;
         let notify = match waking {
@@ -522,6 +526,8 @@ impl Handler<'_> {
                 self.query(&notify, &[&wakes]).await?;
             }
         }
+        let events = rows.into_iter().map(|row| row.id);
+        self.tell(events.zip(positions.iter().copied()));
         self.record_appended(positions);
         Ok(())
     }
@@ -689,7 +695,8 @@ pub fn now() -> Result<String, Error> {
     time::iso(clock()?).ok_or(Error::State)
 }
 
-fn clock() -> Result<i64, Error> {
+/// `Date.now()`
+pub fn clock() -> Result<i64, Error> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

@@ -10,6 +10,12 @@ const pauses = () => import("./native-parity/channels-pauses");
 const closures = () => import("./native-parity/channels-closures");
 const resolutions = () => import("./native-parity/channels-resolutions");
 const uploads = () => import("./native-parity/channels-uploads");
+const manual = () => import("./native-parity/channels-manual");
+const endings = () => import("./native-parity/channels-endings");
+const paused = () => import("./native-parity/channels-held");
+const panel = () => import("./native-parity/channels-panel");
+const downloads = () => import("./native-parity/channels-downloads");
+const composes = () => import("./native-parity/channels-composes");
 
 describeParity(
   "the native host answers for Channels",
@@ -56,6 +62,30 @@ describeParity(
     "files nobody can read": async () => (await uploads()).refusals,
     "every caller with a file": async () => (await uploads()).uploaders,
     "files that wait, and a host that dies": async () => (await uploads()).failures,
+    "files of a sync by hand": async () => (await manual()).files,
+    "files of a sync nobody can take": async () => (await manual()).refusals,
+    "what a seller says of an upload": async () => (await manual()).attempts,
+    "every caller of a sync by hand": async () => (await manual()).writers,
+    "a sync that waits, and a host that dies": async () => (await manual()).failures,
+    "a sync that ends without an import": async () => (await endings()).endings,
+    "what a seller shows of an import": async () => (await endings()).proofs,
+    "ends of a sync nobody can say": async () => (await endings()).refusals,
+    "a sync whose changes others took": async () => (await endings()).changed,
+    "ends of a sync that wait, and a host that dies": async () => (await endings()).failures,
+    "listings an ended sync held paused": async () => (await paused()).offered,
+    "listings that Marketplace cannot put back": async () => (await paused()).failures,
+    "how a sync by hand stands": async () => (await panel()).panels,
+    "pairings of the seller's extension": async () => (await panel()).pairs,
+    "listings the seller puts back": async () => (await panel()).offered,
+    "a pairing nobody can end": async () => (await panel()).failures,
+    "the file of a sync": async () => (await downloads()).files,
+    "listings a sync pauses": async () => (await downloads()).pauses,
+    "files of a sync nobody gets": async () => (await downloads()).refusals,
+    "a file that waits, and a host that dies": async () => (await downloads()).failures,
+    "a sync that is composed": async () => (await composes()).runs,
+    "a sync from one host to the other": async () => (await composes()).ways,
+    "a sync nobody can compose": async () => (await composes()).refusals,
+    "a sync that waits to be composed, and a host that dies": async () => (await composes()).failures,
     "a connection that sells again": async () => (await closures()).resumes,
     "a connection that is made": async () => (await closures()).connects,
     "what Marketplace was granted": async () => (await closures()).grants,
@@ -66,6 +96,11 @@ describeParity(
     "many changes at once": async () => (await limits()).races,
     "many answers at once": async () => (await answers()).races,
     "many files at once": async () => (await uploads()).races,
+    "a sync many ask for at once": async () => (await manual()).races,
+    "many ends of a sync at once": async () => (await endings()).races,
+    "many syncs composed at once": async () => (await composes()).races,
+    "many who ask for a file at once": async () => (await downloads()).races,
+    "many looks at a pairing at once": async () => (await panel()).races,
     "many pauses at once": async () => (await pauses()).races,
     "a host that dies while Marketplace is asked": async () => (await closures()).failures,
   },

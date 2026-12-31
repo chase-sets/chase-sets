@@ -138,6 +138,15 @@ pub fn faults(version: &Version) -> Result<Vec<Fault>, Failed> {
     Ok(faults)
 }
 
+/// The faults of a contract by itself, named by their place in it.
+pub fn contract_faults(contract: &Value) -> Result<Vec<Fault>, Failed> {
+    let identity = member(contract, "ingestionUnitIdentity")?;
+    let identity = identity.filter(|identity| is_truthy(Some(identity)));
+    let mut faults = Vec::new();
+    of_contract(contract, identity, &mut faults)?;
+    Ok(faults)
+}
+
 /// `validateCatalogProviderExecutableMappingContract`. A review names these faults by their place in
 /// the contract.
 fn of_contract(

@@ -38,6 +38,14 @@ pub async fn current(db: &Pool, caller: &Caller, acting: &Acting) -> Result<Answ
     })))
 }
 
+/// Where a user is reached by e-mail, as they are shown it.
+pub async fn primary_email(db: &Pool, user: &str) -> Result<Option<String>, Failed> {
+    let of = [Bind::Text(user)];
+    let row = rows::all(db, USER, &of).await?.pop();
+    let (_, email) = user_shown(history::user(db, user).await?, row);
+    Ok(email.as_str().map(str::to_owned))
+}
+
 /// The caller's membership of the account by its row, by its stream while it has none, and else as
 /// their session has it.
 async fn membership(

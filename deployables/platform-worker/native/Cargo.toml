@@ -207,11 +207,11 @@ discovery-projections = [
     "dep:chase-sets-ordering-review-opportunity-runner",
     "dep:chase-sets-ordering-support-cancellation-runner",
     "dep:chase-sets-payments-account-risk-runner",
+    "dep:chase-sets-payments-api",
     "dep:chase-sets-payments-dispute-evidence-runner",
     "dep:chase-sets-payments-dispute-submission-runner",
     "dep:chase-sets-payments-order-input-runner",
     "dep:chase-sets-payments-payment-email-runner",
-    "dep:chase-sets-payments-payment-outcome-runner",
     "dep:chase-sets-payments-payment-runner",
     "dep:chase-sets-payments-refund-effect-runner",
     "dep:chase-sets-payments-refund-email-runner",
@@ -515,7 +515,7 @@ chase-sets-payments-payment-email-runner = { path = "../../../bounded-contexts/p
 chase-sets-payments-refund-email-runner = { path = "../../../bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner", features = ["native-postgres"], optional = true }
 chase-sets-payments-refund-effect-runner = { path = "../../../bounded-contexts/payments/features/refunds/integrations/refund-effect-runner", features = ["native-postgres"], optional = true }
 chase-sets-payments-refund-runner = { path = "../../../bounded-contexts/payments/features/refunds/read-model/refund-runner", features = ["native-postgres"], optional = true }
-chase-sets-payments-payment-outcome-runner = { path = "../../../bounded-contexts/payments/features/payments/api/payment-reconciliation-runner", features = ["native-postgres"], optional = true }
+chase-sets-payments-api = { path = "../../../bounded-contexts/payments/features/payments/api/payments-api", features = ["native-postgres"], optional = true }
 chase-sets-payments-wallet-funding-outcome-runner = { path = "../../../bounded-contexts/payments/features/wallet-funding/api/wallet-funding-reconciliation-runner", features = ["native-postgres"], optional = true }
 chase-sets-payments-wallet-funding-runner = { path = "../../../bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner", features = ["native-postgres"], optional = true }
 chase-sets-platform-policy-projection-runner = { path = "../../../infrastructure/platform-policy/native-projection-runner", features = ["native-postgres"], optional = true }
