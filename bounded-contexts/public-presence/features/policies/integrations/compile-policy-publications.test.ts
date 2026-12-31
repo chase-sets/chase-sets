@@ -129,7 +129,7 @@ function preAgentTermsDraftBaselineRegistry(): readonly PublicPolicyRegistryEntr
                     ...section.reviewManifest,
                     productTruthRefs: section.reviewManifest.productTruthRefs.map((ref) =>
                       ref ===
-                      "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts:24,41-45"
+                      "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#portal-url-base-url-developers; bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts#mcp"
                         ? "bounded-contexts/public-presence/features/developer-portal/domain/developer-manifest.ts:15,25-29"
                         : ref,
                     ),
@@ -614,9 +614,15 @@ describe("public policy corpus compiler", () => {
     // refused too, once each approver approves in their own session.
     // Re-derived for citing the Stripe charge, the transfer and the seller's fees by name instead of by line.
     // Re-derived for the review note that every account of an operator is refused, not only the signed-in one.
+    // Re-derived for citing the rest of the Terms' evidence by name instead of by line. The baseline still reverts
+    // the developer-manifest citation, now from its two names, to the stale lines 15 and 25-29.
+    // Re-derived for citing the Market-Following Offer Target entry by name inside its open question.
+    // Re-derived for dropping the home page structured data from the contracting-entity evidence, which shows
+    // none of the legal name, mailing address or legal email, and for citing what a support resolution records
+    // in place of the line that imports its type.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:31e427afe1403927cb8f937875c19ca207a13ef04f2b490066b53039cc38e7fd");
+    ).toBe("sha256:2517559f0ec01665292187d42f9bf9713e38ec46b6bcef4be794e2cbb9566338");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
@@ -645,7 +651,7 @@ describe("public policy corpus compiler", () => {
         policyKey: "privacy-policy",
         sectionId: "children",
         carrier: "productTruthRef",
-        before: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370",
+        before: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#minimum-age",
         after: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:345",
         module: "privacy-policy-publication.ts",
       },
@@ -655,7 +661,7 @@ describe("public policy corpus compiler", () => {
         sectionId: "children",
         carrier: "assumptionEvidenceRef",
         before:
-          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:370; bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
+          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#minimum-age; bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
         after:
           "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:345; bounded-contexts/auth/features/registration/ui/register-page.tsx:67-73,137-195,419-584",
         module: "privacy-policy-publication.ts",
@@ -665,7 +671,8 @@ describe("public policy corpus compiler", () => {
         policyKey: "authenticity-service-terms",
         sectionId: "condition-notes-and-disputes",
         carrier: "productTruthRef",
-        before: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:576-602",
+        before:
+          "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#user-vs-user-dispute-release",
         after: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:544-569",
         module: "authenticity-service-terms-publication.ts",
       },
@@ -674,7 +681,7 @@ describe("public policy corpus compiler", () => {
         policyKey: "authenticity-service-terms",
         sectionId: "liability-limits",
         carrier: "productTruthRef",
-        before: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:552",
+        before: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
         after: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:520",
         module: "authenticity-service-terms-publication.ts",
       },
@@ -683,7 +690,7 @@ describe("public policy corpus compiler", () => {
         policyKey: "authenticity-service-terms",
         sectionId: "liability-limits",
         carrier: "assumptionEvidenceRef",
-        before: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:552",
+        before: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts#authenticity-disclaimer",
         after: "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts:520",
         module: "authenticity-service-terms-publication.ts",
       },
@@ -692,7 +699,7 @@ describe("public policy corpus compiler", () => {
         policyKey: "terms-of-service",
         sectionId: "effective-date-notice-and-acceptance",
         carrier: "productTruthRef",
-        before: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:39-40",
+        before: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-status-subject",
         after: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:15-48",
         module: "terms-of-service-publication.ts",
       },
@@ -701,7 +708,7 @@ describe("public policy corpus compiler", () => {
         policyKey: "terms-of-service",
         sectionId: "changes-notice-and-acceptance",
         carrier: "productTruthRef",
-        before: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:53-55",
+        before: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-version-match",
         after: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:15-48",
         module: "terms-of-service-publication.ts",
       },
@@ -710,7 +717,7 @@ describe("public policy corpus compiler", () => {
         policyKey: "terms-of-service",
         sectionId: "changes-notice-and-acceptance",
         carrier: "assumptionEvidenceRef",
-        before: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:46-57",
+        before: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts#acceptance-fail-closed",
         after: "bounded-contexts/identity/features/consents/read-model/terms-acceptance.ts:15-48",
         module: "terms-of-service-publication.ts",
       },
