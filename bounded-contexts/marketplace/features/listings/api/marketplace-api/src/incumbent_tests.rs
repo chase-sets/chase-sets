@@ -702,7 +702,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPTS,
             "export function createListingMutationLookup(",
             "\n}\n",
-            0x9ece_de38_0343_f1e9,
+            0x774a_f5aa_1867_4fc9,
         ),
         (
             CONTRACTS,

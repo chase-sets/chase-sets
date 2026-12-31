@@ -2762,7 +2762,13 @@ describe("payment runtime", () => {
       }
       const metadata = { payment_id: form.get("metadata[payment_id]") };
       return url.endsWith("/v1/payment_intents")
-        ? Response.json({ id: "pi_SYNTHETIC_6708", status: "succeeded", metadata })
+        ? Response.json({
+            id: "pi_SYNTHETIC_6708",
+            status: "succeeded",
+            amount_received: Number(form.get("amount")),
+            currency: form.get("currency"),
+            metadata,
+          })
         : Response.json({
             id: "cs_SYNTHETIC_6708",
             object: "checkout.session",

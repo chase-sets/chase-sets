@@ -822,7 +822,12 @@ describe("wallet-funding-never-created", () => {
     h.wait(48);
     await h.runtime.reconcile(context);
     await h.runtime.processWebhook(
-      refundWebhook({ eventId: "evt_synthetic_late", kind: "payment-captured", processorStatus: "succeeded" }),
+      refundWebhook({
+        eventId: "evt_synthetic_late",
+        kind: "payment-captured",
+        processorStatus: "succeeded",
+        amount: h.quote.processor_amount,
+      }),
       context,
     );
     expect(await h.runtime.stateFor(fundingId)).toMatchObject({
@@ -1835,7 +1840,10 @@ describe("wallet-funding-dispute-fraud-reconcile", () => {
     await expect(h.runtime.reconcile(context)).resolves.toMatchObject({
       attention: [{ fundingId, classification: "funding-provider-amount-mismatch" }],
     });
-    expect(await h.runtime.stateFor(fundingId)).toMatchObject({ status: "pending", capturedAt: null });
+    expect(await h.runtime.stateFor(fundingId)).toMatchObject({
+      status: "pending-confirmation",
+      capturedAt: null,
+    });
   });
   it("refunding all requested principal reaches refunded without returning the fee", async () => {
     const h = harness();

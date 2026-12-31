@@ -1098,6 +1098,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       const { command, stateFor } = walletFundingAggregate(transaction?.eventStore ?? deps.eventStore);
       let state = await stateFor(fundingId);
       fundingRule(state.quote, "funding_webhook_target_not_ready");
+      const asked = { amount: state.quote.grossAmount, currencyCode: state.quote.currencyCode };
       if (!state.processorPaymentReference) {
         await command(
           fundingId,
@@ -1197,7 +1198,6 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         // Reconciliation reports added funds whose money already went back.
         if (event.kind === "payment-captured" && event.returnedMoney === "all" && !state.capturedAt) return true;
         // It also reports a payment that was made for other money than was asked for.
-        const asked = { amount: state.quote.grossAmount, currencyCode: state.quote.currencyCode };
         if (
           !state.capturedAt &&
           ((event.kind === "payment-captured" && event.amount !== undefined && !isCapturedInFull(event, asked)) ||
