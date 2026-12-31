@@ -34,6 +34,8 @@ use std::sync::Arc;
 
 const CART: &str = "/api/marketplace/account/cart";
 const CART_READINESS: &str = "/api/marketplace/account/cart/readiness";
+/// The cart, with what it costs delivered.
+const QUOTE: &str = "/api/marketplace/account/cart/delivered-quote";
 const GUEST_CART: &str = "/api/marketplace/guest/cart";
 const GUEST_CART_READINESS: &str = "/api/marketplace/guest/cart/readiness";
 const CART_BULK: &str = "/api/marketplace/account/cart/bulk";
@@ -187,6 +189,7 @@ pub static CONTEXT: Context = Context {
         rules: &[
             signed_in(CART, OF_CART),
             asked(CART_READINESS, Access::SignedIn, Some(SIGNED_OUT)),
+            signed_in(QUOTE, Waits::All),
             guest(GUEST_CART, OF_CART),
             asked(GUEST_CART_READINESS, Access::Open, None),
             asked(CART, Access::SignedIn, Some(SIGNED_OUT)),
@@ -393,6 +396,7 @@ impl Routes {
         let actor = actor(acting.as_ref());
         match rule.path {
             CART => cart::account(db, account, owner(&call, CART_OWNER)).await,
+            QUOTE => cart::quoted(db, &self.others, caller, owner(&call, CART_OWNER)).await,
             CART_READINESS => {
                 let (account, presented) = (account.clone(), owner(&call, CART_OWNER));
                 self.judged(&account, presented, actor, call.body).await
@@ -770,6 +774,7 @@ fn forbidden(message: &str) -> Answer {
 fn refused_to_a_guest(path: &str, kind: Option<&str>) -> Option<&'static str> {
     match path {
         LIST | READINESS | ADDRESSES | MATCH | CONFIRMED => Some(NOT_A_SELLER),
+        QUOTE => Some(FORBIDDEN),
         ATTEMPT if kind != Some(ENTRY) => Some(FORBIDDEN),
         _ => None,
     }
@@ -954,14 +959,17 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_changed_in_five_ways_and_read_in_two() {
+    fn a_session_begins_is_changed_in_five_ways_and_read_in_two() {
         let of_sessions = CONTEXT.mount.rules.iter();
         let of_sessions = of_sessions.filter(|rule| rule.path.starts_with(SESSIONS));
         let changes = of_sessions
             .clone()
             .filter(|rule| is_closed_with_checkout(rule));
         let changes: Vec<&str> = changes.map(|rule| rule.path).collect();
-        assert_eq!(changes, [SHIPPING, AUTHENTICITY, GOAL, PREVIEW, CANCEL]);
+        assert_eq!(
+            changes,
+            [SESSIONS, SHIPPING, AUTHENTICITY, GOAL, PREVIEW, CANCEL]
+        );
         assert_eq!(of_sessions.count(), changes.len() + 2);
     }
 

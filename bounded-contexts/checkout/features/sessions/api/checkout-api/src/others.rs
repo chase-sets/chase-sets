@@ -5,6 +5,7 @@ use crate::{session_change::INVALID, session_state::Stop};
 use chase_sets_api_mounts::{Answer, Hosted, coerce};
 use chase_sets_inventory_api::for_checkout::Holds;
 use chase_sets_ordering_api::for_checkout::Previews;
+use chase_sets_payments_api::for_checkout::Fees;
 use serde_json::Value;
 
 /// The codes a buyer hears as they were said. Any other refusal is one of Checkout's own.
@@ -20,6 +21,7 @@ const HEARD: [&str; 6] = [
 pub struct Others {
     pub previews: Previews,
     pub holds: Holds,
+    pub fees: Fees,
 }
 
 impl Others {
@@ -29,6 +31,7 @@ impl Others {
         Self {
             previews: Previews::new(hosted),
             holds: Holds::new(hosted),
+            fees: Fees::new(hosted),
         }
     }
 }

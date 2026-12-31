@@ -28,7 +28,7 @@ use chase_sets_api_mounts::{
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{
-    Append, Expected, NewEvent, StoreError, Stored, append_all, create_id, now, read_stream,
+    Append, Expected, NewEvent, Pool, StoreError, Stored, append_all, create_id, now, read_stream,
 };
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -219,6 +219,12 @@ fn away(preview: &Value) -> String {
     let reason = preview["unavailableLines"][0]["reason"].as_str();
     let reason = trimmed(reason).filter(|reason| *reason != LOCKED_AWAY);
     reason.unwrap_or(NOT_YET).to_owned()
+}
+
+/// `firstPreviewShippingAddress`: where the first preview of what a buyer checks out is for.
+pub(crate) async fn first_address(db: &Pool, buyer: &str) -> Result<Option<Value>, Failed> {
+    let saved = all(db, sell_list::ADDRESSES, &[Bind::Text(buyer)]).await?;
+    saved.first().map(address).transpose()
 }
 
 /// `checkoutShippingAddressFromSavedAddress`
@@ -531,11 +537,8 @@ impl Start<'_> {
         product.map_err(|_| misshapen())?.map_err(refused)
     }
 
-    /// `firstPreviewShippingAddress`
     async fn address(&self) -> Result<Option<Value>, Failed> {
-        let binds = [Bind::Text(self.who.buyer)];
-        let saved = all(self.who.db, sell_list::ADDRESSES, &binds).await?;
-        saved.first().map(address).transpose()
+        first_address(self.who.db, self.who.buyer).await
     }
 
     /// `startSession`. A session that is there under the id of this request is told as it stands,

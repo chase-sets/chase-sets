@@ -7,13 +7,17 @@
 use crate::{
     Row,
     cart_state::{State, is_account},
+    delivered_quote::Asked,
     listed_options,
-    readiness::{self, Chosen, Decisions, Line, Listing, Snapshot, Union, is_currency, price},
-    session_start::Draft,
+    others::Others,
+    readiness::{
+        self, Chosen, Decisions, Line, Listing, Reading, Snapshot, Union, is_currency, price,
+    },
+    session_start::{Draft, first_address},
     text, whole,
 };
 use chase_sets_api_mounts::{
-    Answer, Failed,
+    Answer, Caller, Failed,
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::{Pool, read_stream};
@@ -468,12 +472,41 @@ pub async fn account(
     account: &str,
     presented: Option<String>,
 ) -> Result<Answer, Failed> {
-    let mut answer = told(Cart::read(db, account, presented).await?)?;
-    let kept_from_others = HeaderValue::from_static("private, no-store");
+    told(Cart::read(db, account, presented).await?).map(kept_from_others)
+}
+
+fn kept_from_others(mut answer: Answer) -> Answer {
+    let own = HeaderValue::from_static("private, no-store");
+    answer.headers.push((header::CACHE_CONTROL, own));
     answer
-        .headers
-        .push((header::CACHE_CONTROL, kept_from_others));
-    Ok(answer)
+}
+
+/// The same with what it costs delivered.
+pub async fn quoted(
+    db: &Pool,
+    others: &Others,
+    caller: &Caller,
+    presented: Option<String>,
+) -> Result<Answer, Failed> {
+    let account = &caller.account_id;
+    let cart = Cart::read(db, account, presented).await?;
+    let lines = cart.judged()?;
+    let count: i64 = lines.iter().map(|line| line.quantity).sum();
+    let reading = Reading::of(&lines, cart.union())?;
+    let asked = Asked {
+        caller,
+        others,
+        lines: &lines,
+        reading: &reading,
+    };
+    let quote = asked.quote(first_address(db, account)).await?;
+    let readiness = reading.told(&lines, quote["savings"]["amount"].as_str())?;
+    Ok(kept_from_others(Answer::ok(json!({
+        "items": cart.lines,
+        "count": count,
+        "readiness": readiness,
+        "deliveredQuote": quote,
+    }))))
 }
 
 /// The cart of nobody's account. One that is not named has nothing in it, and so has one that an
@@ -523,16 +556,19 @@ pub async fn to_start(
     }
     let lines = cart.judged()?;
     let snapshot = readiness::snapshot(&lines, decisions, cart.union())?;
+    Ok(Some(Judged {
+        lines: bought(&lines, &snapshot)?,
+        snapshot,
+        presented: cart.presented,
+    }))
+}
+
+/// The lines of a cart that can be bought as it was judged.
+pub fn bought(lines: &[Line<'_>], snapshot: &Snapshot) -> Result<Vec<Draft>, Failed> {
     let bought = lines
         .iter()
         .filter(|line| snapshot.included.iter().any(|id| id == line.id));
-    let bought = bought.map(|line| bought_line(line, &snapshot));
-    let lines = bought.collect::<Result<_, _>>()?;
-    Ok(Some(Judged {
-        snapshot,
-        lines,
-        presented: cart.presented,
-    }))
+    bought.map(|line| bought_line(line, snapshot)).collect()
 }
 
 /// `applyCartReadinessToLines` and `cartLineToSessionLine`: a line, locked to the Listing it is bought from.

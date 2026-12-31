@@ -9,6 +9,7 @@ mod cart_attempt;
 mod cart_commands;
 mod cart_merge;
 mod cart_state;
+mod delivered_quote;
 #[cfg(test)]
 mod incumbent_tests;
 mod list_change;

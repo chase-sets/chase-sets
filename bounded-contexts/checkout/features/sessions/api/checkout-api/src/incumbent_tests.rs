@@ -1469,10 +1469,9 @@ fn a_cart_and_a_list_are_told_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// These still answer from the TypeScript: what a quote or a review comes to is asked of more than
+/// These still answer from the TypeScript: what a review comes to is asked of more than
 /// Checkout's own tables.
-const NOT_HERE: [&str; 4] = [
-    "/api/marketplace/account/cart/delivered-quote",
+const NOT_HERE: [&str; 3] = [
     "/api/marketplace/account/sell-list/composite-review",
     "/api/marketplace/guest/sell-list/composite-review",
     "/api/marketplace/guest/sell-list/offer-reviews",

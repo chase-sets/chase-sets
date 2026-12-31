@@ -843,10 +843,63 @@ fn base_36(mut number: u32) -> String {
     }
 }
 
+/// `createCartReadinessRead`: a cart whose buyer has decided nothing, has declined what would be cheaper, and
+/// has accepted it where there is anything to accept.
+pub struct Reading {
+    pub loaded: Snapshot,
+    pub declined: Snapshot,
+    pub accepted: Option<Snapshot>,
+}
+
+impl Reading {
+    pub fn of(lines: &[Line<'_>], union: Option<Union<'_>>) -> Result<Self, Failed> {
+        let loaded = snapshot(lines, &Decisions::default(), union)?;
+        let named = |name: &str| loaded.cheaper[name].as_str().map(str::to_owned);
+        let cheaper = named("proposedLineId").zip(named("proposedListingId"));
+        let decided = |decision| Decisions {
+            left_out: Vec::new(),
+            optimization: cheaper.clone().map(|(line, listing)| Optimization {
+                decision,
+                line,
+                listing,
+            }),
+        };
+        let accepted = cheaper.is_some().then(|| decided(ACCEPTED));
+        let accepted = accepted.map(|accepted| snapshot(lines, &accepted, union));
+        Ok(Self {
+            declined: snapshot(lines, &decided(DECLINED), union)?,
+            accepted: accepted.transpose()?,
+            loaded,
+        })
+    }
+
+    /// `publicCartReadiness` of a quote, which offers the cheaper Listing only for what it saves delivered.
+    pub fn told(&self, lines: &[Line<'_>], savings: Option<&str>) -> Result<Value, Failed> {
+        let mut told = told(lines, &self.loaded)?;
+        let Some((amount, accepted)) = savings.zip(self.accepted.as_ref()) else {
+            return Ok(told);
+        };
+        for (name, snapshot) in [
+            ("loaded", &self.loaded),
+            ("declined", &self.declined),
+            ("accepted", accepted),
+        ] {
+            told[name] = snapshot.whole();
+            told[name]["optimization"]["available"] = true.into();
+            told[name]["optimization"]["savingsAmount"] = amount.into();
+        }
+        told["savings"] = json!({ "amount": amount, "currency": "USD" });
+        Ok(told)
+    }
+}
+
 /// `createCartReadinessRead`, and `publicCartReadiness` of it without a quote: what stands before a
 /// buyer who has decided nothing. Declining what nobody has offered comes to the same.
 pub fn read(lines: &[Line<'_>], union: Option<Union<'_>>) -> Result<Value, Failed> {
-    let snapshot = snapshot(lines, &Decisions::default(), union)?;
+    told(lines, &snapshot(lines, &Decisions::default(), union)?)
+}
+
+fn told(lines: &[Line<'_>], snapshot: &Snapshot) -> Result<Value, Failed> {
     let listings: Map<String, Value> = lines
         .iter()
         .map(|line| {
@@ -854,7 +907,7 @@ pub fn read(lines: &[Line<'_>], union: Option<Union<'_>>) -> Result<Value, Faile
             (line.id.to_owned(), listing.into())
         })
         .collect();
-    let subtotal = subtotal(lines, &snapshot)?;
+    let subtotal = subtotal(snapshot)?;
     Ok(json!({
         "loaded": snapshot.body,
         "declined": snapshot.body,
@@ -866,25 +919,28 @@ pub fn read(lines: &[Line<'_>], union: Option<Union<'_>>) -> Result<Value, Faile
     }))
 }
 
-/// `estimateCartReadinessSubtotal` where nothing was accepted.
-fn subtotal(lines: &[Line<'_>], snapshot: &Snapshot) -> Result<Value, Failed> {
+/// `estimateCartReadinessSubtotal`, from what is shown of each line.
+pub fn subtotal(snapshot: &Snapshot) -> Result<Value, Failed> {
     if snapshot.status != READY {
         return Ok(Value::Null);
     }
     let mut sum = 0;
     let mut currency = None;
-    for line in lines {
-        if !snapshot.included.iter().any(|id| id == line.id) {
+    let lines = snapshot.body["linePresentations"].as_array();
+    for line in lines.ok_or_else(unread)? {
+        if !snapshot.included.iter().any(|id| line["lineId"] == **id) {
             continue;
         }
-        let Some((cents, code)) = line.money(None) else {
+        let price = &line["price"];
+        let price = price["amount"].as_str().zip(price["currency"].as_str());
+        let Some((amount, code)) = price else {
             return Ok(Value::Null);
         };
         if currency.is_some_and(|known| known != code) {
             return Ok(Value::Null);
         }
         currency = Some(code);
-        sum += line.total(cents)?;
+        sum += money::cents(amount).ok_or_else(unread)?;
     }
     let Some(currency) = currency else {
         return Ok(Value::Null);
@@ -1066,7 +1122,7 @@ mod tests {
         let both = judged(&lines, &json!({}));
         assert_eq!(reasons(&both), [MISMATCHED, MISMATCHED]);
         assert_eq!(both.status, "needs-resolution");
-        assert_eq!(subtotal(&lines, &both).unwrap(), Value::Null);
+        assert_eq!(subtotal(&both).unwrap(), Value::Null);
         let left = json!({ "line_outcomes": [
             { "line_id": " cli_2 ", "outcome": "removed" },
             { "lineId": "cli_1", "outcome": "checkout" },
@@ -1075,7 +1131,7 @@ mod tests {
         let one = judged(&lines, &left);
         assert_eq!((one.status, reasons(&one)), (READY, vec![READY, READY]));
         assert_eq!(
-            subtotal(&lines, &one).unwrap(),
+            subtotal(&one).unwrap(),
             json!({ "amount": "6.00", "currency": "USD" })
         );
     }
