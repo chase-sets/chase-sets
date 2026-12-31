@@ -15,6 +15,20 @@ const blackStarPromoSetIds: ReadonlySet<string> = new Set([
   "mep",
 ]);
 
+/** What a card without a rarity symbol gets as its rarity. */
+const noRarityMark = "No rarity mark";
+
+/**
+ * ACE SPEC cards numbered within the set's printed count. They carry the ACE SPEC mark, though TCGdex
+ * has no rarity for them.
+ */
+const aceSpecCardNumbers: ReadonlyMap<string, ReadonlySet<number>> = new Map([
+  ["SV7", new Set([94, 96, 101])],
+  ["SV7a", new Set([52, 56, 64])],
+  ["SV8", new Set([95])],
+  ["SV8a", new Set([142, 146, 148, 149, 152, 159, 184, 187])],
+]);
+
 /**
  * Expansions printed without reverse foils. TCGdex marks one on two Jungle cards, in every language
  * it has, and details the ordinary print as that reverse foil.
@@ -50,7 +64,9 @@ const galleryPictureFolders: ReadonlyMap<string, string> = new Map([
 ]);
 
 type CorrectableCard = Readonly<{
+  localId?: string | number;
   rarity?: string;
+  set?: Readonly<{ id?: string; cardCount?: Readonly<{ official?: number }> }>;
   variants?: Readonly<Record<string, boolean>>;
   variants_detailed?: readonly Readonly<Record<string, unknown>>[];
   pricing?: Readonly<Record<string, unknown>>;
@@ -58,7 +74,23 @@ type CorrectableCard = Readonly<{
 
 export function correctTcgdexCard<Card extends CorrectableCard>(card: Card, setId: string): Card {
   const printed = correctPrintings(card, setId);
-  return blackStarPromoSetIds.has(setId) ? { ...printed, rarity: "Promo" } : printed;
+  if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
+  if (card.rarity !== "None") return printed;
+  if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };
+  const { rarity: _unknown, ...unrated } = printed;
+  return unrated as Card;
+}
+
+/**
+ * Whether TCGdex's "None" is a fact about the card. It says so both of cards printed without a rarity
+ * symbol, which are numbered within the set's printed count, and of cards whose rarity it does not
+ * know, such as secret rares. Those count as cards without a rarity, which can't be published.
+ */
+function isPrintedWithoutRarityMark(card: CorrectableCard, setId: string): boolean {
+  const localId = String(card.localId ?? "");
+  const number = /^\d+$/.test(localId) ? Number(localId) : 0;
+  const printedCount = card.set?.cardCount?.official ?? 0;
+  return number >= 1 && number <= printedCount && !aceSpecCardNumbers.get(setId)?.has(number);
 }
 
 function correctPrintings<Card extends CorrectableCard>(card: Card, setId: string): Card {
@@ -151,7 +183,7 @@ function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {
 }
 
 /** The printings TCGplayer sells of a card, or null when its prices name none or tell editions apart. */
-function soldPrintings(
+export function soldPrintings(
   pricing: CorrectableCard["pricing"],
 ): Readonly<Record<"normal" | "holo" | "reverse", boolean>> | null {
   const sections = Object.entries((pricing?.tcgplayer ?? {}) as Record<string, { productId?: unknown } | null>)

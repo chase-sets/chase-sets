@@ -42,6 +42,7 @@ fn profile() -> Value {
                 rule("reverse-holo", &["reverse", "reverseholo"], "Reverse Foil", 30,
                     &["reverse-holofoil", "reverse-holo", "reverse"]),
                 rule("poke-ball", &["pokeball", "poke-ball"], "Poke Ball", 40, &[]),
+                rule("master-ball", &["masterball", "master-ball"], "Master Ball", 50, &[]),
             ],
             "unknownVariantLabelPrefix": "Unclassified Variant",
         },
@@ -170,6 +171,86 @@ fn the_prints_of_a_card_are_told_apart() {
     assert_eq!(read("sv1", &json!({})), ["Standard Set*"]);
     let unknown = json!({ "variants": { "wPromo": true } });
     assert_eq!(read("sv1", &unknown), ["Unclassified Variant - W Promo*"]);
+}
+
+#[test]
+fn ball_patterns_are_not_the_plain_reverse_foil() {
+    let of = |foil: &str| json!({ "type": "reverse", "foil": foil });
+    let (poke, master, plain) = (of("pokeball"), of("masterball"), of(""));
+    let stamped = json!({ "type": "reverse", "foil": "pokeball", "stamp": ["a-prize"] });
+    let jumbo = json!({ "type": " reverse ", "size": "jumbo" });
+    let listed = |reverses: &[&Value], pricing: Value| {
+        let mut details = vec![json!({ "type": "normal" })];
+        details.extend(reverses.iter().copied().cloned());
+        let marks = json!({ "normal": true, "reverse": true });
+        let card = json!({ "variants": marks, "variants_detailed": details, "pricing": pricing });
+        read("SV2a", &card)
+            .iter()
+            .any(|name| name.starts_with("Reverse Foil"))
+    };
+    let none = Value::Null;
+    assert!(!listed(&[&poke], none.clone()));
+    assert!(!listed(&[&poke, &master, &jumbo], none.clone()));
+    assert!(!listed(&[&poke], sold(7, &["normal"])));
+    assert!(listed(&[], none.clone()));
+    assert!(listed(&[&jumbo], none.clone()));
+    for other in [&plain, &of("energy"), &stamped] {
+        assert!(listed(&[&poke, other], none.clone()), "{other}");
+    }
+    assert!(listed(&[&poke], sold(7, &["normal", "reverse-holofoil"])));
+
+    // The mark that is left out was the card's own, and no other variant takes its key.
+    let alone = json!({ "variants": { "reverse": true }, "variants_detailed": [master] });
+    assert_eq!(read("SV2a", &alone), ["Master Ball"]);
+}
+
+#[test]
+fn the_word_none_is_no_rarity() {
+    let rarity = |set: &str, number: Value, about: Value| {
+        let card = json!({ "localId": number, "rarity": "None", "set": about, "name": "A" });
+        let card = variants::corrected(&card, set).unwrap();
+        let members: Vec<_> = card.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(
+            members.contains(&"rarity".into()),
+            !card["rarity"].is_null()
+        );
+        card["rarity"].as_str().map(str::to_owned)
+    };
+    let of = |count: Value| json!({ "cardCount": { "official": count } });
+    let unmarked = Some("No rarity mark".to_owned());
+    for (set, number, count) in [
+        ("S12a", json!("048"), 172),
+        ("S12a", json!(172), 172),
+        ("SV7", json!("095"), 102),
+        ("sv7", json!("094"), 102),
+    ] {
+        assert_eq!(
+            rarity(set, number.clone(), of(count.into())),
+            unmarked,
+            "{set} {number}"
+        );
+    }
+    for (set, number, about) in [
+        ("SV8a", json!("207"), of(json!(187))),
+        ("xy8", json!("146a"), of(json!(162))),
+        ("xy8", json!("+1"), of(json!(162))),
+        ("xy8", json!("000"), of(json!(162))),
+        ("xy8", json!(1.5), of(json!(162))),
+        ("xy8", json!(""), of(json!(162))),
+        ("xy8", Value::Null, of(json!(162))),
+        ("xy8", json!("1"), of(Value::Null)),
+        ("xy8", json!("1"), Value::Null),
+        ("SV7", json!("094"), of(json!(102))),
+        ("SV8a", json!(187), of(json!(187))),
+    ] {
+        assert_eq!(rarity(set, number.clone(), about), None, "{set} {number}");
+    }
+    assert_eq!(
+        rarity("svp", json!("207"), of(json!(1))),
+        Some("Promo".into())
+    );
+    let known = json!({ "localId": "1", "rarity": "none" });
+    assert_eq!(variants::corrected(&known, "sv1").unwrap(), known);
 }
 
 #[test]

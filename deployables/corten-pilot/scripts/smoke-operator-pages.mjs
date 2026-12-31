@@ -1,6 +1,7 @@
 // Run via tests::operator_pages against the real admin router and its loopback API: every admin
 // page the workbench review does not open, drawn whole from fixtures on a phone and a desktop in
-// both themes, with the dialogs its buttons open.
+// both themes, with the dialogs its buttons open. As `promotes`, via tests::observation_promotion, one
+// observation is promoted and refused from its page, with and without a script.
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
@@ -9,7 +10,7 @@ import { plainFigures } from "./figures.mjs";
 import { rivalActions } from "./leading-actions.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
-const origin = process.argv[2];
+const [origin, scenario] = process.argv.slice(2);
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 
 /** `[name, address, session, status]`: the session is the fixture's actor, `null` for a visitor. */
@@ -135,6 +136,10 @@ const PAGES = [
   ["sync-batches", "/catalog/scopes/sync-batches", "staff"],
   ["sync-batch", "/catalog/scopes/sync-batches?batchId=ssb_1", "staff"],
   ["observation", "/catalog/source-observations/obs_card", "staff"],
+  ["observation-under-way", "/catalog/source-observations/obs_product?job=job_queued", "staff"],
+  ["observation-finished", "/catalog/source-observations/obs_product?job=job_promoted", "staff"],
+  ["observation-stopped", "/catalog/source-observations/obs_product?job=job_failed", "staff"],
+  ["observation-promoted", "/catalog/source-observations/obs_done", "staff"],
   ["provider", "/catalog/providers/tcgplayer", "catalog-admin"],
   ["health", "/catalog/integrations/health", "staff"],
   ["health-unread", "/catalog/integrations/health?providerKey=down", "staff"],
@@ -394,8 +399,77 @@ async function refused(browser, width, { name, session, path, words, press }) {
   console.log("Refusal in view without a script:", name, width);
 }
 
+/** Promote on an observation's page: refused by its preview, and started, up to the job's link. */
+async function promotes(browser, width, theme, scripted) {
+  const phone = width < 600;
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: phone ? 844 : 940 },
+    hasTouch: phone,
+    isMobile: phone,
+    colorScheme: theme,
+    reducedMotion: "reduce",
+    javaScriptEnabled: scripted,
+    serviceWorkers: "block",
+  });
+  await context.addCookies([
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+    { name: "chase_sets_session", value: "staff", url: origin },
+  ]);
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const promote = page.getByRole("button", { name: "Promote", exact: true });
+  const picture = (state) =>
+    page.screenshot({
+      path: fileURLToPath(
+        new URL(`observation-${state}-${scripted ? "script" : "plain"}-${theme}-${width}.png`, folder),
+      ),
+    });
+
+  await page.goto("/catalog/source-observations/obs_blocked", { waitUntil: "load" });
+  await promote.click();
+  const refusal = page.getByRole("alert").filter({ hasText: "The card has no category yet." });
+  await expect(refusal, `the refused promotion at ${width}`).toBeInViewport({ ratio: 1 });
+  await expect(promote).toBeEnabled();
+  await picture("refused");
+
+  await page.goto("/catalog/source-observations/obs_product", { waitUntil: "load" });
+  await promote.click();
+  await page.waitForURL("**/obs_product?*job=job_queued*");
+  await expect(page.getByText("This observation is being promoted.")).toBeInViewport({ ratio: 1 });
+  await expect(promote).toHaveCount(0);
+  const again = page.getByRole("link", { name: "Check again" });
+  assert.ok((await again.boundingBox()).width < 200, "the link is as wide as its words");
+  await picture("started");
+  // With a script the answer is a patch of the page, not a new one.
+  const [answered] = await Promise.all([
+    page.waitForResponse((answer) => new URL(answer.url()).searchParams.get("job") === "job_queued"),
+    again.click(),
+  ]);
+  assert.equal(answered.status(), 200);
+  await expect(page.getByText("This observation is being promoted.")).toBeVisible();
+  await context.close();
+  console.log("Promoted from its page:", width, theme, scripted ? "with a script" : "without a script");
+}
+
 const browser = await chromium.launch();
 try {
+  if (scenario === "promotes") {
+    for (const width of [390, 1280])
+      for (const theme of ["light", "dark"])
+        for (const scripted of [true, false]) await promotes(browser, width, theme, scripted);
+  } else {
+    await drawn(browser);
+  }
+} finally {
+  await browser.close();
+}
+
+/** Every page of the list, and the refusals. */
+async function drawn(browser) {
   for (const width of [390, 1280]) for (const change of REFUSED) await refused(browser, width, change);
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await review(browser, width, theme);
   // The narrowest phone, once: what stacks, and the bar at the bottom.
@@ -404,6 +478,4 @@ try {
   for (const problem of problems) console.log("Problem:", problem);
   console.log("Operator pages drawn:", recorder.entries.length, "problems:", problems.length);
   assert.equal(problems.length, 0, "admin pages have problems (listed above)");
-} finally {
-  await browser.close();
 }

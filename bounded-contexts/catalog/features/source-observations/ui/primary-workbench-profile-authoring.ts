@@ -4,11 +4,7 @@ import type {
   CatalogPrimaryWorkbenchReadModel,
   CatalogPrimaryWorkbenchRouteContext,
 } from "../api/primary-workbench-admin-contracts";
-import type {
-  CatalogIntegrationControlPlaneOverview,
-  CatalogProviderProfileVersionReview,
-  SourceObservationIntegrationScope,
-} from "./contracts";
+import type { CatalogIntegrationControlPlaneOverview, CatalogProviderProfileVersionReview } from "./contracts";
 import { catalogPrimaryWorkbenchReturnPath } from "./primary-workbench-route-context";
 import { catalogProviderDetailHref } from "./admin-control-plane/provider-detail/provider-detail-links";
 import { actionStateForBlockers } from "./primary-workbench-read-model-support";
@@ -26,7 +22,6 @@ export function profileAuthoringFor(input: {
   requestUrl: string | URL;
   routeContext: CatalogPrimaryWorkbenchRouteContext;
   selectedProfile: CatalogProviderProfileVersionReview | null;
-  scopes: readonly SourceObservationIntegrationScope[];
 }): CatalogPrimaryWorkbenchReadModel["profileAuthoring"] {
   const status =
     input.requestedProfileVersion && !input.selectedProfile
@@ -34,12 +29,7 @@ export function profileAuthoringFor(input: {
       : input.selectedProfile
         ? "ready"
         : "missing-profile";
-  const providerProfiles = input.providerKey
-    ? input.profiles.filter((profile) => profile.providerKey === input.providerKey)
-    : input.profiles;
   const selectedOverview = input.selectedProfile ? profileOverviewFor(input.selectedProfile) : null;
-  const activeProfile = input.activeProfile ? profileOptionFor(input.activeProfile) : null;
-  const availableProfiles = providerProfiles.map((profile) => profileOptionFor(profile));
   const cloneBlockers = cloneProfileBlockersFor({
     activeJobCount: input.activeJobCount,
     canManage: input.canManage,
@@ -53,11 +43,9 @@ export function profileAuthoringFor(input: {
         activeJobCount: input.activeJobCount,
         canManage: input.canManage,
         requestUrl: input.requestUrl,
-        routeContext: input.routeContext,
         status,
         profile: input.selectedProfile,
         controlPlaneOverview: input.controlPlaneOverview,
-        scopes: input.scopes,
         submitHref,
       })
     : [];
@@ -66,8 +54,7 @@ export function profileAuthoringFor(input: {
     status,
     generatedAt: input.generatedAt,
     selectedProfile: selectedOverview,
-    activeProfile,
-    availableProfiles,
+    activeProfile: input.activeProfile ? profileOptionFor(input.activeProfile) : null,
     returnToPrimaryHref: catalogPrimaryWorkbenchReturnPath(input.routeContext),
     sectionGroups,
     sectionWorkspaces,
@@ -183,7 +170,7 @@ function immutableFact(
 
 function profileOptionFor(
   profile: CatalogProviderProfileVersionReview,
-): CatalogPrimaryWorkbenchReadModel["profileAuthoring"]["availableProfiles"][number] {
+): NonNullable<CatalogPrimaryWorkbenchReadModel["profileAuthoring"]["activeProfile"]> {
   return {
     providerKey: profile.providerKey,
     profileKey: profile.profileKey,

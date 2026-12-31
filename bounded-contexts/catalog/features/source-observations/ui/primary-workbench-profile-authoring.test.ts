@@ -156,7 +156,7 @@ describe("Catalog primary workbench read model - profile authoring", () => {
     }
   });
 
-  it("projects provider option queries, cache health, and import-scope controls from profile data", () => {
+  it("projects provider option queries and their cache health from profile data", () => {
     const baseOverview = controlPlaneOverview();
     const readModel = buildCatalogPrimaryWorkbenchReadModel({
       requestUrl:
@@ -225,37 +225,9 @@ describe("Catalog primary workbench read model - profile authoring", () => {
       staleTtlHours: 24,
     });
     expect(providerOptions?.optionQueries[0]?.cacheState.description).toContain("Stale provider option query cache");
-
-    const basics = readModel.profileAuthoring.sectionWorkspaces.find((workspace) => workspace.sectionKey === "basics");
-    expect(basics?.importScopeControls.map((scope) => scope.scope)).toEqual([
-      "language",
-      "series",
-      "expansion",
-      "product/card",
-    ]);
-    expect(basics?.importScopeControls.find((scope) => scope.scope === "language")).toMatchObject({
-      state: "available",
-      importScope: "en",
-    });
-    expect(basics?.importScopeControls.find((scope) => scope.scope === "series")).toMatchObject({
-      state: "available",
-      importScope: "en:base",
-    });
-    expect(basics?.importScopeControls.find((scope) => scope.scope === "expansion")).toMatchObject({
-      state: "selected",
-      importScope: "en:3:base:base1",
-      expectedObservationCount: 142,
-      changedCount: 24,
-      reason: null,
-    });
-    // The import-scope control links back to the daily import-to-promotion surface
-    // route, which carries no ?section= (it is the surface default).
-    const productCardHref = basics?.importScopeControls.find((scope) => scope.scope === "product/card")?.href ?? "";
-    expect(new URL(productCardHref, "https://admin.example").pathname).toBe("/catalog/integrations");
-    expect(productCardHref).not.toContain("section=");
   });
 
-  it("explains unavailable TCGplayer import scopes while keeping option query authoring provider-neutral", () => {
+  it("keeps the option queries of TCGplayer provider-neutral", () => {
     const readModel = buildCatalogPrimaryWorkbenchReadModel({
       requestUrl:
         "https://admin.example/catalog/integrations?providerKey=tcgplayer&unitKey=tcgplayer%3Aproduct-line%3Acategory%3Aimport&importScope=en%3A3&section=profile-work&profileVersion=2026.06.04-draft",
@@ -313,21 +285,6 @@ describe("Catalog primary workbench read model - profile authoring", () => {
       parentRequired: true,
       parentValueKind: "product-line-id",
     });
-
-    const basics = readModel.profileAuthoring.sectionWorkspaces.find((workspace) => workspace.sectionKey === "basics");
-    expect(basics?.importScopeControls.find((scope) => scope.scope === "product-line/category")).toMatchObject({
-      state: "selected",
-      importScope: "en:3",
-    });
-    expect(basics?.importScopeControls.find((scope) => scope.scope === "set-name")).toMatchObject({
-      state: "unavailable",
-      href: null,
-      expectedObservationCount: 0,
-      reason: "No current provider scope rows expose a selectable Set Name control.",
-    });
-    expect(basics?.importScopeControls.find((scope) => scope.scope === "sku")?.reason).toBe(
-      "No current provider scope rows expose a selectable Sku control.",
-    );
   });
 
   it("projects Scrydex-style option queries without adding provider-specific Admin branches", () => {
@@ -410,22 +367,21 @@ describe("Catalog primary workbench read model - profile authoring", () => {
     ]);
   });
 
-  it("projects executable mapping rows with preview, diagnostics, editor affordances, and long-path-safe summaries", () => {
+  it("shows duplicate evidence of a dry run with its diagnostics and a summary that stays short for a long path", () => {
     const longPath =
       "source.payload.card.localized.attributes.marketplace.identity.deeply.nested.collectorNumber.with.extra.context.for.operator.review";
     const executableMappingContract = {
       ...tcgdexPokemonCardSourceObservationMappingContract,
-      normalizedObservation: {
-        ...tcgdexPokemonCardSourceObservationMappingContract.normalizedObservation,
-        fields: {
-          ...tcgdexPokemonCardSourceObservationMappingContract.normalizedObservation.fields,
-          longOperatorPath: {
+      duplicatePrevention: {
+        ...tcgdexPokemonCardSourceObservationMappingContract.duplicatePrevention,
+        mergeCandidateEvidence: [
+          {
             selector: { kind: "path", path: longPath, required: true, nullPolicy: "diagnostic" },
-            owner: "catalog-truth",
-            uses: ["normalized-observation", "hash-material"],
+            owner: "catalog-merge-evidence",
+            uses: ["duplicate-prevention"],
             redaction: "none",
           },
-        },
+        ],
       },
     };
     const readModel = buildCatalogPrimaryWorkbenchReadModel({
@@ -445,7 +401,7 @@ describe("Catalog primary workbench read model - profile authoring", () => {
               diagnostics: [
                 {
                   code: "long-path-review",
-                  path: "executableMappingContract.normalizedObservation.fields.longOperatorPath",
+                  path: "executableMappingContract.duplicatePrevention.mergeCandidateEvidence.0",
                   diagnosticText: "Long source path needs operator review.",
                   severity: "warning",
                 },
@@ -460,42 +416,20 @@ describe("Catalog primary workbench read model - profile authoring", () => {
       canManageCatalog: true,
     });
 
-    const sourceObservation = readModel.profileAuthoring.sectionWorkspaces.find(
-      (workspace) => workspace.sectionKey === "source-observation",
+    const row = readModel.validationReadiness.dryRunEvidence[0]?.duplicateCandidates.find(
+      (candidate) => candidate.key === "duplicate-prevention.mergeCandidateEvidence.0",
     );
-    expect(sourceObservation?.mappingRows).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          label: "Observation id",
-          path: "executableMappingContract.sourceObservation.observationId",
-          owner: "catalog-merge-evidence",
-          uses: ["normalized-observation"],
-          previewAvailable: true,
-        }),
-      ]),
-    );
-
-    const normalized = readModel.profileAuthoring.sectionWorkspaces.find(
-      (workspace) => workspace.sectionKey === "normalized-observation",
-    );
-    expect(normalized?.mappingRows.find((row) => row.key === "normalized-observation.hashMaterial.0")).toMatchObject({
-      affordances: {
-        duplicate: true,
-        reorder: true,
-        remove: true,
-        inlineDiagnostics: true,
-        longPathSafe: true,
-      },
+    expect(row).toMatchObject({
+      label: "Merge evidence 1",
+      path: "executableMappingContract.duplicatePrevention.mergeCandidateEvidence.0",
+      owner: "catalog-merge-evidence",
+      uses: ["duplicate-prevention"],
+      diagnostics: [
+        expect.objectContaining({ diagnosticText: "Long source path needs operator review.", severity: "warning" }),
+      ],
     });
-    const longRow = normalized?.mappingRows.find((row) => row.key === "normalized-observation.field.longOperatorPath");
-    expect(longRow?.summary).toContain("...");
-    expect(longRow?.summary.length).toBeLessThanOrEqual(120);
-    expect(longRow?.diagnostics).toEqual([
-      expect.objectContaining({
-        diagnosticText: "Long source path needs operator review.",
-        severity: "warning",
-      }),
-    ]);
+    expect(row?.summary).toContain("...");
+    expect(row?.summary.length).toBeLessThanOrEqual(120);
   });
 
   it("marks section save outcomes, diagnostics, and stale conflicts at section scope", () => {

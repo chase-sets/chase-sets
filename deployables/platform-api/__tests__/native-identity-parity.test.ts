@@ -17,6 +17,7 @@ const programs = () => import("./native-parity/identity-keys");
 const wanted = () => import("./native-parity/identity-preferences");
 const administrators = () => import("./native-parity/identity-administration");
 const closure = () => import("./native-parity/identity-closure");
+const ways = () => import("./native-parity/identity-ways");
 
 describeParity(
   "the native host answers for Identity",
@@ -91,6 +92,8 @@ describeParity(
     "the last owner without a key": async () => (await plain()).kept,
     "consents without a key": async () => (await plain()).taken,
     "every caller on changes without a key": async () => (await plain()).askers,
+    "ways to sign in that staff switches off": async () => (await ways()).switchedOff,
+    "ways to sign in of their own": async () => (await ways()).ownWays,
     "a key that is asked for with a key": async () => (await programs()).made,
     "a key that is not made": async () => (await programs()).refused,
     "a key that is made without a key": async () => (await programs()).plain,
@@ -112,6 +115,7 @@ describeParity(
     "many changes of members at once": async () => (await memberships()).rush,
     "many commands at once": async () => (await commands()).thronged,
     "many changes without a key at once": async () => (await plain()).flocked,
+    "the last ways to sign in at once": async () => (await ways()).lastWays,
     "many keys at once": async () => (await programs()).crowds,
     "many preferences at once": async () => (await wanted()).crowds,
     "one text ended by many": async () => (await administrators()).ended,
