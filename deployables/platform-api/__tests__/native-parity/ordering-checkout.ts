@@ -242,19 +242,19 @@ export async function unchecked(bench: Bench) {
     await looked(name, [open("many", 1, { selectedOptions: [option] }), ...beside], 2);
   await looked("nothing but what cannot be read", [unread], 0);
   await refused(bench, "one that cannot be read, confirmed", post(bench, confirmPath, body(150, [unread])), nothing);
-  const gone = async (table: string, during: () => Promise<void>) => {
-    await everywhere(bench, `ALTER TABLE ${table} RENAME TO parity_gone`);
-    try {
-      await during();
-    } finally {
-      await everywhere(bench, `ALTER TABLE parity_gone RENAME TO ${table}`);
-    }
-  };
-  // It is read only for a listing with a limit.
-  await gone("ordering_listing_purchase_limit_claims", () =>
-    looked("one whose limit cannot be read", [...beside, locked("perDay")], 2),
+  // Together they are more than an integer holds, so what this buyer has of the listing cannot be told.
+  const claims = "ordering_listing_purchase_limit_claims";
+  await everywhere(
+    bench,
+    `INSERT INTO ${claims} (claim_id, source_type, source_reference_id, buyer_account_id, listing_id, quantity)
+     SELECT 'parity_' || n, 'cart-checkout', 'parity_' || n, $1, $2, 2147483647 FROM generate_series(1, 2) AS n`,
+    [accounts.owner, offer("perDay")],
   );
-  await gone("ordering_market_listing_inputs", () => looked("no listing can be read", [...beside, unread], 0));
+  await looked("one whose limit cannot be read", [...beside, locked("perDay")], 2);
+  await everywhere(bench, `DELETE FROM ${claims} WHERE claim_id LIKE 'parity_%'`);
+  await everywhere(bench, "ALTER TABLE ordering_market_listing_inputs RENAME TO parity_gone");
+  await looked("no listing can be read", [...beside, unread], 0);
+  await everywhere(bench, "ALTER TABLE parity_gone RENAME TO ordering_market_listing_inputs");
 
   // A connection that ends is replaced once. The other lines are read over the new one.
   const own = databases.on("native", context);
@@ -271,10 +271,10 @@ export async function unchecked(bench: Bench) {
   };
   const asked = post(bench, previewPath, body(1, beside));
   await ending("1");
-  const again = await compare.alone("a connection that ends", "native", asked, "back", 200);
+  const again = await compare.alone("a connection that ends", "native", asked, "front", 200);
   must(bench, "a connection that ends", again.json<Preview>().readyLineKeys.length, 2);
   await ending("1,2");
-  await compare.alone("two connections that end", "native", asked, "back", 500);
+  await compare.alone("two connections that end", "native", asked, "front", 500);
   await own.query("DROP VIEW ordering_account_pages");
   await own.query("ALTER TABLE parity_gone RENAME TO ordering_account_pages");
   await own.query("DROP FUNCTION parity_ends()");
