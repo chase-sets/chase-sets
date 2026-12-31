@@ -17,8 +17,8 @@ use crate::{
     status, support_holds, wallet,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page,
-    Projection, Refusals, Rule, Subscription, Waits, coerce, job_events,
+    Access, Acting, Answer, Answering, Answers, Call, Commits, Context, Failed, Hosted, Mount,
+    Page, Projection, Refusals, Rule, Subscription, Waits, coerce, job_events,
 };
 use chase_sets_event_store::{Pool, now, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
@@ -450,26 +450,43 @@ impl Routes {
     /// What a payout would cost a seller, and what is in its way.
     async fn quote(&self, call: Call) -> Result<Answer, Stop> {
         let caller = call.signed_in()?.clone();
-        let maker = documents::Maker::new(&caller, call.trace.clone(), call.commits.clone());
+        let context = chase_sets_event_store::Context {
+            tenant_id: caller.tenant_id.clone(),
+            performed_by_user_id: caller.user_id.clone(),
+            for_account_id: caller.account_id.clone(),
+            trace: call.trace.clone(),
+        };
+        let commits = call.commits.clone();
         let body = call.body.read().await?;
         let body = coerce::parse(&body)
             .ok_or_else(|| Failed("a body is no request for a payout".into()))?;
         let seller = Seller {
-            db: &self.settlement,
-            stripe: stripe()?,
             account: &caller.account_id,
-            maker: &maker,
+            books: self.books(&context, &commits)?,
         };
         let asked = preview::Amount::read(&body)?;
         Ok(Answer::ok(seller.preview(&asked).await?))
+    }
+
+    /// Where Stripe's money is written down, in the name of `context`.
+    fn books<'a>(
+        &'a self,
+        context: &'a chase_sets_event_store::Context,
+        commits: &'a Commits,
+    ) -> Result<Books<'a>, Failed> {
+        Ok(Books {
+            db: &self.settlement,
+            stripe: stripe()?,
+            context,
+            commits,
+        })
     }
 
     /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.
     async fn hear(&self, call: Call) -> Result<Answer, Stop> {
         let signature = call.header("stripe-signature");
         let body = call.body.read().await?;
-        let stripe = stripe()?;
-        let secrets = stripe
+        let secrets = stripe()?
             .connect()
             .ok_or_else(|| Failed("nothing says how Stripe signs its reports".into()))?;
         let context = chase_sets_event_store::Context {
@@ -478,12 +495,7 @@ impl Routes {
             for_account_id: "acc_identity_system".into(),
             trace: None,
         };
-        let books = Books {
-            db: &self.settlement,
-            stripe,
-            context: &context,
-            commits: &call.commits,
-        };
+        let books = self.books(&context, &call.commits)?;
         Ok(books.hear(secrets, &body, signature.as_deref()).await)
     }
 
