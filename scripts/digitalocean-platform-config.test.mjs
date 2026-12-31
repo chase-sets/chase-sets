@@ -3485,6 +3485,8 @@ describe("DigitalOcean platform configuration", () => {
             for (const { uses, with: input } of steps)
               if (uses?.startsWith("actions/checkout@")) expect(ownCommitRefs, where).toContain(input?.ref);
             if (text.includes("git checkout ")) expect(text, where).toContain('--release-ref \\"$GITHUB_SHA\\"');
+            // How resolve-release-commit.mjs is told to check out the release it resolved.
+            expect(text, where).not.toMatch(/--checkout|RESOLVE_RELEASE_CHECKOUT/);
           }
         }
       }
