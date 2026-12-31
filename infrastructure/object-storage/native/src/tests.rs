@@ -366,7 +366,7 @@ async fn a_public_object_is_kept_as_the_incumbent_keeps_it() {
 #[tokio::test]
 async fn an_object_is_read_whole_or_is_not_there() {
     let key = "catalog/items/cat_1/product-image/source-00ff.webp";
-    let cut = "HTTP/1.1 200 OK\r\nContent-Length: 400\r\n\r\npict".to_owned();
+    let cut = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\npict".to_owned();
     let (result, asked_for) = asked(&[cut, reply("200 OK", "picture")], async |bucket| {
         bucket.get(key, 7).await
     })
@@ -389,6 +389,36 @@ async fn an_object_is_read_whole_or_is_not_there() {
     ] {
         let (got, _) = asked(&[answer], async |bucket| bucket.get(key, 7).await).await;
         assert_eq!(got, result);
+    }
+}
+
+#[tokio::test]
+async fn an_object_comes_with_the_type_it_was_kept_with() {
+    let typed = |name: &str, length: &str, body: &str| {
+        format!("HTTP/1.1 200 OK\r\n{name}{length}Connection: close\r\n\r\n{body}")
+    };
+    let png = "Content-Type: image/png\r\n";
+    for (answer, content_type, bytes) in [
+        (
+            typed(png, "Content-Length: 1\r\n", "a"),
+            Some("image/png"),
+            Some("a"),
+        ),
+        (typed("", "Content-Length: 1\r\n", "a"), None, Some("a")),
+        // Longer than asked for, by what the bucket says and by what comes.
+        (
+            typed(png, "Content-Length: 8\r\n", "pictures"),
+            Some("image/png"),
+            None,
+        ),
+        (typed(png, "", "pictures"), Some("image/png"), None),
+    ] {
+        let (got, _) = asked(&[answer], async |bucket| bucket.object("a/b.png", 7).await).await;
+        let object = Object {
+            content_type: content_type.map(str::to_owned),
+            bytes: bytes.map(|text| text.as_bytes().to_vec()),
+        };
+        assert_eq!(got, Ok(Some(object)));
     }
 }
 
