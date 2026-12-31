@@ -210,6 +210,15 @@ export type PostgresEventStoreConfig = Readonly<{
 /** `cut` is true when the page ended at its byte limit, so more events follow however few it holds. */
 export type EventStorePage = Readonly<{ events: readonly StoredEvent[]; cut: boolean }>;
 
+export interface PostgresEventPages {
+  /**
+   * `readAll` for a reader that takes many large events in turn: the page ends early, but never
+   * before its first event, at `EVENT_STORE_READ_PAGE_MAX_BYTES`. A page shorter than its limit is
+   * the last one only when `cut` is false.
+   */
+  readAllPage: (input?: ReadAllInput) => Promise<EventStorePage>;
+}
+
 export interface PostgresEventStore extends EventStore {
   /**
    * A supplied transaction must use READ COMMITTED so the page sees commits
@@ -217,12 +226,6 @@ export interface PostgresEventStore extends EventStore {
    * the shared append fence can deadlock trying to upgrade it to exclusive.
    */
   readAll: (input?: ReadAllInput, transaction?: PgPoolClient) => Promise<readonly StoredEvent[]>;
-  /**
-   * `readAll` for a reader that takes many large events in turn: the page ends early, but never
-   * before its first event, at `EVENT_STORE_READ_PAGE_MAX_BYTES`. A page shorter than its limit is
-   * the last one only when `cut` is false.
-   */
-  readAllPage: (input?: ReadAllInput) => Promise<EventStorePage>;
   withOwnerPredicateWrite?<T>(work: (client: PgPoolClient) => Promise<T>): Promise<T>;
   appendToStreamInTransaction(client: PgQueryable, input: AppendToStreamInput): Promise<readonly StoredEvent[]>;
   /**
@@ -276,7 +279,7 @@ const EVENT_COLUMNS = [
 // A payload that is not selected is never read from storage, so its size costs neither side anything.
 const EVENT_COLUMNS_WITHOUT_PAYLOAD = EVENT_COLUMNS.replace("payload,", "'{}'::jsonb AS payload,");
 
-export function createPostgresEventStore(config: PostgresEventStoreConfig): PostgresEventStore {
+export function createPostgresEventStore(config: PostgresEventStoreConfig): PostgresEventStore & PostgresEventPages {
   const pool = config.pool;
   const eventsTable = assertSqlIdentifier(config.eventsTableName ?? DEFAULT_EVENTS_TABLE);
   const streamsTable = assertSqlIdentifier(config.streamsTableName ?? DEFAULT_STREAMS_TABLE);
