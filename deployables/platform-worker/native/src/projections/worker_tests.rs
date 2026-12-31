@@ -203,6 +203,14 @@ fn only_a_development_stack_names_a_ca() {
     assert_eq!(refusals(&env, true), refused.clone().into());
 }
 
+/// The TypeScript worker hands such a word on, and then its host does not start.
+#[test]
+fn a_stop_nobody_can_read_is_refused_for_each_job_that_heeds_it() {
+    let env = with(&[("CATALOG_INTEGRATION_CONTROL_PLANE_MODE", Some("a"))]);
+    let refused = [(jobs::PROMOTING.to_owned(), "catalog-promotions".to_owned())];
+    assert_eq!(refusals(&env, true), refused.into());
+}
+
 /// The rest of its settings has to be right for a landing worker to come so far.
 #[test]
 fn a_landing_worker_has_no_host() {

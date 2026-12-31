@@ -39,6 +39,9 @@ const PREVIEW_POSTGRES_CA: &str = "/var/run/secrets/chase-sets/preview-postgres/
 /// The port of a deployed database's transaction pools.
 const POOLER: u16 = 25_061;
 
+/// Names the deployment. Some parts read it, and what a connection trusts depends on it.
+const DEPLOYED: &str = "DEPLOYMENT_ENVIRONMENT";
+
 pub struct Worker<'a> {
     pub settings: &'a Settings,
     /// Its own variables, for what a part reads by the variable's own name.
@@ -294,7 +297,7 @@ impl Worker<'_> {
         given.insert("DISCOVERY_SCHEDULE_APART".into(), apart);
         if let Some(ca) = local {
             let deployment = self.settings.deployment.name();
-            given.insert("DEPLOYMENT_ENVIRONMENT".into(), deployment.into());
+            given.insert(DEPLOYED.into(), deployment.into());
             given.insert("CHASE_SETS_DEV_POSTGRES_CA".into(), ca);
         }
         // Whatever is left that the host does not take has no name of its own.
@@ -374,7 +377,7 @@ impl Worker<'_> {
     fn own(&self) -> Given {
         let socket = |name: &str| format!("{}/{name}.sock", self.sockets);
         let aliases = self.settings.decisions.searches_aliases;
-        variables([
+        let given = variables([
             ("DISCOVERY_CATEGORY_SOCKET", socket("host")),
             ("DISCOVERY_SEARCH_SOCKET", socket("search")),
             ("DISCOVERY_SEARCH_ALIASES", on_or_off(aliases)),
@@ -382,7 +385,9 @@ impl Worker<'_> {
             ("DISCOVERY_IDLE_SOCKET", socket("idle")),
             ("DISCOVERY_SCHEDULE_SOCKET", socket("schedule")),
             ("DISCOVERY_SCHEDULE_OWNER", self.owner.to_owned()),
-        ])
+        ]);
+        let deployed = (self.env)(DEPLOYED);
+        and(given, DEPLOYED, deployed.as_deref())
     }
 
     /// The variables of one part, the `i`th.
@@ -477,13 +482,16 @@ impl Worker<'_> {
         bound: &Bound,
         is_local: bool,
     ) -> Option<BTreeMap<&'static str, String>> {
+        // The picker is refused by itself where its lists have no address.
+        let picker = &chase_sets_discovery_saved_list_picker_runner::REPLAY;
+        let has_picker = bound.0.contains_key(picker.source);
         let search = [
             &chase_sets_discovery_category_runner::REPLAY,
             &chase_sets_discovery_search_runner::REPLAY,
-            &chase_sets_discovery_saved_list_picker_runner::REPLAY,
         ];
         let search = search
             .into_iter()
+            .chain(has_picker.then_some(picker))
             .flat_map(|replay| [replay.source, replay.target]);
         let followed = search.chain(served.iter().flat_map(|part| part.follows()));
         followed
@@ -893,7 +901,11 @@ fn catalog_providers(worker: &Worker<'_>) -> Option<Given> {
     let mut given = as_set(worker, provider_scopes::STOPS);
     let windows = worker.settings.asks_catalog_providers_in_windows;
     given.insert(provider_scopes::WINDOWS.to_owned(), windows.to_string());
-    provider_scopes::Settings::read(&|name: &str| given.get(name).cloned(), None).ok()?;
+    let get = |name: &str| match name {
+        DEPLOYED => (worker.env)(DEPLOYED),
+        name => given.get(name).cloned(),
+    };
+    provider_scopes::Settings::read(get, None).ok()?;
     Some(given)
 }
 
@@ -904,7 +916,7 @@ fn catalog_promotions(worker: &Worker<'_>) -> Option<Given> {
         let value = (worker.env)(name).map(|value| value.trim().to_lowercase());
         value.filter(|value| !value.is_empty())
     };
-    let deployed = text("DEPLOYMENT_ENVIRONMENT").or_else(|| text("NODE_ENV"));
+    let deployed = text(DEPLOYED).or_else(|| text("NODE_ENV"));
     let is_production = deployed.as_deref() == Some("production");
     for work in [Work::Promotion, Work::Reapply] {
         let setting = |name: &str| match name {

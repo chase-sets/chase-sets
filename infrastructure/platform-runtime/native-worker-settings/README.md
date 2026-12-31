@@ -26,6 +26,16 @@ node --import tsx ./scripts/native-worker-settings.mjs --write
 cargo test --locked --manifest-path infrastructure/platform-runtime/native-worker-settings/Cargo.toml
 ```
 
+## What the host is given
+
+`deployables/platform-worker/native/src/projections/worker.rs` makes the variables of the native host from these settings,
+as `native-host-parts.ts` and `discovery-category-host.ts` do for the TypeScript worker. `worker_cases.json` beside it
+holds what that worker gives its host, or keeps from it and why, with everything switched on and in 47 changed
+environments. `scripts/native-worker-host.mjs` writes it, and its test fails when it is out of date.
+
+Where the TypeScript worker keeps a part and runs it itself, this one has nobody to leave it to: it does not start, and
+names each part with the reason. A group or job that it does not know is refused in the same way.
+
 ## Differences
 
 - `PORT` has to be the number of a port. TypeScript takes any text and fails when it listens.

@@ -308,7 +308,7 @@ const written = {
   "intervals under a millisecond": each(intervals, () => "0.25"),
   "no intervals": each(intervals, () => "0"),
   "stops for the providers": {
-    CATALOG_INTEGRATION_CONTROL_PLANE_MODE: " a ",
+    CATALOG_INTEGRATION_CONTROL_PLANE_MODE: " Read-Only ",
     CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS: "tcgdex",
     CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE: "record-1",
     CATALOG_INTEGRATION_PROMOTION_DISABLED: "true",
