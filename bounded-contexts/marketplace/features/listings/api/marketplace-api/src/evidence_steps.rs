@@ -372,7 +372,7 @@ async fn impact(db: &Pool, before: &Policy, after: &Policy, hash: &str) -> Resul
             Some(listing) => last = text(listing, "listing_id")?.to_owned(),
         }
     }
-    Ok(previewed(count, sample, hash)?)
+    previewed(count, sample, hash)
 }
 
 /// What is told of the listings a change concerns, with the hash an operator acknowledges it by.

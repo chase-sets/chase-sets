@@ -1136,7 +1136,7 @@ mod tests {
                 | DRAFT | CLAIM | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE
                 | DECLINE | ACCEPT | ACCEPT_TERMS | BULK | COMMAND | PAYMENT_COMMAND | PRICE
                 | PURCHASE_LIMITS | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY
-                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY => {
+                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY | PUT_IN_FORCE => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
