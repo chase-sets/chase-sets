@@ -1177,7 +1177,9 @@ async function backfillAppliedCandidateItem(
   const nameFieldId = correctable.find(({ factKey }) => factKey === "name")?.fieldId;
   const acceptsFact = (state: CatalogItemState, stored: readonly StoredEvent[], correction: FieldCorrection) =>
     acceptsCorrection(state, stored, plan, unit.candidateId, correction) &&
-    (correction.fieldId !== nameFieldId || goesByUnreadableName(state, nameFieldId, currentAuthors));
+    (correction.fieldId !== nameFieldId ||
+      goesByUnreadableName(state, nameFieldId, currentAuthors) ||
+      goesByFormerTcgdexName(state, nameFieldId, describing));
   const factCorrections = correctedFields(correctable, snapshot, currentAuthors).filter((correction) =>
     acceptsFact(item, history, correction),
   );
@@ -1469,7 +1471,8 @@ function holdsValue(item: CatalogItemState, fieldId: string, value: JsonValue): 
 
 /**
  * Facts a provider can correct after promotion without changing which product the Item is. Its name is
- * among them only while the Item goes by one nobody can read. See `goesByUnreadableName`.
+ * among them only while the Item goes by one nobody can read, or by the one TCGdex's record had before.
+ * See `goesByUnreadableName` and `goesByFormerTcgdexName`.
  */
 const correctableFactKeys = ["name", "rarity", "productForm", "releaseYear"] as const;
 type CorrectableField = Readonly<{ factKey: (typeof correctableFactKeys)[number]; fieldId: string }>;
@@ -1487,8 +1490,10 @@ function correctableFields(
   // Promotion leaves a linked Item's own facts alone, so this does too.
   if (plan.mode === "link-existing" || !Array.isArray(plan.catalogMapping.fields)) return [];
   const mapped = plan.catalogMapping.fields.map(toJsonObject);
-  // Only Scryfall's adapter sets a printed name aside, so no other candidate has its name looked at.
-  const factKeys = snapshot.membership.some(({ providerKey }) => sameKey(providerKey, "scryfall"))
+  // Scryfall's adapter sets a printed name aside and TCGdex's names are corrected; no other name is looked at.
+  const factKeys = snapshot.membership.some(
+    ({ providerKey }) => sameKey(providerKey, "scryfall") || sameKey(providerKey, "tcgdex"),
+  )
     ? correctableFactKeys
     : correctableFactKeys.filter((factKey) => factKey !== "name");
   return factKeys.flatMap((factKey) => {
@@ -1611,6 +1616,22 @@ function goesByUnreadableName(item: CatalogItemState, nameFieldId: string, curre
     const written = localizedFieldValue(setAside);
     return isDeepStrictEqual(item.title, written) && isDeepStrictEqual(held, written);
   });
+}
+
+/**
+ * Whether TCGdex's record of the card has another name than the approved one, and the Item's title is
+ * still its card name. Anyone's own title differs from it, and then both stay.
+ */
+function goesByFormerTcgdexName(item: CatalogItemState, nameFieldId: string, members: readonly MemberRevisions[]) {
+  const held = item.fieldValues.find((entry) => entry.fieldId === nameFieldId)?.value;
+  return (
+    held !== undefined &&
+    isDeepStrictEqual(item.title, held) &&
+    members.some(
+      ({ approved, current }) =>
+        sameKey(current.providerKey, "tcgdex") && approved.normalized?.name !== current.normalized?.name,
+    )
+  );
 }
 
 /**

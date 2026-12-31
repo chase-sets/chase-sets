@@ -3049,6 +3049,102 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     });
   });
 
+  describe("a Pokemon card whose name TCGdex corrects after promotion", () => {
+    const localized = (en: string) => ({ defaultLocale: "en" as const, values: { en } });
+    const card = (name: string, revision = "1") => {
+      const base = member("tcgdex", "pokemon-card", "", {
+        name,
+        rarity: "Rare Holo LV.X",
+        cardVariantKey: "holofoil",
+        cardVariantLabel: "Standard Set Foil",
+        cardVariantSourceKey: "holo",
+        variants: { holo: true },
+      });
+      return {
+        ...base,
+        observation: { ...base.observation, sourceRecordHash: `${base.observation.sourceRecordHash}-${revision}` },
+      };
+    };
+    const nameOf = (item: CatalogItemState) =>
+      item.fieldValues.find(({ value }) => JSON.stringify(value).includes("Empoleon"))?.value;
+    async function arrangeNamed(overrides: Partial<CatalogMergeCandidateReviewSnapshot> = {}) {
+      const fixture = await arrange([card("Empoleon")], null, undefined, {
+        proposedCatalogItemFacts: { name: "Empoleon", rarity: "Rare Holo LV.X" },
+        ...overrides,
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon"));
+      return fixture;
+    }
+
+    it("gets the corrected name as its title, its card name and the words it is shown by, once", async () => {
+      const fixture = await arrangeNamed();
+      const plan = fixture.plan();
+      const before = fixture.itemEvents().length;
+      fixture.recordObservation(card("Empoleon LV.X", "2").observation);
+
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon LV.X"));
+      expect(nameOf(fixture.item())).toEqual(localized("Empoleon LV.X"));
+      const written = fixture.itemEvents().slice(before);
+      expect(written.map(({ type }) => type)).toEqual(
+        ["metadata-revised", "field-value-set", "display-identity-resolved"].map(
+          (name) => `catalog.catalog-item.${name}`,
+        ),
+      );
+      expect(written.at(-1)!.data).toMatchObject({ title: "Empoleon LV.X" });
+      expect(fixture.plan()).toEqual(plan);
+
+      await expect(fixture.apply("job_synthetic_name_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before + 3);
+
+      fixture.recordObservation(card("Empoleon LV. X", "3").observation);
+      await expect(fixture.apply("job_synthetic_second_name")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized("Empoleon LV. X"));
+    });
+
+    it.each(["title", "card name"])("keeps a %s an operator set", async (edited) => {
+      const fixture = await arrangeNamed();
+      const own = localized("Empoleon Level X");
+      const { fieldId } = fixture.item().fieldValues.find(({ value }) => JSON.stringify(value).includes("Empoleon"))!;
+      fixture.recordItem(
+        decideCatalogItem(
+          fixture.item(),
+          edited === "title"
+            ? { type: "ReviseCatalogItemMetadata", title: own }
+            : { type: "SetCatalogItemFieldValue", fieldId, value: own },
+        ),
+      );
+      const before = fixture.item();
+      fixture.recordObservation(card("Empoleon LV.X", "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item()).toEqual(before);
+    });
+
+    it("keeps a name the reviewer chose, which the record never had", async () => {
+      const { observation } = card("Empoleon");
+      const fixture = await arrangeNamed({
+        fieldProvenance: [
+          {
+            fieldPath: "catalogItem.name",
+            value: "Empoleon",
+            observationId: observation.observationId,
+            providerKey: "tcgdex",
+            sourceProfileKey: observation.sourceProfileKey,
+            sourceProfileVersion: observation.sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          },
+        ],
+      });
+      fixture.recordObservation(card("Empoleon LV.X", "2").observation);
+      await expect(fixture.apply("job_synthetic_name")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item().title).toEqual(localized("Empoleon"));
+    });
+  });
+
   it("skips an applied Magic candidate's picture replay when its profile is inactive", async () => {
     const scryfall = member("scryfall", "magic-card-print");
     const fixture = await arrange([scryfall]);
