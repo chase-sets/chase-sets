@@ -117,6 +117,21 @@ export const listingErrorContract = {
     code: "listing_evidence_invalid",
     copy: "marketplace.features.listings.api.route.error.evidenceInvalid",
   },
+  "photo-view-gone": {
+    status: 409,
+    code: "listing_photo_view_gone",
+    copy: "marketplace.features.listings.api.route.error.photoViewGone",
+  },
+  "photo-view-taken": {
+    status: 400,
+    code: "listing_photo_view_taken",
+    copy: "marketplace.features.listings.api.route.error.photoViewTaken",
+  },
+  "photo-view-same-picture": {
+    status: 400,
+    code: "listing_photo_view_same_picture",
+    copy: "marketplace.features.listings.api.route.error.photoViewSamePicture",
+  },
   "photos-busy": {
     status: 503,
     code: "listing_photos_busy",
