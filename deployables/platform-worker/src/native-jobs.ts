@@ -241,6 +241,32 @@ export const NATIVE_JOBS = Object.freeze({
     asksStripe: true,
     alarms: true,
   }),
+  // Settlement: applies the facts of added funds that were kept, which Payments' own record can hold back, then asks
+  // Stripe how each unsettled payout stands, completes or fails it, and sends what was never sent.
+  "settlement.payout-reconciliation": Object.freeze({
+    targetContextName: "settlement",
+    furtherContextNames: Object.freeze(["payments"] as const),
+    intervalKey: "payoutReconciliationIntervalMs",
+    asksStripe: true,
+    readsPrepaidSetting: true,
+    long: true,
+    warnsOf: Object.freeze({
+      type: "settlement.payout-review-attention",
+      message: "Payouts need a person to look.",
+    }),
+  }),
+  // Settlement: asks Stripe about the payouts a seller or an operator wants checked, and completes or fails them.
+  "job:settlement.payout-reconciliation-jobs.lane-1": Object.freeze({
+    targetContextName: "settlement",
+    intervalMs: 1_000,
+    asksStripe: true,
+    pendingSql: durableLaneWork("job:settlement.payout-reconciliation-jobs.lane-1", {
+      jobs: "settlement_payout_reconciliation_jobs",
+      kinds: ["payout-reconciliation"],
+      units: { table: "settlement_payout_reconciliation_work_units", kinds: ["payout-reconciliation"] },
+    }),
+    long: true,
+  }),
   // Ordering: cancels the orders nobody paid in time, once neither Payments nor Stripe knows of a capture.
   "ordering.payment-deadline-sweep": Object.freeze({
     targetContextName: "ordering",

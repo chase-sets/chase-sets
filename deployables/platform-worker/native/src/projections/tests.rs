@@ -1667,7 +1667,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "collision-case",
             "measure-publish",
             "instrument-check",
-            "account-closure"
+            "account-closure",
+            "dispute-submit"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1746,6 +1747,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_marketplace_review_support_runner as runner;
     use chase_sets_ordering_offer_acceptance_runner as accepted;
     use chase_sets_ordering_order_outcome_runner as orders;
+    use chase_sets_payments_dispute_submission_runner as disputes;
     use chase_sets_support_hold_collision_runner as collisions;
     const OPERATIONS: &str = "PLATFORM_OPERATIONS";
     for (name, source, target, replay) in [
@@ -1844,6 +1846,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &instruments::CHECK_REPLAY,
         ),
         ("account-closure", "IDENTITY", "channels", &closures::REPLAY),
+        ("dispute-submit", "PAYMENTS", "payments", &disputes::REPLAY),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         let variable = |context: &str| context.to_ascii_uppercase().replace('-', "_");
@@ -1874,8 +1877,35 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     }
 }
 
+/// A group that asks Stripe comes with the worker's account, and no other does.
+#[test]
+fn a_group_that_asks_stripe_comes_with_its_account() {
+    let host = |name: &str, contexts: &[&str], key: Option<&str>| {
+        appending_config(name, contexts, Some("on"), key).map(|config| config.stripe.is_some())
+    };
+    assert_eq!(shared::PAID, ["dispute-submit"]);
+    let disputes = |key| host("dispute-submit", &["PAYMENTS"], key);
+    assert_eq!(disputes(Some("fixture-key")), Some(true));
+    for bad in [None, Some(""), Some("sk test")] {
+        assert_eq!(disputes(bad), None, "{bad:?}");
+    }
+    let other = |key| host("support-cancel", &["PLATFORM_OPERATIONS", "ORDERING"], key);
+    assert_eq!(other(None), Some(false));
+    assert_eq!(other(Some("fixture-key")), None);
+}
+
 /// A host with one group that appends on, given its contexts.
 fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Option<config::Config> {
+    let key = shared::PAID.contains(&name).then_some("fixture-key");
+    appending_config(name, contexts, wakes, key)
+}
+
+fn appending_config(
+    name: &str,
+    contexts: &[&str],
+    wakes: Option<&str>,
+    stripe: Option<&str>,
+) -> Option<config::Config> {
     let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
     config::Config::load(|s| {
         match s {
@@ -1883,6 +1913,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
             _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
             _ if s == decision => return wakes.map(String::from),
             jobs::PREPAID_BALANCE if name == jobs::FUNDING_GROUP => return Some("off".into()),
+            jobs::STRIPE_KEY => return stripe.map(String::from),
             _ => {}
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
@@ -2195,7 +2226,7 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
     for job in jobs::JOBS {
         let binding = bound(job.contexts().chain(["control"]).collect());
         let line = job_fingerprint(&build, &job.schedule, i32::MAX, &binding);
-        line.expect(job.name());
+        assert!(line.is_some(), "{}", job.name());
     }
     // The idle check names every context a hosted group reads or writes, and its pool.
     let members = shared::MULTI_GROUPS.iter().flat_map(|group| group.members);
@@ -2237,8 +2268,8 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         ]
     );
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
-    assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
-    assert!(<runner::postgres::MarketPrices as Projection>::REACTION);
+    const { assert!(<runner::postgres::CompetingAsks as Projection>::REACTION) };
+    const { assert!(<runner::postgres::MarketPrices as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2296,8 +2327,8 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .iter()
         .find(|g| g.name == "observe-retry")
         .unwrap();
-    assert!(<retry::postgres::Sales as Projection>::REACTION);
-    assert!(<retry::postgres::Listings as Projection>::REACTION);
+    const { assert!(<retry::postgres::Sales as Projection>::REACTION) };
+    const { assert!(<retry::postgres::Listings as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2330,10 +2361,10 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .iter()
         .find(|g| g.name == "desired-state")
         .unwrap();
-    assert!(<desired::postgres::Marketplace as Projection>::REACTION);
-    assert!(<desired::postgres::Catalog as Projection>::REACTION);
-    assert!(<desired::postgres::Inventory as Projection>::REACTION);
-    assert!(<desired::postgres::Channels as Projection>::REACTION);
+    const { assert!(<desired::postgres::Marketplace as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Catalog as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Inventory as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Channels as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2395,8 +2426,8 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
             ("seller-evidence", &["channels"][..])
         ]
     );
-    assert!(<stock::postgres::Stock as Projection>::REACTION);
-    assert!(<stock::postgres::Listings as Projection>::REACTION);
+    const { assert!(<stock::postgres::Stock as Projection>::REACTION) };
+    const { assert!(<stock::postgres::Listings as Projection>::REACTION) };
     assert_eq!(
         <stock::postgres::Stock as Projection>::READS,
         <stock::postgres::Listings as Projection>::READS
@@ -3301,6 +3332,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::{job::Job, lane::Lane};
     use chase_sets_settlement_liability_runner::postgres as liability;
+    use chase_sets_settlement_payout_check_runner::postgres as payouts;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
@@ -3362,6 +3394,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <liability::LiabilityReconciliation as Job>::SCHEDULE.name,
                 "settlement.liability-reconciliation.run"
+            ),
+            (
+                payouts::PayoutReconciliation::SCHEDULE.name,
+                "settlement.payout-reconciliation.run"
+            ),
+            (
+                <payouts::RequestedPayouts as Lane>::SCHEDULE.name,
+                "job:settlement.payout-reconciliation-jobs.lane-1.run"
             ),
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,
@@ -3804,7 +3844,7 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
     };
     for only in 0..jobs::PAID.len() {
         let mut others = jobs::PAID.to_vec();
-        let funding = others.remove(only) == jobs::FUNDING;
+        let funding = jobs::FUNDED.contains(&others.remove(only));
         let prepaid = (jobs::PREPAID_BALANCE, funding.then_some("off"));
         assert!(without(&others, &[prepaid]).unwrap().stripe.is_some());
     }
@@ -3816,7 +3856,7 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
 }
 
 #[test]
-fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_setting() {
+fn only_the_jobs_and_the_group_that_work_with_added_funds_come_with_the_prepaid_setting() {
     let said = |text| {
         let config = job_config(&[(jobs::PREPAID_BALANCE, text)])?;
         config.prepaid_balance
@@ -3831,8 +3871,15 @@ fn only_the_job_and_the_group_that_settle_wallet_fundings_come_with_the_prepaid_
             "{bad:?}"
         );
     }
-    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::FUNDING, s));
-    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+    let settings = |job: &str| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
+    // It comes with either job, and not without both.
+    let off: Vec<String> = jobs::FUNDED.iter().flat_map(|job| settings(job)).collect();
+    for only in off.chunks(3) {
+        let others: Vec<_> = off.iter().filter(|name| !only.contains(name)).collect();
+        let others: Vec<_> = others.iter().map(|name| (name.as_str(), None)).collect();
+        assert_eq!(job_config(&others).unwrap().prepaid_balance, Some(false));
+    }
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
     let (socket, wakes) = (
         shared::socket_variable(jobs::FUNDING_GROUP),
