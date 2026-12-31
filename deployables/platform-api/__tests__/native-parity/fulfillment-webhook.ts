@@ -90,7 +90,9 @@ async function hears(bench: Bench, name: string, told: unknown, result: string, 
 const count = async ({ databases }: Bench, side: Side) => {
   const { rows } = await databases
     .on(side, context)
-    .query<{ count: string }>(`SELECT count(*)::text AS count FROM ${table} WHERE provider_event_id LIKE 'evt_parity_%'`);
+    .query<{
+      count: string;
+    }>(`SELECT count(*)::text AS count FROM ${table} WHERE provider_event_id LIKE 'evt_parity_%'`);
   return Number(rows[0]!.count);
 };
 
@@ -144,7 +146,10 @@ export async function shapes(bench: Bench) {
     ["a tracker that is called otherwise", report("tracker.updated", { id: "trk_1", object: "tracker" })],
     ["a refund without a name", report("refund.successful", { status: "refunded" })],
     ["a result that is a text", report("refund.successful", "refunded")],
-    ["numbers and names in another order", `${twice}"b":[2,1],"10":"x","2":"y","a":{"é":null,"~":"\\u0001"},${numbers}}`],
+    [
+      "numbers and names in another order",
+      `${twice}"b":[2,1],"10":"x","2":"y","a":{"é":null,"~":"\\u0001"},${numbers}}`,
+    ],
     ["a scan of nobody's", scan("nobody", "delivered")],
     ["a scan that names nothing", scan(null, "delivered")],
     ["a refund of nobody's", refund(1, "refunded")],
@@ -160,7 +165,10 @@ export async function shapes(bench: Bench) {
   for (const [name, ask] of [
     ["a signature in capitals", (body: Data) => delivery(body, {}, capitals(body))],
     ["a time as JavaScript writes it", (body: Data) => delivery(body, { at: new Date().toISOString() })],
-    ["a time of another zone", (body: Data) => delivery(body, { at: `${mailed(Date.now() + 2 * hour).slice(0, -5)}+0200` })],
+    [
+      "a time of another zone",
+      (body: Data) => delivery(body, { at: `${mailed(Date.now() + 2 * hour).slice(0, -5)}+0200` }),
+    ],
   ] as const)
     await compare.same(name, 200, ask(scan("nobody", "delivered")));
   for (const [name, told] of [
@@ -207,11 +215,11 @@ export async function scans(bench: Bench) {
   await hears(bench, "a parcel by its shipment", scan(null, "in_transit", named), "dispatched");
   // Its label came off, or is not there yet, or was bought with an account of another mode.
   const without = await ready(bench, { page: soldPage(0) });
-  await everywhere(bench, "UPDATE fulfillment_shipment_pages SET tracking_identifier = $2, tenant_id = $3 WHERE shipment_id = $1", [
-    id("shp", without),
-    `9400${without}`,
-    known(0, {}).tenant_id,
-  ]);
+  await everywhere(
+    bench,
+    "UPDATE fulfillment_shipment_pages SET tracking_identifier = $2, tenant_id = $3 WHERE shipment_id = $1",
+    [id("shp", without), `9400${without}`, known(0, {}).tenant_id],
+  );
   await hears(bench, "a label the shipment does not have", scan(`9400${without}`, "delivered"), "unmatched", "pending");
   const live = await parcel(bench);
   const real = scan(`9400${live}`, "delivered", { mode: "production" });
@@ -323,25 +331,42 @@ export async function returned(bench: Bench) {
 export async function contradicted(bench: Bench) {
   const tenant = "tnt_other";
   const theirs = await parcel(bench, { tenant: { tenant_id: tenant } }, { tenant_id: tenant });
-  await hears(bench, "a shipment of another tenant", scan(`9400${theirs}`, "delivered"), "quarantined", "authority-mismatch");
-  const another = await parcel(bench, { tenant: { seller_account_id: accounts.stranger } }, {
-    seller_account_id: accounts.stranger,
-  });
-  await hears(bench, "a shipment of another seller", scan(`9400${another}`, "delivered"), "quarantined", "authority-mismatch");
+  await hears(
+    bench,
+    "a shipment of another tenant",
+    scan(`9400${theirs}`, "delivered"),
+    "quarantined",
+    "authority-mismatch",
+  );
+  const another = await parcel(
+    bench,
+    { tenant: { seller_account_id: accounts.stranger } },
+    {
+      seller_account_id: accounts.stranger,
+    },
+  );
+  await hears(
+    bench,
+    "a shipment of another seller",
+    scan(`9400${another}`, "delivered"),
+    "quarantined",
+    "authority-mismatch",
+  );
   const two = [await parcel(bench), await parcel(bench)];
   for (const n of two)
-    await everywhere(bench, "UPDATE fulfillment_shipment_pages SET tracking_identifier = 'both' WHERE shipment_id = $1", [
-      id("shp", n),
-    ]);
+    await everywhere(
+      bench,
+      "UPDATE fulfillment_shipment_pages SET tracking_identifier = 'both' WHERE shipment_id = $1",
+      [id("shp", n)],
+    );
   await hears(bench, "two shipments", scan("both", "delivered"), "quarantined", "multiple-authority-matches");
 }
 
 /** Without the secret, or an account it belongs to, the host leaves reports to the TypeScript API. */
 export async function withoutSecret(bench: Bench) {
-  for (const settings of [
-    { EASYPOST_WEBHOOK_SECRET: " " },
-    { EASYPOST_API_KEY: "" },
-  ] as readonly Readonly<Record<string, string>>[]) {
+  for (const settings of [{ EASYPOST_WEBHOOK_SECRET: " " }, { EASYPOST_API_KEY: "" }] as readonly Readonly<
+    Record<string, string>
+  >[]) {
     await bench.restart(settings);
     const told = scan(`9400${await parcel(bench)}`, "in_transit");
     await bench.compare.same(`a host with ${JSON.stringify(settings)}`, 200, delivery(told), { relayed: true });
