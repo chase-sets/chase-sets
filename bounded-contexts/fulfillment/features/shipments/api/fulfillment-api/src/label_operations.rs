@@ -5,7 +5,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_event_store::{DbError, Param, Session, ToSql, Type, column, now};
 use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
-    operation::{CLAIM, INVOKING, MOVE, Move, RESERVED, UNINSURED, VOID_LABEL, VOID_UNUSED},
+    operation::{
+        AMBIGUOUS, CLAIM, INVOKING, MOVE, Move, RESERVED, UNINSURED, VOID_LABEL, VOID_UNUSED,
+    },
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -317,7 +319,19 @@ impl Claim {
         Self::of(session, tenant, id, generation, RESERVED, seconds).await
     }
 
-    /// The same for one that stands like this: `claimPostageOperationForFinalization` of a bought one.
+    /// `claimAmbiguousPostageOperation`: takes the operation again as one of which nobody knows what came, unless this
+    /// claim holds or somebody took it since.
+    pub async fn again(
+        &self,
+        session: &mut Session,
+        tenant: &str,
+        seconds: i32,
+    ) -> Result<Option<Self>, DbError> {
+        let (id, generation) = (self.id.clone(), self.generation);
+        Self::of(session, tenant, id, generation, AMBIGUOUS, seconds).await
+    }
+
+    /// `reserved` for one that stands like this: `claimPostageOperationForFinalization` of a bought one.
     pub async fn of(
         session: &mut Session,
         tenant: &str,

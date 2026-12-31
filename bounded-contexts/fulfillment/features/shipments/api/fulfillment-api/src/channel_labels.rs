@@ -16,7 +16,9 @@ use chase_sets_event_store::{
 };
 use chase_sets_fulfillment_postage_operation_runner::{
     PROVIDER,
-    operation::{APPLIED, EXPIRE, FAILED, Move, RESERVED, SUCCEEDED, UNINSURED},
+    operation::{
+        AMBIGUOUS, APPLIED, EXPIRE, FAILED, INVOKING, Move, RESERVED, SUCCEEDED, UNINSURED,
+    },
     purchase::{Funds, Label, Reserved, Stop, Wallet, WalletEvent, release, wallet_stream},
 };
 use chase_sets_projection_runner::js;
@@ -741,6 +743,31 @@ impl Labels<'_> {
         };
         let moved = claim.shift(&mut session, tenant, RESERVED, &closed).await?;
         Ok(moved == Moved::Now)
+    }
+
+    /// Closes a purchase the carrier refused before it sold anything. The claim may have lapsed while the carrier
+    /// answered: the refusal still closes the purchase then, unless another request took it since.
+    pub async fn close_refused(
+        &self,
+        claim: &Claim,
+        tenant: &str,
+        why: &str,
+    ) -> Result<bool, Failed> {
+        let mut session = self.db.session().await?;
+        let at = now();
+        let of: [Param<'_>; 3] = [
+            (&claim.id, Type::TEXT),
+            (&tenant, Type::TEXT),
+            (&at, Type::TEXT),
+        ];
+        session.execute(EXPIRE, &of).await?;
+        let again = claim.again(&mut session, tenant, HOLDS).await?;
+        drop(session);
+        let (claim, from) = match &again {
+            Some(again) => (again, AMBIGUOUS),
+            None => (claim, INVOKING),
+        };
+        self.close_unbought(claim, tenant, from, why).await
     }
 
     /// `finalize`: charges a bought label's hold, and closes its purchase.

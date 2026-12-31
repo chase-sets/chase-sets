@@ -327,8 +327,13 @@ export async function answered(bench: Bench) {
       buy: refusing(422, "SHIPMENT.POSTAGE.EXISTS"),
     };
   };
+  /** A refusal that comes when its purchase is nobody's any more. */
+  const tardy = (side: Side, order: string): Script => ({
+    look: { ...rated("4.64"), first: () => lapsesOn(bench, side, order) },
+  });
   for (const [name, script, states, acts, record] of [
     ["a price that rose", { look: rated("4.64") }, notBought, declined],
+    ["a price that rose for too long", tardy, notBought, declined],
     ["a price that fell", { look: rated("4.00") }, "bought", sale(1)],
     ["a price in euros", { look: rated("4.63", "EUR") }, notBought, declined],
     ["no such service", { look: { more: { rates: [] } } }, notBought, declined],
@@ -351,10 +356,16 @@ export async function answered(bench: Bench) {
     ["a label without a document", { buy: { more: { postage_label: { id: "pl_1" } } } }, "bought", sale(1)],
     ["no insurance", { buy: { more: { insurance: null } } }, notBought, unused, insured],
     ["less insurance", { buy: { more: { insurance: "599.99" } } }, notBought, unused, insured],
-  ] as const satisfies readonly (readonly [string, Script | (() => Script), string, Acts, Data?])[]) {
+  ] as const satisfies readonly (readonly [
+    string,
+    Script | ((side: Side, order: string) => Script),
+    string,
+    Acts,
+    Data?,
+  ])[]) {
     await sells(bench, `says ${name}`, record);
     const ask = await reviews(bench, name, of(`says ${name}`), 1);
-    for (const side of sides) bench.carriers![side].says(typeof script === "function" ? script() : script);
+    for (const side of sides) bench.carriers![side].says(typeof script === "function" ? script(side, `says ${name}`) : script);
     await confirms(bench, name, ask, states, acts);
     says(bench);
     await again(bench, name, ask, states);
@@ -614,13 +625,18 @@ export async function forgets(bench: Bench, names: readonly string[], orders: re
   for (const table of ["event_store_events", "event_store_streams"])
     await everywhere(bench, `DELETE FROM ${table} WHERE stream_id = ANY($1)`, [streams]);
 }
+const lapsesOn = async ({ databases }: Bench, side: Side, order: string) => {
+  await databases
+    .on(side, context)
+    .query(`UPDATE ${operations} SET claim_expires_at = $2 WHERE subject_id = $1 AND claim_token IS NOT NULL`, [
+      recordOf(order),
+      ago(hour),
+    ]);
+};
 /** Whoever died had the purchase for a while. */
-export const lapses = (bench: Bench, order: string) =>
-  everywhere(
-    bench,
-    `UPDATE ${operations} SET claim_expires_at = $2 WHERE subject_id = $1 AND claim_token IS NOT NULL`,
-    [recordOf(order), ago(hour)],
-  );
+export const lapses = async (bench: Bench, order: string) => {
+  for (const side of sides) await lapsesOn(bench, side, order);
+};
 const statusOf = async (bench: Bench, order: string) => {
   const { rows } = await bench.databases
     .on("native", context)

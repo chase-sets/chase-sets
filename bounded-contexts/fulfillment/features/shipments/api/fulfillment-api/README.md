@@ -543,10 +543,9 @@ Of the others:
    anything is stored. The first 40 packages that are not bought are looked at for that. When such an order comes
    later in the batch, its package waits for the next request.
 17. Where the orders of a package cannot be read at the moment, the package waits. The TypeScript fails the request.
-18. A refusal of the carrier's that comes after the claim of its purchase lapsed is left to the reconciliation.
-19. A label that was bought is tried to be stored for up to 20 seconds. After that the reconciliation finds it on its
+18. A label that was bought is tried to be stored for up to 20 seconds. After that the reconciliation finds it on its
    shipment.
-20. A check or a void that cannot be read is 400 `validation_failed`, and one of a batch that is not the seller's 404
+19. A check or a void that cannot be read is 400 `validation_failed`, and one of a batch that is not the seller's 404
    `not_found`. A label that cannot be voided is 409 `not_voidable`. A check of a package that would have to be bought
    now, and whose address only its channel has, is left to the TypeScript API before anything is stored.
 
