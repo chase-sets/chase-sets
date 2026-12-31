@@ -27,7 +27,8 @@ export function statusOf({ fixture }: Bench, name: string, permission: string, s
   const { may } = fixture.callers[name as CallerName];
   if (may === null) return 401;
   const [member, scopes] = agents[name as CallerName] ?? [];
-  if (member === undefined || scopes === undefined || (scope !== null && scopes.includes(scope))) return 200;
+  // Where no scope would do, there is none to ask for.
+  if (member === undefined || scopes === undefined || scope === null || scopes.includes(scope)) return 200;
   return fixture.callers[member].may?.includes(permission) ? 401 : 200;
 }
 

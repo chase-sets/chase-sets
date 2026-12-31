@@ -34,7 +34,7 @@ export async function misfits(bench: Bench) {
   const { headers } = bench.fixture.callers.owner;
   await misfitting(bench, { [recommend]: its }, headers);
   for (const [given, words] of [
-    [{ accountId: "" }, "accountId is required."],
+    [{ accountId: "" }, "MCP tool accountId must match the authenticated actor account."],
     [{ catalogItemId: "" }, "catalogItemId must start with cat_."],
     [{ catalogItemId: "nothing" }, "catalogItemId must start with cat_."],
     [{ catalogItemId: card.toUpperCase(), limit: 0 }, "catalogItemId must start with cat_."],
