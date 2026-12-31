@@ -77,6 +77,7 @@ async fn sales(data: &Value, endpoints: Endpoints<'_>, owner: &str) -> Option<St
             ..
         })) => format!("applied {checkpoint} {processed}"),
         Err(Error::Database) => "page refused".into(),
+        Err(Error::Waiting) => "waiting".into(),
         Err(_) => "pass refused".into(),
     })
 }

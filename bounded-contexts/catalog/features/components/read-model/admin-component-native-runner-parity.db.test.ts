@@ -815,6 +815,6 @@ const RECEIPTS = [
   "e-incumbent=Projection group 'catalog.catalog-admin-component-detail-projection' cannot complete rebuild with blocked streams.",
   "e-resolved=completed",
   "e-resolved=completed",
-  "z-native=page refused",
+  "z-native=waiting",
   "z-incumbent=dependency wait",
 ];

@@ -754,6 +754,6 @@ const RECEIPTS = [
   "e-steps=reset,recovery database error",
   "e-incumbent=completed",
   "e-incumbent=completed",
-  "z-native=page refused",
+  "z-native=waiting",
   "z-incumbent=dependency wait",
 ];
