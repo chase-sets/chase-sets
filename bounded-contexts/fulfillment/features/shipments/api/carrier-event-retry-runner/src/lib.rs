@@ -8,6 +8,7 @@ use chase_sets_projection_runner::{
 };
 use serde_json::Value;
 
+pub mod event;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]

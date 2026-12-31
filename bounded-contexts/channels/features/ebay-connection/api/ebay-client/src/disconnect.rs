@@ -6,6 +6,7 @@
 //! All of it but `Pairing::end_grant` belongs in one transaction of `closure::change`.
 use crate::{
     DISCONNECTED, PROVIDER, Status,
+    evidence::withdraw,
     pairing::{LOCK_CONNECTION, LOCK_STREAM, stream},
     postgres::{Credential, current},
     read_connection,
@@ -16,7 +17,10 @@ use chase_sets_projection_runner::postgres::{
 };
 use serde_json::json;
 
-pub use crate::pairing::{AUTH, Pairing};
+pub use crate::{
+    evidence::{LOCK_ACCOUNT, NAME_ACCOUNT},
+    pairing::{AUTH, Pairing},
+};
 
 /// What the incumbent's `disconnectEffect` does to a Connection, in its order. The
 /// first is `credentials.delete`, whose other comparisons are with columns that take
@@ -41,19 +45,6 @@ pub(crate) const RECORD: &str = "INSERT INTO channels_ebay_disconnect_records (c
         VALUES ($1,$2,$3,'unconfirmed','remove-chase-sets-access',$4::text::timestamptz)";
 pub(crate) const UNBIND: &str = "UPDATE channels_ebay_seller_bindings SET current_connection_id=NULL,credential_reference=NULL,capabilities='[]' WHERE binding_id=$1";
 
-/// `withdrawSellerMarketEvidence`, in its order.
-pub const NAME_ACCOUNT: &str = "INSERT INTO channel_tcgplayer_seller_binding_accounts (account_id) VALUES ($1) ON CONFLICT (account_id) DO NOTHING";
-pub const LOCK_ACCOUNT: &str = "SELECT (closed_at IS NOT NULL) AS closed FROM channel_tcgplayer_seller_binding_accounts WHERE account_id=$1 FOR UPDATE";
-pub(crate) const DROP_REQUESTS: &str =
-    "DELETE FROM channel_seller_market_evidence_requests WHERE connection_id=$1 AND account_id=$2";
-pub(crate) const FORGET_SCANNED: &str = "UPDATE channel_order_history_scans SET seller=NULL
-     WHERE account_id=$1 AND ($2::text IS NULL OR connection_id=$2) AND seller IS NOT NULL";
-pub(crate) const DROP_SELLER: &str = "DELETE FROM channel_tcgplayer_seller_bindings WHERE account_id=$1 AND ($2::text IS NULL OR connection_id=$2)";
-pub(crate) const DROP_SUBJECT: &str =
-    "DELETE FROM channel_seller_market_evidence_subjects WHERE connection_id=$1 AND account_id=$2
-       RETURNING subject::text AS subject";
-pub(crate) const QUEUE_WITHDRAWAL: &str = "INSERT INTO channel_seller_market_evidence_pending_withdrawals (subject,reason) VALUES ($1::text::uuid,'disconnected')
-     ON CONFLICT (subject) DO NOTHING";
 pub(crate) const DROP_CHECKS: &str = "DELETE FROM channels_ebay_listing_checks WHERE binding_id=$1";
 pub(crate) const FORGET_SUBJECT: &str =
     "UPDATE channels_ebay_seller_bindings SET subject_fingerprint=NULL,subject_key_id=NULL,
@@ -113,7 +104,7 @@ pub async fn disconnect(
     if let Some(credential) = credential {
         forget_ebay(handler, account, connection, credential).await?;
     }
-    withdraw_evidence(handler, account, connection).await?;
+    withdraw(handler, account, connection).await?;
     let event = Decided {
         kind: DISCONNECTED,
         payload: json!({ "connectionId": connection }),
@@ -160,26 +151,6 @@ async fn forget_ebay(
         .run(RECORD, &[&connection, binding, &account, &at])
         .await?;
     handler.run(UNBIND, &[binding]).await?;
-    Ok(())
-}
-
-/// `withdrawSellerMarketEvidence`.
-async fn withdraw_evidence(
-    handler: &Handler<'_>,
-    account: &str,
-    connection: &str,
-) -> Result<(), Error> {
-    handler.run(NAME_ACCOUNT, &[&account]).await?;
-    handler.rows(LOCK_ACCOUNT, &[&account]).await?;
-    handler.run(DROP_REQUESTS, &[&connection, &account]).await?;
-    handler
-        .run(FORGET_SCANNED, &[&account, &connection])
-        .await?;
-    handler.run(DROP_SELLER, &[&account, &connection]).await?;
-    for row in handler.rows(DROP_SUBJECT, &[&connection, &account]).await? {
-        let subject: String = row.try_get(0).map_err(|_| Error::State)?;
-        handler.run(QUEUE_WITHDRAWAL, &[&subject]).await?;
-    }
     Ok(())
 }
 

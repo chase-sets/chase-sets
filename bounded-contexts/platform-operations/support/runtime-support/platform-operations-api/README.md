@@ -1,8 +1,8 @@
 # Platform Operations API
 
 Twenty-nine reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. Thirty-nine changes: what people say of the site, what staff
-make of it, what they do about something that was reported, the help pages they looked at again, the limits
+for the buyer and the seller of a support request. Forty changes: what people say of the site, what staff
+make of it, what they do about something that was reported and about an account that stands out, the help pages they looked at again, the limits
 themselves, and what becomes of a support request, down to its decision and the remedy that pays it. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `platform-operations`. Both read the same
@@ -14,6 +14,7 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `GET /api/experience/reported-content`, `/metrics` and `/{targetType}/{targetId}` | `reported-content.view` | `reported.rs` |
 | `POST /api/experience/reported-content/{targetType}/{targetId}/actions` and `/acknowledge` | `reported-content.view` | `moderation.rs` |
 | `GET /api/experience/risk-alerts`, `/metrics` and `/{alertId}` | `reported-content.view` | `alerts.rs` |
+| `POST /api/experience/risk-alerts/{alertId}/actions` | `reported-content.view`, and `payout-review-holds.manage` to ask for a review | `alerts.rs` |
 | `GET /api/experience/platform-feedback`, `/metrics` and `/{id}` | `platform-feedback.view` | `feedback.rs` |
 | `GET /api/experience/platform-feedback/export` | `platform-feedback.export` | `feedback.rs` |
 | `GET /api/experience/platform-feedback/prompt` | a caller | `feedback.rs` |
@@ -70,7 +71,9 @@ is responsible. Those of evidence are in `evidence.rs`. Those of a remedy are in
 in `remedy_policy.rs`, and which of its steps support is offered in `remedy_offers.rs`.
 Which action fits what was reported, and what an id looks like, comes from
 [`native-reported-content`](../../../../../infrastructure/event-core-postgres/native-reported-content),
-with which every consumer reads those events. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
+with which every consumer reads those events. `actions.rs` stores what staff do about something in a queue, and
+[`native-payout-review-hold`](../../../../settlement/features/wallets/api/native-payout-review-hold) holds an
+account's payouts and knows which accounts are the operator's own. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
 
 ## What the host relays
 
@@ -79,7 +82,7 @@ with which every consumer reads those events. `flows.rs` holds the kinds of case
    also relays `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary` unless `platform-control` is on, which answers
    them (`features/projection-operations/api/platform-control-api`).
-3. The other `POST`s: what is done about an alert, and to attach files to a support request.
+3. The other `POST`s: to attach files to a support request.
 4. Evidence that names files or an upload, by its body and whoever sends it, and a request that is opened with photos.
    The TypeScript API has the store of the files, and records who asked for them. Until this host has both, these
    routes cannot do without it.
@@ -112,6 +115,11 @@ For the changes it also needs:
 
 1. `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 2. `USAGE` on the sequence `event_store_events_global_position_seq`.
+
+To ask for a review of payouts it needs the same three on Settlement's database, and `SELECT` on its
+`event_store_events`. On Identity's it needs `SELECT` on `identity_user_memberships`, `event_store_events`,
+`event_projection_group_generations`, `event_projection_blocked_streams`, `event_projection_recovery_markers`,
+`event_subscription_checkpoints` and `event_subscription_applications`.
 
 ## What it refuses and what it keeps
 
@@ -338,6 +346,19 @@ Of a change:
 47. A help page is confirmed for the revision that its row names, so one the policy got meanwhile still
     waits. The body is not read. One that waits for nothing is 404. Until the page has it, one more
     confirmation is stored each time it is sent, as in the TypeScript.
+48. An action on an alert is `acknowledge` or `request-manual-payout-review`, with a note or without. Rules 11, 12,
+    15 and 16 hold for it, by its own ids. What else a body holds is not looked at. An alert the queue does not
+    have is 404, and one that is no candidate for a review is 400.
+49. A page is outdated when the stream has an action after the one it showed. When the stream lacks the one it
+    showed and has a later one, the page is outdated unless the queue has read them all and still shows what the
+    page does.
+50. To ask for a review holds the account's payouts first, and then stores the action. The reason is the note, or
+    names the alert, and has at most 500 UTF-16 units. An account that is held already stays as it is. Nobody
+    holds an account they belong to, which is 403, and while Identity cannot say which those are the answer is 503
+    and nothing is stored.
+51. Once the payouts are held, a later action by somebody else no longer refuses the review. When the answer is
+    500 the payouts may be held without the action. The same request sent again finishes it, and holds nothing
+    twice. When others decided about the hold each of four times the answer is 409 `conflict`.
 
 ## Proof
 

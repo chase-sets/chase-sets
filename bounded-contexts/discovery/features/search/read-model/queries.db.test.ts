@@ -2292,7 +2292,7 @@ describe("the printing of items that share a title and a subtitle", () => {
   }, 120_000);
 });
 
-describe("similar items of a large catalog", () => {
+describe("vector reads of a large catalog", () => {
   let largePool: PgTransactionalPool;
 
   beforeAll(async () => {
@@ -2303,9 +2303,12 @@ describe("similar items of a large catalog", () => {
     largePool = pools.discovery;
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(discoveryModule, largePool);
+    // The seed holds for its connection, so it goes with the insert.
     await largePool.query(
-      `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, search_embedding)
+      `SELECT setseed(0.5);
+       INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, tags, search_embedding)
        SELECT 'item_' || n, 'item-' || n, 'Item ' || n % 40, CASE WHEN n % 3 = 0 THEN 'draft' ELSE 'active' END, '["cards"]',
+              CASE WHEN n % 2 = 1 THEN '["rare"]' ELSE '[]' END::jsonb,
               (SELECT array_agg(random() - 0.5) FROM generate_series(1, 1024) WHERE n > 0)::real[]::halfvec
        FROM generate_series(1, 4000) AS n`,
     );
@@ -2322,7 +2325,11 @@ describe("similar items of a large catalog", () => {
     if (largePool) await closeMultiContextTestPools({ discovery: largePool });
   });
 
-  it("come from the vector index, as many as the page shows", async () => {
+  // Sorting so few items costs PostgreSQL as little as the index does. Without a sort it takes the index, if the
+  // statement lets it; an order that the index cannot give is sorted all the same.
+  async function withoutSorting(
+    read: (db: PgQueryable, planOf: (part: string) => Promise<string>) => Promise<void>,
+  ): Promise<void> {
     const planner = await largePool.connect();
     const asked: { sql: string; values: readonly unknown[] }[] = [];
     const db = {
@@ -2331,35 +2338,78 @@ describe("similar items of a large catalog", () => {
         return planner.query(sql, [...values]);
       },
     } as PgQueryable;
-    const full = async () => {
-      for (const reference of ["item_1", "item_2", "item_3998"]) {
-        const similar = await findSimilarDiscoveryItems(db, reference);
-        expect(similar, reference).toMatchObject({ mode: "semantic", count: 8 });
-        expect(similar?.items.map((item) => item.catalog_item_id)).not.toContain(reference);
-      }
-    };
     try {
       await planner.query("BEGIN");
-      // Sorting so few items costs PostgreSQL as little as the index does. Without a sort it takes the index, if the
-      // statement lets it; an order that the index cannot give is sorted all the same.
       await planner.query("SET LOCAL enable_sort = off");
-      await full();
-      const semantic = asked.find(({ sql }) => sql.includes("semantic_similarity"));
-      const { rows } = await planner.query<{ "QUERY PLAN": string }>(`EXPLAIN ${semantic?.sql}`, [
-        ...(semantic?.values ?? []),
-      ]);
-      const plan = rows.map((row) => row["QUERY PLAN"]).join("\n");
-      expect(plan).toMatch(/Index Scan using \S*embedding\S* on discovery_search_items/);
-      expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
-
-      // A few rewrites of the same embedding take no places away, although nothing was vacuumed in between.
-      for (let rewrite = 0; rewrite < 3; rewrite += 1) {
-        await planner.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
-      }
-      await full();
+      await read(db, async (part) => {
+        const statement = [...asked].reverse().find(({ sql }) => sql.includes(part));
+        const { rows } = await planner.query<{ "QUERY PLAN": string }>(`EXPLAIN ${statement?.sql}`, [
+          ...(statement?.values ?? []),
+        ]);
+        return rows.map((row) => row["QUERY PLAN"]).join("\n");
+      });
     } finally {
       await planner.query("ROLLBACK");
       planner.release();
     }
-  }, 120_000);
+  }
+  const byIndex = /Index Scan using \S*embedding\S* on discovery_search_items/;
+
+  it(
+    "finds similar items by the vector index, as many as the page shows",
+    () =>
+      withoutSorting(async (db, planOf) => {
+        const full = async () => {
+          for (const reference of ["item_1", "item_2", "item_3998"]) {
+            const similar = await findSimilarDiscoveryItems(db, reference);
+            expect(similar, reference).toMatchObject({ mode: "semantic", count: 8 });
+            expect(similar?.items.map((item) => item.catalog_item_id)).not.toContain(reference);
+          }
+        };
+        await full();
+        const plan = await planOf("semantic_similarity");
+        expect(plan).toMatch(byIndex);
+        expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
+
+        // A few rewrites of the same embedding take no places away, although nothing was vacuumed in between.
+        for (let rewrite = 0; rewrite < 3; rewrite += 1) {
+          await db.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
+        }
+        await full();
+      }),
+    120_000,
+  );
+
+  it(
+    "finds a search's nearest items by the vector index, and every match of a filtered one",
+    () =>
+      withoutSorting(async (db, planOf) => {
+        const stored = await db.query<{ embedding: string }>(
+          "SELECT search_embedding::text AS embedding FROM discovery_search_items WHERE catalog_item_id = 'item_1'",
+        );
+        const question = JSON.parse(stored.rows[0]?.embedding ?? "[]") as number[];
+        const nearest = await searchDiscoverySemanticItems(db, {}, question);
+        expect(nearest).toHaveLength(24);
+        expect(nearest[0]?.item.catalog_item_id).toBe("item_1");
+        const similarities = nearest.map(({ similarity }) => similarity);
+        expect(similarities).toEqual([...similarities].sort((left, right) => right - left));
+        const plan = await planOf("AS nearest");
+        expect(plan).toMatch(byIndex);
+        expect(plan).not.toMatch(/Seq Scan/);
+
+        // Half of all items: of the candidates that the index gives, too few would be left.
+        const rare = await db.query<{ catalog_item_id: string }>(
+          `SELECT catalog_item_id FROM discovery_search_items
+         WHERE status = 'active' AND tags @> '["rare"]'
+         ORDER BY -(search_embedding <#> $1::halfvec(1024)) DESC, title, catalog_item_id LIMIT 24`,
+          [stored.rows[0]?.embedding],
+        );
+        const filtered = await searchDiscoverySemanticItems(db, { tag: "rare" }, question);
+        expect(filtered).toHaveLength(24);
+        expect(filtered.map(({ item }) => item.catalog_item_id)).toEqual(rare.rows.map((row) => row.catalog_item_id));
+
+        expect(await searchDiscoverySemanticItems(db, {}, question, { minimumSimilarity: 1_000 })).toEqual([]);
+      }),
+    120_000,
+  );
 });

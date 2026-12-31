@@ -20,6 +20,7 @@ import { catalogMergeCandidateRoutes } from "./route-modules/catalog-merge-candi
 import { promotionReviewRoutes } from "./route-modules/promotion-review-routes";
 import { providerOptionRoutes } from "./route-modules/provider-options-routes";
 import { providerProfileRoutes } from "./route-modules/provider-profile-routes";
+import { scopePromotionRoutes } from "./route-modules/scope-promotion-routes";
 import { sourceObservationReadReviewRoutes } from "./route-modules/source-observation-review-routes";
 import {
   primaryWorkbenchSurfaceRoutes,
@@ -39,6 +40,7 @@ export type SourceObservationRouteServices = Partial<ProviderSendWindowServices>
   PromotionReapplyServices &
   BulkReviewJobServices &
   CatalogMergeCandidateBulkJobServices &
+  CatalogScopePromotionServices &
   CatalogMergeCandidateServices &
   IntegrationJobServices &
   Pick<BulkReviewJobRouteServices, "bulkJobReader">;
@@ -57,6 +59,7 @@ export function sourceObservationRoutes(
   app.route("/", providerProfileRoutes(services, profileVersions));
   app.route("/", promotionReviewRoutes(services));
   app.route("/", bulkReviewJobRoutes(services));
+  app.route("/", scopePromotionRoutes(services));
   app.route("/", integrationJobRoutes(services));
   app.route("/", catalogMergeCandidateRoutes(services));
   app.route(
@@ -107,4 +110,4 @@ export function sourceObservationRoutes(
 
   return app;
 }
-import type { ProviderSendWindowServices } from "./source-observation-runtime-contracts";
+import type { CatalogScopePromotionServices, ProviderSendWindowServices } from "./source-observation-runtime-contracts";

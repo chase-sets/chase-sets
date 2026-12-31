@@ -876,6 +876,7 @@ END $$;`,
     migrationId: "20261025_catalog_repair_ygojson_set_scope_keys",
     description: "Derive canonical YGOJSON set IDs in legacy observations and rebuild affected summaries.",
     dataStep: repairLegacyYgojsonSetRows,
+    emptyDatabaseStatements: [],
     statements: [],
   },
   {
@@ -892,6 +893,7 @@ END $$;`,
     description:
       "Keep only the set's identity in MTGJSON Source Observation payloads recorded with the whole set file.",
     dataStep: trimLegacyMtgjsonSetPayloadRows,
+    emptyDatabaseStatements: [],
     statements: [],
   },
   {

@@ -1,10 +1,11 @@
-//! The three Marketplace seller-metrics source groups over Ordering,
-//! Fulfillment and Support facts: fenced passes under each group's lease,
+//! The four Marketplace seller-metrics source groups over Ordering,
+//! Fulfillment, Support and Payments facts: fenced passes under each group's lease,
 //! replay-only recovery and the operator's blocked-stream retry. No
 //! bootstrap, wake or readiness. Each fact becomes the statement of the
 //! incumbent `buildSellerMetrics*SourceProjectionHandlers`, with the values
 //! node-postgres would bind, followed by `refreshSellerBehavioralMetrics`
 //! where the incumbent calls it. See the README for what it does not cover.
+use chase_sets_payment_dispute_report_runner as disputes;
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -16,13 +17,14 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-/// One of the three seller-metrics source groups, which the native host and
+/// One of the four seller-metrics source groups, which the native host and
 /// the leased entry points select by value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Orders,
     Shipments,
     Support,
+    Disputes,
 }
 
 pub const ORDER_CREATED: &str = "ordering.order.created";
@@ -97,6 +99,17 @@ pub const SUPPORT_REPLAY: Replay = replay(
     &SUPPORT_TYPES,
 );
 
+/// The disputes of payments, for the time an order was held by one.
+pub const DISPUTE_REPLAY: Replay = replay(
+    "marketplace.seller-metrics-payment-dispute-source-projection",
+    "marketplace-seller-metrics-payment-dispute-source-projection",
+    "payments",
+    1,
+    "marketplace-seller-metrics-payment-dispute-source-projection:payments:v1",
+    "projection-group:marketplace.marketplace-seller-metrics-payment-dispute-source-projection",
+    &disputes::EVENT_TYPES,
+);
+
 pub const ORDER_CREATED_SQL: &str = r#"INSERT INTO marketplace_seller_metrics_order_sources (
            order_id,
            seller_account_id,
@@ -160,6 +173,17 @@ pub const SUPPORT_RESOLVED_SQL: &str = r#"INSERT INTO marketplace_seller_metrics
            responsibility = EXCLUDED.responsibility,
            resolved_at = EXCLUDED.resolved_at,
            updated_at = EXCLUDED.updated_at"#;
+
+/// The sellers of a dispute's orders that have a summary, each with the time to compute it for. A
+/// report can come late, and the window never moves back for one.
+pub const DISPUTED_SELLERS_SQL: &str = r#"SELECT source.seller_account_id,
+                to_char(GREATEST($2::timestamptz, MAX(summary.computed_at)) AT TIME ZONE 'UTC',
+                        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS now
+         FROM marketplace_seller_metrics_order_sources AS source
+         JOIN marketplace_seller_metrics_summary_pages AS summary USING (seller_account_id)
+         WHERE source.order_id = ANY($1)
+         GROUP BY source.seller_account_id
+         ORDER BY source.seller_account_id"#;
 
 /// `refreshSellerBehavioralMetrics`' three reads and its upsert.
 pub const ORDER_COUNTS_SQL: &str = r#"SELECT
@@ -289,7 +313,7 @@ pub struct Step {
     pub now: Now,
 }
 
-/// The step for a fact of one of the three groups, or `None` for a type
+/// The step for a fact of the order, shipment and support groups, or `None` for a type
 /// none of their handlers take.
 pub fn plan(row: &Fact) -> Result<Option<Step>, Stop> {
     if ![ORDER_TYPES.as_slice(), &SHIPMENT_TYPES, &SUPPORT_TYPES]

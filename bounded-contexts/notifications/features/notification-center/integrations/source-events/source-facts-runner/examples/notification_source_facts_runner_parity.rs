@@ -29,6 +29,42 @@ fn endpoint<'a>(
         database_comment: Some(comment),
     })
 }
+/// The payment dispute group, whose one source is Payments.
+async fn disputes(data: &Value, endpoints: Endpoints<'_>, owner: &str) -> &'static str {
+    if let Some(stream) = data.get("retry").and_then(Value::as_str) {
+        return match retry_fenced(endpoints, owner, stream).await {
+            Ok(None) => "contended",
+            Ok(Some(Retried { retry, .. })) => match retry.state {
+                BlockedStreamRetryState::Resolved => "resolved",
+                BlockedStreamRetryState::AlreadyResolved => "already resolved",
+                BlockedStreamRetryState::StillBlocked(_) => "still blocked",
+            },
+            Err(_) => "retry refused",
+        };
+    }
+    let request = match data.get("step").and_then(Value::as_str) {
+        Some("recover") => Request::Recover,
+        Some("rebuild") => Request::Rebuild,
+        _ => {
+            return match run_once(endpoints, owner).await {
+                Ok(Receipt::Contended) => "contended",
+                Ok(Receipt::Applied { .. }) => "applied",
+                Err(Error::Database) => "page refused",
+                Err(_) => "pass refused",
+            };
+        }
+    };
+    match recover_fenced(endpoints, owner, request).await {
+        Ok(None) => "contended",
+        Ok(Some(Recovered { step, .. })) => match step {
+            Recovery::Current => "current",
+            Recovery::Reset => "reset",
+            Recovery::Replayed { .. } => "replayed",
+            Recovery::Completed { .. } => "completed",
+        },
+        Err(_) => "recovery refused",
+    }
+}
 async fn probe(data: Value) -> Option<String> {
     let marker = data.get("marker")?.as_str()?;
     if marker.len() != 64 || !marker.bytes().all(|v| v.is_ascii_hexdigit()) {
@@ -37,6 +73,17 @@ async fn probe(data: Value) -> Option<String> {
     let comment = format!("notification-source-facts-runner-parity:{marker}");
     // Each member reads its own source schema through its own role.
     let source = |key, schema, role| endpoint(&data, key, schema, role, &comment);
+    let owner = "facts-native";
+    let target = source("target", "facts_native", "facts_target_writer")?;
+    let control = source("control", "facts_control", "facts_lease_writer")?;
+    if data.get("group").and_then(Value::as_str) == Some("disputes") {
+        let endpoints = Endpoints {
+            source: source("payments", "facts_payments_events", "facts_payments_reader")?,
+            target,
+            control,
+        };
+        return Some(disputes(&data, endpoints, owner).await.into());
+    }
     let sources = Sources {
         ordering: source("ordering", "facts_ordering_events", "facts_ordering_reader")?,
         fulfillment: source(
@@ -71,9 +118,6 @@ async fn probe(data: Value) -> Option<String> {
         )?,
         pricing: source("pricing", "facts_pricing_events", "facts_pricing_reader")?,
     };
-    let target = source("target", "facts_native", "facts_target_writer")?;
-    let control = source("control", "facts_control", "facts_lease_writer")?;
-    let owner = "facts-native";
     let members = |members: Vec<MemberPass>| {
         members
             .iter()
