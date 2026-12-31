@@ -137,6 +137,8 @@ export async function gateChanges(bench: Bench) {
     ] as const
   ).entries()) {
     const door = n % 2 ? "front" : "back";
+    // What was ended is in force again only when its page shows it as it is.
+    if (name === "in no known state") await bench.sync();
     const { native } = await compare.same(`limits ${name}`, 200, change(made, body), { door });
     expected(bench, `limits ${name}`, native, () => native.json<Made>().version, n + 2);
   }
