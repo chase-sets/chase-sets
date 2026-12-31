@@ -48,7 +48,6 @@ mod user_commands;
 mod users;
 mod wallet;
 
-pub use capabilities::{Authority, Receipt, record as record_authority};
 pub use display::primary_email;
 pub use history::{Membership, is_operator, membership, operates};
 pub use routes::CONTEXT;

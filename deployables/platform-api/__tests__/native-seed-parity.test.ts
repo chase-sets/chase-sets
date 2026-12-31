@@ -11,7 +11,6 @@ import { apiContextRegistry } from "../src/context-registry";
 import { parityConfig } from "./native-parity/config";
 import { createDatabases, sides, type Databases, type Side } from "./native-parity/databases";
 import { composeTypeScriptApi } from "./native-parity/hosts";
-import { administration, authorityOf, authoritySetting } from "./native-parity/identity-authority";
 
 const config = parityConfig();
 type AuthServices = Parameters<typeof bootstrapPlatformAdminPassword>[0];
@@ -358,49 +357,9 @@ describe.skipIf(!config)("what every bootstrap makes sure of, done by both", { t
     await same();
   });
 
-  it("records who may give capabilities once for each revision", async () => {
-    /** As the start of the TypeScript API does. */
-    const started = async (side: Side, settings: Settings) => {
-      for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
-      const { runtime, close } = composeTypeScriptApi(databases.urls[side]);
-      try {
-        await (runtime.services.identity as IdentityServices).accountCapabilities.initializeAdministrationAuthority();
-        return true;
-      } catch {
-        return false;
-      } finally {
-        await close();
-        vi.unstubAllEnvs();
-      }
-    };
-    const of = (revision: number, change = {}) => ({
-      ...administration,
-      [authoritySetting]: authorityOf(revision, change),
-    });
-    const other = { adminUserIds: ["usr_01H00000000000000000000009"] };
-    for (const [settings, isFine, told] of [
-      [of(1), true, "recorded who may give capabilities"],
-      [of(1), true, "was recorded already"],
-      [of(1, other), false, "another authority was recorded with this revision"],
-      [of(3), true, "recorded who may give capabilities"],
-      [of(2), true, "a later release said"],
-    ] as const) {
-      expect(await started("typescript", settings)).toBe(isFine);
-      const recorded = await command(settings);
-      expect(recorded).toMatchObject({ isFine });
-      expect(recorded.output).toContain(told);
-      await same();
-      const before = await history("native");
-      expect(await started("native", settings)).toBe(isFine);
-      expect(await history("native")).toEqual(before);
-    }
-    expect(await started("native", of(4))).toBe(true);
-    expect((await command(of(4))).output).toContain("was recorded already");
-  });
-
   it("tells no setting", () => {
     expect(said.length).toBeGreaterThan(10);
-    const secrets = [first, second, email, email.toLowerCase(), "postgresql:", ...Object.values(administration)];
+    const secrets = [first, second, email, email.toLowerCase(), "postgresql:"];
     for (const output of said) expect(secrets.filter((secret) => output.includes(secret))).toHaveLength(0);
   });
 });

@@ -1,6 +1,5 @@
 //! `chase-sets-platform-api seed`: makes sure of the policies that three contexts begin with and of the platform's own
-//! administrator, and records who may give capabilities, as the TypeScript bootstrap and the start of the TypeScript
-//! API do. Nothing runs it yet.
+//! administrator, as the TypeScript bootstrap does. Nothing runs it yet.
 //!
 //! Whoever runs it holds the bootstrap's lock. The log can be public, so a line never holds a setting.
 
@@ -9,11 +8,7 @@ use chase_sets_api_mounts::Failed;
 use chase_sets_auth_api::platform_admin::set_password;
 use chase_sets_commercial_terms_api::first_policies as terms;
 use chase_sets_event_store::{Limits, Pool};
-use chase_sets_identity_api::{
-    Authority, Receipt,
-    platform_admin::{self, Named},
-    record_authority,
-};
+use chase_sets_identity_api::platform_admin::{self, Named};
 use chase_sets_projection_runner::js;
 use chase_sets_public_presence_api::first_policies as waves;
 use chase_sets_settlement_api::first_policies as payouts;
@@ -108,29 +103,6 @@ async fn ensure(
             Err(Failed(why)) => return Err(format!("the first policies of {context}: {why}")),
         }
     }
-
-    let settings = [
-        "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON",
-        "CHASE_SETS_DEPLOYMENT_INSTANCE",
-        "CHASE_SETS_IMPLEMENTATION_SHA",
-        "DEPLOYMENT_ENVIRONMENT",
-        "NODE_ENV",
-    ]
-    .map(|name| (name, setting(name)));
-    let set = |name: &str| {
-        let found = settings.iter().find(|(known, _)| *known == name)?;
-        found.1.as_deref()
-    };
-    let told = match Authority::of(set) {
-        None => "nobody may give capabilities",
-        Some(authority) => match record_authority(&identity, &authority).await {
-            Ok(Receipt::New) => "recorded who may give capabilities",
-            Ok(Receipt::Known) => "who may give capabilities was recorded already",
-            Ok(Receipt::Later) => "a later release said who may give capabilities",
-            Err(Failed(why)) => return Err(format!("who may give capabilities: {why}")),
-        },
-    };
-    say(told);
 
     let Some(admin) = admin else {
         say("the settings name no administrator");
