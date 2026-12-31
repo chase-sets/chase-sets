@@ -852,7 +852,8 @@ mod tests {
         assert_eq!(receipt_of(&headers), Some(receipt(&now, ONE)));
         assert_eq!(receipt_of(&HeaderMap::new()), None);
         for sent in [receipt("1", ONE), receipt(&now, r#","sources":[]"#)] {
-            let sent = [(READ_AFTER_WRITE, sent)].map(|(name, sent)| (http::HeaderName::from_static(name), sent.parse().unwrap()));
+            let sent = [(READ_AFTER_WRITE, sent)]
+                .map(|(name, sent)| (http::HeaderName::from_static(name), sent.parse().unwrap()));
             assert_eq!(receipt_of(&HeaderMap::from_iter(sent)), None);
         }
         // A second receipt makes neither one the caller's.

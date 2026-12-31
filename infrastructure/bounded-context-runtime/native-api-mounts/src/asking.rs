@@ -106,6 +106,8 @@ impl AskedRoute {
             return told(refused);
         }
         let mut headers = asker.headers.clone();
+        // The TypeScript's own client says what it is, so a route that notes whether it was told of one was.
+        headers.insert(header::USER_AGENT, HeaderValue::from_static("chase-sets"));
         for (name, value) in question.headers {
             let value = HeaderValue::from_str(value);
             let value = value.map_err(|_| Failed("a header's text cannot be sent".into()))?;
@@ -273,6 +275,7 @@ mod tests {
                     "idempotency-key",
                     "x-forwarded-for",
                     "content-type",
+                    "user-agent",
                 ];
                 let headers = headers.map(|name| call.header(name));
                 call.commits.record_ids("lists", [("evt_1".to_owned(), 7)]);
@@ -309,6 +312,7 @@ mod tests {
             ("cookie", "a=1"),
             ("idempotency-key", "of another route"),
             ("x-forwarded-for", "192.0.2.1"),
+            ("user-agent", "a browser"),
         ] {
             headers.insert(name, HeaderValue::from_static(value));
         }
@@ -345,7 +349,7 @@ mod tests {
             told.body,
             json!({
                 "caller": "acc_1", "path": ["a/b", "ü %"], "query": "1 + 1=2",
-                "headers": ["a=1", null, "192.0.2.1", null], "body": null,
+                "headers": ["a=1", null, "192.0.2.1", null, "chase-sets"], "body": null,
             })
         );
         assert_eq!(told.commits.position("lists"), Some(7));
@@ -360,7 +364,7 @@ mod tests {
         assert_eq!(told.status, StatusCode::CREATED);
         assert_eq!(
             told.body["headers"],
-            json!(["a=1", "k", "192.0.2.1", "application/json"])
+            json!(["a=1", "k", "192.0.2.1", "application/json", "chase-sets"])
         );
         assert_eq!(told.body["body"], json!({ "name": "ü" }));
     }
