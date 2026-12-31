@@ -9,10 +9,7 @@ const AT: &str = "2026-12-01T00:00:00.000Z";
 
 #[test]
 fn the_group_is_the_one_notifications_declares() {
-    let contract: Value = serde_json::from_str(include_str!(
-        "../../../../../../../tests/worker-graph.contract.json"
-    ))
-    .unwrap();
+    let contract: Value = serde_json::from_str(CONTRACT).unwrap();
     let runners = contract["runners"].as_array().unwrap().iter();
     let found: Vec<&Value> = runners
         .filter(|s| s["projectionName"] == json!(DISPUTE_PROJECTION))

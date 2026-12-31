@@ -40,6 +40,9 @@ fn fnv(text: &str) -> u64 {
     })
 }
 
+/// Notifications' worker graph.
+const CONTRACT: &str = include_str!("../../../../../../tests/worker-graph.contract.json");
+
 /// The text from `start` to the first `end` after it, inclusive.
 fn slice<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
     let from = text.find(start).unwrap_or_else(|| panic!("{start}"));
@@ -51,10 +54,7 @@ fn slice<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
 /// declares it, so a change there fails here.
 #[test]
 fn the_replays_match_the_worker_graph_contract() {
-    let contract: Value = serde_json::from_str(include_str!(
-        "../../../../../../tests/worker-graph.contract.json"
-    ))
-    .unwrap();
+    let contract: Value = serde_json::from_str(CONTRACT).unwrap();
     let mut found: Vec<&Value> = contract["runners"]
         .as_array()
         .unwrap()
