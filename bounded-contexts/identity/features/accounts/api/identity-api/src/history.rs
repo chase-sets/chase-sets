@@ -111,15 +111,26 @@ pub async fn membership(db: &Pool, id: &str) -> Result<Membership, Failed> {
 /// `createIdentityOperatorAuthority`: whether the membership's own stream says that this caller operates the
 /// platform. The role they come with is read from a projection and is not looked at.
 pub async fn operates(db: &Pool, caller: &Caller, membership_id: &str) -> Result<bool, Failed> {
+    let known = is_operator(db, caller, membership_id).await?;
+    Ok(known.unwrap_or(false))
+}
+
+/// As `operates`, or none where nothing is stored of the membership, which says neither yes nor no.
+pub async fn is_operator(
+    db: &Pool,
+    caller: &Caller,
+    membership_id: &str,
+) -> Result<Option<bool>, Failed> {
     if membership_id.is_empty() {
-        return Ok(false);
+        return Ok(Some(false));
     }
     let told = membership(db, membership_id).await?;
-    Ok(told.id.is_some()
-        && told.user_id.as_ref() == Some(&caller.user_id)
-        && told.account_id.as_ref() == Some(&caller.account_id)
-        && told.is_active
-        && told.role_key.as_deref() == Some(PLATFORM_ADMIN))
+    Ok(told.id.is_some().then(|| {
+        told.user_id.as_ref() == Some(&caller.user_id)
+            && told.account_id.as_ref() == Some(&caller.account_id)
+            && told.is_active
+            && told.role_key.as_deref() == Some(PLATFORM_ADMIN)
+    }))
 }
 
 fn membership_of(events: &[Stored]) -> Result<Membership, Failed> {

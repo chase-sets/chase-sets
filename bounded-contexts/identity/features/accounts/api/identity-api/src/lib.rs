@@ -33,9 +33,10 @@ mod routes;
 mod shapes;
 mod user_commands;
 mod users;
+mod wallet;
 
 pub use closing::{close, delegation, drive};
-pub use history::operates;
+pub use history::{is_operator, operates};
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed, rows};

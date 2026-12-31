@@ -109,12 +109,22 @@ impl Refused {
 
     /// Whatever the database did not do, or may have done without saying so.
     fn unavailable(why: &str) -> Self {
+        Self::later("custody-unavailable", why)
+    }
+
+    /// Identity could not say whether the caller operates the platform.
+    fn no_authority(why: &str) -> Self {
+        Self::later("authority-unavailable", why)
+    }
+
+    fn later(code: &str, why: &str) -> Self {
         tracing::warn!(
             r#type = "operator-session.unavailable",
+            code,
             why,
             "An operator session request could not be carried out."
         );
-        Self::told(StatusCode::SERVICE_UNAVAILABLE, "custody-unavailable")
+        Self::told(StatusCode::SERVICE_UNAVAILABLE, code)
     }
 }
 

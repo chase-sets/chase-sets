@@ -71,7 +71,7 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(GRANTS, "    async execute(action", "\n    },\n"),
-            0xdbc8_fb25_22e9_3787,
+            0xee5b_a708_892e_3031,
         ),
         (
             part(
@@ -117,6 +117,7 @@ fn the_statements_are_the_same() {
         let ours = one_line(&ours.replace("::uuid", "").replace("::text", ""));
         assert!(theirs.contains(&format!("`{ours}`")), "{ours}");
     }
+    assert!(theirs.contains("OperatorSessionRequestError(\"authority-unavailable\", 503);"));
     assert!(OPERATION.contains("const grantLockId = \"84518450\";"));
     assert!(OPERATION.contains("\"SELECT pg_try_advisory_xact_lock($1::bigint) AS locked\""));
     assert_eq!(
