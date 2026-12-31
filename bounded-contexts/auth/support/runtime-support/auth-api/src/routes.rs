@@ -897,7 +897,11 @@ impl Routes {
             _ => (call.params.get("provider"), None),
         };
         if path == COMPANY_BACK {
-            let changes = self.changes(&call, context);
+            // A browser that is sent on is not told what was stored for it.
+            let changes = Changes {
+                commits: &Commits::default(),
+                ..self.changes(&call, context)
+            };
             return self
                 .social
                 .finish(&changes, lifetimes, with, provider)
@@ -1135,7 +1139,9 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             // Which providers there are is no secret and in no table, and an owner is no guest.
             // A question after a try that names none is told that nobody knows.
-            let is_told = [PROVIDERS, EXIT, CONSENT, ACCEPTED].contains(&rule.path);
+            // Nor does a company that is not set up need the database.
+            let is_told = [PROVIDERS, EXIT, CONSENT, ACCEPTED].contains(&rule.path)
+                || [COMPANY_STAFF, COMPANY_PILOT, COMPANY, COMPANY_BACK].contains(&rule.path);
             // Nothing says that these come from a page of ours, or from one of our own servers.
             let ways = [PASSWORD, CONFIRM, REMOVE];
             let is_change = rule.method == Method::POST && ways.contains(&rule.path);

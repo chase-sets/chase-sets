@@ -461,7 +461,7 @@ mod tests {
         let mut person = User::default();
         let kinds = |person: &User| {
             let added = added(person, login, "1");
-            added.iter().map(|it| it.kind.clone()).collect::<Vec<_>>()
+            added.iter().map(|it| it.kind).collect::<Vec<_>>()
         };
         assert_eq!(kinds(&person), [ENABLED, LINKED]);
         let linked = &added(&person, login, "1")[1].payload;

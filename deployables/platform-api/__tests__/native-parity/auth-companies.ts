@@ -29,7 +29,8 @@ const doors = ["front", "back"] as const satisfies readonly Door[];
 const other = (door: Door): Door => (door === "front" ? "back" : "front");
 const digest = (secret: string) => createHash("sha256").update(secret).digest("hex");
 const plain = { address: true } as const;
-const linking = "social-login-linked";
+/** A login is one more way to sign in. */
+const linking = ["auth-method-enabled", "social-login-linked"] as const;
 const page = "/sell?x=1";
 const details = `/account/check-details?returnTo=${encodeURIComponent(page)}`;
 const workspace = "shop.test";
@@ -107,9 +108,10 @@ const linkStart = (returnTo = page, company: Company = "google") =>
   `/api/auth/social/${company}/start?${new URLSearchParams({ journey: "link", returnTo })}`;
 
 const signedIn = (answer: Answer) => ({ cookie: `${AUTH_SESSION_COOKIE_NAME}=${secretIn(answer)}` });
-type In = Readonly<{ to?: string; door?: Door; account?: string; user?: string }>;
-/** Signed in and sent to a page, and let in at both hosts of either side. */
-async function lets(bench: Bench, name: string, ask: AskOf, { to = page, door = "front", account, user }: In = {}) {
+type In = Readonly<{ to?: string; door?: Door; account?: string; user?: string; isNew?: boolean }>;
+/** Signed in and sent to a page, and let in at both hosts of either side, but for somebody Auth has yet to read of. */
+async function lets(bench: Bench, name: string, ask: AskOf, how: In = {}) {
+  const { to = page, door = "front", account, user, isNew = false } = how;
   const { compare } = bench;
   const answers = await goes(bench, name, ask, door);
   const { location } = answers.native.headers;
@@ -122,7 +124,7 @@ async function lets(bench: Bench, name: string, ask: AskOf, { to = page, door = 
   for (const at of doors) {
     const title = `${name}, let in at the ${at}`;
     const ask = (side: Side) => bench.at(current, "nobody", { headers: signedIn(answers[side]) });
-    const { native } = await compare.same(title, 200, ask, { door: at });
+    const { native } = await compare.same(title, isNew ? 401 : 200, ask, { door: at });
     for (const one of [account ?? "", user ?? ""])
       compare.note(title, native.text.includes(one) ? null : "is somebody else or elsewhere");
   }
@@ -134,21 +136,20 @@ const theirs = ({ user }: Person) => ({ user, account: accounts.owner });
 export async function leaving(bench: Bench) {
   const { compare, at } = bench;
   const start = "/social/google/start";
-  const secure = { "x-forwarded-proto": "https" };
-  for (const [name, query, headers] of [
-    ["without a page", "", {}],
-    ["for a page", `?returnTo=${encodeURIComponent(page)}`, {}],
-    ["to register", "?journey=registration&returnTo=%2Fcollection", {}],
-    ["for what nobody comes for", "?journey=other&returnTo=/a&returnTo=/b", {}],
-    ["for a page of another site", "?returnTo=https%3A%2F%2Felsewhere.example.test%2F", {}],
-    ["for one that only looks like ours", "?returnTo=%2F%2Felsewhere.example.test", {}],
-    ["for one with a backslash", "?returnTo=%2F%5Celsewhere.example.test", {}],
-    ["for one with a control character", "?returnTo=%2Fa%09b", {}],
-    ["for one that is not written well", "?returnTo=%2Fa%zz+b%E9", {}],
-    ["for one in other letters", "?returnTo=/caf%C3%A9%3Fq%3D%F0%9F%82%A1%23top", {}],
-    ["for an empty one", "?returnTo=", {}],
-    ["over TLS", "?returnTo=%2Fsell", secure],
-  ] as const)
+  const pages = [
+    ["without a page", ""],
+    ["for a page", `?returnTo=${encodeURIComponent(page)}`],
+    ["to register", "?journey=registration&returnTo=%2Fcollection"],
+    ["for what nobody comes for", "?journey=other&returnTo=/a&returnTo=/b"],
+    ["for a page of another site", "?returnTo=https%3A%2F%2Felsewhere.example.test%2F"],
+    ["for one that only looks like ours", "?returnTo=%2F%2Felsewhere.example.test"],
+    ["for one with a backslash", "?returnTo=%2F%5Celsewhere.example.test"],
+    ["for one with a control character", "?returnTo=%2Fa%09b"],
+    ["for one that is not written well", "?returnTo=%2Fa%zz+b%E9"],
+    ["for one in other letters", "?returnTo=/caf%C3%A9%3Fq%3D%F0%9F%82%A1%23top"],
+    ["for an empty one", "?returnTo="],
+  ] as const;
+  const leaves = async (name: string, query: string, headers: Headers = {}) => {
     for (const door of doors) {
       const title = `leaving ${name}, ${door}`;
       const { native } = await goes(bench, title, at(`${start}${query}`, "nobody", { headers }), door);
@@ -156,6 +157,15 @@ export async function leaving(bench: Bench) {
       compare.note(title, to.startsWith("https://accounts.google.com/o/oauth2/v2/auth?") ? null : "goes elsewhere");
       compare.note(title, secretIn(native)?.startsWith("social_") ? null : "takes nothing along");
     }
+  };
+  for (const [name, query] of pages) await leaves(name, query);
+  // As a proxy says that it was asked.
+  process.env.CHASE_SETS_TRUST_FORWARDED_HEADERS = "true";
+  try {
+    await leaves("over TLS", "?returnTo=%2Fsell", { "x-forwarded-proto": "https" });
+  } finally {
+    delete process.env.CHASE_SETS_TRUST_FORWARDED_HEADERS;
+  }
   for (const by of ["owner", "agent", "checkout guest", "expired session"] as const) {
     await goes(bench, `leaving as the ${by}`, at(start, by));
     await goes(bench, `leaving to link as the ${by}`, at(`${start}?journey=link&returnTo=%2Faccount`, by));
@@ -200,17 +210,17 @@ export async function comingBack(bench: Bench) {
     const [found, login] = [await person(bench, { ...plain, others: 1 }), subject()];
     const written = google(login, `  ${found.email.toUpperCase()} `);
     await lets(bench, `an address of theirs, ${door}`, await backNew(bench, written), { ...theirs(found), door });
-    await recorded(bench, `an address of theirs, ${door}`, found.user, [linking]);
+    await recorded(bench, `an address of theirs, ${door}`, found.user, linking);
     const again = google(login, undefined);
     await lets(bench, `the same login, ${door}`, await backNew(bench, again), { ...theirs(found), door: other(door) });
-    await recorded(bench, `the same login, ${door}`, found.user, [linking]);
+    await recorded(bench, `the same login, ${door}`, found.user, linking);
 
     // The first time an address is shown to be theirs, what was set up before it ends.
     const [first, theirFirst] = [await person(bench, unproven), subject()];
     const proving = `a first proof by a company, ${door}`;
     const proof = await backNew(bench, google(theirFirst, first.email));
     await lets(bench, proving, proof, { ...theirs(first), door, to: details });
-    await recorded(bench, proving, first.user, [noPasskeys, linking, confirmed]);
+    await recorded(bench, proving, first.user, [noPasskeys, ...linking, confirmed]);
     for (const headers of [first.headers, ...first.others])
       await compare.same(`${proving}, from before`, 401, at(current, "nobody", { headers }));
     await lets(bench, `${proving}, and then`, await backNew(bench, google(theirFirst, first.email)), {
@@ -225,7 +235,7 @@ export async function comingBack(bench: Bench) {
     const link = { ...theirs(linker), door, to: "/account/security" };
     for (const name of ["linking a login", "linking it again"]) {
       await lets(bench, `${name}, ${door}`, await backNew(bench, shown, row, linker.headers), link);
-      await recorded(bench, `${name}, ${door}`, linker.user, [linking]);
+      await recorded(bench, `${name}, ${door}`, linker.user, linking);
     }
     await lets(bench, `a login that was linked, ${door}`, await backNew(bench, shown), { ...theirs(linker), door });
   }
@@ -359,7 +369,7 @@ export async function turnedAway(bench: Bench) {
     const bare = await backNew(bench, google(subject(), undefined), link, who.headers);
     await away(bench, `linking without an address, ${door}`, "verified_email_required", bare, { door });
   }
-  await recorded(bench, "whose address was not seen", who.user, [linking]);
+  await recorded(bench, "whose address was not seen", who.user, linking);
 
   // A login is of one person.
   const [mine, both] = [subject(), subject()];
@@ -396,8 +406,8 @@ export async function turnedAway(bench: Bench) {
   // What is from before a first proof lets nobody in.
   const proven = ago(day);
   const [early, late] = [subject(), subject()];
-  const before = await withLogin(bench, early, { ...plain, proven }, { linkedAt: ago(2 * day) });
-  await withLogin(bench, late, { ...plain, proven }, { linkedAt: ago(hour) });
+  const before = await withLogin(bench, early, { ...plain, proven }, { linkedAt: ago(2 * day).replace("456Z", "Z") });
+  await withLogin(bench, late, { ...plain, proven }, { linkedAt: ago(hour).replace("456Z", "Z") });
   const unseen = (sub: string) => google(sub, undefined);
   for (const door of doors) {
     const old = await backNew(bench, unseen(early));
@@ -416,6 +426,7 @@ const nobodys = () => `by-company-${(newcomers += 1)}@example.test`;
 /** Whoever has no sign-in yet is registered by their first login, where they may be. */
 export async function registering(bench: Bench) {
   const uninvited = "registration_admission_required";
+  const isNew = true;
   for (const [n, [journey, at]] of (
     [
       ["sign-in", "/sign-in"],
@@ -429,7 +440,7 @@ export async function registering(bench: Bench) {
     await made(bench, `somebody new who was not asked in, ${journey}`, unasked, 0);
     await admitted(bench, waited, 91 + n);
     const name = `somebody the waitlist let in, ${journey}`;
-    await lets(bench, name, await backNew(bench, google(subject(), waited), { journey }), { door });
+    await lets(bench, name, await backNew(bench, google(subject(), waited), { journey }), { door, isNew });
     await made(bench, name, waited, 3);
     await founders(bench, name, waited, 1);
   }
@@ -444,7 +455,7 @@ export async function registering(bench: Bench) {
   ] as const) {
     const [email, sub] = [nobodys(), subject()];
     const title = `${name}, by a company`;
-    await lets(bench, title, await backNew(bench, google(sub, email, profile)), { door });
+    await lets(bench, title, await backNew(bench, google(sub, email, profile)), { door, isNew });
     await made(bench, title, email, 3);
     await founders(bench, title, email, 0);
     // Auth has not read of them yet.
@@ -452,7 +463,7 @@ export async function registering(bench: Bench) {
     await away(bench, `${title}, again`, "user_unavailable", again, { door: other(door) });
     // By the address they are found as whom they registered.
     const more = await backNew(bench, google(subject(), email, profile));
-    await lets(bench, `${title}, another login`, more, { door: other(door) });
+    await lets(bench, `${title}, another login`, more, { door: other(door), isNew });
     await made(bench, `${title}, another login`, email, 3);
   }
   for (const [name, said, code] of [
@@ -509,7 +520,7 @@ export async function staff(bench: Bench) {
       const returning = (side: Side) => back(bench, secretIn(left[side]) ?? "", of(sub, admin.email));
       const to = { user: admin.user, account: accounts.platform, to: "/catalog", door: other(door) };
       await lets(bench, `${title}, and back`, returning, to);
-      await recorded(bench, `${title}, and back`, admin.user, [linking]);
+      await recorded(bench, `${title}, and back`, admin.user, linking);
 
       const kept = { returnTo: "/catalog", policy: site === "legacy" ? "legacy" : "catalog", surface: site };
       const row = { journey: "admin", return_to: "/catalog", admin_destination: kept };
@@ -593,7 +604,7 @@ export async function anotherCompany(bench: Bench) {
     await away(bench, `the other company, ${door}`, "verified_email_required", unseen, { door, to });
     const link = await backNew(bench, facebook(sub, who.email), { ...row, journey: "link" }, who.headers);
     await lets(bench, `linking the other company, ${door}`, link, { ...theirs(who), door });
-    await recorded(bench, `linking the other company, ${door}`, who.user, [linking]);
+    await recorded(bench, `linking the other company, ${door}`, who.user, linking);
     await lets(bench, `signing in there, ${door}`, await backNew(bench, facebook(sub), row), { ...theirs(who), door });
     // The same name is somebody else at each company.
     const same = await backNew(bench, google(sub, nobodys()));
@@ -610,7 +621,7 @@ export async function anotherCompany(bench: Bench) {
 const used = updating("identity_social_login_states", "NEW.consumed_at IS NOT NULL");
 const mirrored = keeping("auth_identity_accounts");
 const [link, claim, verified, claimed] = [
-  `user.${linking}`,
+  "user.social-login-linked",
   "social-login-ownership.claimed",
   `user.${confirmed}`,
   "registration-operation.claimed",
@@ -650,7 +661,7 @@ export async function lostLogins(bench: Bench) {
     await lose(bench, loss, back(bench, state, said), status);
     await away(bench, `${name}, the same state`, "invalid_state", back(bench, state, said));
     await lets(bench, `${name}, the next one`, await backNew(bench, said), { ...theirs(who), to: details });
-    await recorded(bench, `${name}, the next one`, who.user, [noPasskeys, linking, confirmed]);
+    await recorded(bench, `${name}, the next one`, who.user, [noPasskeys, ...linking, confirmed]);
     await lets(bench, `${name}, and one more`, await backNew(bench, said), theirs(who));
   }
   const last: Loss = [
@@ -681,7 +692,9 @@ export async function lostLogins(bench: Bench) {
     await bench.admit({ mode: "open" });
     // One that is linked is of somebody Auth has not read of yet.
     const next = google(status === 500 && left > 0 ? subject() : sub, email);
-    await lets(bench, `${name}, the next one`, await backNew(bench, next));
+    // One whose first login was not linked is somebody who proves an address that was there.
+    const to = status === 302 ? details : page;
+    await lets(bench, `${name}, the next one`, await backNew(bench, next), { to, isNew: true });
     await made(bench, `${name}, the next one`, email, 3);
   }
   await bench.admit();
@@ -707,7 +720,7 @@ export async function storedLogins({ compare, databases, hosts }: Bench) {
   const all = (table: string, order: string) => `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${order}`;
   const events = `SELECT (to_jsonb(row) - 'event_id' - 'span_id' - 'parent_span_id')::text AS row
     FROM event_store_events row
-    WHERE event_type = 'identity.user.${linking}' OR event_type LIKE 'identity.social-login-ownership.%'
+    WHERE event_type = 'identity.user.social-login-linked' OR event_type LIKE 'identity.social-login-ownership.%'
     ORDER BY global_position`;
   for (const [name, context, sql, least] of [
     ["what they left with", "auth", all("identity_social_login_states", "created_at, state_hash"), 100],
@@ -745,7 +758,7 @@ export async function rushOfLogins(bench: Bench) {
   const linkedBy = letInBy(await atOnce(bench, "one login, many times", [302], await Promise.all(linkers)));
   compare.note("one login, many times", linkedBy > 0 ? null : "is nobody's");
   const sql = `SELECT count(DISTINCT stream_id) AS owners FROM event_store_events
-    WHERE event_type = 'identity.user.${linking}' AND payload->>'providerSubject' = $1`;
+    WHERE event_type = 'identity.user.social-login-linked' AND payload->>'providerSubject' = $1`;
   const { rows } = await databases.on("native", "identity").query<{ owners: string }>(sql, [sub]);
   compare.note("one login, many times", rows[0]?.owners === "1" ? null : `is that of ${rows[0]?.owners}`);
   const after = await compare.alone("one login, once more", "native", await backNew(bench, said), "front", 302);

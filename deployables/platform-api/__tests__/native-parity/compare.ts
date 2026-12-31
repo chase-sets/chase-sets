@@ -79,10 +79,11 @@ const month = 30 * day;
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
  * or two days, a return is refunded after five days, a checkout as a guest lasts a day, and somebody is signed
- * in for two weeks and has ten minutes to choose an account and fifteen to use a link. A time that only one side puts ahead still differs,
+ * in for two weeks and has ten minutes to choose an account and fifteen to use a link. A founder is one for sixty days.
+ * A time that only one side puts ahead still differs,
  * because the two may not be `apart`.
  */
-const ahead = [0, hour / 6, hour / 4, 4 * hour, day, 2 * day, 5 * day, 14 * day, month];
+const ahead = [0, hour / 6, hour / 4, 4 * hour, day, 2 * day, 5 * day, 14 * day, month, 2 * month];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 
@@ -307,6 +308,8 @@ export class Comparison {
     ])) {
       if (transport.has(header)) continue;
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
+      // The native host's server adds that an answer with a cookie is for one browser alone.
+      if (header === "cache-control" && native.headers["set-cookie"] && right === `private, ${left}`) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
         const difference = this.twins.difference(headerText(header, left), headerText(header, right));
