@@ -13,7 +13,8 @@ mod credential;
 mod keyring;
 #[cfg(feature = "provider")]
 mod provider;
-#[cfg(all(test, feature = "provider"))]
+#[cfg(test)]
+#[cfg(feature = "provider")]
 mod tests;
 
 #[cfg(all(feature = "native-postgres", feature = "provider"))]
