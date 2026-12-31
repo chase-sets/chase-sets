@@ -348,7 +348,8 @@ impl Routes {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let is_read = rule.method == Method::GET;
-        // Without room for its rows a change is the TypeScript API's to answer, and not told as refused.
+        // Without room for its rows a change is the TypeScript API's to answer, and not told as refused. A label is
+        // bought or voided only after a commit, which rules that out. Prices for a review may be asked for twice.
         if !is_read {
             changes_only_databases();
         }
