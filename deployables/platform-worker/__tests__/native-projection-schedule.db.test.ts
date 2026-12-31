@@ -789,13 +789,13 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
 
   step("a group with little to do waits for a long pass only where one at a time has its turn", async () => {
     await level("user-preferences", await append("user-preferences"));
-    const { last } = await midPass("waitlist");
+    const { last, held } = await midPass("waitlist");
     const began = performance.now();
     await level("user-preferences", await append("user-preferences"));
-    note("applied beside a pass of 12 s after ms " + Math.round(performance.now() - began));
-    const { position } = await checkpoint("waitlist");
-    if (turns === "small") expect(position).toBeLessThan(last);
-    else expect(position).toBe(last);
+    note("applied beside a pass of some five seconds after ms " + Math.round(performance.now() - began));
+    // Each pass has a lease number of its own, and this one ends with a page.
+    const during = (await lease("waitlist"))?.fencing_token === held.fencing_token;
+    expect(during).toBe(turns === "small");
     await level("waitlist", last);
     await pace("waitlist", 0);
     for (const group of groupNames) await proven(group);
