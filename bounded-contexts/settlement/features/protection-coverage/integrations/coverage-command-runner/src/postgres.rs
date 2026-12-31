@@ -9,6 +9,7 @@ use chase_sets_projection_runner::{
     Fact, Replay,
     postgres::{self, Handler, Projection, append::Decided},
     recovery::Reset,
+    time::input_may_follow,
 };
 
 /// `getProtectionReservePoolBalance`.
@@ -23,6 +24,11 @@ const COVERAGE: &str = "SELECT coverage_id, status
      WHERE remedy_id = $1
      ORDER BY reserved_at DESC
      LIMIT 1";
+/// Whether the remedy's coverage was refused, so that no row will follow.
+pub(crate) const REJECTION: &str = "SELECT remedy_id
+                 FROM settlement_protection_coverage_rejections
+                 WHERE remedy_id = $1
+                 LIMIT 1";
 
 pub async fn run_once(
     group: Group,
@@ -122,15 +128,29 @@ impl Projection for CoverageRecovery {
         };
         let lookup = handler.prepare(COVERAGE).await?;
         let rows = handler.query(&lookup, &[&remedy]).await?;
-        // The incumbent throws until the remedy's coverage has settled.
-        let found = rows.first().ok_or(Error::Handler)?;
+        // The incumbent throws until the remedy's coverage has settled. A recent value
+        // waits for that meanwhile, unless the coverage was refused or has ended.
+        let Some(found) = rows.first() else {
+            let refusal = handler.prepare(REJECTION).await?;
+            let refused = !handler.query(&refusal, &[&remedy]).await?.is_empty();
+            return Err(unsettled(!refused, &row.recorded_at));
+        };
         let coverage: String = found.try_get(0).map_err(|_| Error::State)?;
         let status: String = found.try_get(1).map_err(|_| Error::State)?;
         if status != "settled" {
-            return Err(Error::Handler);
+            return Err(unsettled(status == "reserved", &row.recorded_at));
         }
         let stream = stream(&row.payload["currencyCode"]).map_err(stopped)?;
         command(handler, &stream, |reserve| reserve.recover(row, &coverage)).await
+    }
+}
+
+/// Why a value is not posted: its coverage may still settle, or it is refused.
+fn unsettled(may_settle: bool, recorded_at: &str) -> Error {
+    if may_settle && input_may_follow(recorded_at) {
+        Error::Source
+    } else {
+        Error::Handler
     }
 }
 
@@ -170,6 +190,21 @@ mod tests {
         for stall in [Stop::Data, Stop::Shape] {
             assert!(matches!(stopped(stall), Error::State));
         }
+    }
+
+    #[test]
+    fn only_a_recent_value_waits_for_a_coverage_that_may_settle() {
+        let (old, new) = ("2020-01-01T00:00:00.000Z", "9999-01-01T00:00:00.000Z");
+        assert_eq!(unsettled(true, new), Error::Source);
+        for (may_settle, recorded_at) in [(true, old), (false, new), (false, old)] {
+            assert_eq!(unsettled(may_settle, recorded_at), Error::Handler);
+        }
+    }
+
+    #[test]
+    fn the_refusal_is_read_with_the_incumbent_statement() {
+        let index = include_str!("../../../../../index.ts").replace('\r', "");
+        assert_eq!(index.matches(REJECTION).count(), 1);
     }
 
     #[test]

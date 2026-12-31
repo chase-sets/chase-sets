@@ -37,7 +37,10 @@ const PLACING: &str = include_str!("../../../providers/tcgplayer/placing-scope-m
 const SEALED: &str = include_str!("../../../providers/tcgplayer/sealed-request-coordinates.ts");
 const RELEASED: &str = include_str!("../../../providers/release-date-source.ts");
 const OBSERVED: &str = include_str!("../../../../read-model/queries.ts");
+const PRODUCT_LINES: &str = include_str!("../../../../read-model/integration-scope-summary.ts");
 const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
+const SETTLED: &str = include_str!("../../../source-observation-settled-sync-units.ts");
+const PLANNED: &str = include_str!("../../../providers/catalog-sync-scope-planner.ts");
 
 #[test]
 fn the_rules_are_the_incumbent_text() {
@@ -524,6 +527,186 @@ fn the_rules_are_the_incumbent_text() {
             "  async function ingestAliasCandidatesForImportedTarget(",
             "\n  }\n",
             0xbdb4_a6bd_787e_1d05,
+        ),
+        (
+            JOBS,
+            "function unitObservationKind(",
+            "\n}\n",
+            0x34d8_305e_5700_0087,
+        ),
+        (
+            JOBS,
+            "function integrationScopeToObservationScope(",
+            "\n}\n",
+            0x08ff_7df6_a5f5_7979,
+        ),
+        (
+            JOBS,
+            "  async function listIntegrationWorkUnitsForJob(",
+            "\n  }\n",
+            0x8575_a5ba_3978_726e,
+        ),
+        (
+            JOBS,
+            "  async function processIntegrationReapplyWorkUnit(",
+            "\n  }\n",
+            0x6bbd_4bba_6416_fe1b,
+        ),
+        (
+            JOBS,
+            "  async function integrationParentUpdateFromWorkUnits(",
+            "\n  }\n",
+            0x5adc_073d_ed9b_8406,
+        ),
+        (
+            JOBS,
+            "  async function processIntegrationReapplyJobTurn(",
+            "\n  }\n",
+            0x2c77_e622_39e6_3c3e,
+        ),
+        (
+            SERIALIZED,
+            "export function integrationReapplyOutcomeFromBulkOutcome(",
+            "\n}\n",
+            0x859d_2ced_12ff_6e4c,
+        ),
+        (
+            EXECUTION,
+            "export function requireIntegrationJobReapplyProfileMode(",
+            "\n}\n",
+            0x51e6_d41c_3d00_a89a,
+        ),
+        (
+            EXECUTION,
+            "export async function defaultSourceObservationImportProviderKey(",
+            "\n}\n",
+            0xee4d_4a36_7ff0_7a9c,
+        ),
+        (
+            QUERIES,
+            "export function defaultSourceObservationImportProviderKeyFromVersions(",
+            "\n}\n",
+            0xa5f7_07b7_b252_c507,
+        ),
+        (
+            VERSIONS,
+            "export async function findCatalogProfileVersionFromSnapshot(",
+            "\n}\n",
+            0x4b48_6922_9b45_d8e9,
+        ),
+        (
+            OBSERVED,
+            "export async function listSourceObservationIdsForReapply(",
+            "\n}\n",
+            0x53db_c305_ca2e_f98c,
+        ),
+        (
+            OBSERVED,
+            "function normalizeSourceObservationFilterScope(",
+            "\n}\n",
+            0xfa7c_676f_4691_a50c,
+        ),
+        (
+            OBSERVED,
+            "function buildSourceObservationFilter(",
+            "\n}\n",
+            0x6515_658c_4af0_6750,
+        ),
+        (
+            OBSERVED,
+            "function reapplyStatusesForScope(",
+            "\n}\n",
+            0xbbe5_893d_8fb8_efd0,
+        ),
+        (
+            PRODUCT_LINES,
+            "export function sourceObservationProductLineIdExpression(",
+            "\n}\n",
+            0x4ab9_f220_c2e2_694e,
+        ),
+        (
+            SERIALIZED,
+            "export function selectedCatalogSyncRunUnits(",
+            "\n}\n",
+            0xfe31_eb3e_6f63_64b3,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogSyncRunIdempotencyKey(",
+            "\n}\n",
+            0xe580_113b_beaf_b6f9,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogSyncRunFanoutProgress(",
+            "\n}\n",
+            0xb197_c85b_fc9d_d833,
+        ),
+        (
+            SERIALIZED,
+            "export function recordFromUnknownStringRecord(",
+            "\n}\n",
+            0x193a_929d_620a_6c88,
+        ),
+        (
+            SERIALIZED,
+            "export function stableJsonStringify(",
+            "\n}\n",
+            0xbd4a_55f0_1cc4_9ec7,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitMayBeSkipped(",
+            "\n}\n",
+            0x7a5b_535b_5882_95c4,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitIsSettled(",
+            "\n}\n",
+            0xd235_85fa_b28b_7245,
+        ),
+        (
+            SETTLED,
+            "export function catalogSyncUnitScopeKeys(",
+            "\n}\n",
+            0x6c3f_8751_c32b_ca30,
+        ),
+        (
+            SCOPE_STATES,
+            "export function catalogScopeSyncUnitIsFastForwardable(",
+            "\n}\n",
+            0x761c_abc8_dd9b_21a0,
+        ),
+        (
+            PLANNED,
+            "export function catalogSyncProviderConsumesCredits(",
+            "\n}\n",
+            0xdde1_4557_8336_5235,
+        ),
+        (
+            PLANNED,
+            "export function catalogSyncUnitIsFreeToRepeat(",
+            "\n}\n",
+            0xc666_1d2e_573d_8623,
+        ),
+        (
+            VERSIONS,
+            "export function profileConnectorSourceVersion(",
+            "\n}\n",
+            0x5254_4c02_91d2_aec0,
+        ),
+        (
+            VERSIONS,
+            "  function snapshotCatalogProfileVersion(",
+            "\n  }\n",
+            0x7dea_03cb_e1f5_5543,
+        ),
+        (
+            VERSIONS,
+            "  function integrationProfileSnapshotKey(",
+            "\n  }\n",
+            0xb386_9f3c_bf9a_4c03,
         ),
     ];
     let moved = pins.iter().filter_map(|&(text, from, to, pin)| {
