@@ -168,7 +168,7 @@ fn decided(state: &State, revision: &str, snapshot: &Value, at: &str) -> Result<
 }
 
 /// `parseShippingAddress`. Whether it is one is for Ordering to say.
-fn address(said: &Value) -> Result<Value, Stop> {
+pub(crate) fn address(said: &Value) -> Result<Value, Stop> {
     let part = |name: &str| said.get(name).filter(|part| !part.is_null());
     let mut address = Map::new();
     let id = match part("shippingAddressId") {

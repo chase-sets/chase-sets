@@ -1,4 +1,5 @@
 //! What a label purchase asks EasyPost for.
+use crate::Refusal;
 use serde_json::{Value, json};
 
 /// EasyPost's names, in lower case, for the USPS services Fulfillment asks for by another
@@ -27,6 +28,18 @@ impl Order {
     /// None for one the incumbent refuses before it asks for anything, or one that
     /// lacks what the incumbent always stores.
     pub fn read(reference: &str, request: &Value) -> Option<Self> {
+        let reference = Some(reference).filter(|reference| !reference.is_empty())?;
+        Self::of(json!({ "reference": reference }), request)
+    }
+
+    /// Reads a request to know its price alone (`QuoteUspsLabelRequest`). It has no reference, so that no later
+    /// look for a label finds it.
+    pub fn quoted(request: &Value) -> Option<Self> {
+        Self::of(json!({}), request)
+    }
+
+    /// A request for a shipment that says this already.
+    fn of(mut shipment: Value, request: &Value) -> Option<Self> {
         let package = request.get("package")?;
         let mut parcel = json!({
             "length": size(package, "lengthInches")?,
@@ -46,18 +59,40 @@ impl Order {
         if request.get("deliveryConfirmation").and_then(Value::as_str) == Some("signature") {
             options["delivery_confirmation"] = "SIGNATURE".into();
         }
+        shipment["to_address"] = party(request.get("recipient")?)?;
+        shipment["from_address"] = party(request.get("sender")?)?;
+        shipment["parcel"] = parcel;
+        shipment["options"] = options;
         Some(Self {
-            shipment: json!({
-                "reference": Some(reference).filter(|reference| !reference.is_empty())?,
-                "to_address": party(request.get("recipient")?)?,
-                "from_address": party(request.get("sender")?)?,
-                "parcel": parcel,
-                "options": options,
-            }),
-            service: service(required(request, "serviceLevel")?),
-            asked: request.get("serviceLevel")?.as_str()?.to_owned(),
+            shipment,
+            service: service(given(request, "serviceLevel")??),
+            asked: given(request, "serviceLevel")??.to_owned(),
             insurance: given(request, "insuranceAmount")?.map(str::to_owned),
         })
+    }
+
+    /// Why a stored request is not read: the first size that is not greater than zero, as the
+    /// incumbent names it, or that it is incomplete.
+    pub fn unread(request: &Value) -> Refusal {
+        let mut sizes = ["length", "width", "height", "weight"].into_iter();
+        let fields = [
+            "lengthInches",
+            "widthInches",
+            "heightInches",
+            "weightOunces",
+        ];
+        let mut fields = fields.into_iter();
+        let addressed = ["recipient", "sender"].map(|side| request.get(side).and_then(party));
+        let package = request.get("package").filter(|of| of.is_object());
+        let wrong = package.filter(|_| addressed.iter().all(Option::is_some));
+        let wrong = wrong.and_then(|package| {
+            let is_wrong = |field: &str| size(package, field).is_none();
+            sizes.find(|_| fields.next().is_some_and(is_wrong))
+        });
+        match wrong {
+            Some(size) => Refusal::unfit(format!("Package {size} must be greater than zero.")),
+            None => Refusal::unread(),
+        }
     }
 
     /// The rate for the service asked for, among those of a new shipment, or what the
@@ -90,6 +125,17 @@ impl Order {
     }
 }
 
+/// The USPS rate of a shipment for a service by any of its names.
+pub(crate) fn rate_for<'a>(shipment: &'a Value, asked: &str) -> Option<&'a Value> {
+    let service = service(asked);
+    let is = |rate: &Value, field: &str, name: &str| {
+        let text = rate.get(field).and_then(Value::as_str);
+        text.is_some_and(|text| text.to_lowercase() == name)
+    };
+    let mut rates = shipment.get("rates")?.as_array()?.iter();
+    rates.find(|rate| is(rate, "carrier", "usps") && is(rate, "service", &service))
+}
+
 /// `isInsuredAsAsked`
 pub(crate) fn insured(asked: &str, shipment: &Value) -> bool {
     covers(asked, shipment.get("insurance").and_then(Value::as_str))
@@ -97,7 +143,7 @@ pub(crate) fn insured(asked: &str, shipment: &Value) -> bool {
 
 /// `uspsService`
 fn service(asked: &str) -> String {
-    let asked = asked.to_lowercase();
+    let asked = trim(asked).to_lowercase();
     let known = SERVICES.iter().find(|(name, _)| *name == asked);
     known.map_or(asked, |(_, name)| (*name).to_owned())
 }
