@@ -63,6 +63,7 @@ mod holds;
 mod incumbent_tests;
 mod jobs;
 mod kept;
+mod memberships;
 mod notice;
 mod onboarding;
 mod operations;
@@ -81,6 +82,7 @@ mod seller;
 mod setup;
 mod signals;
 mod status;
+mod support_holds;
 mod wallet;
 mod webhook;
 

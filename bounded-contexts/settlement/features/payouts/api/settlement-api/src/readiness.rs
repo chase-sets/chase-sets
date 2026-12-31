@@ -147,7 +147,7 @@ impl Readiness {
     }
 
     /// `createEmptyPayoutReadiness`
-    fn none(account: &str) -> Self {
+    pub fn none(account: &str) -> Self {
         Self(json!({
             "account_id": account,
             "status": "not-started",

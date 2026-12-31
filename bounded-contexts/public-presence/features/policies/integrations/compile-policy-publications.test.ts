@@ -613,9 +613,10 @@ describe("public policy corpus compiler", () => {
     // Re-derived for the moved Wallet Adjustment citations and the review note that an approver's own account is
     // refused too, once each approver approves in their own session.
     // Re-derived for citing the Stripe charge, the transfer and the seller's fees by name instead of by line.
+    // Re-derived for the review note that every account of an operator is refused, not only the signed-in one.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:e6bc40d825654cb481a13850f6aab5040c68f3bffd6e39ac536dbc6c0adebdac");
+    ).toBe("sha256:31e427afe1403927cb8f937875c19ca207a13ef04f2b490066b53039cc38e7fd");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

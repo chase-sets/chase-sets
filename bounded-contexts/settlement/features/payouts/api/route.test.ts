@@ -200,6 +200,8 @@ describe("settlement payout routes", () => {
       body: JSON.stringify({
         amount: "12.50",
         note: "Weekly payout",
+        // An old client may still send this. Nothing reads it.
+        sensitiveActionToken: "synthetic",
       }),
       headers: { "Content-Type": "application/json" },
     });
@@ -222,10 +224,27 @@ describe("settlement payout routes", () => {
         amount: "12.50",
         destinationReference: null,
         note: "Weekly payout",
-        sensitiveActionToken: null,
       },
       context,
     );
+  });
+
+  it("tells a request inside the waiting time when it can be made", async () => {
+    const message =
+      "Your payout destination changed recently. You can request a payout once the waiting period ends.";
+    const requestPayout = vi.fn(async () => {
+      throw new Error(message);
+    });
+    const app = createAuthenticatedApp({ requestPayout }, ["payouts.request"]);
+
+    const response = await app.request("/payouts", {
+      method: "POST",
+      body: JSON.stringify({ amount: "12.50", sensitiveActionToken: "synthetic" }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: { code: "step_up_required", message } });
   });
 
   it("returns a support-safe payout snapshot when provider submission fails", async () => {
