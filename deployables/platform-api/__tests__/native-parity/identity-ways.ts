@@ -52,9 +52,9 @@ const made = (person: string, isProven: boolean): Step => {
 };
 
 const ways = (person: string) => `${users}/${person}/auth-methods`;
-const add = (bench: Bench, person: string, authMethod: string, caller = staff) =>
+const add = (bench: Bench, person: string, authMethod: string, caller: CallerName = staff) =>
   does(bench, ways(person), { authMethod }, caller);
-const drop = (bench: Bench, person: string, way: string, caller = staff) =>
+const drop = (bench: Bench, person: string, way: string, caller: CallerName = staff) =>
   does(bench, `${ways(person)}/${way}`, undefined, caller, "DELETE");
 const active = (version: number, stored: number) => ({ version, is: "active", stored });
 
