@@ -52,6 +52,31 @@ describe("refresh workspace test duration hints", () => {
     });
   });
 
+  it("refreshes a script that ran in every workspace, adds its new suites and keeps a script that did not", () => {
+    const db = (workspace, actualDurationMs) => ({ ...task(workspace, actualDurationMs), script: "test:db" });
+    const hint = (workspace, script, estimatedDurationSeconds) => ({ workspace, script, estimatedDurationSeconds });
+    const before = {
+      ...registry,
+      entries: [
+        ...registry.entries,
+        hint("@chase-sets/catalog", "test:db", 657),
+        hint("@chase-sets/inventory", "test:db", 284),
+      ],
+    };
+    const summaries = [
+      summary([task("@chase-sets/catalog", 1_000)]),
+      summary([db("@chase-sets/inventory", 656_000), db("@chase-sets/authenticity", 4_000)]),
+      summary([db("@chase-sets/catalog", 982_000)]),
+    ];
+
+    expect(refreshDurationHints(before, summaries).entries).toEqual([
+      ...registry.entries,
+      hint("@chase-sets/authenticity", "test:db", 4),
+      hint("@chase-sets/catalog", "test:db", 982),
+      hint("@chase-sets/inventory", "test:db", 656),
+    ]);
+  });
+
   it("refuses a run that skipped, failed or repeated a workspace", () => {
     const catalog = task("@chase-sets/catalog", 1);
     const channels = task("@chase-sets/channels", 1);

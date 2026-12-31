@@ -1,7 +1,12 @@
+import { isSyntheticAuthSessionId } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { sessionRoutes } from "../../features/sessions/api/route";
 import { revokeSession, type AuthServices } from "../runtime-support/services";
-import { resolveActorFromRequest, resolveAdminActorFromRequest } from "../runtime-support/runtime";
+import {
+  resolveActorFromRequest,
+  resolveAdminActorFromRequest,
+  resolveOwnSessionToEnd,
+} from "../runtime-support/runtime";
 import { createPermissionGuard, getRequiredContext, type AuthApiApp } from "./support";
 
 export function registerSessionApiRoutes(app: AuthApiApp, services: AuthServices) {
@@ -44,17 +49,20 @@ export function registerSessionApiRoutes(app: AuthApiApp, services: AuthServices
   });
 
   app.post("/sign-out", async (c) => {
+    // An agent and a guest at checkout act without a Session of their own. A Session whose person can no longer act
+    // resolves to no actor, and still ends.
     const actor = c.var.actor;
-    if (!actor) {
+    let session = null;
+    if (actor && !isSyntheticAuthSessionId(actor.sessionId)) {
+      session = { sessionId: actor.sessionId, context: getRequiredContext(c) };
+    } else if (!actor?.agentGrant) {
+      session = await resolveOwnSessionToEnd(services, c.req.raw);
+    }
+    if (!session) {
       return c.json({ error: t("auth.support.apiSupport.sessionRoutes.authentication.required.2") }, 401);
     }
 
-    const result = await revokeSession(services, {
-      sessionId: actor.sessionId,
-      context: getRequiredContext(c),
-    });
-
-    return c.json(result);
+    return c.json(await revokeSession(services, session));
   });
 
   const securityManageGuard = createPermissionGuard("security.manage");

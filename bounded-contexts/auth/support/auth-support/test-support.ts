@@ -13,6 +13,7 @@ export function createAuthSessionEpochsFake(db: AuthServices["db"]): AuthSession
     },
     enrollOnClient: async () => undefined,
     settleClosure: async () => undefined,
+    closeEndedSession: async () => true,
   };
 }
 
@@ -30,6 +31,8 @@ export const signInEvidenceFake = {
     write: (db: AuthServices["db"]) => Promise<Result>,
   ) => write(pool),
   SignInEndedError: class extends Error {},
+  requireLiveSession: async () => undefined,
+  stopOtherSignIns: async () => undefined,
 };
 
 const attemptsMade = new Map<string, { attempts: number; resetsAt: number }>();

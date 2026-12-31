@@ -72,6 +72,7 @@ import type { OverrideSupportRemedyEffectCommand, RecordSupportRemedyEffectComma
 import type {
   ApproveSupportRemedyCommand,
   ProposeSupportRemedyCommand,
+  RemedyOperator,
   RequestSupportRemedyCorrectionCommand,
   RetrySupportRemedyEffectCommand,
 } from "../domain/remedy-approval";
@@ -435,6 +436,10 @@ export type SupportRequestServices = Readonly<{
     params: Omit<RecordSupportRemedyEffectCommand, "type"> & Readonly<{ supportRequestId: string }>,
     context: EventStoreContext,
   ) => Promise<{ supportRequestId: string; remedyId: string; version: number }>;
+  /** What releases the refund of the remedy a request was given, from the request itself. Null when it has no such remedy. */
+  getAuthorizedRefundTrigger: (
+    params: Readonly<{ supportRequestId: string; remedyId: string }>,
+  ) => Promise<string | null>;
   overrideRemedyEffect: (
     params: Omit<OverrideSupportRemedyEffectCommand, "type" | "actorAccountId" | "permissionUsed" | "overriddenAt"> &
       Readonly<{ supportRequestId: string; accountId: string }>,
@@ -538,7 +543,7 @@ export type SupportRequestServices = Readonly<{
   /** The remedy choices and actions the active policy offers this actor on a support request. */
   describeSupportRemedyOffer: (
     supportRequest: SupportRemedyOfferRequest,
-    actor: Readonly<{ accountId: string; permissions: readonly string[] }>,
+    actor: RemedyOperator & Readonly<{ permissions: readonly string[] }>,
   ) => Promise<SupportRemedyOffer>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
@@ -1834,6 +1839,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           type: "ProposeSupportRemedy",
           terms,
           proposedByAccountId: params.accountId as AccountId,
+          proposedByUserId: context.audit.performedByUserId,
           permissionUsed: platformRemedyCapabilities.propose,
           rationale: params.rationale,
           evidenceReferences: params.evidenceReferences,
@@ -1883,6 +1889,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         command: {
           type: "ApproveSupportRemedy",
           approvedByAccountId: params.accountId as AccountId,
+          approvedByUserId: context.audit.performedByUserId,
           permissionUsed,
           reasonCode: params.reasonCode,
           rationale: params.rationale,
@@ -1984,6 +1991,17 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         context,
       });
       return { supportRequestId: params.supportRequestId, remedyId: params.remedyId, version: result.version };
+    },
+    getAuthorizedRefundTrigger: async ({ supportRequestId, remedyId }) => {
+      const codec = createPassthroughDomainEventCodec<SupportRequestEvent>();
+      const history = await readCompleteStream(deps.eventStore, {
+        streamId: `support.support-request-${supportRequestId}`,
+      });
+      const { remedy } = history.reduce(
+        (state, event) => evolveSupportRequest(state, codec.decode(event)),
+        initialSupportRequestState,
+      );
+      return remedy?.remedyId === remedyId ? remedy.refundTrigger : null;
     },
     closeSupportRequest: async (params, context) => {
       await requireMutableSupportRequest(deps.db, params);

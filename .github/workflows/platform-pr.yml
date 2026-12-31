@@ -14,45 +14,16 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # A git transfer that receives nothing for two minutes aborts, and actions/checkout fetches again.
-  # The limit stays at 1 byte/s because a healthy fetch sends only short progress lines while the server prepares it.
-  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  # A git transfer that stays below 1 kB/s for two minutes aborts, and actions/checkout fetches again. A healthy
+  # one ends in about a minute at most. A lower limit misses a stalled server that still sends a few bytes.
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "120"
 
 jobs:
-  known-failure-guard:
-    name: Known Failure Guard
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Evaluate merge-group circuit hold
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_MERGE_GROUP_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
-        run: |
-          node ./scripts/release-health-merge-group-failure-signatures.mjs \
-            --command guard \
-            --lane merge-group \
-            --base-sha "${{ github.event.merge_group.base_sha }}" \
-            --candidate-sha "${{ github.event.merge_group.head_sha }}" \
-            --actor "${{ github.triggering_actor }}" \
-            --automatic false \
-            --enforcement "$DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT" \
-            --github-summary "$GITHUB_STEP_SUMMARY"
-
   change-scope:
     name: Change Scope
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Runs beside the Known Failure Guard. PR Required fails unless the guard passed, and
-    # every job with a secret, a write permission or an environment waits for the guard.
     outputs:
       affected_workspaces: ${{ steps.scope.outputs.affected_workspaces }}
       build: ${{ steps.scope.outputs.build }}
@@ -76,7 +47,6 @@ jobs:
       full_battery_required: ${{ steps.gate-plan.outputs.full_battery_required }}
       targeted_heavy_required: ${{ steps.gate-plan.outputs.targeted_heavy_required }}
       targeted_heavy_reason: ${{ steps.gate-plan.outputs.targeted_heavy_reason }}
-      known_failure_guard_required: ${{ steps.gate-plan.outputs.known_failure_guard_required }}
       change_scope_required: ${{ steps.gate-plan.outputs.change_scope_required }}
       static_required: ${{ steps.gate-plan.outputs.static_required }}
       typecheck_required: ${{ steps.gate-plan.outputs.typecheck_required }}
@@ -300,14 +270,6 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: native-crates-v1-${{ runner.os }}-${{ hashFiles('bounded-contexts/**/Cargo.lock', 'infrastructure/**/Cargo.lock') }}
-          restore-keys: native-crates-v1-${{ runner.os }}-
-
       - name: Test the selected native crates
         timeout-minutes: 40
         env:
@@ -356,7 +318,7 @@ jobs:
       fail-fast: false
       matrix:
         # Only an explicit negative selection omits the independent proof.
-        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other-1","other-2"]' || '["api","other-1","other-2","discovery-parity"]') }}
+        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other-1","other-2","other-3"]' || '["api","other-1","other-2","other-3","discovery-parity"]') }}
     services:
       postgres:
         image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
@@ -383,7 +345,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       # API keeps two workers on its own database. Every other workspace runs
-      # on one of two shards, three at a time, each shard with its own database.
+      # on one of three shards, three at a time, each shard with its own database.
       DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -441,8 +403,9 @@ jobs:
           set -euo pipefail
           case "$DB_WORKSPACE_GROUP" in
             api) selection=(--db-workspace-group=api --command-timeout-ms=600000) ;;
-            other-1) selection=(--db-workspace-group=other --shard=1/2 --command-timeout-ms=900000) ;;
-            other-2) selection=(--db-workspace-group=other --shard=2/2 --command-timeout-ms=900000) ;;
+            other-1) selection=(--db-workspace-group=other --shard=1/3 --command-timeout-ms=900000) ;;
+            other-2) selection=(--db-workspace-group=other --shard=2/3 --command-timeout-ms=900000) ;;
+            other-3) selection=(--db-workspace-group=other --shard=3/3 --command-timeout-ms=900000) ;;
             *)
               echo "Unknown DB workspace group: $DB_WORKSPACE_GROUP" >&2
               exit 1
@@ -637,16 +600,17 @@ jobs:
         run: cargo build --locked -p corten-pilot-marketplace
 
       # The worker runs the native Discovery category and search host, as staging and production do.
-      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
       - name: Rust version for the host cache key
         id: rust
         run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+          restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Build the native Discovery host
         timeout-minutes: 25
@@ -758,16 +722,17 @@ jobs:
         run: cargo build --locked -p corten-pilot-admin
 
       # The worker runs the native Discovery category and search host, as staging and production do.
-      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
       - name: Rust version for the host cache key
         id: rust
         run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+          restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Build the native Discovery host
         timeout-minutes: 25
@@ -893,16 +858,17 @@ jobs:
         run: cargo build --locked -p corten-pilot-public
 
       # The worker runs the native Discovery category and search host, as staging and production do.
-      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
       - name: Rust version for the host cache key
         id: rust
         run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+          restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Build the native Discovery host
         timeout-minutes: 25
@@ -1134,13 +1100,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Merge groups push this image, so the Known Failure Guard must pass first. It is skipped on PRs.
-    needs:
-      - known-failure-guard
-      - change-scope
+    needs: change-scope
     if: >
       !cancelled() &&
-      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.docker_image_required == 'true'
     outputs:
@@ -1149,6 +1111,8 @@ jobs:
     env:
       DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: chase-sets
       PLATFORM_IMAGE_REPOSITORY: chase-sets-platform
+      # Compiles the native hosts unoptimised, which is much faster. Such an image is never pushed.
+      NATIVE_HOST_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         env:
@@ -1182,8 +1146,8 @@ jobs:
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/native-hosts
-          key: native-hosts-v1-${{ github.sha }}
-          restore-keys: native-hosts-v1-
+          key: native-hosts-checks-v1-${{ github.sha }}
+          restore-keys: native-hosts-checks-v1-
 
       - name: Build runtime image
         env:
@@ -1193,6 +1157,7 @@ jobs:
           docker buildx build \
             --pull \
             --cache-from "type=local,src=${RUNNER_TEMP}/native-hosts" \
+            --build-arg "NATIVE_HOST_OPT_LEVEL=${NATIVE_HOST_OPT_LEVEL}" \
             --load \
             --tag chase-sets-platform:pr-validation \
             .
@@ -1209,8 +1174,8 @@ jobs:
       - name: Push boot-smoked merge-group image
         id: push
         # Skipped while the repository has no registry secret. A release promotes the image this pushes, so
-        # before enabling it, build without the native host cache above or decide to trust that cache.
-        if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != ''
+        # it also needs optimised hosts, which come from main's cache for previews or compile here.
+        if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN != '' && env.NATIVE_HOST_OPT_LEVEL == ''
         env:
           DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           PLATFORM_IMAGE: chase-sets-platform:pr-validation
@@ -1250,9 +1215,9 @@ jobs:
       - name: Report skipped merge-group image push
         env:
           DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        if: github.event_name == 'merge_group' && env.DIGITALOCEAN_REGISTRY_TOKEN == ''
+        if: github.event_name == 'merge_group' && (env.DIGITALOCEAN_REGISTRY_TOKEN == '' || env.NATIVE_HOST_OPT_LEVEL != '')
         run: |
-          echo "DigitalOcean registry credentials are unavailable for this merge_group run; build and boot smoke still validated the image."
+          echo "This merge_group run has no registry credentials or built unoptimised hosts; build and boot smoke still validated the image."
 
   workflow-lint:
     name: Workflow Lint
@@ -1574,6 +1539,10 @@ jobs:
     name: Deploy Preview and Smoke
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # The static guards and Terraform plans must pass before anything is deployed. The type, unit,
+    # database, browser and image checks run beside this job: it builds its own image and uses
+    # nothing they produce. PR Required holds the merge on all of them. `!cancelled()`, so a
+    # superseded run stops here instead of holding the newer run's preview lock.
     # Share only the mutation lock with single-preview cleanup. The workflow
     # concurrency above still supersedes obsolete PR runs.
     concurrency:
@@ -1581,40 +1550,20 @@ jobs:
       cancel-in-progress: false
       queue: max
     if: >
-      always() &&
-      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
+      !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
        (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
-      (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
-      (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.db_tests_required != 'true' ||
-       needs['db-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.e2e_tests_required != 'true' ||
-       needs['e2e-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.build_required != 'true' ||
-       needs.build.result == 'success') &&
-      (needs['change-scope'].outputs.docker_image_required != 'true' ||
-       needs['docker-image'].result == 'success') &&
-      (needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') &&
       (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||
        (needs['terraform-preview-plan'].result == 'success' &&
         needs['terraform-staging-plan'].result == 'success' &&
         needs['terraform-production-plan'].result == 'success'))
     environment: preview
     needs:
-      - known-failure-guard
       - change-scope
       - static-source
       - static
-      - typecheck
-      - unit-tests
-      - db-tests
-      - e2e-tests
-      - build
-      - docker-image
-      - workflow-lint
       - terraform-preview-plan
       - terraform-staging-plan
       - terraform-production-plan
@@ -1709,6 +1658,13 @@ jobs:
         if: steps.buildx.outcome == 'failure'
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+
+      # Main saves this folder (native-host-image-cache.yml). Without it, both hosts compile here.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/native-hosts
+          key: native-hosts-v1-${{ github.sha }}
+          restore-keys: native-hosts-v1-
 
       - name: Build and push platform image
         id: image
@@ -1969,13 +1925,16 @@ jobs:
             echo "Keeping preview: review requested or current PR and labels not confirmed."
           fi
 
-      # Same lock and namespace reset for both cases. Failed installs can leave a
-      # Pending Postgres hook; a successful unlabelled smoke needs no review URL.
+      # Same lock and namespace reset for every case. Failed installs can leave a
+      # Pending Postgres hook; a successful unlabelled smoke needs no review URL, and
+      # an unlabelled run cancelled after its deploy would only hold node memory.
       - name: Release disposable preview namespace
         id: preview_release
         if: >-
           always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' ||
-          (success() && steps.smoke_retention.outputs.release == 'true'))
+          (success() && steps.smoke_retention.outputs.release == 'true') ||
+          (cancelled() && steps.preview_deploy.outcome == 'success' && needs['change-scope'].outputs.gate_plan_json != '' &&
+          !contains(fromJSON(needs['change-scope'].outputs.gate_plan_json).labels, 'preview')))
         continue-on-error: ${{ steps.smoke_retention.outputs.release == 'true' }}
         timeout-minutes: 6
         env:
@@ -2039,7 +1998,6 @@ jobs:
     timeout-minutes: 5
     if: always()
     needs:
-      - known-failure-guard
       - change-scope
       - static-source
       - static
@@ -2096,7 +2054,6 @@ jobs:
             fi
           }
 
-          require_job "Known Failure Guard" "${{ needs['known-failure-guard'].result }}" "${{ needs['change-scope'].outputs.known_failure_guard_required }}"
           require_job "Change Scope" "${{ needs['change-scope'].result }}" "${{ needs['change-scope'].outputs.change_scope_required }}"
           require_job "Static Source Checks" "${{ needs['static-source'].result }}" "${{ needs['change-scope'].outputs.static_required }}"
           require_job "Static Checks" "${{ needs.static.result }}" "${{ needs['change-scope'].outputs.static_required }}"

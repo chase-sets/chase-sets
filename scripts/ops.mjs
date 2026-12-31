@@ -205,7 +205,7 @@ export const SUBCOMMANDS = {
   },
   "release-health:flake-digest": {
     script: "release-health-flake-digest.mjs",
-    description: "Weekly CI flake digest from GitHub Actions retry telemetry.",
+    description: "Daily CI flake digest from GitHub Actions retry telemetry.",
   },
   "release-health:db-duration-drift": {
     script: "release-health-db-duration-drift.mjs",
@@ -217,7 +217,7 @@ export const SUBCOMMANDS = {
   },
   "release-health:merge-group-failure-signatures": {
     script: "release-health-merge-group-failure-signatures.mjs",
-    description: "Evaluate delivery failure signatures, canonical circuit issues, and lane holds.",
+    description: "Evaluate delivery failure signatures and canonical circuit issues.",
   },
   "release-health:queue-posture": {
     script: "release-health-queue-posture.mjs",

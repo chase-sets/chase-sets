@@ -1512,7 +1512,8 @@ async fn every_page_of_a_list_is_asked_for_as_the_incumbent_asks() {
         assert!(request.starts_with(&line), "{request}");
         assert!(request.contains("\r\nauthorization: Bearer synthetic-token\r\n"));
         assert!(request.contains("\r\naccept: application/json\r\n"));
-        assert!(!request.contains("language"));
+        assert!(request.contains("\r\naccept-language: en-US\r\n"));
+        assert!(!request.contains("content-language"));
     }
 }
 
@@ -1760,6 +1761,8 @@ mod job {
                 STORE,
                 &TOTALS.replace("$2::text::jsonb", "$2::jsonb"),
                 UNRECORDED,
+                UNTOLD,
+                TOLD,
                 &MOVE.replace("$6::text::jsonb", "$6::jsonb"),
                 SOON,
             ],
@@ -1769,6 +1772,14 @@ mod job {
             &[
                 "planEbayOrderLine(line, managed.get(line.listingId)!, prior?.line ?? null, prior?.givenUp);",
                 "plan.detail, plan.cancelled, plan.checked, ],",
+            ],
+        );
+        // A cancellation is told of after the sales, and settled once Inventory has it.
+        found(
+            &flat(RUNTIME_TS),
+            &[
+                "await record(job, sale).catch((error: unknown) => failures.push(error)); for (const line of await readUntoldEbayCancellations(deps.db, job.connectionId)) await cancel(job, line).catch((error: unknown) => failures.push(error));",
+                "await deps.channelSaleCanceller({ accountId: job.accountId, saleKey: ebayOrderSaleKey(job.environment, job.bindingId, line), }); await withPgTransaction(deps.db, (db) => settleCancelledEbaySale(db, job, line));",
             ],
         );
         found(&flat(TARGET_TS), &[TARGET]);
@@ -1893,10 +1904,18 @@ mod job {
             format!("carryUpToDays: {CARRY_UP_TO},"),
             "const day = 86_400_000;".into(),
             "retryRefusedMs: day / 4,".into(),
+            "stockGoneMarginMs: 10 * 60_000,".into(),
         ] {
             assert!(stock.contains(&rule), "{rule}");
         }
         assert_eq!(RETRY_REFUSED, 86_400.0 / 4.0);
+        assert_eq!(STOCK_GONE_MARGIN, 10.0 * 60.0);
+        found(
+            &flat(LISTINGS_TS),
+            &[
+                "[environment, ebayStockChecks.retryRefusedMs / 1000, ebayStockChecks.stockGoneMarginMs / 1000],",
+            ],
+        );
         assert_eq!(shipments::TELLING, Duration::from_secs(20));
         // A shipment claimed last still has its whole time with eBay.
         assert_eq!(CLAIMED + shipments::TELLING, ASKED);

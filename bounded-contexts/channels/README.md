@@ -391,6 +391,8 @@ An indexed strict decoder joins the TCGplayer SKU component of active Links befo
 target validation. Connector gaps never write reconciliation findings or health.
 Order-scoped Channel Action contributions preserve other order, manual and health
 work. Backdated sales and cancellations stay open until the seller answers them.
+A cancellation leaves stock alone and tells Inventory once per recorded sale, for
+the quantity of the Listing it sold from.
 The connection page lists each open order with its items and the reason. The seller
 answers per order: `handled` leaves its stock to them, and `record` records a sale
 made while stock was being read. An answered issue does not open again, and an
@@ -732,6 +734,8 @@ These TCGplayer records stay:
     it, listed under `ended` while it is still for sale here, and put back only by the
     seller. One that is up again under another number holds its item back from new
     listings until the seller's next listing check.
+    `channels.listing-recheck` looks the other way: once a day it composes each connection's
+    listings again and queues only what differs from what was last wanted. It is off by default.
 11. Seller, health, and operator holds block outbound provider work only;
     eligible active/paused inline reconciliation still acquires bounded sales
     through the existing recorder. Its held completion is non-clean, retains

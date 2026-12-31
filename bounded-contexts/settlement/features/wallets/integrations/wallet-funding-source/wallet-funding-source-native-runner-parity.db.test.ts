@@ -30,6 +30,11 @@ import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as settlementModule } from "../../../../index";
+import {
+  applyKeptWalletFundingFacts,
+  createKeptWalletFundingFactStore,
+  walletFundingRefundHoldOption,
+} from "./wallet-funding-source-projection";
 
 const name = "settlement_wallet_funding_source_runner_parity";
 const projectionName = "settlement-wallet-funding-source-projection";
@@ -153,17 +158,27 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO settlement_wallet_funding_source_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO settlement_wallet_funding_source_target_writer`);
   await control.query(
-    "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO settlement_wallet_funding_source_lease_writer",
+    `GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO settlement_wallet_funding_source_lease_writer;
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO settlement_wallet_funding_source_lease_writer`,
   );
   return { source, native, control, inc, otherControl, passwords };
 }
 
 /** What stands against a failed refund, which the incumbent asks Payments. */
 const standings = new Map<string, "contradicted" | "unverified" | null>();
+/** What the native runner records when Payments cannot be asked. The incumbent records what its read failed with. */
+const unasked = "A failed refund is not returned to the balance while Payments cannot be asked.";
+/** What it records when the account could not be settled at all. */
+const unsettled =
+  "The kept facts of this account could not be settled, because a stored record or the database refused it.";
+let paymentsAnswers = true;
 const services = (target: PgTransactionalPool) =>
   settlementModule.createServices(createProjectionAwarePool(target), {
     walletFundingRefundAttention: {
-      refundSettlementHold: async (funding: string, refund: string) => standings.get(funding + " " + refund) ?? null,
+      refundSettlementHold: async (funding: string, refund: string) => {
+        if (!paymentsAnswers) throw new Error(unasked);
+        return standings.get(funding + " " + refund) ?? null;
+      },
     } as never,
   });
 
@@ -310,7 +325,13 @@ async function generation(db: PgQueryable) {
 // the pass's own.
 async function kept(db: PgQueryable) {
   return (
-    await db.query<{ funding_id: string; event_type: string; held_reason: string | null; attempt_count: number }>(
+    await db.query<{
+      funding_id: string;
+      event_type: string;
+      held_reason: string | null;
+      attempt_count: number;
+      last_failure_reason: string | null;
+    }>(
       `SELECT event_id,event_type,account_id,funding_id,event_data::text AS event_data,event_context::text AS event_context,
         held_reason,attempt_count,operator_user_id,last_failure_reason,
         CASE WHEN next_attempt_at<=now() THEN 'due' ELSE ceil(extract(epoch FROM next_attempt_at-now())/60)::text END AS minutes,
@@ -327,7 +348,7 @@ async function actions(db: PgQueryable) {
   ).rows;
 }
 
-type ProbeInput = { prepaid?: boolean; step?: "recover" | "rebuild"; retry?: string; wakes?: true };
+type ProbeInput = { prepaid?: boolean; step?: "recover" | "rebuild" | "scheduled"; retry?: string; wakes?: true };
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -505,8 +526,7 @@ it.skipIf(!config)(
           ...data,
         });
       // The native side finds it in the funding's stream; the incumbent asks Payments.
-      const paidReport = async (id: string, says: "contradicted" | "unverified" | null) => {
-        const refundId = "wfr_" + id;
+      const paidReport = async (id: string, says: "contradicted" | "unverified" | null, refundId = "wfr_" + id) => {
         if (says === "contradicted")
           await appendFact(id, "refund-attention-recorded", {
             reason: "refund_terminal_outcome_conflict",
@@ -933,6 +953,172 @@ it.skipIf(!config)(
         note("q-late-incumbent", await retryIncumbent("o1"));
         await parity();
         console.info("q: the wallet's throws quarantine the same fundings; a retry appends");
+
+        // Settlement's payout job applies what is kept as well, for a hundred accounts a
+        // pass and with nothing arriving. While it is off it does nothing.
+        const scheduled = async (label: string) => {
+          note(label, await probe({ step: "scheduled" }));
+          const own = services(inc);
+          const { applied, held, failed } = await applyKeptWalletFundingFacts(
+            own.wallets,
+            createKeptWalletFundingFactStore(own.db),
+            { limit: 100, ...walletFundingRefundHoldOption(own.walletFundingRefundAttention) },
+          );
+          note(label + "-incumbent", `${applied} applied ${held} held ${failed} failed`);
+          await parity();
+        };
+        for (const db of targets) await reposition(db);
+        prepaid(false);
+        await captured("v1");
+        await disputed("v1");
+        await captured("x1");
+        await refunded("x1");
+        await captured("y1");
+        await refundFailed("y1");
+        await captured("y2");
+        await paidReport("y1", "unverified");
+        await captured("z1");
+        await refundFailed("z1");
+        await captured("z2");
+        await paidReport("z1", "contradicted");
+        await captured("t1");
+        await captured("t1", { requestedAmount: "12.00", grossAmount: "12.89" });
+        await captured("t2");
+        await both("p-kept");
+        const waiting = await kept(native);
+        await news();
+        await scheduled("p-off");
+        expect(await news()).toEqual([]);
+        expect(await kept(native)).toEqual(waiting);
+        prepaid(true);
+        await scheduled("p-on");
+        note("p-on-news", (await news()).join(", "));
+        note("p-on-kept", (await aside()).slice(-8).join(", "));
+        // None of them is due.
+        await scheduled("p-again");
+        // Payments cannot be asked, so the failed refund waits longer: it refuses the read,
+        // and then the session.
+        const reader = roles[0];
+        for (const [label, off, on] of [
+          [
+            "p-unasked",
+            `REVOKE SELECT ON event_store_events FROM ${reader}`,
+            `GRANT SELECT ON event_store_events TO ${reader}`,
+          ],
+          ["p-unopened", `ALTER ROLE ${reader} NOLOGIN`, `ALTER ROLE ${reader} LOGIN`],
+        ] as const) {
+          await due(true);
+          paymentsAnswers = false;
+          await source.query(off);
+          await scheduled(label);
+          paymentsAnswers = true;
+          await source.query(on);
+          expect((await kept(native)).map((row) => row.last_failure_reason)).toContain(unasked);
+          expect(await news()).toEqual([]);
+        }
+        await due(true);
+        await paidReport("y1", null);
+        await scheduled("p-checked");
+        note("p-checked-news", (await news()).join(", "));
+        await due(false);
+
+        // A second refund of the same funding fails after the native pass asked Payments, and
+        // Payments has it on record that this one was paid. The pass asks again and holds it.
+        prepaid(false);
+        await captured("g1");
+        await refundFailed("g1");
+        await both("p-late-kept");
+        prepaid(true);
+        await news();
+        const [history, facts] = await Promise.all([source.connect(), native.connect()]);
+        const blocked = async (schema: string, table: string) => {
+          await vi.waitFor(
+            async () => {
+              const { rows } = await pools.admin.query(
+                "SELECT FROM pg_locks WHERE NOT granted AND relation=($1||'.'||$2)::regclass",
+                [schema, table],
+              );
+              expect(rows).toHaveLength(1);
+            },
+            { timeout: 7_000, interval: 20 },
+          );
+        };
+        const keptTable = "settlement_wallet_funding_kept_facts";
+        let pass: Promise<string> | undefined;
+        try {
+          await history.query("BEGIN");
+          await history.query("LOCK TABLE event_store_events IN ACCESS EXCLUSIVE MODE");
+          pass = probe({ step: "scheduled" });
+          pass.catch(() => undefined);
+          await blocked(schemas[0], "event_store_events");
+          await facts.query("BEGIN");
+          await facts.query(`LOCK TABLE ${keptTable} IN ACCESS EXCLUSIVE MODE`);
+          await history.query("COMMIT");
+          await blocked(schemas[1], keptTable);
+          await paidReport("g1", "contradicted", "wfr_g1_later");
+          await refundFailed("g1", "1.00", { refundId: "wfr_g1_later" });
+          const { rows: later } = await source.query<{ event_id: string; payload: unknown }>(
+            "SELECT event_id,payload FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version DESC LIMIT 1",
+            [fundingStream("g1")],
+          );
+          for (const db of [facts, inc])
+            await createKeptWalletFundingFactStore(db).keep({
+              eventId: later[0]!.event_id,
+              eventType: eventTypes[2],
+              accountId: "acc_g",
+              fundingId: "wfp_g1",
+              data: later[0]!.payload,
+              context: context(),
+            } as never);
+          await facts.query("COMMIT");
+          note("p-late", await pass);
+        } finally {
+          for (const client of [history, facts]) {
+            await client.query("ROLLBACK");
+            client.release();
+          }
+          await pass?.catch(() => undefined);
+        }
+        await scheduled("p-late-again");
+        note("p-late-news", (await news()).join(", "));
+        expect((await aside()).at(-1)).toBe("g1 refund-failed refund-failure-contradicted");
+        await due(false);
+
+        // A stored fact that this runner cannot read stops only its account, which waits
+        // like any other that failed. When not even that can be written, it is named.
+        await native.query(
+          `INSERT INTO ${keptTable} (event_id,event_type,account_id,funding_id,event_data,event_context)
+            VALUES ('evt_unreadable',$1,'acc_unreadable','wfp_unreadable','{}',$2)`,
+          [eventTypes[0], JSON.stringify(context())],
+        );
+        await native.query(`CREATE FUNCTION refuse_update() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+          CREATE TRIGGER refuse_update BEFORE UPDATE ON ${keptTable} FOR EACH ROW EXECUTE FUNCTION refuse_update()`);
+        note("p-unwritten", await probe({ step: "scheduled" }));
+        expect((await kept(native)).at(-1)).toMatchObject({ attempt_count: 0, last_failure_reason: null });
+        await native.query(`DROP TRIGGER refuse_update ON ${keptTable}; DROP FUNCTION refuse_update()`);
+        note("p-unsettled", await probe({ step: "scheduled" }));
+        expect((await kept(native)).at(-1)).toMatchObject({
+          event_id: "evt_unreadable",
+          attempt_count: 1,
+          minutes: "1",
+          last_failure_reason: unsettled,
+          held_reason: null,
+        });
+        note("p-unsettled-again", await probe({ step: "scheduled" }));
+        await native.query(`DELETE FROM ${keptTable} WHERE event_id='evt_unreadable'`);
+        await parity();
+        // More accounts wait than one pass takes.
+        prepaid(false);
+        for (let i = 0; i < 102; i++)
+          await captured("l" + String(i), { accountId: "acc_lots_" + String(i).padStart(3, "0") });
+        await both("p-many");
+        await both("p-more");
+        prepaid(true);
+        await scheduled("p-first");
+        await scheduled("p-second");
+        expect((await news()).filter((line) => line.includes("prepaid-funded"))).toHaveLength(102);
+        console.info("p: kept facts are applied on a schedule");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count.
@@ -993,6 +1179,37 @@ it.skipIf(!config)(
         "q-retry-none=already resolved",
         "q-late=resolved",
         "q-late-incumbent=resolved",
+        "p-kept=applied 106 13",
+        "p-off=kept",
+        "p-off-incumbent=0 applied 0 held 0 failed",
+        // The native receipts count accounts, the incumbent's facts.
+        "p-on=kept 1 applied 2 held 2 waiting",
+        "p-on-incumbent=6 applied 3 held 2 failed",
+        "p-on-news=v opened, v prepaid-funded wfp_v1, v prepaid-dispute-lost-recorded wfp_v1, v prepaid-clawed-back wfp_v1, v ledger-entry-posted fee, v negative-balance-entered, y opened, y prepaid-funded wfp_y1, z opened, z prepaid-funded wfp_z1, z prepaid-funded wfp_z2, t opened, t prepaid-funded wfp_t1",
+        "p-on-kept=k3 captured waits, x1 captured refund-without-reservation, x1 refunded refund-without-reservation, y1 refund-failed failed 1, y2 captured waits, z1 refund-failed refund-failure-contradicted, t1 captured failed 1, t2 captured waits",
+        "p-again=kept",
+        "p-again-incumbent=0 applied 0 held 0 failed",
+        "p-unasked=kept 3 waiting",
+        "p-unasked-incumbent=0 applied 0 held 3 failed",
+        "p-unopened=kept 3 waiting",
+        "p-unopened-incumbent=0 applied 0 held 3 failed",
+        "p-checked=kept 1 applied 2 waiting",
+        "p-checked-incumbent=2 applied 0 held 2 failed",
+        "p-checked-news=y prepaid-refund-exception-recorded wfp_y1, y prepaid-funded wfp_y2",
+        "p-late-kept=applied 109 2",
+        "p-late=kept 1 held",
+        "p-late-again=kept",
+        "p-late-again-incumbent=2 applied 1 held 0 failed",
+        "p-late-news=g opened, g prepaid-funded wfp_g1, g prepaid-refund-exception-recorded wfp_g1",
+        "p-unwritten=kept 1 unavailable",
+        "p-unsettled=kept 1 waiting",
+        "p-unsettled-again=kept",
+        "p-many=applied 210 100",
+        "p-more=applied 213 3",
+        "p-first=kept 100 applied",
+        "p-first-incumbent=100 applied 0 held 0 failed",
+        "p-second=kept 2 applied",
+        "p-second-incumbent=2 applied 0 held 0 failed",
       ]);
     } finally {
       vi.unstubAllEnvs();

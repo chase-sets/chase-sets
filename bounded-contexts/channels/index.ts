@@ -9,6 +9,7 @@ import {
   createChannelsEbayListingStockRunners,
   createChannelsEbayListingPhotoRunners,
   createChannelsEbayListingComparisonRunners,
+  createChannelsListingRecheckRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
 } from "./support/runtime-support/worker-jobs";
@@ -203,6 +204,7 @@ import { createEbayListingPhotos, type DraftPhotoPort } from "./features/ebay-li
 import { ebayListingPhotoRetention } from "./features/ebay-listing-photos/read-model/retention-policy";
 import { ebayListingPhotoMigrations, requestPhotosWithCards } from "./features/ebay-listing-photos/read-model/store";
 import { createEbayOutsideChanges } from "./features/ebay-publication/api/outside-changes";
+import { createChannelListingRecheck } from "./features/listing-composition/api/listing-recheck";
 import {
   ebayListingLookMigrations,
   ebayListingLookRetentionExemptions,
@@ -233,6 +235,7 @@ import {
   channelConnectionSchemaSql,
 } from "./features/connections/read-model/schema";
 import type { RecordExternalChannelSale } from "@chase-sets/inventory/server";
+import type { ChannelSaleCanceller } from "./features/reconciliation/domain/contracts";
 import { createChannelReconciliationRuntime } from "./features/reconciliation/api/runtime";
 import { readPersistedClaimedState } from "./features/reconciliation/read-model/claimed";
 import { readReconciliationConnection } from "./features/reconciliation/read-model/source";
@@ -339,6 +342,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelCredentialCapabilities?: readonly ChannelCredentialCapabilityBinding[];
     marketplaceChannelInboundClamp?: MarketplaceChannelInboundClampCapability;
     channelSaleRecorder: RecordExternalChannelSale;
+    /** Hears of recorded sales whose channel cancelled the order; a host that reads channel orders has to supply it. */
+    channelSaleCanceller?: ChannelSaleCanceller;
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
     connectorOAuth?: ConnectorOAuthService;
     /** For a host that ends pairings but never serves an extension. */
@@ -362,6 +367,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     draftListingPhotos?: DraftPhotoPort;
     /** Compares managed eBay listings with Chase Sets; absent or false, none is looked at. */
     ebayListingComparisonEnabled?: boolean;
+    /** Checks every managed listing against what Chase Sets wants once a day; absent or false, none is looked at. */
+    channelListingRecheckEnabled?: boolean;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
     /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
@@ -440,6 +447,11 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       pool,
       wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "channels" }),
     });
+    const channelSaleCanceller: ChannelSaleCanceller =
+      ports.channelSaleCanceller ??
+      (async () => {
+        throw new Error("Cancelled channel sales require the typed Inventory channelSaleCanceller host port.");
+      });
     const connectionEpochs = createConnectionEpochs(pool, ports.connectionConsumers);
     const connectionStore = createConnectionPersistence(eventStore, connectionEpochs);
     const connectionHealth = createConnectionHealthRuntime({
@@ -650,6 +662,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       eventStore,
       ebayConnection,
       channelSaleRecorder: ports.channelSaleRecorder,
+      channelSaleCanceller,
       transport: ebayFetch,
     });
     const ebayOutsideChanges = createEbayOutsideChanges({
@@ -661,6 +674,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       enabled: ports.ebayListingComparisonEnabled ?? false,
       context: accountScopedWorkerContext,
       transport: ebayFetch,
+    });
+    const channelListingRecheck = createChannelListingRecheck({
+      db: pool,
+      listingComposition,
+      enabled: ports.channelListingRecheckEnabled ?? false,
+      context: accountScopedWorkerContext,
     });
     const ebayListingPhotos = createEbayListingPhotos({
       db: pool,
@@ -709,6 +728,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       }),
       ebayListingPhotos,
       ebayOutsideChanges,
+      channelListingRecheck,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,
@@ -759,6 +779,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         db: pool,
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         channelSaleRecorder: ports.channelSaleRecorder,
+        channelSaleCanceller,
         ...(ports.channelSkuReads ? { readStockCount: ports.channelSkuReads.stockCount } : {}),
         backdatingAttentionAfterMs: async () =>
           (await policies.resolvePolicy(channelReconciliationPolicy)).value.backdatingAttentionAfterMs,
@@ -904,6 +925,7 @@ export const module = {
     createChannelsEbayListingStockRunners,
     createChannelsEbayListingPhotoRunners,
     createChannelsEbayListingComparisonRunners,
+    createChannelsListingRecheckRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
   },

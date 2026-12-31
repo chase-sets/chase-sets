@@ -21,6 +21,7 @@ import {
   encodeCommitReceipt,
 } from "@chase-sets/http/responses";
 import * as journey from "../../features/invitation-acceptance/api/journey";
+import { invitationAttemptRollout } from "../../features/invitation-acceptance/api/rollout";
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
 import { WeakPasswordError } from "../../features/sign-in/domain/password-strength";
 import type { AuthServices, RegistrationAdmissionHostConfig } from "../runtime-support/services";
@@ -34,6 +35,11 @@ import {
 } from "../auth-support/same-site-path.test-support";
 import * as sameSitePaths from "../auth-support/same-site-path";
 import { attemptCountsFake, forgetAttempts, queuedEmails } from "../auth-support/test-support";
+
+// The route without an attempt is still there and tested here; the deployed setting has a test of its own below.
+vi.mock("../../features/invitation-acceptance/api/rollout", () => ({
+  invitationAttemptRollout: { active: true, requireAttempt: false },
+}));
 
 function invitationFreshWriteHeader(maxGlobalPosition: string): Record<string, string> {
   const receipt: FreshWriteReceipt = {
@@ -414,6 +420,22 @@ describe("invitation auth routes", () => {
       expect(await response.json()).toMatchObject({ error: { code: "invitation_attempt_ambiguous" } });
     } finally {
       accept.mockRestore();
+    }
+  });
+  it("answers an unknown attempt with the same body as a refused token", async () => {
+    const lookup = vi
+      .spyOn(journey, "lookupInvitationAttempt")
+      .mockResolvedValueOnce({ type: "ambiguous", attemptId: "01c9f50d-cb3e-42ac-a0a8-8b5f887a01ea" })
+      .mockRejectedValueOnce({ status: 403 });
+    try {
+      const app = buildApp(createServices());
+      for (let asked = 0; asked < 2; asked++) {
+        const response = await app.request("/invitations/acceptance-status", keyedRequest);
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toEqual({ type: "ambiguous" });
+      }
+    } finally {
+      lookup.mockRestore();
     }
   });
   it("F5 unexpected status faults carry a server failure signal without secrets", async () => {
@@ -830,6 +852,39 @@ describe("invitation auth routes", () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ status: publicStatus });
+  });
+
+  it("accepts an invitation only as one attempt, as deployed", async () => {
+    const deployed = await vi.importActual<typeof import("../../features/invitation-acceptance/api/rollout")>(
+      "../../features/invitation-acceptance/api/rollout",
+    );
+    Object.assign(invitationAttemptRollout, deployed.invitationAttemptRollout);
+    try {
+      const identityMutations = createIdentityMutations();
+      mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
+
+      const response = await buildApp(createServices()).request("/invitations/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.97" },
+        body: JSON.stringify({
+          invitationId: "ivt_no_attempt",
+          token: "invite_token",
+          password: "correct horse battery staple",
+        }),
+      });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: { code: "invitation_attempt_invalid", message: "Invitation acceptance attempt is required." },
+      });
+      expect(identityMutations.verifyInvitationAcceptanceToken).not.toHaveBeenCalled();
+      expect(identityMutations.createPersonalIdentity).not.toHaveBeenCalled();
+      expect(identityMutations.acceptInvitationForUser).not.toHaveBeenCalled();
+      expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+      expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+    } finally {
+      Object.assign(invitationAttemptRollout, { requireAttempt: false });
+    }
   });
 
   it("rejects invitation id alone without provisioning a user or issuing a session", async () => {

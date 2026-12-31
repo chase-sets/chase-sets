@@ -1,8 +1,13 @@
 //! What an import job says of itself: its scope, its sets' outcomes, how far it has come and what
 //! its readers are told. `source-observation-job-serialization.ts`.
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{list, text};
+use chase_sets_catalog_bulk_review_jobs_runner::{
+    job::Served,
+    observation,
+    promotion::{list, text},
+};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 
 /// The job of an operator who asked for it no longer.
 const CANCELLED: &str = "Operator cancelled provider import job.";
@@ -88,6 +93,55 @@ impl Outcome {
     }
 }
 
+/// How one observation of a job ended that was brought up to date:
+/// `integrationReapplyOutcomeFromBulkOutcome`.
+pub fn reapplied([provider, language, id]: [&str; 3], status: &str, reason: Option<&str>) -> Value {
+    json!({
+        "providerKey": provider,
+        "languageCode": language,
+        "expansionId": id,
+        "status": status,
+        "observed": 0,
+        "reapplied": u8::from(status == "reapplied"),
+        "reason": reason,
+    })
+}
+
+/// What a job says now that a unit of it ended, and whether that ends it:
+/// `integrationParentUpdateFromWorkUnits`. What its result has of observations that are no units of
+/// it comes first.
+pub fn counted(before: &Value, result: Option<&Value>, units: Vec<Served>) -> (Value, Value, bool) {
+    let ids: HashSet<&str> = units.iter().map(|unit| unit.id.as_str()).collect();
+    let is_unit = |outcome: &&Value| ids.contains(text(outcome, "expansionId").unwrap_or_default());
+    let held = result.map_or(&[][..], |result| list(result, "outcomes"));
+    let mut outcomes: Vec<Value> = held.iter().filter(|one| !is_unit(one)).cloned().collect();
+    let all = units.iter().all(|unit| unit.ended);
+    let saved = before["total"]
+        .as_u64()
+        .and_then(|of| usize::try_from(of).ok());
+    let total = saved.unwrap_or(0).max(outcomes.len() + units.len());
+    let ended = units.into_iter().filter(|unit| unit.ended);
+    outcomes.extend(ended.filter_map(|unit| unit.outcome));
+    let is_over = total > 0 && all && outcomes.len() >= total;
+    let last = outcomes.last().and_then(|outcome| text(outcome, "status"));
+    let phase = if is_over { "completed" } else { "processing" };
+    let progress = progress((outcomes.len(), total), None, last, phase);
+    (progress, self::result(total, &outcomes), is_over)
+}
+
+/// The mode a job or unit says, if it is one.
+pub fn mode(payload: &Value) -> Option<&str> {
+    let mode = text(payload, "reapplyProfileMode")?;
+    [observation::NOW, observation::ORIGINAL]
+        .into_iter()
+        .find(|one| *one == mode)
+}
+
+/// `requireIntegrationJobReapplyProfileMode`
+pub fn modeless(job: &str) -> String {
+    format!("Source Observation reapply job {job} is missing reapply profile mode.")
+}
+
 /// `latestIntegrationJobOutcomes` of what a job has as its result.
 pub fn latest(result: Option<&Value>) -> Vec<Value> {
     let mut latest: Vec<Value> = Vec::new();
@@ -159,8 +213,8 @@ pub struct Told<'a> {
 
 impl Told<'_> {
     /// `integrationJobOperatorStatus` of a job that was just written: one that runs has a live
-    /// claim, and one that waits has none.
-    fn operator_status(&self) -> &'static str {
+    /// claim, and one that waits has none. Neither has one whose units are what is claimed.
+    fn operator_status(&self, has_units: bool) -> &'static str {
         let failed = self.result.and_then(|result| result["failed"].as_u64());
         let ended = if failed.unwrap_or(0) > 0 {
             "partial"
@@ -173,8 +227,8 @@ impl Told<'_> {
             ("failed", _) => "failed",
             ("completed", _) | (_, "completed") => ended,
             (_, "failed") => "failed",
-            ("running", _) => "running",
-            (_, "queued") => "queued",
+            ("running", _) if !has_units => "running",
+            ("queued", "queued") => "queued",
             _ => "stale",
         }
     }
@@ -184,10 +238,8 @@ impl Told<'_> {
 /// `toSourceObservationIntegrationJobEventSnapshot`.
 pub fn snapshot(id: &str, payload: &Value, told: &Told<'_>) -> Map<String, Value> {
     let of = |member: &str| payload.get(member).cloned().unwrap_or_default();
-    let mode = of("reapplyProfileMode");
-    let is_mode = ["current-active-profile", "original-source-profile"];
-    let mode = Some(mode).filter(|mode| is_mode.iter().any(|one| mode == one));
-    let units = match payload["action"] == "reapply" {
+    let has_units = payload["action"] == "reapply";
+    let units = match has_units {
         true => "leased-work-units",
         false => "leased-job-turns",
     };
@@ -198,9 +250,9 @@ pub fn snapshot(id: &str, payload: &Value, told: &Told<'_>) -> Map<String, Value
         "action": of("action"),
         "scope": Scope::read(&payload["scope"]).value(),
         "profileSnapshot": of("profileSnapshot"),
-        "reapplyProfileMode": mode,
+        "reapplyProfileMode": mode(payload),
         "status": told.status,
-        "operatorStatus": told.operator_status(),
+        "operatorStatus": told.operator_status(has_units),
         "consistency": {
             "duplicateSubmissionPolicy": "reuse-active-job",
             "profileSnapshotPolicy": "snapshotted-at-enqueue",
