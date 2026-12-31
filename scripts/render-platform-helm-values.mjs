@@ -635,7 +635,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
 // databases it reads (`reads` in the context's crate), `control` being the platform's own. Taking one out hands
-// it back to the TypeScript API.
+// it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
+// host does not start.
 export const nativeApiContexts = {
   channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
