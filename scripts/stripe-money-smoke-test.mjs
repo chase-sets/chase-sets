@@ -46,10 +46,6 @@ function authHeaders(env = process.env) {
   return headers;
 }
 
-async function resolveAuthHeaders(env = process.env, fetchImpl = fetch) {
-  return (await resolveCaller(env, fetchImpl)).headers;
-}
-
 /** The headers of whom the smoke acts for, and the account it registered for that in this run, if it did. */
 async function resolveCaller(env, fetchImpl) {
   const headers = authHeaders(env);
@@ -1194,7 +1190,7 @@ export async function runWalletFundingProbe(baseUrl, options = {}) {
   if (!amount) return "skipped";
   assert(resolveStripeKeyMode(env) === "test", "Wallet funding smoke requires Stripe test mode.");
   const fetchImpl = options.fetchImpl ?? fetch;
-  const headers = new Headers(options.headers ?? (await resolveAuthHeaders(env, fetchImpl)));
+  const headers = new Headers(options.headers);
   headers.set("Content-Type", "application/json");
   const input = { requestedAmount: amount, currencyCode: "usd", paymentMethodCategory: "card" };
   const quote = await requestJson(
