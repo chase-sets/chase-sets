@@ -42,6 +42,7 @@ import {
   type PayoutReadinessEvent,
   type PayoutReadinessState,
 } from "../domain/domain";
+import { samePayoutDestination } from "../domain/payout-destination";
 import { buildPayoutReadinessProjectionHandlers } from "../read-model/projection";
 import {
   getPayoutReadiness,
@@ -419,7 +420,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
   ) {
     const previous = normalizeOptionalText(recorded.payoutDestinationFingerprint);
     const next = normalizeOptionalText(readiness.payoutDestinationFingerprint);
-    const changed = Boolean(previous && next && previous !== next);
+    const changed = Boolean(previous && next && !samePayoutDestination(previous, next));
     return {
       changed,
       fingerprint: next ?? previous,
