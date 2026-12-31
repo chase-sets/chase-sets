@@ -7129,6 +7129,15 @@ struct FeeHistory {
     items: Vec<FeeHistoryEntry>,
 }
 
+/// The needed view a photo shows.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoView {
+    pub photo_id: String,
+    pub slot_id: String,
+    pub view_kind: Option<String>,
+}
+
 /// A change to a listing, as its page sends it (marketplace's `account-listing` intents).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListingCommand {
@@ -7153,6 +7162,10 @@ pub enum ListingCommand {
         view_kind: Option<String>,
         alt_text: Option<String>,
     },
+    /// Which needed view each photo shows: all of them are saved, or none.
+    PhotoViews {
+        views: Vec<PhotoView>,
+    },
     RemovePhoto {
         photo: String,
     },
@@ -7168,6 +7181,13 @@ pub enum ListingCommand {
     CertificationNumber {
         number: String,
     },
+}
+
+impl ListingCommand {
+    /// Whether it changes the photos, which Marketplace takes without an attempt.
+    pub fn of_photos(&self) -> bool {
+        matches!(self, Self::Classify { .. } | Self::PhotoViews { .. } | Self::RemovePhoto { .. } | Self::Reorder { .. })
+    }
 }
 
 /// A prepared Listing change (`ListingRecoveryReference`): the batch Marketplace keeps its
@@ -7303,6 +7323,12 @@ pub enum CommandError {
         message: String,
         readiness: Box<EvidenceReadiness>,
     },
+    /// One photo can't show the view chosen for it, and none of the request was saved.
+    PhotoView {
+        photo: String,
+        message: String,
+        conflict: bool,
+    },
     Api(ApiError),
 }
 
@@ -7374,6 +7400,10 @@ async fn answer(req: reqwest::RequestBuilder) -> Result<Option<Receipt>, Command
             return Err(CommandError::EvidenceIncomplete { message, readiness: Box::new(readiness) });
         }
     }
+    if let Some(photo) = error["photoId"].as_str() {
+        let conflict = status == StatusCode::CONFLICT;
+        return Err(CommandError::PhotoView { photo: photo.to_owned(), message, conflict });
+    }
     let code = error["code"].as_str().filter(|c| !c.is_empty()).map(str::to_owned);
     Err(CommandError::Api(ApiError::Status { status, code, message }))
 }
@@ -7419,6 +7449,7 @@ impl SellerListings for Caller<'_> {
                 format!("{base}/photos/{}/classify", segment(photo)),
                 json!({ "slotId": slot_id, "viewKind": view_kind, "altText": alt_text }),
             ),
+            ListingCommand::PhotoViews { views } => (Method::POST, format!("{base}/photos/views"), json!({ "views": views })),
             ListingCommand::RemovePhoto { photo } => {
                 (Method::DELETE, format!("{base}/photos/{}", segment(photo)), serde_json::Value::Null)
             }

@@ -1785,6 +1785,7 @@
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:DELETE /listings/:id/photos/:photoId",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/photos/:photoId/replace",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/photos/reorder",
+        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/photos/views",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/price",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/publish",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/:id/purchase-limits",

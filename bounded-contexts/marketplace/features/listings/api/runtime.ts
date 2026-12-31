@@ -109,6 +109,7 @@ import {
   marketplaceListingEvidencePolicy,
 } from "../../listing-evidence-policy/domain/policy";
 import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
+import type { ListingPhotoView } from "../domain/photo-views";
 import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
 import { createDraftPhotoServices, type DraftPhotoServices } from "./draft-photos";
 import { createListingPhotoLines, type ListingPhotoImageWork } from "./listing-photo-line";
@@ -544,6 +545,11 @@ type MarketplaceListingCoreServices = Readonly<{
       altText?: string | null;
       capturedAt?: string | null;
     }>,
+    context: EventStoreContext,
+  ) => Promise<{ listingId: string; version: number }>;
+  /** Say which needed view each of several photos shows, in one write. A photo that can't refuses them all. */
+  classifyListingPhotos: (
+    params: Readonly<{ accountId: string; listingId: string; views: readonly ListingPhotoView[] }>,
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
   /** Replace an active evidence entry with a freshly normalized upload. */
@@ -2870,6 +2876,16 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       });
       return { listingId: params.listingId, version: result.version };
     },
+    classifyListingPhotos: ({ accountId, listingId, views }, context) =>
+      decidedAgainOnConflict(async () => {
+        await loadOwnedListingState(listingId, accountId);
+        const result = await commandHandler({
+          streamId: `marketplace.listing-${listingId}`,
+          command: { type: "ClassifyListingPhotos", views },
+          context,
+        });
+        return { listingId, version: result.version };
+      }),
     replaceListingPhoto: async (params, context) => {
       const listing = await loadOwnedListingState(params.listingId, params.accountId);
       const target = listing.evidence.find(

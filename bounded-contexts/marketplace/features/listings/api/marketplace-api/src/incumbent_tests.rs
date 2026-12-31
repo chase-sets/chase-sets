@@ -1754,7 +1754,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 35] = [
+const LEFT_CHANGES: [&str; 36] = [
     "POST /account/offer-policies/{id}/commands",
     "POST /account/offer-payment/commands",
     "POST /account/offers/submitted/bulk",
@@ -1770,6 +1770,7 @@ const LEFT_CHANGES: [&str; 35] = [
     "POST /account/listings",
     "POST /account/listings/{id}/photos",
     "POST /account/listings/{id}/photos/reorder",
+    "POST /account/listings/{id}/photos/views",
     "POST /account/listings/{id}/photos/{photoId}/classify",
     "POST /account/listings/{id}/photos/{photoId}/replace",
     "DELETE /account/listings/{id}/photos/{photoId}",

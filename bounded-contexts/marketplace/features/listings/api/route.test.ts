@@ -309,6 +309,7 @@ function createServices(): MarketplaceListingServices {
     })),
     addListingPhotos: vi.fn(async () => ({ listingId: "lst_1", version: 3 })),
     classifyListingPhoto: vi.fn(async () => ({ listingId: "lst_1", version: 4 })),
+    classifyListingPhotos: vi.fn(async () => ({ listingId: "lst_1", version: 4 })),
     replaceListingPhoto: vi.fn(async () => ({ listingId: "lst_1", version: 5 })),
     removeListingPhoto: vi.fn(async () => ({ listingId: "lst_1", version: 6 })),
     reorderListingPhotos: vi.fn(async () => ({ listingId: "lst_1", version: 7 })),

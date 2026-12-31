@@ -18414,7 +18414,8 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// saved; `lst_graded_active` is published with its number. `lst_all` offers everything in stock.
 /// `lst_bare` is a draft that needs no photos and has none, only the catalog's picture;
 /// `lst_bare_active` is on sale so. `lst_counted` is a draft that needs three photos of any view and has
-/// two; `lst_counted_enough` needs one.
+/// two; `lst_counted_enough` needs one. `lst_views` is a draft that needs a front and a back view and
+/// has three photos nobody matched to one.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -18508,6 +18509,20 @@ fn seller_listing(id: &str) -> Value {
         listing["evidence_readiness"] = json!({
             "ready": true, "requirements": { "requiredSlots": [] }, "nextActions": [], "publicGallery": [],
             "coverage": { "complete": true, "slots": [], "activePhotoCount": 0, "minimumPhotoCount": 0 },
+        });
+    }
+    if id == "lst_views" {
+        let slot = |view: &str| json!({ "slotId": view, "viewKind": view, "satisfied": false, "unmetCode": "slot-missing" });
+        listing["status"] = json!("draft");
+        listing["evidence"] =
+            json!([photo("ph_1", 0, Value::Null), photo("ph_2", 1, Value::Null), photo("ph_3", 2, Value::Null)]);
+        let readiness = &mut listing["evidence_readiness"];
+        readiness["ready"] = json!(false);
+        readiness["requirements"] = json!({ "requiredSlots": [
+            { "slotId": "front", "viewKind": "front" }, { "slotId": "back", "viewKind": "back" },
+        ] });
+        readiness["coverage"] = json!({
+            "complete": false, "slots": [slot("back"), slot("front")], "activePhotoCount": 3, "minimumPhotoCount": 2,
         });
     }
     if id.starts_with("lst_counted") {
@@ -19107,6 +19122,13 @@ fn seller_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
             refusal(StatusCode::BAD_REQUEST, "command-rejected", "Listing price is below the marketplace minimum.")
         }
         ("POST", "price") if sent["priceAmount"] == "5.00" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        ("POST", "photos/views") if sent["views"][0]["slotId"] == sent["views"][1]["slotId"] => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": {
+                "code": "listing_photo_view_taken", "message": VIEW_TAKEN, "photoId": sent["views"][1]["photoId"],
+            } })),
+        )
+            .into_response(),
         ("POST", a) if a.ends_with("/classify") && sent["altText"].as_str().is_some_and(|t| t.contains('\u{202E}')) => {
             refusal(StatusCode::BAD_REQUEST, "text_direction_override", "Remove hidden text-direction characters.")
         }
@@ -19673,6 +19695,86 @@ async fn a_listing_write_goes_back_to_the_page_after_its_receipt_and_sends_what_
     let (status, _, html) =
         pilot.send(get(&format!("/account/listings/lst_draft?afterWrite={}", receipt_at("50")), Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+}
+
+const VIEW_TAKEN: &str = "Another photo is chosen for the same view, so nothing was saved. Choose one photo for each view.";
+
+/// The form that says what several photos show: its words, and each choice it has made.
+fn name_photos_form(html: &str) -> Option<(String, Vec<String>)> {
+    let form = html.split("<form ").find(|form| form.contains(r#"value="name-photos""#))?;
+    let form = form.split("</form>").next().unwrap();
+    let chosen = form.split("<option ").skip(1).filter_map(|option| {
+        let tag = option.split('>').next().unwrap();
+        tag.contains("selected").then(|| tag.split('"').nth(1).unwrap().to_owned())
+    });
+    Some((text(form), chosen.collect()))
+}
+
+#[tokio::test]
+async fn several_photos_are_matched_to_the_needed_views_with_one_save() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/listings/lst_views", Some("lister"))).await;
+    let (words, chosen) = name_photos_form(&html).expect("the form");
+    for photo in ["Photo 1", "Photo 2", "Photo 3"] {
+        assert!(words.contains(&format!("{photo} What this photo shows Something else Back Front")), "{words}");
+    }
+    assert!(chosen.is_empty(), "never guessed: {chosen:?}");
+
+    let sent = "intent=name-photos&photoViews=ph_1%3D&photoViews=ph_2%3Dfront&photoViews=ph_3%3Dback";
+    let (status, headers, html) = pilot.send(post("/account/listings/lst_views", "lister", sent, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let q = query(headers[header::LOCATION].to_str().unwrap());
+    assert!(q.contains_key("afterWrite") && q["evidenceEvent"] == "remediation_completed", "{q:?}");
+    let [call] = &listing_writes(&pilot, "lst_views")[..] else { panic!("one write") };
+    assert_eq!(call.path, format!("{SELLER_LISTINGS}lst_views/photos/views"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&call.body).unwrap(),
+        json!({ "views": [
+            { "photoId": "ph_2", "slotId": "front", "viewKind": "front" },
+            { "photoId": "ph_3", "slotId": "back", "viewKind": "back" },
+        ] })
+    );
+}
+
+#[tokio::test]
+async fn one_photo_for_the_one_needed_view_is_chosen_and_waits_for_save() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/listings/lst_draft", Some("lister"))).await;
+    let (words, chosen) = name_photos_form(&html).expect("the form");
+    assert_eq!(chosen, ["ph_2=front"]);
+    assert!(!words.contains("Photo 1") && words.contains("Photo 2"), "only the photo without a view: {words}");
+    assert!(html.contains(r#"value="classify-photo""#), "a photo can still be changed on its own");
+    assert!(listing_writes(&pilot, "lst_draft").is_empty());
+    // Nothing is missing, or the listing can't be changed.
+    for (id, who) in [("lst_paused", "lister"), ("lst_active", "lister"), ("lst_bare", "lister"), ("lst_views", "lookout")] {
+        let (_, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some(who))).await;
+        assert!(name_photos_form(&html).is_none(), "{id} {who}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_save_of_several_photos_names_the_photo_and_keeps_every_choice() {
+    let pilot = Pilot::new().await;
+    let sent = "intent=name-photos&photoViews=ph_1%3Dfront&photoViews=ph_2%3Dfront&photoViews=ph_3%3Dback";
+    let (status, _, html) = pilot.send(post("/account/listings/lst_views", "lister", sent, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains(&format!("Your change wasn't saved Photo 2 : {VIEW_TAKEN}")), "{}", text(&html));
+    let (words, chosen) = name_photos_form(&html).expect("the form");
+    assert_eq!(chosen, ["ph_1=front", "ph_2=front", "ph_3=back"]);
+    assert_eq!(words.matches(VIEW_TAKEN).count(), 1, "{words}");
+    assert!(words.split("Photo 3").next().unwrap().contains(VIEW_TAKEN), "at photo 2: {words}");
+    let before = listing_writes(&pilot, "lst_views").len();
+    for (views, says) in [
+        ("", "Choose what at least one photo shows, then save."),
+        ("&photoViews=ph_1%3D&photoViews=ph_2%3D", "Choose what at least one photo shows, then save."),
+        ("&photoViews=ph_1%3Dfront&photoViews=ph_2%3Dslab", "The photos this listing needs have changed"),
+    ] {
+        let sent = format!("intent=name-photos{views}");
+        let (status, _, html) = pilot.send(post("/account/listings/lst_views", "lister", &sent, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(text(&html).contains(says), "{views}: {}", text(&html));
+    }
+    assert_eq!(listing_writes(&pilot, "lst_views").len(), before, "nothing was sent");
 }
 
 #[tokio::test]

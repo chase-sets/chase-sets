@@ -74,6 +74,10 @@ pub struct AltTextId<'a>(pub &'a str);
 #[derive(Id)]
 pub struct AltTextErrorId<'a>(pub &'a str);
 
+/// Why a photo can't show the view chosen for it, in the form that says what several show.
+#[derive(Id)]
+pub struct PhotoViewErrorId<'a>(pub &'a str);
+
 const fn small() -> Button {
     Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }
 }
@@ -214,6 +218,8 @@ pub fn SellerListingPage<'a>(
 fn Said<'a>(t: SellerListingMsg, p: Pilot, r: ListingRecoveryMsg, id: &'a str, screen: &'a ListingScreen) -> impl Render {
     let e = &screen.edits;
     let open = screen.recovery.as_ref().filter(|_| !screen.settled());
+    let photos = screen.listing.active_photos();
+    let refused_photo = e.photo_refused.as_ref().and_then(|id| photos.iter().position(|photo| photo.photo_id == *id));
     let (here, clear) = (here(id, screen).href(), url::SellerListing { id, place: Place::default() }.href());
     let saved = screen.recovery.as_ref().filter(|r| screen.settled() && r.phase == RecoveryPhase::Succeeded).map(|r| {
         match r.identity.as_ref().map(|change| change.mutation_kind.as_str()) {
@@ -258,6 +264,9 @@ fn Said<'a>(t: SellerListingMsg, p: Pilot, r: ListingRecoveryMsg, id: &'a str, s
                 <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
                     <strong>{p.listing_page_refused_title()}</strong>
                     <p>
+                        if let Some(index) = refused_photo {
+                            {p.listing_page_photo(index + 1)} ": "
+                        }
                         {e.errors.form().unwrap_or(p.listing_page_refused())}
                         if e.photos_lost {
                             " " {p.seller_listing_photos_again()}
@@ -833,6 +842,7 @@ fn Photos<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingScr
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             }
             if forms {
+                <NamePhotos p={p} id={id} screen={screen} photos={&photos} />
                 if photos.is_empty() && !readiness.needs_photos() && !l.channel_only() {
                     <div>
                         <p class={Strong}>{t.evidence_ready_title()}</p>
@@ -873,6 +883,88 @@ fn Photos<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingScr
                 <Reference p={p} picture={picture} title={&l.name()} />
             }
         </section>
+    }
+}
+
+/// What several photos show, said once: the photos no needed view is matched to, each with the views
+/// still needed, and one Save. Nothing when no view is needed or every photo has one. One photo for
+/// one view is the only choice there is, so it is chosen already, and the seller still saves it.
+#[component(css = SellerListingPage)]
+fn NamePhotos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, photos: &'a [&'a ListingPhoto]) -> impl Render {
+    let f = ListingForm::FIELDS;
+    let readiness = &screen.listing.evidence_readiness;
+    let needed: Vec<_> = readiness.coverage.slots.iter().filter(|slot| !slot.satisfied).collect();
+    let matched = |photo: &ListingPhoto| {
+        readiness.requirements.required_slots.iter().any(|slot| photo.slot_id.as_ref() == Some(&slot.slot_id))
+    };
+    let unmatched: Vec<_> = photos.iter().enumerate().filter(|(_, photo)| !matched(photo)).collect();
+    let only = needed.len() == 1 && unmatched.len() == 1;
+    let said = |photo: &str, slot: &str| format!("{photo}={slot}");
+    let chosen = |value: &str| match &screen.edits.photo_views {
+        Some(sent) => sent.iter().any(|sent| sent == value),
+        None => only,
+    };
+    let refused = screen.edits.photo_refused.as_deref();
+    html! {
+        if !needed.is_empty() && !unmatched.is_empty() {
+            <form class={Card} method="post" action={here(id, screen)}>
+                <input type="hidden" name={f.intent} value="name-photos">
+                <div>
+                    <h3 class={Strong}>{p.listing_page_name_photos()}</h3>
+                    <p class={Hint}>{p.listing_page_name_photos_hint()}</p>
+                </div>
+                <ul class={Cards}>
+                    for (index, photo) in &unmatched {
+                        <li class={Shown}>
+                            <div class={Thumb}><SellerPhoto p={p} screen={screen} photo={photo} index={*index} /></div>
+                            <div class={About}>
+                                <span class={Strong}>{p.listing_page_photo(index + 1)}</span>
+                                <label class={File}>
+                                    <span class={Label}>{p.listing_page_photo_shows_label()}</span>
+                                    <select
+                                        class={Select {}}
+                                        name={f.photo_views}
+                                        aria-invalid={(refused == Some(&photo.photo_id)).then_some("true")}
+                                        aria-describedby={(refused == Some(&photo.photo_id)).then_some(PhotoViewErrorId(&photo.photo_id))}
+                                    >
+                                        <option value={said(&photo.photo_id, "")}>{p.listing_page_photo_else()}</option>
+                                        for slot in &needed {
+                                            <option
+                                                value={said(&photo.photo_id, &slot.slot_id)}
+                                                selected={chosen(&said(&photo.photo_id, &slot.slot_id))}
+                                            >
+                                                {capital(&view(p, &slot.view_kind))}
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                                if refused == Some(&photo.photo_id) {
+                                    <p id={PhotoViewErrorId(&photo.photo_id)} class={Error}>
+                                        {screen.edits.errors.form().unwrap_or_default()}
+                                    </p>
+                                }
+                            </div>
+                        </li>
+                    }
+                </ul>
+                <p class={Row}>
+                    <button class={primary()} type="submit" disabled={screen.blocked()}>{p.listing_page_photo_save()}</button>
+                </p>
+            </form>
+        }
+    }
+}
+
+/// One of the seller's photos, or that its picture can't be shown.
+#[component(css = SellerListingPage)]
+fn SellerPhoto<'a>(p: Pilot, screen: &'a ListingScreen, photo: &'a ListingPhoto, index: usize) -> impl Render {
+    let gallery = &screen.listing.evidence_readiness.public_gallery;
+    let image = gallery.iter().find(|i| i.photo_id == photo.photo_id && !i.assets.is_empty());
+    html! {
+        match image {
+            Some(image) => { <Picture p={p} image={image} index={index + 1} /> }
+            None => { <MissingPicture caption={None} /> }
+        }
     }
 }
 
@@ -946,7 +1038,6 @@ fn PhotoCard<'a>(
     let f = ListingForm::FIELDS;
     let readiness = &screen.listing.evidence_readiness;
     let slots = &readiness.requirements.required_slots;
-    let image = readiness.public_gallery.iter().find(|i| i.photo_id == photo.photo_id && !i.assets.is_empty());
     let refused = screen.edits.alt_text.as_ref().filter(|r| r.photo == photo.photo_id);
     let alt = refused.map_or(photo.alt_text.as_deref().unwrap_or_default(), |r| r.text.as_str());
     let invalid = refused.is_some_and(|r| r.field_level);
@@ -964,12 +1055,7 @@ fn PhotoCard<'a>(
     let edit = p.listing_page_photo_edit(index + 1).to_string();
     html! {
         <div class={Shown}>
-            <div class={Thumb}>
-                match image {
-                    Some(image) => { <Picture p={p} image={image} index={index + 1} /> }
-                    None => { <MissingPicture caption={None} /> }
-                }
-            </div>
+            <div class={Thumb}><SellerPhoto p={p} screen={screen} photo={photo} index={index} /></div>
             <div class={About}>
                 <h3 class={Strong}>{p.listing_page_photo(index + 1)}</h3>
                 if let Some(text) = photo.alt_text.as_deref().filter(|text| !text.trim().is_empty()) {
