@@ -980,7 +980,7 @@ it.skipIf(!config)(
         "t-own=applied 27:0:0 1069:0:0",
         "t-added=applied 29:2:0 1073:2:0",
         "t-added-own=applied 29:0:0 1073:0:0",
-        "w=page refused",
+        "w=waiting",
         "w-supplied=applied 30:1:0 1075:1:0",
         "w-supplied-own=applied 30:0:0 1075:0:0",
         "v=applied 31:0:0 1078:1:0",

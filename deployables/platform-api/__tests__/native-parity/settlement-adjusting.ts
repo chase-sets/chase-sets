@@ -59,7 +59,7 @@ const good: Line = {
 
 const founded = new Set<string>();
 /** Somebody who may do as the operator does, for this account, and who signed in so long ago. */
-async function signedIn(
+export async function signedIn(
   bench: Bench,
   n: number,
   since: number,

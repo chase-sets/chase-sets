@@ -1,9 +1,10 @@
 //! What a write tells its caller about the events it stored, so that a later read can wait for
 //! them. `writeConsistencyHeaders` in api-mounts.ts, and the encodings of contracts/http.
 
-use crate::coerce;
+use crate::{Answer, coerce};
 use chase_sets_event_store::Stored;
 use chase_sets_projection_runner::js;
+use http::{HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -29,14 +30,25 @@ pub struct Commits(Arc<Mutex<Vec<Commit>>>);
 
 impl Commits {
     pub fn record(&self, context: &'static str, stored: &[Stored]) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(stored.iter().map(|event| Commit {
-                context,
-                position: event.position,
-                event: event.id.clone(),
-            }));
+        let events = stored
+            .iter()
+            .map(|event| (event.id.clone(), event.position));
+        self.record_ids(context, events);
+    }
+
+    /// The same of events known by their id and position alone.
+    pub fn record_ids(
+        &self,
+        context: &'static str,
+        events: impl IntoIterator<Item = (String, i64)>,
+    ) {
+        let commits = events.into_iter().map(|(event, position)| Commit {
+            context,
+            position,
+            event,
+        });
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.extend(commits);
     }
 
     /// Names what others stored for this request before its own, as the TypeScript does, which takes theirs from
@@ -85,6 +97,22 @@ impl Commits {
             headers.push(("chase-sets-commit-event-ids", ids));
         }
         headers
+    }
+}
+
+impl Answer {
+    /// Names events that an earlier request stored, for a `GET` that tells what became of it: a read after this one
+    /// can then wait for them. The host itself names nothing on the answer of a `GET`.
+    pub fn telling(mut self, context: &'static str, earlier: &[Stored]) -> Self {
+        let commits = Commits::default();
+        commits.record(context, earlier);
+        for (name, value) in commits.headers() {
+            // Percent-escapes, digits and ids: always a header's text.
+            if let Ok(value) = HeaderValue::try_from(value) {
+                self.headers.push((HeaderName::from_static(name), value));
+            }
+        }
+        self
     }
 }
 
@@ -144,6 +172,20 @@ mod tests {
     #[test]
     fn a_request_that_stored_nothing_says_nothing() {
         assert!(Commits::default().headers().is_empty());
+    }
+
+    #[test]
+    fn an_answer_names_what_an_earlier_request_stored() {
+        let earlier = stored(7, "evt_1".into());
+        let commits = Commits::default();
+        commits.record("a", std::slice::from_ref(&earlier));
+        let answer = Answer::ok(Value::Null).telling("a", &[earlier]);
+        let told = answer.headers.iter();
+        let told: Vec<(&str, String)> = told
+            .map(|(name, value)| (name.as_str(), value.to_str().unwrap().to_owned()))
+            .collect();
+        assert_eq!(told, commits.headers());
+        assert!(Answer::ok(Value::Null).telling("a", &[]).headers.is_empty());
     }
 
     #[test]

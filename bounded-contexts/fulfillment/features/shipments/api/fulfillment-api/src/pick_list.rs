@@ -28,7 +28,7 @@ use std::{
 };
 
 /// `readChannelRecords`: the chosen records that are the seller's, with nothing after their label.
-const CHOSEN: &str = "\
+pub const CHOSEN: &str = "\
 SELECT channel_fulfillment_record_id AS id, tenant_id
 FROM fulfillment_channel_fulfillment_record_tenant_resolutions
 WHERE seller_account_id = $1
@@ -57,10 +57,10 @@ pub const HELD_AT_ONCE: usize = 10;
 
 const CREATED: &str = "fulfillment.channel-fulfillment-record.created";
 const PART: &str = "fulfillment.channel-fulfillment-record.snapshot-part";
-const LABELED: &str = "fulfillment.channel-fulfillment-record.label-attached";
+pub const LABELED: &str = "fulfillment.channel-fulfillment-record.label-attached";
 pub const DISPATCHED: &str = "fulfillment.channel-fulfillment-record.dispatched";
 /// What may have happened to a record that can still be picked.
-const UNSENT: [&str; 3] = [PART, CREATED, LABELED];
+pub const UNSENT: [&str; 3] = [PART, CREATED, LABELED];
 /// What may have happened to one that was, or was not, sent off.
 pub const SENT: [&str; 4] = [PART, CREATED, LABELED, DISPATCHED];
 
@@ -577,7 +577,7 @@ pub fn record(
 
 /// `listedCard`: a card in its channel's own words. A title says which is which only where a single card
 /// has all three of its name, its set and its number.
-fn listed(line: &Value) -> (String, Option<String>, Option<String>) {
+pub fn listed(line: &Value) -> (String, Option<String>, Option<String>) {
     let title = line["itemTitle"].as_str().unwrap_or_default();
     let parts: Vec<&str> = title.split(" \u{b7} ").collect();
     match parts[..] {
@@ -594,10 +594,10 @@ fn listed(line: &Value) -> (String, Option<String>, Option<String>) {
 }
 
 /// The product a line sold, where it is linked to one.
-fn product(record: &Value, line: &Value, sale: &Sale) -> Option<Product> {
+pub fn product(record: &Value, line: &Value, sku: &str) -> Option<Product> {
     Some(Product {
         provider: record["providerKey"].as_str()?.to_owned(),
-        sku: sale.sku.clone(),
+        sku: sku.to_owned(),
         item: line["catalogItemId"].as_str()?.to_owned(),
         id: line["productId"].as_str()?.to_owned(),
     })
@@ -641,7 +641,7 @@ async fn resolve(
     let mut products = HashSet::new();
     for record in records {
         let lines = lines(record).into_iter().zip(sold.by_ref());
-        let lines = lines.map(|(line, sale)| (product(record, &line, sale), line, sale));
+        let lines = lines.map(|(line, sale)| (product(record, &line, &sale.sku), line, sale));
         let lines: Vec<_> = lines.collect();
         products.extend(lines.iter().filter_map(|(product, ..)| product.clone()));
         orders.push((record, lines));

@@ -44,7 +44,7 @@ use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
 use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
 use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
-use chase_sets_payments_payment_outcome_runner::postgres as payments;
+use chase_sets_payments_api::reconciliation as payments;
 use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
 use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
 use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
@@ -139,6 +139,7 @@ jobs! {
     "settlement.payout-reconciliation" => payouts::run_payout_reconciliation, PayoutReconciliation, FURTHER;
     "job:settlement.payout-reconciliation-jobs.lane-1" => payouts::run_requested_payouts, RequestedPayouts;
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
+    "ordering.payment-dispute-lost" => payment_deadlines::run_lost_disputes, LostDisputes, FURTHER;
     "payments.refund-decisions" => refund_effects::run_refund_decisions, RefundDecisions;
     "payments.reconciliation" => payments::run_payment_reconciliation, PaymentReconciliation, FURTHER;
     "payments.wallet-funding-reconciliation" => wallet_fundings::run_wallet_funding_reconciliation, WalletFundingReconciliation, FURTHER;
@@ -222,6 +223,11 @@ jobs! {
 /// (`RECIPIENTS`), before its first pass.
 pub const ADDRESSED: &str = "customer-feedback.attention-digest";
 pub use feedback::address_team;
+
+/// The one job that acts on nothing from before a time also takes that time from the
+/// worker (`FROM`), before its first pass.
+pub const SINCE: &str = "ordering.payment-dispute-lost";
+pub use payment_deadlines::{from, is_utc_time};
 
 /// The jobs that ask Stripe. The worker names its account with them (`STRIPE_KEY`
 /// and, for another address than Stripe's own, `STRIPE_BASE`), before their first pass.

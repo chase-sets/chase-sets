@@ -11,7 +11,7 @@ import {
   countCaptureUnitKeys,
   type CountCaptureKind,
 } from "./count-capture-plan";
-import { decodedReceiptText } from "./preview-probe-receipt";
+import { decodedReceiptText } from "./decoded-receipt-text";
 
 // The closed, support-safe staging receipt of one combined count-lifecycle capture
 // (acceptance keys 9431-ac7 and 9424-ac5), and the host authority envelope it was admitted under.

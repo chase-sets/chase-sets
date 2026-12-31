@@ -4,9 +4,9 @@
 
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
-    list_confirmation, list_lines, offer_match, payments, readiness, routes, sell_list,
-    session_cancel, session_change, session_preview, session_start, session_state, sessions,
-    support,
+    list_confirmation, list_lines, list_review, offer_match, others, payments, readiness, routes,
+    sell_list, session_address, session_cancel, session_change, session_preview, session_start,
+    session_state, sessions, support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -20,6 +20,7 @@ const SESSION_ROUTES: &str = include_str!("../../route.ts");
 const SESSION_RUNTIME: &str = include_str!("../../runtime.ts");
 const SESSION_READ: &str = include_str!("../../session-read.ts");
 const SESSION_ENTRY: &str = include_str!("../../session-entry.ts");
+const SESSION_ADDRESS: &str = include_str!("../../address-verification.ts");
 const SESSION_DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const SESSION_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const PREVIEW: &str = include_str!("../../../domain/fulfillment-preview.ts");
@@ -39,6 +40,9 @@ const LIST_DOMAIN: &str = include_str!("../../../../sell-list/domain/domain.ts")
 const LIST_SIGNALS: &str =
     include_str!("../../../../sell-list/api/sell-list-confirmation-observability.ts");
 const LIST_QUERIES: &str = include_str!("../../../../sell-list/read-model/queries.ts");
+const SCREEN: &str = include_str!("../../../../sell-list/read-model/screen-review.ts");
+const TERMS_SOURCE: &str =
+    include_str!("../../../../../../marketplace/features/offers/api/acceptance-terms-source.ts");
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
 const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
@@ -556,13 +560,13 @@ fn the_typescript_is_the_one_this_follows() {
             CART_ATTEMPTS,
             "async function decideBatch(",
             "\n  function baseResult(",
-            0xdbbe_6823_81e8_62ce,
+            0xba3b_ce24_9185_e5e3,
         ),
         (
             CART_ATTEMPTS,
             "function appendAll(",
             "\n  /**\n   * The owner lookup",
-            0x14cb_d249_6a65_8b97,
+            0x2025_eebe_b21a_83eb,
         ),
         (
             HISTORY,
@@ -610,25 +614,25 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "function errorBody(",
             "\nconst savedCheckoutInstrumentUnavailableCode",
-            0xb195_21b8_df58_9226,
+            0x4680_f51e_b6c6_6915,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/shipping-option\"",
             "\n  });\n",
-            0xb790_154f_d49e_61ec,
+            0xaa72_96d8_0523_8c80,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/authenticity-check-opt-in\"",
             "\n  });\n",
-            0xdeaf_5859_314f_65a6,
+            0x6249_0703_1882_d7ba,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/optimization-goal\"",
             "\n  });\n",
-            0xff30_d443_a672_54a8,
+            0xc50f_f8bb_fbbc_dafc,
         ),
         (
             SESSION_ROUTES,
@@ -1006,7 +1010,7 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions\", async (c) => {",
             "\n  });\n",
-            0x575c_1399_e8f2_2c2d,
+            0x7f78_1405_11a8_03e6,
         ),
         (
             SESSION_ROUTES,
@@ -1034,6 +1038,48 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SESSION_ROUTES,
+            "function parseAddressVerificationDecision(",
+            "\nfunction normalizePreviewShippingOption(",
+            0x1fe9_619f_b2e8_0fbd,
+        ),
+        (
+            SESSION_ROUTES,
+            "  app.post(\"/checkout-sessions/:sessionId/shipping-address\",",
+            "\n  });\n",
+            0x2f89_1b1b_d328_4287,
+        ),
+        (
+            SESSION_RUNTIME,
+            "    setShippingAddress: async (params, context) => {",
+            "\n    },\n",
+            0x5536_34de_7a6e_0938,
+        ),
+        (
+            SESSION_ADDRESS,
+            "export type AddressVerificationDecision =",
+            "",
+            0x839f_5482_9175_c14b,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function normalizeShippingAddress(",
+            "\n}\n\nfunction normalizeAddressVerification(",
+            0x6ea5_65c9_da6f_48a5,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function normalizeAddressVerification(",
+            "\n}\n",
+            0x34fb_5f69_4823_d57f,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"SetShippingAddress\":",
+            "\n      ];\n",
+            0x3ac0_e695_1706_7c69,
+        ),
+        (
+            SESSION_ROUTES,
             "function normalizePreviewShippingOption(",
             "\n/** A confirm's authenticity choice",
             0xa58d_1cbe_bae2_f010,
@@ -1048,13 +1094,13 @@ fn the_typescript_is_the_one_this_follows() {
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/fulfillment-preview\"",
             "\n  });\n",
-            0x2728_1142_369b_37b8,
+            0xdd04_85fa_c7e1_984c,
         ),
         (
             SESSION_ROUTES,
             "app.post(\"/checkout-sessions/:sessionId/cancel\"",
             "\n  });\n",
-            0xc0e2_6faa_804d_eacd,
+            0xfd98_d774_6b96_36f7,
         ),
         (
             SESSION_ENTRY,
@@ -1084,7 +1130,7 @@ fn the_typescript_is_the_one_this_follows() {
             CONFIRMING,
             "async function recoverCheckoutInventoryWrite<",
             "\n}\n",
-            0xf18d_3921_3579_fc0b,
+            0x2480_da2f_cdfd_610b,
         ),
         (
             CONFIRMING,
@@ -1193,6 +1239,72 @@ fn the_typescript_is_the_one_this_follows() {
             "export function recordUnassignedFulfillmentFailure(",
             "\n}\n",
             0xe1c6_ec6e_dd24_d3e4,
+        ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list/composite-review\", async (c) => {\n    const access",
+            "\n  });\n",
+            0x4543_bec2_18c6_c4f9,
+        ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list/composite-review\", async (c) => {\n    return",
+            "\n  });\n",
+            0xa84d_6a55_0a5a_79fd,
+        ),
+        (
+            LIST_RUNTIME,
+            "loadCompositeReview: async (",
+            "\n    },\n",
+            0xa1b1_c2b7_3aeb_a4bc,
+        ),
+        (
+            LIST_RUNTIME,
+            "loadGuestCompositeReview: async (",
+            "\n    },\n",
+            0xd42d_c9ef_7212_cfc1,
+        ),
+        (
+            LIST_QUERIES,
+            "export async function getCheckoutListingEvidenceCoverage(",
+            "\n}\n",
+            0x28cd_0015_6850_6b13,
+        ),
+        (
+            LIST_QUERIES,
+            "function mapRecord(",
+            "\nfunction mapSellOfferRow(",
+            0x48a6_2d31_5483_b03d,
+        ),
+        (
+            LIST_QUERIES,
+            "function mapInventoryItem(",
+            "\nfunction normalizePayoutReadinessStatus(",
+            0x0ce9_2e9e_a657_64e6,
+        ),
+        (
+            LIST_QUERIES,
+            "async function getSellOffer(",
+            "\n}\n",
+            0xf465_9a10_71e8_8a7f,
+        ),
+        (
+            LIST_QUERIES,
+            "export async function listCheckoutSellOfferMatches(",
+            "",
+            0x903c_08a7_71c6_74d5,
+        ),
+        (
+            SCREEN,
+            "export function storedPriceCents(",
+            "",
+            0xbf1a_0c1c_8c64_62ef,
+        ),
+        (
+            TERMS_SOURCE,
+            "export function createMarketplaceOfferAcceptanceTermsSource(",
+            "",
+            0x970d_613c_a59d_b89e,
         ),
     ];
     let moved: Vec<String> = pins
@@ -1315,6 +1427,49 @@ fn a_read_asks_the_same_of_the_database() {
         let told = squeezed(told.split('`').nth(1).unwrap()).replace("${sellerAccountSql}", "$1");
         assert!(asked.contains(&told), "{from}");
     }
+    // The buyers who are away are left out by a statement of its own there.
+    let away = part(LIST_QUERIES, "function offersNotAwaySql(", "\n}\n");
+    let away = squeezed(away.split('`').nth(1).unwrap());
+    let offer = part(LIST_QUERIES, "async function getSellOffer(", "\n}\n");
+    let offer = offer.replace(
+        "${offersNotAwaySql(\"checkout_sell_offer_pages.buyer_account_id\")}",
+        &away.replace(
+            "${buyerAccountId}",
+            "checkout_sell_offer_pages.buyer_account_id",
+        ),
+    );
+    for (told, sql) in [
+        (offer, list_review::OFFER),
+        (
+            part(
+                LIST_QUERIES,
+                "export async function getCheckoutListingEvidenceCoverage(",
+                "\n}\n",
+            ),
+            list_review::EVIDENCE,
+        ),
+        (
+            part(
+                LIST_QUERIES,
+                "export async function listCheckoutSellListInventoryItems(",
+                "\n}\n",
+            ),
+            list_review::STOCK,
+        ),
+    ] {
+        assert_eq!(squeezed(sql), squeezed(told.split('`').nth(1).unwrap()));
+    }
+    let told = part(
+        LIST_QUERIES,
+        "export async function listCheckoutSellOfferMatches(",
+        "\n}\n",
+    );
+    let (_, told) = told
+        .split_once("buyerVisibleOfferPredicateSql(\"offer\", \"buyer\")}")
+        .unwrap();
+    let told = squeezed(told.split('`').next().unwrap());
+    let asked = squeezed(&offer_match::MATCHES);
+    assert!(asked.ends_with(&told), "{told}");
 }
 
 /// The words of a list that is written once, between two marks.
@@ -1473,13 +1628,8 @@ fn a_cart_and_a_list_are_told_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// These still answer from the TypeScript: what a review comes to is asked of more than
-/// Checkout's own tables.
-const NOT_HERE: [&str; 3] = [
-    "/api/marketplace/account/sell-list/composite-review",
-    "/api/marketplace/guest/sell-list/composite-review",
-    "/api/marketplace/guest/sell-list/offer-reviews",
-];
+/// This still answers from the TypeScript.
+const NOT_HERE: [&str; 1] = ["/api/marketplace/guest/sell-list/offer-reviews"];
 
 /// A review, a confirmation and taking a guest's list over are decided from more than the lines of a list.
 const NOT_CHANGED_HERE: [&str; 4] = [
@@ -1489,11 +1639,9 @@ const NOT_CHANGED_HERE: [&str; 4] = [
     "/api/marketplace/guest/sell-list/readiness",
 ];
 
-/// What asks a provider of addresses or of payments.
-const NOT_CHOSEN_HERE: [&str; 2] = [
-    "/api/marketplace/account/checkout-sessions/{sessionId}/confirm",
-    "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address",
-];
+/// What asks the payment provider.
+const NOT_CHOSEN_HERE: [&str; 1] =
+    ["/api/marketplace/account/checkout-sessions/{sessionId}/confirm"];
 
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
 /// them.
@@ -1677,7 +1825,7 @@ fn a_read_waits_for_what_the_context_names() {
         }
         assert_eq!(on, owners, "{path}");
     }
-    assert_eq!(named, 6);
+    assert_eq!(named, 8);
 }
 
 #[test]
@@ -1691,6 +1839,10 @@ fn a_caller_reads_the_same_words() {
     said(
         "sessions.api.route.authentication.required",
         routes::SIGNED_OUT,
+    );
+    said(
+        "sessions.api.route.address.standardization.suggested",
+        session_address::SUGGESTED,
     );
     said("cart.api.route.forbidden", routes::FORBIDDEN);
     said("cart.api.route.request.failed", attempts::INVALID);
@@ -1742,12 +1894,24 @@ fn a_caller_reads_the_same_words() {
         "sessions.api.route.checkout.session.not.found",
         session_state::NOT_FOUND,
     );
-    let key = "checkout.support.request.checkout.closed.until.public.launch";
-    let line = format!(
-        "\"{key}\": \"{}\",",
-        chase_sets_api_mounts::launch::NOT_OPEN
+    said("sessions.api.route.request.failed", others::WORDLESS);
+    said(
+        "sessions.api.route.changed.meanwhile",
+        session_change::CHANGED,
     );
-    assert_eq!(words.matches(&line).count(), 1);
+    for (key, told) in [
+        (
+            "request.checkout.closed.until.public.launch",
+            chase_sets_api_mounts::launch::NOT_OPEN,
+        ),
+        (
+            "requestSupport.checkoutConfirmation.stock.unconfirmed",
+            session_cancel::UNCERTAIN,
+        ),
+    ] {
+        let line = format!("\"checkout.support.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     for (source, word) in [
         (SESSION_READ, sessions::STALE),
         (SESSION_READ, sessions::REGROUPED),
@@ -1763,6 +1927,16 @@ fn a_caller_reads_the_same_words() {
         (LIST_RUNTIME, list_change::ANOTHER_PRODUCT),
         (LIST_RUNTIME, list_change::NO_OFFER),
         (LIST_RUNTIME, list_change::OFFER_CHANGED),
+        (LIST_QUERIES, list_review::GONE),
+        (LIST_QUERIES, list_review::CHANGED),
+        (LIST_QUERIES, list_review::OTHER_PRICE),
+        (LIST_QUERIES, list_review::ACCEPTED),
+        (LIST_QUERIES, list_review::TOO_FEW),
+        (LIST_QUERIES, list_review::NOT_NOW),
+        (LIST_QUERIES, list_review::OTHER_LISTING),
+        (LIST_QUERIES, list_review::NO_LISTING),
+        (LIST_QUERIES, list_review::NO_MATCH),
+        (LIST_QUERIES, list_review::NO_STANDARD),
         (LIST_DOMAIN, list_lines::NOT_YOURS),
         (LIST_DOMAIN, list_lines::NO_LINE),
         (LIST_DOMAIN, list_lines::UNNAMED),
@@ -1782,7 +1956,6 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_start::NO_PRICE),
         (SESSION_DOMAIN, session_start::REGROUPED),
         (SESSION_RUNTIME, session_cancel::TOO_FAR),
-        (CONFIRMING, session_cancel::UNCERTAIN),
         (SESSION_DOMAIN, session_cancel::PAID),
         (SESSION_DOMAIN, session_cancel::ORDERED),
         (SESSION_DOMAIN, session_cancel::OFFERED),
@@ -1790,6 +1963,10 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_preview::OFFERED),
         (SESSION_DOMAIN, session_preview::MISMATCHED),
         (SESSION_ROUTES, session_preview::NO_REVISION),
+        (SESSION_ADDRESS, session_address::UNDELIVERABLE),
+        (SESSION_ADDRESS, session_address::NOT_DELIVERED),
+        (SESSION_DOMAIN, session_address::ORDERED),
+        (SESSION_DOMAIN, session_address::OFFERED),
         (SESSION_ROUTES, routes::OFFERS),
         (COMMON, session_change::NOT_OFFERED),
         (SESSION_DOMAIN, session_change::STANDARD_ALONE),

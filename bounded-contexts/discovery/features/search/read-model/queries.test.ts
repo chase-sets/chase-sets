@@ -612,7 +612,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     );
   });
 
-  it("uses the inner-product HNSW order and preserves every active filter for semantic candidates", async () => {
+  it("compares every match of a filtered search for semantic candidates, which the vector index cannot", async () => {
     const { db, calls } = createCapturingDb();
     const embedding = Array.from({ length: 1_024 }, (_, index) => (index === 0 ? 1 : 0));
 
@@ -637,7 +637,8 @@ describe("searchDiscoveryItems cursor paging", () => {
       "discovery_search_facet_tokens(item.field_filter_values, 'fieldId', 'value') && $4::text[]",
     );
     expect(semanticCall?.sql).toContain("item.search_embedding <#> $5::halfvec(1024)");
-    expect(semanticCall?.sql).toContain("ORDER BY item.search_embedding <#> $5::halfvec(1024) ASC");
+    expect(semanticCall?.sql).toMatch(/ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC\s+LIMIT \$7$/);
+    expect(semanticCall?.sql).not.toContain("ORDER BY item.search_embedding");
     expect(semanticCall?.sql).not.toContain("plainto_tsquery");
     expect(semanticCall?.values.slice(0, 4)).toEqual([
       "active",
@@ -647,6 +648,22 @@ describe("searchDiscoveryItems cursor paging", () => {
     ]);
     expect(semanticCall?.values.at(-2)).toBe(0.52);
     expect(semanticCall?.values.at(-1)).toBe(24);
+  });
+
+  it("orders the candidates of an unfiltered search by the distance alone, so that the vector index can give them", async () => {
+    const { db, calls } = createCapturingDb();
+
+    await searchDiscoverySemanticItems(
+      db,
+      { search: "ignored by vector filter" },
+      Array.from({ length: 1_024 }, () => 1),
+    );
+
+    const sql = calls.find((call) => call.sql.includes("semantic_similarity"))?.sql;
+    expect(sql).toMatch(/ORDER BY item\.search_embedding <#> \$2::halfvec\(1024\) ASC\s+LIMIT \$4\) AS nearest/);
+    expect(sql).toMatch(
+      /WHERE semantic_similarity >= \$3\s+ORDER BY semantic_similarity DESC, title ASC, catalog_item_id ASC\s+LIMIT \$4$/,
+    );
   });
 
   it.each([

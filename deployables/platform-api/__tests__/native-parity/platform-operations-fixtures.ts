@@ -16,6 +16,7 @@ import {
   returnRows,
   shipmentRows,
 } from "./platform-operations-case-fixtures";
+import { seedMembers } from "./settlement-members";
 import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -129,7 +130,7 @@ const reportedRows: readonly Row[] = [
   item(acted.before, { severity: "high", target_owner_account_id: null, response_started_at: ago(-day) }),
 ];
 
-const alert = (alertId: string, kind: string, change: Row = {}): Row => ({
+export const alert = (alertId: string, kind: string, change: Row = {}): Row => ({
   alert_id: alertId,
   account_id: `acc_of_${alertId}`,
   alert_kind: kind,
@@ -463,6 +464,7 @@ export async function seedPlatformOperations(urls: ContextUrls): Promise<Fixture
   try {
     const { callers, tokens } = await seedCallers(pools.auth!, pools.identity!);
     await seedColleagues(pools.auth!);
+    await seedMembers(pools.identity!);
     const db = pools["platform-operations"]!;
     for (const [table, rows] of [
       ["platform_operations_reported_content_queue_pages", reportedRows],

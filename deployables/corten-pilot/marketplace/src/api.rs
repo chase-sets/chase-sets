@@ -930,7 +930,8 @@ impl CartWrite {
         CartWrite { lines: Lines::SellList, path, kind, target: target.to_owned(), body, guest }
     }
 
-    /// The cart page's commands, applied all or nothing per command (`POST /account/cart/commands`).
+    /// The cart page's commands (`POST /account/cart/commands`). Each is applied or refused on its own, except
+    /// that the quantity and choice of seller of one line apply together or not at all.
     pub fn commands(commands: &[CartCommand]) -> Self {
         CartWrite::cart("/commands", "cart.commands", serde_json::json!({ "commands": commands }), None)
     }
@@ -4713,6 +4714,8 @@ pub struct OrderDetail {
     pub payment_id: Option<String>,
     pub ready_for_fulfillment_at: Option<String>,
     pub cancelled_at: Option<String>,
+    /// Why it was cancelled, such as `support-cancel-order`.
+    pub cancellation_reason: Option<String>,
     pub self_service_cancellation_available: bool,
     /// `payment-pending`, `payment-unresolved`, `fulfillment-pending`, `fulfillment-started`,
     /// `shipment-cancelled` or `already-cancelled`.
