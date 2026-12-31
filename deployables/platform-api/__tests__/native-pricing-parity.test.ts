@@ -11,6 +11,7 @@ const markets = () => import("./native-parity/pricing-markets");
 const health = () => import("./native-parity/pricing-health");
 const changes = () => import("./native-parity/pricing-changes");
 const writes = () => import("./native-parity/pricing-writes");
+const economics = () => import("./native-parity/pricing-economics");
 const configuration = () => import("./native-parity/pricing-configuration");
 const runs = () => import("./native-parity/pricing-run-requests");
 const uploads = () => import("./native-parity/pricing-uploads");
@@ -51,7 +52,9 @@ describeParity(
     "who may no longer watch": async () => (await streams()).signedOut,
     "streams nobody counts": async () => (await streams()).uncounted,
     "every caller on every change": async () => (await writes()).writers,
+    "what a sale would cost": async () => (await economics()).resolved,
     "a seller's own costs": async () => (await writes()).ownCosts,
+    "what a sale costs with their own costs": async () => (await economics()).resolved,
     "requests about recommendations": async () => (await writes()).requested(heard),
     "a recommendation that is published": async () => (await writes()).published,
     "dry runs that are asked for": async () => (await runs()).requested(heard),

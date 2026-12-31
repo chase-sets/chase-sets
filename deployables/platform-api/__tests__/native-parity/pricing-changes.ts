@@ -315,7 +315,7 @@ export async function relayed(bench: Bench) {
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
     ["what is no part of a dry run", 404, at(`${dryRun("done")}/listings`, "owner")],
-    ["Economics that are worked out", 401, at("/account/economics/resolve", "nobody", post)],
+    ["what is no part of Economics", 404, at("/account/economics/resolved", "nobody", post)],
     ["what is no part of a market", 404, at(stats.replace(/stats$/, "listings"), "nobody")],
     ["a path with a slash at its end", 404, at(`${budget}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.

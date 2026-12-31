@@ -1,7 +1,7 @@
-//! Pricing Economics on the marketplace, for one stock item of a seller: what a
+//! Pricing Economics where a seller sells, for one of their stock items: what a
 //! sale costs, what the stock cost, how long the seller's money is tied up and
-//! the daily return a price has to beat. A port of `createEconomicsRuntime` for
-//! the `native-marketplace` scope, down to its revisions.
+//! the daily return a price has to beat. A port of `createEconomicsRuntime`, down
+//! to its revisions.
 
 mod cost;
 mod cycle;
@@ -11,6 +11,7 @@ mod instant;
 mod moment;
 mod overhead;
 mod overrides;
+mod place;
 mod policy;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
@@ -23,6 +24,7 @@ mod tests;
 use std::{error::Error, fmt};
 
 pub use evidence::{Evidence, Request};
+pub use place::Place;
 pub use resolution::Resolution;
 
 /// There are no Economics to serve. The TypeScript throws here, or

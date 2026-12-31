@@ -7,9 +7,11 @@ use crate::{
     Refused, Resolution, Result,
     cost::Stock,
     cycle::{Acquisition, Cycle, Sale},
+    fact::{cents, named},
     instant::Instant,
     moment::{Checkpoint, Moment, Seller},
     overrides::{Overrides, stream_id},
+    place::Place,
     policy::{Document, Policy},
     terms::{Account, Rates, SCHEDULE_KEY, Terms, agreement_key},
 };
@@ -18,7 +20,10 @@ use crate::{
 pub(crate) const INVENTORY_CHECKPOINT: &str = "pricing-inventory-input-projection:inventory:v3";
 pub(crate) const SALES_CHECKPOINT: &str = "pricing-market-trades-projection:ordering:v3";
 
-/// A stock item of a seller on the marketplace, and the price to judge it at.
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+pub(crate) const REQUEST: Refused = Refused("request");
+
+/// A stock item of a seller, and the price to judge it at.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Request {
     pub account_id: String,
@@ -27,6 +32,27 @@ pub struct Request {
     pub unit_price: String,
     pub currency: String,
     pub quantity: i64,
+}
+
+impl Request {
+    /// `parseResolveEconomicsRequest`, but for the place and the time.
+    pub fn is_sound(&self) -> bool {
+        self.is_of_a_seller() && self.price().is_some()
+    }
+
+    pub(crate) fn is_of_a_seller(&self) -> bool {
+        let currency = &self.currency;
+        let is_coded = currency.len() == 3 && currency.bytes().all(|it| it.is_ascii_lowercase());
+        is_coded && named(&self.account_id)
+    }
+
+    /// The price in cents, unless something else about the item is wrong.
+    pub(crate) fn price(&self) -> Option<i64> {
+        let is_item = named(&self.catalog_item_id)
+            && named(&self.inventory_item_id)
+            && (1..=MAX_SAFE_INTEGER).contains(&self.quantity);
+        cents(&self.unit_price).filter(|_| is_item)
+    }
 }
 
 /// The rows that answer some requests, all read for one instant.
@@ -49,9 +75,19 @@ pub struct Evidence {
 }
 
 impl Evidence {
-    /// `createEconomicsRuntime`'s `resolve` of each request at `at`. What the
-    /// requests share is worked out once.
+    /// `createEconomicsRuntime`'s `resolve` of each request at `at`, on the marketplace.
+    /// What the requests share is worked out once.
     pub fn resolve(&self, at: &str, requests: &[Request]) -> Vec<Result<Resolution>> {
+        self.resolve_in(&Place::marketplace(), at, requests)
+    }
+
+    /// `resolve` where the seller sells.
+    pub(crate) fn resolve_in(
+        &self,
+        place: &Place,
+        at: &str,
+        requests: &[Request],
+    ) -> Vec<Result<Resolution>> {
         let moment = match self.moment(at) {
             Ok(moment) => moment,
             Err(refused) => return vec![Err(refused); requests.len()],
@@ -60,10 +96,13 @@ impl Evidence {
         requests
             .iter()
             .map(|request| {
+                if !request.is_of_a_seller() {
+                    return Err(REQUEST);
+                }
                 let (account_id, currency) = (&request.account_id, &request.currency);
                 let seller = sellers
                     .entry((account_id, currency))
-                    .or_insert_with(|| self.seller(&moment, account_id, currency))
+                    .or_insert_with(|| self.seller(&moment, place, account_id, currency))
                     .as_ref()
                     .map_err(|refused| *refused)?;
                 let stock = self.stock.get(&request.inventory_item_id).filter(|own| {
@@ -76,7 +115,7 @@ impl Evidence {
     }
 
     fn moment(&self, at: &str) -> Result<Moment> {
-        let at = Instant::parse(at).ok_or(Refused("request"))?;
+        let at = Instant::parse(at).ok_or(REQUEST)?;
         Ok(Moment {
             policy: Policy::in_force(&self.documents, &at)?,
             inventory: self.checkpoint(INVENTORY_CHECKPOINT)?,
@@ -90,16 +129,25 @@ impl Evidence {
         Checkpoint::new(key, row.map(|(position, at)| (*position, at.as_str())))
     }
 
-    fn seller(&self, moment: &Moment, account_id: &str, currency: &str) -> Result<Seller> {
+    fn seller(
+        &self,
+        moment: &Moment,
+        place: &Place,
+        account_id: &str,
+        currency: &str,
+    ) -> Result<Seller> {
         let acquisitions = rows(&self.acquisitions, account_id);
         let sales = rows(&self.sales, account_id);
-        let history = rows(&self.overrides, &stream_id(account_id, currency));
-        moment.seller(
-            (account_id, currency),
+        let history = rows(
+            &self.overrides,
+            &stream_id(account_id, &place.key, currency),
+        );
+        Ok(moment.seller(
+            place,
             self.terms(account_id, &moment.at),
             Cycle::observe(&moment.policy, &moment.at, acquisitions, sales)?,
-            Overrides::replay(account_id, currency, history, &moment.at)?,
-        )
+            Overrides::replay(account_id, &place.key, currency, history, &moment.at)?,
+        ))
     }
 
     fn terms(&self, account_id: &str, at: &Instant) -> Option<Terms> {

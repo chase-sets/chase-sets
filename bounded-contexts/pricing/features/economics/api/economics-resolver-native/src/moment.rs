@@ -5,15 +5,14 @@ use crate::{
     Refused, Request, Resolution, Result,
     cost::{CostBasis, Stock},
     cycle::{Cycle, Margin},
-    fact::{MAX_CENTS, begin, cents, finish, hash, money, named},
+    evidence::REQUEST,
+    fact::{MAX_CENTS, begin, finish, hash, money},
     instant::Instant,
     overrides::Overrides,
+    place::Place,
     policy::Policy,
     terms::Terms,
 };
-
-const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
-const REQUEST: Refused = Refused("request");
 
 /// How far one of Pricing's projections had read, and when it last moved.
 #[derive(Debug)]
@@ -31,10 +30,11 @@ pub(crate) struct Moment {
     pub sales: Checkpoint,
 }
 
-/// What every answer for one seller in one currency shares. No terms: they are
-/// unavailable.
+/// What every answer for one seller at one place in one currency shares. No terms: they
+/// are unavailable.
 #[derive(Debug)]
 pub(crate) struct Seller {
+    place: Place,
     terms: Option<Terms>,
     cycle: Cycle,
     overrides: Overrides,
@@ -60,25 +60,22 @@ impl Checkpoint {
 impl Moment {
     pub fn seller(
         &self,
-        (account_id, currency): (&str, &str),
+        place: &Place,
         terms: Option<Terms>,
         cycle: Cycle,
         overrides: Overrides,
-    ) -> Result<Seller> {
-        let coded = currency.len() == 3 && currency.bytes().all(|byte| byte.is_ascii_lowercase());
-        if !named(account_id) || !coded {
-            return Err(REQUEST);
-        }
+    ) -> Seller {
         let mut shared = self.sources();
         shared.insert("observations".into(), cycle.material(&self.policy));
         shared.insert("overrides".into(), overrides.material());
-        shared.insert("providerIdentity".into(), Value::Null);
-        Ok(Seller {
+        shared.insert("providerIdentity".into(), place.provider.clone());
+        Seller {
+            place: place.clone(),
             terms,
             cycle,
             overrides,
             revision: begin(&shared.into()),
-        })
+        }
     }
 
     /// The seller is the request's, and the stock its item's row, if it had one
@@ -89,13 +86,7 @@ impl Moment {
         request: &Request,
         stock: Option<&Stock>,
     ) -> Result<Resolution> {
-        let price = cents(&request.unit_price).ok_or(REQUEST)?;
-        if !named(&request.catalog_item_id)
-            || !named(&request.inventory_item_id)
-            || !(1..=MAX_SAFE_INTEGER).contains(&request.quantity)
-        {
-            return Err(REQUEST);
-        }
+        let price = request.price().ok_or(REQUEST)?;
         let currency = &request.currency;
         let cost = CostBasis::of(self, stock, price, currency, request.quantity)?;
         let terms = seller.terms.as_ref().filter(|terms| terms.quote(price));
@@ -103,7 +94,7 @@ impl Moment {
             Some(terms) => self
                 .margin(terms, price, request.quantity, cost.observed)?
                 .ok_or("cost-basis-unavailable"),
-            None => Err("terms-unavailable"),
+            None => Err(seller.place.untold),
         };
         let cycle = seller.cycle.facts(&self.policy, margin);
 
@@ -131,7 +122,7 @@ impl Moment {
         ]);
         let mut answer = members([
             ("accountId", json!(request.account_id)),
-            ("channel", marketplace()),
+            ("channel", seller.place.scope.clone()),
             ("currency", json!(currency)),
             ("effectiveAt", json!(self.at)),
             ("diagnostics", diagnostics.into()),
@@ -139,12 +130,12 @@ impl Moment {
         let revision = if let Some(terms) = terms {
             facts.extend(terms.facts(currency, &self.at));
             facts.extend(self.policy.handling_facts(currency));
-            let own = json!({ "request": self.priced(request), "sourceFacts": facts });
+            let own = json!({ "request": self.priced(seller, request), "sourceFacts": facts });
             facts = seller.overridden(facts);
             finish(&seller.revision, &own)
         } else {
             facts = seller.overridden(facts);
-            answer.insert("reason".into(), json!("terms-unavailable"));
+            answer.insert("reason".into(), json!(seller.place.untold));
             self.unavailable_revision(seller, request, &facts)
         };
         answer.insert("revision".into(), revision.into());
@@ -181,10 +172,10 @@ impl Moment {
     }
 
     /// The request as a resolved answer's revision covers it.
-    fn priced(&self, request: &Request) -> Value {
+    fn priced(&self, seller: &Seller, request: &Request) -> Value {
         json!({
             "accountId": request.account_id,
-            "scope": marketplace(),
+            "scope": seller.place.scope,
             "catalogItemId": request.catalog_item_id,
             "inventoryItemId": request.inventory_item_id,
             "currency": request.currency,
@@ -203,16 +194,16 @@ impl Moment {
         hash(&json!({
             "request": {
                 "accountId": request.account_id,
-                "scope": marketplace(),
+                "scope": seller.place.scope,
                 "catalogItemId": request.catalog_item_id,
                 "inventoryItemId": request.inventory_item_id,
                 "marketUnitPrice": money(&request.unit_price, &request.currency),
                 "quantity": request.quantity,
                 "effectiveAt": self.at,
             },
-            "channel": marketplace(),
-            "providerIdentity": null,
-            "reason": "terms-unavailable",
+            "channel": seller.place.scope,
+            "providerIdentity": seller.place.provider,
+            "reason": seller.place.untold,
             "policy": self.policy,
             "facts": facts,
             "observations": seller.cycle.json(&self.policy),
@@ -249,10 +240,6 @@ impl Seller {
             })
             .collect()
     }
-}
-
-fn marketplace() -> Value {
-    json!({ "kind": "native-marketplace" })
 }
 
 fn members<const N: usize>(members: [(&str, Value); N]) -> Map<String, Value> {
