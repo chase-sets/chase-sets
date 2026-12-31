@@ -472,4 +472,75 @@ export function registerEbayListingCheckTests() {
       ]);
     });
   });
+
+  test("seller gets the photos of cards from a recent eBay list and is sent to read an old one again @marketplace-seller @browser-e2e-seed @mobile", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    const writes: unknown[] = [];
+    // A slab added on its own is known only from the seller's last list, which can be too old to ask from.
+    const card = (listingId: string, title: string, listOld: boolean) => ({
+      listingId,
+      title,
+      certificate: "7000" + listingId,
+      draftId: "lst_" + listingId,
+      listOld,
+      status: "none",
+      reason: null,
+      missed: [],
+      leftOut: 0,
+      draft: { open: true, room: 24, confirmed: false, photos: [] },
+    });
+    const cards = [
+      card("110001", "Palkia VSTAR GG67/GG70 PSA 9", true),
+      card("110002", "Muk 13/62 PSA 10", false),
+      card("110003", "Ponyta 60/102 PSA 9", false),
+    ];
+    const api = createServer(async (req, res) => {
+      const json = (body: unknown) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      const path = req.url!.split("?")[0];
+      if (path === "/api/auth/session")
+        return json({
+          actor: {
+            userId: "usr_demo",
+            accountId: "acc_demo",
+            roleKey: "seller",
+            permissions: ["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.manage"],
+          },
+        });
+      if (path !== "/api/channels/ebay/connections/conn_active/listing-photos") {
+        res.writeHead(404).end();
+        return;
+      }
+      if (req.method === "POST") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        writes.push(JSON.parse(body));
+      }
+      const asked = cards.map((one) => (writes.length && !one.listOld ? { ...one, status: "waiting" } : one));
+      return json({ enabled: true, total: 3, page: 1, pages: 1, unsaved: [], cards: asked });
+    });
+    await withLocalMarketplace(page, api, async (origin) => {
+      const fits = async () =>
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await page.goto(origin + "/account/channels/ebay/conn_active/photos");
+      await expect(page.getByRole("heading", { name: "3 cards need photos" })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Get the eBay photos of/ })).toHaveCount(2);
+      await expect(page.getByRole("button", { name: /Palkia/ })).toHaveCount(0);
+      await expect(page.getByText(/more than an hour old/)).toBeVisible();
+      await expect(page.getByRole("link", { name: "Read my eBay listings again" })).toHaveAttribute(
+        "href",
+        "/account/channels/ebay/conn_active/stock",
+      );
+      await fits();
+      await page.getByRole("button", { name: "Get the photos of all 2 cards" }).click();
+      await expect(page.getByRole("heading", { name: "Getting the photos of 2 cards" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "1 card needs photos" })).toBeVisible();
+      await fits();
+      expect(writes).toEqual([{ intent: "bring", listingIds: ["110002", "110003"] }]);
+    });
+  });
 }
