@@ -1646,6 +1646,7 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
     ]);
     expect(await itemCreations()).toBe(2);
   });
+
   it("keeps what a cancelled promotion applied, and a second job applies the rest once", async () => {
     const candidateIds: string[] = [];
     for (const [id, localId] of [

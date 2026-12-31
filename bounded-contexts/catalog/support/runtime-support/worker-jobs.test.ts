@@ -540,7 +540,9 @@ describe("source observation bulk job lane", () => {
       return 1;
     });
 
-    await expect(lane(processNext).runOnce(context(new AbortController().signal))).rejects.toThrow("database unavailable");
+    await expect(lane(processNext).runOnce(context(new AbortController().signal))).rejects.toThrow(
+      "database unavailable",
+    );
     expect(processNext).toHaveBeenCalledTimes(2);
   });
 });
