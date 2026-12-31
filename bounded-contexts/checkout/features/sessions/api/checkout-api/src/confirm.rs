@@ -5,10 +5,10 @@
 //! owner may have done without an answer reaching us is looked up by its name, and never done under another.
 
 mod asked;
-mod offer;
-mod orders;
-mod payment;
-mod stock;
+pub(crate) mod offer;
+pub(crate) mod orders;
+pub(crate) mod payment;
+pub(crate) mod stock;
 
 use crate::{
     Row,

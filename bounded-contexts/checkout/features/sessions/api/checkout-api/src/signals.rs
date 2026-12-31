@@ -602,4 +602,75 @@ mod tests {
         assert_eq!(of(&told[0], "scenario_state"), "unassigned-fulfillment");
         assert_eq!(of(&told[0], "actor_mode"), "signed-in");
     }
+
+    #[test]
+    fn a_refusal_is_counted_by_its_code() {
+        for (code, state) in [
+            (
+                "shipping_address_unsupported",
+                [
+                    "checkout.address.serviceability_failed",
+                    "blocked",
+                    "fulfillment",
+                    "not-applicable",
+                ],
+            ),
+            (
+                UNSUPPORTED,
+                [
+                    "checkout.capability.promo_credit_gift_card_state",
+                    "unsupported-capability",
+                    "payments",
+                    "not-applicable",
+                ],
+            ),
+            (
+                NOT_SAVED,
+                [
+                    "checkout.capability.accelerated_or_saved_disabled",
+                    "disabled-capability",
+                    "payments",
+                    "blocked-before-checkout",
+                ],
+            ),
+        ] {
+            let told = refused(code, Actor::Guest).unwrap();
+            let names = [
+                "event_name",
+                "scenario_state",
+                "provider_category",
+                "fresh_state_scan_result",
+            ];
+            assert_eq!(names.map(|name| of(&told, name)), state, "{code}");
+            assert_eq!(of(&told, "downstream_status"), "not-started");
+        }
+        assert!(refused("payment_quote_required", Actor::Guest).is_none());
+    }
+
+    #[test]
+    fn a_checkout_that_goes_on_is_counted_unless_it_began_from_an_offer() {
+        let session = |from: &str| {
+            let row = json!({ "source_type": from, "cart_readiness_snapshot": null });
+            row.as_object().unwrap().clone()
+        };
+        let cart = session(CART);
+        let told = went_on(&cart, Actor::SignedIn, Step::Changed).unwrap();
+        assert_eq!(
+            of(&told, "source_revision_state"),
+            "fulfillment-preview-stale"
+        );
+        assert_eq!(of(&told, "readiness_snapshot_state"), "missing");
+        assert_eq!(of(&told, "provider_category"), "none");
+        for (is_new, status) in [
+            (true, "payment-started"),
+            (false, "payment-already-started"),
+        ] {
+            let told = went_on(&cart, Actor::SignedIn, Step::Paying { is_new }).unwrap();
+            assert_eq!(of(&told, "downstream_status"), status);
+            assert_eq!(of(&told, "provider_category"), "payments");
+            assert_eq!(of(&told, "capability_decision"), "enabled");
+            let offer = session("offer-intent");
+            assert!(went_on(&offer, Actor::SignedIn, Step::Paying { is_new }).is_none());
+        }
+    }
 }
