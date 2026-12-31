@@ -289,16 +289,20 @@ describeDb("a cart of as many cards as an order takes", () => {
           expect(bound.payload.orderIds).toHaveLength(sellers);
 
           // The payment provider says that the money is there.
-          const { rows } = await pools.payments.query<{ reference: string }>(
-            "SELECT processor_payment_reference AS reference FROM payments_payment_pages WHERE payment_id = $1",
-            [paid.body.payment_id],
-          );
+          const reference = async () => {
+            const { rows } = await pools.payments.query<{ reference: string }>(
+              "SELECT processor_payment_reference AS reference FROM payments_payment_pages WHERE payment_id = $1",
+              [paid.body.payment_id],
+            );
+            return rows[0]?.reference;
+          };
+          await expect.poll(reference, { timeout: 30_000 }).toEqual(expect.any(String));
           const captured = await post(
             "/api/payments/provider/webhooks",
             {
               eventId: "evt_large_cart",
               kind: "payment-captured",
-              processorPaymentReference: rows[0]!.reference,
+              processorPaymentReference: await reference(),
               processorStatus: "complete",
               occurredAt: new Date().toISOString(),
             },
