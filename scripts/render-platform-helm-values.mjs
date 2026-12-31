@@ -463,6 +463,11 @@ export const doksProductionNativeProjectionGroups = [
   "observe-retry",
   "order-webhook",
   "account-closure",
+  // What a buyer paid for an order, and what a sale takes from the quantity a seller typed. `sold-quantity` waits for
+  // `inventory-supply`.
+  "refund-basis",
+  "sold-quantity",
+  "quantity-claims",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -500,7 +505,6 @@ export const doksStagingNativeProjectionGroups = [
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
   // The coverage groups decide on what `payment-source` keeps.
-  "refund-basis",
   "cancel-refund",
   "support-refund",
   "hold-release",
@@ -508,9 +512,6 @@ export const doksStagingNativeProjectionGroups = [
   "funding-source",
   "coverage-reserve",
   "coverage-recover",
-  // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
-  "sold-quantity",
-  "quantity-claims",
   // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
   "desired-state",
   // The stock an order asks for, and Pricing's own copy of the platform policies.
