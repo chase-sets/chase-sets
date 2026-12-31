@@ -20,7 +20,7 @@ import {
 } from "./settlement-webhook";
 import { comesBack } from "./settlement-webhook-payouts";
 import { keys, type Reply } from "./stripe";
-import { event, outcomeOf, type Outcome } from "./stripe-deliveries";
+import { event, outcomeOf, statusOf, type Outcome } from "./stripe-deliveries";
 import { crowded, deaths, writesIn, type Death } from "./writes";
 
 const email = "seller-contact@example.test";
