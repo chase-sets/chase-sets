@@ -635,6 +635,14 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     answerKey: "items",
   },
   {
+    id: "SMOKE-READ-MARKETPLACE-LISTING-LIMITS",
+    context: "marketplace",
+    path: "/api/marketplace/listing-gate-policy",
+    needs: "platform-policy.view",
+    status: 200,
+    answerKey: "policy_key",
+  },
+  {
     id: "SMOKE-READ-ORDERING-POSTAGE-POLICY",
     context: "ordering",
     path: "/api/marketplace/admin/postage-policies/active",

@@ -21,7 +21,9 @@ pub const TYPES: [&str; 4] = [SHIPMENT, LEFT[0].0, LEFT[1].0, LEFT[2].0];
 
 const ADJUSTED: &str = "inventory.item.adjusted";
 /// Part of what a stored consumption is, so it is never reworded.
-const REASON: &str = "Order shipped";
+const SHIPPED: &str = "Order shipped";
+/// The same, for an order that ended while its seller had it packed.
+pub const ENDED_WHILE_PACKED: &str = "Order ended while packed";
 
 pub const REPLAY: Replay = Replay {
     subscription: "inventory.order-dispatch-workflow",
@@ -52,7 +54,12 @@ pub fn left(row: &Fact) -> Result<Option<String>, Stop> {
     let Some((_, named)) = LEFT.iter().find(|(kind, _)| *kind == row.kind) else {
         return Ok(None);
     };
-    let ms = match row.payload.get(*named) {
+    instant(row.payload.get(*named)).map(Some)
+}
+
+/// `new Date(value).toISOString()`
+pub fn instant(value: Option<&Value>) -> Result<String, Stop> {
+    let ms = match value {
         None => return Err(Stop::Poison),
         Some(Value::Null) => 0,
         Some(Value::String(text)) => match time::parse(text) {
@@ -62,7 +69,7 @@ pub fn left(row: &Fact) -> Result<Option<String>, Stop> {
         },
         Some(_) => return Err(Stop::Shape),
     };
-    time::iso(ms).ok_or(Stop::Shape).map(Some)
+    time::iso(ms).ok_or(Stop::Shape)
 }
 
 /// `readShippedOrder`: the order a shipment is for and its seller, from its
@@ -74,6 +81,19 @@ pub fn order(history: &[Fact]) -> Result<(&str, &str), Stop> {
         // `withInventoryMutationTargetAccount` asks for an account.
         (Some(order), Some(seller)) if !seller.is_empty() => Ok((order, seller)),
         _ => Err(Stop::Poison),
+    }
+}
+
+/// When and why a hold's units leave the stock.
+#[derive(Clone, Copy, Debug)]
+pub struct Ends<'a> {
+    pub at: &'a str,
+    pub why: &'static str,
+}
+
+impl<'a> Ends<'a> {
+    pub fn shipped(at: &'a str) -> Self {
+        Self { at, why: SHIPPED }
     }
 }
 
@@ -117,7 +137,7 @@ pub struct Write {
 impl Leaving<'_> {
     /// The item's lower total and the hold's end, in the order they are written.
     /// `item` and `hold` are the versions they were loaded at.
-    pub fn consume(&self, id: &str, at: &str, item: i64, hold: i64) -> [Write; 2] {
+    pub fn consume(&self, id: &str, ends: Ends<'_>, item: i64, hold: i64) -> [Write; 2] {
         let (item_stream, hold_stream) = (
             format!("inventory.item-{}", self.item),
             format!("inventory.hold-{id}"),
@@ -154,8 +174,8 @@ impl Leaving<'_> {
                     kind: HOLD_CONSUMED,
                     payload: json!({
                         "holdId": id,
-                        "consumedAt": at,
-                        "consumptionReason": REASON,
+                        "consumedAt": ends.at,
+                        "consumptionReason": ends.why,
                         "sourceRef": self.source,
                     }),
                 },

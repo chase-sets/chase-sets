@@ -104,7 +104,8 @@ unfinished for five minutes:
 
 - One that never reached the carrier (`reserved`) is asked for now, if the shipment still
   takes it. If it does not, or it was reserved for another EasyPost account or mode, it is
-  closed and nothing is asked.
+  closed and nothing is asked. So is a purchase while a dispute of the payment holds the
+  order, or once that dispute was lost (`payment-disputed`). A void is not held.
 - One whose answer is stored (`provider-succeeded`) is recorded on the shipment. The
   carrier is not asked again.
 - One that was being asked for (`invoking`) when its claim lapsed may have bought a label.
@@ -232,6 +233,7 @@ For shipments' operations it binds Fulfillment and the control plane. The Fulfil
 role needs:
 
 - SELECT, INSERT and UPDATE on `fulfillment_postage_label_operations`
+- SELECT on `fulfillment_payment_dispute_holds`
 - SELECT and UPDATE on `fulfillment_shipment_tenant_resolutions`
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence

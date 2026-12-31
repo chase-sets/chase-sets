@@ -14,6 +14,8 @@ the acceptance only after `admit` has said yes.
 5. The rows of the listings are locked first, in the order of their ids, and then the row of the seller. Everyone who
    takes units or places does it in that order. A seller without a limit is not locked.
 6. `cancel` gives back what an attempt took. It is only for an attempt that is known not to have been stored.
+7. `left` holds the parts a checkout needs as well: what a listing has left beside every claim, and how many orders
+   and places a seller has open. Each is asked in the transaction that stores the claim.
 
 It needs a connection to Ordering's database with `SELECT` on `ordering_market_listing_inputs`,
 `ordering_listing_quantity_start` and `ordering_seller_open_order_claims`, `SELECT` and `UPDATE` on

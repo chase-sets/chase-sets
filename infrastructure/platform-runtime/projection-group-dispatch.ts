@@ -53,6 +53,9 @@ const PASS_LIMIT_MS = 165_000;
  * not run (after a blocked order, or deferred) must not have moved. Passes,
  * recovery and retries are serialized as there.
  *
+ * A pass in which an event waits for another projection is `applied` with `waits`: what
+ * it names is confirmed and published, but the group is not caught up.
+ *
  * A pass reports the position, status and writer of one member, the one whose
  * checkpoint the caller names (a delegated wake for that subscription), or the
  * first; `members` carries every member's.
@@ -377,7 +380,7 @@ export function createGroupProjectionDispatch(
     check();
     lastToken = reply.fencingToken;
     lastHostPassAt = clock();
-    return { kind: "applied" as const, before, after, processed };
+    return { kind: "applied" as const, before, after, processed, waits: reply.waits === true };
   }
 
   // One leased recovery step of the whole group on the host, for a caller
