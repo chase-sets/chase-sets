@@ -10,7 +10,6 @@ export type CatalogIntegrationControlPlaneActionKey =
   | "provider-profile-read"
   | "provider-profile-author"
   | "provider-profile-lifecycle"
-  | "provider-profile-dry-run"
   | "integration-job-read"
   | "integration-job-write"
   | "source-observation-read"
@@ -30,7 +29,6 @@ export const catalogIntegrationControlPlaneActionPolicies = [
   { action: "provider-profile-read", requiredPermission: "catalog.view", destructive: false },
   { action: "provider-profile-author", requiredPermission: "catalog.manage", destructive: true },
   { action: "provider-profile-lifecycle", requiredPermission: "catalog.manage", destructive: true },
-  { action: "provider-profile-dry-run", requiredPermission: "catalog.manage", destructive: false },
   { action: "integration-job-read", requiredPermission: "catalog.view", destructive: false },
   { action: "integration-job-write", requiredPermission: "catalog.manage", destructive: true },
   { action: "source-observation-read", requiredPermission: "catalog.view", destructive: false },
