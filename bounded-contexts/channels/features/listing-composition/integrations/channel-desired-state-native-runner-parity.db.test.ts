@@ -1294,6 +1294,29 @@ it.skipIf(!config)(
         await written(factsKeys[3], everything);
         console.info("m: a change waits for the group that writes it down");
 
+        // A rebuild replays the other sources while one waits, and completes only once none does.
+        await catalog("catalog-unknown", "category-assigned");
+        await written(factsKeys[1], (await head("catalog.item-catalog-unknown")) - 1);
+        for (const db of [native, inc])
+          await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[1]]);
+        const held = async (tag: string) => {
+          note(tag, (await recoverUntilSettled()) + " | " + (await news()));
+          note(tag + "-incumbent", await incumbentSync());
+          for (const db of [native, inc])
+            expect(await generation(db)).toMatchObject({ state: "rebuilding", rebuilding: true });
+          await parity();
+        };
+        await held("p-waits");
+        await stocked("item-l-a", 2);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        await held("p-goes-on");
+        await written(factsKeys[1], everything);
+        note("p-completes", await recoverUntilSettled());
+        note("p-completes-incumbent", await incumbentSync());
+        expect(await generation(native)).toEqual(await generation(inc));
+        await both("p-after");
+        console.info("p: a rebuild with a source that waits replays the others and completes after the wait");
+
         // One that has stopped on the change's stream does not catch up, so the stream stops here too.
         const stoppedAt = (position: number, state = "blocked") =>
           onBoth(

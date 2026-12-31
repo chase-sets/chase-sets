@@ -427,15 +427,27 @@ async function published({ exporter, provider }: ReturnType<typeof projectionWor
   );
 }
 
-type Position = { initialized: boolean; lastGlobalPosition: string; sourceHeadGlobalPosition: string };
+type Position = {
+  initialized: boolean;
+  lastGlobalPosition: string;
+  sourceHeadGlobalPosition: string;
+  blockedStreamCount?: number;
+};
 const at = (position: number, head: number, initialized = true): Position => ({
   initialized,
   lastGlobalPosition: String(position),
   sourceHeadGlobalPosition: String(head),
 });
-const projectionGroup = (targetContextName: string, projectionName: string, positions: readonly Position[]) => ({
+const blockedAt = (position: number, head: number): Position => ({ ...at(position, head), blockedStreamCount: 1 });
+const projectionGroup = (
+  targetContextName: string,
+  projectionName: string,
+  positions: readonly Position[],
+  independentSources?: boolean,
+) => ({
   targetContextName,
   projectionName,
+  independentSources,
   subscriptionRunners: positions.map((_, order) => ({ order, getStatus: () => ({ ...positions[order]! }) })),
 });
 
@@ -472,10 +484,16 @@ describe("stalled projection pass alert proof", () => {
   type Step = Parameters<ReturnType<typeof trackProjectionPasses>>[1];
   type Turn = Readonly<{ minute: number; workerAge: number; positions: Position[] }>;
   const failing = (): readonly Step[] => ["started", "failed"];
+  /** A pass that applies one source's events and leaves the second where it is. */
+  const besideStuck = ({ minute, positions }: Turn): readonly Step[] => {
+    positions[0] = at(minute, minute);
+    positions[1] = at(3, minute + 3);
+    return ["started", "completed"];
+  };
   // What a worker does with each group in a minute, and the minutes in which the alert must fire.
   const cases: Record<
     string,
-    Readonly<{ fires?: readonly [number, number]; turn: (turn: Turn) => readonly Step[] }>
+    Readonly<{ fires?: readonly [number, number]; independent?: boolean; turn: (turn: Turn) => readonly Step[] }>
   > = {
     "never-completes": { fires: [45, 120], turn: failing },
     "native-never-completes": { fires: [45, 120], turn: () => ["failed"] },
@@ -486,6 +504,36 @@ describe("stalled projection pass alert proof", () => {
         positions[0] = at(minute, minute);
         positions[1] = at(3, minute + 3);
         return failing();
+      },
+    },
+    "one-independent-source-is-stuck": { fires: [45, 120], independent: true, turn: besideStuck },
+    // Any other group's pass that completes is progress, as far as it got.
+    "completes-behind-its-sources": { turn: besideStuck },
+    "one-independent-source-is-blocked": {
+      fires: [45, 120],
+      independent: true,
+      // Its other source moves once in five minutes, which is as often as the group is passed.
+      turn: ({ minute, workerAge, positions }) => {
+        if (workerAge % 5 > 0) return [];
+        positions[0] = at(minute, minute);
+        positions[1] = blockedAt(minute, minute);
+        return ["started", "completed"];
+      },
+    },
+    "independent-sources-with-a-backlog": {
+      independent: true,
+      turn: ({ minute, positions }) => {
+        positions[0] = at(minute, 1_000);
+        positions[1] = at(minute, 1_000);
+        return ["started", "completed"];
+      },
+    },
+    "independent-sources-caught-up": {
+      independent: true,
+      turn: ({ minute, positions }) => {
+        positions[0] = at(minute, minute);
+        positions[1] = at(9, 9);
+        return ["started", "completed"];
       },
     },
     "fixed-by-a-release": { fires: [45, 63], turn: ({ minute }) => (minute < 64 ? failing() : ["completed"]) },
@@ -537,7 +585,8 @@ describe("stalled projection pass alert proof", () => {
     try {
       for (const [fleet, generationAt] of Object.entries(fleets)) {
         const positions = Object.fromEntries(Object.keys(cases).map((name) => [name, [at(0, 9), at(0, 9)]]));
-        const groups = Object.keys(cases).map((name) => projectionGroup(fleet, name, positions[name]!));
+        const groups = Object.keys(cases).map((name) => projectionGroup(fleet, name, positions[name]!, cases[name]!.independent),
+        );
         let worker: (ReturnType<typeof projectionWorker> & { generation: number; since: number }) | null = null;
         for (let minute = 0; minute <= 120; minute += 1) {
           now.mockReturnValue(minute * 60_000);
@@ -607,6 +656,39 @@ describe("stalled projection pass alert proof", () => {
         worker.record("catalog.item", "failed");
         const progressedAt = (await published(worker)).chase_sets_projection_pass_progress_timestamp_seconds;
         expect(progressedAt === index + 1, name).toBe(progress);
+      }
+    } finally {
+      await worker.provider.shutdown();
+    }
+  });
+
+  it("counts a pass over independent sources as progress only when none of them is stuck", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // Each look: how the pass ended, the positions it left behind, and whether that was progress.
+    const looks: ReadonlyArray<readonly [string, Step, readonly Position[], boolean]> = [
+      ["first look, one behind", "completed", [at(5, 9), at(9, 9)], false],
+      ["it advances", "completed", [at(6, 9), at(9, 9)], true],
+      ["it waits while the other follows its source", "completed", [at(6, 12), at(12, 12)], false],
+      ["and fails for it once the other has nothing left", "failed", [at(6, 12), at(12, 12)], false],
+      ["what it waited for is there", "completed", [at(12, 12), at(12, 12)], true],
+      ["an event is stored after the pass", "completed", [at(12, 13), at(12, 12)], true],
+      ["a stream is blocked", "completed", [at(13, 13), blockedAt(14, 14)], false],
+      ["the others move past it", "failed", [at(14, 14), blockedAt(15, 15)], false],
+      ["it is repaired", "completed", [at(14, 14), at(15, 15)], true],
+      ["one fails, and all were where their sources had been", "failed", [at(14, 16), at(16, 16)], true],
+      ["a reset", "completed", [at(0, 16, false), at(16, 16)], false],
+      ["a source without an event", "completed", [at(16, 16), at(0, 0, false)], true],
+    ];
+    const positions = [at(0, 0, false), at(0, 0, false)];
+    const worker = projectionWorker([projectionGroup("channels", "listing", positions, true)]);
+    try {
+      for (const [index, [name, step, next, progress]] of looks.entries()) {
+        vi.setSystemTime((index + 1) * 1_000);
+        positions.splice(0, 2, ...next);
+        worker.record("channels.listing", step);
+        const values = await published(worker);
+        expect(values.chase_sets_projection_pass_progress_timestamp_seconds === index + 1, name).toBe(progress);
+        expect(values.chase_sets_projection_pass_unfinished, name).toBe(progress && step === "completed" ? 0 : 1);
       }
     } finally {
       await worker.provider.shutdown();
