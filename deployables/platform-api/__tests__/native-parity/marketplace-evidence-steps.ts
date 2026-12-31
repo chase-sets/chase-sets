@@ -373,7 +373,8 @@ export async function draftLives(bench: Bench) {
       take(bench, third.made, "activate", from("2027-04-01", third.hash)),
       { door: there },
     );
-    await activate(`the third policy, ${there}`, third, ["2027-06-01"], 3, true, there);
+    // The first one ends before the second already, and keeps its end.
+    await activate(`the third policy, ${there}`, third, ["2027-06-01"], 2, true, there);
 
     // One that is in force now takes the place of the first, and the draft may be one that goes back.
     const { native } = await compare.same("the policies there are", 200, bench.at(evidencePolicy, operator));

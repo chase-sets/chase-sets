@@ -466,8 +466,9 @@ impl Shown {
         }
     }
 
-    /// The version of the document in force that ends where `next` begins, and the time it holds then.
-    fn ended(&self, id: &str, next: &Window) -> Result<(i64, Window), Stop> {
+    /// The version of the document in force that ends where `next` begins, and the time it holds then. One that ends
+    /// by then anyway keeps its end, for another can be in force between the two.
+    fn ended(&self, id: &str, next: &Window) -> Result<Option<(i64, Window)>, Stop> {
         let mut in_force = self.documents.iter().filter(|held| held.is_active);
         let held = in_force.find(|held| held.id == id);
         let held = held.ok_or_else(|| Stop::refused(CHANGED))?;
@@ -477,13 +478,16 @@ impl Shown {
                 "The new policy must start after the one it replaces, which started at {from}."
             )));
         }
+        if held.ends.is_some_and(|end| end <= next.begins) {
+            return Ok(None);
+        }
         let window = Window {
             from,
             until: Some(next.from.clone()),
             begins: held.begins,
             ends: Some(next.begins),
         };
-        Ok((held.version, window))
+        Ok(Some((held.version, window)))
     }
 
     /// The streams of all but `id`, each at the version that is shown. One that is not in force is held too, for a
@@ -526,7 +530,7 @@ pub type Decode = fn(&Value) -> Result<Value, Stop>;
 /// What a document in force is made instead of.
 #[derive(Clone, Copy)]
 pub struct Instead<'a> {
-    /// The one that ends where the new one begins, and what its value is stored as then.
+    /// The one that ends where the new one begins at the latest, and what its value is stored as then.
     pub ends: Option<(&'a str, Decode)>,
     /// Another document of the policy that is changed with it, at the version that was read.
     pub with: Option<(&'a str, usize, &'a Change<'a>)>,
@@ -544,7 +548,7 @@ pub async fn replace(
     let ends = instead.ends.map(|(id, _)| id);
     let shown = Shown::read(db, policy.key, ends).await?;
     let ended = match ends {
-        Some(id) => Some(shown.ended(id, change.window)?),
+        Some(id) => shown.ended(id, change.window)?,
         None => None,
     };
     shown.has_room(policy, change.window, ends)?;
@@ -926,18 +930,22 @@ mod tests {
 
     #[test]
     fn a_document_ends_where_the_next_begins() {
-        let held = |id: &str, is_active| Held {
+        let held = |id: &str, is_active, ends| Held {
             id: id.into(),
             is_active,
             version: 3,
             begins: 86_400_000,
-            ends: None,
+            ends,
         };
         let shown = Shown {
             policy: "a.b",
-            active: 1,
+            active: 2,
             made_inactive: 1,
-            documents: vec![held("pol_1", false), held("pol_2", true)],
+            documents: vec![
+                held("pol_1", false, None),
+                held("pol_2", true, None),
+                held("pol_4", true, Some(86_400_005)),
+            ],
             value: None,
         };
         let next = |begins| Window {
@@ -954,8 +962,16 @@ mod tests {
         };
         assert_eq!(
             shown.ended("pol_2", &next(86_400_001)),
-            Ok((3, ended.clone()))
+            Ok(Some((3, ended.clone())))
         );
+        // One that has an end is ended earlier, and never later.
+        assert_eq!(
+            shown.ended("pol_4", &next(86_400_001)),
+            Ok(Some((3, ended)))
+        );
+        for later in [86_400_005, 86_400_006] {
+            assert_eq!(shown.ended("pol_4", &next(later)), Ok(None));
+        }
         let early = "The new policy must start after the one it replaces, which started at 1970-01-02T00:00:00.000Z.";
         assert_eq!(
             shown.ended("pol_2", &next(86_400_000)),
