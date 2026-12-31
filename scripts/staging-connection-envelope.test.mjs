@@ -485,9 +485,9 @@ describe("staging aggregate direct backend envelope", () => {
       enforceStagingConnectionEnvelope({ ...input, nativeCategoryHost: false, nativeCategoryHostAdmitted: false }),
     ).toThrow("one fleet-wide admission");
     // A starting worker's admitted Settlement bootstrap pool can be the larger holder.
-    expect(enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 9 })).toMatchObject({
-      categoryHost: 19,
-      phases: { rolling: 121 },
+    expect(enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 11 })).toMatchObject({
+      categoryHost: 21,
+      phases: { rolling: 123 },
     });
     // 75 non-lock + 8 locks = 83 exceeds the historical allowance's 82 rolling total.
     expect(() => enforceStagingConnectionEnvelope({ ...fourGiB(), workerSettlementBootstrapPoolMax: 9 })).toThrow(
@@ -495,8 +495,8 @@ describe("staging aggregate direct backend envelope", () => {
     );
     // Starting workers wait for the same admission, so more of them add no direct sessions.
     expect(enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 6 })).toMatchObject({
-      nonLockPhases: { rolling: 112 },
-      phases: { rolling: 120 },
+      nonLockPhases: { rolling: 114 },
+      phases: { rolling: 122 },
     });
   });
 
@@ -668,7 +668,7 @@ describe("staging aggregate direct backend envelope", () => {
     // The recovery shares the projections' admission, and keeps fewer sessions there than the widest group.
     expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
     expect(nativeHostPassSessions("", true, "auth.agent-grant-revocation-recovery")).toBe(5);
-    expect(nativeHostPassSessions(input.nativeProjectionGroups, true, input.nativeJobs)).toBe(8);
+    expect(nativeHostPassSessions(input.nativeProjectionGroups, true, input.nativeJobs)).toBe(10);
     // These only queue work for Google, so they pass under the host's own admission.
     expect(
       nativeDispatchPassSessions("discovery.google-shopping-maintenance,discovery.google-shopping-diagnostics", true),
