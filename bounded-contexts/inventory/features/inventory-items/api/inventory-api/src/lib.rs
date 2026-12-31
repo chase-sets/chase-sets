@@ -4,6 +4,7 @@
 
 mod acquired;
 mod adjustments;
+pub mod agents;
 mod allocations;
 mod attempts;
 mod cards;
