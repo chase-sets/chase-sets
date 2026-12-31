@@ -340,7 +340,7 @@ pub async fn change(
     db: &Pool,
     call: Call,
     context: &Context,
-    trusts_proxy: bool,
+    trusts_forwarded: bool,
 ) -> Result<Answer, Failed> {
     // One that is left to the TypeScript goes there whole.
     room::changes_only_databases();
@@ -348,7 +348,9 @@ pub async fn change(
     let Some(key) = call.header(KEYED).filter(|key| is_key(key)) else {
         return Ok(invalid());
     };
-    let is_safe = origin::public_origin(&call, trusts_proxy).starts_with("https://");
+    let origin = origin::of(|name| call.header(name), trusts_forwarded);
+    // What no host is called is not reached in plaintext either.
+    let is_safe = origin.is_none_or(|origin| origin.starts_with("https://"));
     let user = call.signed_in()?.user_id.clone();
     let body = match call.body.read().await {
         Ok(body) => coerce::parse(&body),

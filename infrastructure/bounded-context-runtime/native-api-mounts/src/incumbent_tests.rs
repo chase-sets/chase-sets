@@ -16,6 +16,7 @@ const PRODUCTS: &str = include_str!("../../../../contracts/product-selection/ind
 const INSTANT: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
 const POLICY_CACHE: &str = include_str!("../../../platform-policy/cache.ts");
 const POLICY_QUERIES: &str = include_str!("../../../platform-policy/queries.ts");
+const HTTP: &str = include_str!("../../../platform-runtime/http.ts");
 const POLICY_RESOLVER: &str = include_str!("../../../platform-policy/resolver.ts");
 
 /// From the one place where a source says `from` to where it next says `to`.
@@ -60,6 +61,23 @@ fn the_typescript_is_the_one_this_follows() {
                 "\nfunction durableJobStreamLimitKey(",
             ),
             0x3f7a_f2a7_55b8_0aa2,
+        ),
+        // `origin`
+        (
+            part(HTTP, "function resolvePublicRequestOrigin(", "\n}\n"),
+            0xf388_ec95_2d09_370f,
+        ),
+        (
+            part(HTTP, "function isLocalHost(", "\n}\n"),
+            0x2371_a646_6c4e_8166,
+        ),
+        (
+            part(HTTP, "function firstForwardedValue(", "\n}\n"),
+            0x413f_0458_7dc3_d2a0,
+        ),
+        (
+            part(HTTP, "function trustForwardedHeaders(", "\n}\n"),
+            0xfa4c_06fe_5f9c_7f28,
         ),
         // `Call::address`
         (

@@ -73,7 +73,8 @@ other context it is `answer`.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
-conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, and `Limiter` is the
+conversions, `money` counts in whole cents, `instant` tells a time that can be recorded, `origin` says at which
+address the caller asked, and none where the host is no host's name, and `Limiter` is the
 policy-backed rate limiter. It keeps the SHA-256 of a key, so a key takes as much room however long it is, and
 it holds 10,000 at the most. For a surface that no policy changes, `Limit::configured` reads its rule from the
 context's settings and `Limiter::limited_as_made` counts under it.

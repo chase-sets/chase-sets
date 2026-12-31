@@ -19,7 +19,7 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Commits, Context, Failed,
     Hosted, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
-    origin::{TRUSTS_PROXY, trusts_proxy},
+    origin::{TRUST_FORWARDED, trusts_forwarded},
 };
 use chase_sets_event_store::{Pool, Trace};
 use http::{Method, StatusCode};
@@ -262,7 +262,7 @@ pub static CONTEXT: Context = Context {
         setting(RELEASE),
         setting(DEPLOYMENT),
         setting(NODE),
-        setting(TRUSTS_PROXY),
+        setting(TRUST_FORWARDED),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -273,7 +273,7 @@ struct Routes {
     settlement: Pool,
     /// Who may say what an account may do beyond its role. None where nobody may.
     authority: Option<Authority>,
-    trusts_proxy: bool,
+    trusts_forwarded: bool,
 }
 
 impl Routes {
@@ -283,7 +283,7 @@ impl Routes {
             marketplace: hosted.database(MARKETPLACE),
             settlement: hosted.database(SETTLEMENT),
             authority: Authority::of(|name| hosted.setting(name)),
-            trusts_proxy: trusts_proxy(hosted.setting(TRUSTS_PROXY)),
+            trusts_forwarded: trusts_forwarded(hosted.setting(TRUST_FORWARDED)),
         }
     }
 }
@@ -318,8 +318,9 @@ impl Routes {
             ACCEPT => return Ok(activation::accept_terms(call.signed_in()?)),
             PREFERENCES if rule.method == Method::PUT => {
                 let context = changes::context(call.signed_in()?, call.trace.clone());
-                let trusts_proxy = self.trusts_proxy;
-                return preference_changes::change(&self.db, call, &context, trusts_proxy).await;
+                let trusts_forwarded = self.trusts_forwarded;
+                return preference_changes::change(&self.db, call, &context, trusts_forwarded)
+                    .await;
             }
             _ => {}
         }
