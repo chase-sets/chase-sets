@@ -56,7 +56,7 @@ impl Tx<'_> {
     }
 }
 
-impl CountLedgerWriteTransaction<&'static str> for Tx<'_> {
+impl CountLedgerTransaction<&'static str> for Tx<'_> {
     async fn lock_headroom(&mut self, statement: CountLedgerLock) -> Result<(), &'static str> {
         self.call("lock");
         assert_eq!(
@@ -64,24 +64,6 @@ impl CountLedgerWriteTransaction<&'static str> for Tx<'_> {
             format!("catalog-count:{}", self.slot.binding())
         );
         Ok(())
-    }
-    async fn read_quote_payload(
-        &mut self,
-        _: CountLedgerQuoteKey<'_>,
-    ) -> Result<Option<Box<RawValue>>, &'static str> {
-        unreachable!("usage retention reads no quote")
-    }
-    async fn has_approval(&mut self, _: CountLedgerQuoteKey<'_>) -> Result<bool, &'static str> {
-        unreachable!("usage retention reads no approval")
-    }
-    async fn has_result_debit(&mut self, _: CountResultDebitKey<'_>) -> Result<bool, &'static str> {
-        unreachable!("usage retention reads no debit")
-    }
-    async fn read_allocations(
-        &mut self,
-        _: CountLedgerQuoteKey<'_>,
-    ) -> Result<Vec<CountLedgerAllocationRow>, &'static str> {
-        unreachable!("usage retention reads no allocation")
     }
     async fn append_count_event(
         &mut self,
@@ -154,34 +136,7 @@ impl UsageAuthorityReads<&'static str> for Tx<'_> {
     }
 }
 
-impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
-    async fn count_executions(&mut self, _: CountLedgerQuoteKey<'_>) -> Result<u64, &'static str> {
-        unreachable!()
-    }
-    async fn count_ordinary_debits(
-        &mut self,
-        _: CountLedgerQuoteKey<'_>,
-    ) -> Result<u64, &'static str> {
-        unreachable!()
-    }
-    async fn has_sealed_approval(
-        &mut self,
-        _: CountSealedApproval<'_>,
-    ) -> Result<bool, &'static str> {
-        unreachable!()
-    }
-    async fn read_claim_spend(
-        &mut self,
-        _: CountClaimSpendKey<'_>,
-    ) -> Result<Option<CountClaimSpend>, &'static str> {
-        unreachable!()
-    }
-    async fn read_claim_latest(
-        &mut self,
-        _: CountClaimLatestKey<'_>,
-    ) -> Result<Option<CountClaimLatestDebit>, &'static str> {
-        unreachable!()
-    }
+impl UsageLedgerTransaction<&'static str> for Tx<'_> {
     async fn write_usage_authority(
         &mut self,
         write: UsageAuthorityWrite<'_>,
@@ -192,24 +147,6 @@ impl CountLedgerAdmissionTransaction<&'static str> for Tx<'_> {
         let row = (serde_json::from_str(payload).unwrap(), through.to_owned());
         assert!(self.trace.borrow_mut().authority.replace(row).is_none());
         Ok(())
-    }
-    async fn read_usage_totals(
-        &mut self,
-        _: UsageTotalsQuery<'_>,
-    ) -> Result<Option<UsageTotals>, &'static str> {
-        unreachable!()
-    }
-    async fn read_recent_allocations(
-        &mut self,
-        _: PreparationAllocationsQuery<'_>,
-    ) -> Result<Vec<AllocationRow>, &'static str> {
-        unreachable!()
-    }
-    async fn read_period_credits(
-        &mut self,
-        _: CountPeriodCreditsKey<'_>,
-    ) -> Result<Option<CountPeriodCredits>, &'static str> {
-        unreachable!()
     }
 }
 

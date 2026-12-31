@@ -224,7 +224,7 @@ export type CatalogPrimaryWorkbenchSurfaceRead = Readonly<{
   readModel: CatalogPrimaryWorkbenchSurfaceReadModel;
   /** Every projection the read model was built without. */
   readModelFailures: readonly CatalogPrimaryWorkbenchReadModelFailure[];
-  /** The Catalog sync scope the surface's "Sync scope" action submits, when the selection names one. */
+  /** The Catalog sync scope the daily surface's "Sync scope" action submits, when the selection names one. */
   catalogSyncScope: CatalogSyncScope | null;
   providerRefreshSchedules: readonly ProviderRefreshScheduleRecord[] | null;
   operatorSession: boolean;
@@ -503,7 +503,7 @@ async function finalizeSurfaceRead(
   return {
     readModel: surfaceParts(input.surface, built.readModel),
     readModelFailures: built.readModelFailures,
-    catalogSyncScope: catalogSyncScopeFromReadModel(built.readModel.catalogSync),
+    catalogSyncScope: input.surface === "daily" ? catalogSyncScopeFromReadModel(built.readModel.catalogSync) : null,
     providerRefreshSchedules: [],
     operatorSession: false,
   };

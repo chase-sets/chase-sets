@@ -243,7 +243,7 @@ For suspected replay or agent abuse:
 - OAuth identity linking maps UCP scopes to Chase Sets permissions and persists Linked Platform Authorization records in Identity.
 - OAuth identity linking requires PKCE S256, rotates refresh tokens, supports token introspection, and exposes linked-platform consent revocation.
 - Signature verification resolves agent keys from UCP profile/key discovery and is enabled in production runtime composition.
-- Idempotency records are durable and survive process restarts. A key runs its call once: its answer is repeated for seven days, and the key stays recorded after that.
+- Idempotency records are durable and survive process restarts. A key runs its call once: its answer is repeated for seven days, and the key stays recorded after that. A tool whose answer works only once or for minutes keeps no answer: within the seven days a repeat of `settlement.create-payout-onboarding-link` gets a new link for the same account and changes nothing else. `payments.start-payment-method-setup` gives its page again only while the page is open and unused; after that it asks for a new key.
 - `payment_handlers` is empty in the UCP profile and in every checkout answer, because no Payment Handler is declared.
 - A completion request moves no money and returns the trusted checkout handoff while the checkout can still be paid, also when it names a saved checkout instrument.
 - Stripe webhook configuration includes `shared_payment.granted_token.used` and `shared_payment.granted_token.deactivated` alongside PaymentIntent, Checkout Session, refund, dispute, Connect, and payout events.
