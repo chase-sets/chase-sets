@@ -11,6 +11,7 @@ import {
   summarizeSourceObservationReplayImpact,
   type SourceObservationFilterScope,
 } from "../read-model/queries";
+import { readProfileLifecycleBlockingJobs } from "../read-model/profile-lifecycle-blocking-jobs";
 import {
   getCatalogProviderIntegrationProfileVersion,
   type CatalogProviderIntegrationProfileVersionRecord,
@@ -27,12 +28,12 @@ import {
   buildCatalogReplayReapplyImpactReadModel,
   toCatalogAdminProfileVersionPointer,
   unitKeyForCatalogProviderProfileVersion,
-  type CatalogIntegrationImpactJobSample,
 } from "./governance/catalog-integration-impact-analysis";
 import type {
   CatalogAdminReplayReapplyImpactSummaryReadModel,
   CatalogAdminRollbackRetirementImpactSummaryReadModel,
 } from "./admin/admin-control-plane-read-model-contracts";
+import { CatalogProviderProfileVersionNotFoundError } from "./providers/provider-profile-review";
 import { ProviderAdapterRegistry } from "./provider-adapters/registry";
 import { resolveCatalogProviderDuplicatePrevention } from "./promotion/provider-duplicate-prevention-resolver";
 import type {
@@ -40,22 +41,13 @@ import type {
   SourceObservationIntegrationJobOutcome,
   SourceObservationDuplicatePreventionCandidatePreview,
   CatalogIntegrationEngineServices,
-  SourceObservationBulkReviewJobStore,
-  SourceObservationIntegrationJobStore,
 } from "./source-observation-runtime-contracts";
 import {
   notEvaluatedDuplicatePreventionPreview,
   duplicatePreventionCandidatePreview,
   buildCatalogIntegrationControlPlaneReadiness,
 } from "./governance/catalog-integration-control-plane-readiness";
-import {
-  profileSelectorFromScope,
-  jobMatchesContext,
-  toSourceObservationIntegrationJob,
-  isImpactBlockingJob,
-  impactJobProviderKey,
-  toSourceObservationBulkJob,
-} from "./source-observation-job-serialization";
+import { profileSelectorFromScope } from "./source-observation-job-serialization";
 import {
   createCatalogDraftFromObservation,
   previewCatalogItemPromotionPlan,
@@ -78,8 +70,6 @@ export type SourceObservationIntegrationEngineRuntimeDeps = Readonly<{
   rolloutControlPolicy: CatalogIntegrationRolloutControlPolicy;
   providerAdapterRegistry: ProviderAdapterRegistry;
   dryRunProofRegistry: ReturnType<typeof createCatalogIntegrationDryRunProofRegistry>;
-  bulkReviewJobStore: SourceObservationBulkReviewJobStore;
-  integrationJobStore: SourceObservationIntegrationJobStore;
   providerImport: Pick<
     SourceObservationProviderImportRuntime,
     "resolveProviderAdapterImportTargets" | "importProviderAdapterIntegrationTarget"
@@ -100,8 +90,6 @@ export function createSourceObservationIntegrationEngineRuntime({
   rolloutControlPolicy,
   providerAdapterRegistry,
   dryRunProofRegistry,
-  bulkReviewJobStore,
-  integrationJobStore,
   providerImport,
 }: SourceObservationIntegrationEngineRuntimeDeps) {
   const { resolveProviderAdapterImportTargets, importProviderAdapterIntegrationTarget } = providerImport;
@@ -180,11 +168,10 @@ export function createSourceObservationIntegrationEngineRuntime({
     const version = await requireCatalogImpactProfileVersion(input.providerKey, input.profileVersion);
     const impact = await summarizeSourceObservationReplayImpact(deps.db, {
       ...input.scope,
-      provider: input.providerKey,
+      provider: version.providerKey,
     });
-    const activeJobs = await listCatalogIntegrationImpactActiveJobs({
-      providerKey: input.providerKey,
-      profileVersion: input.profileVersion,
+    const activeJobs = await readProfileLifecycleBlockingJobs(deps.db, {
+      providerKey: version.providerKey,
       context: input.context ?? null,
     });
 
@@ -211,13 +198,13 @@ export function createSourceObservationIntegrationEngineRuntime({
     );
     const [impact, activeJobs] = await Promise.all([
       summarizeSourceObservationLifecycleImpact(deps.db, {
-        providerKey: input.providerKey,
-        profileVersion: input.profileVersion,
+        // As the version is stored: the caller may have written it with spaces or the provider in capitals.
+        providerKey: version.providerKey,
+        profileVersion: version.profileVersion,
         operation: input.operation,
       }),
-      listCatalogIntegrationImpactActiveJobs({
-        providerKey: input.providerKey,
-        profileVersion: input.profileVersion,
+      readProfileLifecycleBlockingJobs(deps.db, {
+        providerKey: version.providerKey,
         context: input.context ?? null,
       }),
     ]);
@@ -236,67 +223,27 @@ export function createSourceObservationIntegrationEngineRuntime({
     profileVersion: string,
     selector?: CatalogProviderProfileVersionSelector | null,
   ): Promise<CatalogProviderIntegrationProfileVersionRecord> {
-    const version = getCatalogProviderIntegrationProfileVersion(
-      providerKey,
-      profileVersion,
-      selector,
-      await profileVersions.listProfileVersions(providerKey),
-    );
+    // Without a version the lookup would answer with the active one.
+    const version =
+      profileVersion.trim() &&
+      getCatalogProviderIntegrationProfileVersion(
+        providerKey,
+        profileVersion,
+        selector,
+        await profileVersions.listProfileVersions(providerKey),
+      );
     if (!version) {
-      throw new Error(`Catalog provider profile version ${providerKey}@${profileVersion} was not found.`);
+      throw new CatalogProviderProfileVersionNotFoundError(providerKey, profileVersion);
     }
 
     return version;
-  }
-
-  async function listCatalogIntegrationImpactActiveJobs(input: {
-    providerKey: string;
-    profileVersion: string;
-    context: EventStoreContext | null;
-  }): Promise<readonly CatalogIntegrationImpactJobSample[]> {
-    const [integrationJobs, bulkJobs] = await Promise.all([
-      integrationJobStore.listActive({ jobKinds: ["import", "reapply"] }),
-      bulkReviewJobStore.listActive({ jobKinds: ["promote", "reject", "reapply"] }),
-    ]);
-    const providerKey = input.providerKey.trim().toLowerCase();
-
-    return [
-      ...integrationJobs
-        .filter((job) => !input.context || jobMatchesContext(job, input.context))
-        .map(toSourceObservationIntegrationJob)
-        .filter((job) => isImpactBlockingJob(job.status, job.action))
-        .filter((job) => impactJobProviderKey(job)?.trim().toLowerCase() === providerKey)
-        .map((job) => ({
-          jobId: job.jobId,
-          jobKind: "integration" as const,
-          action: job.action,
-          status: job.status,
-          providerKey: impactJobProviderKey(job),
-          profileVersion: job.profileSnapshot?.profileVersion ?? null,
-        })),
-      ...bulkJobs
-        .filter((job) => !input.context || jobMatchesContext(job, input.context))
-        .map(toSourceObservationBulkJob)
-        .filter((job) => isImpactBlockingJob(job.status, job.action))
-        .filter((job) => {
-          const jobProviderKey = job.scope.provider?.trim().toLowerCase() ?? null;
-          return !jobProviderKey || jobProviderKey === providerKey;
-        })
-        .map((job) => ({
-          jobId: job.jobId,
-          jobKind: "bulk-review" as const,
-          action: job.action,
-          status: job.status,
-          providerKey: job.scope.provider ?? null,
-          profileVersion: null,
-        })),
-    ];
   }
 
   const services: CatalogIntegrationEngineServices = {
     previewDuplicatePreventionCandidates,
     previewReplayReapplyImpact,
     previewProviderProfileLifecycleImpact,
+    listProfileLifecycleBlockingJobs: (input) => readProfileLifecycleBlockingJobs(deps.db, input),
     getCatalogIntegrationControlPlaneReadiness: async () =>
       buildCatalogIntegrationControlPlaneReadiness(providerAdapterRegistry, dryRunProofRegistry, rolloutControlPolicy),
     getCatalogIntegrationRolloutControls: () => rolloutControlPolicy.snapshot(),

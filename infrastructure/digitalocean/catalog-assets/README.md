@@ -16,16 +16,8 @@ Run from this directory after the state bucket exists:
 
 ```bash
 terraform init \
-  -backend-config=bucket=chase-sets-terraform-state \
-  -backend-config=key=catalog-assets/<environment>.tfstate \
-  -backend-config=region=us-east-1 \
-  -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-  -backend-config=skip_credentials_validation=true \
-  -backend-config=skip_metadata_api_check=true \
-  -backend-config=skip_region_validation=true \
-  -backend-config=skip_requesting_account_id=true \
-  -backend-config=use_path_style=true \
-  -backend-config=use_lockfile=true
+  -backend-config=../spaces.s3.tfbackend \
+  -backend-config=key=catalog-assets/<environment>.tfstate
 
 terraform apply -var=environment=<environment>
 ```
