@@ -2337,6 +2337,21 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             payment["payment_method_category"] = json!("bank-account");
             payment["order_ids"] = json!([if id == "pay_bank" { "ord_bank" } else { "ord_pay" }]);
         }
+        // Paid from a bank account the buyer typed in, which waits for its small deposits: two told by
+        // their amounts, or one told by its code, with no day named. `pay_deposits_bad` names no page
+        // a browser may open.
+        "pay_deposits" | "pay_deposit_code" | "pay_deposits_bad" => {
+            payment["payment_method_category"] = json!("bank-account");
+            payment["order_ids"] = json!(["ord_bank"]);
+            payment["processor_status"] = json!("requires_action");
+            let code = id == "pay_deposit_code";
+            payment["buyer_action"] = json!({
+                "kind": "confirm-bank-deposits",
+                "deposit_type": if code { "descriptor-code" } else { "amounts" },
+                "arrives_at": if code { json!(null) } else { json!("2026-11-02T12:00:00.000Z") },
+                "url": if id == "pay_deposits_bad" { "javascript:alert(1)" } else { "https://payments.stripe.com/microdeposit/pi_1" },
+            });
+        }
         // By card for orders whose deadlines differ, one of them unreadable, retried before Ordering
         // heard of it, cancelled, or with its time to pay over.
         "pay_two" => payment["order_ids"] = json!(["ord_later", "ord_pay"]),
@@ -26453,6 +26468,33 @@ async fn a_payments_deadline_is_the_one_its_orders_are_cancelled_at() {
     let pilot = Pilot::new().await;
     pilot.send(get("/account/payments/pay_paid", Some("payer"))).await;
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.starts_with(PURCHASES_API)));
+}
+
+#[tokio::test]
+async fn a_payment_from_a_typed_in_bank_account_asks_for_its_deposits_and_not_for_the_payment_again() {
+    let pilot = Pilot::new().await;
+    for (payment, how, day) in [
+        ("pay_deposits", "enter their amounts on Stripe’s page", Some("Expected by Nov 2, 2026.")),
+        ("pay_deposit_code", "enter the code from its description", None),
+    ] {
+        let account = pilot.send(get(&format!("/account/payments/{payment}"), Some("payer"))).await;
+        let guest = pilot.send(as_guest(Method::GET, &format!("/checkout/payments/{payment}"), "")).await;
+        for (status, _, html) in [account, guest] {
+            assert_eq!(status, StatusCode::OK, "{payment}: {html}");
+            let page = text(&html);
+            assert!(page.contains("Confirm your bank account") && page.contains(how), "{payment}: {page}");
+            assert!(page.contains("Waiting for you to confirm your bank account"), "{payment}: {page}");
+            assert!(html.contains(r#"href="https://payments.stripe.com/microdeposit/pi_1""#), "{payment}: {html}");
+            assert!(!html.contains("data-payment-entry"), "{payment} is already made: {html}");
+            match day {
+                Some(day) => assert!(page.contains(day), "{payment}: {page}"),
+                None => assert!(!page.contains("Expected by"), "{payment}: {page}"),
+            }
+        }
+    }
+    // An address that is not a web page is never a link.
+    let (_, _, html) = pilot.send(get("/account/payments/pay_deposits_bad", Some("payer"))).await;
+    assert!(!html.contains("javascript:alert"), "{html}");
 }
 
 /// A GET of a payment's status part as the runtime sends it (`corten: action`), for `session`.
