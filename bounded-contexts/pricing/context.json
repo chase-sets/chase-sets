@@ -1090,21 +1090,6 @@
       }
     },
     {
-      "id": "pricing.economics-resolution-observation",
-      "owner": "pricing",
-      "risk": "important",
-      "strategy": "read-model-neutral",
-      "surfaces": [
-        "api-route:bounded-contexts/pricing/features/economics/api/route.ts:POST /resolve"
-      ],
-      "exception": {
-        "owner": "pricing",
-        "reason": "Economics resolution is a read-only calculation over authoritative provider facts, policy, acquisition and sale evidence, and account-scoped overrides. The POST body carries the calculation coordinates; the route appends no event and creates no post-write read.",
-        "reviewBy": "2027-03-08",
-        "issue": "#7707"
-      }
-    },
-    {
       "id": "pricing.economics-override-command-snapshots",
       "owner": "pricing",
       "risk": "important",

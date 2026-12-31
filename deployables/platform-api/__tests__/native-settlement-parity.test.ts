@@ -8,6 +8,7 @@ const attention = () => import("./native-parity/settlement-attention");
 const collections = () => import("./native-parity/settlement-collections");
 const operators = () => import("./native-parity/settlement-operators");
 const adjusting = () => import("./native-parity/settlement-adjusting");
+const supportHolds = () => import("./native-parity/settlement-support-holds");
 
 describeParity(
   "the native host answers for Settlement",
@@ -45,13 +46,19 @@ describeParity(
     "collections that fail": async () => (await collections()).failures,
     "every caller who holds an account or asks for a run": async () => (await operators()).callers,
     "holds as they are decided": async () => (await operators()).decided,
+    "holds of accounts that are the operator's own": async () => (await operators()).ofTheirOwn,
     "holds that fail": async () => (await operators()).failures,
     "runs as they are asked for": async () => (await operators()).runs,
     "runs that fail": async () => (await operators()).runsThatFail,
+    "what holds the sales of an account": async () => (await supportHolds()).listed,
+    "every caller who sees or releases a held sale": async () => (await supportHolds()).callers,
+    "held sales as they are released": async () => (await supportHolds()).decided,
+    "releases that fail": async () => (await supportHolds()).failures,
     "adjustments that cannot be made": async () => (await adjusting()).refusals,
     "every caller who adjusts a wallet": async () => (await adjusting()).callers,
     "adjustments that move money": async () => (await adjusting()).moved,
     "adjustments two must approve": async () => (await adjusting()).elevated,
+    "adjustments of whose accounts nobody knows": async () => (await adjusting()).unknown,
     "adjustments an earlier release left halfway": async () => (await adjusting()).unfinished,
     "what adjustments are allowed": async () => (await adjusting()).guarded,
     "adjustments that somebody holds up": async () => (await adjusting()).heldUp,
@@ -63,5 +70,6 @@ describeParity(
     "many who open collections at once": async () => (await collections()).races,
     "many who hold and ask at once": async () => (await operators()).races,
     "many who adjust at once": async () => (await adjusting()).races,
+    "many who release at once": async () => (await supportHolds()).races,
   },
 );

@@ -231,7 +231,7 @@ components:
           memory: "128Mi"
       env:
         PLATFORM_API_NATIVE_CONTEXTS: "catalog,channels,checkout,collections,commercial-terms,customer-feedback,discovery,fulfillment,identity,inventory,marketplace,notifications,ordering,payments,platform-operations,pricing,public-presence,settlement"
-        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,catalog:writes,checkout:writes,commercial-terms:writes,customer-feedback:writes,discovery:writes,fulfillment:writes,identity:writes,inventory:writes,marketplace:writes,ordering:writes,payments:writes,platform-operations:writes,pricing:writes,public-presence:writes,settlement:writes"
+        PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/items,catalog:writes,checkout:writes,commercial-terms:writes,customer-feedback:writes,discovery:writes,fulfillment:writes,identity:writes,inventory:writes,ordering:writes,payments:writes,platform-operations:writes,pricing:writes,public-presence:writes,settlement:writes"
         REALTIME_STREAM_LIMITER: "memory"
       componentEnv:
         - "DEPLOYMENT_ENVIRONMENT"
