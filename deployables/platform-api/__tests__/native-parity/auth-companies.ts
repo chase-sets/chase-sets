@@ -313,7 +313,7 @@ export async function turnedAway(bench: Bench) {
     for (const again of doors)
       await away(bench, `twice, ${door}, ${again}`, "invalid_state", back(bench, once, good), { door: again });
     const without = await sent(bench, { journey: "registration" });
-    for (const asked of [{ state: without }, { state: without, code: codeOf(good) }])
+    for (const asked of [{ state: without }, { state: without, code: codeOf(good) }] as Record<string, string>[])
       await away(bench, `${Object.keys(asked).length} of two, ${door}`, "invalid_state", coming(bench, asked), {
         door,
       });
