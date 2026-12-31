@@ -64,6 +64,7 @@ const galleryPictureFolders: ReadonlyMap<string, string> = new Map([
 ]);
 
 type CorrectableCard = Readonly<{
+  name?: string;
   localId?: string | number;
   rarity?: string;
   set?: Readonly<{ id?: string; cardCount?: Readonly<{ official?: number }> }>;
@@ -72,10 +73,57 @@ type CorrectableCard = Readonly<{
   pricing?: Readonly<Record<string, unknown>>;
 }>;
 
+type CardFactCorrection = Readonly<{
+  name?: string;
+  rarity?: string;
+}>;
+
+/** Specific TCGdex facts that are wrong for one printed card, not a whole set. */
+const cardFactCorrections: ReadonlyMap<string, ReadonlyMap<string, CardFactCorrection>> = new Map([
+  [
+    "sm2",
+    new Map<string, CardFactCorrection>([
+      // https://api.tcgdex.net/v2/en/cards/sm2-124
+      ["124", { rarity: "Uncommon" }],
+      // https://api.tcgdex.net/v2/en/cards/sm2-130
+      ["130", { rarity: "Uncommon" }],
+    ]),
+  ],
+  [
+    "sm3",
+    new Map<string, CardFactCorrection>([
+      // https://api.tcgdex.net/v2/en/cards/sm3-116
+      ["116", { rarity: "Uncommon" }],
+    ]),
+  ],
+  [
+    "xy10",
+    new Map<string, CardFactCorrection>([
+      // https://api.tcgdex.net/v2/en/cards/xy10-111a
+      ["111a", { rarity: "Ultra Rare" }],
+    ]),
+  ],
+  [
+    "dp1",
+    new Map<string, CardFactCorrection>([
+      // https://api.tcgdex.net/v2/en/cards/dp1-120
+      ["120", { name: "Empoleon LV.X" }],
+      // https://api.tcgdex.net/v2/en/cards/dp1-121
+      ["121", { name: "Infernape LV.X" }],
+      // https://api.tcgdex.net/v2/en/cards/dp1-122
+      ["122", { name: "Torterra LV.X" }],
+    ]),
+  ],
+]);
+
 export function correctTcgdexCard<Card extends CorrectableCard>(card: Card, setId: string): Card {
-  const printed = correctPrintings(card, setId);
+  const corrected = {
+    ...card,
+    ...cardFactCorrections.get(setId)?.get(String(card.localId ?? "")),
+  } as Card;
+  const printed = correctPrintings(corrected, setId);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
-  if (card.rarity !== "None") return printed;
+  if (printed.rarity !== "None") return printed;
   if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };
   const { rarity: _unknown, ...unrated } = printed;
   return unrated as Card;

@@ -642,6 +642,7 @@ describe("TCGdex client", () => {
       variants: Record<string, boolean>;
       variantsDetailed?: readonly unknown[];
       localId?: string;
+      name?: string;
       image?: string;
       officialCardCount?: number;
     }) => {
@@ -650,7 +651,7 @@ describe("TCGdex client", () => {
         id: `${input.setId}-${localId}`,
         localId,
         image: input.image,
-        name: "Rhydon",
+        name: input.name ?? "Rhydon",
         category: "Pokemon",
         rarity: input.rarity,
         set: { id: input.setId, name: input.setId, cardCount: { official: input.officialCardCount } },
@@ -718,6 +719,31 @@ describe("TCGdex client", () => {
 
       expect(observation?.normalized.rarity).toBe("Promo");
     });
+
+    it.each([
+      ["sm2", "124", "Rhydon", "Uncommon", "Rhydon"],
+      ["sm2", "130", "Rhydon", "Uncommon", "Rhydon"],
+      ["sm3", "116", "Rhydon", "Uncommon", "Rhydon"],
+      ["xy10", "111a", "Rhydon", "Ultra Rare", "Rhydon"],
+      ["dp1", "120", "Empoleon", "Rare", "Empoleon LV.X"],
+      ["dp1", "121", "Infernape", "Rare", "Infernape LV.X"],
+      ["dp1", "122", "Torterra", "Rare", "Torterra LV.X"],
+    ] as const)(
+      "corrects %s-%s in the imported normalized observation",
+      async (setId, localId, name, rarity, correctedName) => {
+        const [observation] = await importCard({
+          setId,
+          localId,
+          name,
+          rarity: "Rare",
+          variants: { normal: true },
+        });
+
+        expect(observation?.normalized.name).toBe(correctedName);
+        expect(observation?.normalized.rarity).toBe(rarity);
+        expect(observation?.sourcePayload).toMatchObject({ name, rarity: "Rare" });
+      },
+    );
 
     it("leaves out a reverse foil from an expansion printed without them", async () => {
       // TCGdex base2-45: the unlimited printing is recorded as a reverse foil.
