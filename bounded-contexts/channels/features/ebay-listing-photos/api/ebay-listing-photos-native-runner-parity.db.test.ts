@@ -1091,6 +1091,124 @@ it.skipIf(!config)(
         for (const seller of rivals) note(seller, ...(await stands(native, seller)));
         heard.length = 0;
         console.info("i: both runtimes");
+
+        // A card that came into inventory without the seller's list has the draft its slab names.
+        type Here = Readonly<{
+          id?: string;
+          status?: string;
+          company?: string;
+          grade?: string | null;
+          number?: (is: string) => string;
+        }>;
+        type Slab = Readonly<{
+          card?: Card;
+          /** Its listings here. One draft that says what eBay does, unless it says so. */
+          here?: readonly Here[];
+          /** What eBay's grade can mean. Null when the seller's list does not have the listing. */
+          grades?: readonly string[] | null;
+          /** What the list did with the listing, if anything. */
+          row?: "waiting" | "added" | "refused";
+          /** The list made its draft for another listing of the seller. */
+          elsewhere?: true;
+          /** The draft that was named when the photos were asked for, if it is not the listing's own. */
+          named?: string;
+        }>;
+        /** The number on a listing's slab. */
+        const certified = (listingId: string) => "7" + listingId.slice(-7);
+        const listedHere = async (side: Side, seller: string, card: string, listings: readonly Here[]) => {
+          for (const { id, status = "draft", company = "PSA", grade = "GEM MT 10", number } of listings) {
+            const certificationNumber = (number ?? String)(certified(numberOf(seller, card)));
+            await side.channels.query(
+              `INSERT INTO channels_listing_publication_facts(listing_id,account_id,inventory_item_id,catalog_item_id,quantity_cap,
+                  selected_options,selected_option_key,listing_status,graded_card,updated_at,listing_stream_version)
+                VALUES ($1,$2,$3,'ci_card',1,'[]','',$4,$5,$6,1)`,
+              [
+                id ?? draftOf(seller, card),
+                targetOf(seller).accountId,
+                "inv_" + draftOf(seller, card),
+                status,
+                JSON.stringify({ gradingCompany: company, grade, certificationNumber }),
+                ago(5),
+              ],
+            );
+          }
+        };
+        const slabs = async (seller: string, given: Readonly<Record<string, Slab>>, list = true) => {
+          await selling(seller, Object.fromEntries(Object.entries(given).map(([name, { card = {} }]) => [name, card])));
+          const { accountId, connectionId } = targetOf(seller);
+          const { channels: db } = inc;
+          const choices: object[] = [];
+          for (const [card, { here = [{}], grades = ["GEM MT 10"], row, elsewhere, named }] of Object.entries(given)) {
+            const listingId = numberOf(seller, card);
+            const ofCard = [connectionId, listingId];
+            await db.query(
+              "UPDATE channels_ebay_listing_photos SET draft_id=$3 WHERE connection_id=$1 AND listing_id=$2",
+              [...ofCard, named ?? draftOf(seller, card)],
+            );
+            const stock = "channels_ebay_listing_stock";
+            if (elsewhere)
+              await db.query(
+                `UPDATE ${stock} SET listing_id='9'||listing_id WHERE connection_id=$1 AND listing_id=$2`,
+                ofCard,
+              );
+            else if (!row) await db.query(`DELETE FROM ${stock} WHERE connection_id=$1 AND listing_id=$2`, ofCard);
+            else if (row !== "added")
+              await db.query(
+                `UPDATE ${stock} SET status=$3,reason=$4,item_id=NULL,draft_id=NULL WHERE connection_id=$1 AND listing_id=$2`,
+                [...ofCard, row, row === "refused" ? "changed" : null],
+              );
+            await listedHere(inc, seller, card, here);
+            if (grades)
+              choices.push({
+                key: "key-" + listingId,
+                listingId,
+                title: card + " on eBay",
+                priceUsd: "15.00",
+                certificate: certified(listingId),
+                companyId: "opt_company",
+                company: "PSA",
+                grades: grades.map((label) => ({ id: "opt_" + label, label })),
+              });
+          }
+          if (list)
+            await db.query(
+              `INSERT INTO channels_ebay_stock_runs(connection_id,account_id,stage,list,asked_at,read_at)
+                VALUES ($1,$2,'ready',$3,$4,$4)`,
+              [connectionId, accountId, JSON.stringify({ proof: "proof", choices, skipped: [] }), ago(3 * 24 * 60)],
+            );
+          await copy();
+        };
+        await slabs("j", {
+          plain: {},
+          written: {
+            here: [
+              { company: " psa ", grade: " gem mt 10 ", number: (is) => " #" + is.slice(0, 3) + " " + is.slice(3) },
+            ],
+          },
+          "second-grade": { grades: ["GEM MT 10", "PRISTINE 10"], here: [{ grade: "Pristine 10" }] },
+          refused: { row: "refused" },
+          "list-made": { row: "added", named: "lst_other" },
+          renewed: { here: [{ id: "lst_renewed", status: "withdrawn" }, {}] },
+          "other-grade": { here: [{ grade: "MINT 9" }] },
+          "no-grade": { here: [{ grade: null }] },
+          "other-company": { here: [{ company: "CGC" }] },
+          two: { here: [{}, { id: "lst_two" }] },
+          "on-sale": { here: [{ status: "active" }] },
+          waiting: { row: "waiting" },
+          "of-another": { elsewhere: true },
+          "not-in-list": { grades: null },
+          late: { here: [] },
+          closed: { card: { since: ["published"] }, here: [{ status: "active" }] },
+        });
+        await pass("j-found", "j");
+        await onward(60, "j");
+        for (const side of [inc, native]) await listedHere(side, "j", "late", [{}]);
+        await pass("j-found-later", "j");
+        await slabs("j-none", { card: { here: [{ grade: "MINT 9" }] } });
+        await pass("j-none", "j-none");
+        await slabs("j-no-list", { card: {} }, false);
+        await pass("j-no-list", "j-no-list");
+        console.info("j: slabs that name a draft");
       });
       expect(said).toEqual(RECEIPTS);
     } finally {
@@ -1194,4 +1312,8 @@ const RECEIPTS: readonly string[] = [
   "i-at-once=ran 1 1 1 | processed 1",
   "i-one=card: done with 1+2, draft of 2 | calls 1 of 1",
   "i-two=card: done with 1+2, draft of 2 | calls 1 of 1",
+  "j-found=ran 1 1 1 | interval completed | asked 1 and for 12 pictures | processed 16 | 6 cards: done with 1+2, draft of 2 | 9 cards: waiting tried 1 due in 60 s, draft of 0 | closed: failed closed, draft of 0 | calls 1 of 1",
+  "j-found-later=ran 1 1 1 | interval completed | asked 1 and for 2 pictures | processed 9 | 7 cards: done with 1+2, draft of 2 | 8 cards: waiting tried 2 due in 300 s, draft of 0 | closed: failed closed, draft of 0 | calls 1 of 1+1 of 1",
+  "j-none=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: waiting tried 1 due in 60 s, draft of 0",
+  "j-no-list=ran 1 1 0 | interval completed | asked 0 and for 0 pictures | processed 1 | card: waiting tried 1 due in 60 s, draft of 0",
 ];

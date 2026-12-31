@@ -36,9 +36,12 @@ fn cards_are_claimed_and_forgotten_with_the_incumbents_statements() {
         .replace("lease_id::text AS lease", "lease_id AS lease");
     let (_, due) = STORE_TS.split_once("const due = `").unwrap();
     let (due, _) = due.split_once("`;").unwrap();
+    let (_, known) = STORE_TS.split_once("const known = \"").unwrap();
+    let (known, _) = known.split_once("\";").unwrap();
     let old = "photos.asked_at<now()-interval '90 days'";
     let store = STORE_TS
         .replace("${due}", due)
+        .replace("${known}", known)
         .replace("${oldPhotosSql}", old);
     let defined = format!("export const oldPhotosSql = \"{old}\";");
     let keep = KEEP.replace("::text::uuid", "");
