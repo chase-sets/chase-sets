@@ -34,6 +34,8 @@ pub struct Tool {
     pub name: &'static str,
     /// The route that does the same. Where that one is left to the TypeScript API, the tool is too.
     pub same_as: (Method, &'static str),
+    /// The other `GET` routes whose reads it tells. It is left to the TypeScript API with any of them too.
+    pub reads_too: &'static [&'static str],
 }
 
 /// A call the host has let in.
@@ -193,6 +195,7 @@ mod tests {
     static TOOL: Tool = Tool {
         name: "lists.add-line",
         same_as: (Method::POST, "/api/lists/{listId}/lines"),
+        reads_too: &[],
     };
 
     fn call(arguments: Value) -> ToolCall {

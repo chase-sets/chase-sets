@@ -4,8 +4,9 @@
 use crate::{
     NAME, SAFE, account, evidence_policy, listing, listings, offers, reviews,
     routes::{
-        EVIDENCE, LISTING, LISTINGS, LISTINGS_VIEW, RATED, RECEIVED, REVIEW, SELECTORS, SUBMITTED,
-        SUBMITTED_ONE, UNLISTED,
+        AVAILABILITY, EVIDENCE, FEE_LOCKS, LISTING, LISTINGS, LISTINGS_VIEW, MATCH, MATCHES, RATED,
+        RECEIVED, REVIEW, REVIEWS, SELECTORS, STOCK, SUBMITTED, SUBMITTED_ONE, UNLISTED,
+        UNLISTED_ITEMS, WRITTEN,
     },
     supply, unlisted,
 };
@@ -42,28 +43,29 @@ pub(crate) const NO_REVIEW: &str = "Unsupported marketplace review resource URI.
 pub(crate) const OFFERS_OF_NOBODY: &str = "side must be submitted or matched.";
 pub(crate) const REVIEWS_OF_NOBODY: &str = "side must be written, received, or public.";
 
-const fn tool(name: &'static str, path: &'static str) -> Tool {
+const fn tool(name: &'static str, path: &'static str, reads_too: &'static [&'static str]) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, path),
+        reads_too,
     }
 }
 
 pub static TOOLS: Tools = Tools {
     context: NAME,
     tools: &[
-        tool(LIST_LISTINGS, LISTINGS),
-        tool(GET_INSIGHTS, LISTINGS),
-        tool(ONE_LISTING, LISTING),
-        tool(LIST_OFFERS, SUBMITTED),
-        tool(ONE_OFFER, SUBMITTED_ONE),
-        tool(GET_REPUTATION, RATED),
-        tool(REPUTATION, RATED),
-        tool(LIST_REVIEWS, RECEIVED),
-        tool(ONE_REVIEW, REVIEW),
-        tool(GET_UNLISTED, UNLISTED),
-        tool(GET_POLICY, EVIDENCE),
-        tool(GET_SELECTORS, SELECTORS),
+        tool(LIST_LISTINGS, LISTINGS, &[]),
+        tool(GET_INSIGHTS, LISTINGS, &[AVAILABILITY, FEE_LOCKS, STOCK]),
+        tool(ONE_LISTING, LISTING, &[]),
+        tool(LIST_OFFERS, SUBMITTED, &[MATCHES]),
+        tool(ONE_OFFER, SUBMITTED_ONE, &[MATCH]),
+        tool(GET_REPUTATION, RATED, &[]),
+        tool(REPUTATION, RATED, &[]),
+        tool(LIST_REVIEWS, RECEIVED, &[WRITTEN, REVIEWS]),
+        tool(ONE_REVIEW, REVIEW, &[]),
+        tool(GET_UNLISTED, UNLISTED, &[UNLISTED_ITEMS]),
+        tool(GET_POLICY, EVIDENCE, &[]),
+        tool(GET_SELECTORS, SELECTORS, &[]),
     ],
     runs: |hosted| {
         Arc::new(Agents {

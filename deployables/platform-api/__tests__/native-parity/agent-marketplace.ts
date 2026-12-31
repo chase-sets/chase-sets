@@ -111,7 +111,6 @@ export async function listed(bench: Bench) {
   await page(bench, listListings, {}, "owner", [13, 13, 13]);
   await page(bench, listListings, {}, "stranger", [50, 54, 50]);
   await page(bench, listListings, {}, "recovery", [2, 2, 2]);
-  // It is taken, and narrows nothing.
   for (const status of ["draft", "nothing", ""]) await page(bench, listListings, { status }, "owner", [13, 13, 13]);
   for (const [given, right] of pagesOf(54, 250)) await page(bench, listListings, given, "stranger", right);
 
@@ -372,6 +371,16 @@ export async function settings(bench: Bench) {
       "with the list of listings left",
       { PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/listings" },
       ["listings", "insights"],
+    ],
+    [
+      "with what could be filled left",
+      { PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/offers/matches" },
+      ["offers"],
+    ],
+    [
+      "with time away left",
+      { PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/listing-availability" },
+      ["insights"],
     ],
     ["with every change left", { PLATFORM_API_NATIVE_EXCEPT: "marketplace:writes" }, []],
     ["without photos", { MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: "" }, null],
