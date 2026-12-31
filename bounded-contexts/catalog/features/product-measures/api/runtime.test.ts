@@ -671,12 +671,14 @@ describe("product measure runtime", () => {
     };
 
     // A game's own form has a size only where its maker states one.
-    const listed = ["commander-deck", "bundle", "starter-kit", "starter-deck", "trove", "gift-set"];
+    const magic = ["commander-deck", "bundle", "starter-kit", "collector-booster-box"];
+    const lorcana = ["starter-deck", "trove", "gift-set"];
+    const listed = [...magic, ...lorcana];
     for (const [game, blueprintId, categoryId, sized = [] as string[]] of [
       ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts],
-      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, listed.slice(0, 3)],
+      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, magic],
       ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts],
-      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts, listed.slice(3)],
+      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts, lorcana],
       ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts],
     ] as const) {
       const other = { fieldId: fields.releaseYear, value: 2024 };
@@ -715,7 +717,7 @@ describe("product measure runtime", () => {
       [catalogSeedIds.blueprints.yugiohSealedProduct, []],
     ] as const)
       expect(taken.filter((row) => row.match_blueprint_id === blueprint).map(({ key }) => key)).toEqual(keys);
-    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(16);
+    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(17);
   });
 
   it("issue-6299-acceptance-control appends after a complete 501-event history at the final stream version", async () => {

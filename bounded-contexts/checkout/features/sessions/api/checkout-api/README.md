@@ -5,7 +5,8 @@ begins, is changed and is cancelled, what goes into a Sell List and out of it, h
 of an account, what a Sell List comes to, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
-write the same tables, so requests may be split between them. Nothing here asks the payment provider.
+write the same tables, so requests may be split between them. EasyPost is asked about the address a checkout is sent
+to. Nothing here asks the payment provider.
 
 | Route | Handler |
 | --- | --- |
@@ -29,6 +30,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/checkout-sessions/{sessionId}` | `sessions.rs`, `session_state.rs` |
 | `POST /account/checkout-sessions` | `session_entry.rs`, `session_start.rs` |
 | `POST /account/checkout-sessions/{sessionId}/shipping-option` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/shipping-address` | `session_address.rs` |
 | `POST /account/checkout-sessions/{sessionId}/authenticity-check-opt-in` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/optimization-goal` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/fulfillment-preview` | `session_preview.rs` |
@@ -46,7 +48,8 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/cart/readiness` ask with a body and change nothing. The host relays the rest:
-where a checkout is sent and its confirmation, and the confirmation of a Sell List.
+the confirmation of a checkout and of a Sell List, and where a checkout is sent if the host has no
+`EASYPOST_API_KEY`.
 
 ## Who may read what
 
@@ -149,6 +152,11 @@ where a checkout is sent and its confirmation, and the confirmation of a Sell Li
     stay as they were then. Whether the photos of a listing are complete is looked at again each time.
 19. A seller who saved how they ship before Fulfillment knew their account has shipping turned on when their
     readiness is asked. That is the one thing stored for a list without a review, and Fulfillment stores it.
+20. EasyPost is asked about an address before anything else is looked at, and it is stored with what was said of
+    it. Where EasyPost would write it another way the buyer chooses first: 409
+    `address_standardization_suggested`, with both. One that nothing can be delivered to is 400. Where EasyPost
+    fails, says nothing or cannot be understood, the address is taken as it is and is stored as unchecked. Nothing
+    is sent out of the states or to a post office box.
 
 ## Settings
 
@@ -163,6 +171,10 @@ and the caller's role. A cart is still told, without what it costs delivered.
 `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` and `DEPLOYMENT_ENVIRONMENT`: what
 [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings) reads for a preview.
 Neither has to be there.
+
+`EASYPOST_API_KEY`, `EASYPOST_MODE` and `EASYPOST_API_BASE_URL`: the account that addresses are checked with, as the
+TypeScript API reads them. None has to be there. Without the key the TypeScript API is left to say where a checkout is
+sent. The key is in no answer and no log, and neither is an address.
 
 ## Database access
 
@@ -267,12 +279,15 @@ access their READMEs list, even where the environment does not name them:
     preparation that makes no sense is refused alike, and a database that does not answer is 500 on both. What
     cannot be read of another context, of payouts or of terms is no failure on either: the seller is not ready then,
     or the sale has no estimate, and the log says why.
+21. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
+22. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
 
 ## Proof
 
 `native-checkout-parity.test.ts` and, for what changes a cart, a Sell List or a checkout,
 `native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts`,
-`native-checkout-session-parity.test.ts` and `native-checkout-entry-parity.test.ts`, and for what a Sell List
+`native-checkout-session-parity.test.ts`, `native-checkout-address-parity.test.ts` and
+`native-checkout-entry-parity.test.ts`, and for what a Sell List
 comes to and how a guest's is taken over `native-checkout-review-parity.test.ts` and
 `native-checkout-list-merge-parity.test.ts`, and for whether it can be confirmed
 `native-checkout-list-readiness-parity.test.ts`, in

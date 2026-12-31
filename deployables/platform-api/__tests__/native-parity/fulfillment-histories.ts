@@ -7,7 +7,14 @@ import { ago, day, hour, minute } from "./times";
 export type Data = Readonly<Record<string, unknown>>;
 export type Stored = readonly [type: string, payload: Data];
 /** What is stored at the end of a stream, by whom. */
-export type Appended = Readonly<{ stream: string; events: readonly Stored[]; tenant?: string; account?: string }>;
+export type Appended = Readonly<{
+  stream: string;
+  events: readonly Stored[];
+  tenant?: string;
+  account?: string;
+  /** How many events the stream has already that are not among these. */
+  after?: number;
+}>;
 
 /** Of an address or of what an answer says of a change. No log holds it. */
 export const addressWords = "parity-address-words";
@@ -205,7 +212,7 @@ export const unknownWork = [
   [223, 104, { status: "resolved", tenant_id: "tnt_other", seller_account_id: accounts.owner }],
   [224, 105, null],
 ] as const satisfies readonly (readonly [number, number, Data | null])[];
-const known = (shipment: number, change: Data) => ({
+export const known = (shipment: number, change: Data) => ({
   shipment_id: id("shp", shipment),
   tenant_id: tenant,
   seller_account_id: accounts.owner,
@@ -360,8 +367,8 @@ export const historied = eventsOf(appended);
 export async function seedStreams(pool: PgTransactionalPool, streams: readonly Appended[]) {
   const store = createPostgresEventStore({ pool });
   const lengths = new Map<string, number>();
-  for (const { stream, events, tenant: of = tenant, account = accounts.owner } of streams) {
-    const length = lengths.get(stream) ?? 0;
+  for (const { stream, events, tenant: of = tenant, account = accounts.owner, after = 0 } of streams) {
+    const length = lengths.get(stream) ?? after;
     await store.appendToStream({
       streamId: stream,
       expectedVersion: length || "no_stream",

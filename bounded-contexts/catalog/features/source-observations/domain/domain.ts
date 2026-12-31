@@ -159,6 +159,7 @@ export type SourceObservationPokemonCardNormalized = JsonObject &
 export type SourceObservationSealedProductForm =
   | "booster-pack"
   | "booster-box"
+  | "collector-booster-box"
   | "elite-trainer-box"
   | "bundle"
   | "tin"

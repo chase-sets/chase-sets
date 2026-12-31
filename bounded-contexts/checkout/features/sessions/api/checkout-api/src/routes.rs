@@ -15,7 +15,7 @@ use crate::{
     others::Others,
     payments,
     readiness::Decisions,
-    sell_list, session_cancel,
+    sell_list, session_address, session_cancel,
     session_change::{self, Chooser},
     session_entry::{self, Entry, Source},
     session_preview, session_start,
@@ -29,6 +29,7 @@ use chase_sets_api_mounts::{
     Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
     launch::{self, Checkout},
 };
+use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use chase_sets_ordering_api::for_checkout;
 use chase_sets_projection_runner::js;
@@ -75,6 +76,7 @@ const CONFIRMATION: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/payment-confirmation";
 const SESSION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}";
 const SHIPPING: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-option";
+const DESTINATION: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address";
 const AUTHENTICITY: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/authenticity-check-opt-in";
 const GOAL: &str = "/api/marketplace/account/checkout-sessions/{sessionId}/optimization-goal";
@@ -258,6 +260,7 @@ pub static CONTEXT: Context = Context {
             signed_in(SESSION, Waits::On(&["checkout.session-projection"])),
             asked(SESSIONS, Access::SignedIn, Some(SIGNED_OUT)),
             asked(SHIPPING, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(DESTINATION, Access::SignedIn, Some(SIGNED_OUT)),
             asked(AUTHENTICITY, Access::SignedIn, Some(SIGNED_OUT)),
             asked(GOAL, Access::SignedIn, Some(SIGNED_OUT)),
             asked(PREVIEW, Access::SignedIn, Some(SIGNED_OUT)),
@@ -315,9 +318,17 @@ pub static CONTEXT: Context = Context {
         },
         optional(for_checkout::SETTINGS[0]),
         optional(for_checkout::SETTINGS[1]),
+        EASYPOST_KEY,
+        EASYPOST_MODE,
+        EASYPOST_BASE,
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
+
+/// The secret key of the account that addresses are checked with. Nothing says it, in an answer or a log.
+const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
+const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
+const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
 
 const fn optional(name: &'static str) -> Setting {
     Setting {
@@ -326,9 +337,18 @@ const fn optional(name: &'static str) -> Setting {
     }
 }
 
+/// The account the environment names, or None where it names none that can be used.
+fn account(hosted: &Hosted) -> Option<EasyPost> {
+    let setting = |setting: Setting| hosted.setting(setting.name);
+    let mode = Mode::named(setting(EASYPOST_MODE).unwrap_or("test"))?;
+    EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
+}
+
 struct Routes {
     db: Pool,
     others: Others,
+    /// Who knows whether mail can be delivered to an address, where this host may ask.
+    easypost: Option<EasyPost>,
     publishable_key: Option<String>,
     checkout: Checkout,
     signals: Signals,
@@ -342,6 +362,7 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             others: Others::new(hosted),
+            easypost: account(hosted),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             checkout: Checkout::told(hosted.setting(launch::CLOSED)),
             signals: Signals::for_service(),
@@ -622,6 +643,11 @@ impl Routes {
         };
         match session_way(rule.path) {
             Some(way) => session_change::choose(&chooser, way, body).await,
+            None if rule.path == DESTINATION => match &self.easypost {
+                Some(easypost) => session_address::send(&chooser, easypost, body).await,
+                // Where nobody can be asked about an address, the TypeScript API takes the request.
+                None => Ok(Answer::relayed()),
+            },
             None if rule.path == PREVIEW => {
                 session_preview::preview(&chooser, &self.others, body).await
             }
@@ -1057,7 +1083,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_begins_is_changed_in_five_ways_and_read_in_two() {
+    fn a_session_begins_is_changed_in_six_ways_and_read_in_two() {
         let of_sessions = CONTEXT.mount.rules.iter();
         let of_sessions = of_sessions.filter(|rule| rule.path.starts_with(SESSIONS));
         let changes = of_sessions
@@ -1066,7 +1092,15 @@ mod tests {
         let changes: Vec<&str> = changes.map(|rule| rule.path).collect();
         assert_eq!(
             changes,
-            [SESSIONS, SHIPPING, AUTHENTICITY, GOAL, PREVIEW, CANCEL]
+            [
+                SESSIONS,
+                SHIPPING,
+                DESTINATION,
+                AUTHENTICITY,
+                GOAL,
+                PREVIEW,
+                CANCEL
+            ]
         );
         assert_eq!(of_sessions.count(), changes.len() + 2);
     }

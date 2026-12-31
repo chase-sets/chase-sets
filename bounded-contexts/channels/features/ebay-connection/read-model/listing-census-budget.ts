@@ -28,6 +28,39 @@ export const listingCensusBudgetMigrations: readonly BcSchemaMigration[] = [
 
 const budgetLock = "channels-ebay-listing-census-budget";
 
+// When the limit that refused a check next leaves room for one: the last scan's cooldown ends,
+// or enough of the oldest checks or calls have left the rolling window.
+async function nextCensusAt(
+  db: PgQueryable,
+  bindingId: string,
+  deferred: CensusDeferral,
+  limits: CensusLimits,
+  over: Readonly<{ checksToExpire: number; callsToExpire: number }>,
+): Promise<string | undefined> {
+  const { rows } =
+    deferred === "seller-cooldown"
+      ? await db.query<{ retry_at: Date | null }>(
+          `SELECT max(reserved_at)+make_interval(secs=>$2) AS retry_at FROM channels_ebay_listing_census_reservations
+   WHERE binding_id=$1 AND intent='scan'`,
+          [bindingId, limits.cooldownSeconds],
+        )
+      : deferred === "seller-daily"
+        ? await db.query<{ retry_at: Date | null }>(
+            `SELECT reserved_at+make_interval(secs=>$2) AS retry_at FROM channels_ebay_listing_census_reservations
+   WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2)
+   ORDER BY reserved_at OFFSET $3 LIMIT 1`,
+            [bindingId, limits.windowSeconds, over.checksToExpire - 1],
+          )
+        : await db.query<{ retry_at: Date | null }>(
+            `SELECT min(reserved_at)+make_interval(secs=>$1) AS retry_at FROM (
+     SELECT reserved_at, sum(calls) OVER (ORDER BY reserved_at, reservation_id) AS freed
+     FROM channels_ebay_listing_census_reservations WHERE reserved_at>now()-make_interval(secs=>$1)
+   ) oldest WHERE freed>=$2`,
+            [limits.windowSeconds, over.callsToExpire],
+          );
+  return rows[0]?.retry_at?.toISOString();
+}
+
 // Reserves one check's worst case, or says why the census must wait. Every
 // reservation in the last day counts, settled ones at what they used; the
 // retention sweep removes rows older than two days.
@@ -38,7 +71,12 @@ export async function reserveListingCensus(
   limits: CensusLimits,
   // A check that may start later waits out the time between two scans instead of being refused.
   mayWait = false,
-): Promise<{ reservationId: string; waitSeconds: number } | { deferred: CensusDeferral }> {
+  // How many of the seller's daily checks only managing matched listings may use.
+  keptForManaging = 0,
+): Promise<
+  | { reservationId: string; waitSeconds: number }
+  | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean }
+> {
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [budgetLock]);
   const { rows } = await db.query<{ app_calls: number; seller_checks: number; since_scan: number | null }>(
     `SELECT
@@ -51,13 +89,25 @@ export async function reserveListingCensus(
     [bindingId, limits.windowSeconds],
   );
   const usage = rows[0]!;
-  const deferred = censusDeferral(
+  // The application's own limit comes before the checks kept for managing.
+  const allowed = limits.sellerChecksPerDay - (intent === "manage" ? 0 : keptForManaging);
+  const refused = censusDeferral(
     { appCalls: usage.app_calls, sellerChecks: usage.seller_checks, sinceScanSeconds: usage.since_scan },
     intent,
     limits,
   );
+  const deferred = refused !== "app-daily" && usage.seller_checks >= allowed ? "seller-daily" : refused;
   const waits = mayWait && deferred === "seller-cooldown";
-  if (deferred && !waits) return { deferred };
+  if (deferred && !waits) {
+    return {
+      deferred,
+      deferredAt: await nextCensusAt(db, bindingId, deferred, limits, {
+        checksToExpire: usage.seller_checks - allowed + 1,
+        callsToExpire: usage.app_calls + limits.callsPerCheck - limits.appCallsPerDay,
+      }),
+      managementAvailable: refused !== "app-daily" && usage.seller_checks < limits.sellerChecksPerDay,
+    };
+  }
   const reservationId = randomUUID();
   await db.query(
     `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls)
