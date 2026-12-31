@@ -244,11 +244,8 @@ export async function closed(bench: Bench) {
 
 /** What the native host cannot do here is left to the TypeScript API before anything is stored. */
 export async function handedBack(bench: Bench) {
-  const { compare } = bench;
-  const control = bench.databases.control();
   await ready(bench);
   for (const [name, settings] of [
-    ["no database of proofs", { PLATFORM_CONTROL_DATABASE_URL: "" }],
     ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }],
     ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "payments:writes" }],
   ] as const)
@@ -260,42 +257,6 @@ export async function handedBack(bench: Bench) {
       const card = await paying(bench, newCard());
       await does(bench, `a new card with ${name}`, 201, card.ask, { says: withCard(), times: 2, relayed: true });
     });
-
-  // Until the proof is over, both hosts say the same of what was asked for, for it is one of them who answers.
-  await control.query(
-    `INSERT INTO evidence_window (window_id, state, opened_at, expires_at, retention_seconds, observed_mode, version)
-      VALUES (repeat('a', 32), 'open', now(), now() + interval '1 hour', 3600, 'test', 1)`,
-  );
-  for (const path of [starts, recovers]) {
-    const { ask } = await paying(bench, {}, { path });
-    await leftAlone(bench, `${path} during a proof`, ask);
-    const declined = await paying(bench, {}, { path, of: (await there(bench)).of });
-    await leftAlone(bench, `${path} after a declined one, during a proof`, declined.ask);
-  }
-  await control.query("DELETE FROM evidence_window");
-
-  await control.query("REVOKE SELECT ON evidence_window FROM platform_api_native");
-  const unknown = await paying(bench);
-  await does(bench, "a payment when nobody can tell of a proof", 201, unknown.ask, {
-    says: makes(),
-    times: 1,
-    relayed: true,
-  });
-  await control.query("GRANT SELECT ON evidence_window TO platform_api_native");
-  await both(bench, "a payment when nobody could tell of a proof, again", 201, unknown.ask);
-}
-/** The other host answers it, whatever it says, and both have asked and stored the same. */
-async function leftAlone(bench: Bench, name: string, ask: Ask) {
-  const { compare } = bench;
-  const stripe = stripeOf(bench);
-  await align(bench);
-  stripe.answers([], keeping({ intent: { status: "canceled" } }));
-  // Which answer it is depends on the proof. The same again is compared whole.
-  const { typescript, native } = await compare.ask(ask);
-  compare.note(name, typescript.status === native.status ? null : `is ${typescript.status} and ${native.status}`);
-  await compare.same(`${name}, again`, typescript.status, ask);
-  compare.note(name, stripe.difference(undefined, { twins: compare.twins }));
-  await same(bench, name);
 }
 
 /** An account starts so many payments and no more, on each host. It has asked for fewer than twenty before this. */

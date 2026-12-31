@@ -259,9 +259,8 @@ export async function paying(
 /** What names a payment in the checkout `n`. */
 export const inCheckout = (n: number) => ({ sourceContext: "checkout", sourceReferenceId: session(n) });
 
-/** The account has a name at Stripe, and the native host may look for proofs. */
+/** The account has a name at Stripe. */
 export async function ready(bench: Bench) {
-  await bench.databases.control().query("GRANT SELECT ON evidence_window TO platform_api_native");
   await withoutCustomers(bench);
   await hasCustomer(bench);
 }

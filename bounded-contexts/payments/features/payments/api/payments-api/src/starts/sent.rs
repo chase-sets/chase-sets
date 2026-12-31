@@ -15,7 +15,6 @@ use crate::{
     NAME, keeping,
     webhook::{keep_name, let_go},
 };
-use chase_sets_api_mounts::proofs;
 use chase_sets_event_store::{Param, Session, Type, column, now};
 use chase_sets_payments_payment_outcome_runner::{
     Branch, RESENDING_MS, Status,
@@ -176,15 +175,6 @@ impl Work<'_> {
     /// Sends it, if this request still may.
     async fn reply(&self, way: &Way) -> Result<Reply, Halt> {
         let (stripe, key) = (self.starter.stripe, self.new.key());
-        // What is made while a proof of Stripe's test mode is under way belongs to that proof.
-        match proofs::is_open(stripe.is_live(), self.starter.control).await {
-            Ok(false) => {}
-            Ok(true) => return Ok(Reply::Unknown),
-            Err(error) => {
-                tracing::warn!(%error, "Whether a proof of the payment provider is under way is not known.");
-                return Ok(Reply::Unknown);
-            }
-        }
         let card;
         let (request, digest) = match way {
             Way::Again(request, digest) => (request, Some(&**digest)),

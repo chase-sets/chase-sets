@@ -14,7 +14,7 @@ use crate::{
     setup::{Question, Seller, Trouble, is_sellers, own},
     signals::Signal,
 };
-use chase_sets_api_mounts::{Acting, Answer, proofs};
+use chase_sets_api_mounts::{Acting, Answer};
 use chase_sets_event_store::{Pool, create_id, now};
 use chase_sets_projection_runner::js;
 use chase_sets_stripe::{
@@ -193,22 +193,9 @@ impl Books<'_> {
 /// Somebody who has Stripe's forms shown to them.
 pub struct Applicant<'a> {
     pub seller: Seller<'a>,
-    /// Where proofs of the payment provider are registered.
-    pub control: Option<&'a Pool>,
 }
 
 impl Applicant<'_> {
-    /// Whether only the TypeScript API may show a form now.
-    pub async fn is_proving(&self) -> bool {
-        match proofs::is_open(self.seller.books.stripe.is_live(), self.control).await {
-            Ok(is_open) => is_open,
-            Err(error) => {
-                tracing::warn!(%error, "Whether a proof of the payment provider is under way is not known.");
-                true
-            }
-        }
-    }
-
     /// The key of something that is asked of Stripe about the seller's account.
     fn key(&self, what: &str) -> String {
         key(self.seller.account, what)
@@ -227,10 +214,6 @@ impl Applicant<'_> {
             return Err(Trouble::Owner);
         }
         let is_known_here = component != Component::Banner && told.is_asked_here();
-        // A proof may have begun after this request did.
-        if self.is_proving().await {
-            return Err(Trouble::Other);
-        }
         let session = books.stripe.show(reference, component, is_known_here, key);
         let shown = shown(&session.await?, reference, component)?;
         Ok((told, shown))
@@ -266,9 +249,6 @@ impl Applicant<'_> {
         let reference = &*first.told.reference;
 
         let key = self.key(&format!(":embedded-setup:{}", create_id("setup")));
-        if self.is_proving().await {
-            return Err(Trouble::Other);
-        }
         if let Some(email) = email.map(js::trim).filter(|email| !email.is_empty()) {
             let key = format!("{key}:contact-email");
             books

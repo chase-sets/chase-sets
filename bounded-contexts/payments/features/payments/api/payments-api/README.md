@@ -86,10 +86,8 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
    409 `payment_creation_rejected`, and the orders are free. A declined new card is a payment that failed.
 8. When it is not known what Stripe made of it, the answer is 409 `payment_creation_in_progress`, or
    `payment_start_ambiguous` for a new card. The payment stays on record as it is, and its orders stay reserved.
-9. While a proof of Stripe's test mode is under way, a payment is left to the TypeScript API. Without a claim to have
-   sent anything, one that begins later keeps Stripe from being asked.
-10. No part is paid from a balance: see [what it refuses](#what-it-refuses-and-what-it-keeps).
-11. What fails without a rule of its own is 500, or 409 `payment_start_ambiguous` with a new card, and why is only
+9. No part is paid from a balance: see [what it refuses](#what-it-refuses-and-what-it-keeps).
+10. What fails without a rule of its own is 500, or 409 `payment_start_ambiguous` with a new card, and why is only
     logged. The TypeScript API answers 400 there. No log has a card, a token or what Stripe said.
 
 ## Changes of saved methods
@@ -119,10 +117,7 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
 8. A refresh asks Stripe for every method that is not removed, up to eight at once. The TypeScript asks for all
    of them at once. Each is stored in a transaction that reads it again, so one that was removed meanwhile stays
    removed. When Stripe does not answer for one, the others are stored and the request is 500.
-9. While a proof of Stripe's test mode is under way, a setup is left to the TypeScript API, which names what it
-   makes there after that proof. If one begins between that look and a request to Stripe, the request is not
-   sent and the answer is 400.
-10. `payments.checkout-affordances-published` carries all of the account's methods. Where they are more
+9. `payments.checkout-affordances-published` carries all of the account's methods. Where they are more
     than one event holds, there are several, and each has as many as fit of those that can still be used.
     Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
     same time into both.
@@ -144,11 +139,9 @@ Every step here is decided from its events and appended at the version that was 
 4. Only the request that recorded first that it would asks Stripe to create the payment, under the key
    `payments:wallet-funding:<id>:create`. When Stripe does not confirm it, the answer is 201 with the outcome
    `reconciliation-required`, and the reconciliation finds out. Nothing here asks Stripe to create it again.
-5. While a proof of Stripe's test mode is under way, or when nobody can say whether one is, Stripe is not asked, and
-   the answer is the same `reconciliation-required`.
-6. `POST …/check` asks Stripe how the payment stands and records it. It has what the card form goes on with only while
+5. `POST …/check` asks Stripe how the payment stands and records it. It has what the card form goes on with only while
    the account may still pay. When Stripe does not answer, the state is `unknown`.
-7. `POST …/refunds` has part or all of a payment paid back. The caller names each refund, and the same name again never
+6. `POST …/refunds` has part or all of a payment paid back. The caller names each refund, and the same name again never
    asks for more. Settlement first sets the money aside in the account's wallet. Then the refund is claimed, and only
    the request that claimed it asks Stripe, under the key that was recorded with the claim. Then Settlement takes the
    money, or frees it when Stripe refused.
@@ -181,9 +174,7 @@ with. Nothing is sent from here. It is due at once for whoever sends refunds, an
 `GET /account/payments/{id}?readProcessorStatus=1`, the start of a payment, the three changes of money added by card, a
 refund that is put back in line and every change of saved methods but the choice of one are answered here only with a
 secret key for the platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay with the TypeScript API, and
-the same read without the question is native either way. With a key for Stripe's test mode a setup and the start of any
-payment also need `PLATFORM_CONTROL_DATABASE_URL`, where proofs are registered. Without it those stay with the
-TypeScript API. The [host's README](../../../../../../deployables/platform-api/native/README.md) says which keys it
+the same read without the question is native either way. The [host's README](../../../../../../deployables/platform-api/native/README.md) says which keys it
 takes. Of the read:
 
 1. Stripe is asked for a payment its buyer may still have to do something for: one that Checkout confirmed
@@ -329,14 +320,13 @@ For the other changes of saved methods it needs, besides what the choice needs:
 1. `INSERT` on `payments_saved_checkout_instruments`.
 2. `SELECT`, `INSERT` and `UPDATE` on `payments_provider_customers`, `payments_saved_checkout_setup_sessions`,
    `payments_provider_operations` and `payments_work_claims`.
-3. `SELECT` on `payments_revoked_agent_grants`, and on `evidence_window` in the platform's own database.
+3. `SELECT` on `payments_revoked_agent_grants`.
 
 To start a payment it needs, besides what the reports need, `INSERT` on `payments_payment_creation_reservations` and
-`payments_provider_customers`, `SELECT` on `payments_account_risk_sources`, and on `evidence_window` in the platform's
-own database.
+`payments_provider_customers`, and `SELECT` on `payments_account_risk_sources`.
 
 For money added by card it needs, besides what the choice of a method needs, `INSERT` and `UPDATE` on
-`payments_wallet_funding_creation_reservations`, `SELECT` on `evidence_window` in the platform's own database, and in
+`payments_wallet_funding_creation_reservations`, and in
 Settlement `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams` and `USAGE` on the
 sequence `event_store_events_global_position_seq`.
 

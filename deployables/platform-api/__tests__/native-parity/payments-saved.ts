@@ -17,8 +17,6 @@ type Row = Readonly<Record<string, unknown>>;
 /** An account removes a saved method, sets another up and asks how all of them stand. Each of these asks Stripe. */
 export const paymentsSaves: Subject = {
   ...paymentsHears,
-  // Proofs of Stripe's test mode are registered in the platform's own database.
-  hasStreams: true,
   grants: {
     ...paymentsHears.grants,
     payments: [
@@ -119,7 +117,6 @@ export async function does(
 export async function refusals(bench: Bench) {
   const { compare, at } = bench;
   const stripe = stripeOf(bench);
-  await bench.databases.control().query("GRANT SELECT ON evidence_window TO platform_api_native");
   const before = await stored(bench);
   stripe.answers([]);
   await everyCaller(bench, "orders.manage", [

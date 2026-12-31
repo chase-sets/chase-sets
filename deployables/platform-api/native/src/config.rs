@@ -10,7 +10,7 @@ use crate::{
     wakes::Wakes,
 };
 use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
-use chase_sets_api_mounts::{Context, Patience, Relayed, proofs::CONTROL as PROOFS};
+use chase_sets_api_mounts::{Context, Patience, Relayed};
 use chase_sets_catalog_api::{BOUND, SEND_WINDOW};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
@@ -361,20 +361,6 @@ impl Config {
             ownership.hand_back(&Method::POST, chase_sets_payments_api::WEBHOOK);
         }
 
-        let mut proofs = None;
-        if stripe.as_ref().is_some_and(|stripe| !stripe.is_live()) {
-            proofs = set(CONTROL);
-            if proofs.is_none() {
-                let made = [
-                    chase_sets_payments_api::MAKING,
-                    &chase_sets_settlement_api::SESSIONS,
-                ];
-                for path in made.into_iter().flatten() {
-                    ownership.hand_back(&Method::POST, path);
-                }
-            }
-        }
-
         // The connector still refuses every server but the preview's own.
         let is_preview = environment.as_deref() == Some("preview");
         let verified = |url: String| match url.strip_suffix(PREVIEW_PLAINTEXT) {
@@ -436,9 +422,6 @@ impl Config {
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
                 urls.insert(*context, verified(url));
-            }
-            if let Some(url) = proofs {
-                urls.insert(PROOFS, verified(url));
             }
         }
         let mut settings = HashMap::new();

@@ -22,7 +22,6 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Caller, Commits, Context, Failed, Hosted,
     Mount, Page, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce, job_events,
-    proofs,
 };
 use chase_sets_event_store::{Pool, now, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
@@ -99,10 +98,6 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::POST, NOTIFY),
     (Method::POST, REFRESH),
 ];
-
-/// Those of them that belong to a proof of Stripe while one is under way, which is then the TypeScript API's. Where the
-/// account there is one for tests they need [the database](proofs::CONTROL) that says so.
-pub const SESSIONS: [&str; 3] = [BEGIN, MANAGE, NOTIFY];
 
 /// The accounts that were closed and those an operator belongs to are in its database.
 const IDENTITY: &str = "identity";
@@ -323,7 +318,6 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     settlement: Pool,
     identity: Pool,
-    control: Option<Pool>,
     payments: Pool,
     is_prepaid_on: bool,
 }
@@ -333,7 +327,6 @@ impl Routes {
         Self {
             settlement: hosted.database(NAME),
             identity: hosted.database(IDENTITY),
-            control: hosted.known_database(proofs::CONTROL),
             payments: hosted.database(PAYMENTS),
             is_prepaid_on: hosted.setting(PREPAID_BALANCE) == Some("true"),
         }
@@ -462,12 +455,6 @@ impl Routes {
     }
 }
 
-/// Leaves a change to the TypeScript API. Its body was read, nothing was stored for it and nobody else was asked.
-fn left() -> Answer {
-    changes_only_databases();
-    Answer::relayed()
-}
-
 /// The account these routes are here for.
 fn stripe() -> Result<&'static Stripe, Failed> {
     chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
@@ -566,13 +553,8 @@ impl Routes {
                 account: &caller.account_id,
                 books: self.books(&context, &commits)?,
             },
-            control: self.control.as_ref(),
         };
         let is_a_refresh = rule.path == REFRESH;
-        if !is_a_refresh && applicant.is_proving().await {
-            call.body.read().await?;
-            return Ok(left());
-        }
         match rule.path {
             MANAGE => return applicant.manage(acting.as_ref()).await,
             NOTIFY => return applicant.notify().await,

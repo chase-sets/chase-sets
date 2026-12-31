@@ -13,7 +13,7 @@ use crate::{
     availability::{self, Rules},
     fees, methods,
 };
-use chase_sets_api_mounts::{Answer, Commits, Failed, money, proofs};
+use chase_sets_api_mounts::{Answer, Commits, Failed, money};
 use chase_sets_event_store::{Context, Param, Pool, Type, column, create_id, is_id, now};
 use chase_sets_payments_wallet_funding_outcome_runner::{
     self as runner, Funding,
@@ -56,7 +56,6 @@ pub struct Till<'a> {
     pub settlement: &'a Pool,
     pub identity: &'a Pool,
     pub terms: &'a Pool,
-    pub control: Option<&'a Pool>,
     pub stripe: &'a Stripe,
     pub rules: &'a Rules,
     pub publishable_key: Option<&'a str>,
@@ -327,10 +326,6 @@ impl Till<'_> {
         amount: i64,
         card: Option<&(String, Option<String>)>,
     ) -> Result<fundings::Funding, Failed> {
-        // What is made while a proof of Stripe's test mode is under way belongs to that proof.
-        if proofs::is_open(self.stripe.is_live(), self.control).await? {
-            return Err(Failed("a proof of the provider is under way".into()));
-        }
         let new = NewFunding {
             funding: id,
             account: self.account(),
@@ -559,7 +554,7 @@ impl Till<'_> {
             cents: money.cents,
         };
         let told = settlement(
-            self.settlement,
+            (self.settlement, &self.commits),
             &money.account,
             |wallet, at| wallet.reserve_refund(&refund, at),
             |wallet| wallet.refund_reserved(&refund),
@@ -574,15 +569,20 @@ impl Till<'_> {
     /// that never happened.
     async fn settled(&self, books: &Books<'_>, id: &str) -> Result<Funding, Halt> {
         let funding = books.read().await?;
-        let Some(owed) = funding.owed(id)? else {
-            return Ok(funding);
+        let owed = match funding.owed(id) {
+            Ok(Some(owed)) => owed,
+            Ok(None) => return Ok(funding),
+            Err(_) => {
+                rule(funding.is_proven(id)?, "refund_terminal_evidence_required")?;
+                return except(books, id, NO_AUTHORITY).await;
+            }
         };
         let (account, of) = (&owed.money.account, (books.id, id));
         let mut is_done = self.rules.is_held;
         for step in owed.steps() {
             is_done = is_done
                 && settlement(
-                    self.settlement,
+                    (self.settlement, &self.commits),
                     account,
                     |wallet, at| owed.decide(step, of, wallet, at),
                     |wallet| owed.is_done(step, of, wallet),

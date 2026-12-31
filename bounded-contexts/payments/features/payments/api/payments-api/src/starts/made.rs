@@ -12,7 +12,7 @@ use super::{
     unknown,
 };
 use crate::{
-    NAME, Row, changes, checkout, fees,
+    NAME, Row, checkout, fees,
     keeping::{self, CONSENT},
     setups, text,
     webhook::declines,
@@ -617,12 +617,8 @@ impl Starter<'_> {
     async fn draft(&self, new: &New<'_>) -> Result<Draft, Halt> {
         let mut names = Names::default();
         if !new.buyer.is_guest || new.saves {
-            let customer = setups::customer(self.db, self.stripe, self.control, self.account());
-            names.customer = Some(customer.await.map_err(|stop| match stop {
-                changes::Stop::Unconfirmed(why) => Halt::Failed(why),
-                // A proof began since this request looked.
-                _ => Halt::Left,
-            })?);
+            let customer = setups::customer(self.db, self.stripe, self.account());
+            names.customer = Some(customer.await?);
         }
         names.origin = origin(&new.buyer.site)?;
         names.consent = new.saves.then(|| create_id("consent"));

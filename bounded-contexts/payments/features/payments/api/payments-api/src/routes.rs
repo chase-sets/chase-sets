@@ -17,7 +17,6 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit,
     Limiter, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
-    proofs,
     sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
@@ -70,11 +69,6 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::POST, PAYMENTS),
     (Method::POST, RECOVER),
 ];
-
-/// The `POST`s of those that have Stripe make something a buyer goes on with. What is made while a proof of Stripe's
-/// test mode is under way belongs to that proof, so where the account there is one for tests these need
-/// [the database](proofs::CONTROL) that says so.
-pub const MAKING: &[&str] = &[SETUPS, FUNDINGS, PAYMENTS, RECOVER];
 
 /// A read of a payment that also asks Stripe how it stands. The host answers it when it has an account there, and
 /// leaves it to the TypeScript API otherwise.
@@ -290,7 +284,6 @@ struct Routes {
     payments: Pool,
     terms: Pool,
     settlement: Pool,
-    control: Option<Pool>,
     sites: Sites,
     identity: Pool,
     funding: Rules,
@@ -309,7 +302,6 @@ impl Routes {
             payments: hosted.database(NAME),
             terms: hosted.database(TERMS),
             settlement: hosted.database(SETTLEMENT),
-            control: hosted.known_database(proofs::CONTROL),
             sites: Sites::of(hosted),
             identity: hosted.database(IDENTITY),
             funding: Rules::of(|name| hosted.setting(name), ENVIRONMENT),
@@ -360,7 +352,6 @@ impl Routes {
     fn desk(&self) -> Result<Desk<'_>, Failed> {
         Ok(Desk {
             db: &self.payments,
-            control: self.control.as_ref(),
             stripe: stripe()?,
             sites: self.sites,
             publishable_key: self.publishable_key.as_deref(),
@@ -385,7 +376,6 @@ impl Routes {
             settlement: &self.settlement,
             identity: &self.identity,
             terms: &self.terms,
-            control: self.control.as_ref(),
             stripe: stripe()?,
             rules: &self.funding,
             publishable_key: self.publishable_key.as_deref(),
@@ -436,16 +426,12 @@ impl Routes {
         let starter = Starter {
             db: &self.payments,
             terms: &self.terms,
-            control: self.control.as_ref(),
             stripe: stripe()?,
             declines: self.declines,
             publishable_key: self.publishable_key.as_deref(),
             context: Changer::of(&self.payments, &call)?.context,
             commits: call.commits.clone(),
         };
-        if starter.is_left().await {
-            return Ok(Answer::relayed());
-        }
         let buyer = starts::Buyer::of(&call, self.sites, is_guest);
         let body = match call.body.read().await {
             Ok(body) => coerce::parse(&body),

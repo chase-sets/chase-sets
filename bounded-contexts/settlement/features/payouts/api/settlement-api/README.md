@@ -85,9 +85,7 @@ which answers with the payout as its own events have it (`snapshot.rs`) and clos
 The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
 1. The routes of [What asks Stripe](#what-asks-stripe), unless the host has a key for it, and
-   [what Stripe reports](#what-stripe-reports), unless it also knows how that is signed. With a key for Stripe's
-   test mode the three requests for a form of Stripe's also need `PLATFORM_CONTROL_DATABASE_URL`, where proofs are
-   registered.
+   [what Stripe reports](#what-stripe-reports), unless it also knows how that is signed.
 2. `/payouts/reconciliation/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 3. `/wallet/staging-proof-credits/{accountId}` is for staging only.
@@ -151,8 +149,7 @@ In `DATABASE_URL_IDENTITY` it needs `SELECT` on `identity_user_memberships`, `ev
 `event_projection_group_generations`, `event_projection_blocked_streams`, `event_projection_recovery_markers`,
 `event_subscription_checkpoints` and `event_subscription_applications`, for the accounts an operator belongs to.
 With a key for Stripe it also needs `SELECT` on `identity_accounts` there, for the closed accounts of
-`/money-health`, and on `identity_users`, for where a seller is reached. With one for Stripe's test
-mode it needs `SELECT` on `evidence_window` in the platform's own database.
+`/money-health`, and on `identity_users`, for where a seller is reached.
 
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
 `event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence
@@ -297,9 +294,7 @@ Of a seller's payout account:
    idempotency key of its own.
 7. Whoever changes their account in Stripe's form has to have signed in within 15 minutes. Otherwise it is 400
    `step_up_required`, whether they have an account or not. An agent never signed in.
-8. While a proof of Stripe's test mode is under way, or when that cannot be found out, a request for a form is left to
-   the TypeScript API. One that began before the proof did is 400. A refresh shows no form and is answered here.
-9. Everything that fails is 400 `validation_failed` with one sentence, which says neither what Stripe said nor what
+8. Everything that fails is 400 `validation_failed` with one sentence, which says neither what Stripe said nor what
    failed. The log and the count say which kind it was. No connection to the database waits for Stripe.
 
 Of a kept fact, which is a report from Payments that could not be applied to a wallet yet:

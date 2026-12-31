@@ -204,9 +204,8 @@ const standing = async (bench: Bench, status: string) => {
       [accounts.owner, status],
     );
 };
-/** The account may add money, and the native host may look for proofs. */
+/** The account may add money. */
 export async function ready(bench: Bench) {
-  await bench.databases.control().query("GRANT SELECT ON evidence_window TO platform_api_native");
   await standing(bench, "active");
   await forget(bench);
 }

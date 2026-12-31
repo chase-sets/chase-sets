@@ -53,16 +53,8 @@ fn what_asks_stripe_is_native_only_with_an_account_there() {
                 .as_ref()
                 .is_none_or(|stripe| stripe.accounts() == accounts)
         );
-        let proven = told(&[&more[..], &[(CONTROL, URL)]].concat()).unwrap();
-        let is_live = more.contains(&(STRIPE_KEY, LIVE));
         for (method, path) in ASKING_STRIPE.iter().copied().flatten() {
-            assert_eq!(is_native(&proven, method, path), has_account, "{path}");
-            // Proofs of Stripe's test mode have to be known of.
-            let needs_proofs = chase_sets_payments_api::MAKING.contains(path)
-                || chase_sets_settlement_api::SESSIONS.contains(path);
-            let is_known = is_live || !needs_proofs;
-            let here = has_account && is_known;
-            assert_eq!(is_native(&config, method, path), here, "{path}");
+            assert_eq!(is_native(&config, method, path), has_account, "{path}");
         }
         let payment = "/api/marketplace/account/payments/pay_1";
         let asked = |query| {

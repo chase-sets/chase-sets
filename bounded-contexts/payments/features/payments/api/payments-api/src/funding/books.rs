@@ -17,6 +17,8 @@ use chase_sets_settlement_fulfillment_source_runner::{
 use http::StatusCode;
 use serde_json::Value;
 
+const SETTLEMENT: &str = "settlement";
+
 /// How often a decision is made on a funding, and on a wallet.
 const TRIES: usize = 6;
 const WALLET_TRIES: usize = 5;
@@ -201,7 +203,7 @@ fn system(account: &str) -> Context {
 /// of it here is done once however often it is asked. None when Settlement could not be asked or refuses to answer,
 /// which is logged.
 pub async fn settlement<T>(
-    settlement: &Pool,
+    (settlement, commits): (&Pool, &Commits),
     account: &str,
     decide: impl Fn(&Wallet, Option<&Value>) -> Result<Vec<wallet::Event>, Stop>,
     answer: impl Fn(&Wallet) -> Result<T, Stop>,
@@ -210,7 +212,10 @@ pub async fn settlement<T>(
     loop {
         tries += 1;
         let why = match asked(settlement, account, &decide, &answer).await {
-            Ok(told) => return Some(told),
+            Ok((told, stored)) => {
+                commits.record(SETTLEMENT, &stored);
+                return Some(told);
+            }
             Err(StoreError::Conflict) if tries < WALLET_TRIES => continue,
             Err(error) => error,
         };
@@ -224,7 +229,7 @@ async fn asked<T>(
     account: &str,
     decide: impl Fn(&Wallet, Option<&Value>) -> Result<Vec<wallet::Event>, Stop>,
     answer: impl Fn(&Wallet) -> Result<T, Stop>,
-) -> Result<T, StoreError> {
+) -> Result<(T, Vec<Stored>), StoreError> {
     let refused = |_: Stop| StoreError::History;
     let stream = wallet::stream(account);
     let mut db = settlement.session().await.map_err(StoreError::Db)?;
@@ -236,8 +241,8 @@ async fn asked<T>(
     let events = decide(&wallet, Some(&now().into())).map_err(refused)?;
     wallet.record(&events).map_err(refused)?;
     let told = answer(&wallet).map_err(refused)?;
-    store(&mut db, &stream, version, &system(account), events).await?;
-    Ok(told)
+    let stored = store(&mut db, &stream, version, &system(account), events).await?;
+    Ok((told, stored))
 }
 
 #[cfg(test)]

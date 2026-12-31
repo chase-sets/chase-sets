@@ -131,7 +131,6 @@ export async function beginnings(bench: Bench) {
   await does(bench, "with a saved card without a name", 201, nameless, [{ body: atStripe(unnamed, quote) }]);
 
   await histories(bench, next, quote);
-  await proofs(bench, next, quote);
 }
 
 /** What either host has left on record of a payment before it is asked for again. */
@@ -168,35 +167,6 @@ async function histories(bench: Bench, next: () => number, quote: Quote) {
     await does(bench, `an amount that ${name}`, status, starting(bench, one, quote), replies);
   }
   await forget(bench);
-}
-
-/** Nothing is made at Stripe while a proof of its test mode is under way, or when nobody can tell. */
-async function proofs(bench: Bench, next: () => number, quote: Quote) {
-  const { compare } = bench;
-  const stripe = stripeOf(bench);
-  const control = bench.databases.control();
-  const open = { outcome: "reconciliation-required" };
-  await control.query(
-    `INSERT INTO evidence_window (window_id, state, opened_at, expires_at, retention_seconds, observed_mode, version)
-      VALUES (repeat('a', 32), 'open', now(), now() + interval '1 hour', 3600, 'test', 1)`,
-  );
-  const during = starting(bench, next(), quote);
-  const { native } = await does(bench, "a payment during a proof", 201, during);
-  tells(bench, "a payment during a proof", native, open);
-  await control.query("DELETE FROM evidence_window");
-  await both(bench, "a payment during a proof, afterwards", 201, during);
-
-  // The TypeScript API can still tell, so only what the native host does is looked at.
-  const name = "a payment when nobody can tell of a proof";
-  const unknown = starting(bench, next(), quote);
-  await control.query("REVOKE SELECT ON evidence_window FROM platform_api_native");
-  stripe.answers([]);
-  tells(bench, name, await compare.alone(name, "native", unknown, "front", 201), open);
-  const asked = stripe.asked().native.length;
-  compare.note(name, asked === 0 ? null : `asked Stripe ${asked} times`);
-  await control.query("GRANT SELECT ON evidence_window TO platform_api_native");
-  await compare.alone(`${name}, on the other side`, "typescript", unknown, "front", 201);
-  await align(bench);
 }
 
 /** How a payment stands is asked by its name at Stripe, or by ours where Stripe's is not known. */

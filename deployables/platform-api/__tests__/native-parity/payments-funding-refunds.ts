@@ -100,11 +100,11 @@ export async function refunds(bench: Bench) {
     ["one that failed at once", "released", (one) => [{ body: refundAt(one, "failed") }]],
     ["one that was canceled", "released", (one) => [{ body: refundAt(one, "canceled") }]],
     ["one that waits for something", "unknown", (one) => [{ body: refundAt(one, "requires_action") }]],
-    ["one with no status", "unknown", (one) => [{ body: refundAt(one, null) }]],
+    ["one with no status", "pending", (one) => [{ body: refundAt(one, null) }]],
     ["one that is not there", "released", () => [unmade(), list([])]],
     ["one that is there after all", "committed", (one) => [unmade(), list([refundAt(one)])]],
     ["one that failed before", "released", (one) => [unmade(), list([refundAt(one, "failed")])]],
-    ["one beside another", "released", (one) => [unmade(), list([refundAt(one, "succeeded", elses)])]],
+    ["one beside another", "unknown", (one) => [unmade(), list([refundAt(one, "succeeded", elses)])]],
     ["one beside another that failed", "released", (one) => [unmade(), list([refundAt(one, "failed", elses)])]],
     ["one that is there twice", "unknown", (one) => [unmade(), list([refundAt(one), refundAt(one)])]],
     [
@@ -181,10 +181,10 @@ export async function shares(bench: Bench) {
   await under(bench, off, () => both(bench, "while the setting is off", 409, returning(bench, 5_615)));
   await both(bench, "once the setting is on again", 409, returning(bench, 5_615));
 
-  await bare(5_616, accounts.recovery);
-  const odd = walletOf(accounts.recovery);
-  await tellWallet(bench, accounts.recovery, [odd.funded(fundingOf(5_616), "20.00"), odd.event("parity-noted", {})]);
-  await both(bench, "a wallet nobody can read", 202, returning(bench, 5_616, { caller: "recovery" }));
+  await bare(5_616, accounts.stranger);
+  const odd = [wallet.funded(fundingOf(5_616), "20.00"), wallet.event("parity-noted", {})];
+  await tellWallet(bench, accounts.stranger, odd);
+  await both(bench, "a wallet nobody can read", 202, returning(bench, 5_616, { caller: "stranger" }));
   await stands(bench, "a wallet nobody can read", "intent", 5_616);
 }
 

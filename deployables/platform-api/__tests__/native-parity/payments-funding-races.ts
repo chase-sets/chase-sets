@@ -109,7 +109,8 @@ export async function interruptions(bench: Bench) {
     ["the money set aside", "settlement", sets, 202, 1, "committed"],
     ["the money set aside", "settlement", isSet, 202, 1, "committed"],
     ["what was set aside", "payments", holds, 500, 1, "committed"],
-    ["what was set aside", "payments", isHeld, 500, 1, "committed"],
+    // What was set aside and the claim are one commit.
+    ["what was set aside", "payments", isHeld, 500, 0, "submitting"],
     ["the claim", "payments", submits, 500, 1, "committed"],
     ["the claim", "payments", isSubmitted, 500, 0, "submitting"],
     ["what Stripe said", "payments", pays, 500, 1, "submitting"],
@@ -233,25 +234,24 @@ export async function handedBack(bench: Bench) {
   const stripe = stripeOf(bench);
   const quote = await quoteOf(bench);
   let n = 6_200;
-  for (const [name, settings, startsOnly] of [
-    ["no database of proofs", { PLATFORM_CONTROL_DATABASE_URL: "" }, true],
-    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }, false],
-    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "payments:writes" }, false],
+  for (const [name, settings] of [
+    ["no account at Stripe", { NATIVE_STRIPE_SECRET_KEY: "" }],
+    ["the changes excepted", { PLATFORM_API_NATIVE_EXCEPT: "payments:writes" }],
   ] as const) {
     await ready(bench);
     n += 1;
     await arrives(bench, n + 50, quote);
     await records(bench, n + 100, begun(n + 100, quote));
     await under(bench, settings, async () => {
-      for (const [what, status, ask, one, relayed] of [
-        ["a quote", 200, asking(bench, {}), n, true],
-        ["a start", 201, starting(bench, n, quote), n, true],
-        ["a check", 200, checking(bench, n + 100), n + 100, !startsOnly],
-        ["a refund", 202, returning(bench, n + 50), n + 50, !startsOnly],
+      for (const [what, status, ask, one] of [
+        ["a quote", 200, asking(bench, {}), n],
+        ["a start", 201, starting(bench, n, quote), n],
+        ["a check", 200, checking(bench, n + 100), n + 100],
+        ["a refund", 202, returning(bench, n + 50), n + 50],
       ] as const) {
         await align(bench);
         stripe.answers([], says(one, quote));
-        await compare.same(`${what} with ${name}`, status, ask, { relayed });
+        await compare.same(`${what} with ${name}`, status, ask, { relayed: true });
         compare.note(`${what} with ${name}`, stripe.difference(undefined, { twins: compare.twins }));
         await same(bench, `${what} with ${name}`);
       }

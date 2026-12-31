@@ -33,7 +33,7 @@ impl Held {
         db: &mut Session,
         context: &Context,
     ) -> Result<Vec<Stored>, Halt> {
-        let decided: Vec<_> = self.payment.decided.drain(..).collect();
+        let decided = std::mem::take(&mut self.payment.decided);
         if decided.is_empty() {
             return Ok(Vec::new());
         }

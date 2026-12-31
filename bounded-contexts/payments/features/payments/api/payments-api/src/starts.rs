@@ -18,12 +18,12 @@ mod sent;
 pub(crate) use asked::Buyer;
 
 use crate::{
-    Row,
+    Row, changes,
     checkout::{self, NOT_DOLLARS, RECOVERY},
     fees, payments, text,
 };
 use asked::{Asked, CHECKOUT, Source};
-use chase_sets_api_mounts::{Answer, Commits, Failed, Limit, proofs};
+use chase_sets_api_mounts::{Answer, Commits, Failed, Limit};
 use chase_sets_event_store::{Context, DbError, Pool, StoreError};
 use chase_sets_stripe::Stripe;
 use found::Finder;
@@ -86,8 +86,6 @@ pub(crate) enum Halt {
     NoLimit,
     /// The reason is logged and not told.
     Failed(String),
-    /// The TypeScript API answers it, and no payment is on record here.
-    Left,
 }
 
 fn refused(message: impl Into<Cow<'static, str>>) -> Halt {
@@ -119,6 +117,16 @@ impl From<DbError> for Halt {
 impl From<StoreError> for Halt {
     fn from(error: StoreError) -> Self {
         Self::Failed(error.to_string())
+    }
+}
+
+impl From<changes::Stop> for Halt {
+    fn from(stop: changes::Stop) -> Self {
+        Self::Failed(match stop {
+            changes::Stop::Unconfirmed(why) => why,
+            changes::Stop::Refused(why) => why.to_owned(),
+            changes::Stop::Another => "the id was given to another change".to_owned(),
+        })
     }
 }
 
@@ -167,7 +175,6 @@ impl Halt {
                 ambiguous()
             }
             Self::Failed(why) => return Err(Failed(why)),
-            Self::Left => Answer::relayed(),
         })
     }
 }
@@ -199,7 +206,6 @@ pub(crate) fn limited(surface: &str, message: &str, seconds: i64) -> Answer {
 pub(crate) struct Starter<'a> {
     pub db: &'a Pool,
     pub terms: &'a Pool,
-    pub control: Option<&'a Pool>,
     pub stripe: &'a Stripe,
     /// How often a card may be declined.
     pub declines: Limit,
@@ -218,18 +224,6 @@ impl Starter<'_> {
         Finder {
             db: self.db,
             account: self.account(),
-        }
-    }
-
-    /// Whether the TypeScript API answers instead: what is made while a proof of Stripe's test mode is under way belongs
-    /// to that proof.
-    pub async fn is_left(&self) -> bool {
-        match proofs::is_open(self.stripe.is_live(), self.control).await {
-            Ok(is_open) => is_open,
-            Err(error) => {
-                tracing::warn!(%error, "Whether a proof of the payment provider is under way is not known.");
-                true
-            }
         }
     }
 
@@ -329,9 +323,6 @@ impl Starter<'_> {
             return Err(refused(NO_CREDIT));
         }
         let new = self.quoted(asked, buyer, &orders, amount).await?;
-        if self.is_left().await {
-            return Err(Halt::Left);
-        }
         if !self.reserve(&new).await? {
             let held = finder.in_the_way(asked).await?;
             let payment = finder.reserved(asked, &held).await?;
@@ -389,7 +380,6 @@ mod tests {
         );
         assert_eq!(told(refused(NO_CREDIT), true), Ok((400, INVALID.into())));
         assert_eq!(told(Halt::NoLimit, true).unwrap().0, 503);
-        assert!(Halt::Left.answer(true).unwrap().is_relayed());
     }
 
     #[test]

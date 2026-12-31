@@ -74,7 +74,7 @@ impl Starter<'_> {
             closed,
             payment: seen,
             ..
-        }) = self.closed(reference).await?
+        }) = self.closed(reference).await
         else {
             return Ok(false);
         };
@@ -93,23 +93,17 @@ impl Starter<'_> {
         self.take_in(payment.id(), &seen).await
     }
 
-    /// `closePayment`. While a proof of Stripe's test mode is under way nothing is ended that is no part of it, which is
-    /// the TypeScript API's to say.
-    async fn closed(&self, reference: &str) -> Result<Option<Closure>, Halt> {
-        let Ok(Some(first)) = self.stripe.closure(reference).await else {
-            return Ok(None);
-        };
+    /// `closePayment`
+    async fn closed(&self, reference: &str) -> Option<Closure> {
+        let first = self.stripe.closure(reference).await.ok()??;
         if !first.closable {
-            return Ok(Some(first));
-        }
-        if self.is_left().await {
-            return Err(Halt::Left);
+            return Some(first);
         }
         // Whatever comes of this, Stripe says next whether it is closed.
         if let Err(error) = self.stripe.close(&first).await {
             tracing::warn!(?error, "A declined payment could not be closed at Stripe.");
         }
-        Ok(self.stripe.closure(reference).await.unwrap_or_default())
+        self.stripe.closure(reference).await.unwrap_or_default()
     }
 
     /// False when what Stripe says cannot be recorded as this payment's.

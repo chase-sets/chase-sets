@@ -14,7 +14,7 @@ use crate::{
     methods::{self, View},
     webhook::effects,
 };
-use chase_sets_api_mounts::{Acting, Answer, Call, Failed, coerce, proofs, sites::Sites};
+use chase_sets_api_mounts::{Acting, Answer, Call, Failed, coerce, sites::Sites};
 use chase_sets_event_store::{
     DbError, Param, Pool, Row, Session, Type, column, create_id, now, room::changes_only_databases,
 };
@@ -74,15 +74,12 @@ SET processor_setup_reference = EXCLUDED.processor_setup_reference,
 /// Where a page is left for when nothing says so.
 const PAGE: &str = "/account/payment-methods";
 pub const BAD_RETURN: &str = "Payment method setup return URL is invalid.";
-/// `ProviderWriteRefused`: a proof began after this request did.
-const PROVING: &str = "evidence-window-provider-write:window-ineligible";
 pub const NO_SETUP: &str = "Setup reference is required.";
 pub const FAILED: &str = "Request failed.";
 
 /// What the setup of a method is made with.
 pub struct Desk<'a> {
     pub db: &'a Pool,
-    pub control: Option<&'a Pool>,
     pub stripe: &'a Stripe,
     pub sites: Sites,
     pub publishable_key: Option<&'a str>,
@@ -157,18 +154,12 @@ impl Stored {
 }
 
 /// `ensureProviderCustomer`: the account's name at Stripe, which it is given once.
-pub(crate) async fn customer(
-    db: &Pool,
-    stripe: &Stripe,
-    control: Option<&Pool>,
-    account: &str,
-) -> Result<String, Stop> {
+pub(crate) async fn customer(db: &Pool, stripe: &Stripe, account: &str) -> Result<String, Stop> {
     let of: [Param<'_>; 1] = [(&account, Type::TEXT)];
     let known = db.session().await?.query(CUSTOMER, &of).await?;
     if let Some(row) = known.first() {
         return Ok(column(row, 0)?);
     }
-    expect_no_proof(stripe, control).await?;
     let name = format!("Chase Sets account {account}");
     let key = format!("payments:account:{account}:stripe:customer");
     let customer = stripe.customer(account, &name, &key).await?;
@@ -180,14 +171,6 @@ pub(crate) async fn customer(
     let mut db = db.session().await?;
     db.execute(KEEP_CUSTOMER, &of).await?;
     Ok(customer)
-}
-
-/// Looked at again before anything is made at Stripe.
-async fn expect_no_proof(stripe: &Stripe, control: Option<&Pool>) -> Result<(), Stop> {
-    match proofs::is_open(stripe.is_live(), control).await? {
-        true => Err(Stop::Refused(PROVING)),
-        false => Ok(()),
-    }
 }
 
 impl Desk<'_> {
@@ -202,36 +185,25 @@ impl Desk<'_> {
         };
         Ok(
             match self.begun(&changer, &site, &body, grant(acting)).await {
-                Ok(Some(setup)) => {
-                    Answer::new(StatusCode::CREATED, setup.shown(self.publishable_key))
-                }
-                Ok(None) => Answer::relayed(),
+                Ok(setup) => Answer::new(StatusCode::CREATED, setup.shown(self.publishable_key)),
                 Err(stop) => stop.answer(),
             },
         )
     }
 
-    /// The setup its account goes on with. None where only the TypeScript API may begin one now.
+    /// The setup its account goes on with.
     async fn begun(
         &self,
         changer: &Changer<'_>,
         site: &str,
         body: &Value,
         grant: Option<&str>,
-    ) -> Result<Option<Stored>, Stop> {
+    ) -> Result<Stored, Stop> {
         let page = match &body["returnUrlPath"] {
             Value::Null => PAGE.to_owned(),
             page => coerce::string(page).ok_or_else(|| unconfirmed("the page has no text"))?,
         };
         let id = attempt_of(body)?;
-        match proofs::is_open(self.stripe.is_live(), self.control).await {
-            Ok(false) => {}
-            Ok(true) => return Ok(None),
-            Err(error) => {
-                tracing::warn!(%error, "Whether a proof of the payment provider is under way is not known.");
-                return Ok(None);
-            }
-        }
         let return_url = return_url(site, &page).ok_or(Stop::Refused(BAD_RETURN))?;
         let return_url = &*return_url;
         let attempt = changer.attempt(grant, Change::Setup { return_url }, id);
@@ -248,7 +220,7 @@ impl Desk<'_> {
                 let mut db = self.db.session().await?;
                 made.keep(&mut db).await?;
                 changer.end(&mut db, &attempt, &made.id, true).await?;
-                return Ok(Some(made));
+                return Ok(made);
             }
             Come::Begun(setup) => (setup, false),
             Come::Done(setup) => (setup, true),
@@ -260,13 +232,12 @@ impl Desk<'_> {
         if !is_done {
             changer.end(&mut db, &attempt, &setup, true).await?;
         }
-        Ok(Some(stored))
+        Ok(stored)
     }
 
     /// Has Stripe make the setup, and the account's customer where it has none.
     async fn made(&self, account: &str, id: String, grant: Option<&str>) -> Result<Stored, Stop> {
-        let customer = customer(self.db, self.stripe, self.control, account).await?;
-        expect_no_proof(self.stripe, self.control).await?;
+        let customer = customer(self.db, self.stripe, account).await?;
         let consent = create_id("consent");
         let new = NewSetup {
             account,

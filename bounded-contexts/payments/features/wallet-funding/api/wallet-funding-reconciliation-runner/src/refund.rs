@@ -720,6 +720,22 @@ impl Funding {
         }))
     }
 
+    /// Whether what proves how a refund ended is on record (`refund_terminal_evidence_required`). Without it nothing is
+    /// [`owed`](Self::owed) that can be told of.
+    pub fn is_proven(&self, id: &str) -> Result<bool, Refused> {
+        let operation = self.operation(id)?;
+        let has = |field| text(&operation, field).is_some();
+        let is_refusal = status(&operation)? == TO_RELEASE && !has("processorRefundReference");
+        let is_seen = if is_refusal {
+            let rejection = operation.get("rejection").and_then(Value::as_object);
+            let is_named = rejection.is_some_and(|it| text(it, "providerRequestId").is_some());
+            is_named && has("absenceEvidenceId")
+        } else {
+            has("processorRefundReference") && has("outcomeEvidenceId")
+        };
+        Ok(has("reservationId") && is_seen)
+    }
+
     /// `SettleRefundAuthority`: Settlement did what it owed.
     pub fn paid_up(&mut self, id: &str, how: &How, at: &str) -> Result<(), Refused> {
         let before = self.operation(id)?;
