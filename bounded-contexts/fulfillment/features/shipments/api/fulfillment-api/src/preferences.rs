@@ -177,7 +177,7 @@ impl Preferences {
         outside.map(|(name, _)| name)
     }
 
-    fn told(self) -> Value {
+    pub fn told(self) -> Value {
         json!({
             "maxLetterCards": self.letter_cards,
             "envelopeWeightOunces": self.envelope,
@@ -229,7 +229,7 @@ fn stream(account: &str) -> String {
 }
 
 /// What the account saved last, with the version it was saved as.
-async fn saved(db: &Pool, account: &str) -> Result<Option<(Preferences, i64)>, Failed> {
+pub(crate) async fn saved(db: &Pool, account: &str) -> Result<Option<(Preferences, i64)>, Failed> {
     let Some(last) = all(db, SAVED, &[Bind::Text(&stream(account))]).await?.pop() else {
         return Ok(None);
     };

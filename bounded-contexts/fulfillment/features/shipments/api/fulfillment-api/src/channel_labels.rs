@@ -34,6 +34,7 @@ macro_rules! purchases {
   operation.request_json->'batch' AS batch,
   operation.request_json->'combinedInto' AS combined_into,
   operation.request_json->'replaces' AS replaces,
+  operation.request_json->'orders'->1 IS NOT NULL AS is_shared,
   operation.provider_result_json AS label
 FROM fulfillment_postage_label_operations AS operation
 WHERE operation.seller_account_id = $2
@@ -99,6 +100,8 @@ pub struct Purchase {
     pub is_claimed: bool,
     pub batch: Option<String>,
     combined_into: Option<String>,
+    /// Its package holds other orders as well.
+    is_shared: bool,
     pub replaces: Option<String>,
     pub label: Value,
 }
@@ -122,6 +125,7 @@ impl Purchase {
             is_claimed: row.get("is_claimed") == Some(&Value::Bool(true)),
             batch: maybe(row, "batch"),
             combined_into: named("combined_into"),
+            is_shared: row.get("is_shared") == Some(&Value::Bool(true)),
             replaces: maybe(row, "replaces"),
             label: row.get("label").cloned().unwrap_or_default(),
         })
@@ -197,6 +201,25 @@ impl Void {
             Self::Test => "test",
         }
     }
+}
+
+/// The labels an order has.
+pub struct Standing {
+    /// Their purchases, by name.
+    pub ids: Vec<String>,
+    pub hinders: Option<Hinders>,
+}
+
+/// What of an order's labels keeps another one from being bought for it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Hinders {
+    /// It has none, so the next one is its first.
+    None,
+    Busy,
+    /// One is shared with other orders.
+    Shared,
+    /// The carrier has not said whether it takes one back.
+    Voiding,
 }
 
 /// Another label a seller confirmed, before its purchase is recorded.
@@ -299,24 +322,33 @@ impl Labels<'_> {
         &self,
         purchases: &HashMap<String, Purchase>,
     ) -> Result<HashMap<String, Void>, Failed> {
-        let mut by_tenant: HashMap<&str, HashMap<String, &Purchase>> = HashMap::new();
-        for purchase in purchases.values() {
+        let found = self.voids_of(purchases.values()).await?.into_iter();
+        let found = found.map(|(purchase, stands)| (purchase.subject.clone(), stands));
+        Ok(found.collect())
+    }
+
+    async fn voids_of<'p>(
+        &self,
+        purchases: impl Iterator<Item = &'p Purchase>,
+    ) -> Result<Vec<(&'p Purchase, Void)>, Failed> {
+        let mut by_tenant: HashMap<&str, HashMap<String, &'p Purchase>> = HashMap::new();
+        for purchase in purchases {
             if purchase.is(APPLIED) || purchase.why.as_deref() == Some(VOIDED) {
                 let own = by_tenant.entry(&purchase.tenant).or_default();
                 own.insert(void_key(&purchase.id), purchase);
             }
         }
-        let mut found = HashMap::new();
+        let mut found = Vec::new();
         for (tenant, own) in by_tenant {
             let keys: Vec<&str> = own.keys().map(String::as_str).collect();
             for void in self.by_keys(tenant, &keys).await? {
-                let Some(purchase) = own.get(&void.key) else {
+                let Some(&purchase) = own.get(&void.key) else {
                     continue;
                 };
                 let stands = Void::of(purchase, &void);
                 // A test label's refusal says nothing: it never ships.
                 if stands != Void::Refused || purchase.is_real {
-                    found.insert(purchase.subject.clone(), stands);
+                    found.push((purchase, stands));
                 }
             }
         }
@@ -324,16 +356,46 @@ impl Labels<'_> {
     }
 
     /// `holding`: which of these orders have a label, or one that is being bought. One that has a label, and
-    /// none that is being bought, is true. It ends the fence of a combined order whose package was bought,
-    /// or was not.
+    /// none that is being bought, is true.
     pub async fn holding(&self, records: &[&str]) -> Result<HashMap<String, bool>, Failed> {
+        let mut held: HashMap<String, bool> = HashMap::new();
+        for (purchase, is_bought) in self.holds(records).await? {
+            let known = held.entry(purchase.subject).or_insert(true);
+            *known = *known && is_bought;
+        }
+        Ok(held)
+    }
+
+    /// `labelsOf`: the labels an order has, and what keeps another one from being bought for it.
+    pub async fn standing(&self, record: &str) -> Result<Standing, Failed> {
+        let held = self.holds(&[record]).await?;
+        let count = held.len();
+        let bought = held.into_iter().filter(|(_, is_bought)| *is_bought);
+        let bought: Vec<Purchase> = bought.map(|(purchase, _)| purchase).collect();
+        let is_shared =
+            |purchase: &Purchase| purchase.combined_into.is_some() || purchase.is_shared;
+        let hinders = if count == 0 {
+            Some(Hinders::None)
+        } else if count > bought.len() {
+            Some(Hinders::Busy)
+        } else if bought.iter().any(is_shared) {
+            Some(Hinders::Shared)
+        } else {
+            let voids = self.voids_of(bought.iter()).await?;
+            let is_asking = voids.iter().any(|(_, stands)| *stands == Void::Asking);
+            is_asking.then_some(Hinders::Voiding)
+        };
+        let mut ids: Vec<String> = bought.into_iter().map(|purchase| purchase.id).collect();
+        ids.sort();
+        Ok(Standing { ids, hinders })
+    }
+
+    /// The purchases that keep a label of these orders, each with whether it has bought it. It ends the
+    /// fence of a combined order whose package was bought, or was not.
+    async fn holds(&self, records: &[&str]) -> Result<Vec<(Purchase, bool)>, Failed> {
         let mut purchases = self.active(records).await?;
         purchases.retain(|purchase| purchase.holds(self.mode));
-        let mut held: HashMap<String, bool> = HashMap::new();
-        let mut hold = |record: String, is_bought: bool| {
-            let known = held.entry(record).or_insert(true);
-            *known = *known && is_bought;
-        };
+        let mut held = Vec::with_capacity(purchases.len());
         let mut fences: HashMap<String, Vec<(String, Purchase)>> = HashMap::new();
         for purchase in purchases {
             let into = purchase
@@ -348,7 +410,7 @@ impl Labels<'_> {
                 }
                 None => {
                     let is_bought = purchase.is(APPLIED);
-                    hold(purchase.subject, is_bought);
+                    held.push((purchase, is_bought));
                 }
             }
         }
@@ -362,7 +424,7 @@ impl Labels<'_> {
                 });
                 let stands = self.follow(&fence, lead).await?;
                 if stands != FAILED {
-                    hold(fence.subject, stands == APPLIED);
+                    held.push((fence, stands == APPLIED));
                 }
             }
         }
@@ -488,6 +550,37 @@ impl Labels<'_> {
         Ok(())
     }
 
+    /// The seller's wallet as it stands, and its version.
+    async fn wallet(&self) -> Result<(Wallet, usize), Failed> {
+        let stream = wallet_stream(self.seller());
+        let of: [Param<'_>; 1] = [(&stream, Type::TEXT)];
+        let folded = read(self.settlement, WALLET, &of, |events| {
+            if crate::recovery::has_gap(&events) {
+                return Err(unread());
+            }
+            let mut wallet = Wallet::default();
+            for event in &events {
+                let kind = text(event, "event_type")?;
+                let folded = wallet.apply(kind, crate::recovery::payload(event));
+                folded.map_err(|_| Failed("a wallet that does not fold".into()))?;
+            }
+            Ok((wallet, events.len()))
+        });
+        folded.await
+    }
+
+    /// `source` of what pays for labels: the cents the seller's wallet can spend. None with a test account,
+    /// whose labels cost nothing.
+    pub async fn spendable(&self) -> Result<Option<i64>, Failed> {
+        if self.mode != "production" {
+            return Ok(None);
+        }
+        let (wallet, _) = self.wallet().await?;
+        // It is never negative, and always has its two decimals.
+        let cents = wallet.spendable().replace('.', "").parse();
+        cents.map(Some).map_err(|_| unread())
+    }
+
     /// `release` of the seller's wallet: returns what was held for a purchase. With a test account nothing
     /// ever was.
     async fn release(&self, purchase: &str) -> Result<(), Failed> {
@@ -496,20 +589,7 @@ impl Labels<'_> {
         }
         let stream = wallet_stream(self.seller());
         for tried in 1.. {
-            let of: [Param<'_>; 1] = [(&stream, Type::TEXT)];
-            let folded = read(self.settlement, WALLET, &of, |events| {
-                if crate::recovery::has_gap(&events) {
-                    return Err(unread());
-                }
-                let mut wallet = Wallet::default();
-                for event in &events {
-                    let kind = text(event, "event_type")?;
-                    let folded = wallet.apply(kind, crate::recovery::payload(event));
-                    folded.map_err(|_| Failed("a wallet that does not fold".into()))?;
-                }
-                Ok((wallet, events.len()))
-            });
-            let (wallet, version) = folded.await?;
+            let (wallet, version) = self.wallet().await?;
             let events = release(purchase, &wallet, &now());
             let events = events.map_err(|_| Failed("a hold that cannot be returned".into()))?;
             if events.is_empty() {

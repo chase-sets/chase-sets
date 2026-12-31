@@ -6,6 +6,7 @@ use crate::{
     CONTEXT, changes, command_center, intake, label_words,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
+    review_words,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
     ship_to, shipments,
 };
@@ -1886,12 +1887,11 @@ fn what_can_happen_to_a_return_is_named() {
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 15] = [
+const LEFT: [&str; 14] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-postage/buy",
     "POST /api/marketplace/account/sales/channel-postage/check",
     "POST /api/marketplace/account/sales/channel-postage/labels",
-    "POST /api/marketplace/account/sales/channel-postage/preview",
     "POST /api/marketplace/account/sales/channel-postage/return-label",
     "POST /api/marketplace/account/sales/channel-postage/return-label/buy",
     "POST /api/marketplace/account/sales/channel-postage/return-label/check",
@@ -2150,7 +2150,7 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"fulfillment.features.channelFulfillment.picks.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
-    for (key, told) in label_words::all() {
+    for (key, told) in label_words::all().into_iter().chain(review_words::all()) {
         let key = format!("fulfillment.features.channelFulfillment.postage.{key}");
         let line = format!("\"{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");

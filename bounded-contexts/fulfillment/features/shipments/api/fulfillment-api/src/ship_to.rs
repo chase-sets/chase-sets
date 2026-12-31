@@ -478,7 +478,7 @@ fn unavailable(why: Failed) -> Stop {
 }
 
 /// `failure`
-fn refused(status: StatusCode, code: &str, message: &str, action: &str) -> Answer {
+pub fn refused(status: StatusCode, code: &str, message: &str, action: &str) -> Answer {
     let mut answer = Answer::error(status, code, message);
     answer.body["error"]["nextAction"] = action.into();
     answer

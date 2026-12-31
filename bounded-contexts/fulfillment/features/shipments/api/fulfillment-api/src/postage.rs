@@ -166,7 +166,7 @@ pub struct Package {
 
 impl Package {
     /// `normalizedBatch`, of one package.
-    fn read(stored: &Value) -> Option<Self> {
+    pub fn read(stored: &Value) -> Option<Self> {
         let of = |from: &Value, name: &str| from[name].as_str().map(str::to_owned);
         let order =
             |order: &Value| Some((of(order, "recordId")?, of(order, "externalOrderReference")?));
@@ -200,7 +200,7 @@ impl Package {
     }
 
     /// `view`
-    fn view(&self, order: &str) -> Result<Map<String, Value>, Failed> {
+    pub fn view(&self, order: &str) -> Result<Map<String, Value>, Failed> {
         let reasons = self.stored.get("parcelReasons").and_then(Value::as_array);
         let reasons = reasons.ok_or_else(unread)?.iter();
         let ships = Ships {
@@ -816,7 +816,7 @@ impl Postage<'_> {
 }
 
 /// `failure`, of orders that are not there any more.
-fn stale() -> Answer {
+pub fn stale() -> Answer {
     let (status, code) = (StatusCode::CONFLICT, "selection_unavailable");
     let mut answer = Answer::error(status, code, label_words::STALE);
     answer.body["error"]["nextAction"] = REFRESH.into();

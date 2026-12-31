@@ -6,6 +6,7 @@ use crate::{
     changes::{self, Step},
     channel_labels::Labels,
     command_center, intake,
+    label_review::{self, Carrier},
     labels::{self, Act},
     operator, packages, pick_session,
     pick_sources::Sources,
@@ -46,6 +47,7 @@ const PICKS_READY: &str = "/api/marketplace/account/sales/channel-picks/ready";
 const PICKS_SESSION: &str = "/api/marketplace/account/sales/channel-picks/session";
 const PICKS_PREVIEW: &str = "/api/marketplace/account/sales/channel-picks/preview";
 const POSTAGE_READY: &str = "/api/marketplace/account/sales/channel-postage/ready";
+const POSTAGE_PREVIEW: &str = "/api/marketplace/account/sales/channel-postage/preview";
 const POSTAGE_BATCH: &str = "/api/marketplace/account/sales/channel-postage/batch";
 const POSTAGE_DROP: &str = "/api/marketplace/account/sales/channel-postage/drop";
 const POSTAGE_DOCUMENTS: &str = "/api/marketplace/account/sales/channel-postage/documents";
@@ -207,6 +209,7 @@ pub static CONTEXT: Context = Context {
             post(PICKS_SESSION),
             post(PICKS_PREVIEW),
             post(POSTAGE_READY),
+            post(POSTAGE_PREVIEW),
             post(POSTAGE_BATCH),
             post(POSTAGE_DROP),
             post(POSTAGE_DOCUMENTS),
@@ -255,7 +258,7 @@ pub static CONTEXT: Context = Context {
     // For the cards and the places a pick list names, the orders a channel shows, who is an operator,
     // the postage policy in force, and the wallet that a label which is not bought gives its money back to.
     reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING, SETTLEMENT],
-    settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE],
+    settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE, LIVE_LABELS],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -263,6 +266,8 @@ pub static CONTEXT: Context = Context {
 const EASYPOST_KEY: Setting = optional("EASYPOST_API_KEY");
 const EASYPOST_MODE: Setting = optional("EASYPOST_MODE");
 const EASYPOST_BASE: Setting = optional("EASYPOST_API_BASE_URL");
+/// Whether labels for channel orders that cost money are sold here.
+const LIVE_LABELS: Setting = optional("CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED");
 
 const fn optional(name: &'static str) -> Setting {
     Setting {
@@ -277,10 +282,18 @@ fn account<'a>(setting: impl Fn(Setting) -> Option<&'a str>) -> Option<EasyPost>
     EasyPost::new(setting(EASYPOST_KEY)?, setting(EASYPOST_BASE), mode)
 }
 
+/// `getBooleanEnv`. With a value that is neither, the TypeScript API does not start, and nothing is sold here.
+fn is_on(value: Option<&str>) -> bool {
+    let value = value.unwrap_or_default().to_lowercase();
+    ["1", "true", "yes", "on"].contains(&value.as_str())
+}
+
 struct Routes {
     db: Pool,
     /// The account that labels are bought with, where this host has it.
     easypost: Option<EasyPost>,
+    /// Labels for channel orders are sold with a real account too.
+    is_live: bool,
     ordering: Pool,
     identity: Pool,
     settlement: Pool,
@@ -292,6 +305,7 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             easypost: account(|setting| hosted.setting(setting.name)),
+            is_live: is_on(hosted.setting(LIVE_LABELS.name)),
             ordering: hosted.database(ORDERING),
             identity: hosted.database(IDENTITY),
             settlement: hosted.database(SETTLEMENT),
@@ -341,8 +355,8 @@ impl Routes {
                     preferences::private(answer)
                 });
             }
-            POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS | SHIP_TO
-            | CORRECT_SHIP_TO => {
+            POSTAGE_READY | POSTAGE_PREVIEW | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS
+            | SHIP_TO | CORRECT_SHIP_TO => {
                 let answer = self.postage(rule, call, acting).await?;
                 return Ok(if answer.is_relayed() {
                     answer
@@ -462,7 +476,7 @@ impl Routes {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let caller = call.caller.as_ref();
-        let is_change = matches!(rule.path, POSTAGE_DROP | CORRECT_SHIP_TO);
+        let is_change = matches!(rule.path, POSTAGE_PREVIEW | POSTAGE_DROP | CORRECT_SHIP_TO);
         let changes = || CHOOSES.refuse(caller).filter(|_| is_change);
         if let Some(refused) = PREFERS.refuse(caller).or_else(changes) {
             return Ok(refused);
@@ -483,6 +497,14 @@ impl Routes {
             SHIP_TO | CORRECT_SHIP_TO => {
                 let ship_to = labels.map(|labels| ShipTo { sources, labels });
                 return ship_to::make(ship_to.as_ref(), call.body, is_change).await;
+            }
+            POSTAGE_PREVIEW => {
+                let postage = labels.map(|labels| Postage::new(sources, labels));
+                let easypost = self.easypost.as_ref();
+                let is_live = self.is_live;
+                let carrier = easypost.map(|easypost| Carrier { easypost, is_live });
+                let postage = postage.as_ref().zip(carrier);
+                return label_review::make(postage, call.body).await;
             }
             _ => return Err(unhandled()),
         };
@@ -800,6 +822,8 @@ mod tests {
             (POSTAGE_READY, "", "{}", true),
             (POSTAGE_BATCH, "", "{}", true),
             (POSTAGE_DROP, "", "{}", true),
+            (POSTAGE_PREVIEW, "", "{}", true),
+            (POSTAGE_PREVIEW, "not-a-key", odd, false),
             (POSTAGE_DOCUMENTS, "", "{}", true),
             (POSTAGE_DOCUMENTS, "not-a-key", "{}", false),
             (POSTAGE_DROP, "not-a-key", "{}", false),
@@ -1079,6 +1103,14 @@ mod tests {
             ),
             (
                 &post,
+                POSTAGE_PREVIEW,
+                "",
+                who(&["fulfillment.view"], "owner"),
+                "{}",
+                forbidden,
+            ),
+            (
+                &post,
                 SHIP_TO,
                 "",
                 who(&["fulfillment.view"], "owner"),
@@ -1138,8 +1170,10 @@ mod tests {
                 "{method} {path} {body}"
             );
             let kept = match path {
-                PREFERENCES | UNSHIPPED | POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP
-                | POSTAGE_DOCUMENTS | SHIP_TO | CORRECT_SHIP_TO => "private, no-store",
+                PREFERENCES | UNSHIPPED | POSTAGE_READY | POSTAGE_PREVIEW | POSTAGE_BATCH
+                | POSTAGE_DROP | POSTAGE_DOCUMENTS | SHIP_TO | CORRECT_SHIP_TO => {
+                    "private, no-store"
+                }
                 _ => "no-store",
             };
             assert_eq!(answer.headers.len(), 1, "{method} {path}");

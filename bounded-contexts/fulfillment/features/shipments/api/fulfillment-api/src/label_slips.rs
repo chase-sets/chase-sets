@@ -5,40 +5,24 @@
 use crate::{
     Row,
     channel_labels::Purchase,
+    label_orders::{Addressed, Order, Place, called, known},
     label_plan::{self, is_complete, is_truthy},
     packages::{RECORDS, package_stream, read, texts},
-    pick_list::{
-        DISPATCHED, HELD_AT_ONCE, HISTORIES, LABELED, SENT, by_stream, listed, product, record,
-        record_stream,
-    },
-    pick_sources::{Details, Kept, Product, Sets, addresses, details, request, safe, sets, sku},
-    postage::{Batch, KEPT, Package, Postage},
-    preferences::{POLICY, Preferences},
-    recovery::{has_gap, payload, said},
-    ship_to::{Address, Market, ShipTo, Worth, is_correctable, printed},
+    pick_list::{HISTORIES, SENT, listed, product},
+    pick_sources::{Details, Product, Sets, details, request, safe, sets, sku},
+    postage::{Batch, Package, Postage},
+    preferences::Preferences,
+    recovery::payload,
+    ship_to::printed,
     text,
 };
 use chase_sets_api_mounts::{
     Answer, Failed,
     rows::{Bind, all, unread},
 };
-use chase_sets_event_store::{Param, Pool, now as time};
-use chase_sets_projection_runner::package_plan::Policy;
+use chase_sets_event_store::Param;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-
-/// `getStorageLocation`, of the address each place ships from.
-const ORIGINS: &str = "\
-SELECT storage_location_id AS id, ship_from_address AS value
-FROM inventory_storage_locations
-WHERE storage_location_id = ANY($1)
-  AND account_id = $2";
-
-/// `listResolvedProductMeasuresByProductIds`
-const MEASURES: &str = "\
-SELECT product_id AS id, measure_snapshot AS value
-FROM catalog_resolved_product_measures
-WHERE product_id = ANY($1)";
 
 const PACKED: &str = "fulfillment.channel-package.packed";
 const LEFT: &str = "fulfillment.channel-package.dispatched";
@@ -50,81 +34,11 @@ const SHEET_PACKAGES: usize = 100;
 const SHEET_SIZES: [&str; 2] = ["4x6", "7x3"];
 
 /// `anotherReasonsFor`: what eBay is told of a second box would take the place of what it knows of the first.
-fn reasons(provider: &Value) -> &'static [&'static str] {
+pub fn reasons(provider: &Value) -> &'static [&'static str] {
     if provider == "ebay" {
         &["replacement"]
     } else {
         &["replacement", "second-box"]
-    }
-}
-
-/// An order of the batch as its record has it: `ChannelRecordEntry`.
-struct Order {
-    record: Value,
-    is_labeled: bool,
-    is_dispatched: bool,
-}
-
-impl Order {
-    fn id(&self) -> &str {
-        let id = self.record["channelFulfillmentRecordId"].as_str();
-        id.unwrap_or_default()
-    }
-
-    fn lines(&self) -> &[Value] {
-        self.record["lines"].as_array().map_or(&[], Vec::as_slice)
-    }
-
-    fn places(&self) -> impl Iterator<Item = &str> {
-        let origins = self.record["origins"].as_array().into_iter().flatten();
-        origins.filter_map(|origin| origin["storageLocationId"].as_str())
-    }
-}
-
-/// Where an order ships now, as `addressed` finds it.
-#[derive(Default)]
-struct Place {
-    address: Value,
-    /// The buyer's phone number, which only the marketplace has.
-    phone: Option<Value>,
-    /// The address its seller corrected it to.
-    corrected: Option<Value>,
-    /// The marketplace gives another address than the one that was corrected.
-    is_changed: bool,
-    /// The marketplace's address became the corrected one.
-    is_settled: bool,
-}
-
-/// An address with a phone number, where one is known.
-fn called(address: &Value, phone: Option<&Value>) -> Value {
-    let mut address = address.clone();
-    if let Some(phone) = phone {
-        address["phone"] = phone.clone();
-    }
-    address
-}
-
-/// Where the orders of a request ship between now.
-struct Addressed {
-    /// The address each stock location ships from now. None where they cannot be read: the orders then keep
-    /// the ones they arrived with.
-    origins: Option<HashMap<String, Value>>,
-    places: HashMap<String, Place>,
-}
-
-impl Addressed {
-    /// An order as it ships now, to this address.
-    fn order(&self, order: &Order, address: Value) -> Value {
-        let mut record = order.record.clone();
-        record["shipTo"] = address;
-        if let (Some(now), Some(origins)) = (&self.origins, record["origins"].as_array_mut()) {
-            for origin in origins {
-                let id = origin["storageLocationId"].as_str();
-                let from = id.and_then(|id| now.get(id)).cloned();
-                origin["shipFrom"] = from.unwrap_or_default();
-            }
-        }
-        record
     }
 }
 
@@ -295,26 +209,6 @@ impl Cards {
     }
 }
 
-/// The value of each id that has one.
-async fn values(
-    db: &Pool,
-    sql: &str,
-    binds: &[Bind<'_>],
-) -> Result<HashMap<String, Value>, Failed> {
-    let rows = all(db, sql, binds).await?.into_iter();
-    let rows = rows.map(|mut row| {
-        let value = row.remove("value").unwrap_or_default();
-        Ok((text(&row, "id")?.to_owned(), value))
-    });
-    rows.collect()
-}
-
-/// What a source does not give now is left out, and the rest is told.
-fn known<T>(found: Result<T, Failed>, what: &str) -> Option<T> {
-    found
-        .inspect_err(|error| tracing::warn!(%error, what, "Part of the slips could not be read."))
-        .ok()
-}
 /// What the slips of a batch are made of.
 struct Slips<'a> {
     batch: &'a Batch,
@@ -565,150 +459,8 @@ fn sheets(packages: &[Value], is_real: impl Fn(&Value) -> bool) -> Vec<Value> {
     }
     sheets
 }
+
 impl Postage<'_> {
-    /// `readChannelRecords` of orders that may have left: those that are the seller's, and to which nothing
-    /// else happened. `held` is what is kept beside them.
-    async fn orders(&self, held: usize, records: &[&str]) -> Result<Vec<Order>, Failed> {
-        let seller = self.seller();
-        let binds = [Bind::Text(seller), Bind::Texts(records)];
-        let known = all(self.db, RECORDS, &binds).await?;
-        let is_whole = |row: &&Row| row.get("is_whole") == Some(&Value::Bool(true));
-        let known: Vec<&Row> = known.iter().filter(is_whole).collect();
-        let mut orders: Vec<Order> = Vec::with_capacity(known.len());
-        let mut size = held;
-        for known in known.chunks(HELD_AT_ONCE) {
-            let streams = known.iter().map(|row| text(row, "id").map(record_stream));
-            let streams: Vec<String> = streams.collect::<Result<_, Failed>>()?;
-            let streams: Vec<&str> = streams.iter().map(String::as_str).collect();
-            let streams = streams.as_slice();
-            let of = [texts(&streams)];
-            let found = read(self.db, HISTORIES, &of, |events| {
-                let mut histories = by_stream(events)?;
-                let mut found = Vec::with_capacity(known.len());
-                for row in known {
-                    let id = text(row, "id")?;
-                    let events = histories.remove(&record_stream(id)).unwrap_or_default();
-                    if has_gap(&events) {
-                        return Err(unread());
-                    }
-                    let tenant = row.get("tenant_id").unwrap_or(&Value::Null);
-                    let has = |kind: &str| {
-                        let mut events = events.iter();
-                        events.any(|event| said(event, "event_type") == Ok(kind))
-                    };
-                    if let Some(record) = record(seller, tenant, id, &events, &SENT) {
-                        found.push(Order {
-                            record,
-                            is_labeled: has(LABELED),
-                            is_dispatched: has(DISPATCHED),
-                        });
-                    }
-                }
-                Ok(found)
-            });
-            let found: Vec<Order> = found.await?;
-            let long = found.iter().map(|order| order.record.to_string().len());
-            size += long.sum::<usize>();
-            self.keeps(KEPT * size).await?;
-            orders.extend(found);
-        }
-        Ok(orders)
-    }
-
-    /// The address the marketplace gives for each order now, with when it was received. An order whose
-    /// address cannot be read is left out, and holds up none of another connection. None where a channel
-    /// keeps the addresses itself, and has to be asked.
-    async fn market<'o>(
-        &self,
-        orders: &'o [Order],
-    ) -> Option<HashMap<&'o str, (Value, Option<String>)>> {
-        let mut market = HashMap::new();
-        let mut asked: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
-        for order in orders {
-            let of = |name: &str| order.record[name].as_str().unwrap_or_default();
-            let recorded = &order.record["shipTo"];
-            if is_truthy(recorded) {
-                market.insert(order.id(), (recorded.clone(), None));
-            } else if of("label") != "channel" {
-                let own = asked.entry(of("connectionId")).or_default();
-                own.push((order.id(), of("externalOrderReference")));
-            }
-        }
-        for (connection, orders) in asked {
-            let references: Vec<&str> = orders.iter().map(|(_, reference)| *reference).collect();
-            let channels = &self.sources.channels;
-            let kept = addresses(channels, self.seller(), connection, &references).await;
-            let Some(kept) = known(kept, "addresses") else {
-                continue;
-            };
-            for ((id, _), kept) in orders.into_iter().zip(kept?) {
-                if let Some(Kept { address, received }) = kept {
-                    market.insert(id, (address, Some(received)));
-                }
-            }
-        }
-        Some(market)
-    }
-
-    /// `addressed`. None where only the TypeScript API can ask a channel for an address.
-    async fn addressed(&self, orders: &[Order]) -> Result<Option<Addressed>, Failed> {
-        let Some(mut market) = self.market(orders).await else {
-            return Ok(None);
-        };
-        let ids = orders.iter().flat_map(Order::places);
-        let ids: HashSet<&str> = ids.collect();
-        let ids: Vec<&str> = ids.into_iter().collect();
-        let binds = [Bind::Texts(&ids), Bind::Text(self.seller())];
-        let origins = values(&self.sources.inventory, ORIGINS, &binds).await;
-        let ship_to = ShipTo {
-            sources: self.sources,
-            labels: self.labels,
-        };
-        let correctable = orders.iter().filter(|order| is_correctable(&order.record));
-        let correctable: Vec<&str> = correctable.map(Order::id).collect();
-        let corrections = ship_to.corrections(&correctable).await?;
-        let mut places = HashMap::with_capacity(orders.len());
-        for order in orders {
-            let id = order.id();
-            let (given, received) = market.remove(id).unzip();
-            let phone = given.as_ref().map(|given| &given["phone"]);
-            let mut place = Place {
-                phone: phone.filter(|phone| is_truthy(phone)).cloned(),
-                address: given.unwrap_or_default(),
-                ..Place::default()
-            };
-            let correction = corrections.kept.get(id);
-            let chosen = correction.and_then(|it| Some((it, it.address.as_ref()?)));
-            place.corrected = chosen.map(|(_, address)| address.told());
-            if corrections.lapsed.contains(id) {
-                place.address = Value::Null;
-            } else if let Some((correction, address)) = chosen.filter(|_| !place.address.is_null())
-            {
-                let given = Address::read(&place.address).ok_or_else(unread)?;
-                let market = Market {
-                    address: given,
-                    received: received.flatten(),
-                };
-                match Worth::of(correction, address, &market) {
-                    Worth::Stands => place.address = called(&address.told(), place.phone.as_ref()),
-                    Worth::Settled => place.is_settled = true,
-                    Worth::Outdated => {
-                        place.address = Value::Null;
-                        place.is_changed = true;
-                    }
-                }
-                if !place.is_changed {
-                    ship_to.renew(id, correction, &market).await;
-                }
-            }
-            places.insert(id.to_owned(), place);
-        }
-        Ok(Some(Addressed {
-            origins: known(origins, "origins"),
-            places,
-        }))
-    }
-
     /// `findCards`, of what is linked to stock.
     async fn cards(&self, orders: &[Order]) -> Cards {
         let seller = self.seller();
@@ -762,40 +514,42 @@ impl Postage<'_> {
         stands.await
     }
 
+    /// `readChannelRecords` of orders that may have left: those that are the seller's, and to which nothing
+    /// else happened.
+    async fn slipped(&self, batch: &Batch) -> Result<Vec<Order>, Failed> {
+        let records = batch.packages.iter().flat_map(|package| &package.orders);
+        let records: Vec<&str> = records.map(|(record, _)| record.as_str()).collect();
+        let binds = [Bind::Text(self.seller()), Bind::Texts(&records)];
+        let known = all(self.db, RECORDS, &binds).await?;
+        let is_whole = |row: &&Row| row.get("is_whole") == Some(&Value::Bool(true));
+        let known: Vec<&Row> = known.iter().filter(is_whole).collect();
+        self.orders(batch.size, &known, &SENT).await
+    }
+
     /// What the labels of a batch are planned with again. A package that names its own sender needs only the
     /// addresses, so the rest is read for a batch that was confirmed before they did.
-    async fn plans(&self, batch: &Batch, orders: &[Order], now: &Addressed) -> label_plan::Sources {
-        let mut plans = label_plan::Sources {
-            policy: None,
-            measures: None,
-            origins: now.origins.clone(),
-        };
+    async fn plans_again(
+        &self,
+        batch: &Batch,
+        orders: &[Order],
+        now: &Addressed,
+    ) -> label_plan::Sources {
         let mut packages = batch.packages.iter();
         let is_named = |package: &Package| package.stored.get("sender").is_some_and(is_truthy);
         if packages.all(is_named) {
-            return plans;
+            return label_plan::Sources {
+                policy: None,
+                measures: None,
+                origins: now.origins.clone(),
+            };
         }
-        let at = time();
-        let rows = all(&self.sources.ordering, POLICY, &[Bind::Text(&at)]).await;
-        plans.policy = known(rows, "policy").and_then(|rows| {
-            let stored = rows.first().and_then(|row| row.get("payload"));
-            Policy::stored(stored.filter(|stored| !stored.is_null())).ok()
-        });
-        let lines = orders.iter().flat_map(Order::lines);
-        let products = lines.filter_map(|line| line["productId"].as_str());
-        let products: HashSet<&str> = products.collect();
-        let products: Vec<&str> = products.into_iter().collect();
-        let measures = values(&self.sources.catalog, MEASURES, &[Bind::Texts(&products)]).await;
-        plans.measures = known(measures, "measures");
-        plans
+        self.plans(orders, now).await
     }
 
     /// `documents`: a confirmed batch's slips in the order of its packages, and the sheets its labels print
     /// on. A package whose orders can no longer be read has no slip.
     pub async fn documents(&self, batch: &Batch) -> Result<Answer, Failed> {
-        let records = batch.packages.iter().flat_map(|package| &package.orders);
-        let records: Vec<&str> = records.map(|(record, _)| record.as_str()).collect();
-        let orders = self.orders(batch.size, &records).await?;
+        let orders = self.slipped(batch).await?;
         let Some(now) = self.addressed(&orders).await? else {
             return Ok(Answer::relayed());
         };
@@ -810,7 +564,7 @@ impl Postage<'_> {
             seller: self.seller(),
             mode: self.labels.mode,
             orders: orders.iter().map(|order| (order.id(), order)).collect(),
-            plans: self.plans(batch, &orders, &now).await,
+            plans: self.plans_again(batch, &orders, &now).await,
             now: &now,
             cards: &cards,
             stands: &stands,
@@ -884,6 +638,8 @@ mod tests {
     fn order(id: &str) -> Order {
         Order {
             record: json!({"channelFulfillmentRecordId": id, "providerKey": "ebay"}),
+            tenant: "tnt_worker".into(),
+            version: 1,
             is_labeled: false,
             is_dispatched: false,
         }

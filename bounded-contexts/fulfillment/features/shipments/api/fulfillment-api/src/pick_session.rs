@@ -735,7 +735,7 @@ impl Work<'_> {
 ///
 /// # Panics
 /// When the system has no source of randomness.
-fn uuid() -> String {
+pub fn uuid() -> String {
     let mut bits = [0_u8; 16];
     getrandom::fill(&mut bits).expect("a source of randomness");
     bits[6] = bits[6] & 0x0f | 0x40;

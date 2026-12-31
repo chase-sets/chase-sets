@@ -11,11 +11,11 @@ use serde_json::{Value, json};
 #[derive(Debug, PartialEq)]
 pub struct Reason {
     pub name: &'static str,
-    message: &'static str,
-    action: &'static str,
+    pub message: &'static str,
+    pub action: &'static str,
 }
 
-const fn reason(name: &'static str, message: &'static str, action: &'static str) -> Reason {
+pub const fn reason(name: &'static str, message: &'static str, action: &'static str) -> Reason {
     Reason {
         name,
         message,
@@ -392,7 +392,7 @@ pub fn all() -> Vec<(String, &'static str)> {
 }
 
 #[cfg(test)]
-fn camel(name: &str) -> String {
+pub fn camel(name: &str) -> String {
     let mut words = name.split('-');
     let first = words.next().unwrap_or_default().to_owned();
     words.fold(first, |name, word| {
