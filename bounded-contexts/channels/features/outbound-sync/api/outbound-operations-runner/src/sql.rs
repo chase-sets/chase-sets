@@ -41,13 +41,23 @@ pub const LIVE_EXPORTS_DUE: &str = r#"SELECT connection.connection_id FROM chann
      WHERE connection.status = 'active' AND connection.provider_key = 'tcgplayer'
        AND ($3::text IS NULL OR connection.connection_id > $3)
        AND (schedule.connection_id IS NULL OR (schedule.next_due_at <= $1 AND schedule.last_scheduled_at <= $2)
-         OR (EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
+         OR ((EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
       WHERE waiting.connection_id = connection.connection_id AND waiting.blocked_operation_id IS NOT NULL
         AND waiting.blocked_reason = 'outcome-unknown'
         AND waiting.blocked_at <= $1::timestamptz - interval '300 seconds'
         AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
           WHERE newer.connection_id = waiting.connection_id AND newer.status <> 'failed'
             AND newer.enqueued_at >= waiting.blocked_at + interval '300 seconds'))
+    OR EXISTS (SELECT 1 FROM channel_outbound_operations AS held
+      JOIN channel_sync_run_rows AS moved ON moved.channel_listing_id = held.channel_listing_id
+        AND moved.member_kind <> 'refused'
+      JOIN channel_sync_runs AS run ON run.run_id = moved.run_id AND run.connection_id = held.connection_id
+        AND run.move_attempted_at IS NOT NULL
+      WHERE held.connection_id = connection.connection_id AND held.status = 'pending'
+        AND held.last_rejection_code = 'staged-liveSnapshot'
+        AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
+          WHERE newer.connection_id = held.connection_id AND newer.status <> 'failed'
+            AND newer.enqueued_at >= run.move_attempted_at)))
     AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS recent
       WHERE recent.connection_id = connection.connection_id
         AND recent.enqueued_at > $1::timestamptz - interval '1800 seconds')))
@@ -63,13 +73,23 @@ pub const LIVE_EXPORT_PAIRING: &str = r#"SELECT pairing_id FROM channel_connecto
 pub const LIVE_EXPORT_SCHEDULE: &str = r#"SELECT generation, next_due_at, last_scheduled_at, revision
     FROM channel_live_export_schedules WHERE connection_id = $1 FOR UPDATE"#;
 /// `liveExportWantedSql` of one connection.
-pub const LIVE_EXPORT_WANTED: &str = r#"SELECT (EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
+pub const LIVE_EXPORT_WANTED: &str = r#"SELECT ((EXISTS (SELECT 1 FROM channel_outbound_lanes AS waiting
       WHERE waiting.connection_id = $1::text AND waiting.blocked_operation_id IS NOT NULL
         AND waiting.blocked_reason = 'outcome-unknown'
         AND waiting.blocked_at <= $2::timestamptz - interval '300 seconds'
         AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
           WHERE newer.connection_id = waiting.connection_id AND newer.status <> 'failed'
             AND newer.enqueued_at >= waiting.blocked_at + interval '300 seconds'))
+    OR EXISTS (SELECT 1 FROM channel_outbound_operations AS held
+      JOIN channel_sync_run_rows AS moved ON moved.channel_listing_id = held.channel_listing_id
+        AND moved.member_kind <> 'refused'
+      JOIN channel_sync_runs AS run ON run.run_id = moved.run_id AND run.connection_id = held.connection_id
+        AND run.move_attempted_at IS NOT NULL
+      WHERE held.connection_id = $1::text AND held.status = 'pending'
+        AND held.last_rejection_code = 'staged-liveSnapshot'
+        AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS newer
+          WHERE newer.connection_id = held.connection_id AND newer.status <> 'failed'
+            AND newer.enqueued_at >= run.move_attempted_at)))
     AND NOT EXISTS (SELECT 1 FROM channel_live_export_operations AS recent
       WHERE recent.connection_id = $1::text
         AND recent.enqueued_at > $2::timestamptz - interval '1800 seconds')) AS wanted"#;
