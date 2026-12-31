@@ -263,8 +263,7 @@ export async function applyCatalogMergeCandidatePromotion(
           throw error;
         })
       : null;
-    const completed =
-      plan && (await completeJapaneseCard(ports, unit, loaded.resolvedConflicts, state.snapshot, plan));
+    const completed = plan && (await completeJapaneseCard(ports, unit, loaded.resolvedConflicts, state.snapshot, plan));
     return backfill?.changed || completed
       ? promotedOutcome(unit.candidateId, state.snapshot, application, backfill)
       : unappliedOutcome(

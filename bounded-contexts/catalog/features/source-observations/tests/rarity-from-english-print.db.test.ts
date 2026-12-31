@@ -49,6 +49,10 @@ const sets = {
   },
 };
 
+const plainCards = sets.ja.cards;
+/** The same card with its printed name and the number that settles its English one. */
+const namedCard = { ...plainCards[0]!, name: "イルカマンex", dexId: [964] };
+
 (databaseBaseUrl ? describe : describe.skip)("a Japanese art rare without a rarity (db)", () => {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
@@ -66,6 +70,7 @@ const sets = {
   );
 
   beforeEach(async () => {
+    sets.ja.cards = plainCards;
     const scope = await pool.query<{ scope_record_id: string; name: string }>(
       `SELECT scope_record_id, name FROM catalog_scope_records
         WHERE product_domain = 'pokemon' AND scope_kind = 'expansion' AND name <> 'Prismatic Evolutions'
@@ -181,6 +186,59 @@ const sets = {
 
     await expect(publish(known)).resolves.toMatchObject({ state: { status: "active" } });
     await expect(publish(unknown)).rejects.toMatchObject({ missingFieldIds: ["fld_seed_rarity"] });
+  }, 60_000);
+
+  /** What Catalog keeps of the card and its English name, in the order it was stored. */
+  async function storedOf(streamId: string) {
+    const { rows } = await pool.query<{ event_type: string; payload: Record<string, unknown> }>(
+      `SELECT event_type, payload FROM event_store_events
+        WHERE stream_id = $1 OR stream_id LIKE 'catalog.alias-%' ORDER BY global_position`,
+      [streamId],
+    );
+    return rows.map(({ event_type: type, payload }) => ({
+      type: type.replace("catalog.catalog-item.", ""),
+      shown: type.endsWith("display-identity-resolved")
+        ? payload.title
+        : payload.fieldId === "fld_seed_rarity"
+          ? payload.value
+          : undefined,
+    }));
+  }
+  const rarity = { type: "field-value-set", shown: "Special illustration rare" };
+  const name = { type: "display-identity-resolved", shown: "Palafin ex (イルカマンex)" };
+  const alias = { type: "catalog.alias.proposed" };
+
+  it("gives a card its rarity and its English name in one promotion, and nothing the second time", async () => {
+    sets.ja.cards = [namedCard, plainCards[1]!];
+    await importSet("en");
+    await importSet("ja");
+    const seeded = (await storedOf("")).length;
+    expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
+    const streamId = await itemOf("207");
+    const stored = await storedOf(streamId);
+    expect(stored.slice(-3)).toEqual([rarity, alias, name].map((entry) => expect.objectContaining(entry)));
+    expect(stored.filter(({ shown }) => shown !== undefined)).toEqual([rarity, name]);
+    expect((await storedOf("")).length).toBe(seeded + 1);
+
+    expect(await promoteAll()).toMatchObject({ promoted: 0, skippedNotEligible: 2, failed: 0 });
+    expect(await storedOf(streamId)).toEqual(stored);
+    await expect(publish(streamId)).resolves.toMatchObject({ state: { status: "active" } });
+  }, 60_000);
+
+  it("fills the rarity of a card that has its English name already, and keeps the name", async () => {
+    sets.ja.cards = [namedCard, plainCards[1]!];
+    await importSet("ja");
+    expect(await promoteAll()).toMatchObject({ promoted: 2, failed: 0 });
+    const streamId = await itemOf("207");
+    const before = await storedOf(streamId);
+    expect(before.at(-1)).toEqual(name);
+
+    await importSet("en");
+    expect(await promoteAll()).toMatchObject({ promoted: 1, skippedNotEligible: 1, failed: 0 });
+    const after = await storedOf(streamId);
+    expect(after).toEqual([...before, rarity]);
+    expect(await promoteAll()).toMatchObject({ promoted: 0, skippedNotEligible: 2, failed: 0 });
+    expect(await storedOf(streamId)).toEqual(after);
   }, 60_000);
 
   it("fills them on their first promotion when the English set is there already", async () => {
