@@ -126,6 +126,7 @@ export async function fetchTcgdexSeriesOptions(input: {
   const series = await fetchJson<readonly Omit<TcgdexSeries, "sets">[]>(fetcher, url, "option-query");
 
   return series
+    .filter(hasId)
     .map((item) => ({
       seriesId: item.id,
       name: item.name,
@@ -149,13 +150,18 @@ export async function fetchTcgdexExpansionOptions(input: {
     const url = tcgdexUrl(connector, connector.endpoints.seriesDetail, { language: languageCode, seriesId });
     const series = await fetchJson<TcgdexSeries>(fetcher, url, "option-query");
 
-    return series.sets.map((item) => toExpansionOption(item, series));
+    return series.sets.filter(hasId).map((item) => toExpansionOption(item, series));
   }
 
   const url = tcgdexUrl(connector, connector.endpoints.expansionList, { language: languageCode });
   const sets = await fetchJson<readonly TcgdexSetBrief[]>(fetcher, url, "option-query");
 
-  return sets.map((item) => toExpansionOption(item, null));
+  return sets.filter(hasId).map((item) => toExpansionOption(item, null));
+}
+
+/** Without an id nothing can be asked for, so such an entry is no option. */
+function hasId(entry: Readonly<{ id?: unknown }>): boolean {
+  return typeof entry.id === "string" && entry.id.trim() !== "";
 }
 
 /** What TCGdex says about one set, for a Scope Record created from it. */
@@ -205,6 +211,7 @@ export async function fetchTcgdexSetObservationPayloads(input: {
   fetch?: typeof globalThis.fetch;
   observedAt?: string;
   onProgress?: (progress: TcgdexSetImportProgress) => void | Promise<void>;
+  onIncomplete?: (reason: string) => void;
 }): Promise<readonly TcgdexObservationPayload[]> {
   const languageCode = normalizeKey(input.languageCode || "en");
   const setId = normalizeKey(input.setId);
@@ -218,39 +225,61 @@ export async function fetchTcgdexSetObservationPayloads(input: {
   const set = await fetchJson<TcgdexSet>(fetcher, setUrl);
   const observedAt = input.observedAt ?? new Date().toISOString();
   const observations: TcgdexObservationPayload[] = [];
+  const cards = set.cards ?? [];
+  const withoutNumber: string[] = [];
   await input.onProgress?.({
     phase: "fetching",
     completed: 0,
-    total: set.cards.length,
+    total: cards.length,
     currentName: null,
   });
 
-  for (const [index, cardBrief] of set.cards.entries()) {
+  for (const [index, cardBrief] of cards.entries()) {
     const cardUrl = tcgdexUrl(connector, connector.endpoints.productDetail, {
       language: languageCode,
       cardId: cardBrief.id,
     });
     const card = await fetchJson<TcgdexCard>(fetcher, cardUrl);
-    observations.push(
-      ...(await toObservations({
-        profile: input.profile,
-        card,
-        set,
-        languageCode,
-        seriesId,
-        sourceUrl: cardUrl,
-        observedAt,
-      })),
-    );
+    if (hasCollectorNumber(card)) {
+      observations.push(
+        ...(await toObservations({
+          profile: input.profile,
+          card,
+          set,
+          languageCode,
+          seriesId,
+          sourceUrl: cardUrl,
+          observedAt,
+        })),
+      );
+    } else {
+      withoutNumber.push(cardBrief.id);
+    }
     await input.onProgress?.({
       phase: "fetching",
       completed: index + 1,
-      total: set.cards.length,
+      total: cards.length,
       currentName: card.name,
     });
   }
 
+  const stated = set.cardCount?.total ?? set.cardCount?.official ?? null;
+  if (stated !== null && cards.length < stated) {
+    input.onIncomplete?.(`TCGdex lists ${cards.length} of the ${stated} cards of ${set.name}.`);
+  } else if (cards.length === 0) {
+    input.onIncomplete?.(`TCGdex lists no cards for ${set.name}.`);
+  }
+  if (withoutNumber.length > 0) {
+    input.onIncomplete?.(
+      `TCGdex gives no collector number for ${withoutNumber.length} of the cards of ${set.name}, so they were left out: ${withoutNumber.slice(0, 5).join(", ")}${withoutNumber.length > 5 ? " and more" : ""}.`,
+    );
+  }
+
   return observations;
+}
+
+function hasCollectorNumber({ localId }: Readonly<{ localId?: string | number | null }>): boolean {
+  return String(localId ?? "").trim() !== "";
 }
 
 /** An id+name pair from the TCGdex English mirror endpoint, or null when absent. */

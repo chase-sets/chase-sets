@@ -147,6 +147,7 @@ async fn add(
         user: asker.user,
         since: asker.signed_in_at,
         settles: false,
+        selection: None,
     };
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
     let identity = ForAuth::new(identity, changes.marketplace, trace, &theirs);
@@ -203,6 +204,7 @@ async fn begin(
         user: &registered.user,
         since: Some(&since),
         settles: false,
+        selection: None,
     };
     let id = create_id("crd");
     identity.attach_passkey(&registered.user, &id).await?;

@@ -130,6 +130,15 @@ struct Entry {
     portions: Vec<Portion>,
     /// The spend it gives back (`refundOfLedgerEntryId`).
     returns: Option<String>,
+    /// Its `postedAt` as it is stored.
+    at: Value,
+}
+
+/// What an entry moved, and when it says it was posted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moved {
+    pub cents: i64,
+    pub at: Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -242,6 +251,7 @@ impl Wallet {
                     cleared: false,
                     portions: prepaid::portions(data)?,
                     returns: optional(data, "refundOfLedgerEntryId")?,
+                    at: data.get("postedAt").cloned().unwrap_or_default(),
                 };
                 // Only what is not money added by card moves the other balances.
                 let cents = signed_cents(&entry.amount).ok_or(Stop::Poison)?;
@@ -395,10 +405,15 @@ impl Wallet {
         self.post(posting)
     }
 
-    /// The cents of the entry of this name, and zero when there is none.
-    pub fn moved(&self, entry: &str) -> Result<i64, Stop> {
+    /// What the entry of this name moved, or none when there is no such entry.
+    pub fn moved(&self, entry: &str) -> Result<Option<Moved>, Stop> {
         let named = self.entries.iter().find(|own| own.id == entry);
-        named.map_or(Ok(0), |own| signed_cents(&own.amount).ok_or(Stop::Poison))
+        let told = named.map(|own| {
+            let cents = signed_cents(&own.amount).ok_or(Stop::Poison)?;
+            let at = own.at.clone();
+            Ok(Moved { cents, at })
+        });
+        told.transpose()
     }
 
     /// `postWalletEntryIdempotently` on an open wallet: the entry, and the change

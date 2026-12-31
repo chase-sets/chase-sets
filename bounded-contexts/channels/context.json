@@ -118,6 +118,15 @@
       "lockScope": "job:channels.ebay-listing-comparison"
     },
     {
+      "id": "channels.listing-recheck",
+      "schedule": { "kind": "interval", "intervalMs": 60000 },
+      "runnerExport": "createChannelsListingRecheckRunners",
+      "group": "scheduled",
+      "order": 200,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:channels.listing-recheck"
+    },
+    {
       "id": "channels-drift-reconciliation",
       "schedule": {
         "kind": "interval",
@@ -335,6 +344,11 @@
       "portName": "ebayListingComparisonEnabled",
       "providedBy": "platform-worker",
       "purpose": "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at."
+    },
+    {
+      "portName": "channelListingRecheckEnabled",
+      "providedBy": "platform-worker",
+      "purpose": "Compare every managed listing with what Chase Sets wants it to be once a day, so a missed change still goes out; absent or false, no listing is looked at."
     },
     {
       "portName": "liveExportShadowImports",

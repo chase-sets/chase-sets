@@ -378,9 +378,15 @@ pub async fn command(
     if matches!(command, Command::Archive) && seen.now.as_ref().is_some_and(Item::is_draft) {
         uses::none(commands.db, uses::ITEM, &id).await?;
     }
-    let told = match command.decide(seen.now.as_ref())? {
-        Some(event) => commands.change(&stream, &id, seen, [event]).await?,
-        None => seen.answer(&id)?,
+    let closes = command.closes(&id);
+    let told = match (command.decide(seen.now.as_ref())?, closes) {
+        (Some(event), Some(key)) => {
+            commands
+                .change_closing(&stream, &id, seen, event, key)
+                .await?
+        }
+        (Some(event), None) => commands.change(&stream, &id, seen, [event]).await?,
+        (None, _) => seen.answer(&id)?,
     };
     Ok(Some(Answer::new(status, told)))
 }

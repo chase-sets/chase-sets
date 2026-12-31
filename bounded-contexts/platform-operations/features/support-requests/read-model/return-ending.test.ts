@@ -129,6 +129,7 @@ describe("a return that ended without the item coming back", () => {
       type: "ProposeSupportRemedy",
       terms,
       proposedByAccountId: "acc_operator",
+      proposedByUserId: "usr_operator",
       permissionUsed: "support.remedies.propose",
       rationale: "The return ended.",
       evidenceReferences: ["evidence:1"],

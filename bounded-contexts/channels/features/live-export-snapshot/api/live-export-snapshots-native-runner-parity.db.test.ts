@@ -186,7 +186,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.market
     .query(`GRANT SELECT ON marketplace_listing_pages,marketplace_supply_items,marketplace_supply_locations,marketplace_supply_holds,
           platform_policy_documents,platform_policy_document_history,marketplace_catalog_items,marketplace_account_pages,
-          event_configuration_store_identity TO live_exports_marketplace_writer;
+          event_projection_group_generations,event_subscription_checkpoints,event_projection_recovery_markers,
+          event_subscription_applications,event_projection_blocked_streams,event_configuration_store_identity TO live_exports_marketplace_writer;
         GRANT SELECT,UPDATE ON marketplace_channel_inbound_clamps,event_owner_stream_reservations,event_request_terminals
           TO live_exports_marketplace_writer;
         GRANT SELECT,INSERT ON event_store_events TO live_exports_marketplace_writer;
@@ -1701,6 +1702,9 @@ it.skipIf(!config)(
         await releasing("q-released", "q");
         note("q-others", await runsOf("q-late"), await runsOf("q-halted"), await runsOf("q-unpaired"));
         await releasing("q-again", "q");
+        // One that could not go on sale stays held, and goes on sale once it has stock.
+        await inMarket("UPDATE marketplace_supply_items SET total_quantity=3 WHERE item_id='item-q-empty'");
+        await releasing("q-filled", "q");
         await retired("q", "q-late", "q-halted", "q-unpaired");
         // One whose quantity sold meanwhile goes on sale by a new quantity and not by the end of a sync.
         await checkedIn("q-sold");
@@ -1739,6 +1743,16 @@ it.skipIf(!config)(
           "UPDATE marketplace_channel_inbound_clamps SET state='pending',paused_stream_version=NULL WHERE run_id IN ('r15','r16')",
         );
         await releasing("q-unsaid", "q-sold");
+        // A withdrawn listing is let go, whether or not its pause was confirmed.
+        await onSale("q-sold", 3, "q-ended", "q-ended-unsaid");
+        await clamping("q-sold", "r17", ["q-ended", "q-ended-unsaid"]);
+        for (const side of sides)
+          for (const id of ["q-ended", "q-ended-unsaid"])
+            await commanded(side, "q-sold", id, { type: "WithdrawListing" });
+        await inMarket(
+          "UPDATE marketplace_channel_inbound_clamps SET state='pending',paused_stream_version=NULL WHERE listing_id='q-ended-unsaid'",
+        );
+        await releasing("q-withdrawn", "q-sold");
         await retired("q-sold");
         console.info("q: listings a sync held");
 
@@ -2230,16 +2244,18 @@ const RECEIPTS: readonly string[] = [
   "n-cleared-mended=ran 1 1 1 | processed 1 | ",
   "n-lanes=n-blocked desired-state:update:2:failed stopped, n-broken desired-state:update:2:failed+reconciliation-repair:update:2:pending, n-foreign desired-state:update:2:failed+reconciliation-repair:update:2:pending, n-gone desired-state:update:2:succeeded+desired-state:delist:4:failed+reconciliation-repair:delist:4:failed+reconciliation-repair:delist:4:pending, n-moved desired-state:update:2:succeeded, n-new desired-state:publish:1:failed+reconciliation-repair:publish:1:failed+reconciliation-repair:publish:1:pending, n-newer desired-state:update:2:failed+desired-state:update:3:pending, n-out desired-state:update:2:succeeded+desired-state:delist:4:succeeded, n-refused desired-state:update:2:failed+desired-state:update:3:pending",
   "o-linked=ran 2 2 3 | processed 3 | existing-managed o-refused tcgplayer:12:product:1002:9:Near Mint, desired-state-changed o-refused update, existing-managed o-unknown tcgplayer:12:product:1001:9:Near Mint, desired-state-changed o-unknown update",
-  "o-repushed=ran 3 2 2 stopped-listings.cl_254dfb552d86133cef06303cc8830c308738678b87ecb08bd41816b7832fcac9:lane-moved | failed: stale-fence | ",
-  "o-repushed-again=ran 1 0 0 stopped-listings.cl_254dfb552d86133cef06303cc8830c308738678b87ecb08bd41816b7832fcac9:lane-moved | failed: stale-fence | ",
-  "o-lanes=o-refused desired-state:update:2:failed+repush:update:2:pending stopped, o-unknown desired-state:update:2:failed+repush:update:2:pending",
+  "o-repushed=ran 3 3 3 | processed 3 | ",
+  "o-repushed-again=ran 0 0 0 | processed 0 | ",
+  "o-lanes=o-refused desired-state:update:2:failed+repush:update:2:pending, o-unknown desired-state:update:2:failed+repush:update:2:pending",
   "l-stopped=ran 201 201 200 | processed 200",
   "l-stopped-rest=ran 3 3 3 | processed 3 | 406 events",
   "q-released=ran 11 10 9 ended-runs.r7:listing-membership-incomplete | failed: listing-membership-incomplete | 25 events",
   "q-released-runs=r1 released 4 2/2, r2 first released 4 1/1, r2 second released 4 1/1, r3 engaged 4 1/1, r4 released 4 1/1, r5 released 4 1/1, r6 released 4 1/1, r6 theirs released 4 1/1, r7 engaged 0 1/1, r8 engaged 0 1/1, r9 released 4 1/0 | r1 q-a released, r1 q-b released, r2 first q-shared released, r2 second q-shared released, r3 q-empty engaged 3, r4 q-seller recovery, r5 q-unsure released, r6 q-theirs released, r6 theirs q-theirs released, r7 q-absent engaged 3, r8 q-open engaged 3",
   "q-others=q-late engaged 0 1/1 | q-halted released 4 1/1 | q-unpaired engaged 0 1/1",
-  "q-again=ran 2 1 1 ended-runs.r7:listing-membership-incomplete | failed: listing-membership-incomplete | ",
-  "q-again-runs=r1 released 4 2/2, r2 first released 4 1/1, r2 second released 4 1/1, r3 released 4 1/1, r4 released 4 1/1, r5 released 4 1/1, r6 released 4 1/1, r6 theirs released 4 1/1, r7 engaged 0 1/1, r8 engaged 0 1/1, r9 released 4 1/0 | r1 q-a released, r1 q-b released, r2 first q-shared released, r2 second q-shared released, r3 q-empty recovery, r4 q-seller recovery, r5 q-unsure released, r6 q-theirs released, r6 theirs q-theirs released, r7 q-absent engaged 3, r8 q-open engaged 3",
+  "q-again=ran 2 1 0 ended-runs.r7:listing-membership-incomplete | failed: listing-membership-incomplete | ",
+  "q-again-runs=r1 released 4 2/2, r2 first released 4 1/1, r2 second released 4 1/1, r3 engaged 4 1/1, r4 released 4 1/1, r5 released 4 1/1, r6 released 4 1/1, r6 theirs released 4 1/1, r7 engaged 0 1/1, r8 engaged 0 1/1, r9 released 4 1/0 | r1 q-a released, r1 q-b released, r2 first q-shared released, r2 second q-shared released, r3 q-empty engaged 4, r4 q-seller recovery, r5 q-unsure released, r6 q-theirs released, r6 theirs q-theirs released, r7 q-absent engaged 3, r8 q-open engaged 3",
+  "q-filled=ran 2 1 1 ended-runs.r7:listing-membership-incomplete | failed: listing-membership-incomplete | registered listing-capacity-item-q-empty, committed q-empty, published q-empty",
+  "q-filled-runs=r1 released 4 2/2, r2 first released 4 1/1, r2 second released 4 1/1, r3 released 4 1/1, r4 released 4 1/1, r5 released 4 1/1, r6 released 4 1/1, r6 theirs released 4 1/1, r7 engaged 0 1/1, r8 engaged 0 1/1, r9 released 4 1/0 | r1 q-a released, r1 q-b released, r2 first q-shared released, r2 second q-shared released, r3 q-empty released, r4 q-seller recovery, r5 q-unsure released, r6 q-theirs released, r6 theirs q-theirs released, r7 q-absent engaged 3, r8 q-open engaged 3",
   "q-sold=ran 1 1 1 | processed 1 | paused q-gone, registered listing-capacity-item-q-left, committed q-left, evidence-requirements-refreshed q-left, published q-left",
   "q-sold-runs=r10 released 4 2/2 | r10 q-gone released, r10 q-left released",
   "q-sold-anew=ran 0 0 0 | processed 0 | ",
@@ -2250,6 +2266,8 @@ const RECEIPTS: readonly string[] = [
   "q-parted-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3",
   "q-unsaid=ran 2 2 2 | processed 2 | registered listing-capacity-item-q-some, committed q-some, evidence-requirements-refreshed q-some, published q-some, paused q-none",
   "q-unsaid-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1, r15 released 4 1/1, r16 released 4 1/1 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3, r15 q-some released, r16 q-none released",
+  "q-withdrawn=ran 1 1 1 | processed 1 | ",
+  "q-withdrawn-runs=r10 released 4 2/2, r11 released 4 1/1, r12 released 4 2/2, r13 released 4 1/1, r14 engaged 0 1/1, r15 released 4 1/1, r16 released 4 1/1, r17 released 4 2/2 | r10 q-gone released, r10 q-left released, r11 q-soon released, r12 q-both released, r12 q-kept released, r13 q-both released, r14 q-kept engaged 3, r15 q-some released, r16 q-none released, r17 q-ended released, r17 q-ended-unsaid released",
   "s-told=ran 1 0 0 ended-runs.s1:record-refused | processed 0 | paused and published",
   "s-told-mended=ran 1 1 1 | processed 1 | registered listing-capacity-item-s-told, committed s-told, evidence-requirements-refreshed s-told, published s-told",
   "s-told-mended-runs=s1 released 4 1/1 | s1 s-told released",

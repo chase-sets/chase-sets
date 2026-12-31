@@ -61,7 +61,7 @@ export function collectPlatformSecretKeys(values, options = {}) {
       if (!entry.secret) continue;
       const key = entry.secretKey ?? entry.name;
       // The production deploy owns the Payments overlap key only while rotating.
-      // Other optional keys (e.g. the staging evidence window) have their own field manager.
+      // Any other optional key is not the deploy's to write.
       if (
         !entry.optional ||
         (key === "STRIPE_WEBHOOK_SECRET_PREVIOUS" && options.deploymentEnvironment === "production" && env[key]?.trim())

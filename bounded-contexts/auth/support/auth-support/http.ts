@@ -1,5 +1,6 @@
 import { AUTH_GUEST_CHECKOUT_COOKIE_NAME, parseCookieHeader } from "@chase-sets/auth-context";
 import { serializeCookie } from "@chase-sets/http/cookies";
+import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { AUTH_ACCOUNT_SELECTION_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME } from "../request-support/cookies";
 
 const DOCUMENT_REDIRECT_HEADER = "X-Remix-Reload-Document";
@@ -19,12 +20,12 @@ function appendCookie(
   headers: Headers,
   name: string,
   value: string,
-  options: Readonly<{
-    request?: Request;
-    maxAgeSeconds: number;
-  }>,
+  { request, maxAgeSeconds }: Readonly<{ request?: Request; maxAgeSeconds: number }>,
 ) {
-  headers.append("Set-Cookie", serializeCookie(name, value, options));
+  headers.append(
+    "Set-Cookie",
+    serializeCookie(name, value, { origin: request && resolvePublicRequestOrigin(request), maxAgeSeconds }),
+  );
 }
 
 /**

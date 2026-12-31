@@ -98,8 +98,11 @@ const failed = `"error"`;
 const over = "Account selection is invalid or has expired.";
 const denied = "Account selection could not be completed.";
 
-type Count = readonly [all: number, over: number, letIn: number];
-/** How many sign-ins of theirs there are, how many of those are over, and how many a token was kept of. */
+type Count = readonly [all: number | "any", over: number, letIn: number];
+/**
+ * How many sign-ins of theirs there are, how many of those are over, and how many a token was kept of. Of any number,
+ * how many are not over.
+ */
 export async function counted({ compare, databases }: Bench, title: string, name: Name, wanted: Count) {
   const { rows } = await databases.on("native", "auth").query<{ all: string; over: string; let_in: string }>(
     `SELECT count(*) AS all,
@@ -112,7 +115,7 @@ export async function counted({ compare, databases }: Bench, title: string, name
     [started, person[name].user],
   );
   const { all, over: ends, let_in } = rows[0]!;
-  const found = [all, ends, let_in].join();
+  const found = (wanted[0] === "any" ? ["any", Number(all) - Number(ends), let_in] : [all, ends, let_in]).join();
   compare.note(title, found === wanted.join() ? null : `left ${found}, not ${wanted.join()}`);
 }
 
@@ -286,11 +289,19 @@ export async function whichAccount(bench: Bench) {
   await session(bench, "by a code", choose("for one that is named", owner), owner);
   await refused(bench, "in a way nobody knows", 500, failed, choose("in a way nobody knows", owner));
   await refused(bench, "one that is not theirs", 500, failed, choose("for none that is theirs", platform));
-  await refused(bench, "used up by it", 401, over, choose("for none that is theirs", owner));
+  await session(bench, "theirs after it", choose("for none that is theirs", owner), owner);
+  await refused(bench, "used up by theirs", 401, over, choose("for none that is theirs", owner));
   await refused(bench, "none again", 400, denied, choose("for neither"));
   await refused(bench, "used up by none", 401, over, choose("for neither", owner));
   await compare.same("the choices of somebody suspended", 200, look("of a suspended person"));
-  await refused(bench, "chosen by somebody suspended", 403, "user_unavailable", choose("of a suspended person"));
+  for (const time of ["", ", again"])
+    await refused(
+      bench,
+      `chosen by somebody suspended${time}`,
+      403,
+      "user_unavailable",
+      choose("of a suspended person"),
+    );
   await compare.same("the choices of somebody without a row", 200, look("of a person without a row"));
   await session(bench, "chosen by somebody without a row", choose("of a person without a row"), owner);
   await compare.same("the choices of somebody without an account", 200, look("of nobody's"));
@@ -308,7 +319,7 @@ export async function whichAccount(bench: Bench) {
   await leads("for a page of old", "/support/requests/x");
   await compare.same("the choices for a page", 200, look("for a page and no account"));
   await refused(bench, "none for a page", 403, denied, choose("for a page and no account"));
-  await refused(bench, "used up for a page", 401, over, choose("for a page and no account", platform));
+  await leads("for a page and no account", "/catalog");
   await compare.same("the choices for the start", 200, look("for a page not open to it"));
   await refused(bench, "one the page is not open to", 403, denied, choose("for a page not open to it", owner));
   for (const name of [
@@ -320,9 +331,9 @@ export async function whichAccount(bench: Bench) {
   ] as const) {
     await refused(bench, `${name}, looked at`, 403, denied, look(name));
     await refused(bench, name, 403, denied, choose(name, platform));
-    await refused(bench, `${name}, again`, 401, over, choose(name, platform));
+    await refused(bench, `${name}, again`, 403, denied, choose(name, platform));
   }
-  await counted(bench, "staff who may not", "staff", [3, 0, 3]);
+  await counted(bench, "staff who may not", "staff", [4, 0, 4]);
 }
 
 /** Changes something as soon as what somebody is given is kept, on both sides. */
@@ -378,6 +389,18 @@ export async function endedMeanwhile(bench: Bench) {
   const one = post(bench, complete, { selectionToken: token["from before a proof"], accountId: owner });
   await refused(bench, "chosen before a proof", 401, ended, one);
   await counted(bench, "chosen before a proof", both, [1, 1, 0]);
+  const late = "chooses too late";
+  const voided = `UPDATE identity_account_selection_tokens SET consumed_at = now() WHERE user_id = '${person[late].user}'`;
+  await meanwhile(bench, "event_store_events", voided, () =>
+    refused(
+      bench,
+      late,
+      401,
+      ended,
+      post(bench, complete, { selectionToken: token["ends meanwhile"], accountId: owner }),
+    ),
+  );
+  await counted(bench, late, late, [1, 1, 0]);
 
   const tokens = "identity_session_tokens";
   const other = `secret_hash = '${kept("another one")}'`;
@@ -508,14 +531,23 @@ export async function lostSignIns(bench: Bench) {
     await counted(bench, `${name}, lost`, name, left);
     if (name !== "crash choice") await session(bench, `${name}, again`, withPassword(bench, name), accounts.owner);
   }
-  // One that was used up when the host died is used up.
-  const ask = post(bench, complete, { selectionToken: token["once it is lost"], accountId: accounts.owner });
-  const undo = await trap(typescript, true, inserted);
-  await compare.alone("a choice that is lost, on the other side", "typescript", ask, "front", 500);
-  await undo();
-  await strike(bench, "auth", "a choice that is lost", ask, inserted, false);
-  await refused(bench, "a choice that was lost, again", 401, over, ask);
-  await counted(bench, "a choice that was lost", "crash choice", [0, 0, 0]);
+  // A choice is used up where what it leads to is kept, and can be made again where it is not.
+  let all = 0;
+  for (const [name, dies, isStored, fails] of [
+    ["once it is lost", inserted, false, inserted],
+    ["once its sign-in is lost", tokens, false, tokens],
+    ["once its answer is lost", committing(tokens), true, null],
+  ] as const) {
+    const ask = post(bench, complete, { selectionToken: token[name], accountId: accounts.owner });
+    const undo = fails && (await trap(typescript, true, fails));
+    await compare.alone(`${name} on the other side`, "typescript", ask, "front", fails ? 500 : 200);
+    await undo?.();
+    await strike(bench, "auth", name, ask, dies, isStored);
+    if (isStored) await refused(bench, `${name}, again`, 401, over, ask);
+    else await session(bench, `${name}, again`, ask, accounts.owner);
+    all += name === "once its sign-in is lost" ? 2 : 1;
+    await counted(bench, name, "crash choice", [all, 0, all > 1 ? all - 1 : 1]);
+  }
 }
 
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
@@ -530,7 +562,8 @@ export async function rushToSignIn(bench: Bench) {
   );
   const taken = how(await atOnce(bench, "one choice, many times", [200, 401], once), 200);
   compare.note("one choice, many times", taken === 1 ? null : `was taken ${taken} times`);
-  await counted(bench, "one choice, many times", "race of choices", [1, 0, 1]);
+  // Whoever was too late had begun a sign-in, which is over.
+  await counted(bench, "one choice, many times", "race of choices", ["any", 1, 1]);
 
   const right = many(12, () => withPassword(bench, "race of one"));
   // While five are looked at, nobody else is.

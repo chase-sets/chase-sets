@@ -13,7 +13,7 @@ use chase_sets_settlement_account_risk_runner::sql::REVIEW_REFRESH;
 pub use chase_sets_settlement_fulfillment_source_runner::{Statement, Stop};
 use chase_sets_settlement_fulfillment_source_runner::{
     bind,
-    wallet::{Capture, Posting, Prepaid, Proceeds, amount, signed_cents},
+    wallet::{Capture, Moved, Posting, Prepaid, Proceeds, amount, signed_cents},
 };
 use liability::Allocation;
 use serde_json::{Map, Value, json};
@@ -642,6 +642,7 @@ impl<'a> Payment<'a> {
             id: ledger_part(id),
             is_inquiry,
             is_released,
+            at: self.data.get("disputedAt").cloned().unwrap_or_default(),
             shares,
         }))
     }
@@ -711,8 +712,11 @@ pub struct Dispute {
     id: String,
     /// An inquiry takes nothing. What an earlier release took for one is in its sellers'
     /// wallets, and only that is given back.
-    pub is_inquiry: bool,
-    is_released: bool,
+    is_inquiry: bool,
+    /// Its sellers get back what it took.
+    pub is_released: bool,
+    /// Its `disputedAt`.
+    at: Value,
     /// What each payout gives back of the disputed amount, in cents.
     pub shares: Vec<i64>,
 }
@@ -721,6 +725,20 @@ impl Dispute {
     /// The entry that takes a payout's share from its seller.
     pub fn debit(&self, payout: &Payout) -> String {
         format!("led_chargeback_{}_{}", self.id, ledger_part(&payout.order))
+    }
+
+    /// What a release gives back for a payout, in cents: what `debit` took, since reports of one
+    /// dispute can name different amounts. Without a debit it is the payout's share, and
+    /// nothing for an inquiry.
+    pub fn given_back(&self, share: i64, debit: Option<Moved>) -> Result<i64, Stop> {
+        let Some(debit) = debit else {
+            return Ok(if self.is_inquiry { 0 } else { share });
+        };
+        // A debit from after the inquiry closed is the real dispute's, which a late report does not end.
+        if self.is_inquiry && is_later(&debit.at, &self.at)? {
+            return Ok(0);
+        }
+        Ok(debit.cents)
     }
 
     /// The entry that gives it back.
@@ -1166,6 +1184,21 @@ fn usd(value: Option<&Value>) -> Result<(), Stop> {
         Ok(())
     } else {
         Err(Stop::Poison)
+    }
+}
+
+/// Whether `Date.parse` makes one time more than another. Nothing is more than a time it cannot read.
+fn is_later(one: &Value, other: &Value) -> Result<bool, Stop> {
+    let read = |at: &Value| match at {
+        Value::String(text) => time::parse(text),
+        // It reads a number or a list as the text of either.
+        Value::Number(_) | Value::Array(_) => Parsed::Unknown,
+        Value::Null | Value::Bool(_) | Value::Object(_) => Parsed::NaN,
+    };
+    match (read(one), read(other)) {
+        (Parsed::NaN, _) | (_, Parsed::NaN) => Ok(false),
+        (Parsed::Ms(one), Parsed::Ms(other)) => Ok(one > other),
+        _ => Err(Stop::Time),
     }
 }
 

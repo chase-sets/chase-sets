@@ -339,6 +339,70 @@ describeDb("Listings while Marketplace's supply is replayed", () => {
     expect(await listed()).toEqual(settled);
   });
 
+  describe("storage locations", () => {
+    const moved = { name: "New shelf", shipFromCode: "NYC", shipFromAddress: { line1: "2 New St", state: "NY" } };
+    const move = (location: typeof moved) =>
+      inventoryFact("inventory.storage-location-loc_test", "inventory.storage-location.updated", {
+        storageLocationId: "loc_test",
+        ...location,
+      });
+    const location = async () =>
+      (
+        await pools.marketplace.query(
+          `SELECT name, ship_from_code, ship_from_address, is_archived, last_stream_version
+           FROM marketplace_supply_locations WHERE storage_location_id = 'loc_test'`,
+        )
+      ).rows[0];
+
+    it.each(["a crash", "an operator"])("never shows an older address while %s replays its facts", async (cause) => {
+      await move({ ...moved, name: "Middle shelf" });
+      await move(moved);
+      await inventoryFact("inventory.storage-location-loc_test", "inventory.storage-location.archived", {
+        storageLocationId: "loc_test",
+      });
+      await startWorker().catchUp();
+      const settledLocation = {
+        name: moved.name,
+        ship_from_code: moved.shipFromCode,
+        ship_from_address: moved.shipFromAddress,
+        is_archived: true,
+        last_stream_version: 4,
+      };
+      expect(await location()).toEqual(settledLocation);
+      if (cause === "a crash") await crash();
+      const worker = startWorker();
+      await resetProjectionGroup(worker.supply);
+      // The first batch holds the location's first fact and none of its later ones.
+      expect(await worker.supply.subscriptionRunners[0]!.runOnce()).toMatchObject({ processed: batchSize });
+      expect(await location()).toEqual(settledLocation);
+      await startWorker().catchUp();
+      expect(await location()).toEqual(settledLocation);
+    });
+
+    it("keeps the address of a row from before rows had a version, and still takes the next change", async () => {
+      await move(moved);
+      await startWorker().catchUp();
+      await pools.marketplace.query("ALTER TABLE marketplace_supply_locations DROP COLUMN last_stream_version");
+      await pools.marketplace.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+        "20261230_marketplace_supply_location_stream_version",
+      ]);
+      const { rows: before } = await pools.marketplace.query("SELECT * FROM marketplace_supply_locations");
+      await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
+      const { rows: after } = await pools.marketplace.query("SELECT * FROM marketplace_supply_locations");
+      expect(after).toEqual(before.map((row) => ({ ...row, last_stream_version: null })));
+
+      const worker = startWorker();
+      await resetProjectionGroup(worker.supply);
+      await worker.supply.subscriptionRunners[0]!.runOnce();
+      expect(await location()).toMatchObject({ name: moved.name, last_stream_version: null });
+      await startWorker().catchUp();
+      expect(await location()).toMatchObject({ name: moved.name, last_stream_version: 2 });
+      await move({ ...moved, name: "Newest shelf" });
+      await startWorker().catchUp();
+      expect(await location()).toMatchObject({ name: "Newest shelf", last_stream_version: 3 });
+    });
+  });
+
   it("keeps the supply tables through a crash", async () => {
     const { rows } = await pools.marketplace.query<{ name: string; persistence: string }>(
       `SELECT relname AS name, relpersistence AS persistence FROM pg_class

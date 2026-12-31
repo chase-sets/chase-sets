@@ -121,7 +121,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "const sellerPaymentFields",
             "\n/** A payment as its start",
-            0x71a0_a2b7_ecc3_031d,
+            0x36b6_1356_aa6c_55b7,
         ),
         (
             RUNTIME,
@@ -151,7 +151,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async getAccountPayment(paymentId, accountId, readProcessorStatus) {",
             "\n    },\n",
-            0xa9ee_5d82_d4d0_1e95,
+            0x7302_b51d_7b73_57c2,
         ),
         (
             RUNTIME,
@@ -265,7 +265,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "export const evolvePayment",
             "\n};\n",
-            0x0aaa_2ed6_4264_0277,
+            0x1944_e768_06c8_22d1,
         ),
         (
             ORDER_QUERIES,

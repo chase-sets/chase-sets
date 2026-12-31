@@ -4,9 +4,9 @@
   "manifest": "536c91a465f09e16b4d8699c57ecb437fa991d13c0102d7a3d55a0b3636f4980",
   "consumers": {
     "examples/support_shipment_source_runner_parity.rs": "bbbee9d9465983e2db7c3bdad85247bfb68f2010962746dc46c7f5b6ab92d767",
-    "src/case.rs": "29a7d22e13f506812882c73dcae88bef9dfba9d7faa960a21103c4f5594d90ed",
+    "src/case.rs": "7e6dfe9e6050068dd410ba72bc73b4550ef12fdbb1d6d2ef4a512ba9d5e55df1",
     "src/lib.rs": "697cd8a543dcb9eb10140c1f3cb464f8dbc78175a7394a76dd63dbcb3296130a",
-    "src/postgres.rs": "6a6d6d0d6c6cde04567f2ccfa9a8a574c38a24bfd3d2f531de574e6d97a1ffdf",
-    "src/tests.rs": "d8ec8d44e7f871ff34c527cdcfc969e1ac07c0928d080c429a665912488c0e9a"
+    "src/postgres.rs": "537d51779f10d2a60358af5a8984b24ea1419abbeea92c70bf681542dae5d6f3",
+    "src/tests.rs": "e0caeca4b32a6f7dfa86f61ffb8cea4801793b39391128a4a8f1af32010c479e"
   }
 }

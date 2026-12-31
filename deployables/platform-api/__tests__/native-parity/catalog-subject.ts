@@ -3,7 +3,8 @@ import { seedCatalog } from "./catalog-fixtures";
 
 export const catalog: Subject = {
   context: "catalog",
-  others: [],
+  // Where the requests are that rest on what an item is in.
+  others: ["marketplace"],
   grants: {
     catalog: [
       `SELECT ON catalog_dimensions, catalog_dimension_options, catalog_fields, catalog_components,
@@ -33,7 +34,10 @@ export const catalog: Subject = {
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "SELECT, INSERT ON event_store_events",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
+      "SELECT, INSERT, UPDATE ON event_owner_stream_invalidations",
+      "SELECT, UPDATE ON event_owner_stream_reservations",
     ],
+    marketplace: ["SELECT ON event_configuration_store_identity", "SELECT, UPDATE ON event_request_terminals"],
   },
   seed: seedCatalog,
   hasStreams: true,

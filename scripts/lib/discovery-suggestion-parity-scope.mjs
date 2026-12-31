@@ -31,7 +31,6 @@ const nativeInputs = [
   /^infrastructure\/(?:event-core-postgres\/)?(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/,
   /^infrastructure\/event-core-postgres\/(?:managed-postgres-tls\.test-support(?:\.test)?\.ts|pool\.ts|package\.json)$/,
   /^infrastructure\/platform-policy\/(?:cache|queries|resolver|schema)\.ts$/,
-  /^scripts\/check-structure\/managed-postgres-client-policy(?:\.test)?\.mjs$/,
 ];
 
 const imageRecipes = new Set(["Dockerfile.corten-discovery-api", "Dockerfile.corten-discovery-api.dockerignore"]);
