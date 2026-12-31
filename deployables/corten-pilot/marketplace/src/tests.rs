@@ -13209,7 +13209,11 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
         // While the money may not come back, the page doesn't open with packing the order.
         let (_, _, html) = pilot.send(get(&format!("/account/sales/ord_dispute_{order}"), Some("merchant"))).await;
         let now = html.split_once(r#"id="order-now""#).unwrap().1.split_once("</h2>").unwrap().0;
-        assert_eq!(now.contains("This payment is disputed") || now.contains("The dispute was lost"), matches!(order, "open" | "lost"), "{order}: {now}");
+        assert_eq!(
+            now.contains("This payment is disputed") || now.contains("The dispute was lost"),
+            matches!(order, "open" | "lost"),
+            "{order}: {now}"
+        );
     }
     let (_, _, html) = pilot.send(get("/account/sales/ord_new", Some("merchant"))).await;
     assert!(!text(&html).contains("dispute"), "{html}");
