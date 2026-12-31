@@ -4,6 +4,7 @@ import {
   fulfillmentSourceProjectionSchemaSql,
   fulfillmentSourceSchemaMigrations,
 } from "../../features/shipments/integrations/source/source-schema";
+import { fulfillmentPaymentDisputeSourceSchemaSql } from "../../features/shipments/integrations/source/payment-dispute-source";
 import { fulfillmentSupportReturnSourceSchemaSql } from "../../features/return-shipments/integrations/support/support-source-schema";
 import {
   fulfillmentShipmentSchemaMigrations,
@@ -26,6 +27,7 @@ export const fulfillmentSchemaSql = [
   eventCorePostgresSchemaSql,
   notificationOutboxSchemaSql,
   fulfillmentSourceProjectionSchemaSql,
+  fulfillmentPaymentDisputeSourceSchemaSql,
   fulfillmentSupportReturnSourceSchemaSql,
   fulfillmentShipmentSchemaSql,
   fulfillmentReturnShipmentSchemaSql,
