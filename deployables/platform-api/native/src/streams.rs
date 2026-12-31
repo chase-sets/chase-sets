@@ -205,7 +205,8 @@ struct Reading {
 
 impl Reading {
     /// The next text. It is asked for once the one before is on its way, so a caller who does not read
-    /// holds one text and no more.
+    /// holds one text and no more. A stream that finds no turn to read or no room says that it is alive and
+    /// tries again behind the others, so that its caller is still looked at.
     async fn more(mut self) -> Option<(Result<Bytes, String>, Self)> {
         self.held = None;
         loop {
@@ -216,14 +217,21 @@ impl Reading {
                 return None;
             }
             let steps = self.steps.take()?;
-            let mut room = self.waiting.clone().acquire_many_owned(ROOM).await.ok()?;
-            let read = async {
-                let turn = self.reads.acquire().await;
-                let read = timeout(LONGEST, steps.next()).await;
-                drop(turn);
-                read
+            let place = async {
+                // The turn comes first, so that a slow context keeps no room from the others.
+                let turn = self.reads.clone().acquire_owned().await;
+                (turn, self.waiting.clone().acquire_many_owned(ROOM).await)
             };
-            let (text, next) = match read.await {
+            let patience = QUIET.saturating_sub(self.told.elapsed()).max(PAUSE);
+            let Ok((turn, room)) = timeout(patience, place).await else {
+                (self.steps, self.pause) = (Some(steps), false);
+                self.told = Instant::now();
+                return Some((Ok(ALIVE), self));
+            };
+            let mut room = room.ok()?;
+            let read = timeout(LONGEST, steps.next()).await;
+            drop(turn);
+            let (text, next) = match read {
                 Ok(Ok(read)) => read,
                 // Its caller connects again and goes on where they were, as with the TypeScript API.
                 Ok(Err(why)) => return failed(&why),
@@ -646,10 +654,56 @@ mod tests {
             let (text, _) = told(other).await;
             *kept.lock().unwrap() = Some(text);
         });
-        sleep(CHECK).await;
+        sleep(QUIET / 2).await;
         assert!(got.lock().unwrap().is_none());
         drop(slow);
         task.await.unwrap();
         assert_eq!(got.lock().unwrap().as_deref(), Some("one"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_without_room_or_a_turn_says_that_it_is_alive_and_goes_on_later() {
+        for by_room in [true, false] {
+            let stream = reading(vec!["one"], None);
+            let (short, all) = if by_room {
+                (Arc::clone(&stream.waiting), ROOM)
+            } else {
+                (Arc::clone(&stream.reads), 1)
+            };
+            let taken = short.acquire_many_owned(all).await.unwrap();
+            let begun = Instant::now();
+            let (text, stream) = told(stream).await;
+            assert_eq!((text.as_bytes(), begun.elapsed()), (&ALIVE[..], QUIET));
+            // What it did not get is not kept from the others meanwhile.
+            let free = (
+                stream.reads.available_permits(),
+                stream.waiting.available_permits(),
+            );
+            assert_eq!(free, if by_room { (1, 0) } else { (0, ROOM as usize) });
+            let (text, stream) = told(stream).await;
+            assert_eq!((text.as_bytes(), begun.elapsed()), (&ALIVE[..], QUIET * 2));
+            drop(taken);
+            assert_eq!(told(stream).await.0, "one");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_is_looked_at_while_there_is_no_room() {
+        let look: Look = Box::new(|| Box::pin(async { Ok(false) }));
+        let stream = reading(vec!["one"], Some(look));
+        let _taken = stream.waiting.clone().acquire_many_owned(ROOM).await;
+        let mut next = Some(stream);
+        let mut alive = 0;
+        while let Some(stream) = next {
+            next = match stream.more().await {
+                Some((text, stream)) => {
+                    assert_eq!(text.unwrap(), ALIVE);
+                    alive += 1;
+                    Some(stream)
+                }
+                None => None,
+            };
+        }
+        assert!((1..=8).contains(&alive), "{alive}");
     }
 }
