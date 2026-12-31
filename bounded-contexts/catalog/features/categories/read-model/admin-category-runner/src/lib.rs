@@ -84,6 +84,7 @@ macro_rules! columns {
       parent_category_id,
       parent_category,
       display_order,
+      marketplace_facts,
       updated_at
     )"
     };
@@ -102,6 +103,7 @@ macro_rules! conflict {
       parent_category_id = EXCLUDED.parent_category_id,
       parent_category = EXCLUDED.parent_category,
       display_order = EXCLUDED.display_order,
+      marketplace_facts = EXCLUDED.marketplace_facts,
       updated_at = EXCLUDED.updated_at"
     };
 }
@@ -113,7 +115,8 @@ macro_rules! conflict {
 /// back, read in the statement itself: the jsonb maps as stored (the category
 /// group writes only string texts, so `JSON.parse` and `JSON.stringify`
 /// keep them), the parent's name as `loadNameMap` reads it, kept only when
-/// both the parent id and its name are non-empty (`a && b`), and
+/// both the parent id and its name are non-empty (`a && b`), the marketplace
+/// facts with a JSON null read as none (`?? {}`), and
 /// `updated_at` as the JavaScript `Date` node-postgres parses it to: whole
 /// milliseconds.
 macro_rules! refresh {
@@ -124,7 +127,8 @@ macro_rules! refresh {
     category.description_i18n, category.description, category.status, category.parent_category_id,
     CASE WHEN category.parent_category_id <> '' AND parent.name <> ''
       THEN jsonb_build_object('categoryId', category.parent_category_id, 'name', parent.name) END,
-    category.display_order, date_trunc('milliseconds', category.updated_at)
+    category.display_order, COALESCE(NULLIF(category.marketplace_facts, 'null'::jsonb), '{}'::jsonb),
+    date_trunc('milliseconds', category.updated_at)
   FROM catalog_categories AS category
   LEFT JOIN catalog_categories AS parent ON parent.category_id = category.parent_category_id
   WHERE category.category_id = $1

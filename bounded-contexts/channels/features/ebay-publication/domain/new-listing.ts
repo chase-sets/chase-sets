@@ -39,6 +39,8 @@ export type NewListingFacts = Readonly<{
   storageLocationId: string | null;
   /** The eBay products Catalog knows for this exact card. */
   products: readonly string[];
+  /** The game name attached to each category, when Channels has applied the Category fact. */
+  ebayGameCategories?: readonly Readonly<{ categoryId: string; gameName: string | null }>[];
 }>;
 
 /** A graded card the seller's last check saw for sale on eBay. */
@@ -83,7 +85,7 @@ const maximumCertificate = 30;
 
 const { categories } = catalogSeedIds;
 /** Games by the categories Catalog files their single cards under, with eBay's name for each. */
-const games: readonly (readonly [categoryIds: readonly string[], name: string])[] = [
+const legacyGames: readonly (readonly [categoryIds: readonly string[], name: string])[] = [
   [[categories.singles, categories.pokemonTcg], "Pok\u00e9mon TCG"],
   [[categories.magicCardPrints, categories.magicTheGathering], "Magic: The Gathering"],
   [[categories.yugiohCardPrints, categories.yugioh], "Yu-Gi-Oh! TCG"],
@@ -140,7 +142,7 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
     return { ...problem("matches"), ...(listed ? { listed } : {}) };
 
   if (!graded && !identity.selectedOptions.length) return problem("sealed");
-  const game = games.find(([categoryIds]) => identity.categoryIds.some((id) => categoryIds.includes(id)))?.[1];
+  const game = resolveGame(identity.categoryIds, facts.ebayGameCategories);
   if (!game) return problem("game");
   const condition = ebayCondition(identity.selectedOptions, graded !== null);
   if (!condition) return problem("condition");
@@ -179,6 +181,28 @@ export function judgeNewEbayListing(scope: NewListingScope, facts: NewListingFac
       policies: { fulfillment: policy("fulfillment"), payment: policy("payment"), return: policy("return") },
     },
   };
+}
+
+function resolveGame(
+  categoryIds: readonly string[],
+  categoryFacts: readonly Readonly<{ categoryId: string; gameName: string | null }>[] | undefined,
+): string | null {
+  const names = new Set<string>();
+  if (categoryFacts) {
+    const byId = new Map(categoryFacts.map((fact) => [fact.categoryId, fact.gameName]));
+    for (const categoryId of categoryIds) {
+      const name = byId.get(categoryId);
+      if (name) {
+        names.add(name.trim());
+      } else {
+        for (const [legacyIds, legacyName] of legacyGames) if (legacyIds.includes(categoryId)) names.add(legacyName);
+      }
+    }
+  } else {
+    for (const [legacyIds, legacyName] of legacyGames)
+      if (categoryIds.some((id) => legacyIds.includes(id))) names.add(legacyName);
+  }
+  return names.size === 1 ? [...names][0]! : null;
 }
 
 /** The parts joined, without cutting a word in half unless one word alone is too long. */
