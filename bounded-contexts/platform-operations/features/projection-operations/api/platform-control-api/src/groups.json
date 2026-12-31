@@ -4575,6 +4575,25 @@
     ]
   },
   {
+    "context": "platform-operations",
+    "name": "support-payment-dispute-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["support_payment_dispute_sources"],
+    "subscriptions": [
+      {
+        "key": "support-payment-dispute-source-projection:payments:v1",
+        "name": "support.payment-dispute-source-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
     "context": "ordering",
     "name": "ordering-order-payment-dispute-projection",
     "kind": "projection",
@@ -4982,6 +5001,25 @@
         "kind": "reaction",
         "source": "inventory",
         "version": 2
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-seller-metrics-payment-dispute-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["marketplace_seller_metrics_payment_disputes"],
+    "subscriptions": [
+      {
+        "key": "marketplace-seller-metrics-payment-dispute-source-projection:payments:v1",
+        "name": "marketplace.seller-metrics-payment-dispute-source-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
       }
     ]
   },

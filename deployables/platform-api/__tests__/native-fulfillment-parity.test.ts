@@ -62,6 +62,7 @@ describeParity(
     "what a change may say": async () => (await packing()).bodies,
     "every caller on every change": async () => (await packing()).callers,
     "shipments and keys nobody may use": async () => (await packing()).histories,
+    "shipments whose payment is disputed": async () => (await packing()).disputed,
     "changes that somebody holds up": async () => (await packing()).heldUp,
     "hosts that die and callers who leave": async () => (await packing()).failures,
     "relayed requests": async () => (await changes()).relayed,

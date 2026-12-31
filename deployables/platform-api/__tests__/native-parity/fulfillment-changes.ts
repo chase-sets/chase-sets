@@ -205,6 +205,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["fulfillment_postage_provider_events", "provider_event_id"],
     ["fulfillment_shipment_tenant_resolutions", "shipment_id"],
     ["fulfillment_payment_fraud_review_holds", "provider_review_id"],
+    ["fulfillment_payment_dispute_holds", "provider_dispute_id"],
     ["fulfillment_channel_fulfillment_record_tenant_resolutions", "channel_fulfillment_record_id"],
     ["fulfillment_return_shipment_operator_pages", "return_shipment_id"],
     ["fulfillment_unidentified_return_package_pages", "unidentified_package_id"],

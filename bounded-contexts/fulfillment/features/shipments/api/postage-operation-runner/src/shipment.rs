@@ -196,6 +196,11 @@ impl Shipment {
         }
     }
 
+    /// The order it is for.
+    pub fn order(&self) -> Option<&str> {
+        self.order.as_ref().and_then(Value::as_str)
+    }
+
     pub fn sold_by(&self, seller: &str) -> bool {
         self.seller.as_deref() == Some(seller)
     }
