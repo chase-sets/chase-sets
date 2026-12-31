@@ -2691,16 +2691,17 @@
     "sources": ["catalog"],
     "tables": [
       "channels_catalog_item_category_facts",
+      "channels_catalog_category_facts",
       "channels_external_product_reference_facts",
       "channels_external_catalog_item_reference_facts"
     ],
     "subscriptions": [
       {
-        "key": "channel-catalog-publication-facts:catalog:v1",
+        "key": "channel-catalog-publication-facts:catalog:v2",
         "name": "channels.channel-catalog-publication-facts",
         "kind": "projection",
         "source": "catalog",
-        "version": 1
+        "version": 2
       }
     ]
   },

@@ -92,7 +92,7 @@ pub static CONTEXT: Context = Context {
             "ebay-seller-setup-reconciliation": "channels" "v1";
             "platform-policy-document-projection": "channels" "v1";
             "channel-marketplace-publication-facts": "marketplace" "v1";
-            "channel-catalog-publication-facts": "catalog" "v1";
+            "channel-catalog-publication-facts": "catalog" "v2";
             "channel-inventory-publication-facts": "inventory" "v2";
             "channel-fulfillment-item-facts": "inventory" "v1";
             "channel-owned-publication-state": "channels" "v1";

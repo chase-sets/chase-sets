@@ -868,11 +868,14 @@ it.skipIf(!config)(
         of?: string;
         /** The certificate of a PSA 10. */
         slab?: string;
+        /** The categories Catalog files it under. */
+        filed?: readonly string[];
       }>;
       /** A card that the seller has for sale here. */
       const stocks = async (seller: string, card: string, given: Stocks = {}) => {
         const { accountId } = targetOf(seller);
         const { epid, total = 1, price = "15.00", photo, of = card, slab } = given;
+        const { filed = [catalogSeedIds.categories.singles] } = given;
         const { channels: db } = inc;
         const catalog = "cat_" + seller + "_" + of;
         const options = slab ? gemMint : nearMint;
@@ -886,8 +889,9 @@ it.skipIf(!config)(
           );
           await db.query(
             `INSERT INTO channels_catalog_item_category_facts
-              (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version) VALUES ($1,$2,true,$3,1)`,
-            [catalog, catalogSeedIds.categories.singles, ago(200)],
+              (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version)
+              SELECT $1,category_id,true,$3,1 FROM unnest($2::text[]) category_id`,
+            [catalog, filed, ago(200)],
           );
         }
         const listingId = listingIn(seller, card);
@@ -2397,6 +2401,41 @@ it.skipIf(!config)(
         note("n-incumbent-wakes", ...named(inc));
         note("n-unneeded", unneeded.join(", "));
         console.info("n: commit wakes");
+
+        // A card goes by the one game its categories name on eBay, and by none when they name two.
+        const { yugioh, lorcana } = catalogSeedIds.categories;
+        const names = async (category: string, game: string | null) =>
+          inc.channels.query(
+            `INSERT INTO channels_catalog_category_facts (category_id,ebay_game_name,updated_at,category_stream_version)
+              VALUES ($1,$2,$3,1) ON CONFLICT (category_id) DO UPDATE SET ebay_game_name=EXCLUDED.ebay_game_name`,
+            [category, game, ago(200)],
+          );
+        await names("ctg_blood", " Flesh and Blood ");
+        await names("ctg_blood_prints", "Flesh and Blood");
+        await names("ctg_digimon", "Digimon Card Game");
+        await names("ctg_gone", "Another Game");
+        await names(yugioh, "Yu-Gi-Oh! Cards");
+        await names(lorcana, null);
+        await selling("o-games", {
+          blood: { filed: ["ctg_blood", "ctg_unnamed"] },
+          both: { filed: ["ctg_blood", "ctg_blood_prints"] },
+          known: { filed: [lorcana] },
+          renamed: { filed: [yugioh] },
+          two: { filed: ["ctg_blood"] },
+          unnamed: { filed: ["ctg_gone"] },
+        });
+        await wants("o-games");
+        await inc.channels.query(
+          `INSERT INTO channels_catalog_item_category_facts
+            (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version) VALUES ('cat_o-games_two','ctg_digimon',true,$1,2)`,
+          [ago(100)],
+        );
+        await names("ctg_gone", null);
+        await copy();
+        ebay.says(publishing("o-games", ["blood", "both", "known", "renamed"]));
+        await pass("o-games", "o-games");
+        ebay.says({});
+        console.info("o: the game of a card's categories");
       });
       expect(said).toEqual(RECEIPTS);
     } finally {
@@ -2602,4 +2641,5 @@ const RECEIPTS: readonly string[] = [
   "n-wakes=channels channels.channel-listing.existing-managed | channels channels.ebay-listing-scan.completed",
   "n-incumbent-wakes=",
   "n-unneeded=a-without-an-application",
+  "o-games=ran 6 6 4 | interval completed | itmogamesblood offers+store+draft+publish, itmogamesboth offers+store+draft+publish, itmogamesknown offers+store+draft+publish, itmogamesrenamed offers+store+draft+publish, itmogamestwo offers, itmogamesunnamed offers | processed 6 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmogamesblood sold 0, listing-itmogamesboth sold 0, listing-itmogamesknown sold 0, listing-itmogamesrenamed sold 0 | managed listing-itmogamesblood, managed listing-itmogamesboth, managed listing-itmogamesknown, managed listing-itmogamesrenamed, scan of 4 with 4 managed",
 ];

@@ -206,7 +206,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   );
   // A pass upserts and updates facts; replay-only recovery truncates nothing.
   // The reset clears the subscription's ledger, checkpoint and marker.
-  await native.query(`GRANT SELECT,INSERT,UPDATE ON channels_catalog_item_category_facts,channels_external_product_reference_facts,channels_external_catalog_item_reference_facts,
+  await native.query(`GRANT SELECT,INSERT,UPDATE ON channels_catalog_item_category_facts,channels_catalog_category_facts,
+          channels_external_product_reference_facts,channels_external_catalog_item_reference_facts,
           channels_inventory_item_facts,channels_inventory_hold_facts,channels_inventory_allocation_facts,
           channels_listing_publication_facts,channels_seller_availability_facts,
           channels_connection_facts,channels_connection_publication_settings,channels_connection_shipped_message_settings,
@@ -307,6 +308,8 @@ const tables: Record<Group, readonly string[]> = {
         FROM channels_external_product_reference_facts ORDER BY provider_key COLLATE "C",external_key COLLATE "C"`,
     `SELECT provider_key,external_key,catalog_item_id,link_state,updated_at::text AS updated_at,reference_stream_version AS version
         FROM channels_external_catalog_item_reference_facts ORDER BY provider_key COLLATE "C",external_key COLLATE "C"`,
+    `SELECT category_id,ebay_game_name,updated_at::text AS updated_at,category_stream_version AS version
+    FROM channels_catalog_category_facts ORDER BY category_id COLLATE "C"`,
   ],
   inventory: [
     `SELECT item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at::text AS updated_at,item_stream_version AS version
@@ -469,6 +472,8 @@ it.skipIf(!config)(
       }
       const catalog = (id: string, type: string, payload: Record<string, unknown>) =>
         append("catalog.item-" + id, "catalog.catalog-item." + type, payload);
+      const category = (id: string, type: "created" | "revised", payload: Record<string, unknown> = {}) =>
+        append("catalog.category-" + id, "catalog.category." + type, { categoryId: id, ...payload });
       const item = (id: string, type: string, payload: Record<string, unknown>) =>
         append("inventory.item-" + id, "inventory.item." + type, { itemId: id, ...payload });
       const hold = (id: string, type: string, payload: Record<string, unknown> = {}) =>
@@ -654,6 +659,22 @@ it.skipIf(!config)(
           externalKey: "s1",
         });
         await catalog("cat_1", "published", {});
+        // eBay's name for a category's game: kept by a revision that says
+        // nothing of it, cleared, in shapes no command writes, of a category
+        // never created, and under the id the created fact names.
+        const game = (gameName: unknown) => ({ marketplaceFacts: { ebay: { gameName } } });
+        await category("g_kept", "created", game("Flesh and Blood"));
+        await category("g_kept", "revised");
+        await category("g_cleared", "created", game("Lorcana"));
+        await category("g_cleared", "revised", { marketplaceFacts: {} });
+        await category("g_number", "created", game("Lorcana"));
+        await category("g_number", "revised", game(7));
+        await category("g_array", "created", { marketplaceFacts: [game("Lorcana")] });
+        await category("g_array", "revised", { marketplaceFacts: { ebay: null } });
+        await category("g_unknown", "revised", game("Star Wars: Unlimited"));
+        await category("g_stream", "created", { categoryId: "g_payload", ...game("One Piece") });
+        await category("g_absent", "created", { categoryId: undefined });
+        await category("g_eight", "created", { categoryId: 8, marketplaceFacts: null });
         // Inventory: quantities as numbers and text, a change to an unknown
         // item, a second creation, each hold status, an unknown hold, and both
         // allocation modes with nested values.
@@ -856,6 +877,16 @@ it.skipIf(!config)(
           link_state: "unlinked",
           selected_option_key: "condition:lp|condition:nm|finish:foil|\uff61:y|\u{1f600}:z",
         });
+        expect((await rows("catalog", native))[3]!.map((r) => [r.category_id, r.ebay_game_name])).toEqual([
+          ["8", null],
+          ["g_array", null],
+          ["g_cleared", null],
+          ["g_kept", "Flesh and Blood"],
+          ["g_number", null],
+          ["g_payload", "One Piece"],
+          ["g_unknown", "Star Wars: Unlimited"],
+          ["undefined", null],
+        ]);
         expect((await rows("inventory", native))[0]!.map((r) => [r.item_id, r.account_id, r.total_quantity])).toEqual([
           ["itm_1", "acc_1", 7],
           ["itm_2", "acc_2", 9],
@@ -1018,6 +1049,7 @@ it.skipIf(!config)(
         // rejections, each on its own stream and one deferring a later valid
         // fact, while other streams keep moving.
         await append("catalog.product-q1", "catalog.catalog-item.category-assigned", { categoryId: "singles" });
+        await append("catalog.items-q4", "catalog.category.revised", game("Lorcana"));
         await catalog("q2", "external-product-reference-linked", {
           providerKey: "tcgplayer",
           externalKey: "q2",
@@ -1091,20 +1123,20 @@ it.skipIf(!config)(
       expect(receipts).toEqual({
         catalog: [
           "empty=applied 0 0",
-          "a=applied 113 12",
+          "a=applied 128 24",
           "b-incumbent=1",
-          "b-native=applied 121 1",
+          "b-native=applied 136 1",
           "f-steps=reset,completed",
           "f-incumbent=completed",
           'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
           "f-current=current",
-          "f-after=applied 121 0",
+          "f-after=applied 136 0",
           "g-steps=reset,completed",
-          "g-after=applied 121 0",
+          "g-after=applied 136 0",
           "s=page refused",
           "s-incumbent=1",
-          "d=applied 149 5",
-          'd-blocked=[["catalog.item-q2",0],["catalog.item-q3",1],["catalog.product-q1",0]]',
+          "d=applied 165 6",
+          'd-blocked=[["catalog.item-q2",0],["catalog.item-q3",1],["catalog.items-q4",0],["catalog.product-q1",0]]',
           "d-retry=still blocked",
           "d-retry-none=already resolved",
           "d-retry-incumbent=still-blocked",
@@ -1114,19 +1146,19 @@ it.skipIf(!config)(
         ],
         inventory: [
           "empty=applied 0 0",
-          "a=applied 113 21",
+          "a=applied 128 21",
           "b-incumbent=1",
-          "b-native=applied 121 1",
+          "b-native=applied 136 1",
           "f-steps=reset,completed",
           "f-incumbent=completed",
           'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
           "f-current=current",
-          "f-after=applied 121 0",
+          "f-after=applied 136 0",
           "g-steps=reset,completed",
-          "g-after=applied 121 0",
+          "g-after=applied 136 0",
           "s=page refused",
           "s-incumbent=1",
-          "d=applied 149 5",
+          "d=applied 165 5",
           'd-blocked=[["inventory.channel-stock-allocation-q2",0],["inventory.channel-stock-allocation-q3",0],["inventory.item-q1",1]]',
           "d-retry=still blocked",
           "d-retry-none=already resolved",
@@ -1137,19 +1169,19 @@ it.skipIf(!config)(
         ],
         marketplace: [
           "empty=applied 0 0",
-          "a=applied 113 22",
+          "a=applied 128 25",
           "b-incumbent=1",
-          "b-native=applied 121 1",
+          "b-native=applied 136 1",
           "f-steps=reset,completed",
           "f-incumbent=completed",
           'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
           "f-current=current",
-          "f-after=applied 121 0",
+          "f-after=applied 136 0",
           "g-steps=reset,completed",
-          "g-after=applied 121 0",
+          "g-after=applied 136 0",
           "s=page refused",
           "s-incumbent=1",
-          "d=applied 149 5",
+          "d=applied 165 5",
           'd-blocked=[["marketplace.listing-q1",1],["marketplace.listing-q2",0],["marketplace.seller-listing-availability-q3",0]]',
           "d-retry=still blocked",
           "d-retry-none=already resolved",
@@ -1160,19 +1192,19 @@ it.skipIf(!config)(
         ],
         channels: [
           "empty=applied 0 0",
-          "a=applied 113 57",
+          "a=applied 128 57",
           "b-incumbent=1",
-          "b-native=applied 121 1",
+          "b-native=applied 136 1",
           "f-steps=reset,completed",
           "f-incumbent=completed",
           'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
           "f-current=current",
-          "f-after=applied 121 0",
+          "f-after=applied 136 0",
           "g-steps=reset,completed",
-          "g-after=applied 121 0",
+          "g-after=applied 136 0",
           "s=page refused",
           "s-incumbent=1",
-          "d=applied 149 9",
+          "d=applied 165 9",
           'd-blocked=[["channels.channel-listing-q1",1],["channels.channel-listing-q4",0],["channels.channel-listing-q5",0],["channels.channel-listing-reconciliation-scope-q7",0],["channels.channel-publication-configuration-q2",0],["channels.channel-publication-configuration-q3",0],["channels.connection-q6",0]]',
           "d-retry=still blocked",
           "d-retry-none=already resolved",
