@@ -33,7 +33,8 @@ pub const KEEP: &str = "SAVEPOINT identity_owner_work";
 pub const TAKE_BACK: &str = "ROLLBACK TO SAVEPOINT identity_owner_work";
 
 /// What came of an attempt.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub enum Outcome {
     Committed(Committed),
     /// It changed nothing, and this is how what it was about is now.
@@ -51,7 +52,8 @@ pub enum Outcome {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Committed {
     /// Whether this request did it, and not an earlier one with the same key.
     is_new: bool,
@@ -64,7 +66,8 @@ pub struct Committed {
 }
 
 /// The secret of a key, if one was made.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 enum Made {
     None,
     Now(Secret),
