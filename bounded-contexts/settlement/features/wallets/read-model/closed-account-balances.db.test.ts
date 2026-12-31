@@ -7,6 +7,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { readUnfinishedPayouts } from "../../payouts/read-model/unfinished-payouts";
 import { module as settlementModule } from "../../../index";
 import { createSettlementAccountWalletReader } from "../api/account-wallet-reader";
 import { CLOSED_ACCOUNTS_PER_READ, createClosedAccountBalances } from "./closed-account-balances";
@@ -148,5 +149,26 @@ describeDb("what the wallets of closed accounts still hold", () => {
     );
     expect(await reader.read("acc_seller")).toMatchObject({ prepaid: "0.00", unfinished: true });
     expect(await reader.read("acc_other")).toMatchObject({ unfinished: false });
+  });
+
+  it("tells payouts that are under way, arrived and failed apart", async () => {
+    const payout = (id: string, status: string) =>
+      pool.query(
+        `INSERT INTO settlement_payout_pages (payout_id, account_id, amount, requested_amount, fee_amount, net_amount, currency_code, status, requested_at, updated_at)
+         VALUES ($1, 'acc_seller', 10, 10, 0, 10, 'usd', $2, now(), now())`,
+        [id, status],
+      );
+    await payout("pyo_requested", "requested");
+    await payout("pyo_sent", "in-transit");
+    await payout("pyo_paid", "completed");
+    await payout("pyo_failed", "failed");
+    const read = (...ids: string[]) => readUnfinishedPayouts(pool, ids);
+    expect(await read()).toEqual({ underWay: false, failed: false });
+    expect(await read("pyo_paid")).toEqual({ underWay: false, failed: false });
+    expect(await read("pyo_paid", "pyo_requested")).toEqual({ underWay: true, failed: false });
+    expect(await read("pyo_sent")).toEqual({ underWay: true, failed: false });
+    expect(await read("pyo_failed", "pyo_paid")).toEqual({ underWay: false, failed: true });
+    // Asked for a moment ago: its page is not there yet.
+    expect(await read("pyo_new")).toEqual({ underWay: true, failed: false });
   });
 });

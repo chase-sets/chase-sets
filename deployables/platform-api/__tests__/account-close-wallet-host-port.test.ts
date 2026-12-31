@@ -114,6 +114,7 @@ it("Identity asks Settlement's own wallet before it closes an account", async ()
     pending: "0.00",
     prepaid: "0.00",
     unfinished: false,
+    payoutUnderWay: false,
   });
 });
 
