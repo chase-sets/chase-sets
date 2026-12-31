@@ -37,6 +37,7 @@ use chase_sets_projection_schedule::{
 };
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
 use guard::{Guard, Guarded, Told};
+use job_schedule::{JobSchedule, ScheduledJob};
 use reach::{Database, Reach};
 use schedule::{Hosted, Scheduler};
 use std::{
@@ -63,6 +64,8 @@ mod config;
 mod guard;
 #[path = "../projections/idle.rs"]
 mod idle;
+#[path = "../projections/job_schedule.rs"]
+mod job_schedule;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
@@ -1516,8 +1519,21 @@ async fn host() -> Result<(), ()> {
             };
             let refused = guard.reach.refused();
             let places = guard.admission.places();
-            let scheduler =
-                Scheduler::new(attested, &hosted, databases, refused, places, &guard.told);
+            let jobs = job_hosts.iter().filter(|host| !host.apart).map(|host| {
+                let uses = host.job.contexts().collect();
+                let attested = host.attested.clone();
+                ScheduledJob::new(host.job.name(), host.path, host.job.verb, attested, uses)
+            });
+            let jobs = JobSchedule::new(jobs.collect());
+            let scheduler = Scheduler::new(
+                attested,
+                &hosted,
+                databases,
+                refused,
+                places,
+                &guard.told,
+                jobs,
+            );
             Some((path, scheduler))
         }
         (None, None, None) => None,
@@ -1854,7 +1870,13 @@ async fn host() -> Result<(), ()> {
                 host.job.verb,
                 host.attested.clone(),
                 move || async move {
-                    let pass = async { job_pass(config, host).await.map(Some) };
+                    let pass = async {
+                        let schedule = scheduling.as_ref();
+                        if schedule.is_some_and(|(_, s)| s.jobs.called_off(host.job.name())) {
+                            return Ok(None);
+                        }
+                        job_pass(config, host).await.map(Some)
+                    };
                     guarded.pass(pass).await
                 },
             ));

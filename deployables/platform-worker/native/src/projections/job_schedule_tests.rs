@@ -1,0 +1,400 @@
+use super::*;
+use chase_sets_platform_runtime::WorkerLeaseRow;
+use std::collections::HashSet;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+const HOURLY: &str = "support.fixture-sweep";
+const ASKS: &str = "marketplace.managed-offer-work";
+
+/// The control plane, the contexts and the jobs' sockets, in memory.
+#[derive(Default)]
+struct Fake {
+    due: RefCell<Vec<&'static str>>,
+    unreadable: Cell<bool>,
+    reads: Cell<u32>,
+    finds: Cell<Option<bool>>,
+    /// Leases another worker has.
+    elsewhere: RefCell<HashSet<String>>,
+    held: RefCell<Vec<String>>,
+    /// No renewal of a lease is accepted any more.
+    loses: Cell<bool>,
+    statuses: RefCell<Vec<(String, &'static str, i32, Option<String>)>>,
+    asked: RefCell<Vec<&'static str>>,
+    reply: RefCell<Option<Result<&'static str, Cause>>>,
+    /// How long a job takes, its wait for a turn with it.
+    takes: Cell<Duration>,
+}
+
+impl WorkerLeaseStore for Fake {
+    type Error = Failure;
+
+    async fn acquire(
+        &self,
+        _: &'static str,
+        [name, owner, _]: [&str; 3],
+        metadata: &Value,
+    ) -> Result<Option<WorkerLeaseRow>, Failure> {
+        assert_eq!(metadata, &json!({ "runnerKind": "job" }));
+        if self.elsewhere.borrow().contains(name) {
+            return Ok(None);
+        }
+        self.held.borrow_mut().push(name.into());
+        Ok(Some(WorkerLeaseRow {
+            lease_name: name.into(),
+            owner_id: owner.into(),
+            fencing_token: 7,
+            expires_at_ms: 0,
+        }))
+    }
+
+    async fn renew(&self, _: &str, _: [&str; 2], fence: i64, _: &str) -> Result<u64, Failure> {
+        assert_eq!(fence, 7);
+        Ok(u64::from(!self.loses.get()))
+    }
+
+    async fn release(&self, _: &str, [name, _]: [&str; 2], _: i64) -> Result<(), Failure> {
+        self.held.borrow_mut().retain(|held| held != name);
+        Ok(())
+    }
+}
+
+impl World for Fake {
+    type Leases = Self;
+
+    fn leases(&self) -> &Self {
+        self
+    }
+
+    async fn due(&self, _: &str, jobs: &[(&str, &str)]) -> Result<Vec<usize>, Failure> {
+        self.reads.set(self.reads.get() + 1);
+        if self.unreadable.get() {
+            return Err(Cause::Connect.into());
+        }
+        let due = self.due.borrow();
+        let place = |due: &&str| jobs.iter().position(|(name, _)| name == due);
+        Ok(due.iter().filter_map(place).collect())
+    }
+
+    async fn finds(&self, context: &str, _: &'static str) -> Result<bool, Failure> {
+        assert_eq!(context, "marketplace");
+        self.finds.get().ok_or_else(|| Cause::Connect.into())
+    }
+
+    async fn record(&self, _: &str, row: RunnerStatusBindings<'_>) -> Result<u64, Failure> {
+        assert_eq!((row.runner_kind, row.fencing_token), ("job", 7));
+        self.statuses.borrow_mut().push((
+            row.runner_name.into(),
+            row.state,
+            row.last_processed,
+            row.last_error.map(Into::into),
+        ));
+        Ok(1)
+    }
+
+    async fn ask(&self, job: &ScheduledJob<'_>) -> Result<String, Cause> {
+        assert!(
+            self.held
+                .borrow()
+                .contains(&format!("native-job:{}", job.name))
+        );
+        self.asked.borrow_mut().push(job.name);
+        sleep(self.takes.get()).await;
+        if job.called_off.get() {
+            return Ok("contended\n".into());
+        }
+        self.reply
+            .borrow()
+            .unwrap_or(Ok("ran 3 2 1\n"))
+            .map(Into::into)
+    }
+}
+
+fn job(name: &'static str) -> ScheduledJob<'static> {
+    let uses = vec!["marketplace"];
+    ScheduledJob::new(
+        name,
+        Path::new("fixture"),
+        "fixture.run",
+        Arc::from("fixture\n"),
+        uses,
+    )
+}
+
+/// Runs a schedule of both jobs for as long as `script` does, and gives what it told.
+async fn during(fake: &Fake, script: impl AsyncFnOnce()) -> Vec<Value> {
+    refusing(fake, &watch::Sender::default(), script).await
+}
+
+async fn refusing(
+    fake: &Fake,
+    refused: &watch::Sender<Refused>,
+    script: impl AsyncFnOnce(),
+) -> Vec<Value> {
+    let jobs = [job(HOURLY), job(ASKS)];
+    let pace = Pace {
+        poll: Duration::from_secs(1),
+        ttl_ms: 30_000,
+        renew_ms: 10_000,
+    };
+    let (told, lines) = unbounded_channel();
+    let schedule = Schedule::new(
+        fake,
+        "worker-1",
+        jobs.iter(),
+        pace,
+        refused.subscribe(),
+        told,
+    );
+    schedule.run(script()).await;
+    assert!(fake.held.borrow().is_empty(), "a lease was kept");
+    assert!(jobs.iter().all(|job| !job.called_off.get()));
+    drop(schedule);
+    read(lines)
+}
+
+fn read(mut lines: UnboundedReceiver<String>) -> Vec<Value> {
+    std::iter::from_fn(|| lines.try_recv().ok())
+        .map(|line| serde_json::from_str(&line).unwrap())
+        .collect()
+}
+
+fn told(lines: &[Value], event: &str) -> usize {
+    lines.iter().filter(|line| line["event"] == event).count()
+}
+
+async fn seconds(n: f32) {
+    sleep(Duration::from_secs_f32(n)).await;
+}
+
+/// The worker asks with the same texts, on a connection whose search path is the schema.
+#[test]
+fn the_questions_are_the_typescript_ones() {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let jobs = words(include_str!("../../../src/native-jobs.ts")).replace("\" + \"", "");
+    for name in [
+        "marketplace.review-opportunity-publication",
+        "marketplace.managed-offer-work",
+        "auth.agent-grant-revocation-recovery",
+    ] {
+        let (context, question) = question(name).unwrap();
+        let entry = jobs.split(&format!("\"{name}\": Object.freeze({{")).nth(1);
+        let entry = entry
+            .unwrap()
+            .split("Object.freeze({ target")
+            .next()
+            .unwrap();
+        assert!(
+            entry.contains(&format!("targetContextName: \"{context}\"")),
+            "{name}"
+        );
+        let question = question.replace("{schema}.", "");
+        assert!(
+            entry.contains(&format!("pendingSql: \"{question}\"")),
+            "{name}"
+        );
+    }
+    assert!(question(HOURLY).is_none());
+}
+
+#[test]
+fn a_start_names_its_times() {
+    let start = json!({ "pollMs": 1000, "leaseTtlMs": 30000, "leaseRenewMs": 10000 });
+    assert!(pace(&start).is_some());
+    for (name, wrong) in [("pollMs", 0), ("leaseTtlMs", 10_000), ("leaseRenewMs", 0)] {
+        let mut start = start.clone();
+        start[name] = wrong.into();
+        assert!(pace(&start).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn a_reply_says_how_much_was_done() {
+    for (reply, expected) in [
+        ("ran 3 2 1", Some(2)),
+        ("ran 3 2 1 a=23505 fixtureAmount:1.00", Some(2)),
+        ("not-due", Some(0)),
+        ("contended", Some(0)),
+        ("failed", None),
+        ("ran", None),
+        ("", None),
+    ] {
+        assert_eq!(processed(reply), expected, "{reply}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_due_job_is_asked_for_under_its_lease_and_told() {
+    let fake = Fake::default();
+    fake.due.replace(vec![HOURLY]);
+    fake.takes.set(Duration::from_millis(40));
+    let lines = during(&fake, async || {
+        seconds(0.5).await;
+        fake.due.take();
+        seconds(3.0).await;
+    })
+    .await;
+    assert_eq!(*fake.asked.borrow(), [HOURLY]);
+    let expected = [
+        json!({ "event": "began", "job": HOURLY }),
+        json!({ "event": "ended", "job": HOURLY, "token": "7", "reply": "ran 3 2 1", "runMs": 40 }),
+    ];
+    assert_eq!(lines, expected);
+    let line = |state, processed| (HOURLY.to_owned(), state, processed, None);
+    assert_eq!(
+        *fake.statuses.borrow(),
+        [line("running", 0), line("running", 2)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn all_that_are_due_wait_together_in_the_order_read() {
+    let fake = Fake::default();
+    fake.due.replace(vec![ASKS, HOURLY]);
+    fake.finds.set(Some(true));
+    fake.takes.set(Duration::from_secs(20));
+    during(&fake, async || seconds(5.0).await).await;
+    // Neither is asked for a second time while it waits or works.
+    assert_eq!(*fake.asked.borrow(), [ASKS, HOURLY]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_without_work_only_says_once_a_minute_that_it_was_looked_at() {
+    let fake = Fake::default();
+    fake.due.replace(vec![ASKS]);
+    fake.finds.set(Some(false));
+    let lines = during(&fake, async || seconds(130.0).await).await;
+    assert!(fake.asked.borrow().is_empty());
+    assert_eq!(fake.statuses.borrow().len(), 3);
+    assert!(
+        fake.statuses
+            .borrow()
+            .iter()
+            .all(|row| row.1 == "caught-up")
+    );
+    assert_eq!(told(&lines, "looked"), lines.len());
+    assert_eq!(lines.len(), 4);
+
+    // A question that is not answered decides against nothing.
+    fake.finds.set(None);
+    during(&fake, async || seconds(0.5).await).await;
+    assert_eq!(*fake.asked.borrow(), [ASKS]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_whose_database_refuses_is_not_asked_for() {
+    let fake = Fake::default();
+    fake.due.replace(vec![HOURLY]);
+    let refused = watch::Sender::new(vec![("marketplace", Cause::Connect)]);
+    refusing(&fake, &refused, async || {
+        seconds(3.0).await;
+        assert!(fake.asked.borrow().is_empty());
+        refused.send_replace(Vec::new());
+        seconds(1.5).await;
+    })
+    .await;
+    assert!(!fake.asked.borrow().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_another_worker_has_is_left_for_that_look() {
+    let fake = Fake::default();
+    fake.due.replace(vec![HOURLY]);
+    fake.elsewhere
+        .borrow_mut()
+        .insert(format!("native-job:{HOURLY}"));
+    let lines = during(&fake, async || seconds(2.5).await).await;
+    assert!(fake.asked.borrow().is_empty() && lines.is_empty());
+    assert!(fake.statuses.borrow().is_empty());
+    assert_eq!(fake.reads.get(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_job_rests_twice_as_long_each_time() {
+    let fake = Fake::default();
+    fake.due.replace(vec![HOURLY]);
+    fake.reply.replace(Some(Ok("failed\n")));
+    let lines = during(&fake, async || {
+        // At 0, 5, 15, 35 and then every 30 s.
+        seconds(36.5).await;
+        assert_eq!(fake.asked.borrow().len(), 4);
+        seconds(31.0).await;
+        assert_eq!(fake.asked.borrow().len(), 5);
+        fake.reply.replace(Some(Err(Cause::Host)));
+        seconds(30.0).await;
+        fake.reply.take();
+        seconds(32.0).await;
+    })
+    .await;
+    let failures: Vec<_> = lines
+        .iter()
+        .filter(|line| line["event"] == "failed")
+        .collect();
+    assert_eq!(failures.len(), 6);
+    let message = format!("Native job failed: {HOURLY}.");
+    let first = json!({ "event": "failed", "job": HOURLY, "token": "7", "message": message });
+    assert_eq!(*failures[0], first);
+    assert_eq!(failures[5]["message"], UNANSWERED);
+    let statuses = fake.statuses.borrow();
+    let error = (HOURLY.to_owned(), "error", 0, Some(message));
+    assert!(statuses.contains(&error));
+    // One that ended well is due again at the next look.
+    assert!(told(&lines, "ended") > 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_control_plane_is_told_once_and_asked_less_often() {
+    let fake = Fake::default();
+    fake.unreadable.set(true);
+    let lines = during(&fake, async || {
+        // After 2, 4, 8 and 16 s, then every 30 s.
+        seconds(100.0).await;
+        assert_eq!(fake.reads.get(), 7);
+        fake.unreadable.set(false);
+        seconds(31.0).await;
+    })
+    .await;
+    let lines: Vec<_> = lines.iter().filter(|line| line["event"] == "due").collect();
+    let read = |read: bool| json!({ "event": "due", "read": read });
+    assert_eq!(lines, [&read(false), &read(true)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_that_waits_for_its_turn_when_the_schedule_ends_is_called_off() {
+    let fake = Fake::default();
+    fake.due.replace(vec![HOURLY]);
+    fake.takes.set(Duration::from_secs(20));
+    let began = Instant::now();
+    let lines = during(&fake, async || seconds(5.0).await).await;
+    // It is still waited for, with its lease, and says nothing of itself afterwards.
+    assert_eq!(began.elapsed(), Duration::from_secs(20));
+    assert_eq!(lines.last().unwrap()["reply"], "contended");
+    assert_eq!(fake.statuses.borrow().len(), 1);
+}
+
+#[test]
+fn only_a_job_of_the_schedule_is_called_off() {
+    let jobs = JobSchedule::new(vec![job(HOURLY)]);
+    assert!(!jobs.called_off(HOURLY) && !jobs.called_off("other"));
+    jobs.jobs[0].called_off.set(true);
+    assert!(jobs.called_off(HOURLY));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_whose_lease_is_lost_ends_without_a_status() {
+    let fake = Fake::default();
+    fake.due.replace(vec![HOURLY]);
+    fake.takes.set(Duration::from_secs(20));
+    fake.loses.set(true);
+    let lines = during(&fake, async || {
+        seconds(5.0).await;
+        fake.due.take();
+        seconds(20.0).await;
+    })
+    .await;
+    let events: Vec<_> = lines
+        .iter()
+        .map(|line| line["event"].as_str().unwrap())
+        .collect();
+    assert_eq!(events, ["began", "ended", "lost"]);
+    assert_eq!(fake.statuses.borrow().len(), 1);
+}
