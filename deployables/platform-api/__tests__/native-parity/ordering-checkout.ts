@@ -711,8 +711,8 @@ export async function closed(bench: Bench) {
     const { port } = bench.native();
     const ports = { typescript: { front: api.port, back: api.port }, native: { front: port, back: port } };
     const shut = { ...bench, compare: new Comparison(() => ports, false) };
-    const asked = body(701, [locked("plain")]);
-    const large = body(701, [locked("plain")], { more: "x".repeat(3_000_000) });
+    const asked = body(801, [locked("plain")]);
+    const large = body(801, [locked("plain")], { more: "x".repeat(3_000_000) });
     for (const path of [previewPath, confirmPath]) {
       await everyCaller(shut, "a caller", [["POST", path, 503, { body: asked }]]);
       for (const [name, what] of [
@@ -726,12 +726,12 @@ export async function closed(bench: Bench) {
       await shut.compare.same(`${path} by nobody`, 401, post(shut, path, large, "nobody"));
     }
     shut.compare.settle();
-    must(bench, "what is left of one that was refused", await left(bench, 701), "");
+    must(bench, "what is left of one that was refused", await left(bench, 801), "");
   } finally {
     await api.close();
     await bench.restart();
   }
-  await bench.compare.same("the same once it is open", 201, post(bench, confirmPath, body(701, [locked("plain")])));
+  await bench.compare.same("the same once it is open", 201, post(bench, confirmPath, body(801, [locked("plain")])));
   await align(bench);
 }
 
