@@ -375,6 +375,7 @@ export function createSourceObservationBulkReviewJobRuntime({
       return 0;
     }
 
+    const claimedAtMs = performance.now();
     const claimResult = await bulkReviewWorkUnitStore.claimNext({
       claimOwnerId: input.claimOwnerId,
       claimTtlMs: input.claimTtlMs,
@@ -472,6 +473,7 @@ export function createSourceObservationBulkReviewJobRuntime({
         signal: input.signal,
         throwIfLeaseLost: input.throwIfLeaseLost,
         claimTtlMs: input.claimTtlMs,
+        claimedAtMs,
       });
       const context = claimed.eventContext;
       const itemResult =

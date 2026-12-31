@@ -92,12 +92,9 @@ services:
   platform-bootstrap:
     image: ${CHASE_SETS_COMPOSE_SMOKE_IMAGE:?CHASE_SETS_COMPOSE_SMOKE_IMAGE is required}
     env_file: ${CHASE_SETS_COMPOSE_SMOKE_ENV_DIR:-artifacts/compose-smoke/env}/platform-bootstrap.env
-    # `bootstrap:production` (not `bootstrap`, which loads .env.example via
-    # tsx --env-file) matches the exact command the Helm chart's
-    # platform-bootstrap Job runs (render-platform-helm-values.mjs's
-    # `platformBootstrapCommand`), so this exercises the same code path
-    # preview/staging/production use, not a dev-only variant.
-    command: ["pnpm", "--filter", "@chase-sets/app-platform-api", "run", "bootstrap:production"]
+    # The command the Helm chart's platform-bootstrap Job runs (`platformBootstrapCommand` in
+    # render-platform-helm-values.mjs), not the package's `bootstrap` script, which loads .env.example.
+    command: ["node", "--enable-source-maps", "deployables/platform-api/dist/bootstrap.js"]
     depends_on:
       postgres:
         condition: service_healthy
