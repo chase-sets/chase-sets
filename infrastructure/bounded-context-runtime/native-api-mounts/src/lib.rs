@@ -3,6 +3,7 @@
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
 mod applied;
+mod asking;
 pub mod coerce;
 mod commits;
 pub mod csv;
@@ -28,6 +29,7 @@ mod route_waits;
 pub mod rows;
 pub mod sites;
 
+pub use asking::{AskedRoute, Asker, Question, Told};
 pub use bytes::Bytes;
 pub use commits::Commits;
 pub use feed::{Feed, Next, Readers, Steps};
@@ -49,7 +51,13 @@ use chase_sets_projection_runner::{
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc};
+use std::{
+    collections::HashMap,
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
 
 /// Who may call a route. Settled before a read waits and before a body is read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -179,11 +187,17 @@ pub struct Setting {
     pub is_needed: bool,
 }
 
+/// The handlers that were made already, by the name of their context.
+type Made = Mutex<HashMap<&'static str, Arc<dyn Answers>>>;
+
 /// What the host has for a context's handlers.
+#[derive(Clone)]
 pub struct Hosted {
     databases: HashMap<&'static str, Pool>,
     settings: HashMap<&'static str, String>,
     pub limits: Arc<Limits>,
+    patience: Patience,
+    made: Arc<Made>,
 }
 
 impl Hosted {
@@ -196,6 +210,8 @@ impl Hosted {
             databases,
             settings,
             limits,
+            patience: Patience::USUAL,
+            made: Arc::default(),
         }
     }
 

@@ -80,6 +80,15 @@ pub struct Patience {
     pub handled_events_only: bool,
 }
 
+impl Patience {
+    /// Where the environment says nothing.
+    pub const USUAL: Self = Self {
+        timeout: Duration::from_millis(2_500),
+        poll: Duration::from_millis(75),
+        handled_events_only: false,
+    };
+}
+
 /// How a wait went.
 #[derive(Debug, PartialEq)]
 pub struct Waited {

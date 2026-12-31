@@ -75,10 +75,10 @@ impl Native {
         let hosted = pool(PLATFORM_OPERATIONS).map(|policies| {
             let limits = Arc::new(Limits::new(policies));
             Hosted::new(pools.clone(), config.settings.clone(), limits)
+                .with_patience(config.patience)
         });
         let answers = |hosted: &Hosted| {
-            let ready =
-                |context: &&'static Context| (context.mount.name, (context.answers)(hosted));
+            let ready = |context: &&'static Context| (context.mount.name, hosted.answers(context));
             config.ownership.contexts().iter().map(ready).collect()
         };
         Self(Arc::new(Shared {
