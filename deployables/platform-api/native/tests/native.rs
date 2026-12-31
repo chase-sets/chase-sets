@@ -162,8 +162,13 @@ impl Answers for Lists {
                     "nothing" => Answer::no_content(),
                     _ => Answer::text(StatusCode::BAD_REQUEST, "Not a list."),
                 }),
-                (_, "/api/lists/{listId}/left") => {
-                    if call.params.get("listId") == "stored" {
+                (method, "/api/lists/{listId}/left") => {
+                    let id = call.params.get("listId").to_owned();
+                    if method == "POST" && id != "unread" {
+                        room::changes_only_databases();
+                        call.body.read().await.unwrap();
+                    }
+                    if id == "stored" {
                         call.commits.record("lists", &stored);
                     }
                     Ok(Answer::relayed())
@@ -202,6 +207,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test_fixture".into()),
         "NATIVE_STRIPE_SECRET_KEY" => Some("sk_test_fixture".into()),
         "STRIPE_CONNECT_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
+        "STRIPE_WEBHOOK_SECRET" => Some("whsec_fixture".into()),
         "PLATFORM_INTERNAL_AUTH_SECRET" => Some("something".into()),
         "VOYAGE_API_KEY" => Some("fixture-voyage-key".into()),
         "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
@@ -261,6 +267,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "agent-tools",
             "auth",
             "catalog",
+            "catalog-promotions",
             "channels",
             "checkout",
             "collections",
@@ -727,11 +734,13 @@ async fn a_read_its_handler_leaves_is_answered_by_the_typescript_api() {
             "{method} {body}"
         );
     }
-    // Neither a write nor what follows one is sent on because its handler says so.
+    // Neither a write whose body nobody has nor what follows one is sent on because its handler says so.
     let internal = r#"{"error":{"code":"internal_error","message":"Internal server error."}}"#;
+    // A read doesn't tell what it stored either.
     for (line, commits) in [
-        ("POST /api/lists/a/left", 0),
-        ("GET /api/lists/stored/left", 1),
+        ("POST /api/lists/unread/left", 0),
+        ("POST /api/lists/stored/left", 1),
+        ("GET /api/lists/stored/left", 0),
     ] {
         let named = ["chase-sets-commit-position"];
         let (status, headers, body) = ask(host, request(line, &[], ""), &named).await;
@@ -759,6 +768,40 @@ async fn received(socket: &mut TcpStream) -> String {
         }
     }
     String::from_utf8(message).unwrap()
+}
+
+/// A handler may also leave a write whose body it has read, as long as it has left nothing itself. The TypeScript API
+/// gets that body to the byte: a signature may be of it.
+#[tokio::test]
+async fn a_write_its_handler_leaves_is_sent_on_as_it_came() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = host_before(listener.local_addr().unwrap()).await;
+    let upstream = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let seen = received(&mut socket).await;
+        let answer = "HTTP/1.1 202 Accepted\r\ncontent-length: 4\r\nconnection: close\r\n\r\nmade";
+        socket.write_all(answer.as_bytes()).await.unwrap();
+        seen
+    });
+    let named = [
+        "content-type: application/json",
+        "stripe-signature: t=1,v1=a",
+    ];
+    let body = "{\"n\" : 1.0}\n";
+    let sent = request("POST /api/lists/a/left?q=a+b", &named, body);
+    let (status, _, answer) = ask(host, sent, &[]).await;
+    assert_eq!((status, answer.as_str()), (202, "made"));
+    let seen = timeout(PATIENCE, upstream).await.unwrap().unwrap();
+    let (head, got) = parts(&seen);
+    assert_eq!(head[0], "POST /api/lists/a/left?q=a+b HTTP/1.1");
+    let length = format!("content-length: {}", body.len());
+    for line in [named[0], named[1], &length] {
+        assert!(
+            head.iter().any(|own| own == line),
+            "{line} is not in {head:?}"
+        );
+    }
+    assert_eq!(got, body);
 }
 
 /// What this host has no room for is the TypeScript API's to answer. A write is sent there only when

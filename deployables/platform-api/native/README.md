@@ -4,10 +4,10 @@ The Rust host for `deployables/platform-api`. It answers the bounded contexts it
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
 platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod. In previews it answers the contexts `nativeApiContexts` names in
-`scripts/render-platform-helm-values.mjs`, and in staging those of `nativeApiStagingContexts`, which are
-the same and some more. In production it answers the reads of `nativeApiProductionContexts` and relays
-everything else, every write included.
+pod. In previews and staging it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`: in previews with every change they have natively, in staging
+without those of `nativeApiStagingExcept`. In production it answers the reads of
+`nativeApiProductionContexts` and relays everything else, every write included.
 
 ## What a request passes
 
@@ -56,8 +56,8 @@ Here, for a route this host owns (`src/native.rs`):
    (`Answer::relayed`). The request is then sent on as it came, and that API answers and counts it.
    A write may only if it has stored nothing, has read its body and said that it changes only databases.
    What it reads counts towards the memory all answers may hold at once (see below).
-7. The commit headers, on an error too if something was committed before it. The wake relay has
-   already been told of the commit, by the append itself.
+7. The commit headers of everything but a `GET`, on an error too if something was committed before
+   it. The wake relay has already been told of the commit, by the append itself.
 
 ## How much answers may hold
 
@@ -154,9 +154,8 @@ Per context:
    None of them calls Collections. Nothing changes yet.
 2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
-3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging first: add it to
-   `nativeApiStagingContexts`, or to `nativeApiContexts` for previews too, with the contexts it reads,
-   then render the values. A setting only this context
+3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in previews and staging first: add it to
+   `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
    needs also goes in `nativeApiContextSettings` there. What staging is to leave to
    the TypeScript API goes in `nativeApiStagingExcept`: `<context>:writes` for every write a context has
    or gains, or a single route. `tests/environments.rs` starts from the values as they are rendered and
@@ -187,9 +186,9 @@ a context taken out takes its exceptions with it.
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). The mounts
    `platform-control` and `platform-health`, which are no contexts, have `PLATFORM_CONTROL_DATABASE_URL`
    in its place, and so has a context that reads the platform's own database, `control`. The mounts
-   `operator-session`, which reads the Catalog's, and `agent-authorizations`, which has the platform's besides
-   those of Auth, Identity and Marketplace, are no contexts either. Every connection is verified.
-   Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
+   `operator-session` and `catalog-promotions`, which read the Catalog's, and `agent-authorizations`,
+   which has the platform's besides those of Auth, Identity and Marketplace, are no contexts either. Every
+   connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
    uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start, or for
@@ -215,8 +214,9 @@ a context taken out takes its exceptions with it.
    contexts too, unless it sets the second to something else, for example `local`.
 9. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: the TypeScript API's setting of the same name. `realtime` requires it, since
    the streams of callers who are not signed in are counted by their address. `agent-authorizations`,
-   `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`. `REALTIME_CURSOR_SIGNING_SECRET`: where it is set, `/api/realtime` stays with the
-   TypeScript API, since this host reads no signed cursor.
+   `agent-documents` and `operator-session` believe a proxy's headers only where it is `true`.
+   `REALTIME_CURSOR_SIGNING_SECRET`: where it is set, `/api/realtime` stays with the TypeScript API, since this
+   host reads no signed cursor.
 10. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`: with the setting before it, for the mount `agent-documents`, which
    is no context and has no database. Its
    [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
@@ -232,7 +232,8 @@ a context taken out takes its exceptions with it.
    accounts are kept with, `v1` or `v2`, and `v2` unless it is set. It has to be what the TypeScript API is told.
    `STRIPE_CONNECT_WEBHOOK_SECRET`: what Stripe signs its reports of payouts and payout accounts with. Without it
    they stay with the TypeScript API. `STRIPE_CONNECT_WEBHOOK_SECRET_PREVIOUS`: the secrets before it, with commas
-   between them, for as long as Stripe still signs with one of them.
+   between them, for as long as Stripe still signs with one of them. `STRIPE_WEBHOOK_SECRET` and
+   `STRIPE_WEBHOOK_SECRET_PREVIOUS`: the same of its reports of payments and saved methods.
 13. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
     `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
@@ -287,6 +288,14 @@ there are for it. No environment names it, so the TypeScript API goes on answeri
 
 `tools/call`, `resources/read` and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts` compares both hosts.
+
+## Before the TypeScript API goes
+
+Besides the routes that are left to it, this host needs first:
+
+1. The rest of `/mcp`, as [above](#what-agents-find).
+2. To record at its start who may say what an account may do beyond its role, as the TypeScript API does at its own.
+   See [Identity](../../../bounded-contexts/identity/features/accounts/api/identity-api/README.md#what-an-account-may-do-beyond-its-role).
 
 ## Database access
 

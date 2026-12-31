@@ -5,15 +5,18 @@ import {
   type DiscoveryItemDetailServices,
 } from "../../features/item-detail/api/runtime";
 import { createDiscoveryMarketRuntime, type DiscoveryMarketServices } from "../market-support/runtime";
+import type { DiscoveryCardSetsServices } from "../../features/search/api/card-sets-route";
 import {
   createDiscoveryItemSearchRuntime,
   type DiscoveryItemSearchServices,
   type DiscoverySearchRetrievalOptions,
 } from "../../features/search/api/runtime";
+import { readCardSets } from "../../features/search/read-model/card-sets";
 
 export type DiscoveryItemsServices = Readonly<{
   market: DiscoveryMarketServices;
   search: DiscoveryItemSearchServices;
+  cardSets: DiscoveryCardSetsServices;
   detail: DiscoveryItemDetailServices;
   projectors: readonly ProjectionHandlerSet[];
 }>;
@@ -31,6 +34,7 @@ export function createDiscoveryItemRuntime(
   return {
     market,
     search,
+    cardSets: { readCardSets: (catalogItemIds, title) => readCardSets(deps.db, catalogItemIds, title) },
     detail,
     projectors: [...market.projectors, ...search.projectors, ...detail.projectors],
   };

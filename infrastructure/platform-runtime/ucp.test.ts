@@ -524,6 +524,7 @@ describe("UCP 2026-08-25 descriptor captures", () => {
     "profile_malformed",
     "profile_mismatch",
     "profile_unreachable",
+    "rate_limited",
     "signed_request_required",
     "tool_call_limited",
     "version_unsupported",
@@ -577,6 +578,7 @@ describe("UCP 2026-08-25 descriptor captures", () => {
       "profile_malformed",
       "profile_mismatch",
       "profile_unreachable",
+      "rate_limited",
       "signed_request_required",
       "tool_call_limited",
       "version_unsupported",
@@ -1369,7 +1371,8 @@ describe("UCP profile key cache", () => {
       lookup: async () => [{ address: "8.8.8.8", family: 4 }],
     });
     const keyResolver = createUcpProfileKeyResolver(resolver);
-    await expect(keyResolver("https://agent.example/.well-known/ucp", "legacy")).resolves.toBeNull();
+    const request = new Request("https://marketplace.example/ucp/v1/checkout-sessions");
+    await expect(keyResolver("https://agent.example/.well-known/ucp", "legacy", request)).resolves.toBeNull();
   });
 
   it("legacy negative control (route): legacy-only keys fail on REST and MCP, fetch and cache hit", async () => {
@@ -1568,8 +1571,9 @@ describe("UCP profile key cache", () => {
     });
     const resolver = createUcpProfileKeyResolver(profileResolver);
 
-    const first = await resolver("https://agent.example/.well-known/ucp", "platform-2026");
-    const second = await resolver("https://agent.example/.well-known/ucp", "platform-2026");
+    const request = () => new Request("https://marketplace.example/ucp/v1/checkout-sessions");
+    const first = await resolver("https://agent.example/.well-known/ucp", "platform-2026", request());
+    const second = await resolver("https://agent.example/.well-known/ucp", "platform-2026", request());
 
     expect(first).toMatchObject({ kid: "platform-2026" });
     expect(second).toMatchObject({ kid: "platform-2026" });
@@ -3105,6 +3109,8 @@ function createFakeProfileDb() {
         });
         return { rows: [], rowCount: 1 };
       }
+
+      if (text.includes("DELETE FROM platform_ucp_agent_profiles")) return { rows: [], rowCount: 0 };
 
       throw new Error(`Unexpected query: ${text}`);
     },

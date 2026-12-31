@@ -4,6 +4,8 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import { type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { CatalogItemId, FieldId, ReferenceRecordId } from "../../../ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { buildCatalogAliasCandidate } from "../../alias-equivalence/domain/alias";
+import { catalogAliasStreamId } from "../../alias-equivalence/domain/domain";
 import type { CatalogItemCommand } from "../../catalog-items/domain/domain";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
 import {
@@ -385,6 +387,16 @@ it.skipIf(!config)(
           [doubled],
         );
         await both("d-twins", twins);
+        // Nothing is looked for while an index is missing that the search goes by.
+        const INDEX = "catalog_promotion_item_reference_v1_idx";
+        const indexed = (db: typeof native) => all(db, "SELECT pg_get_indexdef($1::regclass) AS made", [INDEX]);
+        const definitions = [await indexed(native), await indexed(inc)];
+        await scene("unindexed");
+        await matched("unindexed", [await pokemon("obs_unindexed", "44")]);
+        const unindexed = await submit();
+        for (const db of [native, inc]) await db.query(`DROP INDEX ${INDEX}`);
+        await both("d-unindexed", unindexed);
+        for (const [i, db] of [native, inc].entries()) await db.query(String(definitions[i]![0]!.made));
         console.info("d: candidates that cannot be promoted");
 
         const deaths = {
@@ -1544,6 +1556,242 @@ it.skipIf(!config)(
         }
         await pictured("x-names-again", await submit());
         console.info("x: names that nobody can read");
+
+        // A Japanese card is also shown by the English name that its own record settles.
+        type Said = Readonly<{ name: string; dexId?: readonly number[]; category?: string }>;
+        const floragato: Said = { name: "ニャローテ", dexId: [907] };
+        const unnumbered: Said = { name: floragato.name };
+        const trainer: Said = { name: "ミカンのまなざし", category: "Trainer" };
+        const said = (label: string, number: string, card: Said, revision = 1, languageCode = "ja") =>
+          pokemon("obs_named_" + label, number, {
+            languageCode,
+            card: { ...tcgdexCard.card, name: card.name, localId: number },
+            set: { id: "SV1a", name: "トリプレットビート" },
+            mergeIdentity: { ...tcgdexCard.mergeIdentity, setId: "SV1a", cardNumber: number },
+            catalogHashMaterial: { id: "SV1a-" + number, name: card.name, revision },
+            sourceImageUrls: [],
+            sourcePayload: { id: "SV1a-" + number, category: "Pokemon", ...card },
+          });
+        const targetOf = (label: string) => catalogMergeCandidateTargetId(idOf(label));
+        const onTarget = (label: string, command: CatalogItemCommand) =>
+          services.items.commandHandler({ streamId: "catalog.item-" + targetOf(label), command, context: others });
+        const facts = (type: string, itemId: string, value: string, of = "true") =>
+          all(
+            native,
+            `SELECT ${value} AS said FROM event_store_events
+              WHERE stream_id=$1 AND event_type='catalog.catalog-item.${type}' AND ${of} ORDER BY stream_version`,
+            ["catalog.item-" + itemId],
+          );
+        const titled = async (tag: string, items: Readonly<Record<string, string>>) => {
+          for (const [label, itemId] of Object.entries(items)) {
+            const titles = await facts("display-identity-resolved", itemId, "payload->>'title'");
+            note(`${tag}-${label}`, titles.map((title) => title.said).join(" > ") || "as it was");
+          }
+        };
+        const targets = (labels: readonly string[]) =>
+          Object.fromEntries(labels.map((label) => [label, targetOf(label)]));
+
+        await scene("species");
+        const species: Record<string, Said> = {
+          settled: floragato,
+          suffixed: { name: "ミライドンex", dexId: [1008] },
+          paired: { name: "ピカチュウ&ゼクロムGX", dexId: [25, 644] },
+          regional: { name: "パルデア ウパー", dexId: [194] },
+          trainer,
+        };
+        for (const [at, [label, card]] of Object.entries(species).entries())
+          await matched(label, [await said(label, "61" + at, card)]);
+        await matched("translated", [await said("translated", "616", { name: "Floragato", dexId: [907] }, 1, "en")]);
+        await said("linked", "617", floragato);
+        const { catalogItemId: linked } = await services.sourceObservations.promoteObservation({
+          observationId: "obs_named_linked",
+          context: others,
+        });
+        await project();
+        await matched("linked", ["obs_named_linked"], (snapshot) => ({
+          ...snapshot,
+          promotionIntent: "link-existing-catalog-item",
+        }));
+        await both("y-species", await submit());
+        await titled("y-species", { ...targets([...Object.keys(species), "translated"]), linked: linked! });
+
+        // Whoever takes over from a worker that ended before the name, or before the title that shows it, adds it.
+        for (const [tag, before] of [
+          ["nameless", "alias.proposed"],
+          ["untitled", "catalog-item.display-identity-resolved"],
+        ] as const) {
+          await scene(`y_${tag}`);
+          await matched(tag, [await said(tag, tag === "nameless" ? "621" : "622", floragato)]);
+          const stopped = await submit();
+          await interrupted({ before }).processNextBulkReviewJob({ claimOwnerId: WORKER, claimTtlMs: 120_000 });
+          await both("y-" + tag, stopped);
+          await titled("y", targets([tag]));
+        }
+
+        // An Item that was promoted before follows its record, and whoever names it by hand.
+        await scene("renamed");
+        const promotedAs: Record<string, Said> = {
+          added: unnumbered,
+          retitled: unnumbered,
+          revoked: floragato,
+          corrected: floragato,
+          accepted: trainer,
+          templated: floragato,
+        };
+        for (const [at, [label, card]] of Object.entries(promotedAs).entries())
+          await matched(label, [await said(label, "63" + at, card)]);
+        await submit();
+        await incumbent();
+        await project();
+        for (const label of ["added", "accepted", "templated"]) await onTarget(label, { type: "PublishCatalogItem" });
+        await project();
+        await inc.query(
+          `UPDATE catalog_item_display_identity_recompute_work
+            SET available_at=now()+CASE WHEN catalog_item_id=$1 THEN interval '0' ELSE interval '1 day' END`,
+          [targetOf("templated")],
+        );
+        await services.items.processDisplayIdentityRecomputeBatch(others, { limit: 50 });
+        await said("added", "630", floragato, 2);
+        await said("retitled", "631", floragato, 2);
+        await said("corrected", "633", { ...floragato, dexId: [906] }, 2);
+        await onTarget("retitled", { type: "ReviseCatalogItemMetadata", title: english("Floragato, staff promo") });
+        const byHand = buildCatalogAliasCandidate({
+          target: { kind: "catalog-item", targetKey: "card-name", targetId: targetOf("accepted") },
+          aliasText: "Synthetic Trainer",
+          aliasLanguageCode: "en",
+          aliasType: "official-equivalent",
+          confidence: "manual",
+          reviewStatus: "accepted",
+          provenance: {
+            providerKey: "operator",
+            sourceCategory: "curated-operator-mapping",
+            sourceProfileKey: "manual",
+            sourceProfileVersion: "1",
+            mappingFingerprint: "manual",
+          },
+        });
+        const itsName = (
+          await all(inc, "SELECT alias_hash FROM catalog_item_aliases WHERE catalog_item_id=$1", [targetOf("revoked")])
+        )[0]!.alias_hash;
+        for (const [aliasHash, command] of [
+          [byHand.aliasHash, { type: "ProposeCatalogAlias", candidate: byHand, actor: "operator" }],
+          [String(itsName), { type: "RevokeCatalogAlias", actor: "operator", reason: "Wrong name." }],
+        ] as const)
+          await services.catalogAliases.catalogAliasCommandHandler({
+            streamId: catalogAliasStreamId(aliasHash),
+            command,
+            context: others,
+          });
+        await both("y-renamed", await submit());
+        await titled("y-renamed", targets(Object.keys(promotedAs)));
+        await both("y-renamed-again", await submit());
+        console.info("y: English names of Japanese cards");
+
+        // One whose record has no rarity gets the one of the English print of the same artwork, once all of the
+        // English set is there.
+        const palafin = {
+          category: "Pokemon",
+          illustrator: "Synthetic Artist",
+          hp: 340,
+          retreat: 2,
+          attacks: [{ cost: ["Water"], damage: 250 }],
+        };
+        const setsOfArt = {
+          ja: { id: "SV8a", name: "Synthetic Japanese set", cardCount: { official: 187, total: 237 } },
+          en: { id: "sv08.5", name: "Synthetic English set", cardCount: { official: 131, total: 6 } },
+        };
+        const art = (
+          languageCode: keyof typeof setsOfArt,
+          number: string,
+          { rarity = null, revision = 1, ...own }: Readonly<Record<string, unknown>> = {},
+        ) => {
+          const { cardCount, ...set } = setsOfArt[languageCode];
+          const id = `${set.id}-${number}`;
+          const name = String(own.name ?? "Card " + id);
+          return pokemon("obs_art_" + number, number, {
+            externalKey: id,
+            languageCode,
+            card: { ...tcgdexCard.card, name, localId: number, rarity },
+            set,
+            mergeIdentity: { ...tcgdexCard.mergeIdentity, setId: set.id, cardNumber: number },
+            catalogHashMaterial: { id, name, revision },
+            sourceImageUrls: [],
+            sourcePayload: { ...palafin, id, localId: number, set: { ...set, cardCount }, ...own, name },
+          });
+        };
+        const arts: Record<string, Readonly<Record<string, unknown>>> = {
+          known: { illustrator: "Artist 0" },
+          alone: { illustrator: "Nobody Else" },
+          disputed: { illustrator: "Artist 2" },
+          reviewed: { illustrator: "Artist 0" },
+          given: { illustrator: "Artist 0" },
+          cleared: { illustrator: "Artist 0" },
+          stated: { illustrator: "Artist 0" },
+          restated: { illustrator: "Artist 1" },
+          named: { illustrator: "ARTIST, 1", name: "イルカマンex", dexId: [964] },
+        };
+        const numbered = (label: string) => String(200 + Object.keys(arts).indexOf(label));
+        await scene("art_rares");
+        for (const [label, card] of Object.entries(arts))
+          await matched(label, [await art("ja", numbered(label), card)], (snapshot) => {
+            if (label !== "reviewed") return snapshot;
+            const { observationId, providerKey, sourceProfileKey, sourceProfileVersion } = snapshot.membership[0]!;
+            const chosen = { observationId, providerKey, sourceProfileKey, sourceProfileVersion, evidence: {} };
+            return {
+              ...snapshot,
+              fieldProvenance: [{ ...chosen, fieldPath: "catalogItem.rarity", value: null, confidence: "manual" }],
+            };
+          });
+        const rarityId = "fld_seed_rarity" as FieldId;
+        const prints = ["Special illustration rare", "Illustration rare", "Illustration rare", "Ultra Rare", "Common"];
+        for (const [at, rarity] of prints.entries())
+          await art("en", String(151 + at), { rarity, illustrator: "Artist " + (at === 3 ? 2 : at) });
+        const rarities = async (tag: string, labels = Object.keys(arts)) => {
+          for (const label of labels) {
+            const value = "concat_ws(' of ',payload->>'value',metadata->>'rarityFromEnglishExternalKey')";
+            const ofRarity = `payload->>'fieldId'='${rarityId}'`;
+            const set = await facts("field-value-set", targetOf(label), value, ofRarity);
+            note(`${tag}-${label}`, set.map((rarity) => rarity.said).join(" > ") || "none");
+          }
+        };
+        await both("z-incomplete", await submit());
+        await rarities("z-incomplete");
+        await submit();
+        await incumbent();
+        await project();
+        await art("en", "156", { rarity: "Common", illustrator: "Artist 5" });
+        for (const label of ["given", "cleared"])
+          await onTarget(label, { type: "SetCatalogItemFieldValue", fieldId: rarityId, value: "Mine" });
+        await onTarget("cleared", { type: "ClearCatalogItemFieldValue", fieldId: rarityId });
+        await art("ja", numbered("stated"), { ...arts.stated, rarity: "Hyper rare", revision: 2 });
+        await both("z-later", await submit());
+        await rarities("z-later");
+        await titled("z-later", targets(["named"]));
+        await both("z-again", await submit());
+        // The card's own rarity counts for more, also after it is withdrawn, and an English one may be corrected.
+        await art("ja", numbered("known"), { ...arts.known, rarity: "Hyper rare", revision: 2 });
+        await art("ja", numbered("stated"), { ...arts.stated, revision: 3 });
+        await art("en", "152", { rarity: "Ultra Rare", illustrator: "Artist 1", revision: 2 });
+        await both("z-restated", await submit());
+        await rarities("z-restated", ["known", "stated", "restated"]);
+
+        await scene("art_rare");
+        await matched("first", [
+          await art("ja", "221", { illustrator: "Artist 0", name: "イルカマンex", dexId: [964] }),
+        ]);
+        await both("z-first", await submit());
+        await rarities("z", ["first"]);
+        await titled("z-title", targets(["first"]));
+        await scene("art_rare_stopped");
+        await matched("stopped", [await art("ja", "222", { illustrator: "Artist 0" })]);
+        const unfinished = await submit();
+        await interrupted({ after: "merge-candidate.promotion-applied" }).processNextBulkReviewJob({
+          claimOwnerId: WORKER,
+          claimTtlMs: 120_000,
+        });
+        await both("z-stopped", unfinished);
+        await rarities("z", ["stopped"]);
+        console.info("z: rarities of English prints");
       },
     );
     expect(receipts).toEqual(RECEIPTS);
@@ -1567,6 +1815,8 @@ const RECEIPTS: readonly string[] = [
   "d-nameless-says=nameless: failed promotion-plan-blocked:missing-field-value promotion-plan-blocked:missing-field-value: Catalog Merge Candidate promotion requires proposed fact 'name'.",
   "d-twins=ran 2 2 2 0 | processed 2",
   "d-twins-says=second: promoted refresh; third: failed promotion-plan-blocked:ambiguous-duplicate-candidates promotion-plan-blocked:ambiguous-duplicate-candidates: cat_source_4d85261dec0c489d596ffde6c2782588037c1f84bb91f0d10a4a6ebe9ba19fa9, itm_twin",
+  "d-unindexed=ran 1 1 1 0 | processed 1",
+  "d-unindexed-says=unindexed: failed unexpected-promotion-error promotion-target-access-paths-unavailable:index-missing:catalog_promotion_item_reference_v1_idx",
   "e-create-a=ran 1 1 1 0 | processed 1",
   "e-create-a-says=interrupted: promoted create",
   "e-create-b=ran 1 1 1 0 | processed 1",
@@ -1827,4 +2077,66 @@ const RECEIPTS: readonly string[] = [
   "x-names-again=ran 8 8 0 0 | processed 8",
   "x-names-again-says=english: skipped-not-eligible Catalog Merge Candidate application is already complete.; incomplete: skipped-not-eligible Catalog Merge Candidate application is already complete.; refielded: skipped-not-eligible Catalog Merge Candidate application is already complete.; renamed: skipped-not-eligible Catalog Merge Candidate application is already complete.; respelled: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "x-names-again-kept=0 asked, 0 kept",
+  "y-species=ran 7 7 7 0 | processed 7",
+  "y-species-says=linked: promoted link-existing; paired: promoted create; regional: promoted create; settled: promoted create; suffixed: promoted create; trainer: promoted create; translated: promoted create",
+  "y-species-settled=Floragato (ニャローテ)",
+  "y-species-suffixed=Miraidon ex (ミライドンex)",
+  "y-species-paired=as it was",
+  "y-species-regional=as it was",
+  "y-species-trainer=as it was",
+  "y-species-translated=as it was",
+  "y-species-linked=as it was",
+  "y-nameless=ran 1 1 1 0 | processed 1",
+  "y-nameless-says=nameless: promoted create",
+  "y-nameless=Floragato (ニャローテ)",
+  "y-untitled=ran 1 1 1 0 | processed 1",
+  "y-untitled-says=untitled: promoted create",
+  "y-untitled=Floragato (ニャローテ)",
+  "y-renamed=ran 6 6 4 0 | processed 6",
+  "y-renamed-says=accepted: promoted create; added: promoted create; corrected: promoted create; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; revoked: promoted create; templated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "y-renamed-added=Floragato (ニャローテ)",
+  "y-renamed-retitled=as it was",
+  "y-renamed-revoked=Floragato (ニャローテ) > ニャローテ",
+  "y-renamed-corrected=Floragato (ニャローテ) > ニャローテ",
+  "y-renamed-accepted=Synthetic Trainer (ミカンのまなざし)",
+  "y-renamed-templated=Floragato (ニャローテ) > Floragato (ニャローテ 635)",
+  "y-renamed-again=ran 6 6 0 0 | processed 6",
+  "y-renamed-again-says=accepted: skipped-not-eligible Catalog Merge Candidate application is already complete.; added: skipped-not-eligible Catalog Merge Candidate application is already complete.; corrected: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; revoked: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "z-incomplete=ran 9 9 9 0 | processed 9",
+  "z-incomplete-says=alone: promoted create; cleared: promoted create; disputed: promoted create; given: promoted create; known: promoted create; named: promoted create; restated: promoted create; reviewed: promoted create; stated: promoted create",
+  "z-incomplete-known=none",
+  "z-incomplete-alone=none",
+  "z-incomplete-disputed=none",
+  "z-incomplete-reviewed=none",
+  "z-incomplete-given=none",
+  "z-incomplete-cleared=none",
+  "z-incomplete-stated=none",
+  "z-incomplete-restated=none",
+  "z-incomplete-named=none",
+  "z-later=ran 9 9 4 0 | processed 9",
+  "z-later-says=alone: skipped-not-eligible Catalog Merge Candidate application is already complete.; cleared: skipped-not-eligible Catalog Merge Candidate application is already complete.; disputed: skipped-not-eligible Catalog Merge Candidate application is already complete.; given: skipped-not-eligible Catalog Merge Candidate application is already complete.; known: promoted create; named: promoted create; restated: promoted create; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; stated: promoted create",
+  "z-later-known=Special illustration rare of sv08.5-151",
+  "z-later-alone=none",
+  "z-later-disputed=none",
+  "z-later-reviewed=none",
+  "z-later-given=Mine",
+  "z-later-cleared=Mine",
+  "z-later-stated=Hyper rare",
+  "z-later-restated=Illustration rare of sv08.5-152",
+  "z-later-named=Illustration rare of sv08.5-152",
+  "z-later-named=Palafin ex (イルカマンex)",
+  "z-again=ran 9 9 0 0 | processed 9",
+  "z-again-says=alone: skipped-not-eligible Catalog Merge Candidate application is already complete.; cleared: skipped-not-eligible Catalog Merge Candidate application is already complete.; disputed: skipped-not-eligible Catalog Merge Candidate application is already complete.; given: skipped-not-eligible Catalog Merge Candidate application is already complete.; known: skipped-not-eligible Catalog Merge Candidate application is already complete.; named: skipped-not-eligible Catalog Merge Candidate application is already complete.; restated: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; stated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "z-restated=ran 9 9 3 0 | processed 9",
+  "z-restated-says=alone: skipped-not-eligible Catalog Merge Candidate application is already complete.; cleared: skipped-not-eligible Catalog Merge Candidate application is already complete.; disputed: skipped-not-eligible Catalog Merge Candidate application is already complete.; given: skipped-not-eligible Catalog Merge Candidate application is already complete.; known: promoted create; named: promoted create; restated: promoted create; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; stated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "z-restated-known=Special illustration rare of sv08.5-151 > Hyper rare",
+  "z-restated-stated=Hyper rare",
+  "z-restated-restated=Illustration rare of sv08.5-152 > Ultra Rare of sv08.5-152",
+  "z-first=ran 1 1 1 0 | processed 1",
+  "z-first-says=first: promoted create",
+  "z-first=Special illustration rare of sv08.5-151",
+  "z-title-first=Palafin ex (イルカマンex)",
+  "z-stopped=ran 1 1 1 0 | processed 1",
+  "z-stopped-says=stopped: promoted create",
+  "z-stopped=Special illustration rare of sv08.5-151",
 ];

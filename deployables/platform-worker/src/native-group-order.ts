@@ -7,19 +7,28 @@ type ReadContext = Readonly<{ contextName: string; module: Readonly<{ apiMounts:
 
 /**
  * Reactions that a read waits for without declaring it: what they append reaches the read through
- * the group named here, so each takes its first turn right before that group.
+ * the group named here, so each takes its first turn right before that group. That group may be such a
+ * reaction itself.
  */
 const SHOWN_BY: Partial<Record<NativeSharedGroupName, NativeSharedGroupName>> = {
-  // Checkout's confirm asks Payments again and again until its copy of the order has its stock reserved.
+  // Checkout's confirm asks Payments again and again until its copy of the order has its stock reserved: Inventory holds
+  // the stock, Ordering records that, and Payments copies the order.
+  "order-reserve": "reserve-outcome",
   "reserve-outcome": "payment-orders",
   // The buyer's and the seller's order pages then say that the order is paid.
   "payment-capture": "order-page",
 };
 
 /**
+ * What a changed stock or price goes through until it is queued for a sales channel. No read waits for it, but until
+ * then that channel goes on selling at the old one, so these come right after the groups that reads wait for.
+ */
+const SENT_TO_CHANNELS: readonly NativeSharedGroupName[] = ["channel-stock", "channel-listing", "desired-state"];
+
+/**
  * Orders the groups for their first turns after a start, when each needs a full pass and the host
  * runs one at a time: first those a critical read waits for, by the order of the critical routes,
- * then those that any other read waits for, then the rest. Within each the order is as listed,
+ * then those that any other read waits for, then `SENT_TO_CHANNELS`, then the rest. Otherwise the order is as listed,
  * with the reactions of `SHOWN_BY` before the group that shows what they did.
  * It only orders: every group is returned, also one that no declaration names.
  */
@@ -40,6 +49,7 @@ export function readsFirst(
       })),
     ),
   );
+  const sent = critical.size + 1;
   const rank = (name: NativeSharedGroupName) => {
     const binding = NATIVE_SHARED_GROUPS[name];
     const group = groups.find(
@@ -55,12 +65,19 @@ export function readsFirst(
     const waiting = reads.filter(({ contextName, dependencies }) =>
       dependencies.some((dependency) => waitsForIt(contextName, dependency)),
     );
-    return Math.min(critical.size + 1, ...waiting.map(({ rank }) => rank));
+    return Math.min(SENT_TO_CHANNELS.includes(name) ? sent : sent + 1, ...waiting.map(({ rank }) => rank));
   };
   const ranked = names.map((name, listed) => {
-    const shownBy = SHOWN_BY[name];
-    const shownAt = shownBy === undefined ? -1 : names.indexOf(shownBy);
-    return { name, rank: rank(shownBy ?? name), place: shownAt < 0 ? listed : shownAt - 0.5 };
+    let shown = name;
+    let steps = 0;
+    for (let next = SHOWN_BY[shown]; next !== undefined; next = SHOWN_BY[shown]) {
+      shown = next;
+      steps += 1;
+    }
+    const shownAt = names.indexOf(shown);
+    const ranked = rank(shown);
+    const place = ranked === sent ? SENT_TO_CHANNELS.indexOf(shown) : shownAt < 0 ? listed : shownAt;
+    return { name, rank: ranked, place, steps };
   });
-  return ranked.sort((a, b) => a.rank - b.rank || a.place - b.place).map(({ name }) => name);
+  return ranked.sort((a, b) => a.rank - b.rank || a.place - b.place || b.steps - a.steps).map(({ name }) => name);
 }

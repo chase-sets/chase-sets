@@ -1397,6 +1397,7 @@ function diagnosticsSnapshotRow(overrides: Record<string, unknown>) {
 
 function testJobContext() {
   return {
+    claimTtlMs: 120_000,
     throwIfCancelled: vi.fn(),
     renew: vi.fn(async () => undefined),
     checkpointProgress: vi.fn(async () => undefined),

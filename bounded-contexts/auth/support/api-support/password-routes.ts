@@ -1,5 +1,6 @@
 import { currentAuthSessionIdOf } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
+import { isSignInMethodSwitchedOff } from "../../features/sign-in/api/switched-off-methods";
 import { endStartedSignIn } from "../../features/sign-in/api/other-sign-ins";
 import {
   changePassword,
@@ -90,23 +91,29 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
       return rateLimitResponse;
     }
 
-    const { evidence, user, passwordCredential, verification } = await passwordSignInFailureRateLimits.judge(
-      services.db,
-      c.req.raw,
-      identifierKey,
-      async () => {
-        const evidence = { since: await readSignInClock(services.db) };
-        const user = await services.identity.getUserByEmail(email);
-        const passwordCredential = user ? await getPasswordCredentialByUserId(services.db, user.user_id) : null;
-        const verification = await services.auth.verifyPassword(
-          String(body.password ?? ""),
-          passwordCredential?.secret_hash ?? null,
-        );
-        return { evidence, user, passwordCredential, verification };
-      },
-      (outcome) => !outcome.user || !outcome.passwordCredential || !outcome.verification.valid,
-    );
-    if (!user || !passwordCredential || !verification.valid) {
+    const { evidence, user, passwordCredential, verification, switchedOff } =
+      await passwordSignInFailureRateLimits.judge(
+        services.db,
+        c.req.raw,
+        identifierKey,
+        async () => {
+          const evidence = { since: await readSignInClock(services.db) };
+          const user = await services.identity.getUserByEmail(email);
+          const passwordCredential = user ? await getPasswordCredentialByUserId(services.db, user.user_id) : null;
+          const verification = await services.auth.verifyPassword(
+            String(body.password ?? ""),
+            passwordCredential?.secret_hash ?? null,
+          );
+          const switchedOff =
+            user !== null &&
+            verification.valid &&
+            (await isSignInMethodSwitchedOff(createIdentityMutations(c), user.user_id, "password"));
+          return { evidence, user, passwordCredential, verification, switchedOff };
+        },
+        // A right password that is switched off counts as a wrong one, so that the limit does not tell them apart.
+        (outcome) => !outcome.user || !outcome.passwordCredential || !outcome.verification.valid || outcome.switchedOff,
+      );
+    if (!user || !passwordCredential || !verification.valid || switchedOff) {
       return c.json({ error: t("auth.support.apiSupport.passwordRoutes.invalid.email.or.password") }, 401);
     }
 

@@ -114,6 +114,22 @@ export const platformControlRetentionSweeps: readonly BcRetentionSweep[] = [
     intervalMs: DAY_MS,
     batchLimit: 500,
   },
+  {
+    // Opens take these rows as locks. One that waits for a row deleted here inserts it again, and `global`, which
+    // every open takes, always stays.
+    name: "unused-realtime-stream-counters",
+    tableName: "platform_realtime_stream_counters",
+    predicateSql: `candidate.counter_key <> 'global'
+      AND candidate.updated_at < now() - interval '1 day'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM platform_realtime_stream_leases AS lease
+        WHERE candidate.counter_key = 'connection:' || lease.connection_key
+      )`,
+    orderBySql: "candidate.updated_at ASC",
+    intervalMs: 6 * HOUR_MS,
+    batchLimit: 500,
+  },
 ];
 
 export function collectRetentionSweepTargets(

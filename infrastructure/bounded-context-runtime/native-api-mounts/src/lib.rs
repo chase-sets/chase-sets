@@ -21,10 +21,13 @@ pub mod money;
 pub mod origin;
 mod page;
 pub mod product_selection;
+pub mod proofs;
 mod query;
 mod reaction;
+pub mod reports;
 mod route_waits;
 pub mod rows;
+pub mod sites;
 
 pub use bytes::Bytes;
 pub use commits::Commits;

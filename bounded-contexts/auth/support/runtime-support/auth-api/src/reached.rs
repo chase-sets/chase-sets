@@ -11,6 +11,7 @@ use crate::{
     first_proof::{self, Proof, Stands},
     passwords,
     starting::{Lifetimes, Membership, Proven, is_unavailable},
+    switched_off,
 };
 use chase_sets_api_mounts::{
     Answer, Commits, Failed,
@@ -65,6 +66,17 @@ pub struct Shown<'a> {
     pub account: Option<&'a str>,
     /// What whoever is new wants to be called.
     pub name: Option<&'a str>,
+    /// Why nobody is signed in by what is no good.
+    pub refused: &'static str,
+}
+
+impl Shown<'_> {
+    /// To whoever may not sign in like this, as for a code or a link that is no good.
+    async fn refused_to(&self, with: With<'_>, user: &str) -> Result<Option<Answer>, Failed> {
+        let is_off = switched_off::is_off(with.identity, user, self.method).await?;
+        let refused = || Answer::new(StatusCode::UNAUTHORIZED, json!({ "error": self.refused }));
+        Ok(is_off.then(refused))
+    }
 }
 
 /// Somebody who is there already, as Auth knows them.
@@ -175,6 +187,9 @@ async fn known_one(
     if is_unavailable(Some(&known.status)) {
         return Ok(passwords::unavailable());
     }
+    if let Some(refused) = shown.refused_to(with, &known.id).await? {
+        return Ok(refused);
+    }
     let proof = (known.id.as_str(), known.is_verified);
     let Some(stands) = proved(changes, with, proof, shown.contact).await? else {
         return Ok(passwords::unavailable());
@@ -239,6 +254,11 @@ async fn new_one(
         Ok(registered) => registered,
         Err(refused) => return refused_by_identity(refused).map_err(Ended::from),
     };
+    if registered.was_there
+        && let Some(refused) = shown.refused_to(with, &registered.user).await?
+    {
+        return Ok(refused);
+    }
     let stands = match registered.was_there {
         true => proved(changes, with, (&registered.user, false), shown.contact).await?,
         false => Some(began),

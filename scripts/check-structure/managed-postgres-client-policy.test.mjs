@@ -561,6 +561,50 @@ describe("managed Postgres client policy inventory (#7313)", () => {
     }
   });
 
+  it("reads a `node <package>/dist` launch as that package's own build output", () => {
+    const launch = "node --enable-source-maps services/worker/dist/main.js";
+    const worker = {
+      "services/worker/package.json": JSON.stringify({ name: "worker", scripts: { build: "tsc" } }),
+      "services/worker/src/main.ts": base["app/main.ts"].replace("../lib/", "../../../lib/"),
+      "deploy/values.yaml": `${base["deploy/values.yaml"]}\n  worker:\n    command: "${launch}"`,
+      "compose.yml": `services:\n  worker:\n    command: ${JSON.stringify(launch.split(" "))}`,
+    };
+    const raw = 'import pg from "pg";\nnew pg.Client({ connectionString: process.env.DATABASE_URL });';
+
+    // The root package's undeployed raw client stays outside the pod.
+    const { status, stderr, report } = runGuard(fixtureRepo(worker));
+    expect(status, stderr).toBe(0);
+    expect(member(report, "services/worker/src/main.ts")).toMatchObject({
+      class: "validated-seam-consumer",
+      locations: ["compose-container", "pod:managed-authority"],
+    });
+
+    // The launched package's own raw client is still refused.
+    const bypass = runGuard(fixtureRepo({ ...worker, "services/worker/src/raw.ts": raw }));
+    expect(bypass.status).toBe(1);
+    expect(member(bypass.report, "services/worker/src/raw.ts")).toMatchObject({
+      class: "unsafe",
+      reasons: ["seam-bypass-driver"],
+    });
+
+    // Anything but one built program of a tracked package is still read from the repository root.
+    for (const command of [
+      launch.replace("services/worker", "services/worker/src"),
+      launch.replace("services/worker", "services/../services/worker"),
+      launch.replace("--enable-source-maps", "--import /tmp/client.mjs"),
+      launch.replace("--enable-source-maps", "--enable-source-maps --require=/tmp/client.cjs"),
+      `${launch} /tmp/other.mjs`,
+      `${launch}; node dist/other.js`,
+      `${launch}\\nnode dist/other.js`,
+    ]) {
+      const wide = runGuard(
+        fixtureRepo({ ...worker, "deploy/values.yaml": worker["deploy/values.yaml"].replace(launch, command) }),
+      );
+      expect(wide.status, command).toBe(1);
+      expect(member(wide.report, "tools/local-measure.mjs"), command).toMatchObject({ class: "unsafe" });
+    }
+  });
+
   it("fails the command when only the rust client rule refuses a file, and names its line", () => {
     const { status, stdout, stderr, report } = runGuard(
       fixtureRepo({

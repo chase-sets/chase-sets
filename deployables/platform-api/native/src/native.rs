@@ -325,6 +325,10 @@ impl Native {
             let value = HeaderValue::from_static(value);
             response.headers_mut().insert(*name, value);
         }
+        // A read that stored something doesn't tell of it, as in the TypeScript API.
+        if rule.method == Method::GET {
+            return response;
+        }
         for (name, value) in commits.headers() {
             // Percent-escapes, digits and ids: always a header's text.
             if let Ok(value) = HeaderValue::try_from(value) {

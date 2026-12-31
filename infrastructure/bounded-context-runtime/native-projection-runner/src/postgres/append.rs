@@ -16,6 +16,7 @@ use super::{
     Error, Handler,
     handler::{STREAM_PAGE, next_version},
     source::{Audit, STREAM, fact},
+    statements::Question,
 };
 use crate::{
     Fact, Stamped,
@@ -27,7 +28,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio_postgres::{Statement, types::ToSql};
+use tokio_postgres::types::ToSql;
 
 /// 122 random bits per id from the server's strong source; an id uses 80.
 const RANDOM: &str = "SELECT gen_random_uuid()::text FROM generate_series(1, $1::int4)";
@@ -72,6 +73,12 @@ static COMMIT_WAKES: OnceLock<Vec<String>> = OnceLock::new();
 /// their next poll. Returns false if it was already set.
 pub fn commit_wakes(contexts: Vec<String>) -> bool {
     COMMIT_WAKES.set(contexts).is_ok()
+}
+
+/// Whether the appends of `context` notify the relay, for a store of its own beside a pass.
+pub fn wakes(context: &str) -> bool {
+    let contexts = COMMIT_WAKES.get();
+    contexts.is_some_and(|contexts| contexts.iter().any(|own| own == context))
 }
 
 /// One event a command decided. Its payload is stored as `JSON.stringify`
@@ -477,13 +484,11 @@ impl Handler<'_> {
             write.loaded.checked_add(events)
         });
         let versions = versions.collect::<Option<Vec<_>>>().ok_or(Error::State)?;
-        let waking = COMMIT_WAKES
-            .get()
-            .is_some_and(|contexts| contexts.iter().any(|c| c == self.target));
-        let insert = self.prepare(INSERT).await?;
-        let move_heads = self.prepare(MOVE_HEADS).await?;
+        let waking = self.wakes.unwrap_or_else(|| wakes(self.target));
+        let insert = self.question(INSERT).await?;
+        let move_heads = self.question(MOVE_HEADS).await?;
         let notify = match waking {
-            true => Some(self.prepare(NOTIFY_ALL).await?),
+            true => Some(self.question(NOTIFY_ALL).await?),
             false => None,
         };
 
@@ -493,9 +498,7 @@ impl Handler<'_> {
             self.insert(context, &insert, &now, &rows[part], &mut positions)
                 .await?;
         }
-        let moved = self
-            .execute(&move_heads, &[&streams, &versions, &now])
-            .await?;
+        let moved = self.tell(&move_heads, &[&streams, &versions, &now]).await?;
         if moved != writes.len() as u64 {
             return Err(Error::State);
         }
@@ -519,9 +522,11 @@ impl Handler<'_> {
             }
             if !wakes.is_empty() {
                 // Delivered only if this transaction commits.
-                self.query(&notify, &[&wakes]).await?;
+                self.ask(&notify, &[&wakes]).await?;
             }
         }
+        let events = rows.into_iter().map(|row| row.id);
+        self.note(events.zip(positions.iter().copied()));
         self.record_appended(positions);
         Ok(())
     }
@@ -530,7 +535,7 @@ impl Handler<'_> {
     async fn insert(
         &self,
         context: &Context,
-        insert: &Statement,
+        insert: &Question,
         now: &str,
         rows: &[Row<'_>],
         positions: &mut Vec<i64>,
@@ -546,7 +551,7 @@ impl Handler<'_> {
         let occurred: Vec<_> = rows.iter().map(|row| row.occurred).collect();
         let audit = &context.audit;
         let stored = self
-            .query(
+            .ask(
                 insert,
                 &[
                     &audit.tenant_id,
@@ -587,24 +592,24 @@ impl Handler<'_> {
         Ok(())
     }
 
-    /// `execute` of a statement prepared for this one use.
+    /// `execute` of a statement that is not kept, in one round trip once the process knows it.
     pub async fn run(
         &self,
         sql: &'static str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, Error> {
-        let statement = self.prepare(sql).await?;
-        self.execute(&statement, params).await
+        let question = self.question(sql).await?;
+        self.tell(&question, params).await
     }
 
-    /// `query` of a statement prepared for this one use.
+    /// `query` of a statement that is not kept, in one round trip once the process knows it.
     pub async fn rows(
         &self,
         sql: &'static str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<tokio_postgres::Row>, Error> {
-        let statement = self.prepare(sql).await?;
-        self.query(&statement, params).await
+        let question = self.question(sql).await?;
+        self.ask(&question, params).await
     }
 }
 
@@ -689,7 +694,8 @@ pub fn now() -> Result<String, Error> {
     time::iso(clock()?).ok_or(Error::State)
 }
 
-fn clock() -> Result<i64, Error> {
+/// `Date.now()`
+pub fn clock() -> Result<i64, Error> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

@@ -82,12 +82,15 @@ const minute = 60 * 1_000;
 const hour = 60 * minute;
 const day = 24 * hour;
 const month = 30 * day;
+/** A consent is the only one whose id begins with a word of seven letters. */
+const parts = new RegExp(String.raw`(?<id>\bconsent_[0-9A-HJKMNP-TV-Z]{26}\b)|${tokens.source}`, "gu");
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
  * or two days, a support request after twelve hours, three days or 14, what the platform bears is reserved for a
  * day, a return is refunded after five days, a decided request closes after seven, a checkout as a guest lasts a day
- * and keeps stock for 15 minutes and then for 5 more, and somebody is signed in for two weeks and has ten minutes to
- * choose an account or to let an agent in, whose token lasts an hour, and fifteen to use a link. A founder is one for
+ * and keeps stock for 15 minutes and then for 5 more, a sync by hand is its seller's for half an hour, and somebody
+ * is signed in for two weeks and has ten minutes to choose an account or to let an agent in, whose token lasts an
+ * hour, and fifteen to use a link. A founder is one for
  * sixty days. A time that only one side puts ahead still differs, because the two may not be `apart`.
  */
 const ahead = [
@@ -95,6 +98,7 @@ const ahead = [
   5 * minute,
   10 * minute,
   15 * minute,
+  30 * minute,
   hour,
   4 * hour,
   12 * hour,
@@ -117,7 +121,7 @@ function split(text: string) {
   const plain: string[] = [];
   const found: Token[] = [];
   let end = 0;
-  for (const match of text.matchAll(tokens)) {
+  for (const match of text.matchAll(parts)) {
     plain.push(text.slice(end, match.index));
     found.push({ kind: kinds.find((kind) => match.groups?.[kind])!, text: match[0] });
     end = match.index + match[0].length;
@@ -241,6 +245,8 @@ const parse = JSON.parse as (
  */
 export function readable(text: string): string {
   const revive = (key: string, value: unknown, { source }: Readonly<{ source?: string }>) => {
+    // How long a claim still lasts, which goes on between two answers.
+    if (key === "leaseCountdownMs" && Number(value) > 0) return "some time left";
     if (typeof value === "number") return `number ${source}`;
     if (key === "nextCursor" && typeof value === "string")
       return parse(Buffer.from(value, "base64url").toString("utf8"), revive);
@@ -266,6 +272,9 @@ const headerText = (header: string, value: string) => {
   if (header === "chase-sets-commit-receipt") return readable(decodeURIComponent(value));
   return header === "location" || header === "set-cookie" ? carried(value) : value;
 };
+/** How many events of each kind a header names, for changes that either side stores in an order of its own. */
+const counted = (header: string, text: string) =>
+  header.startsWith("chase-sets-commit-") ? text.replace(/\b(evt|mla)_[0-9A-Za-z]+(?::\d+)?/gu, "$1") : text;
 
 export type AskOf = Ask | ((side: Side) => Ask);
 type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
@@ -320,6 +329,7 @@ export class Comparison {
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash or hashes an
    * answer must hold, where they are of something each side said on its own, such as a time. `told` is
    * the body to compare, for a list whose order the API leaves open, and `place` is where an answer sends to.
+   * `counts` looks only at how many events the headers name, where the rows are compared after it.
    */
   async same(
     name: string,
@@ -331,12 +341,14 @@ export class Comparison {
       hashOf,
       told = ({ text }) => readable(text),
       place = (to) => to,
+      counts = false,
     }: Readonly<{
       door?: Door;
       relayed?: boolean;
       hashOf?: (answer: Answer) => string | readonly string[] | null;
       told?: (answer: Answer) => string;
       place?: (to: string) => string;
+      counts?: boolean;
     }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
@@ -370,8 +382,11 @@ export class Comparison {
       if (left === picturePolicy && right !== undefined && right === own[header]) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
-        const written = (value: string) => (header === "location" ? place(value) : headerText(header, value));
-        const difference = this.twins.difference(written(left), written(right));
+        const [one, other] = [left, right].map((value) => {
+          const text = headerText(header, header === "location" ? place(value) : value);
+          return counts ? counted(header, text) : text;
+        });
+        const difference = this.twins.difference(one!, other!);
         this.note(name, difference && `header ${header}: ${difference}`);
       }
     }

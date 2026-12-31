@@ -138,6 +138,7 @@ export type UcpIdempotencyStore = PlatformIdempotencyStore<UcpEnvelope>;
 export type UcpSignatureKeyResolver = (
   profileUrl: string,
   keyId: string,
+  request: Request,
 ) => Promise<JsonWebKey | null> | JsonWebKey | null;
 
 export type UcpSignatureVerificationOptions = Readonly<{
@@ -567,8 +568,9 @@ function requestProfileUrl(meta: UcpRequestMeta | undefined) {
 
 type UcpNegotiationFailure = Readonly<{
   code: string;
-  status: 200 | 400 | 403 | 422 | 424;
+  status: 200 | 400 | 403 | 422 | 424 | 429;
   envelope: UcpEnvelope;
+  headers?: Readonly<Record<string, string>>;
 }>;
 
 async function negotiateUcpRequest(
@@ -585,8 +587,19 @@ async function negotiateUcpRequest(
   });
   if (meta.profile.kind === "malformed") return failure("invalid_profile_url", 400);
   if (meta.profile.kind === "supplied") {
-    const result = await options.profileResolver?.(meta.profile.url);
+    const result = await options.profileResolver?.(meta.profile.url, c.req.raw);
     if (!result) return failure("profile_unreachable", 424);
+    if (!result.ok && result.code === "rate_limited") {
+      const { code, retryAfterSeconds } = result;
+      return {
+        code,
+        status: 429,
+        envelope: createUcpEnvelope("error", {}, [
+          { code, content: "Too many new agent profiles were named from this address. Retry later." },
+        ]),
+        headers: { "Retry-After": String(retryAfterSeconds) },
+      };
+    }
     if (!result.ok)
       return failure(
         result.code,
@@ -780,7 +793,7 @@ async function verifyHttpMessageSignature(
     return "Signature header did not include the declared signature label.";
   }
 
-  const jwk = await options.keyResolver(agentProfileUrl, input.keyId);
+  const jwk = await options.keyResolver(agentProfileUrl, input.keyId, request);
   if (!jwk) {
     return "No signing key matched the UCP-Agent profile and Signature-Input keyid.";
   }
@@ -1057,8 +1070,8 @@ function toIdempotencyRecord<TResponse>(row: IdempotencyRow<TResponse>): Platfor
 }
 
 export function createUcpProfileKeyResolver(resolveProfile: UcpProfileResolver): UcpSignatureKeyResolver {
-  return async (profileUrl, keyId) => {
-    const result = await resolveProfile(profileUrl);
+  return async (profileUrl, keyId, request) => {
+    const result = await resolveProfile(profileUrl, request);
     return result.ok ? findProfileSigningKey(result.profile, keyId) : null;
   };
 }
@@ -1440,7 +1453,7 @@ export function createUcpRestRoutes(options: CreateUcpRoutesOptions = {}) {
         code: failure.code,
         profileHost: meta.profile.kind === "supplied" ? new URL(meta.profile.url).hostname : null,
       });
-      return c.json(failure.envelope, failure.status);
+      return c.json(failure.envelope, failure.status, failure.headers);
     }
     return write
       ? invokeRestWrite(c, options, operation, params, idempotencyStore, meta)
@@ -1584,6 +1597,8 @@ export function createUcpMcpRoutes(options: CreateUcpRoutesOptions = {}) {
             negotiationFailure.code,
             { code: negotiationFailure.code },
           ),
+          negotiationFailure.status === 429 ? 429 : 200,
+          negotiationFailure.headers,
         );
       }
       const args = meta.arguments;

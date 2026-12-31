@@ -38,9 +38,9 @@ Invoke-RestMethod http://localhost:7712/mcp -Method Post -ContentType "applicati
 
 REST operations read `UCP-Agent: profile="https://platform.example/profile.json"` and the `Idempotency-Key` header. MCP operations read `params.arguments.meta["ucp-agent"].profile` and `params.arguments.meta["idempotency-key"]`. MCP protocol metadata stays at `params._meta`; it is not UCP request metadata. Handlers receive arguments without `meta`. Signed MCP writes also carry `UCP-Agent`; argument and header profiles must agree, as must retry keys supplied in both locations.
 
-Negotiation runs before handlers and idempotency reservations, regardless of whether an access token is valid, invalid, or missing. Failures are `invalid_profile_url` (REST 400), `profile_unreachable` (424), `profile_malformed` (422), and `version_unsupported` (422). MCP returns `-32001` with `error.data.code`. An incompatible operation capability returns REST 200 or an MCP result with `capabilities_incompatible`, without an effect. After negotiation, an OAuth actor's claimed profile must equal its grant's profile; mismatch returns REST 403 or MCP `-32000` with `profile_mismatch`. Disagreeing retry keys return `idempotency_key_mismatch`.
+Negotiation runs before handlers and idempotency reservations, regardless of whether an access token is valid, invalid, or missing. Failures are `invalid_profile_url` (REST 400), `profile_unreachable` (424), `profile_malformed` (422), `version_unsupported` (422), and `rate_limited` (429 with `Retry-After`). MCP returns `-32001` with `error.data.code`; `rate_limited` also answers HTTP 429 there. An incompatible operation capability returns REST 200 or an MCP result with `capabilities_incompatible`, without an effect. After negotiation, an OAuth actor's claimed profile must equal its grant's profile; mismatch returns REST 403 or MCP `-32000` with `profile_mismatch`. Disagreeing retry keys return `idempotency_key_mismatch`.
 
-The shared negotiation/signature resolver uses HTTPS without redirects, validates every DNS address and pins the connection to a public address while retaining Host and SNI. It has a 5-second total deadline, a 128 KiB body limit, four concurrent resolutions and 60 fetch starts per rolling minute per process. Concurrent requests for one URL share resolution. Only valid profiles are persisted for 300 seconds; failures are not cached. Failure logs contain the kind and host, never the raw exception or full profile URL.
+The shared negotiation/signature resolver uses HTTPS without redirects, validates every DNS address and pins the connection to a public address while retaining Host and SNI. It has a 5-second total deadline, a 128 KiB body limit, four concurrent resolutions and 60 fetch starts per rolling minute per process. Concurrent requests for one URL share resolution. One client address can start 10 fetches a minute (`ucp.profile-fetch.ip`, counted per process); a profile that is already kept or being fetched does not count. Only valid profiles are persisted for 300 seconds; failures are not cached. At most 1,000 unexpired profiles are kept. Past that, a new profile is used for its request and not stored. Each time a profile is kept, up to 100 expired rows are removed, the longest expired first. Failure logs contain the kind and host, never the raw exception or full profile URL.
 
 Two intentional Chase Sets extensions allow profile-less callers:
 
@@ -173,7 +173,7 @@ The native API host never gets the private key. Where it answers `/.well-known` 
 
 General UCP response signing is deferred for v1, and no UCP response, including checkout, is signed. Operators should not promise signed UCP responses; protected writes rely on signed requests, digest verification, OAuth scope, durable idempotency, and audit evidence.
 
-Headless checkout completion uses only the stored-payment-method rail: a signed agent names a saved checkout instrument, and the agent grant spending mandate gates the charge. Agent-provided payment instruments, including Stripe shared payment tokens, are never submitted headlessly. OAuth ChatGPT calls and every other completion return trusted checkout handoff continuations instead of creating orders or payments.
+No agent completes a checkout headlessly. `complete_checkout` changes nothing, for signed agents and OAuth ChatGPT calls alike: while the checkout can still be paid it answers `requires_escalation` with a `continue_url`. It creates no order or payment, and it uses neither a saved checkout instrument nor an agent-provided payment instrument such as a Stripe shared payment token.
 
 Check OAuth metadata:
 
@@ -244,14 +244,14 @@ For suspected replay or agent abuse:
 - OAuth identity linking requires PKCE S256, rotates refresh tokens, supports token introspection, and exposes linked-platform consent revocation.
 - Signature verification resolves agent keys from UCP profile/key discovery and is enabled in production runtime composition.
 - Idempotency records are durable and survive process restarts. A key runs its call once: its answer is repeated for seven days, and the key stays recorded after that.
-- Payment-handler support is guarded: Payments declares trusted, Stripe shared-payment-token, and stored-payment-method handlers. Only the stored-payment-method handler completes headlessly; the others require trusted UI.
-- A completion request without a saved checkout instrument returns trusted checkout handoff with no money-moving side effects.
+- `payment_handlers` is empty in the UCP profile and in every checkout answer, because no Payment Handler is declared.
+- A completion request moves no money and returns the trusted checkout handoff while the checkout can still be paid, also when it names a saved checkout instrument.
 - Stripe webhook configuration includes `shared_payment.granted_token.used` and `shared_payment.granted_token.deactivated` alongside PaymentIntent, Checkout Session, refund, dispute, Connect, and payout events.
 - Staging smoke confirms `/.well-known/ucp`, `/.well-known/oauth-authorization-server`, PKCE/refresh metadata, `/ucp/v1`, `/ucp/mcp`, native `/mcp` discovery/authentication posture, and linked-account order reads on the marketplace host.
 
 ## Marketing Certification Gate
 
-Do not market UCP or the Agent Payments Protocol as launch-ready, agent-commerce capable, autonomous-payment capable, or headless-checkout capable until a separate certification record is approved. The public launch posture is trusted checkout handoff: agents may prepare or inspect supported shopping flows, but account-scoped checkout completion must move through buyer UI review unless the agent completes with the buyer's saved payment method under the agent grant spending mandate.
+Do not market UCP or the Agent Payments Protocol as launch-ready, agent-commerce capable, autonomous-payment capable, or headless-checkout capable until a separate certification record is approved. The public launch posture is trusted checkout handoff: agents may prepare or inspect supported shopping flows, but account-scoped checkout completion always moves through buyer UI review.
 
 The certification record must include:
 

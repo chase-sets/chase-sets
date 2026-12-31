@@ -9,7 +9,8 @@ import type { AccountServices } from "./runtime";
 /**
  * What an account's Wallet holds, as Settlement reports it. Amounts are decimal text: `available`
  * is sales money, below zero when the account owes, `pending` is sales money not available yet and
- * `prepaid` is money added by card. `unfinished` says money is set aside for something not over yet.
+ * `prepaid` is money added by card. `unfinished` says money is set aside for something not over yet,
+ * `payoutUnderWay` that a payout left the balance and has not arrived at the bank.
  */
 export type AccountWallet = Readonly<{
   currencyCode: string;
@@ -17,6 +18,7 @@ export type AccountWallet = Readonly<{
   pending: string;
   prepaid: string;
   unfinished: boolean;
+  payoutUnderWay: boolean;
 }>;
 
 export type AccountWalletReader = Readonly<{ read: (accountId: string) => Promise<AccountWallet> }>;
@@ -59,12 +61,13 @@ function whatIsLeft(wallet: AccountWallet): string[] {
     ...(compareMoneyAmounts(wallet.prepaid, "0.00") !== 0
       ? [t("identity.features.accounts.api.closure.prepaid", money(wallet.prepaid))]
       : []),
+    ...(wallet.payoutUnderWay ? [t("identity.features.accounts.api.closure.payout")] : []),
     ...(wallet.unfinished ? [t("identity.features.accounts.api.closure.unfinished")] : []),
   ];
 }
 
 /**
- * Closes an account, unless its Wallet still holds or owes money. Nobody can sign in to a closed
+ * Closes an account, unless its Wallet still holds or owes money or a payout is under way. Nobody can sign in to a closed
  * account, so its people could not withdraw what is left. Only an operator with an enforcement
  * reason closes it anyway; Settlement's Money Health then lists what is left for an operator.
  */

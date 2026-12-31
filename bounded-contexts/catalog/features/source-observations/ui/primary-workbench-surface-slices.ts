@@ -37,7 +37,6 @@ export function providersSurfaceSlices(
     requestUrl: input.requestUrl,
     routeContext: core.routeContext,
     selectedProfile: derived.selectedProfile,
-    scopes: input.scopes.items,
   });
   const validationReadiness = validationReadinessFor({
     activeJobCount: derived.activeJobCount,

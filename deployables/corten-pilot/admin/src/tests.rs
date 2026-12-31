@@ -1289,7 +1289,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed" | "/ops/req_return_waits_remedy"
             | "/ops/req_return_back_remedy" | "/ops/req_return_back_proposed" | "/ops/req_return_back_refused"
             | "/ops/req_return_disputed_remedy" | "/ops/req_return_waits_expired" | "/ops/req_return_back_expired"
-            | "/ops/req_return_back_corrected",
+            | "/ops/req_return_back_corrected" | "/ops/req_return_declined",
         ) => {
             // The last word says whether a remedy decides its refund.
             let (rest, remedy) = match rest.rsplit_once('_') {
@@ -1310,6 +1310,12 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
                 "/ops/req_return_back" => {
                     ("req_return_back", "awaiting-return-inspection", json!("2099-05-22 00:00:00+00"), Value::Null)
                 }
+                "/ops/req_return_declined" => (
+                    "req_return_declined",
+                    "return-refund-declined",
+                    json!("2026-05-22 00:00:00+00"),
+                    json!("2026-05-20 09:00:00+00"),
+                ),
                 _ => (
                     "req_return_disputed",
                     "return-condition-disputed",
@@ -1647,6 +1653,26 @@ async fn operator_pages() {
         ),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
+}
+
+/// Promote on an observation's page in a browser, with and without its script: what its preview
+/// refuses starts no job, and a job that was started is told with a link to look again.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to an observation's page"]
+async fn observation_promotion() {
+    let calls = exercise_browser("../scripts/smoke-operator-pages.mjs", "promotes").await;
+    let calls = calls.lock().unwrap();
+    let writes: Vec<_> = calls
+        .iter()
+        .filter(|call| call.method != Method::GET)
+        .map(|call| {
+            let sent: Value = serde_json::from_str(&call.body).unwrap();
+            let step = call.path.trim_start_matches("/api/catalog/source-observations/");
+            format!("{step} {}", sent["observationIds"][0].as_str().unwrap_or_default())
+        })
+        .collect();
+    let each = ["bulk-promote/preview obs_blocked", "bulk-promote/preview obs_product", "bulk-promote/jobs obs_product"];
+    assert_eq!(writes, each.repeat(8), "two widths, two themes, with and without a script");
 }
 
 /// Pictures whose files do not load, on the pages that draw one.
@@ -3412,7 +3438,9 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
 /// A Source Observation the stand-in knows: `obs_card`, an observed Pokemon card; `obs_product`,
 /// a changed provider product; `obs_set`, an observed YGOJSON set reference, stored without image
 /// URLs; `obs_done`, a promoted one. Promoting `obs_held` is refused by a rollout control (403), as
-/// the API answers it.
+/// the API answers it, and the preview of `obs_blocked` says what stands in the way. Its jobs are
+/// `job_queued`, `job_failed` and `job_promoted`, each for `obs_product`, `job_late`, which failed for
+/// `obs_done`, and `job_merge`, a merge candidate's.
 fn observation(id: &str, status: &str) -> Value {
     let normalized = match id {
         "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "providerProductId": "pp_9",
@@ -3438,11 +3466,54 @@ fn observation(id: &str, status: &str) -> Value {
             "promotion_plan_fingerprint": null, "updated_at": "2026-10-30T10:00:00Z", "source_payload": {} })
 }
 
-fn observation_api(method: &Method, rest: &str, _body: &str) -> Option<Response> {
+fn observation_api(method: &Method, rest: &str, body: &str) -> Option<Response> {
     let rest = rest.strip_prefix("/source-observations/")?;
+    // One observation's promotion names no review page (`confirmation`), unlike the workbench's.
+    if let Some(step) = rest.strip_prefix("bulk-promote/") {
+        let sent: Value = serde_json::from_str(body).unwrap_or_default();
+        if !sent["confirmation"].is_null() {
+            return None;
+        }
+        let id = sent["observationIds"][0].as_str().unwrap_or_default();
+        return Some(match (step, id) {
+            ("preview", "obs_blocked") => Json(json!({ "matched": 1, "eligible": 1, "previewToken": "tok_one", "validation": {
+                "diagnostics": [{ "observationId": id, "code": "missing-category", "path": "category",
+                    "diagnosticText": "The card has no category yet.", "blocking": true }] } }))
+            .into_response(),
+            ("preview", _) => {
+                Json(json!({ "matched": 1, "eligible": 1, "previewToken": "tok_one", "validation": { "diagnostics": [] } }))
+                    .into_response()
+            }
+            ("jobs", "obs_held") => {
+                refusal(StatusCode::FORBIDDEN, "catalog_integration_rollout_denied", "Promotion is paused for this provider.")
+            }
+            ("jobs", _) if sent["previewToken"] == json!("tok_one") => queued("job_queued"),
+            _ => return None,
+        });
+    }
+    if let Some(job @ ("job_queued" | "job_failed" | "job_promoted" | "job_late" | "job_merge")) = rest.strip_prefix("bulk-jobs/")
+    {
+        let (status, came_to, reason) = match job {
+            "job_queued" => ("queued", None, Value::Null),
+            "job_failed" | "job_late" => ("completed", Some("failed"), json!("The card has no category.")),
+            // A merge candidate's job names candidates.
+            "job_merge" => {
+                let outcomes = json!([{ "candidateId": "cand_1", "status": "promoted", "reason": null }]);
+                let job = json!({ "jobId": job, "status": "completed", "candidateIds": ["cand_1"],
+                    "result": { "requested": 1, "outcomes": outcomes }, "errorMessage": null });
+                return Some(Json(job).into_response());
+            }
+            _ => ("completed", Some("promoted"), Value::Null),
+        };
+        let id = if job == "job_late" { "obs_done" } else { "obs_product" };
+        let outcome = came_to.map(|came_to| json!({ "observationId": id, "status": came_to, "reason": reason }));
+        let result = outcome.map(|outcome| json!({ "requested": 1, "outcomes": [outcome] }));
+        let job = json!({ "jobId": job, "status": status, "observationIds": [id], "result": result, "errorMessage": null });
+        return Some(Json(job).into_response());
+    }
     let (id, action) = rest.split_once('/').map_or((rest, None), |(id, action)| (id, Some(action)));
     let status = match id {
-        "obs_card" | "obs_held" | "obs_set" => "observed",
+        "obs_card" | "obs_held" | "obs_set" | "obs_blocked" => "observed",
         "obs_product" => "changed",
         "obs_done" => "promoted",
         "obs_down" if *method == Method::GET => return Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
@@ -3451,10 +3522,7 @@ fn observation_api(method: &Method, rest: &str, _body: &str) -> Option<Response>
     };
     Some(match (method, action) {
         (&Method::GET, None) => Json(observation(id, status)).into_response(),
-        (&Method::POST, Some("promote")) if id == "obs_held" => {
-            refusal(StatusCode::FORBIDDEN, "catalog_integration_rollout_denied", "Promotion is paused for this provider.")
-        }
-        (&Method::POST, Some("promote" | "reject")) => Json(json!({ "observation_id": id })).into_response(),
+        (&Method::POST, Some("reject")) => Json(json!({ "observation_id": id })).into_response(),
         _ => return None,
     })
 }
@@ -7559,15 +7627,21 @@ async fn a_review_posts_the_api_its_body_and_a_refusal_is_the_forms_message() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(to.starts_with("/catalog/source-observations/obs_card?") && to.contains("done=rejected"), "{to}");
-    let (status, _, _) =
+    let (status, headers, _) =
         pilot.send(post_as("staff", "/catalog/source-observations/obs_product", "action=promote&status=changed", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("/catalog/source-observations/obs_product?") && to.contains("job=job_queued"), "{to}");
     let writes = pilot.catalog_writes();
-    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert_eq!(writes.len(), 3, "{writes:?}");
     assert_eq!(writes[0].path, "/api/catalog/source-observations/obs_card/reject");
     assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(), json!({ "reason": "Rejected during review." }));
-    assert_eq!(writes[1].path, "/api/catalog/source-observations/obs_product/promote");
-    assert_eq!(serde_json::from_str::<Value>(&writes[1].body).unwrap(), json!({ "promoteAsDraft": false }));
+    assert_eq!(writes[1].path, "/api/catalog/source-observations/bulk-promote/preview");
+    let mut one = json!({ "observationIds": ["obs_product"], "promoteAsDraft": false });
+    assert_eq!(serde_json::from_str::<Value>(&writes[1].body).unwrap(), one);
+    assert_eq!(writes[2].path, "/api/catalog/source-observations/bulk-promote/jobs");
+    one["previewToken"] = json!("tok_one");
+    assert_eq!(serde_json::from_str::<Value>(&writes[2].body).unwrap(), one);
 
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_card?done=rejected", Some("staff"))).await;
     assert!(html.contains("Source observation rejected"), "the toast: {html}");
@@ -7590,12 +7664,50 @@ async fn a_review_posts_the_api_its_body_and_a_refusal_is_the_forms_message() {
     );
 
     let before = pilot.catalog_writes().len();
+    let (status, _, html) =
+        pilot.send(post_as("staff", "/catalog/source-observations/obs_blocked", "action=promote&status=observed", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("The card has no category yet."), "what the preview says stands in the way: {html}");
+    assert_eq!(pilot.catalog_writes().len(), before + 1, "a preview only: no job is started");
+
+    let before = pilot.catalog_writes().len();
     let (status, _, _) =
         pilot.send(post_as("catalog-viewer", "/catalog/source-observations/obs_card", "action=promote", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "catalog.manage is needed");
     let (status, _, _) = pilot.send(post_as("staff", "/catalog/source-observations/obs_card", "action=archive", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "an action the form does not offer");
     assert_eq!(pilot.catalog_writes().len(), before);
+}
+
+#[tokio::test]
+async fn an_observation_says_how_the_job_that_promotes_it_stands() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str, job: &str| format!("/catalog/source-observations/{id}?job={job}");
+    let promote = r#"value="promote""#;
+
+    let (status, _, html) = pilot.send(get(&at("obs_product", "job_queued"), Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("This observation is being promoted.") && !html.contains(promote), "no second one meanwhile: {html}");
+    assert!(html.contains(r#"href="/catalog/source-observations/obs_product?job=job_queued""#), "a way to look again: {html}");
+
+    let (_, _, html) = pilot.send(get(&at("obs_product", "job_failed"), Some("staff"))).await;
+    assert!(html.contains("This observation was not promoted") && html.contains("The card has no category."), "{html}");
+    assert!(html.contains(promote), "it can be tried again: {html}");
+
+    let (_, _, html) = pilot.send(get(&at("obs_product", "job_promoted"), Some("staff"))).await;
+    assert!(html.contains("Source observation promoted") && !html.contains(promote), "{html}");
+
+    // It failed, and another job has promoted the observation since.
+    let (_, _, html) = pilot.send(get(&at("obs_done", "job_late"), Some("staff"))).await;
+    assert!(!html.contains("This observation was not promoted") && !html.contains(promote), "{html}");
+
+    // A job of another observation, one the API does not tell this viewer, and a merge candidate's.
+    for job in ["job_failed", "job_unknown", "job_merge"] {
+        let id = "obs_card";
+        let (status, _, html) = pilot.send(get(&at(id, job), Some("staff"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(!html.contains("This observation") && html.contains(promote), "{html}");
+    }
 }
 
 // Projection Operations (/platform/projections).
@@ -8553,7 +8665,15 @@ async fn an_access_records_address_opens_the_team_tab_with_that_records_detail()
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&user=usr_2", Some("access-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    for words in ["<code>usr_2</code>", "Update Profile", r#"value="suspend-user""#] {
+    // Any sign-in method can be disabled, also one that is not on the record.
+    for words in [
+        "<code>usr_2</code>",
+        "Update Profile",
+        r#"value="suspend-user""#,
+        r#"<option value="magic-link">"#,
+        r#"name="intent" value="disable-user-auth-method" class="#,
+        "they stay locked out until you enable it",
+    ] {
         assert!(html.contains(words), "the user's card: {words}: {html}");
     }
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team&membership=mem_1", Some("access-admin"))).await;
@@ -9863,6 +9983,13 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
     assert!(back.contains("The seller has until May 22, 2099") && back.contains(release) && !back.contains(record), "{back}");
     let disputed = sheet("req_return_disputed").await;
     assert!(disputed.contains("reported a problem with the item on May 20, 2026") && disputed.contains(release), "{disputed}");
+    assert!(disputed.contains("If you decide against a refund, the item is still the buyer’s"), "{disputed}");
+    // Support decided against a refund: the item goes back, and there is nothing left to release.
+    let declined = sheet("req_return_declined").await;
+    assert!(declined.contains("Support decided against a refund. The item is still the buyer’s"), "{declined}");
+    assert!(declined.contains("If the seller won’t send it back, look at the refund again."), "{declined}");
+    assert!(!declined.contains(release) && !declined.contains(record), "{declined}");
+    assert!(!declined.contains("waits until you act") && !declined.contains("goes out within minutes"), "{declined}");
     let waits = sheet("req_return_waits").await;
     assert!(waits.contains(record) && !waits.contains(release), "{waits}");
     assert!(waits.contains("a day more than five days ago releases the refund soon after you save"), "{waits}");
@@ -13212,7 +13339,7 @@ fn daily_command(method: &Method, path: &str, body: &str) -> Option<Response> {
             let token = if sent["promoteAsDraft"] == json!(true) { "tok_draft" } else { "tok_1" };
             Json(json!({ "previewToken": token, "matched": 1, "eligible": 1 })).into_response()
         }
-        "/bulk-promote/jobs" => {
+        "/bulk-promote/jobs" if sent["confirmation"].is_object() => {
             let draft = sent["promoteAsDraft"] == json!(true);
             match sent["previewToken"].as_str() {
                 Some("tok_1") if !draft => queued("job_p1"),

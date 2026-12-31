@@ -31,6 +31,7 @@ pub static CONTEXTS: &[&Context] = &[
     &agent_tools::CONTEXT,
     &chase_sets_auth_api::CONTEXT,
     &chase_sets_catalog_api::CONTEXT,
+    &chase_sets_catalog_promotions_api::CONTEXT,
     &chase_sets_channels_api::CONTEXT,
     &chase_sets_checkout_api::CONTEXT,
     &chase_sets_collections_api::CONTEXT,

@@ -4,7 +4,7 @@
 //! lock, and the same wake hint. The payload text is `JSON.stringify` of the
 //! same value; object key order may differ, which neither its length nor a
 //! reader that parses it can observe.
-use super::{Error, Handler, row::iso_millis};
+use super::{Error, Handler, handler::rejection, row::iso_millis};
 use crate::js;
 use bytes::BytesMut;
 use chrono::{DateTime, Duration, Utc};
@@ -129,11 +129,23 @@ pub async fn record_with(
     let bytes = i32::try_from(payload.len()).map_err(|_| Error::Handler)?;
     let topics_json = Value::from(topics.clone()).to_string();
 
+    let signal = wake_signal(context, input.projection_name, &topics);
     let lock = handler.prepare(LOCK).await?;
-    handler.execute(&lock, &[&APPEND_LOCK]).await?;
     let upsert = handler.prepare(UPSERT).await?;
-    let rows = handler
-        .query(
+    let clear_topics = handler.prepare(CLEAR_TOPICS).await?;
+    let clear_heads = handler.prepare(CLEAR_HEADS).await?;
+    let add_topics = handler.prepare(ADD_TOPICS).await?;
+    let heads = handler.prepare(ADVANCE_HEADS).await?;
+    let notify = handler.prepare(NOTIFY).await?;
+
+    // Each group of statements is sent at once and in this order, which PostgreSQL keeps:
+    // the row is written only after the lock is held, by a statement that sees everything
+    // stored before. After one that fails, PostgreSQL refuses the rest.
+    let client = handler.sending().await?;
+    let (locked, rows) = tokio::join!(
+        biased;
+        async { client.execute(&lock, &[&APPEND_LOCK]).await },
+        async { client.query(
             &upsert,
             &[
                 &input.source_global_position,
@@ -147,33 +159,33 @@ pub async fn record_with(
                 &context,
                 &bytes,
             ],
-        )
-        .await?;
+        ).await },
+    );
+    locked.map_err(rejection)?;
+    let rows = rows.map_err(rejection)?;
     let [row] = rows.as_slice() else {
         return Err(Error::State);
     };
     let outbox: i64 = row.try_get(0).map_err(|_| Error::State)?;
-    for (sql, with_topics) in [
-        (CLEAR_TOPICS, false),
-        (CLEAR_HEADS, true),
-        (ADD_TOPICS, true),
-    ] {
-        let stmt = handler.prepare(sql).await?;
-        if with_topics {
-            handler.execute(&stmt, &[&outbox, &topics]).await?;
-        } else {
-            handler.execute(&stmt, &[&outbox]).await?;
-        }
-    }
-    let heads = handler.prepare(ADVANCE_HEADS).await?;
-    handler
-        .execute(&heads, &[&outbox, &topics, &Text(input.recorded_at)])
-        .await?;
-    // A wake hint only. The incumbent skips one it cannot serialize within
-    // its limit and never lets the hint abort the outbox write.
-    if let Some(signal) = wake_signal(context, input.projection_name, &topics) {
-        let notify = handler.prepare(NOTIFY).await?;
-        handler.query(&notify, &[&NOTIFY_CHANNEL, &signal]).await?;
+
+    let client = handler.sending().await?;
+    let (cleared, dropped, added, advanced, notified) = tokio::join!(
+        biased;
+        async { client.execute(&clear_topics, &[&outbox]).await },
+        async { client.execute(&clear_heads, &[&outbox, &topics]).await },
+        async { client.execute(&add_topics, &[&outbox, &topics]).await },
+        async { client.execute(&heads, &[&outbox, &topics, &Text(input.recorded_at)]).await },
+        // A wake hint only. The incumbent skips one it cannot serialize within
+        // its limit and never lets the hint abort the outbox write.
+        async {
+            match &signal {
+                Some(signal) => client.execute(&notify, &[&NOTIFY_CHANNEL, signal]).await,
+                None => Ok(0),
+            }
+        },
+    );
+    for done in [cleared, dropped, added, advanced, notified] {
+        done.map_err(rejection)?;
     }
     Ok(())
 }

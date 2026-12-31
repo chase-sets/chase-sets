@@ -203,7 +203,6 @@ export function importJobsFor(
         { ...routeContext, jobId: job.jobId, importScope: job.importScope ?? routeContext.importScope },
         "audit-evidence",
       ),
-      observationLinks: [sourceObservationReviewHrefFor(routeContext, unitKey, job, matchingScope)],
       result: jobResultFor(routeContext, job),
       blockers: [...blockers],
     };

@@ -128,8 +128,14 @@ const NOTIFICATIONS_FULFILLMENT_TARGET = {
   eventTypes: ["fulfillment.shipment.dispatched", "fulfillment.shipment.delivered"],
 } as const;
 
-// Two reactions that a read waits for without declaring it, each with the group that shows what it did.
-const SHOWN_BY = { "reserve-outcome": "payment-orders", "payment-capture": "order-page" } as const;
+// Three reactions that a read waits for without declaring it, each with the group that shows what it did.
+const SHOWN_BY = {
+  "order-reserve": "reserve-outcome",
+  "reserve-outcome": "payment-orders",
+  "payment-capture": "order-page",
+} as const;
+// What a changed stock or price goes through until it is queued for a sales channel.
+const SENT_TO_CHANNELS = ["channel-stock", "channel-listing", "desired-state"] as const;
 
 describe("platform worker projection wake interest graph", () => {
   it("gives the native groups that reads wait for their first turns before the others", () => {
@@ -160,8 +166,11 @@ describe("platform worker projection wake interest graph", () => {
     const first = new Set(critical.flat());
     const other = awaited(waits).filter((name) => !first.has(name));
     expect(other.length).toBeGreaterThan(0);
-    // The routes' own order, then each group where it is listed.
-    expect(order).toEqual([...first, ...other, ...names.filter((name) => !first.has(name) && !other.includes(name))]);
+    // The routes' own order, then each group where it is listed, but for those that a sales channel waits for.
+    const sent = new Set<NativeSharedGroupName>(SENT_TO_CHANNELS);
+    expect([...first, ...other].filter((name) => sent.has(name))).toEqual([]);
+    const rest = names.filter((name) => !first.has(name) && !other.includes(name) && !sent.has(name));
+    expect(order).toEqual([...first, ...other, ...SENT_TO_CHANNELS, ...rest]);
     expect(first).toContain("cart");
     expect(first).toContain("checkout-session");
   });
@@ -181,10 +190,34 @@ describe("platform worker projection wake interest graph", () => {
         "allocation",
       ]);
     }
-    // They move no other group, and a worker that lists neither keeps its order.
+    // Also while the step between is not on this host.
+    const without = order(names.filter((name) => name !== "reserve-outcome"));
+    expect(without[without.indexOf("payment-orders") - 1]).toBe("order-reserve");
+    // They move no other group, and a worker that lists none of them keeps its order.
     const others = names.filter((name) => !(name in SHOWN_BY));
     expect(all).toHaveLength(names.length);
     expect(all.filter((name) => !(name in SHOWN_BY))).toEqual(order(others));
+  });
+
+  it("lets no group that a sales channel waits for go before one that a read waits for", () => {
+    const { projectionGroups } = createPlatformWorkerHost();
+    const order = (names: readonly NativeSharedGroupName[]) =>
+      readsFirst(names, projectionGroups, workerContextRegistry);
+    const all = order(Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]);
+    const sent = new Set<NativeSharedGroupName>(SENT_TO_CHANNELS);
+    // Cart, checkout and the orders have their first turns where they have them without these.
+    expect(all.indexOf("channel-stock")).toBeGreaterThan(all.indexOf("order-page"));
+    const others = all.filter((name) => !sent.has(name));
+    expect(order(others)).toEqual(others);
+    expect(others.slice(0, all.indexOf("channel-stock"))).toEqual(all.slice(0, all.indexOf("channel-stock")));
+    // A worker that hosts only some of them, listed in any order.
+    expect(order(["allocation", "desired-state", "channel-listing", "payment-orders", "cart"])).toEqual([
+      "cart",
+      "payment-orders",
+      "channel-listing",
+      "desired-state",
+      "allocation",
+    ]);
   });
 
   it("starts every native group, whatever the reads declare", () => {

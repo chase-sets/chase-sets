@@ -1,4 +1,8 @@
-import type { ResolvedActor, ResolvedActorCapabilityAssignment } from "@chase-sets/auth-context";
+import {
+  GUEST_CHECKOUT_SESSION_ID_PREFIX,
+  type ResolvedActor,
+  type ResolvedActorCapabilityAssignment,
+} from "@chase-sets/auth-context";
 import type { SupportRequestState } from "./domain";
 
 export type EvidenceAccessAction =
@@ -37,9 +41,19 @@ function isStaff(action: EvidenceAccessAction, actor: ResolvedActor): boolean {
   return actor.permissions.includes(`support.platform.${verb}`);
 }
 
-/** Whether a staff action is refused whatever the case says, so that the case need not be read. */
-export function isRefusedForAnyCase(action: EvidenceAccessAction, actor: ResolvedActor | null): boolean {
-  return STAFF_ACTIONS.has(action) && (!actor || !isStaff(action, actor));
+/**
+ * Whether an attempt is recorded in the case's access audit, allowed or refused. Only a case that was found has an
+ * audit, and only a known caller is recorded there. Anyone can start a guest checkout, so a guest is known only on a
+ * case of the account their checkout proves.
+ */
+export function isRecordedEvidenceAccess(
+  actor: ResolvedActor | null,
+  state: Pick<SupportRequestState, "supportRequestId" | "buyerAccountId" | "sellerAccountId">,
+): actor is ResolvedActor {
+  if (!actor || !state.supportRequestId) return false;
+  const guest =
+    actor.sessionProvenance === "guest-checkout" || actor.sessionId.startsWith(GUEST_CHECKOUT_SESSION_ID_PREFIX);
+  return !guest || actor.accountId === state.buyerAccountId || actor.accountId === state.sellerAccountId;
 }
 
 export function decideEvidenceAccess(
