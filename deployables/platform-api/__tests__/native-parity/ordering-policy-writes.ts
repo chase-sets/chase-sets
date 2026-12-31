@@ -545,7 +545,7 @@ export async function activations(bench: Bench) {
     const next = await make(bench, `one for a host that dies ${name}`, letters(name));
     await bench.sync();
     const ask = next.act("activate", { activationReason: name });
-    await strike(bench, name, ask("native"), caught(activated), isStored, context);
+    await strike(bench, context, name, ask("native"), caught(activated), isStored);
     if (isStored) await compare.alone(`the other side ${name}`, "typescript", ask("typescript"), "front", 200);
     await align(bench);
     await are(`what was left ${name}`, isStored ? "retired,activated" : "activated,created", now, next);
