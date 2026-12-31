@@ -1,4 +1,5 @@
-//! One Offer beside the seller's best Listing for it: `getCheckoutSellOfferMatch`.
+//! Offers beside the seller's best Listing for each: `getCheckoutSellOfferMatch` and
+//! `listCheckoutSellOfferMatches`.
 
 use crate::{Row, listed_options, whole};
 use chase_sets_api_mounts::{
@@ -6,6 +7,8 @@ use chase_sets_api_mounts::{
     rows::{Bind, all, unread},
 };
 use chase_sets_event_store::Pool;
+use chase_sets_projection_runner::js;
+use std::sync::LazyLock;
 
 pub(crate) const MATCH: &str = "\
 SELECT
@@ -92,6 +95,29 @@ WHERE offer.offer_id = $2
     WHERE standing.account_id = offer.buyer_account_id AND standing.offers_away
   )";
 
+/// What only one Offer is asked for with.
+const ONE: &str = "offer.offer_id = $2\n  AND ";
+
+/// The same for every Offer that the stock of a Listing is enough for, among those for some products.
+pub(crate) static MATCHES: LazyLock<String> = LazyLock::new(|| {
+    let mut asked = MATCH.replacen(ONE, "", 1);
+    asked.push_str(
+        "
+  AND offer.product_id = ANY($2::text[])
+  AND NOT (offer.offer_id = ANY($3::text[]))
+  AND matched_listing.listing_visible_quantity >= offer.quantity_requested
+ORDER BY
+  offer_to_listing_price_bps DESC,
+  offer.price_currency_code ASC,
+  offer.price_amount DESC,
+  offer.quantity_requested DESC,
+  offer.created_at ASC,
+  offer.offer_id ASC
+LIMIT $4",
+    );
+    asked
+});
+
 pub(crate) const NOT_FOUND: &str = "Offer match not found.";
 
 pub async fn read(db: &Pool, seller: &str, offer: &str) -> Result<Answer, Failed> {
@@ -102,6 +128,39 @@ pub async fn read(db: &Pool, seller: &str, offer: &str) -> Result<Answer, Failed
 pub(crate) async fn found(db: &Pool, seller: &str, offer: &str) -> Result<Option<Row>, Failed> {
     let rows = all(db, MATCH, &[Bind::Text(seller), Bind::Text(offer)]).await?;
     rows.into_iter().next().map(mapped).transpose()
+}
+
+/// The Offers for these products but for those left out, at most so many.
+pub(crate) async fn list(
+    db: &Pool,
+    seller: &str,
+    products: &[&str],
+    without: &[&str],
+    most: i64,
+) -> Result<Vec<Row>, Failed> {
+    let (products, without) = (trimmed(products), trimmed(without));
+    if products.is_empty() {
+        return Ok(Vec::new());
+    }
+    let binds = [
+        Bind::Text(seller),
+        Bind::Texts(&products),
+        Bind::Texts(&without),
+        Bind::Whole(most),
+    ];
+    let rows = all(db, &MATCHES, &binds).await?;
+    rows.into_iter().map(mapped).collect()
+}
+
+/// Each id once.
+fn trimmed<'a>(ids: &[&'a str]) -> Vec<&'a str> {
+    let mut known = Vec::new();
+    for id in ids.iter().map(|id| js::trim(id)) {
+        if !id.is_empty() && !known.contains(&id) {
+            known.push(id);
+        }
+    }
+    known
 }
 
 /// `mapOfferMatch`. Only an Offer that can still be accepted is read at all.
@@ -118,6 +177,13 @@ fn mapped(mut row: Row) -> Result<Row, Failed> {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn many_offers_are_asked_for_as_one_is() {
+        assert_eq!(MATCH.matches(ONE).count(), 1);
+        assert_eq!(MATCHES.matches("$2").count(), 1);
+        assert_eq!(trimmed(&[" a ", "", "b", "a", " "]), ["a", "b"]);
+    }
 
     #[test]
     fn an_offer_can_be_filled_by_what_is_there() {

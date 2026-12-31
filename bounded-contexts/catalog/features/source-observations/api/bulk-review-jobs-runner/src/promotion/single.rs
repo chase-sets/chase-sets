@@ -83,6 +83,15 @@ pub struct Planned {
     told: Value,
 }
 
+/// What a record, its profile or its mapping lacks for a plan:
+/// `CatalogProviderPromotionCommandPlanDiagnostic`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lack {
+    pub code: &'static str,
+    pub path: String,
+    pub words: String,
+}
+
 /// Where the value of a field comes from.
 #[derive(Clone, Copy)]
 enum Of {
@@ -135,62 +144,97 @@ impl Wanted<'_> {
         })
     }
 
+    /// That nothing is lacking.
+    pub(super) fn check(&self) -> Result<(), Refusal> {
+        let lacks = self.lacks();
+        if lacks.is_empty() {
+            return Ok(());
+        }
+        let words: Vec<String> = lacks.into_iter().map(|lack| lack.words).collect();
+        Err(Refusal::plain(words.join(" ")))
+    }
+
     /// `promotionDiagnostics`, but for the set or expansion: a promotion has it or does not come
     /// this far.
-    pub(super) fn check(&self) -> Result<(), Refusal> {
+    pub(super) fn lacks(&self) -> Vec<Lack> {
         let mut told = Vec::new();
         let (kind, mapped) = (self.kind(), self.version.kind());
         if !self.version.makes_items() {
             let name = text(&self.version.profile, "displayName").unwrap_or_default();
-            told.push(format!(
-                "{name} does not declare Catalog Item promotion capability."
-            ));
+            told.push(Lack {
+                code: "missing-promotion-capability",
+                path: "profile.capabilities".into(),
+                words: format!("{name} does not declare Catalog Item promotion capability."),
+            });
         }
         if mapped != kind {
-            told.push(format!("Catalog promotion planning cannot use profile kind '{mapped}' for normalized kind '{kind}'."));
+            told.push(Lack {
+                code: "unsupported-profile-mapping-kind",
+                path: "profile.normalizedObservationMapping.kind".into(),
+                words: format!("Catalog promotion planning cannot use profile kind '{mapped}' for normalized kind '{kind}'."),
+            });
         }
         let (owner, needs) = needs(kind);
         for need in needs {
-            told.extend(match *need {
+            let (is_there, path, wants) = match *need {
                 Must::Text(name) => {
+                    let path = format!("normalized.{name}");
                     let is_said = text(self.facts, name).is_some_and(|said| !blank(said));
-                    (!is_said).then(|| format!("{owner} promotion requires a non-empty normalized field at 'normalized.{name}'."))
+                    let wants = format!("a non-empty normalized field at '{path}'");
+                    (is_said, path, wants)
                 }
                 Must::Number(name) => {
+                    let path = format!("normalized.{name}");
                     let is_said = self.facts.get(name).is_some_and(Value::is_number);
-                    (!is_said).then(|| format!("{owner} promotion requires a finite normalized number at 'normalized.{name}'."))
+                    let wants = format!("a finite normalized number at '{path}'");
+                    (is_said, path, wants)
                 }
                 Must::Field(name) => {
                     let is_mapped = text(&self.mapping.fields, name).is_some();
-                    (!is_mapped)
-                        .then(|| format!("{owner} promotion requires this Catalog field mapping."))
+                    let wants = "this Catalog field mapping".to_owned();
+                    (is_mapped, format!("catalog.fieldIds.{name}"), wants)
                 }
-            });
+            };
+            if !is_there {
+                told.push(Lack {
+                    code: "missing-normalized-field",
+                    path,
+                    words: format!("{owner} promotion requires {wants}."),
+                });
+            }
         }
-        for line in contents(self.facts).into_iter().flatten() {
-            let of_type = chosen(line, "contentTypeId", "candidateContentTypeIds");
-            told.extend(of_type.err().map(|many| {
-                let words = match many {
-                    false => "Product Contents promotion requires a configured Product Content Type for each line.",
-                    true => "Product Contents promotion found multiple possible Product Content Types; review must choose one before writing Product Contents.",
-                };
-                words.to_owned()
+        for (at, line) in contents(self.facts).into_iter().flatten().enumerate() {
+            let path = |member| format!("normalized.productContentsPromotion.lines.{at}.{member}");
+            let candidates = "candidateContentTypeIds";
+            told.extend(chosen(line, "contentTypeId", candidates).err().map(|many| match many {
+                false => Lack {
+                    code: "missing-product-contents-content-type",
+                    path: path("contentTypeId"),
+                    words: "Product Contents promotion requires a configured Product Content Type for each line.".into(),
+                },
+                true => Lack {
+                    code: "ambiguous-product-contents-content-type",
+                    path: path(candidates),
+                    words: "Product Contents promotion found multiple possible Product Content Types; review must choose one before writing Product Contents.".into(),
+                },
             }));
-            let of_item = chosen(line, "containedCatalogItemId", "candidateCatalogItemIds");
-            told.extend(of_item.err().map(|many| {
-                let words = match many {
-                    false => "Product Contents promotion requires one reviewed contained Catalog Item target for each line.",
-                    true => "Product Contents promotion found multiple possible contained Catalog Item targets; review must choose one before writing Product Contents.",
+            let candidates = "candidateCatalogItemIds";
+            told.extend(chosen(line, "containedCatalogItemId", candidates).err().map(|many| {
+                let (code, words) = match many {
+                    false => (
+                        "missing-product-contents-target",
+                        "Product Contents promotion requires one reviewed contained Catalog Item target for each line.",
+                    ),
+                    true => (
+                        "ambiguous-product-contents-target",
+                        "Product Contents promotion found multiple possible contained Catalog Item targets; review must choose one before writing Product Contents.",
+                    ),
                 };
-                words.to_owned()
+                Lack { code, path: path(candidates), words: words.into() }
             }));
         }
-        match told.is_empty() {
-            true => Ok(()),
-            false => Err(Refusal::plain(told.join(" "))),
-        }
+        told
     }
-
     /// `commandsForNormalizedKind`
     fn commands(&self, language: &str) -> Result<Vec<Value>, Refusal> {
         let facts = self.facts;
@@ -416,6 +460,18 @@ impl Draft {
     /// What its Item will be called by.
     pub fn named(&self, current: &Item) -> Result<Named, Refusal> {
         plan::named(self.mode, &self.item, &self.commands, current)
+    }
+
+    /// The same for an Item as its row has it. None for one that is still to be made.
+    pub fn named_over(&self, current: Option<Named>) -> Result<Named, Refusal> {
+        let current = current.unwrap_or_else(|| plan::unnamed(&self.item));
+        plan::after(current, &self.commands)
+    }
+
+    /// Whether the Item would be shown to buyers by this plan.
+    pub fn publishes(&self) -> bool {
+        let mut kinds = self.commands.iter().map(|command| &command["type"]);
+        kinds.any(|kind| kind == "PublishCatalogItem")
     }
 
     /// The plan, once it is known what its Item will be called. An Item whose name lacks something

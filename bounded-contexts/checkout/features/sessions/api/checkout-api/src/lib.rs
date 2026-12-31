@@ -1,7 +1,7 @@
 //! What Checkout answers of a checkout, most of it from its own tables and streams alone: a cart and
-//! whether it can be bought, a checkout session, a Sell List and what a seller needs to confirm it, what a
-//! buyer's payment came to, what became of a command, and what support finds under a reference. For the platform API's native host. README.md lists them
-//! and the database access they need.
+//! whether it can be bought, a checkout session, a Sell List, what it comes to and what a seller needs to
+//! confirm it, what a buyer's payment came to, what became of a command, and what support finds under a
+//! reference. For the platform API's native host. README.md lists them and the database access they need.
 
 mod attempts;
 mod cart;
@@ -15,12 +15,15 @@ mod incumbent_tests;
 mod list_change;
 mod list_confirmation;
 mod list_lines;
+mod list_review;
+mod list_screen;
 mod offer_match;
 mod others;
 mod payments;
 mod readiness;
 mod routes;
 mod sell_list;
+mod session_address;
 mod session_cancel;
 mod session_change;
 mod session_entry;

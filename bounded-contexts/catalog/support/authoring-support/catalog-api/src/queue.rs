@@ -79,7 +79,8 @@ pub struct Queued<'a> {
     pub payload: Value,
     /// How many records it is about.
     pub total: usize,
-    pub units: Option<Units<'a>>,
+    /// One for each kind of unit it has.
+    pub units: Vec<Units<'a>>,
 }
 
 /// The work of a job, a unit for each record.
@@ -116,6 +117,21 @@ impl Lane {
         trace: Option<&Trace>,
         queued: &Queued<'_>,
     ) -> Result<Value, Stop> {
+        // Dropped before its end, a transaction leaves nothing behind.
+        let Open(mut db) = Open::begin(db).await?;
+        let told = self.add_in(&mut db, caller, trace, queued).await?;
+        db.commit().await?;
+        Ok(told)
+    }
+
+    /// The same in the transaction that `db` has open.
+    pub async fn add_in(
+        &self,
+        db: &mut Session,
+        caller: &Caller,
+        trace: Option<&Trace>,
+        queued: &Queued<'_>,
+    ) -> Result<Value, Stop> {
         let id = create_id("job");
         let progress = json!({
             "phase": "queued",
@@ -129,8 +145,6 @@ impl Lane {
             js::stringify(&progress),
             js::stringify(&context(caller, trace)),
         ];
-        // Dropped before its end, a transaction leaves nothing behind.
-        let Open(mut db) = Open::begin(db).await?;
         let job: [Param<'_>; 5] = [
             (&id, Type::TEXT),
             (&queued.kind, Type::TEXT),
@@ -139,9 +153,9 @@ impl Lane {
             (&kept[2], Type::TEXT),
         ];
         let stored = db.query(self.job, &job).await?;
-        let told = self.announced(&mut db, &id, &stored, caller).await?;
+        let told = self.announced(db, &id, &stored, caller).await?;
         let told = told.ok_or_else(unread)?;
-        if let Some(units) = queued.units.as_ref().filter(|units| !units.ids.is_empty()) {
+        for units in queued.units.iter().filter(|units| !units.ids.is_empty()) {
             let rest = js::stringify(&units.rest);
             let units: [Param<'_>; 5] = [
                 (&id, Type::TEXT),
@@ -152,7 +166,6 @@ impl Lane {
             ];
             db.execute(self.units, &units).await?;
         }
-        db.commit().await?;
         Ok(told)
     }
 
@@ -242,15 +255,16 @@ pub async fn add(
     trace: Option<&Trace>,
     work: &Work,
 ) -> Result<Answer, Stop> {
+    let units = (work.done == Done::Each).then(|| Units {
+        ids: &work.ids,
+        member: "itemId",
+        rest: json!({}),
+    });
     let queued = Queued {
         kind: &work.kind,
         payload: work.payload(),
         total: work.ids.len(),
-        units: (work.done == Done::Each).then(|| Units {
-            ids: &work.ids,
-            member: "itemId",
-            rest: json!({}),
-        }),
+        units: units.into_iter().collect(),
     };
     let told = AUTHORING.add(db, caller, trace, &queued).await?;
     Ok(Answer::new(StatusCode::ACCEPTED, told))

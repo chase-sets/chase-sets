@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { matchedRoutes } from "hono/route";
 import { createChaseSetsSalesReader } from "./chase-sets-sales";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
 import {
@@ -861,7 +862,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   const platformActorAnonymousRoutes = resolvePlatformActorAnonymousRoutes(runtime);
 
   app.onError(errorHandler);
-  app.use("*", createHonoObservabilityMiddleware());
+  app.use("*", createHonoObservabilityMiddleware(matchedRoutes));
   app.use("/api/channels/staff/*", createReceiptLookupActorMiddleware(options.receiptLookupActor));
   const connectorChannels = runtime.services.channels;
   if (isChannelsServices(connectorChannels)) app.use("/api/channels/*", connectorAuditMiddleware(connectorChannels.db));

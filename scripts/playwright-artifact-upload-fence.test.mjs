@@ -239,7 +239,6 @@ runs:
     );
     expect(uploads.map(({ paths }) => paths)).toEqual([
       ["artifacts/catalog-admin-origin-generate/receipt.json"],
-      ["artifacts/catalog-scale-probe/preview.json"],
       ["artifacts/catalog-whole-game-rehearsal/receipt.json"],
       ["artifacts/catalog-count-lifecycle/receipt.json"],
       ["artifacts/catalog-scrydex-coordinate-preview/receipt.json"],

@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     catalog::{
-        api::{AliasCandidate, AliasReview, Coverage, CoverageRow, ReviewJob},
+        api::{AliasCandidate, AliasReview, Coverage, CoverageRow, PromotionRun, PromotionStatus, ReviewJob},
         attention::ACCEPT_ELIGIBLE,
         daily::{self, Daily, HOME, ImportJob, WorksetUnit, at, with_query},
         integrations::{HealthJob, HealthUnit, evidence_ref},
@@ -72,7 +72,7 @@ pub fn scope_page<'a>(
         <DetailPage p={p} list={&scopes} list_label={t.scopes_title()} name={&s.name}>
             <ScopePage>
                 <ScopeHeader t={t} p={p} screen={screen} refused={refused.as_deref()} />
-                <JourneyPart t={t} p={p} id={id} journey={&screen.journey} />
+                <JourneyPart t={t} p={p} screen={screen} />
                 <CoveragePart
                     t={t}
                     p={p}
@@ -329,10 +329,15 @@ fn blocked_candidates(id: &str) -> String {
 
 /// The journey (`CatalogScopeJourneyOverviewPanel`): where it is, what its candidates wait for,
 /// the counts, and each stage. A Catalog API of the release before does not count the candidates;
-/// the journey then says what it said there.
+/// the journey then says what it said there. While a promotion is queued or running, that leads:
+/// what else the journey is waits for it. How the last one ended is said until nothing waits.
 #[component(css = ScopePage)]
-fn JourneyPart<'a>(t: Cat, p: Pilot, id: &'a str, journey: &'a Journey) -> impl Render {
+fn JourneyPart<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen) -> impl Render {
+    let (id, journey) = (screen.scope.scope_record_id.as_str(), &screen.journey);
     let cards = journey.cards.unwrap_or_default();
+    let run = screen.promotion.as_ref();
+    let open = run.filter(|run| run.is_open());
+    let ended = run.filter(|run| !run.is_open() && !journey.complete);
     let (status, tone, banner, title, description) = match journey.condition {
         Condition::Empty => (
             t.scope_detail_journey_status_empty(),
@@ -395,8 +400,24 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, id: &'a str, journey: &'a Journey) -> impl 
             t.scope_detail_journey_banner_ready_description(),
         ),
     };
+    let partial = journey.condition == Condition::PartialFailure;
+    let (status, tone, banner, title, description) = match open.map(|run| run.status) {
+        None => (status, tone, banner, title, description),
+        Some(open) => {
+            let description = if partial { description } else { "" };
+            let (status, title) = if open == PromotionStatus::Queued {
+                (t.scope_detail_journey_status_promotion_queued(), t.scope_detail_journey_promotion_queued_title())
+            } else {
+                (t.scope_detail_journey_status_promotion_running(), t.scope_detail_journey_promotion_running_title())
+            };
+            (status, Tone::Info, Callout::INFO, title, description)
+        }
+    };
     let mut waiting = Vec::new();
-    if journey.complete {
+    if let Some(run) = open {
+        waiting.extend(promotion_progress(t, run));
+    }
+    if journey.complete && open.is_none() {
         waiting.push(t.scope_detail_journey_banner_complete_description(cards.promoted).to_string());
     }
     if cards.blocked > 0 {
@@ -405,9 +426,11 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, id: &'a str, journey: &'a Journey) -> impl 
     if cards.stale > 0 {
         waiting.push(t.scope_detail_journey_banner_stale_candidates(cards.stale).to_string());
     }
-    if cards.ready > 0 {
+    if cards.ready > 0 && open.is_none() {
         waiting.push(t.scope_detail_journey_banner_ready_candidates(cards.ready).to_string());
     }
+    waiting.extend(ended.into_iter().flat_map(|run| promotion_end(t, run)));
+    let job = open.or(ended).and_then(|run| promotion_job(t, run, screen.jobs.as_ref()));
     let blocked = (cards.blocked > 0).then(|| blocked_candidates(id));
     let stats = [
         (t.scope_detail_journey_stat_editions(), journey.editions),
@@ -432,15 +455,79 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, id: &'a str, journey: &'a Journey) -> impl 
                 if let Some(href) = &blocked {
                     <a class={Link} href={href}>{t.scope_detail_journey_banner_blocked_candidates_link()}</a>
                 }
+                if let Some((href, label)) = &job {
+                    <a class={Link} href={href}>{*label}</a>
+                }
             </div>
             <Counts items={&stats} />
             <ol class={Stages} aria-label={p.scope_stages()}>
                 for stage in &journey.stages {
-                    <StageItem t={t} p={p} stage={stage} journey={journey} />
+                    <StageItem t={t} p={p} stage={stage} journey={journey} open={open} />
                 }
             </ol>
         </section>
     }
+}
+
+/// What the banner says of a promotion that is queued or running: what runs before it, or how far it is.
+fn promotion_progress(t: Cat, run: &PromotionRun) -> Vec<String> {
+    let mut lines = Vec::new();
+    if run.status == PromotionStatus::Running {
+        let done = crate::text::cat::ScopeDetailJourneyPromotionRunningProgress { completed: run.completed, total: run.total };
+        lines.push(t.scope_detail_journey_promotion_running_progress(done).to_string());
+        if run.failed > 0 {
+            lines.push(t.scope_detail_journey_promotion_running_failed(run.failed).to_string());
+        }
+    } else if run.ahead > 0 {
+        lines.push(t.scope_detail_journey_promotion_queued_ahead(run.ahead).to_string());
+    } else {
+        lines.push(t.scope_detail_journey_promotion_queued_next().to_owned());
+    }
+    lines.push(t.scope_detail_journey_promotion_reload().to_owned());
+    if run.own_job_id.is_none() {
+        lines.push(t.scope_detail_journey_promotion_of_someone_else().to_owned());
+    }
+    lines
+}
+
+/// How the last promotion ended, when it left something: that it did not finish, and its failed candidates.
+fn promotion_end(t: Cat, run: &PromotionRun) -> Vec<String> {
+    use crate::text::cat::{ScopeDetailJourneyPromotionLastCancelled, ScopeDetailJourneyPromotionLastStopped};
+    let (completed, total) = (run.completed, run.total);
+    let mut lines = Vec::new();
+    if run.status == PromotionStatus::Cancelled {
+        let done = ScopeDetailJourneyPromotionLastCancelled { completed, total };
+        lines.push(t.scope_detail_journey_promotion_last_cancelled(done).to_string());
+    }
+    if run.status == PromotionStatus::Failed {
+        let done = ScopeDetailJourneyPromotionLastStopped { completed, total };
+        lines.push(t.scope_detail_journey_promotion_last_stopped(done).to_string());
+    }
+    if run.failed > 0 {
+        lines.push(t.scope_detail_journey_promotion_last_failures(run.failed).to_string());
+    }
+    lines
+}
+
+/// The link to the promotion in the page's job list, which only has the viewer's own jobs: the job while it is open or
+/// when it stopped early, and why its candidates failed.
+fn promotion_job(t: Cat, run: &PromotionRun, jobs: Option<&Jobs>) -> Option<(String, &'static str)> {
+    let own = run.own_job_id.as_deref()?;
+    let label = if run.is_open() || run.status == PromotionStatus::Failed {
+        t.scope_detail_journey_promotion_job_link()
+    } else if run.failed > 0 {
+        t.scope_detail_journey_promotion_last_failures_link()
+    } else {
+        return None;
+    };
+    let mut listed = jobs.into_iter().flat_map(|jobs| jobs.active.iter().chain(&jobs.failed).chain(&jobs.completed));
+    let href = if listed.any(|job| job.job_id == own) { format!("#{}", job_anchor(own)) } else { "#scope-jobs".to_owned() };
+    Some((href, label))
+}
+
+/// The id of a job's row.
+fn job_anchor(job_id: &str) -> String {
+    format!("review-job-{job_id}")
 }
 
 /// Counts, as `StatGrid` shows them: the kit's `Stats`.
@@ -455,14 +542,15 @@ fn Counts<'a>(items: &'a [(&'a str, usize)]) -> impl Render {
     }
 }
 
-/// What the candidate review step says: each kind of candidate that still waits, with its count.
-fn candidate_step(t: Cat, journey: &Journey) -> String {
+/// What the candidate review step says: each kind of candidate that still waits, with its count. A ready one does not
+/// while its scope is being promoted.
+fn candidate_step(t: Cat, journey: &Journey, promoting: bool) -> String {
     let cards = journey.cards.unwrap_or_default();
     let mut waits = Vec::new();
     if cards.blocked > 0 {
         waits.push(t.scope_detail_journey_stage_candidates_description_blocked(cards.blocked).to_string());
     }
-    if cards.ready > 0 {
+    if cards.ready > 0 && !promoting {
         waits.push(t.scope_detail_journey_stage_candidates_description_ready(cards.ready).to_string());
     }
     if cards.stale > 0 {
@@ -484,7 +572,7 @@ fn candidate_step(t: Cat, journey: &Journey) -> String {
 
 /// A stage of the journey (`PageStepper`'s item): its label, what it says, and its status.
 #[component(css = ScopePage)]
-fn StageItem<'a>(t: Cat, p: Pilot, stage: &'a Stage, journey: &'a Journey) -> impl Render {
+fn StageItem<'a>(t: Cat, p: Pilot, stage: &'a Stage, journey: &'a Journey, open: Option<&'a PromotionRun>) -> impl Render {
     let (label, description) = match stage.key {
         StageKey::Coverage => (
             t.scope_detail_journey_stage_coverage_label(),
@@ -498,8 +586,22 @@ fn StageItem<'a>(t: Cat, p: Pilot, stage: &'a Stage, journey: &'a Journey) -> im
             }
             .to_owned(),
         ),
-        StageKey::Jobs => (t.scope_detail_journey_stage_jobs_label(), t.scope_detail_journey_stage_jobs_description().to_owned()),
-        StageKey::Candidates => (t.scope_detail_journey_stage_candidates_label(), candidate_step(t, journey)),
+        StageKey::Jobs => (
+            t.scope_detail_journey_stage_jobs_label(),
+            match open {
+                Some(run) if run.status == PromotionStatus::Running => t
+                    .scope_detail_journey_stage_jobs_description_running(
+                        crate::text::cat::ScopeDetailJourneyStageJobsDescriptionRunning {
+                            completed: run.completed,
+                            total: run.total,
+                        },
+                    )
+                    .to_string(),
+                Some(_) => t.scope_detail_journey_stage_jobs_description_queued().to_owned(),
+                None => t.scope_detail_journey_stage_jobs_description().to_owned(),
+            },
+        ),
+        StageKey::Candidates => (t.scope_detail_journey_stage_candidates_label(), candidate_step(t, journey, open.is_some())),
         StageKey::Promotion => (
             t.scope_detail_journey_stage_promotion_label(),
             match (journey.promotion, journey.cards) {
@@ -907,6 +1009,20 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
     }
 }
 
+/// Why a job's candidates failed: each reason once, with how many candidates it stopped, the most common first.
+fn failure_reasons(job: &ReviewJob) -> Vec<(&str, usize)> {
+    let mut reasons: Vec<(&str, usize)> = Vec::new();
+    for outcome in job.result.iter().flat_map(|r| &r.outcomes).filter(|o| o.status == "failed") {
+        let Some(reason) = outcome.reason.as_deref().filter(|r| !r.is_empty()) else { continue };
+        match reasons.iter_mut().find(|(seen, _)| *seen == reason) {
+            Some((_, count)) => *count += 1,
+            None => reasons.push((reason, 1)),
+        }
+    }
+    reasons.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    reasons
+}
+
 /// A job's row: its kind and id (and why it failed, or what a cancelled one left), its status and
 /// progress with Cancel while it runs, its counts, and the Catalog Items its promoted candidates
 /// target.
@@ -943,6 +1059,7 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
             items.push(item);
         }
     }
+    let reasons = failure_reasons(job);
     let failed = job.status == "failed";
     let cancelled = job.cancellation.as_ref().map(|c| {
         t.scope_detail_candidate_review_jobs_cancelled(crate::text::cat::ScopeDetailCandidateReviewJobsCancelled {
@@ -954,7 +1071,7 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
     let open = matches!(job.status.as_str(), "queued" | "running");
     let cancel = (manage && open).then(|| url::ScopeReviewJobCancel { id, job_id: &job.job_id }.href());
     html! {
-        <tr data-candidate-review-job-id={&job.job_id}>
+        <tr id={job_anchor(&job.job_id)} data-candidate-review-job-id={&job.job_id}>
             <td>
                 <CellLabel>{t.scope_detail_candidate_review_jobs_column_job()}</CellLabel>
                 <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
@@ -991,6 +1108,15 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
                     Some(text) => { {text} }
                     None if failed || cancelled.is_some() => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_unavailable()}</span>,
                     None => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_pending()}</span>,
+                }
+                if !reasons.is_empty() {
+                    <FoldLine title={t.scope_detail_candidate_review_jobs_failed_candidates()} open={false}>
+                        <ul class={Reasons}>
+                            for (reason, count) in &reasons {
+                                <li>{format!("{reason} ({count})")}</li>
+                            }
+                        </ul>
+                    </FoldLine>
                 }
             </td>
             <td>

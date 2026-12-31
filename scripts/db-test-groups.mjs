@@ -9,9 +9,10 @@ import { hasDbTests } from "./run-workspaces.mjs";
 export const DB_TEST_GROUPS = new Map([
   ["api-1", ["--db-workspace-group=api", "--shard=1/2", "--command-timeout-ms=600000"]],
   ["api-2", ["--db-workspace-group=api", "--shard=2/2", "--command-timeout-ms=600000"]],
-  ["other-1", ["--db-workspace-group=other", "--shard=1/3", "--command-timeout-ms=900000"]],
-  ["other-2", ["--db-workspace-group=other", "--shard=2/3", "--command-timeout-ms=900000"]],
-  ["other-3", ["--db-workspace-group=other", "--shard=3/3", "--command-timeout-ms=900000"]],
+  ["other-1", ["--db-workspace-group=other", "--shard=1/4", "--command-timeout-ms=900000"]],
+  ["other-2", ["--db-workspace-group=other", "--shard=2/4", "--command-timeout-ms=900000"]],
+  ["other-3", ["--db-workspace-group=other", "--shard=3/4", "--command-timeout-ms=900000"]],
+  ["other-4", ["--db-workspace-group=other", "--shard=4/4", "--command-timeout-ms=900000"]],
 ]);
 
 export function selectDbTestGroups({ affectedWorkspaces, discoveryParity, workspaces = listWorkspacePackages() }) {

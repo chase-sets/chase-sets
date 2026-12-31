@@ -354,6 +354,18 @@ describe("delivery failure fingerprint normalization", () => {
       }
     });
 
+    it("shares one signature between both halves of a run when a crate does not compile", () => {
+      const [first, second] = ["1/2", "2/2"].map((part) =>
+        extractFailureSignatures(completeFailedStepLog("error: could not compile `broken-crate`"), {
+          ...FAILED_STEP_CONTEXT,
+          jobName: `Native Crate Tests (${part})`,
+          stepName: "Test the selected native crates",
+        }),
+      );
+      expect(first).toMatchObject([{ job: "Native Crate Tests" }]);
+      expect(second).toEqual(first);
+    });
+
     it("keeps ordinary failures and crates without a failed test visible beside a drift", () => {
       const refund = ["bounded-contexts/ordering/api/ordering-api", "tests::a_late_refund_is_kept - should panic"];
       const [alone, ...rest] = failures(refund);
@@ -1466,7 +1478,7 @@ describe("GitHub event evaluation", () => {
     });
     const native = {
       id: 1,
-      name: "Native Crate Tests",
+      name: "Native Crate Tests (2/2)",
       conclusion: "failure",
       steps: [step("Test the selected native crates")],
     };

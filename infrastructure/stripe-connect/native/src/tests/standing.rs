@@ -445,7 +445,7 @@ async fn a_payment_method_is_taken_from_its_customer_as_the_incumbent_does_it() 
     let method = |customer: Value| ok(json!({ "id": "pm_1", "customer": customer }));
     let key = "payments:revoked-grant-detach:pm_1";
     let ask = async |s: &Stripe| s.attached("pm_1").await;
-    let detach = async |s: &Stripe| s.detach("pm_1", key).await;
+    let detach = async |s: &Stripe| s.detach("pm_1", Some(key)).await;
     for (customer, attached) in [
         (json!("cus_1"), true),
         (json!({ "id": "cus_1" }), true),
