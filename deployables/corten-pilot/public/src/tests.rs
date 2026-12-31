@@ -1023,10 +1023,7 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
         page.contains("/scripts/home.js") && !page.contains("policy_page"),
         "Print's handlers are in the shell's script: {page}"
     );
-    assert!(
-        page.contains("Version v2") && page.contains("Not in effect yet") && page.contains("Locale en"),
-        "{page}"
-    );
+    assert!(page.contains("Version v2") && page.contains("Not in effect yet") && page.contains("Locale en"), "{page}");
     // The contents link each section, whose heading carries the id; an approved section has no badge.
     assert!(page.contains(r##"<a href="#wallet-nature-custody-interest">Wallet nature, custody, and interest</a>"##), "{page}");
     assert!(page.contains(r#"aria-labelledby="wallet-nature-custody-interest""#), "{page}");
