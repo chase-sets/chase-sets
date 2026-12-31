@@ -61,7 +61,7 @@ const plan = (of: keyof typeof packages, policy?: Data) => ({
 const started = did("packing-started", { startedAt: ago(8 * day) });
 const prepared = did("package-prepared", { packageCount: 1, preparedAt: ago(7 * day) });
 const packed = [started, prepared];
-const labelOf = (n: number) => ({
+export const labelOf = (n: number) => ({
   postageProviderName: "easypost",
   postageProviderMode: "test",
   postageProviderShipmentId: `eps_old_${n}`,
@@ -69,7 +69,7 @@ const labelOf = (n: number) => ({
   trackingIdentifier: `9400${n}`,
   attachedAt: ago(6 * day),
 });
-const labelled = (n: number) => [...packed, did("label-attached", labelOf(n))];
+export const labelled = (n: number) => [...packed, did("label-attached", labelOf(n))];
 
 type Kept = Readonly<{
   events?: readonly Stored[] | ((n: number) => readonly Stored[]);
@@ -82,12 +82,12 @@ type Kept = Readonly<{
   tenant?: Data | null;
 }>;
 
-const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
+export const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, context).query(sql, [...values]);
 };
 
 /** A shipment of the owner that waits for a label, unless it is told otherwise. Its number. */
-async function ready({ databases }: Bench, kept: Kept = {}) {
+export async function ready({ databases }: Bench, kept: Kept = {}) {
   made += 1;
   const n = made;
   const { events = packed, page = {}, tenant = {} } = kept;
@@ -123,7 +123,7 @@ async function ready({ databases }: Bench, kept: Kept = {}) {
 }
 
 /** What the page of a shipment with a label has of it. */
-const soldPage = (n: number, more: Data = {}) => ({
+export const soldPage = (n: number, more: Data = {}) => ({
   postage_provider_name: "easypost",
   postage_provider_mode: "test",
   postage_provider_shipment_id: `eps_old_${n}`,
@@ -132,7 +132,7 @@ const soldPage = (n: number, more: Data = {}) => ({
   ...more,
 });
 /** A shipment that has a label. */
-const sold = (bench: Bench, kept: Kept = {}, page: Data = {}) =>
+export const sold = (bench: Bench, kept: Kept = {}, page: Data = {}) =>
   ready(bench, { events: labelled, page: soldPage(made + 1, page), ...kept });
 
 const buy = ({ at }: Bench, n: number, body: unknown = {}, by = nextKey(), caller: CallerName = "owner") =>

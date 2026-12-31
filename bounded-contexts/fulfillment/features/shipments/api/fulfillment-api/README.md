@@ -4,12 +4,11 @@ Fifteen reads of the shipments an account is sent and sends, of what it picks, o
 comes back to a facility, and of what an operator asks about a seller, and twenty-eight changes: ten of a
 shipment, two of the lists a seller picks from, five of a seller's label batches, two of where a channel's order
 ships, three of the packages of a batch, three of how a seller ships, what an operator lets a seller do, and two
-of what a facility took in, under
-`/api/marketplace`, for the
+of what a facility took in, under `/api/marketplace`, and what EasyPost reports of parcels and refunds, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all twenty-eight changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all twenty-nine changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Three changes ask EasyPost: a shipment's label is bought or voided, and a review of labels for a channel's orders
@@ -74,7 +73,11 @@ The other changes are these.
 | `POST /operations/return-intake/{returnShipmentId}/corrections` | What was written down wrong about a parcel that was taken in | `intake.rs` |
 | `POST /operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile` | Which return a parcel without a name belongs to | `intake.rs` |
 
-The host relays the rest: the other changes, the carrier's webhook, and
+`POST /api/fulfillment/provider/postage/webhooks` is where EasyPost reports. `webhook.rs` checks who sent a report and
+reads it, and `carrier_events.rs` stores it and does what it says, by the rules of the
+[worker's job](../carrier-event-retry-runner/README.md) that tries it again.
+
+The host relays the rest: the other changes, and
 `GET /operations/return-intake/evidence/{attachmentId}`, which sends a picture.
 
 A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
@@ -170,6 +173,24 @@ stored it.
     the carrier. The TypeScript route looks only the first time. When the second look fails, the operation ends the
     same way without a reason, so the seller can start a new purchase. A repeat of an earlier purchase is still told
     what became of it, and a label may still be voided.
+
+## How the carrier's reports are taken in
+
+1. The host needs `EASYPOST_WEBHOOK_SECRET` beside the account's key. Without either it relays every report. The secret
+   is in no answer and no log.
+2. A report is looked at only when it was signed with that secret, for this path, not more than a minute ago and not more
+   than 30 seconds ahead. What the signature says is compared in constant time. Nothing is stored of any other.
+3. A report is stored first, under its own id and with a hash of what it says. The same id again does nothing when the
+   report is done, and with another hash it never does anything.
+4. Then this request takes it for a minute, and does all that it says in one transaction with its end: what the shipment or
+   the return records, how the void ended, and the receipt of a return's scan. What another writer came before, or what the
+   database refused, is tried three times.
+5. A report that finds no shipment and no return stays `unmatched`, and one whose request failed stays as it was stored.
+   The worker's job tries both again, for two and a half days. EasyPost sends a report again too until it is answered
+   with 200.
+6. A report whose rows contradict each other is set aside as `quarantined`, as in the TypeScript.
+7. An event is stored for the seller of the shipment, or for the platform where it is a return's, by nobody's request, so
+   it has no trace.
 
 ## What a seller picks
 
@@ -347,6 +368,8 @@ For the changes it needs besides:
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
 4. `INSERT` and `UPDATE` on `fulfillment_postage_label_operations`.
 5. `SELECT`, `INSERT` and `UPDATE` on `fulfillment_channel_ship_to_corrections`.
+6. For what the carrier reports, `INSERT` and `UPDATE` on `fulfillment_postage_provider_events`, `SELECT`, `INSERT` and
+   `UPDATE` on `fulfillment_return_shipment_provider_events`, and `UPDATE` on `fulfillment_shipment_tenant_resolutions`.
 
 ## What it refuses and what it keeps
 
@@ -424,6 +447,20 @@ Of a label:
 6. The end of an operation and what the shipment records of it are stored together. The TypeScript stores
    one after the other.
 
+Of what the carrier reports:
+
+1. A report whose signature, or a header of it, is missing or wrong is 400 `postage_webhook_rejected`, which says why.
+   One that was signed for another path or at another time is 500 `postage_webhook_processing_failed`, and so is all that
+   fails on our side. Only the log has the cause.
+2. A report that is no JSON, or whose time or body only JavaScript reads, is left to the TypeScript API, before anything
+   is stored.
+3. What a shipment or a return refuses to record is 500 in general words. The TypeScript repeats the rule that was broken.
+4. When the void it is about moved while the report was taken in, the void is read again. The TypeScript sets the report
+   aside as `quarantined`.
+5. When the scan of a return is refused, nothing of it is kept but the report itself. The TypeScript keeps a receipt of
+   the scan that says nothing.
+6. When the worker took the report over meanwhile, the answer is 200 with `pending`.
+
 Of the others:
 
 1. Preferences that are no whole set, or that name no version, are 400 `validation_failed`. One outside the
@@ -485,6 +522,7 @@ shipment's label, `native-fulfillment-postage-parity.test.ts` for label batches,
 `native-fulfillment-previews-parity.test.ts` and `native-fulfillment-previews-paid-parity.test.ts` for the
 reviews before them, with a test account and with a wallet that pays, and
 `native-fulfillment-ship-to-parity.test.ts` for where an order ships, each side with a stand-in for EasyPost of
-its own. They are run like the one for
+its own, and `native-fulfillment-webhook-parity.test.ts` for what EasyPost reports, signed with a secret of the
+test's. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

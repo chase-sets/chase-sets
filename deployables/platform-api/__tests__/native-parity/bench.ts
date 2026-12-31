@@ -249,7 +249,7 @@ export async function openBench(
         accounts,
         admission,
         logins,
-        carriers?.[side].provider(),
+        carriers?.[side].ports(),
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());

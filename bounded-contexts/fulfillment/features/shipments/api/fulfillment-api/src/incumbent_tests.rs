@@ -19,6 +19,9 @@ const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const CARRIER_EVENTS: &str = include_str!("../../../read-model/carrier-event-retry.ts");
+const EASYPOST: &str =
+    include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
 const COMMAND_CENTER: &str = include_str!("../../../read-model/command-center.ts");
 const ACTIONS: &str = include_str!("../../../domain/shipment-action.ts");
 const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
@@ -1822,6 +1825,60 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xc815_3712_5253_7194,
         ),
+        (
+            ROUTES,
+            "const providerWebhookContext = {",
+            "\n}",
+            0x7b61_1f69_d31d_5ae6,
+        ),
+        (
+            ROUTES,
+            "function isPostageWebhookVerificationError(",
+            "\n}\n",
+            0xb891_7019_f097_83e7,
+        ),
+        (
+            ROUTES,
+            "export function createPostageProviderWebhookRoutes(",
+            "\n}\n",
+            0x3b3a_5539_4353_c2a2,
+        ),
+        (
+            RUNTIME,
+            "async function reservePostageProviderEvent(",
+            "\n}\n",
+            0x23a2_60bc_1c8c_17b7,
+        ),
+        (
+            RUNTIME,
+            "async function recordProcessedPostageProviderEvent(",
+            "\n}\n",
+            0xc0fd_54ef_821a_1879,
+        ),
+        (
+            RUNTIME,
+            "  async function settleReservedCarrierEvent(",
+            "\n  }\n",
+            0xbb20_6f6f_7431_8494,
+        ),
+        (
+            RUNTIME,
+            "    processPostageProviderWebhook: async (",
+            "\n    },\n",
+            0x2fa7_2bff_d20d_2e10,
+        ),
+        (
+            CARRIER_EVENTS,
+            "export function storedCarrierEvent(",
+            "\n}\n",
+            0xb291_bcf9_7dc4_9b9f,
+        ),
+        (
+            EASYPOST,
+            "export function createEasyPostPostageWebhookGateway(",
+            "",
+            0xe90b_9b70_02a1_09a4,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -2166,10 +2223,37 @@ fn every_route_is_here_or_left_on_purpose() {
     }
     let here = rules
         .iter()
+        .filter(|rule| rule.path.starts_with(BASE))
         .map(|rule| format!("{} {}", rule.method, rule.path));
     let mut here: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
+}
+/// The carrier has a part of the API of its own, with one route.
+#[test]
+fn the_carrier_reports_to_one_route() {
+    let mounts = part(
+        API,
+        "export function buildFulfillmentProviderWebhookApi(",
+        "\n}\n",
+    );
+    assert_eq!(mounts.matches("app.").count(), 1);
+    assert!(mounts.contains("app.route(\"/\", createPostageProviderWebhookRoutes("));
+    let code = part(
+        ROUTES,
+        "export function createPostageProviderWebhookRoutes(",
+        "\n}\n",
+    );
+    assert_eq!(code.matches("\n  app.").count(), 1);
+    assert!(code.contains("app.post(\"/postage/webhooks\","));
+    let context = json(CONTEXT_JSON).to_string();
+    assert!(context.contains("\"mountPath\":\"/api/fulfillment/provider\""));
+    let others = CONTEXT.mount.rules.iter();
+    let others: Vec<String> = others
+        .filter(|rule| !rule.path.starts_with(BASE))
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .collect();
+    assert_eq!(others, ["POST /api/fulfillment/provider/postage/webhooks"]);
 }
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
 fn takes(pattern: &str, path: &str) -> bool {

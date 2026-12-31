@@ -1,5 +1,5 @@
 import type { Subject } from "./bench";
-import { carrierKey } from "./carrier";
+import { carrierKey, reportSecret } from "./carrier";
 import { seedFulfillment } from "./fulfillment-fixtures";
 
 export const fulfillment: Subject = {
@@ -61,6 +61,24 @@ export const fulfillmentLabels: Subject = {
   seed: async (urls) => {
     const { callers, secrets } = await seedFulfillment(urls);
     return { callers, secrets: [...secrets, carrierKey] };
+  },
+};
+
+/** The same with what the carrier reports, which says how a parcel, a refund or a return goes on. */
+export const fulfillmentHears: Subject = {
+  ...fulfillmentLabels,
+  grants: {
+    ...fulfillment.grants,
+    fulfillment: [
+      ...(fulfillment.grants.fulfillment ?? []),
+      "INSERT, UPDATE ON fulfillment_postage_provider_events",
+      "SELECT, INSERT, UPDATE ON fulfillment_return_shipment_provider_events",
+      "UPDATE ON fulfillment_shipment_tenant_resolutions",
+    ],
+  },
+  seed: async (urls) => {
+    const { callers, secrets } = await seedFulfillment(urls);
+    return { callers, secrets: [...secrets, carrierKey, reportSecret] };
   },
 };
 

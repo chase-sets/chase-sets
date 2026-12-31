@@ -92,8 +92,11 @@ const crates = {
  * the database and counts them there too, which is what turns its streams on.
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
-/** The account that labels are bought with. Without its key the host leaves labels to the TypeScript API. */
-const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE"];
+/**
+ * The account that labels are bought with, and what its reports are signed with. Without its key the host leaves both to
+ * the TypeScript API.
+ */
+const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "EASYPOST_WEBHOOK_SECRET"];
 /**
  * What the host asks Stripe with. It asks nothing without a secret key of its own, which no environment gives it, and
  * then reads none of these for that, so giving it the key is what turns those requests on.

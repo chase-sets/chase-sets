@@ -1,9 +1,11 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage";
+import { createEasyPostPostageLabelProvider, createEasyPostPostageWebhookGateway } from "@chase-sets/easypost-postage";
 
 /** What the hosts sign in to the stand-in with. No log holds it. */
 export const carrierKey = "parity-carrier-account";
+/** What its reports are signed with. No log holds it either. */
+export const reportSecret = "parity-carrier-reports";
 
 /** What the carrier is asked to do: name its rates for a parcel, sell a label at one of them, say how one stands, or take it back. */
 export type Act = "rate" | "buy" | "look" | "refund";
@@ -102,11 +104,19 @@ export async function startCarrier(mode: Mode, isLive = false) {
       EASYPOST_API_KEY: carrierKey,
       EASYPOST_MODE: mode,
       EASYPOST_API_BASE_URL: base,
+      EASYPOST_WEBHOOK_SECRET: reportSecret,
       ...(isLive ? { CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED: "true" } : {}),
     },
-    /** The TypeScript API's way to it. */
-    provider: () =>
-      createEasyPostPostageLabelProvider({ apiKey: carrierKey, apiBaseUrl: base, mode, liveShipments: isLive }),
+    /** The TypeScript API's way to it, and what it takes from it. */
+    ports: () => ({
+      postageLabelProvider: createEasyPostPostageLabelProvider({
+        apiKey: carrierKey,
+        apiBaseUrl: base,
+        mode,
+        liveShipments: isLive,
+      }),
+      postageWebhookGateway: createEasyPostPostageWebhookGateway({ webhookSecret: reportSecret }),
+    }),
     says: (next: Script = {}) => void (script = next),
     /** What it was asked since the last look. */
     asked: () => asked.splice(0),
