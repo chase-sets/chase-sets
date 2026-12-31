@@ -67,7 +67,10 @@ const bare = (
     ...more,
   };
   const platform: Record<string, string> = from === null ? {} : { "ucp-agent": `profile="${from}"` };
-  return call(acts[act], given, { ...bench.fixture.callers[by].headers, ...platform, ...headers });
+  const ask = call(acts[act], given, { ...bench.fixture.callers[by].headers, ...platform, ...headers });
+  // The TypeScript API asks itself what a checkout comes to, at the address it was asked at.
+  const { "x-forwarded-host": _host, "x-forwarded-proto": _proto, ...reachable } = ask.headers ?? {};
+  return { ...ask, headers: reachable };
 };
 /** As it should be asked: with a key, and signed where it has to be. */
 const asks = (bench: Bench, act: Act, asking: Asking = {}, key: string | null = fresh(), how: Signing = {}): Ask => {
@@ -133,6 +136,7 @@ export async function everybody(bench: Bench) {
 export async function questions(bench: Bench) {
   await level(bench);
   const n = await open(bench, 751);
+  const own = await stored(bench, 752, { buyerAccountId: accounts.owner, ...quoted });
   const plain = lines(line("plain"));
   for (const [name, asking, begun, said] of [
     ["a checkout", {}, unpaid, unpaid],
@@ -150,15 +154,15 @@ export async function questions(bench: Bench) {
     await same(bench, `one said again with ${name}`, asks(bench, "say", { of: n, ...asking }), said);
   }
   for (const act of ["read", ...ending] as const) {
-    const right = act === "cancel" ? canceled : unpaid;
+    const [right, it] = act === "cancel" ? [canceled, own] : [unpaid, n];
     for (const [name, asking, wanted] of [
       ["nothing", {}, wrong],
       ["an id that is a number", { more: { id: 5 } }, wrong],
       ["a name too short", { of: "chk_1" }, wrong],
       ["one nobody began", { of: 799 }, missing],
-      ["another name for it", { more: { checkout_id: sessionId(n) } }, wrong],
-      ["more beside it", { of: n, more: { checkout: plain, more: [1] } }, right],
-      ["an id in spaces", { of: `\t${sessionId(n)} ` }, right],
+      ["another name for it", { more: { checkout_id: sessionId(it) } }, wrong],
+      ["more beside it", { of: it, more: { checkout: plain, more: [1] } }, right],
+      ["an id in spaces", { of: `\t${sessionId(it)} ` }, right],
     ] as const)
       await same(bench, `${act} given ${name}`, asks(bench, act, asking), wanted);
   }
@@ -200,6 +204,7 @@ export async function repeats(bench: Bench) {
   await forget(bench);
   const n = await open(bench, 761);
   const another = await open(bench, 762);
+  const own = await stored(bench, 764, { buyerAccountId: accounts.owner, ...quoted });
   const key = fresh();
   await same(bench, "one completed", asks(bench, "complete", { of: n }, key), unpaid);
   for (const door of [...doors, ...doors]) {
@@ -219,7 +224,7 @@ export async function repeats(bench: Bench) {
   const less = asks(bench, "complete", { of: n, more: { z: 1 } }, second);
   await same(bench, "it with less", less, conflict);
   // Another operation, and another way to ask, have keys of their own.
-  await same(bench, "one cancelled under its key", asks(bench, "cancel", { of: n }, key), canceled);
+  await same(bench, "one cancelled under its key", asks(bench, "cancel", { of: own }, key), canceled);
   const third = asks(bench, "complete", { of: another, meta: fresh() }, null);
   await same(bench, "one with its key among the arguments alone", third, unpaid);
   await sameKeys(bench, "the keys of ends", 4);

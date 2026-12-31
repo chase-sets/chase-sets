@@ -105,7 +105,7 @@ export async function lists(bench: Bench) {
     ["tools/list", 200, null],
     ["resources/list", 200, null],
     ["prompts/list", 404, -32601],
-    ["", 404, -32601],
+    ["", 400, -32020],
   ] as const) {
     const plain = await compare.same(`${method}`, 200, say(method));
     const told = plain.native.json<Told>();
@@ -472,8 +472,10 @@ export async function failures(bench: Bench) {
   compare.note("the log of what failed", hosts.logs().includes("platform-api.native.failed") ? null : "says nothing");
 }
 
-export async function logs({ compare, fixture, hosts }: Bench) {
+export async function logs({ compare, fixture, hosts, restart }: Bench) {
   const counted = "chase_sets_ucp_operations_total";
+  // A host that stops exports what it has counted.
+  await restart();
   await until(() => hosts.exported().includes(counted));
   compare.note("what was exported", hosts.exported().includes(counted) ? null : `does not hold ${counted}`);
   for (const word of ["ucp.mcp.tool_call.limited", "ucp.negotiation.rejected"])

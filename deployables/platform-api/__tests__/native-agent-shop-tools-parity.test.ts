@@ -18,5 +18,9 @@ describeParity(
     "a database that fails": async () => (await tools()).failures,
     logs: async () => (await tools()).logs,
   },
-  { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" },
+  {
+    CATALOG_ASSET_PUBLIC_BASE_URL: "https://cdn.example/assets",
+    MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: "https://photos.example.test",
+    CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
+  },
 );
