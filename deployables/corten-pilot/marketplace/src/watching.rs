@@ -160,7 +160,7 @@ fn register_href(watch: &str, intent: &str) -> String {
 
 /// The guest alert owner the browser keeps.
 fn kept_owner(headers: &HeaderMap) -> Option<&str> {
-    cookie::get(headers, ANONYMOUS_PRODUCT_ALERT_COOKIE).filter(|id| id.starts_with("anon_"))
+    cookie::get(headers, ANONYMOUS_PRODUCT_ALERT_COOKIE).filter(|id| crate::cart::is_guest(id))
 }
 
 /// The guest alert owner a request writes as, by the id the browser keeps or a new one

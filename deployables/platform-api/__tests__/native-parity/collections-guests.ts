@@ -60,6 +60,7 @@ async function keeping(bench: Bench) {
     ["an empty guest", { [guestHeader]: "" }],
     ["a guest of another kind", { [guestHeader]: "guest_1" }],
     ["a guest in capitals", { [guestHeader]: "ANON_1" }],
+    ["a guest without a name", { [guestHeader]: "anon_" }],
   ] as const)
     await compare.same(name, 400, at(keepPath, "nobody", { method: "POST", headers, body: kept() }));
 

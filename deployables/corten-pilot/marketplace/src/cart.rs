@@ -55,9 +55,15 @@ pub const QUANTITY: Bounds<u32> = Bounds::new(1, i32::MAX as u32);
 /// `CHECKOUT_ANONYMOUS_CART_COOKIE_NAME`).
 pub const ANONYMOUS_CART_COOKIE: &str = "chase_sets_anonymous_cart";
 
+/// Whether an id names one guest, as the API takes it (`isGuestOwnerId`): the prefix alone names
+/// nobody.
+pub(crate) fn is_guest(id: &str) -> bool {
+    id.strip_prefix("anon_").and_then(|rest| rest.chars().next()).is_some_and(|first| !first.is_whitespace())
+}
+
 /// The guest cart the request carries, when it is one the API takes (`readAnonymousCartId`).
 pub fn anonymous_cart(headers: &HeaderMap) -> Option<&str> {
-    cookie::get(headers, ANONYMOUS_CART_COOKIE).filter(|id| id.starts_with("anon_"))
+    cookie::get(headers, ANONYMOUS_CART_COOKIE).filter(|id| is_guest(id))
 }
 
 /// What the cart's address carries after a write: its receipt, which the cart read waits for

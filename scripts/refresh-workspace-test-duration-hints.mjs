@@ -6,7 +6,12 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { listWorkspacePackages } from "./lib/repo.mjs";
-import { validateDurationHintRegistry, validateRunWorkspacesSummary } from "./run-workspaces.mjs";
+import {
+  dbWorkspacePartitions,
+  joinDbPartitions,
+  validateDurationHintRegistry,
+  validateRunWorkspacesSummary,
+} from "./run-workspaces.mjs";
 
 const registryUrl = new URL("./workspace-test-duration-hints-v1.json", import.meta.url);
 
@@ -16,9 +21,14 @@ export function readRunWorkspacesSummaries(log) {
   );
 }
 
-export function refreshDurationHints(registry, summaries) {
+export function refreshDurationHints(registry, summaries, partitions = new Map()) {
   const durations = new Map();
-  for (const task of summaries.flatMap((summary) => summary.tasks)) {
+  const tasks = summaries.flatMap((summary) => summary.tasks);
+  const isDbTask = (task) => task.script.startsWith("test:db");
+  for (const task of [
+    ...tasks.filter((task) => !isDbTask(task)),
+    ...joinDbPartitions(tasks.filter(isDbTask), partitions),
+  ]) {
     const key = `${task.workspace} ${task.script}`;
     if (task.outcome !== "passed" || durations.has(key)) {
       throw new Error(`Expected one passed result for ${key}.`);
@@ -69,8 +79,9 @@ function main([runId]) {
     .jobs.filter((job) => /^(?:Unit|DB Profile) Tests \(/.test(job.name) && job.conclusion === "success")
     .flatMap((job) => readRunWorkspacesSummaries(api(`jobs/${job.id}/logs`)));
   const current = JSON.parse(readFileSync(registryUrl, "utf8"));
-  const registry = refreshDurationHints(current, summaries);
-  validateDurationHintRegistry(registry, listWorkspacePackages());
+  const workspaces = listWorkspacePackages();
+  const registry = refreshDurationHints(current, summaries, dbWorkspacePartitions(workspaces));
+  validateDurationHintRegistry(registry, workspaces);
   writeFileSync(registryUrl, formatRegistry(registry));
   // refreshDurationHints passes the entries of a script it left alone through as they are.
   const kept = new Set(
