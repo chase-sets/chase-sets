@@ -637,6 +637,7 @@ dependencies = [
 name = "chase-sets-marketplace-seller-metrics-runner"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-payment-dispute-report-runner",
  "chase-sets-projection-runner",
  "serde_json",
 ]
@@ -745,6 +746,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "chase-sets-payment-dispute-report-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]

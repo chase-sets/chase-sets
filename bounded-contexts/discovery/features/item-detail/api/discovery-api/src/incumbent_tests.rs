@@ -155,7 +155,7 @@ fn the_typescript_is_the_one_this_follows() {
             SEARCH_QUERIES,
             "const FACET_VALUE_LIMIT = ",
             "",
-            0x5ae0_3270_0e1b_ed53,
+            0x32e4_0888_b522_08de,
         ),
         (
             RETRIEVAL,
