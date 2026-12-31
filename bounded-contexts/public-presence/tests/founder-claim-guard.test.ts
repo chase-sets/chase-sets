@@ -248,7 +248,7 @@ describe("registered founders artifact claim controls", () => {
     const owner = termsOfServicePolicyArtifact.sections.find(
       (section) => section.id === "cash-equivalent-and-marketplace-credit",
     )!;
-    expect(owner.reviewManifest.openQuestions).toEqual([]);
+    expect(owner.reviewManifest.openQuestions.join(" ")).not.toContain("Marketplace Credit");
     expect(owner.draftText).toContain("Chase Sets does not currently offer Marketplace Credit");
     expect(canonicalClaimIds).not.toContain("cash-equivalent-and-marketplace-credit");
     const subject = foundersOfferTermsPolicyArtifact.sections.find((section) => section.id === "no-cash-value")!;

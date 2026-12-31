@@ -136,7 +136,11 @@ export async function person(bench: Bench, how: Reached = {}): Promise<Person> {
 type Sent = Readonly<{ tokenId: string; phone: string; code: string }>;
 let codes = 0;
 /** A code as it was sent to a number. */
-async function sent({ databases }: Bench, phone: string, row: Readonly<Record<string, unknown>> = {}): Promise<Sent> {
+export async function sent(
+  { databases }: Bench,
+  phone: string,
+  row: Readonly<Record<string, unknown>> = {},
+): Promise<Sent> {
   const one = { tokenId: id("cmd", 5_000 + (codes += 1)), phone, code: String(randomInt(100_000, 1_000_000)) };
   for (const side of sides)
     await insert(databases.on(side, "auth"), "identity_phone_code_tokens", {
@@ -151,7 +155,7 @@ async function sent({ databases }: Bench, phone: string, row: Readonly<Record<st
     });
   return one;
 }
-const use = (bench: Bench, one: Sent, more: object = {}, headers = elsewhere(), by?: CallerName) =>
+export const use = (bench: Bench, one: Sent, more: object = {}, headers = elsewhere(), by?: CallerName) =>
   post(bench, path, { ...one, ...more }, by, headers);
 const useNew = async (bench: Bench, { phone }: Pick<Person, "phone">, more: object = {}) =>
   use(bench, await sent(bench, phone), more);

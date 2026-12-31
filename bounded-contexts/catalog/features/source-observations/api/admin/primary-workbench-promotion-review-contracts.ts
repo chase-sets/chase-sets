@@ -50,10 +50,6 @@ export type CatalogPrimaryWorkbenchPromotionStaleProtectionKey =
   | "permissions"
   | "command-inputs";
 
-export type CatalogPrimaryWorkbenchPromotionProfileSemantics =
-  | "current-active-profile"
-  | "original-source-profile-version";
-
 export type CatalogPrimaryWorkbenchSourceObservationReviewReadModel = Readonly<{
   freshness: CatalogAdminControlPlaneFreshnessState;
   counts: Readonly<Record<"observed" | "changed" | "promoted" | "rejected" | "blocked" | "eligible", number>>;
@@ -76,12 +72,6 @@ export type CatalogPrimaryWorkbenchSourceObservationReviewReadModel = Readonly<{
     value: string | null;
     serverApplied: boolean;
   }>[];
-  savedFilters: readonly Readonly<{
-    key: string;
-    label: string;
-    filters: Readonly<Record<string, string>>;
-    count: number | null;
-  }>[];
   // The status filter's options in order, each with its count and the daily
   // link that applies it (back to the first page).
   statusFilters: readonly Readonly<{
@@ -99,11 +89,6 @@ export type CatalogPrimaryWorkbenchSourceObservationReviewReadModel = Readonly<{
     // Daily links to the neighbouring pages; null at either end.
     previousHref: string | null;
     nextHref: string | null;
-  }>;
-  bulkSelection: Readonly<{
-    selectedCount: number;
-    eligibleSelectedCount: number;
-    actions: readonly CatalogPrimaryWorkbenchSourceObservationRowActionKey[];
   }>;
   rows: readonly CatalogPrimaryWorkbenchSourceObservationReviewRow[];
 }>;
@@ -478,7 +463,6 @@ export type CatalogPrimaryWorkbenchPromotionPreviewReadModel = Readonly<{
     filterSummary: readonly string[];
     partialFailureMode: "per-observation";
   }>;
-  dispositions: Readonly<Record<CatalogPrimaryWorkbenchPromotionDisposition, number>>;
   outcomeCounts: Readonly<Record<CatalogPrimaryWorkbenchPromotionOutcomeCountKey, number>>;
   commandPlanHash: string | null;
   confirmationRequired: boolean;
@@ -495,30 +479,6 @@ export type CatalogPrimaryWorkbenchPromotionPreviewReadModel = Readonly<{
       CatalogPrimaryWorkbenchBlockerCategory,
       "active-job-conflict" | "concurrent-job"
     >[];
-  }>;
-  reviewDecisions: Readonly<{
-    reject: Readonly<{
-      reasonRequired: true;
-      partialFailureMode: "failed-observations-remain-in-scope";
-      auditEvidenceRequired: true;
-    }>;
-    defer: Readonly<{
-      stateChange: "keeps-observation-in-review";
-      returnsToReviewWhen: "next-provider-import-or-filter-reset";
-      auditEvidenceRequired: true;
-    }>;
-  }>;
-  profileWorkflows: Readonly<{
-    reapply: Readonly<{
-      profileSemantics: Extract<CatalogPrimaryWorkbenchPromotionProfileSemantics, "current-active-profile">;
-      target: "promoted-observations";
-      profileVersion: string | null;
-    }>;
-    replay: Readonly<{
-      profileSemantics: Extract<CatalogPrimaryWorkbenchPromotionProfileSemantics, "original-source-profile-version">;
-      target: "source-observation-evidence";
-      profileVersion: string | null;
-    }>;
   }>;
   blockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
 }>;
@@ -671,18 +631,6 @@ export function assertPrimaryWorkbenchPromotionPreview(
     }
   }
   assertPrimaryWorkbenchBlockers(value.executionSafeguards.overlappingActionBlockers);
-  if (!value.reviewDecisions?.reject.reasonRequired) {
-    throw new Error("Primary workbench rejection decisions must require a reason.");
-  }
-  if (value.reviewDecisions.defer.stateChange !== "keeps-observation-in-review") {
-    throw new Error("Primary workbench defer decisions must preserve review return semantics.");
-  }
-  if (value.profileWorkflows?.reapply.profileSemantics !== "current-active-profile") {
-    throw new Error("Primary workbench reapply must use current active profile semantics.");
-  }
-  if (value.profileWorkflows.replay.profileSemantics !== "original-source-profile-version") {
-    throw new Error("Primary workbench replay must use original source profile version semantics.");
-  }
 }
 
 export function assertPrimaryWorkbenchMergeCandidateReview(

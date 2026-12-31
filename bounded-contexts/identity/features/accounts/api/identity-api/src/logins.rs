@@ -229,6 +229,9 @@ pub struct Login<'a> {
     pub email: &'a str,
     /// When Auth accepted what the link rests on, as `toISOString` writes it.
     pub at: &'a str,
+    /// Whether they add it while signed in by another way. That alone turns such logins on where somebody switched
+    /// them off.
+    pub turns_on: bool,
 }
 
 /// `linkSocialLogin`: that a login is this person's, together with the claim that says so. What is so already is
@@ -311,8 +314,10 @@ fn added(person: &User, login: Login<'_>, subject: &str) -> Vec<NewEvent> {
     if person.logins.contains(&is_theirs) {
         return vec![];
     }
+    let stays_off = person.switched_off.has(WAY) && !login.turns_on;
+    let is_new = !person.ways.contains(WAY) && !stays_off;
     let enabled = || event(ENABLED, json!({ "authMethod": WAY }));
-    let mut added: Vec<NewEvent> = Vec::from_iter((!person.ways.contains(WAY)).then(enabled));
+    let mut added: Vec<NewEvent> = Vec::from_iter(is_new.then(enabled));
     let linked = json!({
         "providerName": login.provider,
         "providerSubject": subject,
@@ -457,6 +462,7 @@ mod tests {
             subject: "1",
             email: " A@Example.test ",
             at: "2026-01-02T03:04:05.678Z",
+            turns_on: false,
         };
         let mut person = User::default();
         let kinds = |person: &User| {
@@ -474,6 +480,19 @@ mod tests {
         assert_eq!(kinds(&person), [LINKED]);
         person.logins.insert(["google", "1"].map(String::from));
         assert!(kinds(&person).is_empty());
+
+        // One that somebody switched off stays off, but for whoever is signed in by another way.
+        let mut person = User::default();
+        let off = "identity.user.auth-method-disabled";
+        let way = json!({ "authMethod": WAY });
+        person.switched_off.take(off, &way, "usr_1");
+        assert_eq!(kinds(&person), [LINKED]);
+        let turned_on = Login {
+            turns_on: true,
+            ..login
+        };
+        let turned_on = added(&person, turned_on, "1");
+        assert_eq!(turned_on[0].kind, ENABLED);
     }
 
     #[test]

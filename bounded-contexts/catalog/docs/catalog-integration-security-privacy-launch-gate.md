@@ -16,7 +16,6 @@ Paths without a folder are under `bounded-contexts/catalog/features/source-obser
 | The audit evidence format covers the high-impact events and redacts secrets, seller facts and commerce values. | `api/governance/catalog-integration-audit-evidence.test.ts` |
 | The real-provider proof packet leaves out raw payloads, full URLs and provider labels. | `tests/catalog-integration-real-provider-proof.test.ts` |
 | Retired admin pages and their anchors stay removed. | `bounded-contexts/catalog/tests/catalog-current-page-retirement.test.ts` |
-| An unsupported deploy skew names the fallbacks it forbids. | `api/admin/primary-workbench-admin-contracts.test.ts` |
 | The one-time reset stays retired, and its archived production NOT RUN record is unchanged. | `scripts/check-structure/catalog-integration-security-privacy-launch-gate.test.mjs` |
 
 ## Release Approval
