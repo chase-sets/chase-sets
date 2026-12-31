@@ -754,9 +754,11 @@ Crash recovery of the unlogged search tables (see "Rebuild" above) needs no hand
 
 ## Ledger Maintenance
 
-Workers run `projection-ledger-compaction` as a separate maintenance runner. It removes applied ledger rows older than the durable checkpoint safety window and should not be run inline with event application.
+Workers run `projection-ledger-compaction` as a separate maintenance runner. It removes applied ledger rows older than the durable checkpoint safety window and should not be run inline with event application. A worker runs it when it starts and then every ten minutes. Each round removes everything that is due, and a failed round is tried again after the loop's usual backoff.
 
-Workers also run `projection-generation-retention` as maintenance. It clears expired previous-generation metadata only after the retention deadline has elapsed.
+Workers also run `projection-generation-retention` as maintenance. It clears expired previous-generation metadata only after the retention deadline has elapsed, on the same schedule.
+
+The worker logs the steps of a projection group's lease (`worker.runner.holder_lifecycle`) at debug level when the pass found nothing to do. A pass that applied events, failed, was cancelled or lost its lease logs all its steps at info level once that is known, each with the time at which it happened. A pass that has not ended therefore has no line yet; the stalled-pass alert covers that case.
 
 ## Capacity And Alerts
 

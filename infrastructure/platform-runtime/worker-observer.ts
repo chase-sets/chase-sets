@@ -26,6 +26,16 @@ export function createWorkerObserver(
     ...event,
   });
 
+  const logLifecycle = (level: "debug" | "info", lifecycle: LifecycleFields) =>
+    logger[level]("Worker runner holder lifecycle.", {
+      type: "worker.runner.holder_lifecycle",
+      workerKind,
+      runnerGroup,
+      ...lifecycle,
+    });
+  // What each held lease has not logged yet: a pass that finds nothing to do is logged at debug level only.
+  const intervals = new Map<string, { waiting: LifecycleFields[]; told: boolean }>();
+
   return {
     projectionStatusObserved: observeProjectionStatus,
     leaseMissed: (event: WorkerLeaseEvent) =>
@@ -55,12 +65,19 @@ export function createWorkerObserver(
       if (!lifecycle || !isIdentity(workerKind) || (runnerGroup !== undefined && !isIdentity(runnerGroup))) {
         return;
       }
-      logger.info("Worker runner holder lifecycle.", {
-        type: "worker.runner.holder_lifecycle",
-        workerKind,
-        runnerGroup,
-        ...lifecycle,
-      });
+      if (event.phase === "acquired") intervals.set(event.leaseIntervalId, { waiting: [], told: false });
+      const interval = intervals.get(event.leaseIntervalId);
+      if (!interval) {
+        logLifecycle("info", lifecycle);
+        return;
+      }
+      if (["lost", "released", "release-failed"].includes(event.phase)) intervals.delete(event.leaseIntervalId);
+      interval.waiting.push(lifecycle);
+      const level = lifecycleLevel(event, interval.told);
+      if (level) {
+        interval.told ||= level === "info";
+        for (const waiting of interval.waiting.splice(0)) logLifecycle(level, waiting);
+      }
     },
     projectionOperationStarted: (event: WorkerProjectionOperationEvent) =>
       logger.info("Projection operation started.", {
@@ -99,11 +116,30 @@ export function observeProjectionPasses(
   };
 }
 
+type LifecycleFields = Readonly<Record<string, unknown>>;
+
+/** The level for what a lease has not logged up to this event, or nothing while its pass can still go either way. */
+function lifecycleLevel(event: WorkerHolderLifecycleEvent, told: boolean): "debug" | "info" | undefined {
+  switch (event.phase) {
+    case "run-end":
+      return event.outcome === "success" ? undefined : "info";
+    case "pass-end":
+      return event.outcome === "success" && event.processed === 0 ? "debug" : "info";
+    case "released":
+      return told ? "info" : "debug";
+    case "lost":
+    case "release-failed":
+      return "info";
+    default:
+      return undefined;
+  }
+}
+
 function isIdentity(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9._:-]{1,200}$/.test(value);
 }
 
-function holderLifecycleFields(event: WorkerHolderLifecycleEvent): Readonly<Record<string, unknown>> | null {
+function holderLifecycleFields(event: WorkerHolderLifecycleEvent): LifecycleFields | null {
   if (
     !event ||
     !isIdentity(event.workerId) ||

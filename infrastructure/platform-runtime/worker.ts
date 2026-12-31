@@ -268,6 +268,7 @@ type WorkerHostPools = Readonly<
 >;
 
 const DEFAULT_WORKER_STATUS_HEARTBEAT_INTERVAL_MS = 60_000;
+const PROJECTION_CLEANUP_INTERVAL_MS = 600_000;
 export const DEFAULT_PROJECTION_OPERATION_TIMEOUT_MS = 600_000;
 export const DEFAULT_PROJECTION_OPERATION_REBUILD_TIMEOUT_MS = 7_200_000;
 const DEFAULT_PROJECTION_OPERATION_CLAIM_TTL_MS = 120_000;
@@ -541,8 +542,10 @@ export function collectWorkerRunners(
         onCheckpointsReset,
       }),
     ),
-    createSubscriptionLedgerCompactionRunner(runtime),
-    createProjectionGenerationRetentionRunner(runtime),
+    createProjectionCleanupRunner("projection-ledger-compaction", () => compactRuntimeSubscriptionLedgers(runtime)),
+    createProjectionCleanupRunner("projection-generation-retention", () =>
+      cleanupRuntimeProjectionGenerations(runtime),
+    ),
   ];
 }
 
@@ -1826,7 +1829,7 @@ function selectNextRunner(
       continue;
     }
     const failedBackoff = failedRunnerBackoffs.get(runner.name);
-    if (failedBackoff && failedBackoff.eligibleAt > now) {
+    if ((failedBackoff && failedBackoff.eligibleAt > now) || (runner.notBefore?.() ?? 0) > now) {
       continue;
     }
 
@@ -3011,34 +3014,22 @@ async function requireProjectionOperationClaim(succeeded: Promise<boolean> | boo
   }
 }
 
-function createSubscriptionLedgerCompactionRunner(runtime: WorkerHostRuntime): WorkerRunner {
+/**
+ * Cleanup at the worker's start and then every ten minutes. It handles everything that is due in one round, so it
+ * reports nothing processed: the loop would otherwise begin its next round at once. A failed round is tried again
+ * after the loop's own backoff.
+ */
+function createProjectionCleanupRunner(name: string, cleanUp: () => Promise<unknown>): WorkerRunner {
+  let dueAt = 0;
   return {
-    name: "projection-ledger-compaction",
+    name,
     kind: "job",
     priority: () => 0,
+    notBefore: () => dueAt,
     runOnce: async () => {
-      const compacted = await compactRuntimeSubscriptionLedgers(runtime);
-      return {
-        processed: compacted,
-        lastGlobalPosition: ZERO_GLOBAL_POSITION,
-        state: "caught-up",
-      };
-    },
-  };
-}
-
-function createProjectionGenerationRetentionRunner(runtime: WorkerHostRuntime): WorkerRunner {
-  return {
-    name: "projection-generation-retention",
-    kind: "job",
-    priority: () => 0,
-    runOnce: async () => {
-      const cleaned = await cleanupRuntimeProjectionGenerations(runtime);
-      return {
-        processed: cleaned,
-        lastGlobalPosition: ZERO_GLOBAL_POSITION,
-        state: "caught-up",
-      };
+      await cleanUp();
+      dueAt = Date.now() + PROJECTION_CLEANUP_INTERVAL_MS;
+      return { processed: 0, lastGlobalPosition: ZERO_GLOBAL_POSITION, state: "caught-up" };
     },
   };
 }

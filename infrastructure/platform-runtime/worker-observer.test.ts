@@ -274,14 +274,111 @@ describe("worker observer holder lifecycle adapter", () => {
     }
   });
 
+  describe("log level of a holder's lifecycle", () => {
+    const at = (second: number) => new Date(Date.UTC(2026, 8, 30, 17, 0, second)).toISOString();
+    type Step = Partial<Record<"outcome" | "disposition" | "reason" | "leaseIntervalId", string>> &
+      Readonly<{ phase: WorkerHolderLifecycleEvent["phase"]; processed?: number }>;
+    const observe = (steps: readonly Step[]) => {
+      const lines: string[] = [];
+      const timestamps: unknown[] = [];
+      const write = (level: string) => (_message: string, fields?: Readonly<Record<string, unknown>>) => {
+        lines.push(`${level} ${String(fields?.phase)}`);
+        timestamps.push(fields?.timestamp);
+      };
+      const observer = createWorkerObserver(
+        { debug: write("debug"), info: write("info"), warn: write("warn"), error: write("error") },
+        "synthetic-worker",
+      );
+      steps.forEach((step, second) => {
+        const { workerId, runnerName, leaseIntervalId, elapsedMs } = syntheticHolder;
+        const common = { workerId, runnerName, leaseIntervalId, elapsedMs, timestamp: at(second), passSeq: 1 };
+        observer.holderLifecycle?.({ ...common, ...step } as WorkerHolderLifecycleEvent);
+      });
+      return { lines, timestamps };
+    };
+    const pass = (outcome: string, processed?: number, disposition = "retained"): readonly Step[] => [
+      { phase: "pass-start" },
+      { phase: "run-start" },
+      { phase: "run-end", outcome },
+      { phase: "pass-end", outcome, disposition, ...(processed === undefined ? {} : { processed }) },
+    ];
+    const passLines = (level: string) =>
+      ["pass-start", "run-start", "run-end", "pass-end"].map((phase) => `${level} ${phase}`);
+    const acquired = { phase: "acquired" } as const;
+    const released = { phase: "released", reason: "idle" } as const;
+
+    it("is debug for a lease whose passes found nothing to do", () => {
+      expect(observe([acquired, ...pass("success", 0), ...pass("success", 0), released]).lines).toEqual([
+        "debug acquired",
+        ...passLines("debug"),
+        ...passLines("debug"),
+        "debug released",
+      ]);
+    });
+
+    it("is info for a pass that worked, with every line since the lease was taken at the time it happened", () => {
+      const { lines, timestamps } = observe([acquired, ...pass("success", 3), released]);
+      expect(lines).toEqual(["info acquired", ...passLines("info"), "info released"]);
+      expect(timestamps).toEqual([0, 1, 2, 3, 4, 5].map(at));
+    });
+
+    it("is decided for each pass of a lease that is kept", () => {
+      const idle = pass("success", 0);
+      expect(observe([acquired, ...idle, ...pass("success", 1), ...idle, released]).lines).toEqual([
+        "debug acquired",
+        ...passLines("debug"),
+        ...passLines("info"),
+        ...passLines("debug"),
+        "info released",
+      ]);
+    });
+
+    it.each(["error", "cancelled", "lease-lost"])("is info for a pass that ended with %s", (outcome) => {
+      expect(observe([acquired, ...pass(outcome, undefined, "release-pending")]).lines).toEqual([
+        "info acquired",
+        ...passLines("info"),
+      ]);
+    });
+
+    it("is info for a lease lost during or after a pass", () => {
+      const lost = { phase: "lost", reason: "renewal-loss" } as const;
+      expect(observe([acquired, { phase: "pass-start" }, { phase: "run-start" }, lost]).lines).toEqual([
+        "info acquired",
+        "info pass-start",
+        "info run-start",
+        "info lost",
+      ]);
+      expect(observe([acquired, ...pass("success", 0), lost]).lines.at(-1)).toBe("info lost");
+    });
+
+    it("is info for a lease that could not be released", () => {
+      const failed = { phase: "release-failed", reason: "idle" } as const;
+      expect(observe([acquired, ...pass("success", 0), failed]).lines.at(-1)).toBe("info release-failed");
+    });
+
+    it("keeps two leases apart and nothing of one that has ended", () => {
+      const leaseIntervalId = "223e4567-e89b-42d3-a456-426614174000";
+      const other = [acquired, ...pass("success", 0), released].map((step) => ({ ...step, leaseIntervalId }));
+      const both = observe([acquired, other[0]!, ...pass("success", 1), ...other.slice(1), released, released]);
+      expect(both.lines).toEqual([
+        "info acquired",
+        ...passLines("info"),
+        "debug acquired",
+        ...passLines("debug"),
+        "debug released",
+        "info released",
+        // A line of a lease this observer does not know is never held back.
+        "info released",
+      ]);
+    });
+  });
+
   it("isolates a throwing logger while the real worker loop keeps running", async () => {
     const failure = new Error("synthetic logger failure");
-    const logger = {
-      ...collectingLogger(),
-      info: vi.fn(() => {
-        throw failure;
-      }),
-    };
+    const throwing = vi.fn((_message: string, fields?: Readonly<Record<string, unknown>>) => {
+      if (fields?.type === "worker.runner.holder_lifecycle") throw failure;
+    });
+    const logger = { ...collectingLogger(), debug: throwing, info: throwing };
     const observer = createWorkerObserver(logger, "synthetic-worker", "synthetic-group");
     const controlPlane = syntheticControlPlane();
     const runOnce = vi.fn(async () => ({ processed: 0, lastGlobalPosition: "0" as never }));
@@ -303,7 +400,7 @@ describe("worker observer holder lifecycle adapter", () => {
     } finally {
       await loop.stop();
     }
-    expect(logger.info.mock.calls.length).toBeGreaterThan(1);
+    expect(throwing.mock.calls.length).toBeGreaterThan(1);
     expect(onError).toHaveBeenCalledExactlyOnceWith(failure, expect.objectContaining({ name: "synthetic.holder" }));
     expect(loop.status().stopped).toBe(true);
   });
