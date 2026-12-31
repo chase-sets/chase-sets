@@ -317,6 +317,42 @@ describe("delivery failure fingerprint normalization", () => {
       errorShape: "schema bootstrap command timed out after <number> ms",
     });
   });
+  it("gives every native copy that fell behind its TypeScript one named cause, and other native failures their own", () => {
+    const failure = (crate, ...tests) =>
+      extractFailureSignatures(
+        completeFailedStepLog(
+          [
+            ...tests.map((name) => `test ${name} ... FAILED`),
+            "test tests::a_neighbour ... ok",
+            `Native crate tests failed in bounded-contexts/${crate}`,
+          ].join("\n"),
+        ),
+        { ...FAILED_STEP_CONTEXT, jobName: "Native Crate Tests", stepName: "Test the selected native crates" },
+      )[0];
+
+    const drifted = [
+      failure("ordering/features/orders/api/ordering-api", "incumbent_tests::the_typescript_is_the_one_this_follows"),
+      failure("identity/features/accounts/api/identity-api", "incumbent_tests::every_read_is_here_or_left_on_purpose"),
+      failure("catalog/api/integration-jobs-runner", "tests::text::the_rules_are_the_incumbent_text"),
+      failure(
+        "marketplace/supply/listing-quantity-runner",
+        "tests::the_rules_are_the_incumbents_text",
+        "tests::the_replays_match_the_worker_graph_contract",
+      ),
+    ];
+    expect(new Set(drifted.map(({ signature }) => signature)).size).toBe(1);
+    expect(drifted[0]).toMatchObject({ rootCauseCode: "native-mirror-drift", failureClass: "test", blocking: true });
+    expect(drifted.at(-1).detail).toBe(
+      "listing-quantity-runner: the_replays_match_the_worker_graph_contract, the_rules_are_the_incumbents_text",
+    );
+
+    const other = failure("ordering/ordering-api", "tests::a_late_refund_is_kept");
+    expect(other).toMatchObject({ rootCauseCode: null, errorShape: "native tests failed: a_late_refund_is_kept" });
+    expect(other.signature).not.toBe(drifted[0].signature);
+    expect(failure("ordering/ordering-api", "tests::another_rule").signature).not.toBe(other.signature);
+    // A crate that does not compile names no test, so its last error line still identifies it.
+    expect(failure("ordering/ordering-api").rootCauseCode).toBe("unknown");
+  });
 });
 
 describe("delivery circuit state", () => {
@@ -1373,6 +1409,89 @@ describe("GitHub event evaluation", () => {
         apiBaseUrl: "https://api.github.test",
       }),
     ).rejects.toThrow("rate limit");
+  });
+
+  it("records a native failure from a large log once, and PR Required only when it fails alone", async () => {
+    const step = (name) => ({
+      name,
+      conclusion: "failure",
+      started_at: FAILED_STEP_CONTEXT.failedStepStartedAt,
+      completed_at: FAILED_STEP_CONTEXT.failedStepCompletedAt,
+    });
+    const native = {
+      id: 1,
+      name: "Native Crate Tests",
+      conclusion: "failure",
+      steps: [step("Test the selected native crates")],
+    };
+    const required = {
+      id: 2,
+      name: "PR Required",
+      conclusion: "failure",
+      steps: [step("Verify native crate tests")],
+    };
+    const passed = Array.from({ length: 40 }, (_, index) => ({
+      id: 100 + index,
+      name: `Passed ${index}`,
+      conclusion: "success",
+    }));
+    const nativeLog = completeFailedStepLog(
+      [
+        "test tests::noise ... ok\n".repeat(20_000),
+        "test incumbent_tests::the_typescript_is_the_one_this_follows ... FAILED",
+        "Native crate tests failed in bounded-contexts/ordering/features/orders/api/ordering-api",
+      ].join("\n"),
+    );
+    const circuits = async (jobs) => {
+      const created = [];
+      const { record } = await collectMergeGroupFailureSignatures({
+        ...parseMergeGroupFailureSignaturesArgs([], {}),
+        repository: "chase-sets/chase-sets",
+        checkedAt: "2026-07-17T12:00:00.000Z",
+        now: () => "2026-07-17T12:00:00.000Z",
+        sourceRunId: "123",
+        recentDeploys: 0,
+        apiBaseUrl: "https://api.github.test",
+        fetchImpl: async (url, request) => {
+          const { pathname } = new URL(url);
+          if (pathname.endsWith("/jobs/1/logs")) return new Response(nativeLog);
+          if (pathname.endsWith("/jobs/2/logs")) {
+            return new Response(completeFailedStepLog("Native Crate Tests was required but finished with 'failure'."));
+          }
+          if (pathname.endsWith("/actions/runs/123/jobs")) return Response.json({ jobs });
+          if (pathname.endsWith("/actions/runs/123")) {
+            return Response.json({
+              id: 123,
+              name: "Platform PR",
+              path: ".github/workflows/platform-pr.yml",
+              event: "merge_group",
+              head_repository: { full_name: "chase-sets/chase-sets" },
+              conclusion: "failure",
+              head_sha: "b".repeat(40),
+              run_attempt: 1,
+              updated_at: "2026-07-17T12:00:00.000Z",
+            });
+          }
+          if (request.method === "GET") return Response.json([unrelatedIssue]);
+          const issue = {
+            number: 6000,
+            state: "open",
+            user: { login: "github-actions[bot]" },
+            type: { name: "Bug", is_enabled: true },
+          };
+          const body = JSON.parse(request.body);
+          if (request.method === "POST") created.push(body.body);
+          return Response.json({ ...issue, ...body, type: issue.type });
+        },
+      });
+      expect(created).toHaveLength(record.circuits.length);
+      return { circuits: record.circuits, body: created[0] };
+    };
+
+    const both = await circuits([...passed, native, required]);
+    expect(both.circuits).toMatchObject([{ job: "Native Crate Tests", rootCauseCode: "native-mirror-drift" }]);
+    expect(both.body).toContain("`ordering-api: the_typescript_is_the_one_this_follows`");
+    expect((await circuits([...passed, required])).circuits).toMatchObject([{ job: "PR Required" }]);
   });
 
   describe("run identity", () => {

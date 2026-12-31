@@ -27,8 +27,13 @@ export const DEPLOY_STAGE_LIMIT_MINUTES = Object.freeze({
   "Record Staging Release Health": 10,
   "Deploy Production": 180,
 });
-export const DEFAULT_MAX_JOBS = 30;
+export const DEFAULT_MAX_JOBS = 100;
 export const DEFAULT_MAX_LOG_BYTES = 128 * 1024;
+const NATIVE_CRATE_JOB = "Native Crate Tests";
+// One step tests every selected crate, so its log is far larger than other steps' logs.
+const NATIVE_CRATE_MAX_LOG_BYTES = 4 * 1024 * 1024;
+// Tests that compare a native copy with its TypeScript are named after it, in many variants.
+const NATIVE_MIRROR_TEST = /incumbent|typescript|this_follows|left_on_purpose/;
 export const ACTIVE_CIRCUIT_STATES = Object.freeze(["observed", "holding"]);
 export const DELIVERY_LANES = Object.freeze([
   "merge-group",
@@ -62,7 +67,7 @@ export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
     maxRuns: positiveInteger(readOption(argv, "--max-runs"), DEFAULT_MAX_RUNS),
     recentDeploys: DEFAULT_RECENT_DEPLOYS,
     maxJobs: positiveInteger(readOption(argv, "--max-jobs"), DEFAULT_MAX_JOBS),
-    maxLogBytes: positiveInteger(readOption(argv, "--max-log-bytes"), DEFAULT_MAX_LOG_BYTES),
+    maxLogBytes: positiveInteger(readOption(argv, "--max-log-bytes"), undefined),
     outPath: readOption(argv, "--out") ?? readEnv("MERGE_GROUP_FAILURE_SIGNATURES_OUT", env),
     markdownOutPath: readOption(argv, "--markdown-out") ?? readEnv("MERGE_GROUP_FAILURE_SIGNATURES_MARKDOWN_OUT", env),
     githubSummaryPath: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env),
@@ -122,10 +127,11 @@ export function buildDeliveryFailureSignature(input) {
 export function extractFailureSignatures(log, context = {}) {
   const step = context.stepName || "unknown-step";
   const failedStepOutput = failedStepOutputFromLog(log, context);
-  const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
+  const native = context.jobName === NATIVE_CRATE_JOB ? nativeCrateFailure(failedStepOutput) : null;
+  const test = failedStepOutput === null || native ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
-  let rootCause = null;
-  if (test === null) {
+  let rootCause = native;
+  if (test === null && native === null) {
     const failedStep = {
       phase: context.lane || "unknown",
       steps: [{ name: step, componentName: context.jobName || "unknown-job", phase: "failure" }],
@@ -154,7 +160,7 @@ export function extractFailureSignatures(log, context = {}) {
     rootCauseCode: rootCause?.rootCauseCode,
     rootCauseSignature: rootCause?.rootCauseSignature,
     providerReason: rootCause?.providerReason,
-    errorText: test?.assertionShape || semanticError,
+    errorText: native?.errorText || test?.assertionShape || semanticError,
     blocking: rootCause?.blocking ?? true,
   });
   return [
@@ -162,9 +168,10 @@ export function extractFailureSignatures(log, context = {}) {
       ...delivery,
       testName: delivery.testTitle,
       assertionShape: test?.assertionShape ?? delivery.errorShape,
-      failureClass: test ? "test" : "infrastructure",
+      failureClass: test || native ? "test" : "infrastructure",
       jobName: delivery.job,
       jobId: Number.isInteger(context.jobId) ? context.jobId : null,
+      ...(native ? { detail: native.detail } : {}),
     },
   ];
 }
@@ -397,7 +404,7 @@ export function renderCircuitSummary(record) {
     .reverse()
     .map(
       (entry) =>
-        `- [Run ${entry.runId}, attempt ${entry.runAttempt}](${entry.url}) — candidate \`${shortSha(entry.candidateSha)}\` at ${entry.observedAt}`,
+        `- [Run ${entry.runId}, attempt ${entry.runAttempt}](${entry.url}) — candidate \`${shortSha(entry.candidateSha)}\` at ${entry.observedAt}${entry.detail ? `: \`${entry.detail}\`` : ""}`,
     );
   return [
     "<!-- delivery-circuit-summary:start -->",
@@ -583,7 +590,10 @@ async function analyzeRun(options, run, recorded) {
   if (!isEligibleRun(options, workflow, run)) return [];
   if (workflow !== "Platform Deploy") {
     const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
-    return [await analyzeAttempt(options, run, jobs, jobs.filter(isFailedJob))];
+    const failed = jobs.filter(isFailedJob);
+    // PR Required fails whenever another job does. It is a failure of its own only when it fails alone.
+    const causes = failed.filter((job) => job.name !== "PR Required");
+    return [await analyzeAttempt(options, run, jobs, causes.length > 0 ? causes : failed)];
   }
   const latest = run.run_attempt ?? 1;
   // An attempt that is still running may not have filed its incident yet. The next pass reads it.
@@ -639,7 +649,7 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
     const stepEnds = job.conclusion === "failure" ? ["failure"] : ["failure", "timed_out", "cancelled"];
     // Later failed steps are usually evidence uploads that fail because the first one did.
     const failedStep = (job.steps ?? []).find((step) => stepEnds.includes(step.conclusion));
-    const log = failedStep ? await fetchFailedStepLog(options, job.id, failedStep) : "";
+    const log = failedStep ? await fetchFailedStepLog(options, job, failedStep) : "";
     const [extracted] = extractFailureSignatures(log, {
       lane,
       workflow,
@@ -658,6 +668,7 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
         url: runUrl,
         candidateSha,
         jobId: job.id,
+        ...(extracted.detail ? { detail: extracted.detail } : {}),
       },
     });
   }
@@ -843,14 +854,15 @@ function refuseHtmlPage(text) {
   if (/^\s*<(?:!doctype|html)\b/i.test(text)) throw new Error("GitHub returned an HTML page instead of a job log.");
 }
 
-async function fetchFailedStepLog(options, jobId, failedStep) {
+async function fetchFailedStepLog(options, job, failedStep) {
   const window = failedStepWindow({
     failedStepStartedAt: failedStep?.started_at,
     failedStepCompletedAt: failedStep?.completed_at,
   });
   if (!window) return "";
-  return requestJobLog(options, jobId, {}, (response) =>
-    readTimestampWindow(response, window, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES),
+  const maxBytes = job.name === NATIVE_CRATE_JOB ? NATIVE_CRATE_MAX_LOG_BYTES : DEFAULT_MAX_LOG_BYTES;
+  return requestJobLog(options, job.id, {}, (response) =>
+    readTimestampWindow(response, window, options.maxLogBytes ?? maxBytes),
   );
 }
 
@@ -996,6 +1008,25 @@ export function buildWindow(checkedAt, windowDays = DEFAULT_WINDOW_DAYS) {
   if (Number.isNaN(end.getTime())) throw new Error("checkedAt must be an ISO date.");
   const start = new Date(end.getTime() - Math.max(1, Math.floor(windowDays)) * 24 * 60 * 60 * 1000);
   return { start: start.toISOString(), end: end.toISOString() };
+}
+
+/**
+ * A native copy that no longer matches its TypeScript is one recurring cause, whichever crate it
+ * hits, so all such failures share one signature. The detail names the crate and tests of each run.
+ */
+function nativeCrateFailure(output) {
+  const matches = (pattern) => [...String(output ?? "").matchAll(pattern)].map((match) => match[1]);
+  const tests = [...new Set(matches(/^test (\S+) \.\.\. FAILED$/gm).map((name) => name.split("::").at(-1)))].sort();
+  if (tests.length === 0) return null;
+  const crates = matches(/^Native crate tests failed in (\S+)$/gm).map((path) => path.split("/").at(-1));
+  const drifted = tests.some((name) => NATIVE_MIRROR_TEST.test(name));
+  return {
+    rootCauseCode: drifted ? "native-mirror-drift" : null,
+    errorText: drifted
+      ? "a native copy no longer matches the TypeScript it follows"
+      : `native tests failed: ${tests.join(", ")}`,
+    detail: boundedIdentifier(`${crates.join(", ") || "unknown crate"}: ${tests.join(", ")}`),
+  };
 }
 
 function extractTestIdentity(log) {

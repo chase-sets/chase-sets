@@ -51,6 +51,8 @@ For Platform Deploy, a pass checks every finished attempt, so a failure still co
 
 A Platform Deploy run can succeed without deploying anything. The detector counts such a run when it decides that an old failure no longer matters; the P0 signal does not. The signal can then stay unknown until three later runs have deployed. That is deliberate: it never reads as a pass.
 
+In a merge group, `PR Required` is recorded only when no other job failed, because it fails whenever a job it needs does. A `Native Crate Tests` failure in a test that compares a native copy with its TypeScript has the root cause `native-mirror-drift`, one circuit for all crates; its evidence lines name the crate and tests of each run. Port the TypeScript change to that crate to fix it.
+
 No circuit stops a merge group or a release. A lane recovers by succeeding, so stopping the lane would also stop its recovery and the fix. Three consecutive successes in the affected lane, or a retry that passes a failed run, recover and close the circuit. To stop production releases during an incident, set the production release lock.
 
 For authorized staging-only recovery, dispatch **Platform Deploy** from `main` with `staging_recovery_only=true`, `dispatch_source=recovery`, `force_deploy=true`, the exact 40-character application commit in `release_ref`, and an audited `reason`. Supply `staging_recovery_image_digests` from that commit's prior successful build receipts: comma-separated `sha256:` digests in platform, Corten admin, Corten marketplace, Corten public order. The application commit can precede the trusted workflow commit. Leave the restore-point, emergency, marker, provider-send, and Agent Grant inputs at their defaults.
