@@ -1,4 +1,8 @@
-import { createCheckpointKey, requireProjectionAppliedEvent } from "@chase-sets/bounded-context-runtime";
+import {
+  createCheckpointKey,
+  createProjectionDependencyWaitError,
+  requireProjectionAppliedEvent,
+} from "@chase-sets/bounded-context-runtime";
 import { extractIdFromStreamId } from "@chase-sets/event-core";
 import { resolveProjectionDb, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -21,6 +25,13 @@ const REACTION_CATALOG_KEY = createCheckpointKey({
 });
 
 const LISTING_STREAM_PREFIX = "marketplace.listing-";
+
+/** How far the facts of the checkpoint $2 are written down, by its recovery marker too. */
+const APPLIED_THROUGH = `COALESCE((SELECT LEAST(checkpoint.last_global_position,marker.last_global_position)
+         FROM event_subscription_checkpoints AS checkpoint
+         JOIN event_projection_recovery_markers AS marker
+           ON marker.projection_kind='subscription' AND marker.projection_key=checkpoint.checkpoint_key
+         WHERE checkpoint.checkpoint_key=$2),0)`;
 
 /** What the reaction appends itself. It reads these from their own streams or from the event, not from the facts. */
 const REACTION_OUTPUT = ["channels.channel-listing.", "channels.channel-listing-reconciliation."];
@@ -64,8 +75,7 @@ export function afterPublicationFacts(
           )
             return;
           await requireProjectionAppliedEvent(target, projection, event);
-          if (eventType === "marketplace.listing.created")
-            await requirePassedCatalogEvents(target, extractIdFromStreamId(event.streamId, LISTING_STREAM_PREFIX));
+          if (eventType === "marketplace.listing.created") await requirePassedCatalogEvents(target, event);
           await handler(event, context);
         },
       ];
@@ -99,10 +109,13 @@ async function isListed(db: PgQueryable, catalogItemId: string): Promise<boolean
  * Waits for the changes of a new listing's Catalog Item that the reaction was done with while nobody sold it.
  * Later ones find the listing. This holds only because the reaction takes one event at a time, across its sources.
  */
-async function requirePassedCatalogEvents(db: PgQueryable, listingId: string): Promise<void> {
+async function requirePassedCatalogEvents(
+  db: PgQueryable,
+  created: Parameters<ProjectorHandlerMap[string]>[0],
+): Promise<void> {
   const listing = await db.query<{ catalog_item_id: string }>(
     "SELECT catalog_item_id FROM channels_listing_publication_facts WHERE listing_id=$1",
-    [listingId],
+    [extractIdFromStreamId(created.streamId, LISTING_STREAM_PREFIX)],
   );
   const catalogItemId = listing.rows[0]?.catalog_item_id;
   if (catalogItemId === undefined) return;
@@ -116,18 +129,27 @@ async function requirePassedCatalogEvents(db: PgQueryable, listingId: string): P
   }>(
     `SELECT event_id,event_type,global_position::text,stream_version::text FROM event_subscription_applications
      WHERE projection_key=$1 AND stream_id=$3 AND global_position>LEAST(
-       COALESCE((SELECT LEAST(checkpoint.last_global_position,marker.last_global_position)
-         FROM event_subscription_checkpoints AS checkpoint
-         JOIN event_projection_recovery_markers AS marker
-           ON marker.projection_kind='subscription' AND marker.projection_key=checkpoint.checkpoint_key
-         WHERE checkpoint.checkpoint_key=$2),0),
+       ${APPLIED_THROUGH},
        (SELECT first_blocked_global_position-1 FROM event_projection_blocked_streams
         WHERE projection_key=$2 AND stream_id=$3 AND state IN ('blocked','retrying')))
      ORDER BY global_position DESC LIMIT 1`,
     [REACTION_CATALOG_KEY, projection.checkpointKey, streamId],
   );
   const [last] = passed.rows;
-  if (!last || (await isWrittenDown(db, catalogItemId, last.stream_version))) return;
+  if (!last) {
+    // The ledger keeps only its newest part. Where the facts are further behind, an item without any may have had one.
+    const trimmed = await db.query(
+      `SELECT 1 WHERE ${APPLIED_THROUGH}<
+         (SELECT min(global_position) FROM event_subscription_applications WHERE projection_key=$1)`,
+      [REACTION_CATALOG_KEY, projection.checkpointKey],
+    );
+    if (trimmed.rows.length === 0 || (await isWrittenDown(db, catalogItemId, "0"))) return;
+    throw createProjectionDependencyWaitError(
+      `${projection.projectionName} is too far behind to tell whether ${streamId} is written down.`,
+      String(created.id),
+    );
+  }
+  if (await isWrittenDown(db, catalogItemId, last.stream_version)) return;
   await requireProjectionAppliedEvent(db, projection, {
     id: last.event_id,
     type: last.event_type,

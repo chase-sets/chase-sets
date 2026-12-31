@@ -236,6 +236,22 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     expect(await wanted("new")).toMatchObject({ quantity: 10, categoryKey: "trading-cards" });
   });
 
+  it("holds a new listing of an unknown card while the facts are further behind than the ledger remembers", async () => {
+    await connect();
+    await saveSettings();
+    await settle();
+    await list("new");
+    await importCard("after");
+    await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
+    await pools.channels.query("DELETE FROM event_subscription_applications WHERE stream_id='catalog.item-card-new'");
+    await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
+    expect(await workerPass()()).not.toBeNull();
+
+    await drain(facts);
+    await drain(reaction);
+    expect(await wanted("new")).toMatchObject({ quantity: 10, categoryKey: "trading-cards" });
+  });
+
   it("stops a new listing whose card the facts stopped on, and sends it after both are retried", async () => {
     await connect();
     await saveSettings();
