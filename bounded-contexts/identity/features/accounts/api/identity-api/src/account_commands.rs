@@ -6,9 +6,10 @@ use crate::{
     names,
     owners::{Account, event},
     reports::is_account,
+    wallet,
 };
 use chase_sets_api_mounts::{Answer, coerce};
-use chase_sets_event_store::create_id;
+use chase_sets_event_store::{Pool, create_id};
 use chase_sets_projection_runner::js;
 use chase_sets_reported_content_facts::support_request_id;
 use http::StatusCode;
@@ -17,6 +18,7 @@ use serde_json::{Value, json};
 const CREATED: &str = "identity.account.created";
 const SUSPENDED: &str = "identity.account.suspended";
 const REACTIVATED: &str = "identity.account.reactivated";
+const CLOSED: &str = "identity.account.closed";
 const ASSIGNED: &str = "identity.account.badge-assigned";
 const REMOVED: &str = "identity.account.badge-removed";
 
@@ -92,29 +94,58 @@ pub async fn rename(commands: &Commands<'_>, id: &str, body: &Value) -> Result<A
     Ok(Answer::ok(done.await?.told(id)))
 }
 
-/// `POST /accounts/:id/suspend`, and `/reactivate`
-pub async fn enforce(
+/// `POST /accounts/:id/suspend`
+pub async fn suspend(commands: &Commands<'_>, id: &str, body: &[u8]) -> Result<Answer, Ended> {
+    let why = "Only active accounts can be suspended.";
+    let given = enforcement(body, &REASONS)?;
+    enforce(commands, id, given, SUSPENDED, |status| {
+        (status != "active").then_some(why)
+    })
+    .await
+}
+
+/// `POST /accounts/:id/reactivate`
+pub async fn reactivate(commands: &Commands<'_>, id: &str, body: &[u8]) -> Result<Answer, Ended> {
+    let why = "Only suspended accounts can be reactivated.";
+    let given = enforcement(body, &REVERSAL_REASONS)?;
+    enforce(commands, id, given, REACTIVATED, |status| {
+        (status != "suspended").then_some(why)
+    })
+    .await
+}
+
+/// `POST /accounts/:id/close`. Nobody can sign in to a closed account, so its people could not withdraw what is
+/// left in its wallet. Only an operator with a reason of enforcement closes one that holds or owes money.
+pub async fn close(
     commands: &Commands<'_>,
+    settlement: &Pool,
     id: &str,
-    is_suspension: bool,
+    is_operator: bool,
     body: &[u8],
 ) -> Result<Answer, Ended> {
-    let reasons = if is_suspension {
-        &REASONS[..]
-    } else {
-        &REVERSAL_REASONS
-    };
-    let (reason, reference) = enforcement(body, reasons)?;
+    let given = enforcement(body, &REASONS)?;
+    if !(is_operator && wallet::WITH_MONEY.contains(&given.0))
+        && let Some(refused) = wallet::refusal(settlement, id, is_operator).await
+    {
+        return Err(refused.into());
+    }
+    let why = "Account has already been closed.";
+    enforce(commands, id, given, CLOSED, |status| {
+        (status == "closed").then_some(why)
+    })
+    .await
+}
+
+async fn enforce(
+    commands: &Commands<'_>,
+    id: &str,
+    (reason, reference): (&str, Value),
+    kind: &'static str,
+    refusal: impl FnOnce(&str) -> Option<&'static str>,
+) -> Result<Answer, Ended> {
     let done = commands.carry_out(id, |account: &Account| {
         let status = account.status.ok_or_else(|| refused(UNMADE))?;
-        let (kind, from, why) = if is_suspension {
-            let why = "Only active accounts can be suspended.";
-            (SUSPENDED, "active", why)
-        } else {
-            let why = "Only suspended accounts can be reactivated.";
-            (REACTIVATED, "suspended", why)
-        };
-        if status != from {
+        if let Some(why) = refusal(status) {
             return Err(refused(why));
         }
         let enforcement = json!({
