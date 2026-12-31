@@ -618,27 +618,6 @@ it.skipIf(!config)(
         }
         console.info("e: indexing off");
 
-        // A fact whose listing's asset sets the incumbent's builder throws on
-        // quarantines that item's stream on both, deferring its later facts,
-        // while another stream keeps moving.
-        const poisoned = await item("item_bad", "metadata-revised");
-        await item("item_bad", "published");
-        await item("item_a", "metadata-revised");
-        const blocked = await probe({});
-        expect(blocked).toBe("applied " + head + " 3");
-        await ts();
-        await parity();
-        expect((await quarantineDetail(native)).poison).toMatchObject([
-          { stream_id: "catalog.item-item_bad", global_position: String(poisoned.position), failure_kind: "poison" },
-        ]);
-        expect((await quarantineDetail(native)).blocked).toMatchObject([
-          { stream_id: "catalog.item-item_bad", deferred_event_count: 1, state: "blocked" },
-        ]);
-        expect(await probe({ retry: "catalog.item-item_bad" })).toBe("still blocked");
-        expect(await probe({ retry: "catalog.item-none" })).toBe("already resolved");
-        expect(await feedRows(native)).toEqual(await feedRows(inc));
-        console.info("f: a builder throw quarantines the same stream with the same deferral");
-
         // A card that nobody sells writes nothing, also between the facts of one that has
         // listings, which keep every reason and time in the sync requests.
         const kinds = ["field-value-set", "field-value-set", "image-fallback-set", "published"];
@@ -664,7 +643,28 @@ it.skipIf(!config)(
         await parity();
         expect(await cursors(native)).toEqual([]);
         expect(await cursors(inc)).toEqual([]);
-        console.info("g: cards with and without listings in one page, and a cascade that an earlier pass began");
+        console.info("f: cards with and without listings in one page, and a cascade that an earlier pass began");
+
+        // A fact whose listing's asset sets the incumbent's builder throws on
+        // quarantines that item's stream on both, deferring its later facts,
+        // while another stream keeps moving.
+        const poisoned = await item("item_bad", "metadata-revised");
+        await item("item_bad", "published");
+        await item("item_a", "metadata-revised");
+        const blocked = await probe({});
+        expect(blocked).toBe("applied " + head + " 3");
+        await ts();
+        await parity();
+        expect((await quarantineDetail(native)).poison).toMatchObject([
+          { stream_id: "catalog.item-item_bad", global_position: String(poisoned.position), failure_kind: "poison" },
+        ]);
+        expect((await quarantineDetail(native)).blocked).toMatchObject([
+          { stream_id: "catalog.item-item_bad", deferred_event_count: 1, state: "blocked" },
+        ]);
+        expect(await probe({ retry: "catalog.item-item_bad" })).toBe("still blocked");
+        expect(await probe({ retry: "catalog.item-none" })).toBe("already resolved");
+        expect(await feedRows(native)).toEqual(await feedRows(inc));
+        console.info("g: a builder throw quarantines the same stream with the same deferral");
       });
     } finally {
       await closeMultiContextTestPools(pools);
