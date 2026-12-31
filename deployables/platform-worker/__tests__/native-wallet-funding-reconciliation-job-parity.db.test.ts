@@ -1352,21 +1352,6 @@ it.skipIf(!config)(
         await forget();
         console.info("m: no added funds");
 
-        // A host that names no database for Settlement settles nothing there.
-        await funds("unbound", 1, [...submitting, "succeeded"]);
-        await project();
-        await comeDue([control]);
-        await settled();
-        note("n-unbound", await start({ settlement: false }).receipt, said(stripe.asked()), await news());
-        await comeDue([control]);
-        note("n-bound", await probe(), said(stripe.asked()), await news());
-        console.info("n: no Settlement");
-        await comeDue([otherControl]);
-        await incumbent(theirs);
-        stripe.asked();
-        await forget();
-        await parity();
-
         // Stripe is asked again about money that was added: whether it was disputed, and whether a refund that was paid
         // out came back.
         const held = "payments_wallet_funding_creation_reservations";
@@ -1476,7 +1461,18 @@ it.skipIf(!config)(
         stripe.says({ "DISPUTES pi_meanwhile": [{ hangsUp: true, first: later }] });
         await again("o-meanwhile");
         await forget();
+        await parity();
         console.info("o: money that came back");
+
+        // A host that names no database for Settlement settles nothing there.
+        await funds("unbound", 1, [...submitting, "succeeded"]);
+        await project();
+        await comeDue([control]);
+        await settled();
+        note("n-unbound", await start({ settlement: false }).receipt, said(stripe.asked()), await news());
+        await comeDue([control]);
+        note("n-bound", await probe(), said(stripe.asked()), await news());
+        console.info("n: no Settlement");
       });
       // Every request of both named the account and the same version of the API, and said nothing else.
       expect([...stripe.headers]).toEqual([expect.stringMatching(/ \d{4}-\d{2}-\d{2}\.[a-z]+$/u)]);
