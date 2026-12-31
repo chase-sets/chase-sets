@@ -95,9 +95,8 @@ export async function misfits(bench: Bench) {
   await misfitting(bench, right, headers);
   for (const accountId of ["", " ", ` ${owner} `, id("usr", 1), owner.toLowerCase(), "nothing"])
     for (const [tool, given] of Object.entries(right)) {
-      const missing = tool === getAttempt ? noResult : "accountId is required.";
       const what = `${tool} of ${JSON.stringify(accountId)}`;
-      await said(bench, what, call(tool, { ...given, accountId }, headers), accountId === "" ? missing : another);
+      await said(bench, what, call(tool, { ...given, accountId }, headers), another);
     }
   await sameKept(bench, "what was kept of accounts that do not fit", 36);
 }

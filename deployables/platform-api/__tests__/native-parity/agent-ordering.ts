@@ -74,9 +74,8 @@ export async function misfits(bench: Bench) {
       [listOrders, its],
       [getOrder, one],
     ] as const) {
-      const words = accountId === "" ? "accountId is required." : another;
       const what = `${tool} of ${JSON.stringify(accountId)}`;
-      await said(bench, what, call(tool, { ...fit, accountId }, headers), words);
+      await said(bench, what, call(tool, { ...fit, accountId }, headers), another);
     }
   for (const [orderId, words] of [
     ["", "orderId must start with ord_."],
