@@ -11,11 +11,13 @@ use crate::{
     methods::{self, View},
     orders, payments, refreshed, removed, resumed,
     setups::Desk,
+    starts::{self, Starter},
     webhook::{self, Ear},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit, Mount,
-    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce, proofs,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit,
+    Limiter, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
+    proofs,
     sites::{Sites, TRUSTS_PROXY},
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
@@ -34,6 +36,9 @@ const RECOVERY: &str = "/api/marketplace/account/checkout/recovery";
 const START: &str = "/api/marketplace/account/checkout/payment-start/{sessionId}";
 const FEES: &str = "/api/marketplace/account/marketplace-checkout-fee-policy";
 const METHODS: &str = "/api/marketplace/account/payment-methods";
+/// Where a payment is started, and where an account tries again after one that did not succeed.
+const PAYMENTS: &str = "/api/marketplace/account/payments";
+const RECOVER: &str = "/api/marketplace/account/checkout/recover";
 const PAYMENT: &str = "/api/marketplace/account/payments/{id}";
 const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
 const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
@@ -62,12 +67,14 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
     (Method::POST, FUNDINGS),
     (Method::POST, CHECK),
     (Method::POST, REFUNDS),
+    (Method::POST, PAYMENTS),
+    (Method::POST, RECOVER),
 ];
 
 /// The `POST`s of those that have Stripe make something a buyer goes on with. What is made while a proof of Stripe's
 /// test mode is under way belongs to that proof, so where the account there is one for tests these need
 /// [the database](proofs::CONTROL) that says so.
-pub const MAKING: &[&str] = &[SETUPS, FUNDINGS];
+pub const MAKING: &[&str] = &[SETUPS, FUNDINGS, PAYMENTS, RECOVER];
 
 /// A read of a payment that also asks Stripe how it stands. The host answers it when it has an account there, and
 /// leaves it to the TypeScript API otherwise.
@@ -135,6 +142,14 @@ const fn change(path: &'static str) -> Rule {
     }
 }
 
+/// A payment is started by whoever may buy, with an account or as a guest.
+const fn start(path: &'static str) -> Rule {
+    Rule {
+        access: Access::AnyOf(&["orders.manage", GUEST]),
+        ..change(path)
+    }
+}
+
 const fn optional(name: &'static str) -> Setting {
     Setting {
         name,
@@ -143,7 +158,8 @@ const fn optional(name: &'static str) -> Setting {
 }
 
 const BUYER: Access = Access::Permission("orders.view");
-const BUYER_OR_GUEST: Access = Access::AnyOf(&["orders.view", "guest-checkout.manage"]);
+const BUYER_OR_GUEST: Access = Access::AnyOf(&["orders.view", GUEST]);
+const GUEST: &str = "guest-checkout.manage";
 
 /// Each source a projection reads, with the version its checkpoint carries.
 macro_rules! projections {
@@ -194,6 +210,8 @@ pub static CONTEXT: Context = Context {
             change(REFRESH),
             change(SETUPS),
             change(SETUP_OVER),
+            start(PAYMENTS),
+            start(RECOVER),
             Rule {
                 method: Method::POST,
                 path: RESUME,
@@ -246,6 +264,12 @@ pub static CONTEXT: Context = Context {
         optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_MAX"),
         optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_WINDOW_MS"),
         optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_CARD_DECLINE_FINGERPRINT_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_DISABLED"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_MAX"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_WINDOW_MS"),
+        optional("CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_DISABLED"),
         TRUSTS_PROXY,
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
@@ -262,6 +286,8 @@ struct Routes {
     photos: Option<Base>,
     publishable_key: Option<String>,
     declines: Limit,
+    /// How often payments may be started for one account, and from one address.
+    starts: [(&'static str, Limiter); 2],
 }
 
 impl Routes {
@@ -278,6 +304,10 @@ impl Routes {
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             declines: webhook::declines::USUAL
                 .configured(webhook::declines::KEY, |name| hosted.setting(name)),
+            starts: starts::LIMITS.map(|(surface, key, usual)| {
+                let limit = usual.configured(key, |name| hosted.setting(name));
+                (surface, Limiter::new(surface, limit))
+            }),
         }
     }
 }
@@ -304,6 +334,7 @@ impl Answers for Routes {
                 RESUME => resumed::resume(db, stripe()?, call).await,
                 CHECK | REFUNDS => self.fund(rule, call, acting).await,
                 FUNDINGS if rule.method == Method::POST => self.fund(rule, call, acting).await,
+                PAYMENTS | RECOVER => self.start(rule, call).await,
                 WEBHOOK => self.hear(call).await,
                 _ => self.handle(rule, call).await,
             }
@@ -359,6 +390,42 @@ impl Routes {
             REFUNDS => till.refund(id, &body).await,
             _ => till.create(&body).await,
         })
+    }
+
+    /// Somebody pays for their orders. Stripe is asked for the payment only once it is stored.
+    async fn start(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        changes_only_databases();
+        let caller = call.signed_in()?;
+        let is_guest = caller.may(GUEST);
+        let keys = [format!("account:{}", caller.account_id), call.address()];
+        for ((surface, limiter), key) in self.starts.iter().zip(keys) {
+            if let Some(seconds) = limiter.limited_as_made(&key) {
+                return Ok(starts::limited(surface, starts::TOO_MANY, seconds));
+            }
+        }
+        let starter = Starter {
+            db: &self.payments,
+            terms: &self.terms,
+            control: self.control.as_ref(),
+            stripe: stripe()?,
+            declines: self.declines,
+            publishable_key: self.publishable_key.as_deref(),
+            context: Changer::of(&self.payments, &call)?.context,
+            commits: call.commits.clone(),
+        };
+        if starter.is_left().await {
+            return Ok(Answer::relayed());
+        }
+        let buyer = starts::Buyer::of(&call, self.sites, is_guest);
+        let body = match call.body.read().await {
+            Ok(body) => coerce::parse(&body).filter(|body| !body.is_null()),
+            Err(refused) => return Ok(refused),
+        };
+        let body = body.ok_or_else(|| Failed("the body of a request is no JSON".into()))?;
+        match rule.path {
+            PAYMENTS => starter.create(&buyer, &body).await,
+            _ => starter.recover(&buyer, &body).await,
+        }
     }
 
     /// What Stripe tells by itself. Nobody is signed in: the signature says who sent it.

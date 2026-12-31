@@ -23,17 +23,11 @@ pub fn request(payment: &Payment) -> Option<Request> {
     };
     let recipe = payment.root.get("recipe")?.as_object()?;
     let orders = payment.orders();
-    let description = match orders.as_slice() {
-        [order] => format!("Chase Sets order {order}"),
-        orders => format!("Chase Sets checkout for {} orders", orders.len()),
-    };
-    let area = match text(recipe, "returnTarget") {
-        Some("guest") => "checkout",
-        _ => "account",
-    };
+    let description = description(&orders);
+    let target = text(recipe, "returnTarget").unwrap_or_default();
     let id = payment.id();
-    let return_url = text(recipe, "publicOrigin");
-    let return_url = return_url.map(|origin| format!("{origin}/{area}/payments/{id}"));
+    let origin = text(recipe, "publicOrigin");
+    let return_url = origin.map(|origin| return_url(origin, target, id));
     let customer = text(recipe, "providerCustomerReference");
     let reasons = payment.root.get("threeDSecureReasonCodes");
     let reasons = reasons.and_then(Value::as_array).into_iter().flatten();
@@ -72,6 +66,23 @@ pub fn request(payment: &Payment) -> Option<Request> {
         consent: consent.map(|consent| (consent, CONSENT)),
     };
     Some(request.request())
+}
+
+/// `paymentCreationDescription`.
+pub fn description(orders: &[&str]) -> String {
+    match orders {
+        [order] => format!("Chase Sets order {order}"),
+        orders => format!("Chase Sets checkout for {} orders", orders.len()),
+    }
+}
+
+/// `creationReturnUrl`: where the buyer comes back to, on the pages of `target`.
+pub fn return_url(origin: &str, target: &str, id: &str) -> String {
+    let area = match target {
+        "guest" => "checkout",
+        _ => "account",
+    };
+    format!("{origin}/{area}/payments/{id}")
 }
 
 /// What is known of the risk, in the order of its names, each as the text JavaScript

@@ -156,6 +156,40 @@ impl Stored {
     }
 }
 
+/// `ensureProviderCustomer`: the account's name at Stripe, which it is given once.
+pub(crate) async fn customer(
+    db: &Pool,
+    stripe: &Stripe,
+    control: Option<&Pool>,
+    account: &str,
+) -> Result<String, Stop> {
+    let of: [Param<'_>; 1] = [(&account, Type::TEXT)];
+    let known = db.session().await?.query(CUSTOMER, &of).await?;
+    if let Some(row) = known.first() {
+        return Ok(column(row, 0)?);
+    }
+    expect_no_proof(stripe, control).await?;
+    let name = format!("Chase Sets account {account}");
+    let key = format!("payments:account:{account}:stripe:customer");
+    let customer = stripe.customer(account, &name, &key).await?;
+    let of: [Param<'_>; 3] = [
+        (&account, Type::TEXT),
+        (&customer, Type::TEXT),
+        (&now(), Type::TEXT),
+    ];
+    let mut db = db.session().await?;
+    db.execute(KEEP_CUSTOMER, &of).await?;
+    Ok(customer)
+}
+
+/// Looked at again before anything is made at Stripe.
+async fn expect_no_proof(stripe: &Stripe, control: Option<&Pool>) -> Result<(), Stop> {
+    match proofs::is_open(stripe.is_live(), control).await? {
+        true => Err(Stop::Refused(PROVING)),
+        false => Ok(()),
+    }
+}
+
 impl Desk<'_> {
     pub async fn begin(&self, call: Call, acting: Option<&Acting>) -> Result<Answer, Failed> {
         // Stripe is asked once the attempt is stored, and nobody else answers after that.
@@ -231,8 +265,8 @@ impl Desk<'_> {
 
     /// Has Stripe make the setup, and the account's customer where it has none.
     async fn made(&self, account: &str, id: String, grant: Option<&str>) -> Result<Stored, Stop> {
-        let customer = self.customer(account).await?;
-        self.expect_no_proof().await?;
+        let customer = customer(self.db, self.stripe, self.control, account).await?;
+        expect_no_proof(self.stripe, self.control).await?;
         let consent = create_id("consent");
         let new = NewSetup {
             account,
@@ -254,35 +288,6 @@ impl Desk<'_> {
             consent,
             consent_text: CONSENT.to_owned(),
         })
-    }
-
-    /// `ensureProviderCustomer`
-    async fn customer(&self, account: &str) -> Result<String, Stop> {
-        let of: [Param<'_>; 1] = [(&account, Type::TEXT)];
-        let known = self.db.session().await?.query(CUSTOMER, &of).await?;
-        if let Some(row) = known.first() {
-            return Ok(column(row, 0)?);
-        }
-        self.expect_no_proof().await?;
-        let name = format!("Chase Sets account {account}");
-        let key = format!("payments:account:{account}:stripe:customer");
-        let customer = self.stripe.customer(account, &name, &key).await?;
-        let of: [Param<'_>; 3] = [
-            (&account, Type::TEXT),
-            (&customer, Type::TEXT),
-            (&now(), Type::TEXT),
-        ];
-        let mut db = self.db.session().await?;
-        db.execute(KEEP_CUSTOMER, &of).await?;
-        Ok(customer)
-    }
-
-    /// Looked at again before anything is made at Stripe.
-    async fn expect_no_proof(&self) -> Result<(), Stop> {
-        match proofs::is_open(self.stripe.is_live(), self.control).await? {
-            true => Err(Stop::Refused(PROVING)),
-            false => Ok(()),
-        }
     }
 
     /// What came of a setup. Every failure is answered alike, and its reason is logged and not told.

@@ -19,7 +19,7 @@ pub(crate) mod missed;
 mod refunds;
 mod saved;
 
-pub(crate) use course::facts;
+pub(crate) use course::{facts, hold_again, keep_name, let_go};
 
 use crate::{NAME, keeping};
 use chase_sets_api_mounts::{
@@ -64,7 +64,7 @@ struct Delivery {
 
 /// Why a delivery was not taken in.
 #[derive(Debug, PartialEq, Eq)]
-enum Trouble {
+pub(crate) enum Trouble {
     /// The TypeScript API takes it in. Nothing of it stays here.
     Left,
     /// The payment will never take it, by this rule. Stripe is not to send it again.

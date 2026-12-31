@@ -9,6 +9,7 @@ use chase_sets_settlement_fulfillment_source_runner::wallet::signed_cents;
 use chase_sets_stripe::payments::{self, Liability, Outcome, Returned};
 use serde_json::{Map, Value, json};
 
+pub mod creation;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 mod reason;
@@ -49,7 +50,7 @@ const INTENT: &str = "payment-intent";
 const CREATION_REJECTED: &str = "payment_creation_rejected";
 /// How long after Stripe was first asked for a payment it may be asked again
 /// (`CREATE_REPLAY_MS`).
-pub(crate) const RESENDING_MS: i64 = 15 * 60 * 1000;
+pub const RESENDING_MS: i64 = 15 * 60 * 1000;
 /// What is recorded of a payment only before Stripe is asked for it
 /// (`PaymentCreationAttempt`).
 const ATTEMPT: [&str; 9] = [
@@ -106,6 +107,17 @@ impl Branch {
         })
     }
 
+    /// As a payment's first fact names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Balance => "balance",
+            Self::Session => "checkout-session",
+            Self::Saved => "saved",
+            Self::Agentic => "agentic",
+            Self::Inline => "buyer-inline",
+        }
+    }
+
     /// `creationPaymentKind`.
     fn kind(self) -> &'static str {
         match self {
@@ -124,7 +136,7 @@ impl Branch {
     }
 
     /// Whether what was sent to Stripe for it is known in full, and so can be sent again.
-    fn repeatable(self) -> bool {
+    pub fn repeatable(self) -> bool {
         matches!(self, Self::Session | Self::Saved)
     }
 }
@@ -707,12 +719,25 @@ impl Payment {
     /// `RejectPaymentProviderCreation`: Stripe declined the card, and kept only the
     /// payment intent `reference`. Without one, Stripe was never asked.
     pub fn reject(&mut self, reference: Option<&str>, at: &str) -> Result<(), Reason> {
+        let proof = match reference {
+            Some(_) => "provider-rejection",
+            None => "local-preflight",
+        };
+        self.end(proof, reference, at)
+    }
+
+    /// The same for a new card that Stripe was sent once, and refused as an invalid request that made no payment.
+    pub fn reject_invalid(&mut self, at: &str) -> Result<(), Reason> {
+        self.end("provider-rejection", None, at)
+    }
+
+    fn end(&mut self, proof: &str, reference: Option<&str>, at: &str) -> Result<(), Reason> {
         if self.status != Status::ProviderPending {
             return Err(NOT_PENDING);
         }
         let rejected = json!({
             "paymentId": self.id(),
-            "proof": if reference.is_some() { "provider-rejection" } else { "local-preflight" },
+            "proof": proof,
             "processorPaymentReference": reference,
             "rejectedAt": at,
         });

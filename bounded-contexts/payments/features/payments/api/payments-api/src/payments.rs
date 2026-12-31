@@ -144,7 +144,7 @@ fn mapped(mut row: Row) -> Row {
 }
 
 /// The events of a payment, once nobody is changing it.
-async fn history(db: &Pool, id: &str) -> Result<Vec<Stored>, Failed> {
+pub(crate) async fn history(db: &Pool, id: &str) -> Result<Vec<Stored>, Failed> {
     let mut session = db.session().await?;
     session.begin().await?;
     let lock = format!("payments:payment:{id}");
@@ -171,7 +171,7 @@ pub(crate) async fn recorded(db: &Pool, account: &str, id: &str) -> Result<Optio
     Ok(payment.filter(|payment| payment["buyer_account_id"] == account))
 }
 
-async fn provider_events(db: &Pool, payment: &Row) -> Result<Vec<Row>, Failed> {
+pub(crate) async fn provider_events(db: &Pool, payment: &Row) -> Result<Vec<Row>, Failed> {
     let id = text(payment, "payment_id")?;
     let reference = payment.get("processor_payment_reference");
     let reference = reference.and_then(Value::as_str).unwrap_or(id);
@@ -466,7 +466,7 @@ pub async fn start(db: &Pool, account: &str, session: &str) -> Result<Answer, Fa
 
 /// Whether the next payment of its checkout has a name of its own: this one was rejected, and Stripe has nothing of
 /// it.
-fn is_followed(payment: &Row) -> bool {
+pub(crate) fn is_followed(payment: &Row) -> bool {
     let reference = payment["processor_payment_reference"].as_str();
     payment["failure_code"] == fold::REJECTED && reference.is_none_or(str::is_empty)
 }
