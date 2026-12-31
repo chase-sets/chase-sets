@@ -114,7 +114,7 @@ pub struct Declined {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Card {
     /// Whether the form took cards only. The payment has to say the same.
-    only_cards: bool,
+    pub(crate) only_cards: bool,
 }
 
 impl Stripe {

@@ -294,8 +294,10 @@ impl Work<'_> {
             return Ok(None);
         };
         if claimed.is_inline() {
-            let marked = db.execute(SEND, &[(&self.new.operation(), Type::TEXT)]);
-            if marked.await? != 1 {
+            let marked = db
+                .execute(SEND, &[(&self.new.operation(), Type::TEXT)])
+                .await?;
+            if marked != 1 {
                 return Ok(None);
             }
         }

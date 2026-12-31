@@ -119,35 +119,40 @@ const UNTOLD: Refusals = Refusals {
 
 const fn of_fundings(path: &'static str) -> Rule {
     Rule {
+        method: Method::GET,
+        path,
+        access: BUYER,
         refusals: UNTOLD,
-        ..read(path, BUYER, Waits::All)
+        waits: Waits::All,
     }
 }
 
-const fn change_of_fundings(path: &'static str) -> Rule {
-    Rule {
-        refusals: UNTOLD,
-        ..change(path)
-    }
-}
-
-/// A change of saved methods. It looks at what is there, and waits for nothing.
-const fn change(path: &'static str) -> Rule {
+/// A change looks at what is there, and waits for nothing.
+const fn change_for(path: &'static str, access: Access, refusals: Refusals) -> Rule {
     Rule {
         method: Method::POST,
         path,
-        access: Access::Permission("orders.manage"),
-        refusals: REFUSALS,
+        access,
+        refusals,
         waits: Waits::None,
     }
 }
 
+const OWNER: Access = Access::Permission("orders.manage");
+
+const fn change_of_fundings(path: &'static str) -> Rule {
+    change_for(path, OWNER, UNTOLD)
+}
+
+/// A change of saved methods.
+const fn change(path: &'static str) -> Rule {
+    change_for(path, OWNER, REFUSALS)
+}
+
 /// A payment is started by whoever may buy, with an account or as a guest.
 const fn start(path: &'static str) -> Rule {
-    Rule {
-        access: Access::AnyOf(&["orders.manage", GUEST]),
-        ..change(path)
-    }
+    let access = Access::AnyOf(&["orders.manage", GUEST]);
+    change_for(path, access, REFUSALS)
 }
 
 const fn optional(name: &'static str) -> Setting {

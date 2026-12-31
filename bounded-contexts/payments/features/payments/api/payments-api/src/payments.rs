@@ -306,7 +306,7 @@ fn confirming(Deposits { kind, arrive, url }: &Deposits) -> Option<Value> {
 }
 
 /// `exposePayment`: what confirms a payment is only told while it can be confirmed.
-fn exposed(mut payment: Row, publishable_key: Option<&str>, events: Vec<Row>) -> Row {
+pub(crate) fn exposed(mut payment: Row, publishable_key: Option<&str>, events: Vec<Row>) -> Row {
     let is_open = payment
         .get("status")
         .is_some_and(|told| told == "pending-confirmation");
