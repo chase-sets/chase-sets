@@ -74,10 +74,13 @@ impl EasyPost {
 
     /// A new shipment of this account's own mode, and its rate for the service asked for.
     async fn made(&self, order: &Order) -> Result<(Value, Value), Missed> {
-        let made = self.rates(order).await.map_err(|refusal| match refusal.error {
-            Error::NoRate => Missed::Declined(Declined::Service),
-            error => Missed::Unknown(error),
-        })?;
+        let made = self
+            .rates(order)
+            .await
+            .map_err(|refusal| match refusal.error {
+                Error::NoRate => Missed::Declined(Declined::Service),
+                error => Missed::Unknown(error),
+            })?;
         self.is_own(&made.0)?;
         Ok(made)
     }

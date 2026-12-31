@@ -10,6 +10,7 @@ pub use order::Order;
 pub use reviewed::{Declined, Missed, Reviewed};
 
 mod address;
+pub mod choice;
 mod order;
 mod reviewed;
 #[cfg(test)]

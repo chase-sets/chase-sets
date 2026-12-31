@@ -26,7 +26,7 @@ const choose = (bench: Bench, n: number, way: Way, body: unknown = good[way], ca
 const ofSession = (n: number) => `stream_id = 'checkout.session-${sessionId(n)}'`;
 
 /** Stores a session on both sides, begun by the guest unless it says otherwise. */
-async function begin({ databases }: Bench, n: number, change: Row = {}, more: readonly Fact[] = []) {
+export async function begin({ databases }: Bench, n: number, change: Row = {}, more: readonly Fact[] = []) {
   for (const side of sides)
     await append(databases.on(side, "checkout"), `checkout.session-${sessionId(n)}`, [started(n, change), ...more]);
   return n;

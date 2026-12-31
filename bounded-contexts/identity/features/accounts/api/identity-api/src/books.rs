@@ -320,7 +320,7 @@ mod tests {
         });
         Asked {
             label: Some(label.into()),
-            checked: address_checks::Checked {
+            checked: chase_sets_easypost::choice::Judged {
                 address,
                 verification,
             },

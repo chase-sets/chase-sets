@@ -923,7 +923,11 @@ async fn a_quote_is_a_shipment_without_a_name_that_nobody_buys() {
     assert!(quoted(&order(), &nameless).await.0.is_ok());
     let unread = || Missed::Unknown(Error::Unreadable);
     for (at, value, missed) in [
-        ("/mode", json!("production"), Missed::Declined(Declined::Mode)),
+        (
+            "/mode",
+            json!("production"),
+            Missed::Declined(Declined::Mode),
+        ),
         ("/mode", Value::Null, Missed::Declined(Declined::Mode)),
         ("/rates/2/rate", json!("5.291"), unread()),
         ("/rates/2/rate", Value::Null, unread()),

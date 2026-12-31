@@ -167,13 +167,13 @@ fn messages(errors: &Value) -> Result<Vec<String>, Error> {
 }
 
 /// `normalizeOptionalText`
-fn some(text: Option<&str>) -> Option<String> {
+pub(crate) fn some(text: Option<&str>) -> Option<String> {
     let text = trim(text?);
     (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// JavaScript's `trim`, which also takes a byte order mark and leaves U+0085.
-fn trim(text: &str) -> &str {
+pub(crate) fn trim(text: &str) -> &str {
     text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
 }
 

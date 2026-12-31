@@ -5,11 +5,11 @@
 //! ones, so every digest here is made of the same bytes.
 
 use crate::{
-    address_checks::Decision,
     api_key_changes as keys, members,
     owners::{self, Kind},
     shapes::instant_ms,
 };
+use chase_sets_easypost::choice::Decision;
 use chase_sets_event_store::{Recorded, create_id};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
