@@ -9,7 +9,9 @@ import type {
 } from "@chase-sets/event-core";
 import type { TransportEvent } from "@chase-sets/event-core/transport";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
 import type { AccountId, LedgerEntryId, OrderId, PaymentId } from "@chase-sets/primitives/typed-ids";
+import { isProjectionInputWithinWaitWindow } from "@chase-sets/primitives/projection-input-wait";
 import {
   allocateMoneyByLargestRemainder,
   addMoneyAmounts,
@@ -29,6 +31,12 @@ import {
   type CoverageReservationState,
 } from "../../../liability-allocation/domain/liability-allocation";
 import {
+  evolveProtectionCoverage,
+  initialProtectionReserveState,
+  protectionReserveStreamId,
+  type ProtectionCoverageEvent,
+} from "../../../protection-coverage/domain/protection-coverage";
+import {
   loadRefundAllocation,
   recordAuthorizedRefundAllocation,
   recordQuarantinedRefundLiability,
@@ -36,6 +44,54 @@ import {
 } from "../../../liability-allocation/read-model/liability-allocation-store";
 import type { ProtectionCoverageSettlementPort } from "../../../liability-allocation/api/ports";
 import { refreshAccountReviews } from "../account-risk-source/account-risk-source-projection";
+
+async function readCoverageReservationFromStream(
+  db: PgQueryable,
+  currencyCode: string,
+  coverageId: string,
+): Promise<Readonly<{ reservation: CoverageReservationState | null; hasReservation: boolean; hasRejection: boolean }>> {
+  const rows = await db.query<{ event_type: string; payload: unknown }>(
+    `SELECT event_type, payload
+     FROM event_store_events
+     WHERE stream_id = $1
+       AND payload->>'coverageId' = $2
+       AND event_type IN (
+         'settlement.protection-coverage.reserved.v1',
+         'settlement.protection-coverage.rejected.v1',
+         'settlement.protection-coverage.settled.v1',
+         'settlement.protection-coverage.released.v1',
+         'settlement.protection-coverage.expired.v1',
+         'settlement.protection-coverage.recovery-posted.v1'
+       )
+     ORDER BY stream_version`,
+    [protectionReserveStreamId(currencyCode), coverageId],
+  );
+  let state = initialProtectionReserveState;
+  let hasReservation = false;
+  let hasRejection = false;
+  for (const row of rows.rows) {
+    const payload = row.payload as Record<string, unknown>;
+    if (row.event_type === "settlement.protection-coverage.reserved.v1") hasReservation = true;
+    if (row.event_type === "settlement.protection-coverage.rejected.v1") hasRejection = true;
+    state = evolveProtectionCoverage(state, { type: row.event_type, data: payload } as ProtectionCoverageEvent);
+  }
+  const record = state.reservations[coverageId];
+  return {
+    reservation: record
+      ? {
+          reservedAmount: record.reservedAmount,
+          status: record.status,
+          refundId: record.refundId,
+          policyVersion: record.policyVersion,
+          currencyCode: record.currencyCode,
+          supportRequestId: record.supportRequestId,
+          remedyId: record.remedyId,
+        }
+      : null,
+    hasReservation,
+    hasRejection,
+  };
+}
 
 async function debitAppliedBalanceCredit(
   wallets: WalletServices | undefined,
@@ -808,19 +864,36 @@ async function reconcileRefundLiability(
   };
 
   let reservation: CoverageReservationState | null = null;
-  if (allocation.coverageId && protectionCoverage) {
-    const coverageRow = await protectionCoverage.getCoverage(allocation.coverageId);
-    reservation = coverageRow
-      ? {
-          reservedAmount: coverageRow.reserved_amount,
-          status: coverageRow.status,
-          refundId: coverageRow.refund_id,
-          policyVersion: coverageRow.policy_version,
-          currencyCode: coverageRow.currency_code,
-          supportRequestId: coverageRow.support_request_id,
-          remedyId: coverageRow.remedy_id,
-        }
-      : null;
+  if (allocation.coverageId) {
+    const streamState = await readCoverageReservationFromStream(db, allocation.currencyCode, allocation.coverageId);
+    reservation = streamState.reservation;
+    if (!reservation && !streamState.hasReservation && !streamState.hasRejection && protectionCoverage) {
+      // Keep the read model as a compatibility fallback for pre-stream rows, but
+      // always prefer the stream fold when it has a reservation or terminal fact.
+      const coverageRow = await protectionCoverage.getCoverage(allocation.coverageId);
+      reservation = coverageRow
+        ? {
+            reservedAmount: coverageRow.reserved_amount,
+            status: coverageRow.status,
+            refundId: coverageRow.refund_id,
+            policyVersion: coverageRow.policy_version,
+            currencyCode: coverageRow.currency_code,
+            supportRequestId: coverageRow.support_request_id,
+            remedyId: coverageRow.remedy_id,
+          }
+        : null;
+    }
+    if (
+      !reservation &&
+      !streamState.hasReservation &&
+      !streamState.hasRejection &&
+      isProjectionInputWithinWaitWindow(event.timing.recordedAt)
+    ) {
+      throw createProjectionDependencyWaitError(
+        `Protection coverage ${allocation.coverageId} has not been reserved or rejected yet.`,
+        String(event.id),
+      );
+    }
   }
 
   const decision = decideRefundLiability({

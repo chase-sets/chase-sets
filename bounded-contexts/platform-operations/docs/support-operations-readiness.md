@@ -34,7 +34,7 @@ A remedy needs a "return for refund" decision whose refund has not been released
 
 Use these recovery paths:
 
-- **Approval** — confirm the reservation is `reserved`, the amounts and four decision dimensions still match the case decision, and the policy version is expected. Complete every displayed approval. When dual control is required, the proposer cannot approve and each approver must be distinct; an elevated approval is mandatory when displayed.
+- **Approval** — confirm the reservation is `reserved`, the amounts and four decision dimensions still match the case decision, and the policy version is expected. Complete every displayed approval. When dual control is required, the proposer cannot approve and each approver must be a different person. Colleagues in the same platform account count separately, and one person counts once even when they sign in to another account; an elevated approval is mandatory when displayed.
 - **Reservation rejection** — do not authorize or recreate the reservation. Record a correction or escalation using `coverage-rejected`, include the machine reason and evidence reference, and route the reserve-capacity question to Settlement.
 - **Reservation timeout or expiry** — do not approve after the stamped expiry. Request correction with `reservation-expired`; Settlement owns release/expiry of the old reservation, and a new proposal is allowed only after the correction is adjudicated.
 - **Lost return or carrier exception** — keep the case open. Use the `carrier-exception` correction path with tracking and evidence. A non-financial effect may be waived only with `support.remedies.waive`; coverage, refund, and reconciliation facts can never be waived.

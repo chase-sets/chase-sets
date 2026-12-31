@@ -1,6 +1,6 @@
 import type { DomainEvent } from "@chase-sets/event-core";
 import type { SupportRequestRemedyAuthorizedV1Payload } from "@chase-sets/event-core/platform-coverage-facts";
-import type { AccountId, RemedyId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
+import type { AccountId, RemedyId, SupportRequestId, UserId } from "@chase-sets/primitives/typed-ids";
 import { SupportDomainError } from "./common";
 import { platformRemedyCapabilities, type PlatformRemedyCapability } from "./platform-remedy-policy";
 import type { RemedyEffectFact, RemedyEffectKind, RemedyEffectWaiver } from "./remedy";
@@ -18,6 +18,8 @@ export type RemedyReservationStatus = "not-required" | "pending" | "reserved" | 
 
 export type RemedyApprovalRecord = Readonly<{
   approvedByAccountId: AccountId;
+  /** The person who approved. Approvals recorded before this was kept name only the account. */
+  approvedByUserId?: UserId;
   permissionUsed: PlatformRemedyCapability;
   reasonCode: string;
   rationale: string;
@@ -51,6 +53,8 @@ export type RemedyWorkflowAuditEntry = Readonly<{
 export type RemedyApprovalWorkflow = Readonly<{
   terms: SupportRequestRemedyAuthorizedV1Payload;
   proposedByAccountId: AccountId;
+  /** The person who proposed. Proposals recorded before this was kept name only the account. */
+  proposedByUserId?: UserId;
   proposalPermissionUsed: PlatformRemedyCapability;
   proposalRationale: string;
   evidenceReferences: readonly string[];
@@ -72,6 +76,7 @@ export type ProposeSupportRemedyCommand = Readonly<{
   type: "ProposeSupportRemedy";
   terms: SupportRequestRemedyAuthorizedV1Payload;
   proposedByAccountId: AccountId;
+  proposedByUserId: UserId;
   permissionUsed: PlatformRemedyCapability;
   rationale: string;
   evidenceReferences: readonly string[];
@@ -85,6 +90,7 @@ export type ProposeSupportRemedyCommand = Readonly<{
 export type ApproveSupportRemedyCommand = Readonly<{
   type: "ApproveSupportRemedy";
   approvedByAccountId: AccountId;
+  approvedByUserId: UserId;
   permissionUsed: PlatformRemedyCapability;
   reasonCode: string;
   rationale: string;
@@ -236,6 +242,7 @@ export function createRemedyApprovalWorkflow(command: ProposeSupportRemedyComman
   return {
     terms: command.terms,
     proposedByAccountId: command.proposedByAccountId,
+    proposedByUserId: command.proposedByUserId,
     proposalPermissionUsed: command.permissionUsed,
     proposalRationale: command.rationale.trim(),
     evidenceReferences: evidenceReferences(command.evidenceReferences),
@@ -295,6 +302,31 @@ export function applyRemedyReservationFact(
   };
 }
 
+export type RemedyOperator = Readonly<{ accountId: string; userId: string }>;
+
+/**
+ * Whether a recorded decision was made by this operator. People are compared, so colleagues in one
+ * account count as two and one person counts once in every account they use. A record that names no
+ * person is compared by account, because nobody can tell which colleague it was.
+ */
+function decidedBy(accountId: AccountId, userId: UserId | undefined, operator: RemedyOperator): boolean {
+  return userId ? userId === operator.userId : accountId === operator.accountId;
+}
+
+/** Why this operator can't give the next approval: they already approved, or dual control rules out the proposer. */
+export function remedyApproverConflict(
+  workflow: RemedyApprovalWorkflow,
+  operator: RemedyOperator,
+): "already-approved" | "proposer" | null {
+  if (workflow.approvals.some((it) => decidedBy(it.approvedByAccountId, it.approvedByUserId, operator))) {
+    return "already-approved";
+  }
+  return workflow.requiredApprovalCount > 1 &&
+    decidedBy(workflow.proposedByAccountId, workflow.proposedByUserId, operator)
+    ? "proposer"
+    : null;
+}
+
 export function createRemedyApproval(
   workflow: RemedyApprovalWorkflow,
   command: ApproveSupportRemedyCommand,
@@ -316,14 +348,19 @@ export function createRemedyApproval(
       `A remedy can only be approved while its workflow is approval-pending; this workflow is ${workflow.status}.`,
     );
   }
-  if (workflow.approvals.some((approval) => approval.approvedByAccountId === command.approvedByAccountId)) {
+  const conflict = remedyApproverConflict(workflow, {
+    accountId: command.approvedByAccountId,
+    userId: command.approvedByUserId,
+  });
+  if (conflict === "already-approved") {
     throw new SupportDomainError("Each required approval must come from a distinct operator.");
   }
-  if (workflow.requiredApprovalCount > 1 && command.approvedByAccountId === workflow.proposedByAccountId) {
+  if (conflict === "proposer") {
     throw new SupportDomainError("Dual control requires an approver distinct from the proposer.");
   }
   return {
     approvedByAccountId: command.approvedByAccountId,
+    approvedByUserId: command.approvedByUserId,
     permissionUsed: command.permissionUsed,
     reasonCode: requiredText(command.reasonCode, "Approval requires a structured reason."),
     rationale: requiredText(command.rationale, "Approval requires a rationale."),

@@ -4,7 +4,7 @@
 //! schedule of its own.
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
-    listing::{Listing, PAUSED, PUBLISHED},
+    listing::{Listing, PAUSED, PUBLISHED, REFRESHED},
     truthy,
 };
 use chase_sets_projection_runner::{Fact, Stamped, js};
@@ -66,8 +66,8 @@ enum Receipt {
 /// channel whose orders cannot be seen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pause {
-    /// From which version it stands unbroken, if it does. Orders, and any change to a
-    /// sold-out listing, move the version without ending it.
+    /// From which version it stands unbroken, if it does. Orders, refreshed requirements and
+    /// any change to a sold-out listing move the version without ending it.
     since: Option<i64>,
     version: i64,
     sold_out: bool,
@@ -152,8 +152,10 @@ impl Run<'_> {
         }
         let (mut since, mut was_sold_out) = (None, false);
         let own = self.followed(history, listing, |event, listing| {
-            // What orders did, and what a sold-out listing met, carries the pause on.
-            let carries = was_sold_out || truthy(&event.payload["quantityUse"]);
+            // What orders did, what a sold-out listing met, and the requirements that a refused
+            // publication left carry the pause on.
+            let carries =
+                was_sold_out || event.kind == REFRESHED || truthy(&event.payload["quantityUse"]);
             was_sold_out = listing.sold_out();
             if !is_dark(listing) {
                 since = None;
@@ -221,6 +223,13 @@ impl Attempt {
             .and_then(|event| event.id.strip_prefix(self.prefix.as_str()))
             .is_some_and(|rest| rest.starts_with(':'))
     }
+}
+
+/// The hash of the evidence requirements a listing has on record.
+fn required(history: &[Fact]) -> Option<&str> {
+    let records = |event: &&Fact| [CREATED, REFRESHED].contains(&event.kind.as_str());
+    let recorded = history.iter().rfind(records)?;
+    recorded.payload["evidenceRequirements"]["requirementHash"].as_str()
 }
 
 /// The version a complete stream is at.
