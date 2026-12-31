@@ -1,4 +1,4 @@
-# The host has 4 GB and no swap. The limits add up to 3 GiB, so a container that runs out of memory is
+# The host has 8 GB and no swap. The limits add up to 6 GiB, so a container that runs out of memory is
 # restarted alone and the host keeps the rest. GOMEMLIMIT makes a Go service collect garbage before it
 # reaches its limit.
 services:
@@ -25,7 +25,7 @@ services:
   grafana:
     image: $${GRAFANA_IMAGE}
     restart: unless-stopped
-    mem_limit: 384m
+    mem_limit: 512m
     depends_on:
       ses-alert-relay:
         condition: service_started
@@ -71,9 +71,9 @@ services:
   prometheus:
     image: $${PROMETHEUS_IMAGE}
     restart: unless-stopped
-    mem_limit: 896m
+    mem_limit: 2048m
     environment:
-      GOMEMLIMIT: 800MiB
+      GOMEMLIMIT: 1800MiB
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -86,9 +86,9 @@ services:
   loki:
     image: $${LOKI_IMAGE}
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1280m
     environment:
-      GOMEMLIMIT: 450MiB
+      GOMEMLIMIT: 1120MiB
     command: ["-config.file=/etc/loki/loki-config.yml"]
     volumes:
       - ./loki-config.yml:/etc/loki/loki-config.yml:ro
@@ -97,9 +97,9 @@ services:
   tempo:
     image: $${TEMPO_IMAGE}
     restart: unless-stopped
-    mem_limit: 640m
+    mem_limit: 1536m
     environment:
-      GOMEMLIMIT: 560MiB
+      GOMEMLIMIT: 1350MiB
     command: ["-config.file=/etc/tempo/tempo-config.yml"]
     volumes:
       - ./tempo-config.yml:/etc/tempo/tempo-config.yml:ro
@@ -108,9 +108,9 @@ services:
   otel-collector:
     image: $${OTEL_COLLECTOR_IMAGE}
     restart: unless-stopped
-    mem_limit: 384m
+    mem_limit: 512m
     environment:
-      GOMEMLIMIT: 300MiB
+      GOMEMLIMIT: 420MiB
     command: ["--config=/etc/otelcol-contrib/config.yml"]
     depends_on:
       - prometheus

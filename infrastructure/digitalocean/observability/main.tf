@@ -25,6 +25,9 @@ resource "digitalocean_droplet" "observability" {
   tags       = local.tags
   volume_ids = [digitalocean_volume.observability_data.id]
 
+  # A disk can never shrink again, so a new size changes only CPU and memory.
+  resize_disk = false
+
   user_data = local.cloud_init_user_data
 
   lifecycle {
