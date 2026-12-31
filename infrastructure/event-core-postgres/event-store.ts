@@ -35,6 +35,7 @@ import {
   withConfigurationEpochTransaction,
 } from "./configuration-epoch";
 import {
+  carryPgCommitOutcome,
   isPgRetryableTransientError,
   withPgTransaction,
   type PgPoolClient,
@@ -561,7 +562,10 @@ export function createPostgresEventStore(config: PostgresEventStoreConfig): Post
               },
             );
           } catch (error) {
-            throw normalizeEventStoreError(error, "Failed to append events to Postgres event store.");
+            throw carryPgCommitOutcome(
+              error,
+              normalizeEventStoreError(error, "Failed to append events to Postgres event store."),
+            );
           }
         },
       );
