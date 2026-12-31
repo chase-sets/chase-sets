@@ -10,7 +10,6 @@ import { getActiveCatalogProviderIntegrationProfileVersion } from "../providers/
 import { createTcgdexProviderAdapter } from "../providers/tcgdex/adapter";
 import {
   buildApp,
-  bulkJobFixture,
   context,
   integrationJobFixture,
   jobEvent,
@@ -133,17 +132,18 @@ describe("source observation routes: integration discovery and profile administr
         profileVersion(providerKey, { profileVersion: version, lifecycle: "deprecated", active: false }),
       ]);
       const before = await store.listProfileVersions();
-      const listActiveIntegrationJobs = vi.fn(async () => [
-        integrationJobFixture({ jobId: "job_synthetic_blocker", status: "running", scope: { provider: providerKey } }),
-      ]);
-      const app = buildApp({ listActiveIntegrationJobs } as unknown as SourceObservationRouteServices, store);
+      const listProfileLifecycleBlockingJobs = vi.fn(async () => ({ count: 1, jobs: [] }));
+      const app = buildApp({ listProfileLifecycleBlockingJobs } as unknown as SourceObservationRouteServices, store);
       const response = await app.request(path, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ lifecycleConfirmation: confirmation }),
       });
       expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toMatchObject({ error: { code: "profile_lifecycle_job_conflict" } });
+      await expect(response.json()).resolves.toMatchObject({
+        error: { code: "profile_lifecycle_job_conflict", blockingJobCount: 1, blockingJobs: [] },
+      });
+      expect(listProfileLifecycleBlockingJobs).toHaveBeenCalledWith({ providerKey, context });
       expect(await store.listProfileVersions()).toEqual(before);
     });
   });
@@ -1730,35 +1730,18 @@ describe("source observation routes: integration discovery and profile administr
   });
 
   it("returns a conflict when provider profile activation races active provider jobs", async () => {
-    const listActiveIntegrationJobs = vi.fn(async () => [
-      integrationJobFixture({
+    const jobs = [
+      {
         jobId: "job_import_tcgdex",
+        jobKind: "integration",
         action: "import",
         status: "running",
-        scope: { provider: "tcgdex", language: "en" },
-        profileSnapshot: {
-          providerKey: "tcgdex",
-          profileKey: "pokemon-tcg",
-          profileVersion: "2026.06.03",
-          lifecycle: "active",
-          connectorKind: "tcgdex-json",
-          connectorSourceVersion: null,
-          sourceMappingFingerprint: "sha256:before",
-        },
-      }),
-    ]);
-    const listActiveBulkReviewJobs = vi.fn(async () => [
-      bulkJobFixture({
-        jobId: "job_promote_selected",
-        action: "promote",
-        status: "queued",
-        scope: { provider: "tcgdex" },
-      }),
-    ]);
-    const services = {
-      listActiveIntegrationJobs,
-      listActiveBulkReviewJobs,
-    } as unknown as SourceObservationRouteServices;
+        providerKey: "tcgdex",
+        profileVersion: "2026.06.03",
+      },
+    ] as const;
+    const listProfileLifecycleBlockingJobs = vi.fn(async () => ({ count: 2, jobs }));
+    const services = { listProfileLifecycleBlockingJobs } as unknown as SourceObservationRouteServices;
     const store = mutableProfileStore();
     const app = buildApp(services, store);
     await app.request("/source-observations/provider-profiles/tcgdex/2026.06.03/clone", {
@@ -1775,23 +1758,11 @@ describe("source observation routes: integration discovery and profile administr
     await expect(response.json()).resolves.toMatchObject({
       error: {
         code: "profile_lifecycle_job_conflict",
-        blockingJobs: [
-          expect.objectContaining({
-            jobId: "job_import_tcgdex",
-            jobKind: "integration",
-            action: "import",
-            profileVersion: "2026.06.03",
-          }),
-          expect.objectContaining({
-            jobId: "job_promote_selected",
-            jobKind: "bulk-review",
-            action: "promote",
-          }),
-        ],
+        blockingJobCount: 2,
+        blockingJobs: [...jobs],
       },
     });
-    expect(listActiveIntegrationJobs).toHaveBeenCalledWith({ context });
-    expect(listActiveBulkReviewJobs).toHaveBeenCalledWith({ context });
+    expect(listProfileLifecycleBlockingJobs).toHaveBeenCalledWith({ providerKey: "tcgdex", context });
   });
 
   it("returns rollout evidence when provider profile activation is disabled", async () => {

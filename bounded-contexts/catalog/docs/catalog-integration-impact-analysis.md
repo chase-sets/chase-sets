@@ -47,9 +47,11 @@ Lifecycle impact counts:
 - distinct impacted Catalog Item IDs, with a bounded sample
 - external catalog-item and product references, with bounded provider/key samples
 - sample Source Observation IDs
-- active same-provider import, reapply, or promote jobs
+- active same-provider import, reapply, or promote jobs, counted over everybody's jobs
 
-Rollback and deprecation are blocked while same-provider import, reapply, or promote jobs are queued or running. Retirement is also blocked while any Source Observation still references the profile version as either source or promotion evidence. Reject jobs are excluded because they do not execute provider mapping or refresh promoted Catalog Items.
+Rollback and deprecation are blocked while same-provider import, reapply, or promote jobs are queued or running. Retirement is also blocked while any Source Observation still references the profile version as either source or promotion evidence. Reject and defer jobs are excluded because they do not execute provider mapping or refresh promoted Catalog Items. A job that names no provider can touch any provider, so it counts. The commands refuse on the same count as this preview, and neither names another person's jobs.
+
+The provider key and version are matched as the commands match them: spaces around both and the provider's letter case are ignored, and the version's letter case is not. A version that does not exist is refused with 404 `profile_version_not_found`.
 
 The typed Admin read model is `CatalogAdminRollbackRetirementImpactSummaryReadModel`, exposed by `/api/catalog/source-observations/provider-profiles/:providerKey/:profileVersion/lifecycle-impact?operation=activation|rollback|deprecate|retire`.
 

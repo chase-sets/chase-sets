@@ -1,12 +1,12 @@
 //! An account's payments: `getAccountPayment`, `getPaymentMoneyTimeline` and `getCheckoutPaymentStart`
 //! of `runtime.ts`, with the queries behind them.
 
-use crate::{Row, fold, text};
+use crate::{Row, disputes, fold, text};
 use chase_sets_api_mounts::{
     Answer, Failed,
     rows::{Bind, all, unread},
 };
-use chase_sets_event_store::{Pool, Type, read_stream};
+use chase_sets_event_store::{Pool, Stored, Type, read_stream};
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -138,8 +138,8 @@ fn mapped(mut row: Row) -> Row {
     row
 }
 
-/// `loadExistingPaymentSnapshot`: the payment as its events tell it, once nobody is changing it.
-pub(crate) async fn recorded(db: &Pool, account: &str, id: &str) -> Result<Option<Row>, Failed> {
+/// The events of a payment, once nobody is changing it.
+async fn history(db: &Pool, id: &str) -> Result<Vec<Stored>, Failed> {
     let mut session = db.session().await?;
     session.begin().await?;
     let lock = format!("payments:payment:{id}");
@@ -147,11 +147,22 @@ pub(crate) async fn recorded(db: &Pool, account: &str, id: &str) -> Result<Optio
     let stream = format!("payments.payment-{id}");
     let events = read_stream(&mut session, &stream, MOST_EVENTS).await?;
     session.commit().await?;
-    let events = events
-        .iter()
-        .map(|event| (event.kind.as_str(), &event.payload));
-    let payment = fold::payment(events)
-        .map_err(|fold::Malformed| Failed("a payment's events could not be read".into()))?;
+    Ok(events)
+}
+
+fn of(events: &[Stored]) -> impl Iterator<Item = (&str, &Value)> {
+    let events = events.iter();
+    events.map(|event| (event.kind.as_str(), &event.payload))
+}
+
+fn unreadable(_: fold::Malformed) -> Failed {
+    Failed("a payment's events could not be read".into())
+}
+
+/// `loadExistingPaymentSnapshot`: the payment as its events tell it.
+pub(crate) async fn recorded(db: &Pool, account: &str, id: &str) -> Result<Option<Row>, Failed> {
+    let events = history(db, id).await?;
+    let payment = fold::payment(of(&events)).map_err(unreadable)?;
     Ok(payment.filter(|payment| payment["buyer_account_id"] == account))
 }
 
@@ -179,7 +190,15 @@ pub async fn single(
         return Ok(not_found());
     };
     let events = provider_events(db, &payment).await?;
-    let told = exposed(payment, publishable_key, events);
+    // Only the payment's own events tell its disputes apart.
+    let reports = match payment.get("disputed_at") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(_) => history(db, id).await?,
+    };
+    let [state, ended_at] = disputes::told(of(&reports)).map_err(unreadable)?;
+    let mut told = exposed(payment, publishable_key, events);
+    told.insert("dispute_state".into(), state);
+    told.insert("dispute_ended_at".into(), ended_at);
     Ok(Answer::ok(Value::Object(told)))
 }
 

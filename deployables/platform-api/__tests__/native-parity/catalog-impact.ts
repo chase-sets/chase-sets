@@ -14,7 +14,6 @@ const observed = "catalog_source_observations";
 const imports = "catalog_source_observation_integration_durable_jobs";
 const reviews = "catalog_source_observation_bulk_review_jobs";
 const states = "catalog_scope_sync_state";
-/** Before every other job, since only the oldest are looked at. */
 const after = (n: number) => new Date(Date.UTC(2025, 0, 2, 3, 4, 5, 678) + n * 60_000).toISOString();
 
 const onBoth = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
@@ -162,7 +161,7 @@ export async function foreseen(bench: Bench) {
     ...others.map(([name, event_context], n) => job(name, 10 + n, "promote", scope(), { event_context })),
   ]);
   await read("beside reviews");
-  // Only the 50 oldest of everybody are looked at, and only ten are told of one by one.
+  // All of them count, and only ten of the caller's own are told of one by one.
   await addTo(
     bench,
     reviews,
@@ -216,13 +215,17 @@ export async function foreseen(bench: Bench) {
     await same(`again ${JSON.stringify(of)}`, 200, reapply, sends({ ...again, scope: of }));
   }
 
-  // The TypeScript API fails where there is no such version, or where a body is null.
+  for (const [name, path] of [
+    ["no such version", impact("?operation=retire", "none")],
+    ["a version of blanks", impact("?operation=retire", " ")],
+    ["no such unit", impact("?operation=retire&unitKey=none")],
+  ] as const)
+    await same(name, 404, path);
+  // The TypeScript API fails where there is no such version to read again with, or where a body is null.
   const apart = async (name: string, status: number, path: string, more = {}) => {
     await compare.alone(`impact apart: ${name}`, "typescript", at(path, admin, more), "front", 500);
     await compare.alone(`impact apart: ${name}`, "native", at(path, admin, more), "front", status);
   };
-  await apart("no such version", 404, impact("?operation=retire", "none"));
-  await apart("no such unit", 404, impact("?operation=retire&unitKey=none"));
   await apart("no such version to read again with", 404, reapply, sends({ ...again, profileVersion: "none" }));
   await apart("a version that is null", 400, reapply, sends("null"));
   await apart("a filter that is null", 200, preview, sends("null"));

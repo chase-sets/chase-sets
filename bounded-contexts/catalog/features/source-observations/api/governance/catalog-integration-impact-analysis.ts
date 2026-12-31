@@ -4,6 +4,7 @@ import type {
   SourceObservationLifecycleImpactSummary,
   SourceObservationReplayImpactSummary,
 } from "../../read-model/queries";
+import type { ProfileLifecycleBlockingJobs } from "../../read-model/profile-lifecycle-blocking-jobs";
 import type {
   CatalogAdminControlPlaneDiagnostic,
   CatalogAdminProfileVersionPointer,
@@ -18,14 +19,7 @@ import {
 import { assembleCatalogProviderIngestionUnitProfileSections } from "../providers/provider-profile-sections";
 import type { CatalogIntegrationUnitKey } from "./integration-unit";
 
-export type CatalogIntegrationImpactJobSample = Readonly<{
-  jobId: string;
-  jobKind: "integration" | "bulk-review";
-  action: "import" | "reapply" | "promote" | "reject" | "defer";
-  status: string;
-  providerKey: string | null;
-  profileVersion: string | null;
-}>;
+const noJobs: ProfileLifecycleBlockingJobs = { count: 0, jobs: [] };
 
 export function toCatalogAdminProfileVersionPointer(
   version: CatalogProviderIntegrationProfileVersionRecord,
@@ -58,9 +52,9 @@ export function buildCatalogReplayReapplyImpactReadModel(input: {
   unitKey: CatalogIntegrationUnitKey;
   profile: CatalogAdminProfileVersionPointer;
   impact: SourceObservationReplayImpactSummary;
-  activeJobs?: readonly CatalogIntegrationImpactJobSample[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
 }): CatalogAdminReplayReapplyImpactSummaryReadModel {
-  const activeJobs = input.activeJobs ?? [];
+  const activeJobs = input.activeJobs ?? noJobs;
 
   return {
     generatedAt: input.generatedAt ?? new Date().toISOString(),
@@ -74,8 +68,8 @@ export function buildCatalogReplayReapplyImpactReadModel(input: {
     externalReferenceCount: input.impact.externalReferenceCount,
     externalReferenceSamples: input.impact.externalReferenceSamples.map(toReferenceSample),
     sampleObservationIds: input.impact.sampleObservationIds,
-    activeJobCount: activeJobs.length,
-    activeJobSamples: activeJobs.slice(0, 10),
+    activeJobCount: activeJobs.count,
+    activeJobSamples: activeJobs.jobs,
     diagnostics: reapplyDiagnostics(input.profile.providerKey, input.unitKey, input.impact, activeJobs),
   };
 }
@@ -86,9 +80,9 @@ export function buildCatalogLifecycleImpactReadModel(input: {
   profile: CatalogAdminProfileVersionPointer;
   operation: CatalogAdminRollbackRetirementImpactSummaryReadModel["operation"];
   impact: SourceObservationLifecycleImpactSummary;
-  activeJobs?: readonly CatalogIntegrationImpactJobSample[];
+  activeJobs?: ProfileLifecycleBlockingJobs;
 }): CatalogAdminRollbackRetirementImpactSummaryReadModel {
-  const activeJobs = input.activeJobs ?? [];
+  const activeJobs = input.activeJobs ?? noJobs;
   const blockers = lifecycleBlockers(
     input.profile.providerKey,
     input.unitKey,
@@ -110,7 +104,7 @@ export function buildCatalogLifecycleImpactReadModel(input: {
     externalReferenceCount: input.impact.externalReferenceCount,
     externalReferenceSamples: input.impact.externalReferenceSamples.map(toReferenceSample),
     sampleObservationIds: input.impact.sampleObservationIds,
-    impactedJobCount: activeJobs.length,
+    impactedJobCount: activeJobs.count,
     allowed: blockers.length === 0,
     blockers,
   };
@@ -120,7 +114,7 @@ function reapplyDiagnostics(
   providerKey: string,
   unitKey: CatalogIntegrationUnitKey,
   impact: SourceObservationReplayImpactSummary,
-  activeJobs: readonly CatalogIntegrationImpactJobSample[],
+  activeJobs: ProfileLifecycleBlockingJobs,
 ): readonly CatalogAdminControlPlaneDiagnostic[] {
   const diagnostics: CatalogAdminControlPlaneDiagnostic[] = [];
 
@@ -140,13 +134,13 @@ function reapplyDiagnostics(
     );
   }
 
-  if (activeJobs.length > 0) {
+  if (activeJobs.count > 0) {
     diagnostics.push(
       diagnostic({
         code: "reapply-scope-active-jobs",
         severity: "warning",
         diagnosticText: t("catalog.features.sourceObservations.api.catalogIntegrationImpactAnalysis.reapply.jobs", {
-          count: String(activeJobs.length),
+          count: String(activeJobs.count),
         }),
         path: "jobs.active",
         providerKey,
@@ -163,17 +157,17 @@ function lifecycleBlockers(
   unitKey: CatalogIntegrationUnitKey,
   operation: CatalogAdminRollbackRetirementImpactSummaryReadModel["operation"],
   impact: SourceObservationLifecycleImpactSummary,
-  activeJobs: readonly CatalogIntegrationImpactJobSample[],
+  activeJobs: ProfileLifecycleBlockingJobs,
 ): readonly CatalogAdminControlPlaneDiagnostic[] {
   const blockers: CatalogAdminControlPlaneDiagnostic[] = [];
 
-  if (activeJobs.length > 0) {
+  if (activeJobs.count > 0) {
     blockers.push(
       diagnostic({
         code: "profile-lifecycle-active-jobs",
         severity: "error",
         diagnosticText: t("catalog.features.sourceObservations.api.catalogIntegrationImpactAnalysis.lifecycle.jobs", {
-          count: String(activeJobs.length),
+          count: String(activeJobs.count),
         }),
         path: "jobs.active",
         providerKey,

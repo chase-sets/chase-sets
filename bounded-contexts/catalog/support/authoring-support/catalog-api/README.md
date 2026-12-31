@@ -468,9 +468,10 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     is 409 `profile_version_ambiguous`. A version nobody made is 404 `profile_version_not_found`.
 65. A rollback, a retirement and a deprecation have to be confirmed: `lifecycleConfirmation` is
     `confirm:provider-profile.{action}:{providerKey}:{profileVersion}`, as the address writes the last
-    two. Anything else is 400. While an import or a review of the caller's own is queued or running for
-    the provider, or for one it does not name, each of them is 409 `profile_lifecycle_job_conflict`
-    with those jobs. A rejection of many holds nothing up.
+    two. Anything else is 400. While an import, a reapply or a promotion of many is queued or running for the
+    provider, or for one it does not name, each of them is 409 `profile_lifecycle_job_conflict`, whoever
+    queued it. `blockingJobCount` counts them all, and `blockingJobs` names up to ten of the caller's own.
+    Rejecting and deferring many hold nothing up.
 66. A copy is a draft, or a version for tests when `lifecycle` is `test`. It replaces a draft or a version
     for tests of the same name, and any other one makes it 409 `profile_version_immutable`. It is made by
     the caller at the time of the copy.
@@ -478,8 +479,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     version that lacks nothing. A version that is active, or that observations were read with, cannot be
     retired. Each of these is 400 `validation_failed` with the reason, as is a copy whose profile names
     another provider.
-68. The TypeScript API answers 500 to what rule 67 refuses, to a missing version in all but a copy, and to
-    a name with the character NUL or one that cannot be read as text.
+68. The TypeScript API answers 500 to what rule 67 refuses, and to a name with the character NUL or one that
+    cannot be read as text.
 69. A stored version with a unit that cannot be read, or in which a member the rules read is of the wrong
     kind or, as the key of a dimension, is missing, is 500. The TypeScript API tells some of these. A
     command that would leave such a version stores nothing.
@@ -557,11 +558,11 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     has, such as `constructor`, is refused in other words than the TypeScript API's.
 90. What an activation, a rollback, a deprecation or a retirement of a version would touch is counted from
     the observations that name it, and what a new reading would touch from the provider's observations that
-    its scope lets through. Each lists the first of what it counts. Jobs under way are looked for among the 50 oldest of each kind, and only the caller's are told.
-    A review that names no provider may be about any.
+    its scope lets through. Each lists the first of what it counts. Jobs under way are counted as in 65,
+    and a new reading names up to ten of the caller's own.
 91. A version nobody stored is 404 `profile_version_not_found` in rule 90, and one that several profiles have
-    is 409 unless `profileKey` or the unit tells them apart. The TypeScript API answers 500 to both. A
-    `profileVersion` of blanks alone is no version here, where it takes the active one.
+    is 409 unless `profileKey` or the unit tells them apart. For a new reading the TypeScript API answers
+    500 to both.
 92. A new reading is only of what was promoted. With another `status` in its scope nothing is eligible.
 93. How far a set is says what each provider's last import left behind, and is empty for a set nobody asked
     for. Its scope needs a `reference` with a `kind` and a `scopeRecordId`, and a `productDomain`.

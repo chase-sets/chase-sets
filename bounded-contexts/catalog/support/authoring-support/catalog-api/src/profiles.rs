@@ -4,11 +4,8 @@
 use crate::{
     Refused, Stop,
     keys::Open,
-    must, observations,
-    profile::{
-        COLUMNS, Selector, Version, editable, given, inner, lowered, member, or_null, revision,
-        told,
-    },
+    must,
+    profile::{COLUMNS, Selector, Version, editable, lowered, member, revision, told},
     profile_edit::Edit,
     profile_rules::faults,
     profile_sections::{is_editable, sections},
@@ -53,14 +50,8 @@ const FORGET_FAULTS: &str = "DELETE FROM catalog_provider_profile_version_sectio
 const FORGET_SECTIONS: &str = "DELETE FROM catalog_provider_profile_version_sections WHERE provider_key = $1 AND profile_key = $2 AND profile_version = $3";
 const SAVE_SECTIONS: &str = "INSERT INTO catalog_provider_profile_version_sections (provider_key, profile_key, profile_version, section_key, ingestion_unit_key, editable, validation_status, section_fingerprint, section_json, last_edited_at, last_edited_by_user_id, last_edited_for_account_id) SELECT $1, $2, $3, one.section, $4, $5, one.status, one.fingerprint, one.section_json::jsonb, $6::timestamptz, $7, $8 FROM unnest($9::text[], $10::text[], $11::text[], $12::text[]) AS one(section, status, fingerprint, section_json)";
 const SAVE_FAULTS: &str = "INSERT INTO catalog_provider_profile_version_section_diagnostics (provider_key, profile_key, profile_version, section_key, diagnostic_index, path, severity, code, diagnostic_text) SELECT $1, $2, $3, one.section, one.place, one.path, 'error', one.code, one.told FROM unnest($4::text[], $5::int4[], $6::text[], $7::text[], $8::text[]) AS one(section, place, path, code, told)";
-/// `listActiveSnapshot` of the imports, whose kinds are the first of these.
-const IMPORTS: &str = "SELECT job_id, status, payload FROM catalog_source_observation_integration_durable_jobs WHERE status IN ('queued', 'running') AND job_kind = ANY($1::text[]) AND event_context->>'tenantId' = $2 AND event_context->'audit'->>'forAccountId' = $3 AND event_context->'audit'->>'performedByUserId' = $4 ORDER BY created_at ASC, job_id ASC LIMIT 50";
-const KINDS: [&str; 4] = [
-    "import",
-    "reapply",
-    "extension-set-names",
-    "extension-sealed-products",
-];
+/// `readProfileLifecycleBlockingJobs`
+pub const RACING: &str = "WITH active AS ( SELECT job_id, 'integration' AS job_kind, payload->>'action' AS action, status, event_context, created_at, COALESCE(payload->'profileSnapshot'->>'providerKey', payload->'scope'->>'provider') AS provider_key, payload->'profileSnapshot'->>'profileVersion' AS profile_version FROM catalog_source_observation_integration_durable_jobs WHERE status IN ('queued', 'running') AND payload->>'action' IN ('import', 'reapply') UNION ALL SELECT job_id, 'bulk-review', payload->>'action', status, event_context, created_at, payload->'scope'->>'provider', NULL FROM catalog_source_observation_bulk_review_jobs WHERE status IN ('queued', 'running') AND payload->>'action' IN ('promote', 'reapply') ), blocking AS ( SELECT * FROM active WHERE COALESCE(btrim(provider_key), '') = '' OR lower(btrim(provider_key)) = $1 ), own AS ( SELECT * FROM blocking WHERE $2::text IS NOT NULL AND event_context->>'tenantId' = $2 AND event_context->'audit'->>'forAccountId' IS NOT DISTINCT FROM $3::text AND event_context->'audit'->>'performedByUserId' IS NOT DISTINCT FROM $4::text ORDER BY created_at ASC, job_id ASC LIMIT 10 ) SELECT (SELECT COUNT(*)::integer FROM blocking) AS blocking_count, COALESCE( (SELECT jsonb_agg( jsonb_build_object( 'jobId', job_id, 'jobKind', job_kind, 'action', action, 'status', status, 'providerKey', provider_key, 'profileVersion', profile_version ) ORDER BY created_at ASC, job_id ASC ) FROM own), '[]'::jsonb ) AS own_jobs";
 
 /// `listCatalogProviderProfileVersionReviews`
 pub async fn all(db: &Pool) -> Result<Value, Failed> {
@@ -225,25 +216,29 @@ impl Target {
     }
 }
 
-/// `assertNoActiveProfileLifecycleBlockingJobs`: the caller's own jobs under way that read this
-/// provider, or do not say which one they read.
-async fn unhindered(db: &Pool, caller: &Caller, named: &Named<'_>) -> Result<(), Stop> {
+/// `readProfileLifecycleBlockingJobs`: how many jobs under way a change of a version would race,
+/// whoever queued them, and up to ten of the caller's own.
+pub async fn racing(db: &Pool, caller: &Caller, provider: &str) -> Result<(i64, Value), Failed> {
+    let provider = lowered(provider);
     let binds = [
-        Bind::Texts(&KINDS),
+        Bind::Text(&provider),
         Bind::Text(&caller.tenant_id),
         Bind::Text(&caller.account_id),
         Bind::Text(&caller.user_id),
     ];
-    let imports = rows::all(db, IMPORTS, &binds).await?;
-    let imports = imports.iter().map(import).collect::<Result<Vec<_>, _>>()?;
-    let reviews = observations::under_way(db, caller).await?;
-    let provider = lowered(named.provider);
-    let jobs = imports.into_iter().chain(reviews.iter().map(review));
-    let jobs: Vec<Value> = jobs.filter(|job| blocks(job, &provider)).collect();
-    if jobs.is_empty() {
+    let mut rows = rows::all(db, RACING, &binds).await?;
+    let row = rows.first_mut().ok_or_else(unread)?;
+    let count = row["blocking_count"].as_i64().ok_or_else(unread)?;
+    Ok((count, row["own_jobs"].take()))
+}
+
+/// `assertNoActiveProfileLifecycleBlockingJobs`
+async fn unhindered(db: &Pool, caller: &Caller, named: &Named<'_>) -> Result<(), Stop> {
+    let (count, jobs) = racing(db, caller, named.provider).await?;
+    if count == 0 {
         return Ok(());
     }
-    let (version, count) = (js::trim(named.version), jobs.len());
+    let (provider, version) = (lowered(named.provider), js::trim(named.version));
     let are = if count == 1 { " is" } else { "s are" };
     let told = format!(
         "Catalog provider profile version {provider}@{version} cannot change while {count} matching integration or review job{are} active."
@@ -252,50 +247,11 @@ async fn unhindered(db: &Pool, caller: &Caller, named: &Named<'_>) -> Result<(),
         "error": {
             "code": "profile_lifecycle_job_conflict",
             "message": told,
+            "blockingJobCount": count,
             "blockingJobs": jobs,
         },
     });
     Err(Stop::Told(Answer::new(StatusCode::CONFLICT, body)))
-}
-
-/// `integrationJobToLifecycleBlockingJob`
-pub fn import(row: &Row) -> Result<Value, Failed> {
-    let payload = &row["payload"];
-    let scope = given(inner(payload, "scope")?, "provider")?;
-    let scope = scope.map(|provider| provider.as_str().ok_or_else(unread));
-    let scope = scope.transpose()?.map(js::trim);
-    let scope = scope.filter(|provider| !provider.is_empty());
-    let snapshot = given(payload, "profileSnapshot")?;
-    let of_snapshot = |name: &str| {
-        let value = snapshot.and_then(|snapshot| snapshot.get(name));
-        value.filter(|value| !value.is_null()).cloned()
-    };
-    let provider = of_snapshot("providerKey").or_else(|| scope.map(Value::from));
-    let mut job = json!({ "jobId": row["job_id"], "jobKind": "integration" });
-    if let Some(action) = member(payload, "action")? {
-        job["action"] = action.clone();
-    }
-    job["status"] = row["status"].clone();
-    job["providerKey"] = provider.unwrap_or_default();
-    job["profileVersion"] = of_snapshot("profileVersion").unwrap_or_default();
-    Ok(job)
-}
-
-/// `bulkReviewJobToLifecycleBlockingJob`
-fn review(job: &Value) -> Value {
-    json!({
-        "jobId": job["jobId"],
-        "jobKind": "bulk-review",
-        "action": job["action"],
-        "status": job["status"],
-        "providerKey": or_null(job["scope"].get("provider")),
-        "profileVersion": null,
-    })
-}
-
-fn blocks(job: &Value, provider: &str) -> bool {
-    let of = lowered(job["providerKey"].as_str().unwrap_or_default());
-    job["action"] != "reject" && (of.is_empty() || of == provider)
 }
 
 /// The rows of a provider, which nobody else changes before the transaction ends.
@@ -650,33 +606,6 @@ mod tests {
             assert_eq!(read_at(none), None, "{none:?}");
         }
         assert_eq!(read_at(Some("\"")), Some("\""));
-    }
-
-    #[test]
-    fn an_import_blocks_the_provider_it_reads() {
-        let of = |payload: Value| {
-            let row = json!({ "job_id": "job_1", "status": "running", "payload": payload });
-            import(row.as_object().unwrap())
-        };
-        let job = of(json!({
-            "action": "import", "scope": { "provider": " tcgdex " },
-            "profileSnapshot": { "providerKey": null, "profileVersion": "2" },
-        }));
-        let job = job.unwrap();
-        let expected = json!({
-            "jobId": "job_1", "jobKind": "integration", "action": "import", "status": "running",
-            "providerKey": "tcgdex", "profileVersion": "2",
-        });
-        assert_eq!(job, expected);
-        assert!(blocks(&job, "tcgdex"));
-        assert!(!blocks(&job, "scryfall"));
-        let unsaid = of(json!({ "action": "reapply", "scope": { "provider": " " } })).unwrap();
-        assert_eq!(unsaid["providerKey"], Value::Null);
-        assert!(blocks(&unsaid, "scryfall"));
-        assert!(of(json!({ "action": "import" })).is_err());
-        let rejection =
-            json!({ "jobId": "job_2", "action": "reject", "status": "queued", "scope": {} });
-        assert!(!blocks(&review(&rejection), "tcgdex"));
     }
 
     #[test]

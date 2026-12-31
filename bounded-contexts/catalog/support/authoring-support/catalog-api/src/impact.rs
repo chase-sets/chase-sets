@@ -3,21 +3,17 @@
 //! `source-observation-integration-engine-runtime.ts`.
 
 use crate::{
-    Refused, Stop, jobs, observations,
-    profile::{Selector, Version, given, inner, is, lowered, member, members, stored_reading},
+    Refused, Stop, observations,
+    profile::{Selector, Version, given, inner, is, member, members, stored_reading},
     profile_sections::sections,
-    profiles::{Named, import},
+    profiles::{Named, racing},
     sent,
 };
-use catalog_observation_bulk_review_status::normalized_scope;
 use catalog_source_observation_list::{
     ListInput,
     impact::{Samples, of_version, replay},
 };
-use chase_sets_api_mounts::{
-    Answer, Body, Caller, Failed, Params, Query, coerce,
-    rows::{self, unread},
-};
+use chase_sets_api_mounts::{Answer, Body, Caller, Failed, Params, Query, coerce, rows::unread};
 use chase_sets_event_store::{Pool, now};
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -37,55 +33,6 @@ pub const OVERLAPS: &str =
 pub const HOLDS: &str =
     "{count} active integration or review jobs block this profile lifecycle action.";
 pub const REFERENCED: &str = "{count} Source Observations still reference this profile version.";
-
-/// `listActive` of both kinds of jobs: the oldest of everybody's.
-const IMPORTS: &str = "SELECT job_id, status, payload, event_context FROM catalog_source_observation_integration_durable_jobs WHERE status IN ('queued', 'running') AND job_kind IN ('import', 'reapply') ORDER BY created_at ASC, job_id ASC LIMIT 50";
-/// Without the observations it is about, which can be many.
-const REVIEWS: &str = "SELECT job_id, status, CASE jsonb_typeof(payload) WHEN 'object' THEN payload - 'observationIds' ELSE payload END AS payload, event_context FROM catalog_source_observation_bulk_review_jobs WHERE status IN ('queued', 'running') AND job_kind IN ('promote', 'reject', 'reapply') ORDER BY created_at ASC, job_id ASC LIMIT 50";
-
-/// `listCatalogIntegrationImpactActiveJobs`: the caller's own that read this provider, and the
-/// reviews that do not say which one they are about.
-async fn under_way(db: &Pool, caller: &Caller, provider: &str) -> Result<Vec<Value>, Failed> {
-    let provider = lowered(provider);
-    let is_about = |job: &Value| job["providerKey"].as_str().map(lowered);
-    let is_blocking = |job: &Value| job["action"] != "reject" && job["action"] != "defer";
-    let theirs = async |sql: &str| {
-        let mut found = Vec::new();
-        for mut row in rows::all(db, sql, &[]).await? {
-            if jobs::is_theirs(&*jobs::read(&row["event_context"])?, caller) {
-                row["payload"] = jobs::read(&row["payload"])?.into_owned();
-                found.push(row);
-            }
-        }
-        Ok::<_, Failed>(found)
-    };
-    let mut found = Vec::new();
-    for row in theirs(IMPORTS).await? {
-        let job = import(&row)?;
-        if is_blocking(&job) && is_about(&job).as_ref() == Some(&provider) {
-            found.push(job);
-        }
-    }
-    for row in theirs(REVIEWS).await? {
-        let payload = &row["payload"];
-        let mut scope = normalized_scope(inner(payload, "scope")?).map_err(|_| unread())?;
-        let (job, _) = members([
-            ("jobId", Some(row["job_id"].clone())),
-            ("jobKind", Some("bulk-review".into())),
-            ("action", member(payload, "action")?.cloned()),
-            ("status", Some(row["status"].clone())),
-            (
-                "providerKey",
-                Some(scope.remove("provider").unwrap_or_default()),
-            ),
-            ("profileVersion", Some(Value::Null)),
-        ]);
-        if is_blocking(&job) && is_about(&job).is_none_or(|about| about == provider) {
-            found.push(job);
-        }
-    }
-    Ok(found)
-}
 
 /// What would be touched: how much of it, and the first of each.
 #[derive(Default)]
@@ -305,10 +252,6 @@ fn diagnostic(
     })
 }
 
-fn number(jobs: &[Value]) -> i64 {
-    i64::try_from(jobs.len()).unwrap_or(i64::MAX)
-}
-
 fn begun(version: &Version) -> Result<Map<String, Value>, Failed> {
     let mut told = Map::new();
     told.insert("generatedAt".into(), now().into());
@@ -338,11 +281,11 @@ pub async fn reapply(db: &Pool, caller: &Caller, body: Body) -> Result<Answer, S
     };
     let version = named.stored(db).await?;
     let mut scope = Scope::read(sent.get("scope"));
-    scope.provider.clone_from(&provider);
+    scope.provider.clone_from(&version.provider);
     let replayed = Replayed::read(db, &scope).await?;
-    let jobs = under_way(db, caller, &provider).await?;
+    let (active, jobs) = racing(db, caller, &version.provider).await?;
     let mut told = begun(&version)?;
-    let (blocked, active) = (replayed.blocked(), number(&jobs));
+    let blocked = replayed.blocked();
     replayed.told(&mut told);
     let mut found = Vec::new();
     if blocked > 0 {
@@ -355,8 +298,7 @@ pub async fn reapply(db: &Pool, caller: &Caller, body: Body) -> Result<Answer, S
         found.push(diagnostic(&version, of, (OVERLAPS, active)));
     }
     told.insert("activeJobCount".into(), active.into());
-    let first: Vec<Value> = jobs.into_iter().take(10).collect();
-    told.insert("activeJobSamples".into(), first.into());
+    told.insert("activeJobSamples".into(), jobs);
     told.insert("diagnostics".into(), found.into());
     Ok(Answer::ok(told.into()))
 }
@@ -376,11 +318,11 @@ pub async fn lifecycle(
     }
     let named = Named::of_path(params, query)?;
     let version = named.stored(db).await?;
-    let (counts, samples) = of_version(named.provider, named.version);
+    let (counts, samples) = of_version(&version.provider, &version.version);
     let counts = observations::select(db, &counts).await?;
     let counts = counts.first().ok_or_else(unread)?;
     let touched = Touched::read(db, &samples).await?;
-    let jobs = under_way(db, caller, named.provider).await?;
+    let (active, _) = racing(db, caller, &version.provider).await?;
     let mut told = begun(&version)?;
     told.insert("operation".into(), operation.into());
     for (name, column) in [
@@ -391,7 +333,6 @@ pub async fn lifecycle(
         told.insert(name.into(), counts[column].clone());
     }
     touched.told(&mut told);
-    let active = number(&jobs);
     let referenced = given(counts, "referenced")?.and_then(Value::as_i64);
     let referenced = referenced.ok_or_else(unread)?;
     let mut blockers = Vec::new();
