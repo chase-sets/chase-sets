@@ -12,6 +12,38 @@ const certificateHoldersTableSql = `CREATE TABLE IF NOT EXISTS inventory_certifi
   PRIMARY KEY (account_id, grading_company, certificate)
 );`;
 
+const offlineSaleNullDeltaStatements = {
+  add: `ALTER TABLE inventory_item_ledger
+          ADD CONSTRAINT inventory_item_ledger_offline_sale_null_delta
+          CHECK (NOT (kind = 'offline-sale'
+            AND event_type = 'inventory.item.offline-sale-recorded'
+            AND quantity_delta IS NOT NULL)) NOT VALID`,
+  validate: `ALTER TABLE inventory_item_ledger
+          VALIDATE CONSTRAINT inventory_item_ledger_offline_sale_null_delta`,
+};
+
+const consumedNullDeltaStatements = {
+  add: "ALTER TABLE inventory_item_ledger ADD CONSTRAINT inventory_item_ledger_consumed_null_delta CHECK (NOT (kind = 'hold-consumed' AND event_type = 'inventory.hold.consumed' AND quantity_delta IS NOT NULL)) NOT VALID",
+  validate: "ALTER TABLE inventory_item_ledger VALIDATE CONSTRAINT inventory_item_ledger_consumed_null_delta",
+};
+
+/** Consumed holds up to `horizon` predate the pair they are now stored with. */
+const consumedPairBindingStatements = (horizon: bigint) => ({
+  drop: "ALTER TABLE event_store_events DROP CONSTRAINT IF EXISTS inventory_hold_consumed_pair_binding",
+  add: `ALTER TABLE event_store_events
+          ADD CONSTRAINT inventory_hold_consumed_pair_binding
+          CHECK (
+            event_type <> 'inventory.hold.consumed'
+            OR global_position <= ${horizon.toString()}::bigint
+            OR (
+              metadata -> 'inventoryConsumptionPair' ->> 'pairId' IS NOT NULL
+              AND metadata -> 'inventoryConsumptionPair' ->> 'pairedStreamId' LIKE 'inventory.item-%'
+              AND metadata -> 'inventoryConsumptionPair' ->> 'pairedStreamVersion' ~ '^[1-9][0-9]*$'
+            )
+          ) NOT VALID`,
+  validate: "ALTER TABLE event_store_events VALIDATE CONSTRAINT inventory_hold_consumed_pair_binding",
+});
+
 export const inventoryItemSchemaSql = `
 CREATE TABLE IF NOT EXISTS inventory_items (
   item_id text PRIMARY KEY,
@@ -202,17 +234,12 @@ $migration$`,
         if (retained.rows.length > 100_000) {
           throw new Error("ledger exceeds the 100000-row handoff bound");
         }
-        await query(`ALTER TABLE inventory_item_ledger
-          ADD CONSTRAINT inventory_item_ledger_offline_sale_null_delta
-          CHECK (NOT (kind = 'offline-sale'
-            AND event_type = 'inventory.item.offline-sale-recorded'
-            AND quantity_delta IS NOT NULL)) NOT VALID`);
+        await query(offlineSaleNullDeltaStatements.add);
         await query(`UPDATE inventory_item_ledger SET quantity_delta = NULL
           WHERE kind = 'offline-sale'
             AND event_type = 'inventory.item.offline-sale-recorded'
             AND quantity_delta IS NOT NULL`);
-        await query(`ALTER TABLE inventory_item_ledger
-          VALIDATE CONSTRAINT inventory_item_ledger_offline_sale_null_delta`);
+        await query(offlineSaleNullDeltaStatements.validate);
         const remaining = await query(`SELECT ledger_entry_id FROM inventory_item_ledger
           WHERE kind = 'offline-sale'
             AND event_type = 'inventory.item.offline-sale-recorded'
@@ -224,6 +251,7 @@ $migration$`,
         throw new Error("Inventory offline-sale ledger handoff incomplete", { cause });
       }
     },
+    emptyDatabaseStatements: [offlineSaleNullDeltaStatements.add, offlineSaleNullDeltaStatements.validate],
   },
   {
     migrationId: "20261102_inventory_hold_consumption_handoff",
@@ -251,18 +279,9 @@ $migration$`,
            )::bigint::text AS head`,
         );
         const capturedHorizon = BigInt(horizon.rows[0]?.head ?? "0");
-        await query("ALTER TABLE event_store_events DROP CONSTRAINT IF EXISTS inventory_hold_consumed_pair_binding");
-        await query(`ALTER TABLE event_store_events
-          ADD CONSTRAINT inventory_hold_consumed_pair_binding
-          CHECK (
-            event_type <> 'inventory.hold.consumed'
-            OR global_position <= ${capturedHorizon.toString()}::bigint
-            OR (
-              metadata -> 'inventoryConsumptionPair' ->> 'pairId' IS NOT NULL
-              AND metadata -> 'inventoryConsumptionPair' ->> 'pairedStreamId' LIKE 'inventory.item-%'
-              AND metadata -> 'inventoryConsumptionPair' ->> 'pairedStreamVersion' ~ '^[1-9][0-9]*$'
-            )
-          ) NOT VALID`);
+        const pairBinding = consumedPairBindingStatements(capturedHorizon);
+        await query(pairBinding.drop);
+        await query(pairBinding.add);
         const invalidPlacements = await query<{ count: number }>(
           `/* consumed placement identity preflight */
            SELECT count(*)::int AS count
@@ -720,10 +739,8 @@ $migration$`,
         await query(
           "UPDATE inventory_item_ledger SET quantity_delta = NULL WHERE kind = 'hold-consumed' AND event_type = 'inventory.hold.consumed' AND quantity_delta IS NOT NULL",
         );
-        await query(
-          "ALTER TABLE inventory_item_ledger ADD CONSTRAINT inventory_item_ledger_consumed_null_delta CHECK (NOT (kind = 'hold-consumed' AND event_type = 'inventory.hold.consumed' AND quantity_delta IS NOT NULL)) NOT VALID",
-        );
-        await query("ALTER TABLE inventory_item_ledger VALIDATE CONSTRAINT inventory_item_ledger_consumed_null_delta");
+        await query(consumedNullDeltaStatements.add);
+        await query(consumedNullDeltaStatements.validate);
         const horizonCheck = await query<{ missing: number }>(
           `SELECT count(*)::int AS missing
            FROM event_store_events AS consumed
@@ -761,11 +778,15 @@ $migration$`,
         if ((horizonCheck.rows[0]?.missing ?? 0) !== 0) {
           throw new Error("consumed-hold handoff event horizon check failed");
         }
-        await query("ALTER TABLE event_store_events VALIDATE CONSTRAINT inventory_hold_consumed_pair_binding");
+        await query(pairBinding.validate);
       } catch (cause) {
         throw new Error("Inventory consumed-hold handoff incomplete", { cause });
       }
     },
+    emptyDatabaseStatements: [
+      ...Object.values(consumedPairBindingStatements(0n)),
+      ...Object.values(consumedNullDeltaStatements),
+    ],
   },
   {
     migrationId: "20261229_inventory_certificate_holders",

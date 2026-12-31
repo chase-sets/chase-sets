@@ -43,6 +43,13 @@ and OTLP URLs. Grafana uses local-only default credentials `admin` / `admin`.
 
 The application must continue serving traffic if telemetry export is unavailable. Treat missing telemetry as an operations incident, not a customer-facing outage.
 
+When the Collector refuses requests or does not answer:
+
+- Log lines wait at most one second and go out together in one request. At most `LOG_EXPORT_QUEUE_SIZE` lines wait (default 100) and at most `LOG_EXPORT_MAX_IN_FLIGHT` requests are under way (default 4), each given one second. Lines beyond that are dropped, never retried, so memory stays bounded. An error is sent at once, with the lines before it. A process that exits without shutting down, as after a crash, can still lose its last second of lines here. Standard output still has every line.
+- `chase_sets_observability_log_export_dropped_total` counts the dropped lines by `reason`: `queue_full`, `rejected` (the Collector answered with an error) or `failed` (no answer in time). It counts from process start, so the loss shows once metrics reach the Collector again, unless the pod restarted in between.
+- Spans wait in the OpenTelemetry SDK's span queue, which has a fixed size and drops what does not fit. Metrics are totals for each series, so they do not grow while the Collector is away.
+- At shutdown the process gives telemetry five seconds to deliver what it still holds, then stops and logs `observability.shutdown_timed_out`.
+
 ## Signals
 
 - Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, and event-store operations. A database query gets a span only inside one of those, so the worker's own queries get none.
@@ -133,7 +140,7 @@ The platform deploy workflow defaults `OTEL_EXPORTER_OTLP_ENDPOINT` to `https://
 
 Missing telemetry is an operations incident. Do not page customer-facing route owners until you determine whether the application signal is actually degraded or the observability pipeline is missing data. First check whether the affected service still serves traffic, then inspect the collector/backend health, then verify the deployable's `OBSERVABILITY_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_SERVICE_VERSION`, `DEPLOYMENT_ENVIRONMENT`, sampler settings, and resource attributes.
 
-Metric labels must stay bounded: service, environment, route template, method, status class, context, event type, projector/subscription name, and provider. Never use account, user, listing, order, payment, shipment, or session ids as metric labels.
+Metric labels must stay bounded: service, environment, route template, method, status class, context, event type, projector/subscription name, and provider. Never use account, user, listing, order, payment, shipment, or session ids as metric labels. The `route` label of the HTTP request metrics, spans and `http.request.completed` log lines is the pattern of the route that matched, with every parameter written `:id`; a request that no route matched is counted under `unmatched`.
 
 The Kubernetes collector also drops automatic-instrumentation `db.connection_string`, `db.statement`, `db.user`, `url.full`, `url.path`, `url.query`, and `user_agent.original` attributes from traces and logs before export. Use bounded `http.route`, service, deployment, and Kubernetes metadata for correlation instead.
 

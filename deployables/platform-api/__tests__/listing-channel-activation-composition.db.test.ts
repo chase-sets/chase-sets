@@ -47,10 +47,11 @@ import {
   type InventoryServices,
 } from "@chase-sets/inventory/server";
 import { module as marketplaceModule } from "@chase-sets/marketplace";
-import type {
-  MarketplaceServices,
-  AcceptListingTargetPriceInput,
-  ListingPhotoStorage,
+import {
+  ListingRequestConflictError,
+  type MarketplaceServices,
+  type AcceptListingTargetPriceInput,
+  type ListingPhotoStorage,
 } from "@chase-sets/marketplace/server";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -72,6 +73,7 @@ const listingPhotoStorage: ListingPhotoStorage = {
 const appendProbe = vi.hoisted(() => ({
   before: undefined as ((inputs: readonly AppendToStreamInput[]) => Promise<void>) | undefined,
   beforeCommit: undefined as (() => Promise<void>) | undefined,
+  afterCapture: undefined as (() => Promise<void>) | undefined,
   commitProbeError: undefined as unknown,
   validationNow: undefined as string | undefined,
   loseReply: false,
@@ -105,6 +107,12 @@ function observedPool(pool: PgTransactionalPool): PgTransactionalPool {
       ) => {
         if (appendProbe.unavailable && sql.includes("SELECT binding, status FROM event_request_terminals"))
           throw new Error("synthetic consumer unavailable");
+        // The request's terminal is read once Inventory's stock is captured, before any of it is reserved.
+        if (appendProbe.afterCapture && /^SELECT binding(, status)? FROM event_request_terminals/.test(sql)) {
+          const afterCapture = appendProbe.afterCapture;
+          appendProbe.afterCapture = undefined;
+          await afterCapture();
+        }
         if (
           appendProbe.mutant === "abort-cas" &&
           sql.includes("UPDATE event_request_terminals") &&
@@ -222,6 +230,7 @@ describe("listing channel activation real composition", () => {
     });
     appendProbe.before = undefined;
     appendProbe.beforeCommit = undefined;
+    appendProbe.afterCapture = undefined;
     appendProbe.commitProbeError = undefined;
     appendProbe.validationNow = undefined;
     appendProbe.loseReply = false;
@@ -1171,6 +1180,55 @@ describe("listing channel activation real composition", () => {
     ]);
   });
 
+  it.each(["ABORTED", "OPEN"])(
+    "case 4c: a repeated request whose stock changed reserves nothing while its first terminal is %s",
+    async (status) => {
+      const f = await fixture();
+      const accepted = await f.listings.acceptListingTargetPrice(f.accept, f.context, f.principal);
+      const before = await f.businessEvents();
+      const command = activation(f, accepted.version);
+      const send = (idempotencyKey = command.idempotencyKey) =>
+        f.listings.activateListingForChannel({ ...command, idempotencyKey }, f.context, f.principal);
+      const terminals = async () =>
+        (await pools.marketplace.query<{ status: string }>("SELECT status FROM event_request_terminals")).rows;
+      const reserved = async () =>
+        (await pools.inventory.query("SELECT reservation_id, status FROM event_owner_stream_reservations")).rows;
+      appendProbe.afterCapture = async () => {
+        await f.inventory.appendToStreams([itemAdjustment(f)]);
+      };
+      await expect(send()).rejects.toThrow("no longer current");
+      expect(appendProbe.afterCapture).toBeUndefined();
+      expect(await reserved()).toEqual([]);
+      expect(await terminals()).toEqual([{ status: "OPEN" }]);
+      if (status === "ABORTED") await pools.marketplace.query("UPDATE event_request_terminals SET status = 'ABORTED'");
+
+      await expect(send()).rejects.toBeInstanceOf(ListingRequestConflictError);
+      expect(await reserved()).toEqual([]);
+      expect(await terminals()).toEqual([{ status }]);
+      expect(await f.businessEvents()).toEqual(before);
+      await f.inventory.appendToStreams([itemAdjustment(f)]);
+      expect(await send("synthetic-activate-again")).toMatchObject({ state: { status: "active" } });
+    },
+  );
+
+  it("case 4c: a request that stopped before it reserved anything finishes under its own open terminal", async () => {
+    const f = await fixture();
+    const accepted = await f.listings.acceptListingTargetPrice(f.accept, f.context, f.principal);
+    const send = () => f.listings.activateListingForChannel(activation(f, accepted.version), f.context, f.principal);
+    await pools.inventory.query(
+      `INSERT INTO event_owner_stream_inbound_evidence (evidence_id, resource_key, payload, status, recorded_at)
+       VALUES ('synthetic-evidence', $1, '{}', 'PENDING', now())`,
+      [`stock/${f.accountId}/${f.itemId}`],
+    );
+    await expect(send()).rejects.toThrow("settlement is pending");
+    await pools.inventory.query("DELETE FROM event_owner_stream_inbound_evidence");
+
+    expect(await send()).toMatchObject({ state: { status: "active" } });
+    expect((await pools.marketplace.query("SELECT status FROM event_request_terminals")).rows).toEqual([
+      { status: "COMMITTED" },
+    ]);
+  });
+
   it("case 4d: class M pre-COMMIT failure rolls back terminal CAS and both event streams", async () => {
     const f = await fixture();
     const accepted = await f.listings.acceptListingTargetPrice(f.accept, f.context, f.principal);
@@ -1185,14 +1243,108 @@ describe("listing channel activation real composition", () => {
       { status: "OPEN" },
     ]);
     expect(await f.businessEvents()).toEqual(before);
-    await expect(
-      f.listings.activateListingForChannel(activation(f, accepted.version), f.context, f.principal),
-    ).rejects.toThrow("original terminal");
+    // The same request goes on under its own terminal, with what it had reserved.
+    expect(
+      await f.listings.activateListingForChannel(activation(f, accepted.version), f.context, f.principal),
+    ).toMatchObject({ state: { status: "active" } });
     expect((await pools.marketplace.query("SELECT status FROM event_request_terminals")).rows).toEqual([
-      { status: "ABORTED" },
+      { status: "COMMITTED" },
     ]);
-    expect(await f.businessEvents()).toEqual(before);
+    expect((await pools.inventory.query("SELECT 1 FROM event_owner_stream_reservations")).rows).toHaveLength(2);
   });
+
+  it("case 4f: a listing repriced again and again keeps going on sale while its stock does not change", async () => {
+    const f = await fixture();
+    let version = f.accept.expectedListingVersion;
+    for (let turn = 0; turn < 66; turn += 1) {
+      const accepted = await f.listings.acceptListingTargetPrice(
+        {
+          ...f.accept,
+          expectedListingVersion: version,
+          expectedTargetPriceRevision: turn,
+          priceAmount: `${12 + turn}.00`,
+          idempotencyKey: `synthetic-accept-${turn}`,
+        },
+        f.context,
+        f.principal,
+      );
+      const activated = await f.listings.activateListingForChannel(
+        {
+          ...activation(f, accepted.version),
+          expectedTargetPriceRevision: turn + 1,
+          idempotencyKey: `synthetic-activate-${turn}`,
+        },
+        f.context,
+        f.principal,
+      );
+      expect(activated.state.channelActivations[f.connectionId]?.revision, `turn ${turn}`).toBe(turn + 1);
+      version = activated.version;
+    }
+    const reserved = async () =>
+      (
+        await pools.inventory.query(
+          "SELECT status, release_status, count(*)::int AS count FROM event_owner_stream_reservations GROUP BY 1, 2 ORDER BY 1",
+        )
+      ).rows;
+    // Only the newest activation's two are left, and a change of the stock ends those.
+    expect(await reserved()).toEqual([
+      { status: "OPEN", release_status: null, count: 2 },
+      { status: "RELEASED", release_status: "COMMITTED", count: 130 },
+    ]);
+    await f.inventory.appendToStreams([itemAdjustment(f)]);
+    expect(await reserved()).toEqual([{ status: "RELEASED", release_status: "COMMITTED", count: 132 }]);
+  }, 120_000);
+
+  it("case 4g: two sends of one activation at the same moment both answer that it is on sale", async () => {
+    const f = await fixture();
+    const accepted = await f.listings.acceptListingTargetPrice(f.accept, f.context, f.principal);
+    const send = () => f.listings.activateListingForChannel(activation(f, accepted.version), f.context, f.principal);
+    let second: Promise<Awaited<ReturnType<typeof send>>> | undefined;
+    // The first has reserved the stock and is about to store its answer.
+    appendProbe.before = async () => {
+      second = send();
+      await second;
+    };
+    const first = await send();
+    expect(first).toMatchObject({ state: { status: "active" } });
+    expect(await second).toEqual(first);
+    expect((await pools.marketplace.query("SELECT status FROM event_request_terminals")).rows).toEqual([
+      { status: "COMMITTED" },
+    ]);
+    expect(
+      (await f.businessEvents()).filter((event) => event.eventType === "marketplace.listing.channel-activated"),
+    ).toHaveLength(1);
+  });
+
+  it("case 4g: sends of one activation that race from the start never end each other", async () => {
+    const f = await fixture();
+    const accepted = await f.listings.acceptListingTargetPrice(f.accept, f.context, f.principal);
+    const send = () => f.listings.activateListingForChannel(activation(f, accepted.version), f.context, f.principal);
+    const answers = await Promise.all([send(), send(), send()]);
+    expect(answers[0]).toMatchObject({ state: { status: "active" } });
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[2]).toEqual(answers[0]);
+  });
+
+  it.each(["target price", "activation"])(
+    "case 4h: a %s whose COMMIT gets no answer is told as unknown, and the same request then finishes",
+    async (kind) => {
+      const f = await fixture();
+      const accept = () => f.listings.acceptListingTargetPrice(f.accept, f.context, f.principal);
+      const version = kind === "activation" ? (await accept()).version : 0;
+      const send = async () =>
+        kind === "activation"
+          ? f.listings.activateListingForChannel(activation(f, version), f.context, f.principal)
+          : accept();
+      appendProbe.beforeCommit = () => new Promise<void>(() => {});
+      await expect(send()).rejects.toMatchObject({ name: "ListingRequestIndeterminateError" });
+      expect(appendProbe.beforeCommit).toBeUndefined();
+      expect(await send()).toMatchObject({
+        version: f.accept.expectedListingVersion + (kind === "activation" ? 2 : 1),
+      });
+    },
+    30_000,
+  );
 
   it("case 4e: class M replaced consumer incarnation cannot commit captured stock authority", async () => {
     const f = await fixture();

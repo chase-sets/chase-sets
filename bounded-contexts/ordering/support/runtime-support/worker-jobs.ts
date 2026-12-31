@@ -2,6 +2,7 @@ import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
 import type { ReadLostPaymentCoverage } from "../../features/orders/api/lost-dispute-cancellation";
+import type { ReadOrderRefundedInFull } from "../../features/orders/api/refunded-order-cancellation";
 import type { OrderingServices } from "./services";
 
 const SYSTEM_CONTEXT = {
@@ -77,6 +78,26 @@ export function createOrderingLostDisputeRunners({
       const result = await orders.cancelOrdersLostInDispute({ from, readLostPaymentCoverage }, SYSTEM_CONTEXT);
       logger.info("Orders lost in a payment dispute were checked.", { type: "ordering.payment-dispute-lost", result });
       if (result.failed > 0) throw new Error(`Cancelling failed for ${result.failed} order(s) lost in a dispute.`);
+      return result.cancelled;
+    }),
+  ];
+}
+
+export function createOrderingRefundedOrderRunners({
+  services,
+  controlPlane,
+  logger,
+  ports,
+}: Pick<WorkerJobInput<unknown>, "services" | "controlPlane" | "logger" | "ports">): readonly WorkerRunner[] {
+  const orders = (services.ordering as OrderingServices | undefined)?.orders;
+  if (!orders?.cancelOrdersRefundedInFull) return [];
+  return [
+    createScheduledJobRunner("ordering.refunded-order-cancellation", 60_000, controlPlane, async () => {
+      const readOrderRefundedInFull = ports?.readOrderRefundedInFull as ReadOrderRefundedInFull | undefined;
+      if (!readOrderRefundedInFull) throw new Error("Ordering's refunded orders need Payments' answer.");
+      const result = await orders.cancelOrdersRefundedInFull({ readOrderRefundedInFull }, SYSTEM_CONTEXT);
+      logger.info("Refunded orders were checked.", { type: "ordering.refunded-order-cancellation", result });
+      if (result.failed > 0) throw new Error(`Cancelling failed for ${result.failed} refunded order(s).`);
       return result.cancelled;
     }),
   ];

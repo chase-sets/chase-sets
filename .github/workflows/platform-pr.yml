@@ -267,13 +267,20 @@ jobs:
   # Most native crates pin a TypeScript incumbent's statements and contracts in their own unit tests.
   # Run the tests of every crate whose sources, includes or path dependencies changed.
   native-crate-tests:
-    name: Native Crate Tests
+    name: Native Crate Tests (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
     needs: change-scope
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.native_crates_json != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two jobs for more than 100 crates. Up to 36 took at most 9 minutes in one job; 307 or more took 13 to 20.
+        part: >-
+          ${{ fromJSON(fromJSON(needs['change-scope'].outputs.native_crates_json)[100] &&
+          '["1/2","2/2"]' || '["1/1"]') }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -284,6 +291,7 @@ jobs:
         timeout-minutes: 40
         env:
           NATIVE_CRATES_JSON: ${{ needs['change-scope'].outputs.native_crates_json }}
+          NATIVE_CRATE_PART: ${{ matrix.part }}
           # Keep a transient registry outage from consuming the merge-group budget.
           CARGO_HTTP_TIMEOUT: "30"
           CARGO_NET_RETRY: "2"
@@ -294,11 +302,13 @@ jobs:
         run: |
           set -euo pipefail
           target="$RUNNER_TEMP/native-crate-tests"
-          mapfile -t crates < <(jq -r '.[]' <<<"$NATIVE_CRATES_JSON")
-          if [ "${#crates[@]}" -eq 0 ]; then
+          # Read into a variable first, so the job stops if the list could not be written in full.
+          selected="$(node ./scripts/lib/native-crate-test-scope.mjs part)"
+          if [ -z "$selected" ]; then
             echo "Native Crate Tests started without a crate to test." >&2
             exit 1
           fi
+          mapfile -t crates <<<"$selected"
           failed=()
           for crate in "${crates[@]}"; do
             echo "::group::$crate"
@@ -354,7 +364,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       # The platform API's two partitions each have a job. Every other workspace runs
-      # on one of three shards, three at a time. Each job has its own database.
+      # on one of four shards, three at a time. Each job has its own database.
       DB_WORKSPACE_CONCURRENCY: ${{ startsWith(matrix.db-workspace-group, 'api-') && '2' || '3' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -543,7 +553,7 @@ jobs:
           ADMIN_WEB_URL: http://127.0.0.1:9
         run: |
           set -euo pipefail
-          unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE CATALOG_PREVIEW_PROBE_TRACE_CONTROL
+          unset CATALOG_STAGING_PROVIDER_UAT CATALOG_STAGING_PROVIDER_UAT_SCOPE
           pnpm exec playwright test deployables/corten-pilot/e2e/admin/catalog-staging-provider-sync.uat.spec.ts --project=admin-web-chromium
 
       - name: Publish Playwright flake report

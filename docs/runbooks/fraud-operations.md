@@ -318,6 +318,6 @@ Such an order is never shipped, and its stock stays reserved until it is cancell
    ```
 
    This is its own pull request, because it needs a cluster preview. The value is a UTC time in exactly this form. With any other value the worker does not start.
-5. After the release, the worker logs "Orders lost in a payment dispute were checked." every five minutes, with how many orders it cancelled, kept for staff and left for the next pass.
+5. After the release, the worker logs "Orders lost in a payment dispute were checked." every five minutes, with how many orders it cancelled, kept for staff and left for the next pass. Where `WORKER_NATIVE_JOBS` lists the job, the native host reports each pass instead and names up to eight of the orders that stay ([Projection Operations](./projection-operations.md)).
 
 Later changes of the setting keep the first time, or disputes in between are left to staff. To switch the job off, remove the setting. Orders it cancelled stay cancelled.

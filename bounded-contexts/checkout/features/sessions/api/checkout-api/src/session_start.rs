@@ -58,6 +58,7 @@ pub(crate) const NO_CURRENCY: &str =
 pub(crate) const NO_PRICE: &str =
     "Purchase intent requires one complete buyer-authored Offer price.";
 pub(crate) const REGROUPED: &str = "Cart readiness split groups must match checkout line listings.";
+pub(crate) const TWICE: &str = "Cart readiness split groups must have unique ids.";
 const SUBJECT: &str = "Checkout quantity";
 
 /// A line of a session before it is stored: `CheckoutSessionLine`.
@@ -183,7 +184,8 @@ impl New<'_> {
 }
 
 /// `normalizeSplitGroupHandoff`: the parcels a cart comes in. They were made from these very lines, so
-/// each parcel holds the Listings of its lines. It names a Listing once, also when several lines are of it.
+/// each parcel names a Listing of theirs once, also for several lines. What can be amiss is only that
+/// the short hashes two parcels are named by are the same.
 fn handoff(readiness: &Value, lines: &[Value]) -> Result<Value, Stop> {
     let groups = &readiness["fulfillmentGroups"];
     let sorted = |of: Vec<&Value>| {
@@ -192,7 +194,13 @@ fn handoff(readiness: &Value, lines: &[Value]) -> Result<Value, Stop> {
         js::sort(&mut ids);
         Ok::<_, Failed>(ids)
     };
+    let mut named = Vec::new();
     for group in groups.as_array().ok_or_else(unread)? {
+        let name = &group["groupId"];
+        if named.contains(&name) {
+            return Err(refused(TWICE));
+        }
+        named.push(name);
         let of = |name: &str| group[name].as_array().ok_or_else(unread);
         let ids = of("lineIds")?;
         let own = lines

@@ -676,6 +676,71 @@ export function lockAndCommitRequestTerminalInTransaction(
   return transitionTerminal(client, binding, "COMMITTED");
 }
 
+/** The request's terminal, or none. Another first send of the request waits until this transaction ends. */
+export async function findRequestTerminalInTransaction(
+  client: PgQueryable,
+  consumerStoreId: string,
+  requestId: string,
+): Promise<RequestTerminal | undefined> {
+  await boundStep(client);
+  await client.query(TERMINAL_LOCK_SQL, [consumerStoreId, requestId]);
+  const result = await client.query<DbTerminal>(
+    "SELECT binding, status FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = $2 FOR UPDATE",
+    [consumerStoreId, requestId],
+  );
+  return result.rows[0] && mapTerminal(result.rows[0]);
+}
+
+/**
+ * Ends the open reservations of one resource and purpose whose request is final, so that they stop counting toward the
+ * resource's bound. A final terminal never changes, so nothing that still holds the resource is ended. A request that
+ * is still open is aborted through its own terminal first, and only once its preparation deadline has passed. The
+ * caller's own request is left alone.
+ */
+export async function releaseSettledReservations(
+  config: Readonly<{ ownerPool: PgTransactionalPool; consumerPool: PgTransactionalPool }>,
+  input: Readonly<{ resourceKey: string; purpose: string; consumerStoreId: string; exceptRequestId: string }>,
+): Promise<void> {
+  const open = await participationQuery<DbReservation>(
+    config.ownerPool,
+    `SELECT ${RESERVATION_COLUMNS} FROM event_owner_stream_reservations
+     WHERE resource_key = $1 AND status = 'OPEN' AND purpose = $2 AND consumer_store_id = $3 AND request_id <> $4
+     ORDER BY created_at, reservation_id LIMIT ${OWNER_STREAM_MAX_LIVE_GRANTS_PER_RESOURCE}`,
+    [input.resourceKey, input.purpose, input.consumerStoreId, input.exceptRequestId],
+  );
+  if (!open.rows.length) return;
+  const reservations = open.rows.map(mapReservation);
+  const found = await participationQuery<DbTerminal & Readonly<{ expired: boolean }>>(
+    config.consumerPool,
+    `SELECT binding, status, clock_timestamp() >= (binding->>'preparationDeadline')::timestamptz AS expired
+     FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = ANY($2::text[])
+       AND EXISTS (SELECT 1 FROM event_configuration_store_identity WHERE singleton = true AND store_id = $1)`,
+    [input.consumerStoreId, [...new Set(reservations.map(({ consumer }) => consumer.requestId))]],
+  );
+  const settled: Record<"COMMITTED" | "ABORTED", string[]> = { COMMITTED: [], ABORTED: [] };
+  for (const row of found.rows) {
+    try {
+      let terminal = mapTerminal(row);
+      const owned = reservations.filter((reservation) => terminalOwnsReservation(terminal, reservation));
+      if (owned.length && terminal.status === "OPEN" && row.expired)
+        terminal = await withPgTransaction(config.consumerPool, (client) =>
+          transitionTerminal(client, row.binding, "ABORTED"),
+        );
+      if (terminal.status !== "OPEN") settled[terminal.status].push(...owned.map(({ reservationId }) => reservationId));
+    } catch {
+      // This request's outcome stays unknown and keeps what it reserved. The others are still settled.
+      continue;
+    }
+  }
+  for (const status of ["COMMITTED", "ABORTED"] as const)
+    if (settled[status].length)
+      await participationQuery(
+        config.ownerPool,
+        "UPDATE event_owner_stream_reservations SET status = 'RELEASED', release_status = $2, released_at = now() WHERE reservation_id = ANY($1::text[]) AND status = 'OPEN'",
+        [settled[status], status],
+      );
+}
+
 async function settleInboundEvidence(
   config: PostgresOwnerStreamReservationStoreConfig,
   id: string,

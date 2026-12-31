@@ -8,6 +8,7 @@ const limits = () => import("./native-parity/channels-write-limits");
 const answers = () => import("./native-parity/channels-answers");
 const pauses = () => import("./native-parity/channels-pauses");
 const closures = () => import("./native-parity/channels-closures");
+const ends = () => import("./native-parity/channels-ends");
 const resolutions = () => import("./native-parity/channels-resolutions");
 const uploads = () => import("./native-parity/channels-uploads");
 const manual = () => import("./native-parity/channels-manual");
@@ -89,6 +90,10 @@ describeParity(
     "a connection that sells again": async () => (await closures()).resumes,
     "a connection that is made": async () => (await closures()).connects,
     "what Marketplace was granted": async () => (await closures()).grants,
+    "the channels there are": async () => (await ends()).channels,
+    "a connection that begins to sell": async () => (await ends()).activates,
+    "a connection that ends": async () => (await ends()).ends,
+    "ends that wait, and a host that dies": async () => (await ends()).failures,
     "what a seller answers of a connection": async () => (await resolutions()).resolutions,
     "answers of a connection nobody can give": async () => (await resolutions()).refusals,
     "answers of a connection that wait, and a host that dies": async () => (await resolutions()).failures,
@@ -102,6 +107,7 @@ describeParity(
     "many who ask for a file at once": async () => (await downloads()).races,
     "many looks at a pairing at once": async () => (await panel()).races,
     "many pauses at once": async () => (await pauses()).races,
+    "many ends of a connection at once": async () => (await ends()).races,
     "a host that dies while Marketplace is asked": async () => (await closures()).failures,
   },
 );

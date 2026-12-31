@@ -134,6 +134,7 @@ const sealedForms = new Set([
   "sealed-product",
   "booster-pack",
   "booster-box",
+  "collector-booster-box",
   "elite-trainer-box",
   "bundle",
   "tin",
