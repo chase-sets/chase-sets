@@ -83,14 +83,17 @@ impl Imports {
         kept.unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Before when nobody is asked for the job.
+    fn asked_from(&self, job: &str) -> Option<Instant> {
+        let kept = self.patience();
+        let of_job = kept.iter().filter(|kept| kept.job == job);
+        of_job.filter_map(|kept| kept.until).max()
+    }
+
     /// Waits out a pause that an earlier turn of the job left. The turn ends with it, so the next has
     /// all its time to read.
     pub(super) async fn wait_out(&self, claim: &mut Claim<'_, '_>) -> Result<(), Halt> {
-        let job = &claim.job().id;
-        let kept = self.patience();
-        let of_job = kept.iter().filter(|kept| kept.job == *job);
-        let until = of_job.filter_map(|kept| kept.until).max();
-        drop(kept);
+        let until = self.asked_from(&claim.job().id);
         match until.filter(|until| *until > Instant::now()) {
             None => Ok(()),
             Some(until) => {
