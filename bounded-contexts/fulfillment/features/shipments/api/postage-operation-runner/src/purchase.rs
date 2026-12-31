@@ -2,9 +2,13 @@
 //! channel-fulfillment/api/postage.ts), and what paying for it records in the seller's
 //! wallet (`createChannelLabelFunding`).
 use crate::text;
+/// The wallet whose money pays for labels, and where its events are.
+pub use chase_sets_settlement_fulfillment_source_runner::wallet::{
+    Wallet, stream as wallet_stream,
+};
 use chase_sets_settlement_fulfillment_source_runner::{
     Stop,
-    wallet::{Charge, Event, Wallet},
+    wallet::{Charge, Event},
 };
 use serde_json::{Value, json};
 
@@ -171,10 +175,6 @@ pub struct Funds<'a> {
 }
 
 impl Funds<'_> {
-    fn hold(&self) -> String {
-        format!("hold_channel_label_{}", self.operation)
-    }
-
     /// `settle`: charges the label once, with what its hold reserved, and says whether no
     /// hold was left to end. A test label's hold is only returned.
     pub fn settle(
@@ -186,7 +186,7 @@ impl Funds<'_> {
         if label.is_test {
             return Ok((self.release(wallet, at)?, false));
         }
-        let id = self.hold();
+        let id = hold(self.operation);
         let (active, charged) = wallet.active_hold(&id, CHARGED);
         let unheld = active.is_none() && !charged;
         let currency = label.currency.as_ref().unwrap_or(&self.package.currency);
@@ -212,13 +212,21 @@ impl Funds<'_> {
         Ok((events, unheld))
     }
 
-    /// `release`: returns the hold of a purchase that will not be charged. Most never held
-    /// anything, and the seller may not have a wallet yet.
     pub fn release(&self, wallet: &Wallet, at: &str) -> Result<Vec<Event>, Stop> {
-        match wallet.active_hold(&self.hold(), CHARGED).0 {
-            Some(hold) => wallet.release(&hold, NOT_BOUGHT, Some(&json!(at))),
-            None => Ok(Vec::new()),
-        }
+        release(self.operation, wallet, at)
+    }
+}
+
+fn hold(operation: &str) -> String {
+    format!("hold_channel_label_{operation}")
+}
+
+/// `release`: returns the hold of a purchase that will not be charged. Most never held
+/// anything, and the seller may not have a wallet yet.
+pub fn release(operation: &str, wallet: &Wallet, at: &str) -> Result<Vec<Event>, Stop> {
+    match wallet.active_hold(&hold(operation), CHARGED).0 {
+        Some(hold) => wallet.release(&hold, NOT_BOUGHT, Some(&json!(at))),
+        None => Ok(Vec::new()),
     }
 }
 

@@ -3,11 +3,21 @@
 //! README.md lists the routes, those left to the TypeScript, and the database access they need.
 
 mod actions;
+mod batches;
 mod changes;
+mod channel_labels;
 mod command_center;
 #[cfg(test)]
 mod incumbent_tests;
 mod intake;
+mod label_operations;
+mod label_orders;
+mod label_plan;
+mod label_request;
+mod label_review;
+mod label_slips;
+mod label_words;
+mod labels;
 mod operator;
 mod package;
 mod packages;
@@ -16,11 +26,14 @@ mod pick_list;
 mod pick_queue;
 mod pick_session;
 mod pick_sources;
+mod postage;
 mod preferences;
 mod recovery;
 mod returns;
+mod review_words;
 mod routes;
 mod setup;
+mod ship_to;
 mod shipments;
 mod unshipped;
 

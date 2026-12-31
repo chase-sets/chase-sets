@@ -17,7 +17,7 @@ ORDER BY stream_version DESC
 LIMIT 1";
 
 /// `getActivePostagePolicy`. The time comes as text, as node-postgres sends it.
-const POLICY: &str = "\
+pub const POLICY: &str = "\
 SELECT payload
 FROM ordering_postage_policy_pages
 WHERE status = 'active'
@@ -116,11 +116,11 @@ impl Rules {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Preferences {
-    letter_cards: f64,
-    envelope: f64,
-    parcel: f64,
-    expedited: &'static str,
+pub(crate) struct Preferences {
+    pub letter_cards: f64,
+    pub envelope: f64,
+    pub parcel: f64,
+    pub expedited: &'static str,
 }
 
 impl Preferences {
@@ -135,7 +135,7 @@ impl Preferences {
     }
 
     /// `storedShippingPreferences`: what else is stored with them is left out.
-    fn stored(value: &Value) -> Option<Self> {
+    pub fn stored(value: &Value) -> Option<Self> {
         let letter_cards = value.get("maxLetterCards")?.as_f64()?;
         let is_whole =
             letter_cards.fract() == 0.0 && (1.0..=MAX_SAFE_INTEGER).contains(&letter_cards);
@@ -177,7 +177,7 @@ impl Preferences {
         outside.map(|(name, _)| name)
     }
 
-    fn told(self) -> Value {
+    pub fn told(self) -> Value {
         json!({
             "maxLetterCards": self.letter_cards,
             "envelopeWeightOunces": self.envelope,
@@ -229,7 +229,7 @@ fn stream(account: &str) -> String {
 }
 
 /// What the account saved last, with the version it was saved as.
-async fn saved(db: &Pool, account: &str) -> Result<Option<(Preferences, i64)>, Failed> {
+pub(crate) async fn saved(db: &Pool, account: &str) -> Result<Option<(Preferences, i64)>, Failed> {
     let Some(last) = all(db, SAVED, &[Bind::Text(&stream(account))]).await?.pop() else {
         return Ok(None);
     };

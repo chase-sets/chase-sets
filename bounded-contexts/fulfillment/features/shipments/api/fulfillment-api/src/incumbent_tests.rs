@@ -3,11 +3,12 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, actions, changes, command_center, intake,
+    CONTEXT, actions, changes, command_center, intake, label_words,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
+    review_words,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
-    shipments,
+    ship_to, shipments,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -24,6 +25,8 @@ const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
 const HOLD: &str = include_str!("../../../read-model/payment-hold.ts");
 const SHIPMENT: &str = include_str!("../../../domain/domain.ts");
 const RULES: &str = include_str!("../../../domain/common.ts");
+const FUNDING: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/channel-label-funding.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
 const HOST: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 const PICKS: &str = include_str!("../../../../channel-fulfillment/api/pick-route.ts");
@@ -62,6 +65,17 @@ const CHANNEL_RUNTIME: &str = include_str!("../../../../channel-fulfillment/api/
 const BATCHES: &str = include_str!("../../../../channel-fulfillment/api/postage.ts");
 const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/postage-contract.ts");
 const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
+const PLANNED_WITH: &str = include_str!("../../../../channel-fulfillment/api/package-rules.ts");
+const SHEETS: &str = include_str!("../../../../channel-fulfillment/api/label-sheets.ts");
+const PACKAGE_STATES: &str =
+    include_str!("../../../../channel-fulfillment/read-model/package-projection.ts");
+const PLANNED_FROM: &str =
+    include_str!("../../../../channel-fulfillment/integrations/observations.ts");
+const KNOWN_MEASURES: &str =
+    include_str!("../../../../../../catalog/features/product-measures/read-model/queries.ts");
+const SHIP_TO: &str = include_str!("../../../../channel-fulfillment/domain/ship-to.ts");
+const CORRECTIONS: &str =
+    include_str!("../../../../channel-fulfillment/read-model/ship-to-corrections.ts");
 const PREFERENCES: &str =
     include_str!("../../../../channel-fulfillment/api/shipping-preferences-route.ts");
 const SAVED_PREFERENCES: &str =
@@ -85,6 +99,12 @@ const CHANNEL_ORDERS: &str = include_str!(
 );
 const CHANNEL_ORDER_TABLES: &str = include_str!(
     "../../../../../../channels/features/order-fulfillment-observations/read-model/schema.ts"
+);
+const KEPT_SHIP_TO: &str = include_str!(
+    "../../../../../../channels/features/order-fulfillment-observations/read-model/ship-to.ts"
+);
+const OBSERVATIONS: &str = include_str!(
+    "../../../../../../channels/features/order-fulfillment-observations/api/runtime.ts"
 );
 const OPERATORS: &str =
     include_str!("../../../../../../identity/features/memberships/api/operator-authority.ts");
@@ -154,6 +174,126 @@ fn a_dispute_holds_what_the_typescript_says() {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            ROUTES,
+            "function readAddress(",
+            "\nfunction parseShipmentIds(",
+            0xa58a_a595_f7ee_001a,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/label/purchase\"",
+            "\n  });\n",
+            0x983a_89df_c178_5554,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/label/void\"",
+            "\n  });\n",
+            0x86f8_320b_f509_7dee,
+        ),
+        (
+            RUNTIME,
+            "function postageAddressFromSnapshot(",
+            "\nfunction normalizePackagePlanSnapshot(",
+            0xa853_7bac_e8b2_4a8c,
+        ),
+        (
+            RUNTIME,
+            "function postagePackageFromShippingPlan(",
+            "\nfunction postageProviderErrorCode(",
+            0x6992_3744_4750_00a4,
+        ),
+        (
+            RUNTIME,
+            "function postageProviderErrorCode(",
+            "\nfunction assertPostagePolicyCompliance(",
+            0x8f7e_5135_8e9b_21ea,
+        ),
+        (
+            RUNTIME,
+            "function assertPostagePolicyCompliance(",
+            "\n}\n",
+            0xe297_7f7c_7bae_422a,
+        ),
+        (
+            RUNTIME,
+            "  async function requireStoredShipmentAcceptsLabelPurchase(",
+            "\n  /",
+            0xeaf7_5e10_c45f_11bc,
+        ),
+        (
+            RUNTIME,
+            "  function unfinishedPostageOperation(",
+            "\n  }\n",
+            0xa5fc_90e2_8216_0847,
+        ),
+        (
+            RUNTIME,
+            "  async function attachPurchasedLabelForOperation(",
+            "\n  }\n",
+            0xeb9b_4c65_0ac8_7457,
+        ),
+        (
+            RUNTIME,
+            "  async function closeUnboughtPurchase(",
+            "\n  }\n",
+            0xac49_c455_bf36_18ed,
+        ),
+        (
+            RUNTIME,
+            "  async function giveBackUninsuredLabel(",
+            "\n  }\n",
+            0x001c_8863_4a73_5d56,
+        ),
+        (
+            RUNTIME,
+            "    purchaseUspsLabel: async (params, context) => {",
+            "\n    },\n",
+            0xfd7a_8c1a_79aa_e31d,
+        ),
+        (
+            RUNTIME,
+            "    voidLabel: async (params, context) => {",
+            "\n    },\n",
+            0xfc92_3a98_733e_2605,
+        ),
+        (
+            LABEL_WORK,
+            "function opaqueProviderKey(",
+            "\n}\n",
+            0x4cfd_7970_6f11_5375,
+        ),
+        (
+            LABEL_WORK,
+            "export async function reservePostageOperation(",
+            "\n}\n",
+            0x0a93_c8fa_585d_eaf4,
+        ),
+        (
+            LABEL_WORK,
+            "export async function claimReservedPostageOperation(",
+            "\n}\n",
+            0xa644_b035_76ec_0819,
+        ),
+        (
+            LABEL_WORK,
+            "export async function takeOverBoughtPostageOperation(",
+            "\n}\n",
+            0x62b3_7bb5_b747_3aa7,
+        ),
+        (
+            LABEL_WORK,
+            "export async function transitionPostageOperation(",
+            "\n}\n",
+            0xe05f_9924_5026_8da9,
+        ),
+        (
+            LABEL_WORK,
+            "export async function voidUnusedPurchasedLabel(",
+            "\n}\n",
+            0xe35c_9f74_d0d4_896b,
+        ),
         (
             ROUTES,
             "function requireShipmentAccess(",
@@ -1037,10 +1177,356 @@ fn the_typescript_is_the_one_this_follows() {
             0xd346_7a9b_a822_3f1d,
         ),
         (
+            POSTAGE,
+            "  app.post(\"/ready\"",
+            "\n  });\n",
+            0xbf59_6a2c_7bb2_d400,
+        ),
+        (
+            POSTAGE,
+            "  app.post(\"/batch\"",
+            "\n  });\n",
+            0xac3b_48cb_4362_df0f,
+        ),
+        (
+            POSTAGE,
+            "  app.post(\"/drop\"",
+            "\n  });\n",
+            0xd076_8469_7bbe_ebed,
+        ),
+        (
+            POSTAGE,
+            "  app.post(\"/ship-to\"",
+            "\n  });\n",
+            0xa61d_3b25_6107_a3e8,
+        ),
+        (
+            POSTAGE,
+            "  app.post(\"/ship-to/correct\"",
+            "\n  });\n",
+            0x59e9_68f2_d0c1_1f74,
+        ),
+        (
+            POSTAGE,
+            "const recordId =",
+            "\nconst digestValue",
+            0x0254_edb3_5b03_6f0b,
+        ),
+        (POSTAGE, "function body(", "\n}\n", 0x9923_540f_a21d_982b),
+        (
+            POSTAGE,
+            "    case \"address_invalid\":",
+            "    case \"not_voidable\":",
+            0xd194_9e45_2d9f_8417,
+        ),
+        (
+            BATCHES,
+            "const shipToBlockText:",
+            "\n};\n",
+            0x559f_459e_158d_c8e1,
+        ),
+        (BATCHES, "function words(", "\n}\n", 0x7efb_f1dd_850b_bf41),
+        (BATCHES, "function blocked(", "\n}\n", 0x6940_40d5_e71e_fd34),
+        (BATCHES, "function printed(", "\n}\n", 0xf853_88f0_2023_a024),
+        (
+            BATCHES,
+            "const shipToRenewAfterMs =",
+            "\n",
+            0x4d63_53f8_5876_bcc7,
+        ),
+        (
+            BATCHES,
+            "  async function holding(",
+            "\n  }\n",
+            0xa33d_3354_d193_f3b0,
+        ),
+        (
+            BATCHES,
+            "  async function follow(",
+            "\n  }\n",
+            0x78c2_4eed_e0ce_02ab,
+        ),
+        (
+            BATCHES,
+            "  async function addressed(",
+            "\n  }\n",
+            0x2f47_88c0_afbd_90df,
+        ),
+        (
+            BATCHES,
+            "  async function renew(",
+            "\n  }\n",
+            0x9ed9_2d0e_8c96_6277,
+        ),
+        (
+            BATCHES,
+            "  async function shipToOf(",
+            "\n  }\n",
+            0x72c1_58e0_fd16_c455,
+        ),
+        (
+            BATCHES,
+            "  async function received(",
+            "\n  }\n",
+            0xc242_8323_fecb_22db,
+        ),
+        (
+            BATCHES,
+            "    async shipTo(",
+            "\n    },\n",
+            0xc92d_3c03_5e8d_56c7,
+        ),
+        (
+            BATCHES,
+            "    async correctShipTo(",
+            "\n    },\n",
+            0x5ca3_5c61_e180_f4c1,
+        ),
+        (
+            BATCH_LIMITS,
+            "export type ChannelShipToView =",
+            "\n}>;\n",
+            0x17f1_15dd_7e93_0e8d,
+        ),
+        (
+            BATCH_RULES,
+            "export function normalized(",
+            "\n}\n",
+            0x4405_3717_e3a0_0d93,
+        ),
+        (
+            BATCH_RULES,
+            "export function addressKey(",
+            "\n}\n",
+            0x3186_c397_9f44_6d7f,
+        ),
+        (
+            SHIP_TO,
+            "export const shipToFields =",
+            "",
+            0xcfd4_296c_3413_53d6,
+        ),
+        (
+            CORRECTIONS,
+            "const correctionTableSql =",
+            "`;",
+            0x6d8d_e200_ca66_c69c,
+        ),
+        (
+            CORRECTIONS,
+            "export function shipToCorrectionStamp(",
+            "\n}\n",
+            0x50ba_4ccd_af97_0e87,
+        ),
+        (
+            CORRECTIONS,
+            "export const shipToCorrectionStream =",
+            "\n}\n",
+            0x29a4_19b4_d1eb_93e8,
+        ),
+        (CORRECTIONS, "const lockSql =", "\n", 0x462c_70f1_fca2_1be1),
+        (
+            CORRECTIONS,
+            "export async function readShipToCorrections(",
+            "\n}\n",
+            0x4957_a163_0449_5a4c,
+        ),
+        (
+            CORRECTIONS,
+            "export async function changeShipToCorrection(",
+            "\n}\n",
+            0xf77c_9d66_03b4_6c2e,
+        ),
+        (
+            CORRECTIONS,
+            "export async function readLapsedShipToCorrections(",
+            "\n}\n",
+            0xe20e_45ce_76ce_ecf0,
+        ),
+        (
+            CORRECTIONS,
+            "export async function renewShipToCorrection(",
+            "\n}\n",
+            0x3b6a_bc17_fc6e_467d,
+        ),
+        (
+            KEPT_SHIP_TO,
+            "export async function readKeptShipTo(",
+            "\n}\n",
+            0x6d7b_3a43_d446_a329,
+        ),
+        (
+            OBSERVATIONS,
+            "    async shippingAddresses(",
+            "\n    },\n",
+            0x5b6b_4598_0e37_4caa,
+        ),
+        (
+            OBSERVATIONS,
+            "    async keptShippingAddress(",
+            "\n    },\n",
+            0x3e37_8e09_6b14_2812,
+        ),
+        (
+            HOST,
+            "            channelShipToResolver:",
+            "          } satisfies ChannelPickPorts",
+            0x5459_c065_170c_b1a1,
+        ),
+        (
+            POSTAGE,
+            "    default:\n",
+            "\n    }\n",
+            0x25cb_9eda_ae25_9d94,
+        ),
+        (
+            BATCH_RULES,
+            "export function labelVoid(",
+            "\n}\n",
+            0x18e7_ff33_ff8b_51ec,
+        ),
+        (
             BATCH_RULES,
             "export function packageState(",
-            "\n    case \"invoking\":",
-            0xe3e8_f6e7_17e1_fe39,
+            "\n}\n",
+            0x0ce2_b5dd_a54d_c8fe,
+        ),
+        (
+            BATCH_RULES,
+            "export function purchaseTarget(",
+            "\n}\n",
+            0x3f20_b551_5511_dfad,
+        ),
+        (
+            BATCH_RULES,
+            "export function anotherPurchaseTarget(",
+            "\n}\n",
+            0xcafa_f1ba_7405_2ef2,
+        ),
+        (
+            BATCH_RULES,
+            "export function holdsLabelTarget(",
+            "\n}\n",
+            0x4595_e58c_3850_0fe8,
+        ),
+        (BATCHES, "const quoteFreshMs =", "\n", 0x7f59_a093_f98d_b97b),
+        (
+            BATCHES,
+            "const unfinishedBatchLimit =",
+            "\n\n",
+            0xe3ad_3532_1092_d347,
+        ),
+        (
+            BATCHES,
+            "const reasonText:",
+            "\n};\n",
+            0x0f91_c330_d940_a023,
+        ),
+        (BATCHES, "const voidText:", "\n};\n", 0x43c7_81d3_da05_909a),
+        (BATCHES, "function named(", "\n}\n", 0x40e5_9956_b37e_5d5c),
+        (BATCHES, "function notes(", "\n}\n", 0xb7fc_7151_75a4_a76b),
+        (BATCHES, "function view(", "\n}\n", 0xf66b_7055_7150_70fc),
+        (
+            BATCHES,
+            "function neverStarted(",
+            "\n}\n",
+            0x917c_aee3_c22e_17b9,
+        ),
+        (
+            BATCHES,
+            "  async function leadOf(",
+            "\n  /**\n   * The purchases that hold a label",
+            0xa1fc_ac22_eedb_687c,
+        ),
+        (
+            BATCHES,
+            "  function tooOldToStart(",
+            "\n  }\n",
+            0x8fac_ae1a_434b_68c0,
+        ),
+        (
+            BATCHES,
+            "  async function voids(",
+            "\n  }\n",
+            0x1526_a45b_d86d_7314,
+        ),
+        (
+            BATCHES,
+            "  async function closeUnbought(",
+            "\n  }\n",
+            0x8ec2_935d_aae2_1dfd,
+        ),
+        (
+            BATCHES,
+            "  async function closeUnstarted(",
+            "\n  }\n",
+            0x9ebe_c7c2_6078_2ee2,
+        ),
+        (
+            BATCHES,
+            "  function reserveAnother(",
+            "\n  }\n",
+            0x1907_7a96_f132_981e,
+        ),
+        (
+            BATCHES,
+            "  function paidFor(",
+            "\n  }\n",
+            0xd628_ffaf_3936_e890,
+        ),
+        (
+            BATCHES,
+            "  async function progress(",
+            "\n  }\n",
+            0xee36_de61_cb13_cb01,
+        ),
+        (
+            BATCHES,
+            "  async function unfinished(",
+            "\n  }\n",
+            0xf50e_6922_ff90_aaab,
+        ),
+        (
+            BATCHES,
+            "    async ready(",
+            "\n    },\n",
+            0xd9dd_87f8_0dc2_6f2d,
+        ),
+        (
+            BATCHES,
+            "    async batch(",
+            "\n    },\n",
+            0x70b2_341e_f509_d189,
+        ),
+        (
+            BATCHES,
+            "    async drop(",
+            "\n    },\n",
+            0x8b29_2787_ecdc_d4f2,
+        ),
+        (
+            PICK_ORDERS,
+            "const unshippedLabels =",
+            "\n\n",
+            0x90a1_777c_a3c0_72b9,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function unfinishedPostageBatches(",
+            "\n}\n",
+            0xbefa_5350_72a1_820a,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function visibleChannelRecords(",
+            "\n}\n",
+            0xe222_d571_d050_8e51,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function readReadyChannelRecords(",
+            "\n}\n",
+            0xba8f_02a7_787e_7f27,
         ),
         (
             BATCHES,
@@ -1073,18 +1559,6 @@ fn the_typescript_is_the_one_this_follows() {
             0x760f_c64f_77a4_005e,
         ),
         (
-            BATCHES,
-            "  async function progress(",
-            "\n    // The batch that replaces a label is named",
-            0xc04f_b44d_b22e_62df,
-        ),
-        (
-            BATCHES,
-            "...(state === \"bought\" && operation && replaced.has(",
-            "paidCents:",
-            0x13a6_bb6e_a363_7ea0,
-        ),
-        (
             LABEL_WORK,
             "export async function findPostageOperationsByDigests(",
             "\n}\n",
@@ -1113,6 +1587,240 @@ fn the_typescript_is_the_one_this_follows() {
             "channelPickProductResolver:",
             "\n            },\n",
             0x7d51_5582_85b9_b2c4,
+        ),
+        (
+            BATCHES,
+            "    async documents(",
+            "\n    },\n",
+            0xcb10_1c88_b192_1835,
+        ),
+        (
+            BATCHES,
+            "  async function labelPlan(",
+            "\n  }\n",
+            0x3543_c2e7_5408_54d9,
+        ),
+        (
+            BATCHES,
+            "  async function chosenPlan(",
+            "\n  }\n",
+            0xe33a_e8e7_eabb_745a,
+        ),
+        (
+            BATCHES,
+            "  async function reviewedPlan(",
+            "\n  }\n",
+            0xd0dc_1f6c_193a_6408,
+        ),
+        (
+            BATCHES,
+            "  async function labelSender(",
+            "\n  }\n",
+            0x3a41_b83a_9354_4ac6,
+        ),
+        (
+            BATCHES,
+            "  function refunds(",
+            "\n  }\n",
+            0xe64a_7a02_c0c6_82df,
+        ),
+        (
+            BATCHES,
+            "function asWeighed(",
+            "\n}\n",
+            0xe4cc_8f43_a171_9a76,
+        ),
+        (
+            BATCHES,
+            "async function letterLimit(",
+            "\n}\n",
+            0xb3e7_1d2f_82fa_2dfc,
+        ),
+        (
+            BATCHES,
+            "function printedSender(",
+            "\n}\n",
+            0x41c9_4cc4_96db_41d3,
+        ),
+        (
+            BATCHES,
+            "function complete(",
+            "\n}\n",
+            0xd011_983d_65ec_e595,
+        ),
+        (
+            BATCHES,
+            "function onChannel(",
+            "\n}\n",
+            0x02cb_6f2c_344a_dae9,
+        ),
+        (
+            BATCH_RULES,
+            "export const channelPostageServices =",
+            "\n\n",
+            0x7a1c_a99c_36a6_e567,
+        ),
+        (
+            BATCH_RULES,
+            "export function postageService(",
+            "\n}\n",
+            0x6bae_b15a_e1a8_f41b,
+        ),
+        (
+            BATCH_RULES,
+            "function address(",
+            "\n}\n",
+            0xda6d_2b57_13ab_51a1,
+        ),
+        (
+            BATCH_RULES,
+            "const letterValueLimitCents =",
+            "\n",
+            0x1ade_9fe8_2b5c_773e,
+        ),
+        (
+            BATCH_RULES,
+            "export function verifiedUsdCents(",
+            "\n}\n",
+            0xc95e_d1b0_b963_d392,
+        ),
+        (
+            BATCH_RULES,
+            "export function channelLabelPlan(",
+            "\n}\n",
+            0xd565_2cf6_1648_795f,
+        ),
+        (
+            BATCH_RULES,
+            "export function withoutInsurance(",
+            "\n}\n",
+            0x641c_0973_24b4_5036,
+        ),
+        (
+            BATCH_RULES,
+            "export function weighedPlan(",
+            "\n}\n",
+            0x743b_b4bf_dc33_b62f,
+        ),
+        (
+            BATCH_RULES,
+            "export function withService(",
+            "\n}\n",
+            0xf797_e159_24f3_e165,
+        ),
+        (
+            BATCH_RULES,
+            "export function preferredService(",
+            "\n}\n",
+            0xd2b2_d0f4_dc17_a0f8,
+        ),
+        (
+            BATCH_RULES,
+            "export const letterCardsReason =",
+            "\n",
+            0x71e9_3be4_07b9_7630,
+        ),
+        (
+            BATCH_RULES,
+            "export function serviceChoices(",
+            "\n}\n",
+            0x825e_df64_047e_6b53,
+        ),
+        (
+            BATCH_RULES,
+            "export function combineKey(",
+            "\n}\n",
+            0x5653_e86f_93ff_9f69,
+        ),
+        (
+            BATCH_RULES,
+            "export function combinedOrder(",
+            "\n}\n",
+            0x0aba_473a_c396_899a,
+        ),
+        (
+            BATCH_RULES,
+            "export function shipmentInputs(",
+            "\n}\n",
+            0x9073_8681_a9f5_fd73,
+        ),
+        (
+            BATCH_RULES,
+            "export function senderKey(",
+            "\n}\n",
+            0xc8a1_aab7_e985_bf07,
+        ),
+        (
+            BATCH_RULES,
+            "export function anotherReasonsFor(",
+            "\n}\n",
+            0x5372_67aa_6c5c_cfcc,
+        ),
+        (
+            PLANNED_WITH,
+            "export type PackageRules =",
+            "",
+            0x0205_98a5_9317_6710,
+        ),
+        (
+            PLANNED_FROM,
+            "export async function planChannelRecord(",
+            "\n}\n",
+            0x7003_132b_8fa9_7393,
+        ),
+        (
+            PREFERENCE_RULES,
+            "export function letterWeightLimit(",
+            "\n}\n",
+            0x6887_7f03_0c17_bf6e,
+        ),
+        (
+            PREFERENCE_RULES,
+            "export function preferredPolicy(",
+            "\n}\n",
+            0x3e57_4506_f0b4_0aae,
+        ),
+        (
+            SHEETS,
+            "export const labelSheetSizes",
+            "\n/**",
+            0x674b_14d3_1a62_bb50,
+        ),
+        (
+            SHEETS,
+            "export const labelSheetPartPackages =",
+            "\n",
+            0x3c24_b3a2_1e37_236a,
+        ),
+        (
+            PACKAGE_STATES,
+            "export async function readChannelPackageStates(",
+            "\n}\n",
+            0x78f7_8905_387c_2df5,
+        ),
+        (
+            PACKAGE_STATES,
+            "export function applyChannelPackageEvent(",
+            "\n}\n",
+            0x4e87_eaec_8d38_8505,
+        ),
+        (
+            CARDS,
+            "export async function readSlipLines(",
+            "",
+            0x3591_c8c3_b1e2_50f1,
+        ),
+        (
+            KNOWN_MEASURES,
+            "export async function listResolvedProductMeasuresByProductIds(",
+            "\n}\n",
+            0x7ef5_d3ff_c138_638b,
+        ),
+        (
+            PLANNED_FROM,
+            "async function plan(",
+            "\n}\n",
+            0xc815_3712_5253_7194,
         ),
     ];
     let changed: Vec<String> = pins
@@ -1196,30 +1904,202 @@ fn what_can_happen_to_a_return_is_named() {
     assert_eq!(known, named);
 }
 
+/// How the labels of a selection are reviewed before any is bought.
+#[test]
+fn labels_are_reviewed_as_the_incumbent_does() {
+    let pins = [
+        (
+            POSTAGE,
+            "function recordIds(",
+            "\n}\n",
+            0x8193_acef_1b24_f463,
+        ),
+        (
+            POSTAGE,
+            "function separateIds(",
+            "\n}\n",
+            0x670b_62a5_9553_b900,
+        ),
+        (
+            POSTAGE,
+            "function weightsOf(",
+            "\n}\n",
+            0x2528_c467_e866_d51e,
+        ),
+        (
+            POSTAGE,
+            "function anotherOf(",
+            "\n}\n",
+            0x5a13_e801_d770_d764,
+        ),
+        (
+            POSTAGE,
+            "function servicesOf(",
+            "\n}\n",
+            0x6411_2897_b8a6_ba93,
+        ),
+        (POSTAGE, "const choices =", "\n}\n", 0xf841_f8aa_e6bb_1c19),
+        (POSTAGE, "function failure(", "\n}\n", 0x16aa_3a0f_0c80_e6fd),
+        (
+            POSTAGE,
+            "  app.post(\"/preview\"",
+            "\n  });\n",
+            0xa0fe_acb0_8c14_c01f,
+        ),
+        (
+            BATCHES,
+            "const quotesPerEvent =",
+            "\n",
+            0x8777_632b_2728_3988,
+        ),
+        (BATCHES, "const quotedType =", "\n", 0xaf9b_e644_8ce6_4860),
+        (BATCHES, "const keptType =", "\n", 0x4cb8_2609_fbfb_4b39),
+        (
+            BATCHES,
+            "const exclusionText:",
+            "\n};\n",
+            0xd9da_a575_d2d6_e524,
+        ),
+        (
+            BATCHES,
+            "const anotherBlockText:",
+            "\n};\n",
+            0x2025_d39c_9cdc_a4fd,
+        ),
+        (
+            BATCHES,
+            "function anotherNotes(",
+            "\n}\n",
+            0xc2fc_470b_41dc_7a88,
+        ),
+        (
+            BATCHES,
+            "function exclusion(",
+            "\n}\n",
+            0xb618_bd81_9053_04b6,
+        ),
+        (
+            BATCHES,
+            "function addressHeld(",
+            "\n}\n",
+            0xd176_4280_796e_f633,
+        ),
+        (
+            BATCHES,
+            "  async function labelsOf(",
+            "\n  }\n",
+            0x89d1_0674_1023_08fb,
+        ),
+        (
+            BATCHES,
+            "  async function rates(",
+            "\n  }\n",
+            0x0b11_85cf_5c42_7b9d,
+        ),
+        (
+            BATCHES,
+            "  async function keptSelection(",
+            "\n  }\n",
+            0x366e_3998_3952_6fc6,
+        ),
+        (
+            BATCHES,
+            "  async function keepSelection(",
+            "\n  }\n",
+            0xca1e_c76b_0066_7ac9,
+        ),
+        (
+            BATCHES,
+            "  async function review(",
+            "\n  }\n",
+            0x7c3a_8634_2e5c_a762,
+        ),
+        (
+            BATCHES,
+            "    async preview(",
+            "\n    },\n",
+            0xcb77_d187_da6f_8174,
+        ),
+        (
+            BATCHES,
+            "    async resume(",
+            "\n    },\n",
+            0x5281_ae68_8623_e36b,
+        ),
+        (
+            BATCH_RULES,
+            "export const maxPackageWeightOunces =",
+            "\n",
+            0x8124_bfd6_34e6_5b1f,
+        ),
+        (
+            BATCH_RULES,
+            "export function weighedOunces(",
+            "\n}\n",
+            0x0482_70b7_be62_3983,
+        ),
+        (
+            BATCH_RULES,
+            "export function postageDigest(",
+            "\n}\n",
+            0x6d25_788a_6504_4b53,
+        ),
+        (
+            BATCH_RULES,
+            "export const anotherLabelReasons =",
+            "\n",
+            0x9bbc_4b41_5c47_0119,
+        ),
+        (
+            BATCH_RULES,
+            "export function standingLabelsBasis(",
+            "\n}\n",
+            0x5dc0_cc65_62ea_96c4,
+        ),
+        (
+            BATCH_RULES,
+            "export function anotherPackageId(",
+            "\n}\n",
+            0xb2c0_d70e_fd18_6649,
+        ),
+        (
+            BATCHES,
+            "  const quoteBudgetMs =",
+            "\n",
+            0x7842_7a7e_6ef6_2d89,
+        ),
+        (
+            FUNDING,
+            "    async source(",
+            "\n    },\n",
+            0x74a5_c668_e2b3_4b6e,
+        ),
+    ];
+    let changed: Vec<String> = pins
+        .iter()
+        .filter_map(|(source, from, to, pin)| {
+            let hash = hash(&part(source, from, to));
+            (hash != *pin).then(|| format!("{hash:#018x} {from}"))
+        })
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 23] = [
+const LEFT: [&str; 14] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
-    "POST /api/marketplace/account/sales/channel-postage/batch",
     "POST /api/marketplace/account/sales/channel-postage/buy",
     "POST /api/marketplace/account/sales/channel-postage/check",
-    "POST /api/marketplace/account/sales/channel-postage/documents",
-    "POST /api/marketplace/account/sales/channel-postage/drop",
     "POST /api/marketplace/account/sales/channel-postage/labels",
-    "POST /api/marketplace/account/sales/channel-postage/preview",
-    "POST /api/marketplace/account/sales/channel-postage/ready",
     "POST /api/marketplace/account/sales/channel-postage/return-label",
     "POST /api/marketplace/account/sales/channel-postage/return-label/buy",
     "POST /api/marketplace/account/sales/channel-postage/return-label/check",
     "POST /api/marketplace/account/sales/channel-postage/return-label/find",
     "POST /api/marketplace/account/sales/channel-postage/return-label/review",
     "POST /api/marketplace/account/sales/channel-postage/return-label/void",
-    "POST /api/marketplace/account/sales/channel-postage/ship-to",
-    "POST /api/marketplace/account/sales/channel-postage/ship-to/correct",
     "POST /api/marketplace/account/sales/channel-postage/void",
-    "POST /api/marketplace/account/sales/shipments/{id}/label/purchase",
-    "POST /api/marketplace/account/sales/shipments/{id}/label/void",
     "POST /api/marketplace/operations/return-intake/evidence",
     "POST /api/marketplace/operations/return-intake/unidentified",
     "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
@@ -1471,6 +2351,16 @@ fn a_caller_reads_the_same_words() {
     ];
     for (key, told) in picks.into_iter().flatten() {
         let line = format!("\"fulfillment.features.channelFulfillment.picks.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    for (key, told) in label_words::all().into_iter().chain(review_words::all()) {
+        let key = format!("fulfillment.features.channelFulfillment.postage.{key}");
+        let line = format!("\"{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    for (key, told) in ship_to::WORDS {
+        let key = format!("fulfillment.features.channelFulfillment.{key}");
+        let line = format!("\"{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
     said("shipment.not.found", shipments::NOT_FOUND);

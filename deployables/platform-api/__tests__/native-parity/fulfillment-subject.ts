@@ -1,11 +1,12 @@
 import type { Subject } from "./bench";
+import { carrierKey } from "./carrier";
 import { seedFulfillment } from "./fulfillment-fixtures";
 
 export const fulfillment: Subject = {
   context: "fulfillment",
   prefix: "marketplace",
   // What it follows: a TypeScript host asks them how far they are. It counts what is to ship only beside Catalog.
-  others: ["catalog", "channels", "inventory", "ordering", "payments"],
+  others: ["catalog", "channels", "inventory", "ordering", "payments", "settlement"],
   grants: {
     fulfillment: [
       `SELECT ON fulfillment_shipment_pages, fulfillment_shipment_line_pages, fulfillment_shipment_exception_pages,
@@ -20,18 +21,27 @@ export const fulfillment: Subject = {
         event_store_events, event_store_streams, event_subscription_checkpoints`,
       // For what a seller changes.
       "INSERT ON event_store_events",
-      // A label is held until its package left.
-      "UPDATE ON fulfillment_postage_label_operations",
+      // What is asked of the carrier for a label. It is held too until its package left.
+      "INSERT, UPDATE ON fulfillment_postage_label_operations",
       "INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
+      // For where a channel's order ships.
+      "SELECT, INSERT, UPDATE ON fulfillment_channel_ship_to_corrections",
     ],
     // For the postage policy in force.
     ordering: ["SELECT ON ordering_postage_policy_pages"],
     // For who is an operator.
     identity: ["SELECT ON event_store_events"],
-    // For what a seller still has to ship or to pick.
+    // For the money held for a label that is not bought after all.
+    settlement: [
+      "SELECT, INSERT ON event_store_events",
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
+    // For what a seller still has to ship or to pick, and where to.
     channels: [
       "SELECT ON channel_fulfillment_orders, channels_connection_facts, channel_order_lines, channels_ebay_order_lines",
+      "SELECT ON channel_connections, channel_fulfillment_observations, channel_connector_inbound_payloads",
     ],
     // For the cards a seller picks, and where they are.
     catalog: [
@@ -43,3 +53,19 @@ export const fulfillment: Subject = {
   },
   seed: seedFulfillment,
 };
+
+/** The same with a carrier to buy labels from. */
+export const fulfillmentLabels: Subject = {
+  ...fulfillment,
+  carrier: "test",
+  seed: async (urls) => {
+    const { callers, secrets } = await seedFulfillment(urls);
+    return { callers, secrets: [...secrets, carrierKey] };
+  },
+};
+
+/** The same with an account that buys real labels, whose money is held in the seller's wallet. */
+export const fulfillmentPostage: Subject = { ...fulfillmentLabels, carrier: "production" };
+
+/** The same where that account also sells labels for channel orders. */
+export const fulfillmentLive: Subject = { ...fulfillmentPostage, sellsLive: true };

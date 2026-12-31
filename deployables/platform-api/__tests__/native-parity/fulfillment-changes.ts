@@ -170,8 +170,6 @@ export async function relayed(bench: Bench) {
     ["labels that are bought", 401, at("/account/sales/channel-postage/buy", "nobody", post)],
     ["a picture of a return", 401, at("/operations/return-intake/evidence/evidence-1", "nobody")],
     ["a return that is taken in", 401, at(`/operations/return-intake/${id("rsh", 1)}/complete`, "nobody", post)],
-    ["a label that is bought", 400, at(`${sent(101)}/label/purchase`, "nobody", post)],
-    ["a label that is given back", 400, at(`${sent(101)}/label/void`, "nobody", post)],
     ["a path with a slash at its end", 404, at(`${bySide.bought}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at(`${bySide.bought}/no%2Dshipment`, "owner")],

@@ -9,6 +9,7 @@ import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtim
 import type { StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
+import { startCarrier, type Carrier, type Mode } from "./carrier";
 import { companies } from "./companies";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
@@ -63,6 +64,10 @@ export type Subject = Readonly<{
   seed: (urls: ContextUrls) => Promise<Fixture>;
   /** Whether some of its routes answer with a stream, which every host counts in the platform's own database. */
   hasStreams?: boolean;
+  /** The mode of the hosts' account at the carrier, where some routes need one. Each side has a stand-in of its own. */
+  carrier?: Mode;
+  /** Labels for channel orders are sold with that account though it is no test account. */
+  sellsLive?: true;
   /** Whether both hosts have an account at a stand-in for Stripe. Without one the TypeScript API asks a fake. */
   asksStripe?: boolean;
 }>;
@@ -122,6 +127,8 @@ export type Bench = Readonly<{
   stripe: StripeStandIns | undefined;
   /** What stands in for the provider of embeddings, for every host. */
   voyage: Voyage;
+  /** Each side's carrier, for a subject that has one. */
+  carriers?: Readonly<Record<Side, Carrier>>;
   /** Where each side is asked now. */
   ports: () => Ports;
   /** The native host that is in front now. */
@@ -158,7 +165,7 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const { native: owned = control ?? mount, hasStreams = false, asksStripe = false } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, asksStripe = false, carrier, sellsLive } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -169,9 +176,16 @@ export async function openBench(
     const { handledEvents } = config;
     const stripe = asksStripe ? await startStripe() : undefined;
     if (stripe) opened.push(stripe.close);
+    let carriers: Readonly<Record<Side, Carrier>> | undefined;
+    if (carrier) {
+      const start = () => startCarrier(carrier, sellsLive);
+      carriers = { typescript: await start(), native: await start() };
+      for (const { close: end } of Object.values(carriers)) opened.push(end);
+    }
     const setting = (only: boolean) => ({
       ...shared,
       ...stripe?.settings,
+      ...carriers?.native.settings,
       READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only),
     });
     const contexts = [
@@ -235,6 +249,7 @@ export async function openBench(
         accounts,
         admission,
         logins,
+        carriers?.[side].provider(),
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
@@ -274,6 +289,7 @@ export async function openBench(
       hosts,
       stripe,
       voyage,
+      carriers,
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {

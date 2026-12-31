@@ -269,29 +269,36 @@ mod shipment {
         assert_eq!(buys(&failed), Ok(()));
         let voided = json!({ "refundStatus": "submitted", "refundReference": null });
         assert_eq!(buys(&with(labelled("pl_1"), VOIDED, voided)), Ok(()));
-        for refused in [
-            vec![],
-            vec![created()],
-            with(
-                vec![created()],
-                "fulfillment.shipment.packing-started",
-                json!({}),
+        let last = |history, kind| with(history, kind, json!({}));
+        let cannot = "You can't buy a label for this shipment because";
+        for (refused, why) in [
+            (vec![], None),
+            (vec![created()], Some("it isn't packed yet")),
+            (
+                last(vec![created()], "fulfillment.shipment.packing-started"),
+                Some("it isn't packed yet"),
             ),
-            labelled("pl_1"),
-            with(packed(), "fulfillment.shipment.cancelled", json!({})),
-            with(
-                labelled("pl_1"),
-                "fulfillment.shipment.dispatched",
-                json!({}),
+            (labelled("pl_1"), Some("it already has one")),
+            (
+                last(packed(), "fulfillment.shipment.cancelled"),
+                Some("it's cancelled"),
             ),
-            with(packed(), "fulfillment.shipment.exception-raised", json!({})),
+            (
+                last(labelled("pl_1"), "fulfillment.shipment.dispatched"),
+                Some("it already shipped"),
+            ),
+            (
+                last(packed(), "fulfillment.shipment.exception-raised"),
+                Some("a problem with it was reported"),
+            ),
         ] {
-            assert_eq!(
-                buys(&refused),
-                Err(Halt::Refused),
-                "{:?}",
-                refused.last().map(|fact| &fact.kind)
-            );
+            let why = why.map_or("Shipment not found.".into(), |why| {
+                format!("{cannot} {why}.")
+            });
+            let Err(Halt::Refused(said)) = buys(&refused) else {
+                panic!("not refused: {why}");
+            };
+            assert_eq!(said, why);
         }
         assert!(Shipment::fold(&[fact("fulfillment.shipment.unknown", json!({}))]).is_err());
         assert!(fold(&packed()).sold_by("acc_1"));
@@ -332,17 +339,31 @@ mod shipment {
             assert_eq!(attach(&packed(), &lacks), Err(Halt::Poisoned), "{field}");
         }
         // What the shipment's own command refuses.
-        for (field, value) in [
-            ("postageAmountCents", Value::Null),
-            ("postageAmountCents", json!(-1)),
-            ("postageAmountCents", json!(4.5)),
-            ("carrierName", json!(" ")),
-            ("postageCurrency", Value::Null),
-            ("purchasedAt", json!("soon")),
+        let cents = "Postage amount must be a known non-negative whole number of cents.";
+        for (field, value, why) in [
+            (
+                "postageAmountCents",
+                Value::Null,
+                "Postage amount must be known before a label can be attached.",
+            ),
+            ("postageAmountCents", json!(-1), cents),
+            ("postageAmountCents", json!(4.5), cents),
+            ("carrierName", json!(" "), "Carrier name is required."),
+            (
+                "postageCurrency",
+                Value::Null,
+                "Postage currency is required.",
+            ),
+            (
+                "purchasedAt",
+                json!("soon"),
+                "Label attachment must record a timestamp.",
+            ),
         ] {
             let mut wrong = bought();
             wrong[field] = value;
-            assert_eq!(attach(&packed(), &wrong), Err(Halt::Refused), "{field}");
+            let refused = Err(Halt::Refused(why));
+            assert_eq!(attach(&packed(), &wrong), refused, "{field}");
         }
     }
 
@@ -419,9 +440,20 @@ mod shipment {
         assert_eq!(failed(&packed(), " No such address. "), said);
         let again = with(packed(), UNBOUGHT, json!({}));
         assert_eq!(failed(&again, "No such address."), said);
-        assert_eq!(failed(&packed(), " "), Err(Halt::Refused));
-        for refused in [vec![created()], labelled("pl_1")] {
-            assert_eq!(failed(&refused, "No."), Err(Halt::Refused));
+        for (history, message, why) in [
+            (packed(), " ", "Label error message is required."),
+            (
+                vec![created()],
+                "No.",
+                "Shipments must be packed before a label can be purchased.",
+            ),
+            (
+                labelled("pl_1"),
+                "No.",
+                "Only shipments awaiting a label can record label purchase errors.",
+            ),
+        ] {
+            assert_eq!(failed(&history, message), Err(Halt::Refused(why)));
         }
     }
 
@@ -454,8 +486,10 @@ mod shipment {
         }
         let mut lacks = given("both");
         lacks["recipient"] = Value::Null;
-        assert_eq!(shipment.attach(&lacks, &bought()), Err(Halt::Refused));
+        assert_eq!(shipment.attach(&lacks, &bought()), Err(Halt::Refused("")));
     }
+
+    const SENT: &str = "Only attached labels can be voided before dispatch.";
 
     fn voided(status: &str) -> Value {
         json!({ "refundStatus": status, "refundReference": "rf_1", "voidedAt": AT })
@@ -511,9 +545,13 @@ mod shipment {
         // An answer the incumbent does not know is no answer.
         assert_eq!(void(&label, "not_applicable"), Err(Halt::Poisoned));
         // One it knows by another word, its shipment's command does not take.
-        assert_eq!(void(&label, "refund_successful"), Err(Halt::Refused));
+        let unknown = "Label refund status must be submitted, refunded, or rejected.";
+        assert_eq!(
+            void(&label, "refund_successful"),
+            Err(Halt::Refused(unknown))
+        );
         let sent = with(label, "fulfillment.shipment.dispatched", json!({}));
-        assert_eq!(void(&sent, "submitted"), Err(Halt::Refused));
+        assert_eq!(void(&sent, "submitted"), Err(Halt::Refused(SENT)));
     }
 
     #[test]
@@ -532,7 +570,8 @@ mod shipment {
         let after = fold(&with(both, REFUND, resolved("pl_1", "refunded")));
         let void = |status: &str| after.void(&request, Some("pl_1"), &voided(status));
         assert_eq!(void("refunded"), Ok(vec![]));
-        assert_eq!(void("rejected"), Err(Halt::Refused));
+        let other = "Shipment label refund already has a different terminal status.";
+        assert_eq!(void("rejected"), Err(Halt::Refused(other)));
     }
 
     #[test]
@@ -544,18 +583,22 @@ mod shipment {
         let label = labelled("pl_1");
         assert_eq!(voids(&label, &request, None), Ok(()));
         assert_eq!(voids(&label, &json!({}), Some("pl_1")), Ok(()));
-        assert_eq!(voids(&label, &request, Some("pl_2")), Err(Halt::Refused));
-        assert_eq!(voids(&packed(), &request, None), Err(Halt::Refused));
+        let foreign = Err(Halt::Refused(
+            "Postage provider label identity was not attached to this shipment.",
+        ));
+        assert_eq!(voids(&label, &request, Some("pl_2")), foreign);
+        assert_eq!(voids(&packed(), &request, None), foreign);
         let sent = with(
             labelled("pl_1"),
             "fulfillment.shipment.dispatched",
             json!({}),
         );
-        assert_eq!(voids(&sent, &request, None), Err(Halt::Refused));
+        assert_eq!(voids(&sent, &request, None), Err(Halt::Refused(SENT)));
         // A request that names no label contradicts what the incumbent writes.
         assert_eq!(voids(&label, &json!({}), None), Err(Halt::Poisoned));
         assert_eq!(voids(&label, &json!({}), Some(" ")), Err(Halt::Poisoned));
-        assert_eq!(voids(&label, &Value::Null, None), Err(Halt::Refused));
+        let unread = Err(Halt::Refused("Postage operation request is invalid."));
+        assert_eq!(voids(&label, &Value::Null, None), unread);
         assert_eq!(Kind::named("purchase-usps-label"), Some(Kind::Purchase));
         assert_eq!(Kind::named("void-label"), Some(Kind::Void));
         assert_eq!(Kind::named("orphan-label-void"), Some(Kind::Unused));
@@ -866,6 +909,7 @@ mod purchases {
 mod sql {
     use crate::{
         PROVIDER,
+        operation::*,
         postgres::{shipments::*, *},
     };
     use std::time::Duration;

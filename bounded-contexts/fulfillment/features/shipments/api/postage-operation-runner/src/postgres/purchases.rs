@@ -2,11 +2,12 @@
 //! labels whose purchase no request of the seller's finished. It asks the carrier only what
 //! became of a shipment, and never buys.
 use super::{
-    CLAIM, CLAIM_SECONDS, FULFILLMENT, Void, WALLET_TRIES, release, settle,
-    shipments::{EXPIRE, Move, UNINSURED, shift},
+    CLAIM_SECONDS, FULFILLMENT, Void, WALLET_TRIES, release, settle,
+    shipments::{EXPIRE, shift},
 };
 use crate::{
     PROVIDER,
+    operation::{CLAIM, Move, UNINSURED},
     purchase::{Confirmation, Funds, Label, Package, Unread, requested_by, void_request},
     text,
 };

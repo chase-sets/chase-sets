@@ -1,4 +1,7 @@
-use crate::{PROVIDER, Request};
+use crate::{
+    PROVIDER, Request,
+    operation::{APPLIED, CLAIM, FAILED, RESERVED, SUCCEEDED},
+};
 use chase_sets_easypost::{EasyPost, Mode, RefundStatus};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
@@ -48,10 +51,6 @@ impl LabelVoids {
     };
 }
 
-const RESERVED: &str = "reserved";
-const SUCCEEDED: &str = "provider-succeeded";
-const APPLIED: &str = "effect-applied";
-const FAILED: &str = "failed-safe";
 /// Why a void the carrier refused is closed.
 pub(crate) const REJECTED: &str = "provider-refund-rejected";
 
@@ -63,17 +62,6 @@ pub(crate) const OPEN_VOIDS: &str = "SELECT operation_id, tenant_id, seller_acco
         AND ((status = 'reserved' AND updated_at < now() - interval '5 minutes')
           OR (status = 'provider-succeeded' AND updated_at < now() - interval '6 hours'))
       ORDER BY updated_at, operation_id LIMIT $3";
-/// `claimReservedPostageOperation` and `claimPostageOperationForFinalization`, for as
-/// many seconds as the last parameter says.
-pub(crate) const CLAIM: &str = "UPDATE fulfillment_postage_label_operations
-     SET claim_token = gen_random_uuid()::text,
-         lifecycle_generation = lifecycle_generation + 1,
-         claim_expires_at = $5::text::timestamptz + $6::integer * interval '1 second',
-         updated_at = $5::text::timestamptz
-     WHERE operation_id = $1 AND tenant_id = $2 AND lifecycle_generation = $3
-       AND status = $4
-       AND (claim_token IS NULL OR claim_expires_at <= $5::text::timestamptz)
-     RETURNING claim_token";
 /// How long a void is claimed for. The incumbent's `leaseMs`.
 pub(crate) const CLAIM_SECONDS: i32 = 60;
 /// `releasePostageOperationClaim`, with the worker's time, as every other statement here

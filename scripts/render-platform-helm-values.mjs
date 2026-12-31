@@ -664,7 +664,7 @@ export const nativeApiContexts = {
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
-  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "settlement"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
