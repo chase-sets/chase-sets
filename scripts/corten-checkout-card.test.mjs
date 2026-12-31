@@ -95,6 +95,7 @@ describe("paying with a new card at checkout", () => {
       allowedPaymentMethodTypes: ["card"],
     });
     expect(view.elements.create).toHaveBeenCalledExactlyOnceWith("payment", {
+      layout: { type: "accordion", defaultCollapsed: false },
       wallets: { applePay: "auto", googlePay: "auto", link: "never" },
     });
     expect(view.button.disabled).toBe(false);

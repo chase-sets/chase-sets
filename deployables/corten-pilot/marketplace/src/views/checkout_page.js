@@ -167,6 +167,8 @@ export async function mount(target, parts, scope, card, couldNotLoad, couldNotCo
       allowedPaymentMethodTypes: FORM_METHODS,
     });
     const element = elements.create("payment", {
+      // With one way to pay, its fields are open from the start instead of behind a row to press.
+      layout: { type: "accordion", defaultCollapsed: false },
       ...(card.defaults ? { defaultValues: card.defaults } : {}),
       wallets: wallets(),
     });
