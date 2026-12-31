@@ -1,24 +1,27 @@
 //! How staff make and change a policy document, for the contexts of the platform API's native host that keep
 //! such documents. README.md says what a context brings and what it gets. The TypeScript is
-//! `platform-policy`: `commands.ts`, `domain.ts`, `queries.ts` and `runtime.ts`.
+//! `platform-policy`: `commands.ts`, `consent-activation-authority.ts`, `domain.ts`, `queries.ts` and
+//! `runtime.ts`.
 
 pub mod body;
+pub mod consent;
 #[cfg(test)]
 mod incumbent_tests;
 pub mod instant;
+pub mod reads;
 
-use body::Window;
+use body::{Fields, Window, Words};
 use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Param, Pool, Row, StoreError, Stored, Trace,
-    Type, append_all, column, create_id, read_stream,
+    Type, append_all, column, create_id, now, read_stream,
 };
 use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js};
 use http::StatusCode;
 use serde_json::{Value, json};
 
 /// What the streams of these documents, and the events in them, are named after in every context.
-const SOURCE: &str = "platform-policy";
+pub const SOURCE: &str = "platform-policy";
 const CREATED: &str = "platform-policy.document.created";
 const REVISED: &str = "platform-policy.document.revised";
 /// More events than one stream here will ever have.
@@ -30,6 +33,13 @@ WHERE policy_key = $1 AND status = 'active' AND ($4::text IS NULL OR document_id
   AND tstzrange(effective_from, COALESCE(effective_until, 'infinity'::timestamptz), '[)') \
     && tstzrange($2::timestamptz, COALESCE($3::timestamptz, 'infinity'::timestamptz), '[)') \
 LIMIT 1";
+
+/// What is said of a time a document may not begin or end at, where a route has no words of its own.
+const WORDS: Words = Words {
+    from: "Policy effective-from must be an ISO timestamp.",
+    until: "Policy effective-until must be an ISO timestamp.",
+    order: "Policy effective-until must be after effective-from.",
+};
 
 /// A domain error, as the API answers one.
 fn refused(message: &str) -> Answer {
@@ -49,6 +59,11 @@ pub enum Stop {
 impl Stop {
     pub fn refused(message: &str) -> Self {
         Self::Refused(message.to_owned())
+    }
+
+    /// Of a field of a value that has to be a number: `encodePolicyValue`.
+    pub fn no_number(name: &str) -> Self {
+        Self::Refused(format!("Policy value '{name}' must be a number."))
     }
 
     /// An error answer: every refusal of these routes has one code.
@@ -82,7 +97,7 @@ impl From<DbError> for Stop {
 }
 
 /// Whether the database refused a value, and not the statement or the caller.
-fn is_of_a_value(error: &StoreError) -> bool {
+pub fn is_of_a_value(error: &StoreError) -> bool {
     matches!(error, StoreError::Db(DbError::Refused(code)) if code.starts_with("22"))
 }
 
@@ -303,6 +318,9 @@ pub struct Definition {
     pub key: &'static str,
     /// What its values look like.
     pub schema: &'static str,
+    /// What a read after a change is told to wait for: `commitSourceContextName`, or [`SOURCE`] of a context that
+    /// names none, which no subscription is called.
+    pub source: &'static str,
 }
 
 /// `createPolicyDocument`, and `revisePolicyDocument` of the document that has `id`. The value has to be
@@ -330,6 +348,7 @@ pub async fn change(
                 context,
                 key,
                 schema,
+                ..
             } = policy;
             (Document::new(made.clone(), key, context, schema), 0)
         }
@@ -342,7 +361,7 @@ pub async fn change(
     };
     let event = maker.document(&document, change);
     maker
-        .append(db, SOURCE, &[(&stream, version, event)])
+        .append(db, policy.source, &[(&stream, version, event)])
         .await?;
     let status = if id.is_some() {
         StatusCode::OK
@@ -353,6 +372,26 @@ pub async fn change(
         status,
         json!({ "id": made, "version": version + 1 }),
     ))
+}
+
+/// [`change`] to what a body says, whose `value` is read already: `documentCommandBody` of the routes that take
+/// the status and the times as they are given. A document is in force unless it says `inactive`, and from now on
+/// unless it says from when.
+pub async fn set(
+    db: &Pool,
+    policy: Definition,
+    id: Option<&str>,
+    body: &Value,
+    value: &Value,
+    maker: &Maker,
+) -> Result<Answer, Stop> {
+    let window = Window::read(Fields::of(body, "status")?, &now(), &WORDS)?;
+    let to = Change {
+        is_active: body.get("status").and_then(Value::as_str) != Some("inactive"),
+        window: &window,
+        value,
+    };
+    change(db, policy, id, &to, maker).await
 }
 
 /// A document is one of the policy whose route it is changed by, or there is none.
@@ -411,6 +450,7 @@ mod tests {
             context: "a",
             key,
             schema: "{ }",
+            source: SOURCE,
         };
         let document = Document::held("pol_1", "a.b".into());
         assert_eq!(of_policy(&document, policy("a.b")), Ok(()));

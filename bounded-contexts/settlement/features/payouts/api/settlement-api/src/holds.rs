@@ -1,10 +1,19 @@
-//! Whether an account's payouts are held for review: `payout-review-hold-runtime.ts`.
+//! Whether an account's payouts are held for review, and what an operator decides about it:
+//! `payout-review-hold-runtime.ts` and `payout-review-hold.ts`.
 
-use crate::{Stop, one};
-use chase_sets_api_mounts::Failed;
-use chase_sets_event_store::{Session, Type};
+use crate::{NAME, Stop, one, operator::Operator};
+use chase_sets_api_mounts::{Answer, Failed};
+use chase_sets_event_store::{NewEvent, Session, Type};
+use chase_sets_policy_documents::{self as documents, Stop as Refusal};
 use chase_sets_projection_runner::js;
+use http::StatusCode;
 use serde_json::{Value, json};
+
+const PLACED: &str = "settlement.payout-review-hold.placed";
+const RELEASED: &str = "settlement.payout-review-hold.released";
+/// How often a decision is made anew because somebody else decided first.
+const ATTEMPTS: usize = 4;
+const LONGEST_REASON: usize = 500;
 
 /// What the last fact of the hold's own stream left. No projection is read.
 const HOLD: &str = concat!(
@@ -22,13 +31,16 @@ const HOLD: &str = concat!(
     FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1"
 );
 
+/// `payoutReviewHoldStreamId`. None where no account is named.
+fn stream(account: &str) -> Option<String> {
+    let account = js::trim(account);
+    (!account.is_empty()).then(|| format!("settlement.payout-review-hold-{account}"))
+}
+
 /// `GET /accounts/:accountId/payout-review-hold`: an account nobody has decided about has none.
 pub async fn read(db: &mut Session, account: &str) -> Result<Value, Stop> {
-    let account = js::trim(account);
-    if account.is_empty() {
-        return Err(Failed("a payout review hold needs an account".into()).into());
-    }
-    let stream = format!("settlement.payout-review-hold-{account}");
+    let stream =
+        stream(account).ok_or_else(|| Failed("a payout review hold needs an account".into()))?;
     let hold = one(db, HOLD, &[(&stream, Type::TEXT)]).await?;
     Ok(hold.unwrap_or_else(|| {
         json!({
@@ -44,4 +56,231 @@ pub async fn read(db: &mut Session, account: &str) -> Result<Value, Stop> {
             "version": 0,
         })
     }))
+}
+
+/// What an operator wants of a hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Decision {
+    Place,
+    Release,
+}
+
+/// The last fact of a hold's stream, as far as a decision looks at it.
+#[derive(Debug)]
+struct Last<'a> {
+    kind: &'a str,
+    account: Option<&'a Value>,
+}
+
+impl Decision {
+    /// `decidePayoutReviewHold` of an operator: what is stored, or nothing where it is so already. The first
+    /// release of an account nobody has held is stored too, so that nothing older than it can hold the account.
+    fn of(
+        self,
+        last: Option<&Last<'_>>,
+        account: &str,
+        body: &Value,
+    ) -> Result<Option<(&'static str, Value)>, Refusal> {
+        let is_of_another = last.is_some_and(|last| match last.account {
+            Some(Value::Null) => false,
+            of => of.and_then(Value::as_str) != Some(account),
+        });
+        if is_of_another {
+            return Err(Refusal::refused(
+                "Payout review hold stream account does not match command.",
+            ));
+        }
+        let payload = fact(account, body)?;
+        let is_active = last.is_some_and(|last| last.kind == PLACED);
+        Ok(match self {
+            Self::Place if !is_active => Some((PLACED, payload)),
+            Self::Release if is_active || last.is_none() => Some((RELEASED, payload)),
+            _ => None,
+        })
+    }
+}
+
+/// `normalizePayoutReviewHoldPayload` of an operator's words.
+fn fact(account: &str, body: &Value) -> Result<Value, Refusal> {
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(js::trim);
+    let reason = text("reason").unwrap_or_default();
+    if reason.is_empty() || js::length(reason) > LONGEST_REASON {
+        return Err(Refusal::refused(
+            "Payout review hold reason must be 1\u{2013}500 characters.",
+        ));
+    }
+    let reference = match body.get("sourceReference") {
+        None | Some(Value::Null) => None,
+        Some(_) => match text("sourceReference") {
+            Some(reference) if !reference.is_empty() => Some(reference),
+            _ => {
+                return Err(Refusal::refused(
+                    "Payout review hold sourceReference is invalid.",
+                ));
+            }
+        },
+    };
+    Ok(json!({
+        "factSchemaVersion": 1,
+        "accountId": js::trim(account),
+        "reason": reason,
+        "source": "operator",
+        "sourceReference": reference,
+    }))
+}
+
+impl Operator {
+    /// `POST` and `DELETE /accounts/:accountId/payout-review-hold`
+    pub async fn hold(
+        &self,
+        account: &str,
+        decision: Decision,
+        body: &Value,
+    ) -> Result<Answer, Stop> {
+        let mut attempt = 1;
+        let told = loop {
+            match self.decided(account, decision, body).await {
+                Err(Refusal::Overtaken) if attempt < ATTEMPTS => attempt += 1,
+                told => break told,
+            }
+        };
+        Ok(told.or_else(Refusal::answer)?)
+    }
+
+    async fn decided(
+        &self,
+        account: &str,
+        decision: Decision,
+        body: &Value,
+    ) -> Result<Answer, Refusal> {
+        if body.is_null() {
+            return Err(Refusal::refused(
+                "Cannot read properties of null (reading 'reason')",
+            ));
+        }
+        let stream = stream(account)
+            .ok_or_else(|| Refusal::refused("Payout review hold stream requires an account id."))?;
+        let history = documents::history(&self.db, &stream).await?;
+        let last = history.last().map(|event| Last {
+            kind: &event.kind,
+            account: event.payload.get("accountId"),
+        });
+        let version = history.len();
+        let Some((kind, payload)) = decision.of(last.as_ref(), account, body)? else {
+            let told = json!({ "outcome": "noop", "version": version });
+            return Ok(Answer::ok(told));
+        };
+        let event = NewEvent {
+            kind,
+            payload,
+            metadata: Value::Null,
+        };
+        let events = [(stream.as_str(), version, event)];
+        self.maker.append(&self.db, NAME, &events).await?;
+        let (status, outcome) = match decision {
+            Decision::Place => (StatusCode::CREATED, "placed"),
+            Decision::Release => (StatusCode::OK, "released"),
+        };
+        let told = json!({ "outcome": outcome, "version": version + 1 });
+        Ok(Answer::new(status, told))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(refused: Result<impl std::fmt::Debug, Refusal>) -> String {
+        match refused {
+            Err(Refusal::Refused(message)) => message,
+            other => panic!("it is {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_hold_is_changed_once() {
+        let body = json!({ "reason": " Look. " });
+        let own = json!("acc_1");
+        let last = |kind| Last {
+            kind,
+            account: Some(&own),
+        };
+        for (decision, last, kind) in [
+            (Decision::Place, None, Some(PLACED)),
+            (Decision::Place, Some(last(RELEASED)), Some(PLACED)),
+            (Decision::Place, Some(last(PLACED)), None),
+            (Decision::Release, None, Some(RELEASED)),
+            (Decision::Release, Some(last(PLACED)), Some(RELEASED)),
+            (Decision::Release, Some(last(RELEASED)), None),
+        ] {
+            let stored = decision.of(last.as_ref(), "acc_1", &body).unwrap();
+            assert_eq!(stored.map(|(kind, _)| kind), kind, "{decision:?} {last:?}");
+        }
+    }
+
+    #[test]
+    fn a_stream_of_another_account_is_not_decided_about() {
+        let mismatch = "Payout review hold stream account does not match command.";
+        let nobody = Value::Null;
+        let own = json!("acc_1");
+        let of = |account| {
+            let last = Last {
+                kind: RELEASED,
+                account,
+            };
+            // It is found before anything is said of the words.
+            Decision::Place.of(Some(&last), " acc_1", &json!({}))
+        };
+        assert_eq!(told(of(Some(&own))), mismatch);
+        assert_eq!(told(of(None)), mismatch);
+        assert_ne!(told(of(Some(&nobody))), mismatch);
+    }
+
+    #[test]
+    fn a_fact_says_why_in_words_without_the_spaces_around_them() {
+        let longest = "\u{1f409}".repeat(250);
+        for (body, reason, reference) in [
+            (json!({ "reason": "\u{a0}Look.\n" }), "Look.", Value::Null),
+            (
+                json!({ "reason": "Look.", "sourceReference": null }),
+                "Look.",
+                Value::Null,
+            ),
+            (
+                json!({ "reason": longest, "sourceReference": " case 1 ", "source": "risk-alert" }),
+                longest.as_str(),
+                json!("case 1"),
+            ),
+        ] {
+            let stored = json!({
+                "factSchemaVersion": 1,
+                "accountId": "acc_1",
+                "reason": reason,
+                "source": "operator",
+                "sourceReference": reference,
+            });
+            assert_eq!(fact(" acc_1 ", &body), Ok(stored));
+        }
+        for body in [
+            json!({}),
+            json!([]),
+            json!("Look."),
+            json!({ "reason": 5 }),
+            json!({ "reason": " \t" }),
+            json!({ "reason": format!("{longest}."), "sourceReference": "" }),
+        ] {
+            let said = told(fact("acc_1", &body));
+            assert_eq!(
+                said,
+                "Payout review hold reason must be 1\u{2013}500 characters."
+            );
+        }
+        for reference in [json!(""), json!(" "), json!(5), json!(["x"]), json!(false)] {
+            let said = told(fact(
+                "acc_1",
+                &json!({ "reason": "Look.", "sourceReference": reference }),
+            ));
+            assert_eq!(said, "Payout review hold sourceReference is invalid.");
+        }
+    }
 }

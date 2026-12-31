@@ -103,8 +103,8 @@ LIMIT 1";
 /// `withPaymentLock`: held by who changes the payment.
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 
-/// No payment has as many events.
-const MOST_EVENTS: usize = 10_000;
+/// No payment has as many events, and no wallet funding.
+pub(crate) const MOST_EVENTS: usize = 10_000;
 
 pub(crate) const NOT_FOUND: &str = "Payment not found.";
 

@@ -1,15 +1,16 @@
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { callersTrace } from "./collections-additions";
-import type { Caught } from "./collections-failures";
+import { strike, type Caught } from "./collections-failures";
 import type { Answers, Ask, AskOf } from "./compare";
 import { sides, type Side } from "./databases";
 import { composeTypeScriptApi } from "./hosts";
 import { addPolicy, bulkKey, bulkPrices } from "./pricing-fixtures";
 import { bulk, job } from "./pricing-reads";
 import { words } from "./pricing-words";
-import { count, strike, type Woken } from "./pricing-writes";
+import { count } from "./pricing-writes";
 import { ago, day, minute } from "./times";
+import type { Woken } from "./woken";
 
 type Row = Readonly<Record<string, unknown>>;
 type Doors = "front" | "back";
@@ -495,7 +496,7 @@ export async function failures(bench: Bench) {
   ] as const) {
     const before = await count(bench, jobs);
     const ask = send(bench, { body: one, key: keyOf(isStored ? "stored" : "lost") });
-    await strike(bench, name, ask, write, isStored);
+    await strike(bench, "pricing", name, ask, write, isStored);
     must(name, (await count(bench, jobs)) - before, isStored ? 1 : 0);
     const ids = new Set<string>();
     for (const door of doors) {
@@ -511,7 +512,7 @@ export async function failures(bench: Bench) {
     const [when, end] = isStored
       ? ["as an end is committed", committing("UPDATE", "NEW.status = 'failed'")]
       : ["before an end is written", stopped];
-    await strike(bench, when, ending, end, isStored);
+    await strike(bench, "pricing", when, ending, end, isStored);
     must(when, await count(bench, jobs, active), isStored ? 0 : 1);
     // The rows of an upload end with it, or not at all.
     must(`${when}, its rows`, await count(bench, "pricing_bulk_reprice_rows", `job_id = '${own}'`), isStored ? 1 : 0);

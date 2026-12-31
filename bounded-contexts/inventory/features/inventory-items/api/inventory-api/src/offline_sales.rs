@@ -377,6 +377,7 @@ fn answered(done: Result<Option<Value>, Stop>) -> Answer {
     let (why, message) = match done {
         Ok(Some(result)) => return Answer::ok(result),
         Err(Stop::Refused(message)) => return refused(&message),
+        Err(Stop::Told(answer)) => return *answer,
         Ok(None) => ("the key was used for another sale".into(), OTHER_DETAILS),
         Err(Stop::Reserved(_)) => ("a decision on the stock is still open".into(), CHANGING),
         // A step that got no answer in time is told in the same words by the TypeScript.

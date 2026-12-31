@@ -20,7 +20,7 @@ export const keys = {
   published: "commercial-terms.marketplace-sales-fee-schedule",
 } as const;
 
-const document = (documentId: string, policyKey: string, value: unknown, change: Row = {}): Row => ({
+export const document = (documentId: string, policyKey: string, value: unknown, change: Row = {}): Row => ({
   document_id: documentId,
   policy_key: policyKey,
   context_name: "commercial-terms",
