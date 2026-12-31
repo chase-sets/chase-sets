@@ -10,7 +10,7 @@ Use this runbook for Catalog Integration Control Plane incidents involving provi
 2. Open Grafana `Catalog Integration Control Plane` (`chase-sets-catalog-control-plane`) and inspect:
    - Catalog option query failures and degraded cache use.
    - Catalog integration job outcomes.
-   - control-plane blocker, support detour, and read-model freshness events.
+   - control-plane import and promotion results.
    - worker run count/duration for Catalog job runners and projection metrics when freshness is implicated.
 3. Open Admin Control Plane:
    - `/catalog/integrations`
