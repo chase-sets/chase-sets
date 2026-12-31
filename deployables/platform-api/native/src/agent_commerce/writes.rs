@@ -5,14 +5,11 @@ use super::{
     AgentCommerce, Operation,
     signed::{self, Sent, Verdict},
 };
-use crate::{
-    agent_tools::{
-        GRANTED,
-        admission::Asker,
-        grants::TOO_OFTEN,
-        kept::{self, Found, Key},
-    },
-    config::IDENTITY,
+use crate::agent_tools::{
+    GRANTED,
+    admission::Asker,
+    grants::TOO_OFTEN,
+    kept::{self, Found, Key},
 };
 use chase_sets_agent_documents_api::envelope::{Message, error};
 use chase_sets_api_mounts::{Acting, Answer, Call, Caller, Failed, Setting, coerce, text_of};
@@ -220,10 +217,10 @@ impl AgentCommerce {
             let status = StatusCode::TOO_MANY_REQUESTS;
             return Ok(told(status, "agent_grant_rate_limited", TOO_OFTEN));
         }
-        if [UPDATE, COMPLETE].contains(&name) {
-            if let Some(over) = self.checkouts.is_over(asked.id, caller).await {
-                return Ok(Answer::new(StatusCode::BAD_REQUEST, over));
-            }
+        if [UPDATE, COMPLETE].contains(&name)
+            && let Some(over) = self.checkouts.is_over(asked.id, caller).await
+        {
+            return Ok(Answer::new(StatusCode::BAD_REQUEST, over));
         }
         self.once(asked, hash, &platform).await
     }
