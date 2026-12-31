@@ -1,5 +1,6 @@
 import type { OperatorAuthorityDenialReason } from "@chase-sets/auth-context";
 import type { McpAuditRecord } from "./mcp";
+import { IDEMPOTENCY_KEY_TOO_OLD, IDEMPOTENCY_OUTCOME_UNKNOWN } from "./idempotency";
 import { MCP_PRINCIPAL_BUSY_REASON, MCP_TOOL_CALLS_BUSY_REASON } from "./mcp-tool-call-limiter";
 
 /**
@@ -12,7 +13,7 @@ import { MCP_PRINCIPAL_BUSY_REASON, MCP_TOOL_CALLS_BUSY_REASON } from "./mcp-too
  * - `invalid-request`: the arguments or the idempotency key were missing or wrong.
  * - `too-many-requests`: a rate or concurrency limit refused the call.
  * - `unavailable`: the platform could not serve the capability.
- * - `repeated-request`: the call repeated an earlier one and got that call's stored answer.
+ * - `repeated-request`: the call repeated an earlier one, so it did not run again.
  * - `request-failed`: the call ran and ended with an error.
  * - `other`: the stored text matches none of these.
  */
@@ -53,6 +54,8 @@ const deniedReasons: ReadonlyMap<string, AgentActivityReason> = new Map<string, 
   ["Owner-authoritative tools require a canonical UUIDv4 idempotency key.", "invalid-request"],
   ["An idempotency key is required for this MCP tool.", "invalid-request"],
   ["Idempotency key was already used with different MCP tool arguments.", "invalid-request"],
+  [IDEMPOTENCY_OUTCOME_UNKNOWN, "repeated-request"],
+  [IDEMPOTENCY_KEY_TOO_OLD, "repeated-request"],
   [MCP_PRINCIPAL_BUSY_REASON, "too-many-requests"],
   [MCP_TOOL_CALLS_BUSY_REASON, "too-many-requests"],
   ["This agent grant is sending writes too quickly. Retry after the rate-limit window.", "too-many-requests"],

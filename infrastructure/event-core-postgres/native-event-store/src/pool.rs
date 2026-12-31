@@ -159,6 +159,12 @@ impl Pool {
         self.wakes
     }
 
+    /// Whether both take from the same connections, as contexts of one database do. Whoever holds one of
+    /// them must not wait for another.
+    pub fn shares_connections_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
     /// A connection for one use, kept until it is dropped.
     pub async fn session(&self) -> Result<Session, DbError> {
         let shared = &self.shared;
@@ -430,6 +436,44 @@ impl Session {
             State::Clear,
         )
         .await
+    }
+
+    /// Lends the connection of the open transaction to work that asks a client of the driver's own,
+    /// as what the worker's runners do in a transaction. The session comes back with what the work
+    /// said, still to be committed; after an error it can only roll back.
+    ///
+    /// The work has a thread of its own, since a runner's work stays on one. Its second argument says
+    /// whether anybody still waits for it, which it asks before each statement. Once nobody does, the
+    /// connection is closed when the work has ended.
+    ///
+    /// The transaction's commit is not the work's. What the work reads does not count towards what the
+    /// host's requests may hold, and no statement it prepares may outlive it. Nor may it say it went well
+    /// after a statement of its own failed: the transaction is lost then, though its commit is no error.
+    pub async fn lend<T, E, F>(mut self, work: F) -> Result<(Self, Result<T, E>), DbError>
+    where
+        T: Send + 'static,
+        E: Send + 'static,
+        F: AsyncFnOnce(&tokio_postgres::Client, &dyn Fn() -> bool) -> Result<T, E> + Send + 'static,
+    {
+        if self.state != State::Open {
+            return Err(DbError::Refused("25P01".into()));
+        }
+        let (gone, awaited) = tokio::sync::oneshot::channel::<()>();
+        let runtime = tokio::runtime::Handle::current();
+        let lent = tokio::task::spawn_blocking(move || {
+            // A panic in the work leaves it so, and the connection is closed.
+            self.state = State::Busy;
+            let is_awaited = || !gone.is_closed();
+            let done = runtime.block_on(work(self.client(), &is_awaited));
+            self.state = match &done {
+                Ok(_) => State::Open,
+                Err(_) => State::Failed,
+            };
+            (self, done)
+        });
+        let lent = lent.await.map_err(|_| DbError::Lost);
+        drop(awaited);
+        lent
     }
 
     pub(crate) fn in_transaction(&self) -> bool {

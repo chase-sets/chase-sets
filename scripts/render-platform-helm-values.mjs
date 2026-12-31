@@ -12,7 +12,8 @@ export const runtimeValuesRelativePath = "infrastructure/helm/platform/runtime-v
 const generatedBy = "node ./scripts/render-platform-helm-values.mjs";
 const platformHelmChartName = "chase-sets-platform";
 const platformHelmReleaseName = "chase-sets-platform";
-const platformBootstrapCommand = "pnpm --filter @chase-sets/app-platform-api run bootstrap:production";
+// The worker is stopped while this runs, so it starts Node directly: `pnpm run` first checks the whole workspace.
+const platformBootstrapCommand = "node --enable-source-maps deployables/platform-api/dist/bootstrap.js";
 const bootstrapDatabaseSecretKeyPrefix = "BOOTSTRAP_";
 const bootstrapQuiesceTimeoutSeconds = 45;
 const bootstrapCommandTimeoutSeconds = 780;
@@ -599,7 +600,7 @@ export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK",
 export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", value: "native" }];
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
-export const doksStagingWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
+export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -609,7 +610,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
-  ...doksStagingWorkerNativeTurnsEnv,
+  ...doksWorkerNativeTurnsEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -668,35 +669,58 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // it back to the TypeScript API; its `<context>:writes`, where the exceptions name it, has to go with it, or the
 // host does not start.
 export const nativeApiContexts = {
-  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
-  checkout: ["ordering", "commercial-terms", "inventory", "marketplace"],
+  catalog: ["marketplace"],
+  channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
+  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
   collections: ["catalog"],
+  "commercial-terms": [],
+  "customer-feedback": [],
   discovery: [],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering", "settlement"],
+  identity: ["marketplace", "settlement"],
+  inventory: ["marketplace", "pricing", "checkout"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
   notifications: [],
-  ordering: ["marketplace", "checkout", "commercial-terms"],
+  ordering: ["marketplace", "checkout", "commercial-terms", "inventory"],
   payments: ["commercial-terms", "settlement", "identity"],
-  settlement: ["identity", "payments"],
-};
-
-// Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
-export const nativeApiStagingContexts = {
-  ...nativeApiContexts,
-  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
-  "platform-operations": [],
+  "platform-operations": ["identity", "settlement"],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": ["commercial-terms", "settlement", "platform-operations"],
+  settlement: ["identity", "payments"],
 };
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
-// there before its entry here goes. So is the item search, which asks Voyage.
+// there before its entry here goes. So is the item search, which asks Voyage. A sync by hand is one piece, because
+// who reads how it stands may end a pairing.
+export const manualSyncRoutes = [
+  "GET ",
+  "POST /compose",
+  "POST /ingest",
+  "POST /resume-listings",
+  "POST /runs/{runId}/download",
+  "POST /runs/{runId}/release",
+  "POST /runs/{runId}/retry-clamp",
+  "POST /runs/{runId}/upload-attempt",
+  "POST /runs/{runId}/validation-cancelled",
+  "POST /runs/{runId}/verify",
+].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
+  ...manualSyncRoutes,
+  // From which places a new connection sells. Tried in previews first.
+  "POST /api/channels/connections/{id}/activate",
+  // Ends a connection for good, with its extension's grant in Auth. Tried in previews first.
+  "POST /api/channels/connections/{id}/disconnect",
+  "catalog:writes",
   "checkout:writes",
+  "commercial-terms:writes",
+  "customer-feedback:writes",
   "discovery:writes",
   "fulfillment:writes",
+  "identity:writes",
+  "inventory:writes",
   "ordering:writes",
   "payments:writes",
   "platform-operations:writes",
@@ -718,6 +742,7 @@ export const nativeApiProductionExcept = ["collections:writes", "notifications:w
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
+  catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
   // What an order would cost is worked out by Ordering's code.
   checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"],
   // A search asks Voyage what its words mean, with the same key and limits.
@@ -727,6 +752,12 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_EMBEDDINGS",
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
+  ],
+  identity: [
+    "CHASE_SETS_DEPLOYMENT_INSTANCE",
+    "CHASE_SETS_IMPLEMENTATION_SHA",
+    "CHASE_SETS_TRUST_FORWARDED_HEADERS",
+    "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON",
   ],
   // Only its mount `notification-webhooks`, which nothing names yet, reads it.
   notifications: ["SES_EVENT_TOPIC_ARN"],
@@ -811,7 +842,7 @@ function nativeApiHostOf(contexts, except = [], more = []) {
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
 export const nativeApiStagingHost = nativeApiHostOf(
-  nativeApiStagingContexts,
+  nativeApiContexts,
   nativeApiStagingExcept,
   nativeApiStagingSettings,
 );
@@ -1039,6 +1070,7 @@ export function buildPlatformHelmValues(options = {}) {
             { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
             ...doksWorkerNativeIdleCheckEnv,
             ...doksWorkerNativeSchedulerEnv,
+            ...doksWorkerNativeTurnsEnv,
           ]
         : []),
     ];

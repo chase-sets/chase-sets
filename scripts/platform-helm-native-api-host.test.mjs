@@ -14,7 +14,7 @@ import {
   nativeApiProductionExcept,
   nativeApiProductionHost,
   nativeApiRelay,
-  nativeApiStagingContexts,
+  manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
 } from "./render-platform-helm-values.mjs";
@@ -93,11 +93,22 @@ const crates = {
  */
 const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
 /**
+ * The account that labels are bought and addresses checked with, and what its reports are signed with. Without its key
+ * the host leaves all of it to the TypeScript API.
+ */
+const carrier = ["EASYPOST_API_BASE_URL", "EASYPOST_API_KEY", "EASYPOST_MODE", "EASYPOST_WEBHOOK_SECRET"];
+/**
  * What the host asks Stripe with. It asks nothing without a secret key of its own, which no environment gives it, and
  * then reads none of these for that, so giving it the key is what turns those requests on.
  */
 const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
-const stripe = ["STRIPE_PUBLISHABLE_KEY", "STRIPE_CONNECT_ACCOUNTS_API", "STRIPE_CONNECT_WEBHOOK_SECRET"];
+const stripe = [
+  "STRIPE_PUBLISHABLE_KEY",
+  "STRIPE_CONNECT_ACCOUNTS_API",
+  "STRIPE_CONNECT_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -146,7 +157,7 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it.each([
-    ["staging", buildPlatformHelmStagingValues, nativeApiStagingContexts, "managed-postgres"],
+    ["staging", buildPlatformHelmStagingValues, nativeApiContexts, "managed-postgres"],
     ["preview", buildPlatformHelmPreviewValues, nativeApiContexts, "preview-postgres"],
   ])("answers its contexts in %s with the TypeScript API's own settings", (environment, build, contexts, authority) => {
     const values = build();
@@ -206,16 +217,14 @@ describe("the platform API's native host in its pod", () => {
     expect(volumes.map(({ name }) => name)).toEqual([mount.name]);
   });
 
-  it("answers in staging whatever it answers in a preview", () => {
-    expect(nativeApiStagingContexts).toEqual(expect.objectContaining(nativeApiContexts));
-  });
-
   it("makes the changes of these contexts alone in staging, and of all it answers in a preview", () => {
     const changed = ["channels", "collections", "marketplace", "notifications"];
-    const others = Object.keys(nativeApiStagingContexts).filter((context) => !changed.includes(context));
+    const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
-    expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...writes]);
+    const connections = ["activate", "disconnect"].map((what) => `POST /api/channels/connections/{id}/${what}`);
+    const except = ["GET /api/marketplace/items", ...manualSyncRoutes, ...connections, ...writes];
+    expect(nativeApiStagingExcept).toEqual(except);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
@@ -251,14 +260,14 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it("answers in production only what it answers in staging, and makes no change there", () => {
-    expect(nativeApiStagingContexts).toEqual(expect.objectContaining(nativeApiProductionContexts));
+    expect(nativeApiContexts).toEqual(expect.objectContaining(nativeApiProductionContexts));
     expect(nativeApiProductionExcept).toEqual(
       Object.keys(nativeApiProductionContexts).map((context) => `${context}:writes`),
     );
   });
 
   it.each([
-    ["staging", nativeApiStagingContexts, nativeApiStagingHost],
+    ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
     ["preview", nativeApiContexts, nativeApiPreviewHost],
   ])("has the memory that what it answers takes in %s", (_environment, answered, { nativeHost }) => {
@@ -269,7 +278,7 @@ describe("the platform API's native host in its pod", () => {
   });
 
   it.each([
-    ["staging", nativeApiStagingContexts, nativeApiStagingHost],
+    ["staging", nativeApiContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
     ["preview", nativeApiContexts, nativeApiPreviewHost],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
@@ -295,18 +304,25 @@ describe("the platform API's native host in its pod", () => {
 
   const ofSomeContexts = ["CATALOG_ASSET_PUBLIC_BASE_URL", "DISCOVERY_SEARCH_EMBEDDINGS", "STRIPE_PUBLISHABLE_KEY"];
   it.each([
-    ["staging", nativeApiStagingContexts, buildPlatformHelmStagingValues, ofSomeContexts],
+    ["staging", nativeApiContexts, buildPlatformHelmStagingValues, ofSomeContexts],
     ["production", nativeApiProductionContexts, buildPlatformHelmProductionValues, []],
     ["preview", nativeApiContexts, buildPlatformHelmPreviewValues, ofSomeContexts],
   ])("is given every setting it reads that the TypeScript API has in %s", (_environment, answered, build, some) => {
     const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
     const usesGallery = (context) =>
       readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
+    // What stops an import or a promotion is read by the crate of the Catalog's review jobs.
+    const reviews = "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner";
+    const usesReviews = (context) =>
+      readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(reviews));
     const sources = [
       "deployables/platform-api/native/src/config.rs",
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
       ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
+      ...(Object.keys(answered).some(usesReviews)
+        ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
+        : []),
       // Wherever its crate names one.
       ...Object.keys(answered).flatMap((context) =>
         globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),
@@ -330,7 +346,7 @@ describe("the platform API's native host in its pod", () => {
     );
     expect(shared).toEqual(expect.arrayContaining(streams));
     // Some contexts tell a browser the publishable key whether or not Stripe is asked.
-    const withheld = stripe.filter((name) => !some.includes(name));
+    const withheld = [...carrier, ...stripe.filter((name) => !some.includes(name))];
     const apart = [...streams, ...withheld];
     expect(native).toEqual(expect.arrayContaining(shared.filter((name) => !apart.includes(name))));
     expect(native.filter((name) => [...withheld, stripeKey].includes(name))).toEqual([]);

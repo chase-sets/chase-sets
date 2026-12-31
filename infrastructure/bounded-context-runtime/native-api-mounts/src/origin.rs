@@ -1,11 +1,13 @@
 //! `resolvePublicRequestOrigin`: the address a caller used, as far as the request tells.
 
+use chase_sets_projection_runner::js;
+
 /// Whether a proxy in front says which host and protocol a caller used.
 pub const TRUST_FORWARDED: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 
 /// What the host was told of its proxy, by the name of the setting.
 pub fn trusts_forwarded<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> bool {
-    setting(TRUST_FORWARDED).is_some_and(|told| told.eq_ignore_ascii_case("true"))
+    setting(TRUST_FORWARDED).is_some_and(|told| js::trim(told).eq_ignore_ascii_case("true"))
 }
 
 /// `header` gives a header's text, repeats joined by commas. None where the host holds what no name or
@@ -115,5 +117,16 @@ mod tests {
         assert_eq!(told(&[], true), None);
         let sent = [("host", "api.test"), ("x-forwarded-host", "a<b")];
         assert_eq!(told(&sent, true), None);
+    }
+
+    #[test]
+    fn a_proxy_is_trusted_only_where_the_setting_says_true() {
+        let trusts = |told: Option<&'static str>| {
+            trusts_forwarded(|name| told.filter(|_| name == TRUST_FORWARDED))
+        };
+        assert!(trusts(Some(" TRUE ")));
+        for told in [None, Some(""), Some("1"), Some("yes")] {
+            assert!(!trusts(told));
+        }
     }
 }

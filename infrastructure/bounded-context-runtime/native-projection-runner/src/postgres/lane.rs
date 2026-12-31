@@ -14,11 +14,12 @@
 //! reason waits to be tried again. Both count the attempt, and a whole job that never
 //! works runs out of them.
 //!
-//! A unit does not, as its store sets no limit. But while it waits so does the rest of
-//! its job, whose units are worked in their order, so the lane fails one that shows no
-//! sign of ending: on its `UNIT_ATTEMPTS`th attempt for any error but an open
-//! reservation, and once its claims were lost `LOST_CLAIMS` times in a row, as when its
-//! work ends the worker each time.
+//! A unit does not, as its store sets no limit on attempts. But while it waits so does
+//! the rest of its job, whose units are worked in their order, so the lane fails one
+//! that shows no sign of ending: on its `UNIT_ATTEMPTS`th attempt for any error but an
+//! open reservation, and once its claims were lost `LOST_CLAIMS` times in a row, as when
+//! its work ends the worker each time. A TypeScript lane counts lost claims in the same
+//! tokens and fails a unit after as many.
 use super::{
     Endpoint, Error, Handler, Session,
     append::{Context, now},
@@ -248,8 +249,9 @@ impl Unit {
 }
 
 /// How many claims of a unit were lost in a row before the one with this token, which
-/// ends with their number. One that was given back leaves no token and an incumbent's
-/// has no number, so the count starts over with either.
+/// ends with their number. One that was given back leaves no token, so the count starts
+/// over. An incumbent's token ends with the same number, so the count carries on when
+/// the unit passes from one kind of lane to the other.
 fn lost(token: &str) -> u32 {
     let number = token.rsplit_once('~').map(|(_, number)| number.parse());
     number.and_then(Result::ok).unwrap_or(0)

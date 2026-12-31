@@ -1,8 +1,8 @@
 # Ordering API
 
 Ten reads of an account's purchases and sales, and of the postage policies operators keep. Beside them what
-a checkout would order, the orders it becomes, the cancellation of an order by either side, and what
-operators change of the policies. They are under
+a checkout would order, the orders it becomes, the cancellation of an order by either side, what became of
+the stock of a cancelled one, and what operators change of the policies. They are under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `ordering`. Both read the same
@@ -25,6 +25,7 @@ asks another service.
 | `POST /account/purchases/checkout/preview` | `checkout/preview.rs` |
 | `POST /account/purchases/checkout` | `checkout/confirm.rs` |
 | `POST /account/purchases/{id}/cancel` | `cancel.rs` |
+| `POST /account/purchases/{id}/cleanup-authority` | `cleanup.rs` |
 | `POST /account/sales/{id}/cancel` | `cancel.rs` |
 | `POST /admin/postage-policies/preview` | `postage_changes.rs` |
 | `POST /admin/postage-policies` | `postage_changes.rs` |
@@ -33,10 +34,9 @@ asks another service.
 | `POST /admin/postage-policies/{id}/clone` | `postage_changes.rs` |
 | `POST /admin/postage-policies/{id}/retire` | `postage_changes.rs` |
 
-One of Ordering's routes is not here: `POST /account/purchases/{id}/cleanup-authority`. The host relays it
-and every other request under `/api/marketplace`. A test reads the TypeScript routes and fails when another
-one is missing. A confirm that names an evidence window, in `x-evidence-window-id` or
-`x-evidence-window-sub-invocation`, is relayed too, and the TypeScript refuses it.
+All of Ordering's routes are here. The host relays every other request under `/api/marketplace`. A test reads
+the TypeScript routes and fails when one is missing. A confirm that names an evidence window, in
+`x-evidence-window-id` or `x-evidence-window-sub-invocation`, is relayed too, and the TypeScript refuses it.
 Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
@@ -102,6 +102,27 @@ route back to TypeScript.
    nothing. Once the page says so, it is refused.
 4. When another writer was first, nothing is kept and the caller is told to try again, as in the TypeScript.
 
+## What became of the stock of an order
+
+`POST /account/purchases/{id}/cleanup-authority` tells a buyer with `orders.view` whether the stock of a
+purchase was given back. It changes nothing.
+
+1. The body is `windowOpenedAt` alone, a time in UTC such as `2026-08-01T00:00:00Z`. Anything else is 400. An
+   order that was made before that time is 409.
+2. The answer comes from whole histories: the order's in Ordering, and in Inventory that of each reservation and
+   each hold. No projection is read, so nothing is waited for.
+3. An order that is not there, or is another buyer's, is 404. Whatever cannot be read, is not as it must be, or
+   says otherwise on one side than on the other is 409 `ordering_cleanup_authority_incomplete`, a database that
+   does not answer too: none of it is permission to take the stock for given back.
+4. `state` is one of these. The first two never look at Inventory.
+   a. `live-cancelable`: the order was neither paid nor cancelled.
+   b. `captured-remedy-required`: it was paid, whether it was cancelled since or not.
+   c. `cancelled-release-pending`: it was cancelled, and Inventory still holds some of its stock.
+   d. `cancelled-cleanup-blocked`: a hold was used, ran out, or was given back for another reason or before the
+      cancellation.
+   e. `cleanup-complete`: every hold was given back for the cancellation, or there never was one.
+5. An order may have up to 500 events and 64 requests for stock, and a hold up to 64 events.
+
 ## How a postage policy is changed
 
 1. A policy is made as a draft with an id of its own, and changed whole. A number that the body leaves out is
@@ -140,8 +161,8 @@ without photos from both.
 
 ## Database access
 
-The host needs `DATABASE_URL_ORDERING`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_CHECKOUT` and
-`DATABASE_URL_COMMERCIAL_TERMS` to start, besides what every context needs. For the reads its login needs
+The host needs `DATABASE_URL_ORDERING`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_CHECKOUT`,
+`DATABASE_URL_COMMERCIAL_TERMS` and `DATABASE_URL_INVENTORY` to start, besides what every context needs. For the reads its login needs
 `SELECT` in Ordering on:
 
 1. `ordering_order_pages`, `ordering_order_line_pages`, `ordering_order_hold_pages`,
@@ -175,7 +196,7 @@ For the changes it needs besides:
    `ordering_seller_order_capacity_inputs`.
 6. `SELECT` and `UPDATE` on `ordering_listing_quantities`, whose rows it locks.
 
-In Marketplace and in Checkout it needs `SELECT` on `event_store_events`, and in Commercial Terms on
+In Marketplace, Checkout and Inventory it needs `SELECT` on `event_store_events`, and in Commercial Terms on
 `platform_policy_documents`.
 
 ## What it refuses and what it keeps

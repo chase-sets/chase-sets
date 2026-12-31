@@ -53,6 +53,7 @@ export const inventoryDraftReceiptMigrations: readonly BcSchemaMigration[] = [
         after = page.rows[page.rows.length - 1]!.message_id;
       }
     },
+    emptyDatabaseStatements: [inventoryDraftReceiptSchemaSql],
     statements: [
       `CREATE OR REPLACE FUNCTION marketplace_reject_inventory_draft_receipt_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $receipt$

@@ -20,7 +20,7 @@ import { createEventConsumerAdmission, type EventConsumerAdmissionDecision } fro
 const parityBinary = process.env.WORKER_CONTROL_PLANE_PARITY_BINARY;
 const statementDigests = {
   heartbeat: "e58c4382f29de0e8ec5cbd27c350b794216bc6a7c4792889f6c824019e56d451",
-  admission: "883974e850b2a42e7317cf8efae3ce1218ab3052ccae09c0b7d9f9620ff4771b",
+  admission: "6689f50dc78132865fd30f253dfd82b5741075fd183fe1c4a03feddd9cd5d2d3",
   "lease-acquire": "22a6556b7de348d545e4fb4849a9dff7be61d901ffaac694ed6d5068fd4598f9",
   "lease-renew": "b6f525f3887e4c3b260b9b67b9906b8f16e5e7e4d9ba5bfbcd60cf0027329af7",
   "lease-release": "4edf184bd0d3ce20daa7c5f70c6454be5905617252e66c8fa8bf52b382648639",
@@ -77,13 +77,14 @@ async function withRust<T>(
       expect(write.rowCount).toBe(1);
       reply = { kind: "written" };
     } else if (command === "admission") {
-      expect(params).toEqual(["platform-worker"]);
+      const asked = ["platform-worker", '["legacy.event","new.event"]'];
+      expect(params).toEqual(asked);
       const { rows } = await client.query<{
         snapshot_at: Date;
         quiesced_at: Date | null;
         workers: unknown;
         lease_owner_ids: unknown;
-      }>(statement, ["platform-worker"]);
+      }>(statement, asked);
       const row = rows[0];
       if (rows.length !== 1 || !row) throw new Error("Expected exactly one disposable cohort row.");
       reply = {

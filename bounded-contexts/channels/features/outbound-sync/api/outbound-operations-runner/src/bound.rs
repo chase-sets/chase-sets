@@ -170,7 +170,7 @@ pub fn expire(run: &Run, held: &[Held], at: i64, clock: i64) -> Option<Expiry> {
 }
 
 /// `deriveClaimedOperationOutcomes` of the run in `state`.
-fn outcomes(run: &Run, state: &str) -> Option<Vec<(Fence, Outcome)>> {
+pub fn outcomes(run: &Run, state: &str) -> Option<Vec<(Fence, Outcome)>> {
     if !run.whole {
         return None;
     }
@@ -237,8 +237,27 @@ fn lapses(run: &Run, submitted: bool, clock: i64) -> bool {
     !live && (!connector || !submitted || expired)
 }
 
+/// `raiseRecheckReason`: its run was refused for a higher quantity that has to wait.
+pub const RECHECK: &str = "staged-raise-recheck";
+/// `heldRaiseReason`: a higher quantity waits, and nothing is sent for it.
+pub const RAISE_HELD: &str = "staged-raise-held";
+
 /// The hold an abandoned listing keeps: what the seller's Staged inventory last
-/// said of it, since a claim that lapsed says nothing about that.
+/// said of it, since a claim that lapsed says nothing about that. A higher quantity
+/// that was refused is sorted out by the next claim, so nothing is kept of it.
 pub fn kept(last: Option<&str>) -> Option<&str> {
-    last.filter(|code| code.starts_with("staged-"))
+    last.filter(|code| code.starts_with("staged-") && *code != RECHECK)
+}
+
+/// Whether what a person says of their run fits it: `assertBoundRunIdentity`,
+/// `deriveClaimedOperationOutcomes` of the run in the state `to`, and
+/// `assertChannelSyncRunSettlement` for a run of a file that a person imported.
+/// None where the incumbent throws.
+pub fn end(run: &Run, held: &[Held], to: &str) -> Option<()> {
+    let by_hand = run.claimant.kind == "manual"
+        && run.basis != "connector-readback"
+        && !ENDED.contains(&run.state.as_str())
+        && run.state != "awaiting-live-verification";
+    let fits = by_hand && same_members(run, held, &outcomes(run, to)?);
+    fits.then_some(())
 }

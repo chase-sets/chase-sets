@@ -433,13 +433,18 @@ impl Draft {
 
 /// `composeProposedDisplayIdentityItem`: the Item once all of this is done to it.
 pub fn named(mode: Mode, item: &str, commands: &[Value], current: &Item) -> Result<Named, Refusal> {
-    let mut named = match mode {
+    let named = match mode {
         Mode::Create => unnamed(item),
         _ => now(current)?,
     };
-    if mode == Mode::Link {
-        return Ok(named);
+    match mode {
+        Mode::Link => Ok(named),
+        _ => after(named, commands),
     }
+}
+
+/// The same of an Item as it is called now.
+pub fn after(mut named: Named, commands: &[Value]) -> Result<Named, Refusal> {
     for command in commands {
         let said = |member| text(command, member).unwrap_or_default().to_owned();
         match text(command, "type").unwrap_or_default() {
@@ -536,7 +541,7 @@ pub fn card_back(blueprint: &str, language: &str) -> Option<Value> {
     }))
 }
 
-fn unnamed(id: &str) -> Named {
+pub fn unnamed(id: &str) -> Named {
     Named {
         id: id.to_owned(),
         language: Some("en".into()),

@@ -89,6 +89,12 @@ pub fn photos(history: &[Fact]) -> Result<Vec<Photo>, Stop> {
     Ok(photos)
 }
 
+/// `activeListingPhotos` of the photos another context keeps of a listing: only one that says so is active.
+pub fn kept(photos: &[Value]) -> Option<Vec<Photo>> {
+    let active = photos.iter().filter(|photo| photo["status"] == "active");
+    active.map(photo).collect()
+}
+
 fn retire(photos: &mut [Photo], id: &str) {
     for photo in photos.iter_mut().filter(|photo| photo.id == id) {
         photo.active = false;

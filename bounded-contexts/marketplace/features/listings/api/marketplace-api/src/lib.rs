@@ -21,7 +21,9 @@ mod drafts;
 mod evidence;
 mod evidence_policy;
 mod evidence_rules;
+mod evidence_steps;
 mod fees;
+pub mod for_checkout;
 mod gate;
 #[cfg(test)]
 mod incumbent_tests;
@@ -47,6 +49,7 @@ mod photos;
 mod policy_changes;
 mod previews;
 mod public;
+mod recovery;
 mod reports;
 mod reviews;
 mod routes;

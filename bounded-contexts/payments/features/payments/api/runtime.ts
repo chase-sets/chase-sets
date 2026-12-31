@@ -152,6 +152,7 @@ import {
 } from "../read-model/queries";
 import {
   amountNotReturnedByLostDisputes,
+  isOrderRefundedInFull,
   decidePayment,
   evolvePayment,
   initialPaymentState,
@@ -1455,6 +1456,8 @@ export type PaymentServices = Readonly<{
   readLostPaymentCoverage: (
     order: Readonly<{ orderId: string; paymentId: string }>,
   ) => Promise<"whole" | "part" | "not-lost">;
+  /** Whether completed refunds have returned all that this order can be refunded, its share of the checkout fee included. */
+  readOrderRefundedInFull: (order: Readonly<{ orderId: string; paymentId: string }>) => Promise<boolean>;
   getCheckoutPaymentStart: (
     sessionId: string,
     accountId: AccountId,
@@ -4287,6 +4290,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       if (!state.orderIds.includes(orderId as OrderId)) return "not-lost";
       if (paymentDisputeAnswer(state.disputes).dispute_state !== "lost") return "not-lost";
       return compareMoney(amountNotReturnedByLostDisputes(state), "0.00") === 0 ? "whole" : "part";
+    },
+    async readOrderRefundedInFull({ orderId, paymentId }) {
+      const { state } = await readPaymentState(paymentId);
+      return isOrderRefundedInFull(state, orderId as OrderId);
     },
     submitDisputeEvidence: (dispute, context) =>
       submitPaymentDisputeEvidence(

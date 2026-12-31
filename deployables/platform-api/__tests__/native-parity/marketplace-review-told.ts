@@ -18,7 +18,10 @@ export const then = "2026-12-20T10:00:00.000Z";
 let made = 0;
 const next = () => (made += 1);
 /** What a caller calls a change, the same in every run. */
-export const attempt = () => `parity-attempt-of-reviews-${String(next()).padStart(4, "0")}`;
+const attemptAt = (n: number) => `parity-attempt-of-reviews-${String(n).padStart(4, "0")}`;
+export const attempt = () => attemptAt(next());
+/** Every one that was used so far. */
+export const attempts = () => Array.from({ length: made }, (_, index) => attemptAt(index + 1));
 export const align = (bench: Bench) => strikes.align(bench);
 export const events = (bench: Bench) => strikes.stored(bench);
 

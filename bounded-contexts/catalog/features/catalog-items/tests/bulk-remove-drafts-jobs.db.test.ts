@@ -299,6 +299,49 @@ describeDb("Catalog bulk draft removal jobs (db)", () => {
     expect(await process("owner_b")).toBe(false);
   });
 
+  it("D14: fails the one item whose claims kept running out, and removes the others", async () => {
+    for (const id of ["cat_1", "cat_2", "cat_3"]) await create(id);
+    await project();
+    const job = await enqueue(["cat_1", "cat_2", "cat_3"]);
+    // Ten workers in a row died with cat_1 and nine with cat_2. Those that had cat_3 gave it back each time.
+    await pool.query(
+      "UPDATE catalog_authoring_bulk_jobs SET status = 'running', started_at = created_at WHERE job_id = $1",
+      [job.jobId],
+    );
+    await pool.query(
+      `UPDATE catalog_authoring_bulk_work_units
+       SET attempt_count = 10,
+           state = CASE unit_id WHEN 'cat_3' THEN 'queued' ELSE 'running' END,
+           claim_owner_id = CASE unit_id WHEN 'cat_3' THEN NULL ELSE 'lost-worker' END,
+           claim_token = CASE unit_id WHEN 'cat_1' THEN 'durable-job-claim_lost~9' WHEN 'cat_2' THEN 'durable-job-claim_lost~8' END,
+           claimed_until = CASE unit_id WHEN 'cat_3' THEN NULL ELSE now() - interval '1 hour' END
+       WHERE job_id = $1`,
+      [job.jobId],
+    );
+
+    for (let unit = 0; unit < 3; unit += 1) expect(await process("owner_a")).toBe(true);
+
+    const failed = "Catalog authoring bulk work unit failed.";
+    const units = await pool.query(
+      `SELECT unit_id, state, error_message, attempt_count FROM catalog_authoring_bulk_work_units
+       WHERE job_id = $1 ORDER BY unit_id`,
+      [job.jobId],
+    );
+    expect(units.rows).toEqual([
+      { unit_id: "cat_1", state: "failed", error_message: failed, attempt_count: 11 },
+      { unit_id: "cat_2", state: "completed", error_message: null, attempt_count: 11 },
+      { unit_id: "cat_3", state: "completed", error_message: null, attempt_count: 11 },
+    ]);
+    expect(await removalEvents("cat_1")).toHaveLength(0);
+    expect(await removalEvents("cat_2")).toHaveLength(1);
+    expect(await removalEvents("cat_3")).toHaveLength(1);
+    expect(await jobs.get(job.jobId, context)).toMatchObject({
+      status: "completed",
+      progress: { completed: 3, total: 3 },
+      result: { succeeded_count: 2 },
+    });
+  });
+
   it("D8: a change by filter keeps to what matched when it was asked for, also after a restart", async () => {
     const tag = (id: string) =>
       services.items.commandHandler({

@@ -83,6 +83,7 @@ enum Printings {
 }
 
 const CARD_VARIANTS: &str = "/api/marketplace/items/card-variants";
+const CARD_SETS: &str = "/api/marketplace/items/cards/sets";
 
 async fn card_variants(printings: Printings, uri: &Uri) -> Response {
     let known = match printings {
@@ -12572,6 +12573,18 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_packed" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_new" => order(rest, "ready-for-fulfillment", Some("fulfillment-pending")),
         "ord_unshipped" => order(rest, "ready-for-fulfillment", Some("shipment-cancelled")),
+        "ord_refunding" | "ord_refunded" | "ord_refunded_part" => {
+            let mut sent = order(rest, "cancelled", Some("already-cancelled"));
+            let made = rest == "ord_refunded";
+            let earlier = if rest == "ord_refunded_part" { "12.50" } else { "0.00" };
+            sent["cancelled_at"] = "2026-10-26T12:00:00.000Z".into();
+            sent["cancellation_reason"] = "support-cancel-order".into();
+            sent["money_timeline"]["refunds"] = json!([{ "refund_id": "rfd_3", "amount": "57.32", "currency_code": "USD",
+                "status": if made { "issued" } else { "requested" }, "requested_at": "2026-10-26T11:00:00.000Z",
+                "issued_at": made.then_some("2026-10-26T11:05:00.000Z") }]);
+            sent["money_timeline"]["refunded_amount"] = if made { "57.32" } else { earlier }.into();
+            sent
+        }
         "ord_part" | "ord_arrived" => {
             let mut sent = order(rest, "ready-for-fulfillment", Some("fulfillment-started"));
             sent["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
@@ -13217,6 +13230,27 @@ async fn cancelling_redirects_to_the_order_read_after_it_and_a_late_read_reads_a
         "{html}"
     );
     assert!(html.contains("data-corten-read-again"), "{html}");
+}
+
+#[tokio::test]
+async fn a_cancelled_order_says_what_became_of_the_money() {
+    let pilot = Pilot::new().await;
+    for (path, says) in [
+        ("/account/purchases/ord_refunding", "We\u{2019}re refunding $57.32. This page will show when it\u{2019}s sent."),
+        ("/account/purchases/ord_refunded", "We sent your refund of $57.32."),
+        ("/account/sales/ord_refunding", "Don\u{2019}t send anything for it."),
+        // An earlier partial refund is not the cancelled order's own, which is still on its way.
+        ("/account/sales/ord_refunded_part", "Don\u{2019}t send anything for it."),
+        ("/account/sales/ord_refunded", "We refunded the buyer in full. Don\u{2019}t send anything for it."),
+    ] {
+        let user = if path.contains("sales") { "merchant" } else { "shopper" };
+        let (status, _, html) = pilot.send(get(path, Some(user))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(&format!("Order cancelled Cancelled Oct 26, 2026. {says}")), "{path}: {shown}");
+        assert!(!shown.contains("If you had already paid"), "{path}: {shown}");
+        assert_eq!(shown.contains("refunded the buyer in full"), path == "/account/sales/ord_refunded", "{path}: {shown}");
+    }
 }
 
 #[tokio::test]
@@ -17765,6 +17799,25 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             // One number in two sets: the nearer search finds a card whose name the title has only in part.
             "q=rowlet%20TG05" => Json(json!({ "items": [{ "catalogItemId": "cat_near", "title": "Alolan Rowlet", "subtitle": "Lost Origin Trainer Gallery #TG05", "slug": "near", "category": "singles" }], "count": 1 })).into_response(),
             "q=hisuian%20TG05" => Json(json!({ "items": [{ "catalogItemId": "cat_whole", "title": "Hisuian Rowlet", "subtitle": "Astral Radiance Trainer Gallery #TG05", "slug": "whole", "category": "singles" }], "count": 1 })).into_response(),
+            // One name and number in two sets, the wrong one first; a card with a Japanese name, found by its set's
+            // code; and an English card where the title says a Japanese one.
+            "q=buneary%2083" => Json(json!({ "items": [
+                { "catalogItemId": "cat_flames", "title": "Buneary", "subtitle": "Phantasmal Flames #83", "slug": "flames", "category": "singles" },
+                { "catalogItemId": "cat_prismatic", "title": "Buneary", "subtitle": "Prismatic Evolutions #83", "slug": "prismatic", "category": "singles" },
+            ], "count": 2 })).into_response(),
+            "q=sv9%20120" => Json(json!({ "items": [{ "catalogItemId": "cat_ja", "title": "ノココッチex", "subtitle": "バトルパートナーズ #120", "slug": "ja", "category": "singles" }], "count": 1 })).into_response(),
+            "q=pikachu%2024" => Json(json!({ "items": [{ "catalogItemId": "cat_en", "title": "Pikachu VMAX", "subtitle": "30th Celebration #24", "slug": "en", "category": "singles" }], "count": 1 })).into_response(),
+            // One name and number in a set of another year than the title begins with, and in one of that year.
+            "q=gengar%2027" => Json(json!({ "items": [
+                { "catalogItemId": "cat_old", "title": "Gengar", "subtitle": "Diamond & Pearl #27", "slug": "old", "category": "singles" },
+                { "catalogItemId": "cat_new", "title": "Gengar", "subtitle": "Phantasmal Flames #27", "slug": "new", "category": "singles" },
+            ], "count": 2 })).into_response(),
+            // One name, number and size in two sets, of which one has the other's name and more.
+            "q=mew%2011" => Json(json!({ "items": [
+                { "catalogItemId": "cat_classic", "title": "Mew", "subtitle": "Celebrations Classic Collection #11", "slug": "classic", "category": "singles" },
+                { "catalogItemId": "cat_party", "title": "Mew", "subtitle": "Celebrations #11", "slug": "party", "category": "singles" },
+            ], "count": 2 })).into_response(),
+            "q=haunter%2027" => Json(json!({ "items": [{ "catalogItemId": "cat_en", "title": "Haunter", "subtitle": "30th Celebration #127", "slug": "en", "category": "singles" }], "count": 1 })).into_response(),
             q if q.contains("q=twilight") => Json(json!({ "items": [{ "catalogItemId": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "slug": "twilight-masquerade-etb", "category": "sealed" }], "count": 1 })).into_response(),
             // One card's two printings, one the catalog has no set for, and one whose subtitle says it.
             q if q.contains("q=slime") => Json(json!({ "items": [
@@ -17784,6 +17837,33 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             ], "count": 4 })).into_response(),
             _ => Json(json!({ "items": [] })).into_response(),
         }),
+        // The sets of those cards, but for a title that asks for no answer.
+        ("GET", CARD_SETS) => {
+            let asked = self::query(&uri.to_string());
+            if asked["title"].contains("Unread") {
+                return Some(StatusCode::NOT_FOUND.into_response());
+            }
+            let set = |id: &str, language: &str, name: &str, code: &str, size: Option<u32>, year: u16| {
+                json!({ "catalog_item_id": id, "language_code": language, "set_name": name, "set_codes": [code],
+                    "set_size": size, "release_year": year, "product_line_id": "ref_pokemon" })
+            };
+            let sets = [
+                set("cat_flames", "en", "Phantasmal Flames", "pfl", Some(94), 2025),
+                set("cat_old", "en", "Diamond & Pearl", "dp", Some(130), 2007),
+                set("cat_new", "en", "Phantasmal Flames", "pfl", Some(94), 2025),
+                set("cat_classic", "en", "Celebrations Classic Collection", "cel:cc", Some(25), 2021),
+                set("cat_party", "en", "Celebrations", "cel", Some(25), 2021),
+                set("cat_prismatic", "en", "Prismatic Evolutions", "pre", None, 2025),
+                set("cat_ja", "ja", "バトルパートナーズ", "sv9", Some(100), 2025),
+                set("cat_en", "en", "30th Celebration", "cel", Some(128), 2026),
+                set("cat_slab", "en", "Base Set", "bs", Some(102), 1999),
+            ];
+            let ids: Vec<&str> = asked["catalogItemIds"].split(',').collect();
+            let items: Vec<_> = sets.into_iter().filter(|set| ids.contains(&set["catalog_item_id"].as_str().unwrap())).collect();
+            let named = ["Prismatic Evolutions", "Base Set", "Celebrations"].into_iter().filter(|name| asked["title"].contains(name));
+            let title_sets: Vec<_> = named.map(|name| json!({ "name": name, "product_line_id": "ref_pokemon" })).collect();
+            Some(Json(json!({ "items": items, "title_sets": title_sets })).into_response())
+        }
         ("GET", "/api/inventory/catalog-items/cat_etb") => Some(
             Json(json!({ "catalog_item_id": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "status": "active", "product_schema": null }))
                 .into_response(),
@@ -39098,6 +39178,19 @@ async fn ebay_matches_lead_to_labels_only_where_they_are_offered() {
     assert!(asked("ebay_slabs") && !asked("ebay_census"));
 }
 
+/// Titles whose set or language says which of the found cards they mean.
+const TITLES: [(&str, &str); 9] = [
+    ("buneary", "2025 Pokémon Prismatic Evolutions Buneary #083 Master Ball Reverse Holo PSA 10"),
+    ("japanese", "2025 Pokémon JP Dudunsparce ex 120/100 SR SV9 Battle Partners – CGC 10"),
+    ("other", "CGC 10 Gem Mint Flying Pikachu VMAX 024/028 Japanese 25th Anniversary Holo"),
+    ("unread", "Unread Buneary #083 Prismatic Evolutions"),
+    ("year", "2025 Pokemon Gengar #027 PSA 9"),
+    ("graded", "2024 PSA 9 Gengar 27/130"),
+    ("plain", "Pokemon Gengar #027 PSA 9"),
+    ("number", "Pokemon Haunter #027 PSA 9"),
+    ("longer", "2021 Pokemon Celebrations Mew 11/25 PSA 10"),
+];
+
 /// Graded cards in a connection's eBay listings. `ebay_legacy` does not offer them, `ebay_down` cannot be read, and
 /// `ebay_stock_<stage>` is at that stage. Any other shows a list, until a body asks for something: `read` reads, and
 /// `add` and `finish` add, but for a proof `gone` (something changed) or `lost` (no answer).
@@ -39144,6 +39237,11 @@ fn ebay_stock(id: &str, body: &str) -> Response {
             view["stage"] = json!("ready");
             view["storageLocationIds"] = json!(["loc_main", "loc_back"]);
             view["list"] = json!({"proof":"shown","total":230,"choices":choices,"skipped":[]});
+        }
+        "sets" => {
+            let choices: Vec<Value> = TITLES.iter().map(|(key, title)| choice(key, json!(title), &one_grade)).collect();
+            view["stage"] = json!("ready");
+            view["list"] = json!({"proof":"shown","total":choices.len(),"choices":choices,"skipped":[]});
         }
         "single" => {
             view["stage"] = json!("ready");
@@ -39361,6 +39459,40 @@ async fn ebay_stock_suggests_cards_for_the_picked_listings_and_chooses_none() {
     assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
     assert!(html.contains(r#"<option value="loc_back">Back room</option>"#) && !html.contains("Shop floor"), "{html}");
     assert_eq!(stock_writes(&pilot), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn ebay_stock_suggests_the_card_of_the_set_and_language_a_title_says() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/ebay_stock_sets/stock";
+    for (key, cards, line) in [
+        ("buneary", vec!["cat_prismatic"], "Prismatic Evolutions #83"),
+        ("japanese", vec!["cat_ja"], "バトルパートナーズ #120 · Japanese"),
+        ("other", vec![], "We couldn’t find this card. Search by its name and number."),
+        // Without the sets, by its name and number alone.
+        ("unread", vec!["cat_flames", "cat_prismatic"], "Phantasmal Flames #83"),
+        // The year a title begins with puts a card first and takes none away: it may be the year of grading.
+        ("year", vec!["cat_new", "cat_old"], "Phantasmal Flames #27"),
+        ("graded", vec!["cat_old"], "Diamond &amp; Pearl #27"),
+        ("plain", vec!["cat_old", "cat_new"], "Phantasmal Flames #27"),
+        ("longer", vec!["cat_party", "cat_classic"], "Celebrations #11"),
+        ("number", vec![], "We couldn’t find this card. Search by its name and number."),
+    ] {
+        pilot.stand.calls.lock().unwrap().clear();
+        let (status, _, html) = pilot.send(get(&format!("{path}?listing={key}"), Some("slab_lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{key}: {html}");
+        let name = format!(r#"name="card.{key}" value=""#);
+        let offered: Vec<&str> = html.split(&name).skip(1).filter_map(|rest| rest.split('"').next()).collect();
+        assert_eq!(offered, cards, "{key}: {html}");
+        assert!(text(&html).contains(line), "{key}: {}", text(&html));
+        assert!(stock_chosen(&html).is_empty(), "nothing is chosen for the seller: {html}");
+        // The sets are read once, and not at all when no result has the title's number.
+        let reads = pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path.starts_with(CARD_SETS)).count();
+        assert_eq!(reads, usize::from(key != "number"), "{key}");
+    }
+    // The seller's own words are searched as they are.
+    let (_, _, html) = pilot.send(get(&format!("{path}?listing=other&q=twilight"), Some("slab_lister"))).await;
+    assert!(html.contains(r#"value="cat_etb""#), "{html}");
 }
 
 #[tokio::test]
@@ -39770,6 +39902,9 @@ async fn a_slab_listed_on_ebay_is_added_to_the_inventory_from_its_listing() {
         let offered: Vec<_> = html.split(r#"name="choose" value=""#).skip(1).filter_map(|rest| rest.split('"').next()).collect();
         assert_eq!(offered, [choice], "{title}: {html}");
     }
+    let (_, _, html) = pilot.send(get(&new("Dudunsparce%20ex%20120%2F100%20SV9%20JP"), Some("slab_lister"))).await;
+    assert!(html.contains(r#"name="choose" value="cat_ja""#), "{html}");
+    assert!(text(&html).contains("バトルパートナーズ #120 · Japanese"), "{html}");
 
     // Chosen, with the company and grade its title says.
     let (_, _, html) = pilot.send(get(&format!("{}&choose=cat_slab", links[0]), Some("slab_lister"))).await;

@@ -1,5 +1,6 @@
 import type { LabelDocument } from "@chase-sets/postage-labels";
 import { PDFDocument, degrees, type PDFEmbeddedPage, type PDFImage } from "pdf-lib";
+import { wholeJpeg, wholePng } from "./label-image";
 
 /** The label stock a package prints on: 4x6 for a parcel, a 7x3 envelope label for a letter. */
 export type LabelSheetSize = "4x6" | "7x3";
@@ -64,8 +65,8 @@ function place(
 
 /**
  * One PDF of the given labels in the order given, each page of the sheet's size. A label document
- * of several pages keeps every page. Throws when a document cannot be read or has no page to
- * print, or when the sheet would pass `maxPages`: no label is skipped.
+ * of several pages keeps every page. Throws when a document cannot be read, is a damaged
+ * image or has no page to print, or when the sheet would pass `maxPages`: no label is skipped.
  */
 export async function labelSheet(
   size: LabelSheetSize,
@@ -90,8 +91,8 @@ export async function labelSheet(
     } else {
       const image =
         document.contentType === "image/png"
-          ? await sheet.embedPng(document.bytes)
-          : await sheet.embedJpg(document.bytes);
+          ? await sheet.embedPng(wholePng(document.bytes))
+          : await sheet.embedJpg(wholeJpeg(document.bytes));
       count(1);
       place(sheet, size, { image }, image.width, image.height);
     }

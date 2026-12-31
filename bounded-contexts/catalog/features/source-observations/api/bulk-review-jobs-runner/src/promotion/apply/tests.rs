@@ -8,14 +8,14 @@ use crate::promotion::{
 };
 use std::sync::Arc;
 
-const CANDIDATE: &str = "catalog.merge-candidate-c1";
-const RECORD: &str = "catalog.source-observation-o1";
+pub(super) const CANDIDATE: &str = "catalog.merge-candidate-c1";
+pub(super) const RECORD: &str = "catalog.source-observation-o1";
 const ACTOR: Actor<'_> = Actor {
     user: "usr_1",
     account: "acc_1",
 };
 
-fn unit<'a>(rollout: &'a Rollout, job: &'a str) -> Unit<'a> {
+pub(super) fn unit<'a>(rollout: &'a Rollout, job: &'a str) -> Unit<'a> {
     Unit {
         candidate: "c1",
         job,
@@ -27,7 +27,12 @@ fn unit<'a>(rollout: &'a Rollout, job: &'a str) -> Unit<'a> {
 }
 
 /// Another that carries on where the store is, as whoever claims the unit does.
-fn run_with(world: &mut World, job: &str, made: &Made, steps: usize) -> Result<Step, Refusal> {
+pub(super) fn run_with(
+    world: &mut World,
+    job: &str,
+    made: &Made,
+    steps: usize,
+) -> Result<Step, Refusal> {
     let rollout = Rollout::read(Work::Promotion, |_| None).unwrap();
     let unit = unit(&rollout, job);
     done(async {
@@ -44,7 +49,7 @@ fn run_with(world: &mut World, job: &str, made: &Made, steps: usize) -> Result<S
     })
 }
 
-fn run_as(world: &mut World, job: &str, made: &Made) -> Told {
+pub(super) fn run_as(world: &mut World, job: &str, made: &Made) -> Told {
     match run_with(world, job, made, 9).unwrap() {
         Step::End(told) => told,
         step => panic!("{step:?}"),
@@ -371,7 +376,7 @@ fn a_card_has_its_picture_or_a_word_that_it_has_none() {
 }
 
 /// A card of TCGdex whose picture is here, if anywhere.
-fn pokemon(base: Value) -> World {
+pub(super) fn pokemon(base: Value) -> World {
     let mut world = world_of("pokemon-card");
     told_by(&mut world, "tcgdex");
     let mut profile = (*world.versions[0].profile).clone();
@@ -531,7 +536,7 @@ fn a_later_job_corrects_what_the_plan_wrote_and_the_source_changed() {
         last.payload,
         json!({ "fieldId": "id-rarity", "value": "Secret" })
     );
-    assert_eq!(last.corrects.as_deref(), Some("c1"));
+    assert_eq!(last.corrects, Some(Correction::of("c1")));
     // Its own correction gives way to a later one, and an operator's value to none.
     changed["normalized"]["rarity"] = "Common".into();
     changed["sourceRecordHash"] = "h3".into();
@@ -629,7 +634,7 @@ fn a_name_nobody_can_read_gives_way_to_the_one_its_source_has_now() {
     assert!(
         written
             .iter()
-            .all(|entry| entry.corrects.as_deref() == Some("c1"))
+            .all(|entry| entry.corrects == Some(Correction::of("c1")))
     );
     assert_eq!(revised.payload["title"], title);
     for kept in ["languageCode", "subtitle", "description"] {

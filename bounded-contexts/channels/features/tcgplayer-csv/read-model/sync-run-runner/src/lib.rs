@@ -974,7 +974,7 @@ fn admit_move(data: &Map<String, Value>, row: &Fact, times: &mut Times) -> Optio
 }
 
 /// `isTcgplayerStagedImportReadbackVerdict`: a well-formed verdict's kind.
-fn staged_verdict(verdict: &Value) -> Option<&str> {
+pub fn staged_verdict(verdict: &Value) -> Option<&str> {
     let verdict = verdict.as_object()?;
     let kind = verdict_kind(verdict, &STAGED_REASONS, &["applied", "basis-diverged"])?;
     let counts = verdict.get("counts")?.as_object()?;
@@ -986,7 +986,7 @@ fn staged_verdict(verdict: &Value) -> Option<&str> {
 }
 
 /// `isTcgplayerLiveMoveReadbackVerdict`: whether a well-formed verdict is applied.
-fn live_verdict(verdict: &Value) -> Option<bool> {
+pub fn live_verdict(verdict: &Value) -> Option<bool> {
     let verdict = verdict.as_object()?;
     let kind = verdict_kind(verdict, &LIVE_REASONS, &["applied"])?;
     let counts = verdict.get("counts")?.as_object()?;

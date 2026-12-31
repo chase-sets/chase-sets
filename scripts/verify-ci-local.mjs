@@ -189,11 +189,7 @@ export function createLocalCommandPlan({ plan, baseSha, headSha, scope }) {
           ],
           {
             env: { CI: "true", PLAYWRIGHT_SKIP_WEB_SERVER: "true", ADMIN_WEB_URL: "http://127.0.0.1:9" },
-            clearEnv: [
-              "CATALOG_STAGING_PROVIDER_UAT",
-              "CATALOG_STAGING_PROVIDER_UAT_SCOPE",
-              "CATALOG_PREVIEW_PROBE_TRACE_CONTROL",
-            ],
+            clearEnv: ["CATALOG_STAGING_PROVIDER_UAT", "CATALOG_STAGING_PROVIDER_UAT_SCOPE"],
           },
         ),
       ],

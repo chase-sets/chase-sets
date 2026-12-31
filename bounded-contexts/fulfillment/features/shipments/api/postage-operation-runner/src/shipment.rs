@@ -21,8 +21,23 @@ pub const REFUND: &str = "fulfillment.shipment.label-refund-status-recorded";
 pub enum Halt {
     /// Its records contradict each other (`ShipmentHistoryPoisonedError`).
     Poisoned,
-    /// The shipment does not take it.
-    Refused,
+    /// The shipment does not take it, in the incumbent's words. They are empty where it has none
+    /// for the person asking.
+    Refused(&'static str),
+}
+
+/// A refusal without words for anyone.
+const UNSAID: Halt = Halt::Refused("");
+const UNCREATED: &str = "Shipment must be created first.";
+/// `ShipmentLabelRefundTerminalConflictError`
+const CONTRADICTED: &str = "Shipment label refund already has a different terminal status.";
+
+fn is(holds: bool, or: &'static str) -> Result<(), Halt> {
+    if holds {
+        Ok(())
+    } else {
+        Err(Halt::Refused(or))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,17 +138,19 @@ pub struct Shipment {
 impl Shipment {
     /// The shipment after its complete history. Refused for one that does not fold.
     pub fn fold(history: &[Fact]) -> Result<Self, Halt> {
-        let lifecycle = Lifecycle::fold(history).map_err(|_| Halt::Refused)?;
+        Self::of(history.iter().map(|event| (&*event.kind, &event.payload)))
+    }
+
+    /// The same for events by their type and their payload.
+    pub fn of<'a>(history: impl IntoIterator<Item = (&'a str, &'a Value)>) -> Result<Self, Halt> {
+        let mut lifecycle = Lifecycle::default();
         let mut shipment = Self {
-            status: lifecycle.status(),
-            id: lifecycle.id().filter(|id| !id.is_null()).cloned(),
-            order: lifecycle.order().cloned(),
+            status: None,
+            id: None,
+            order: None,
             buyer: None,
             seller: None,
-            is_held: matches!(
-                lifecycle.admissions().phase(),
-                Some(Phase::Reserved | Phase::Committed)
-            ),
+            is_held: false,
             origin: None,
             destination: None,
             packed: false,
@@ -145,9 +162,17 @@ impl Shipment {
             refund: None,
             refunds: Vec::new(),
         };
-        for event in history {
-            shipment.evolve(&event.kind, &event.payload);
+        for (kind, data) in history {
+            lifecycle.evolve(kind, data).map_err(|_| UNSAID)?;
+            shipment.evolve(kind, data);
         }
+        shipment.status = lifecycle.status();
+        shipment.id = lifecycle.id().filter(|id| !id.is_null()).cloned();
+        shipment.order = lifecycle.order().cloned();
+        shipment.is_held = matches!(
+            lifecycle.admissions().phase(),
+            Some(Phase::Reserved | Phase::Committed)
+        );
         Ok(shipment)
     }
 
@@ -196,6 +221,10 @@ impl Shipment {
         }
     }
 
+    pub fn status(&self) -> Option<&'static str> {
+        self.status
+    }
+
     /// The order it is for.
     pub fn order(&self) -> Option<&str> {
         self.order.as_ref().and_then(Value::as_str)
@@ -209,7 +238,7 @@ impl Shipment {
     /// was made for (`staleReservationRefusal`, but for the postage account).
     pub fn takes(&self, kind: Kind, request: &Value, label: Option<&str>) -> Result<(), Halt> {
         match kind {
-            Kind::Purchase => self.awaits_label(),
+            Kind::Purchase => self.may_buy(),
             Kind::Void => {
                 let label = voided_label(request, label)?;
                 self.void_events(label, "submitted", None, None).map(drop)
@@ -221,10 +250,39 @@ impl Shipment {
 
     /// `assertShipmentAcceptsLabelPurchase`. A cancelled order's shipment still takes a
     /// label: only its seller cancels it once it is packed.
-    fn awaits_label(&self) -> Result<(), Halt> {
-        (self.id.is_some() && self.packed && self.status == Some("awaiting-label"))
-            .then_some(())
-            .ok_or(Halt::Refused)
+    pub fn may_buy(&self) -> Result<(), Halt> {
+        let why = match self.status {
+            None => "Shipment not found.",
+            Some("awaiting-label") if self.id.is_some() && self.packed => return Ok(()),
+            Some("awaiting-label") => {
+                "Shipment must be packed and awaiting a label before postage can be purchased."
+            }
+            Some("cancelled") => "You can't buy a label for this shipment because it's cancelled.",
+            Some("delivered") => {
+                "You can't buy a label for this shipment because it was already delivered."
+            }
+            Some("returned") => {
+                "You can't buy a label for this shipment because it was already returned."
+            }
+            Some("dispatched") => {
+                "You can't buy a label for this shipment because it already shipped."
+            }
+            Some("exception") => {
+                "You can't buy a label for this shipment because a problem with it was reported."
+            }
+            Some("label-attached") => {
+                "You can't buy a label for this shipment because it already has one."
+            }
+            Some(_) => "You can't buy a label for this shipment because it isn't packed yet.",
+        };
+        Err(Halt::Refused(why))
+    }
+
+    /// Whether it waits for a label, as two of its commands ask it.
+    fn awaits_label(&self, unpacked: &'static str, elsewhere: &'static str) -> Result<(), Halt> {
+        is(self.id.is_some(), UNCREATED)?;
+        is(self.packed, unpacked)?;
+        is(self.status == Some("awaiting-label"), elsewhere)
     }
 
     /// Whether it has this label, or had it and gave it up itself (`shipmentKnowsLabel`).
@@ -264,10 +322,26 @@ impl Shipment {
         if self.knows(&sold) {
             return Ok(Some((Vec::new(), at.to_owned())));
         }
-        if self.awaits_label().is_err() {
+        if self.may_buy().is_err() {
             return Ok(None);
         }
-        let required = |field: &str| required(bought.get(field));
+        let event = self.attached(bought, self.override_audit(request)?)?;
+        Ok(Some((vec![event], at.to_owned())))
+    }
+
+    /// What a bought label records, with the addresses it was bought with in place of the
+    /// shipment's own (`AttachShipmentLabel`).
+    pub fn attached(&self, bought: &Value, override_audit: Value) -> Result<Event, Halt> {
+        self.awaits_label(
+            "Shipments must be packed before a label can be attached.",
+            "Only shipments awaiting a label can attach one.",
+        )?;
+        let given = |field: &str| bought.get(field).filter(|of| !of.is_null());
+        is(
+            given("postageAmountCents").is_some(),
+            "Postage amount must be known before a label can be attached.",
+        )?;
+        let required = |field: &str, or| required(bought.get(field), or);
         let optional = |field: &str| optional(bought.get(field));
         let amount = bought.get("postageAmountCents");
         let amount = amount.filter(|amount| {
@@ -277,22 +351,24 @@ impl Shipment {
         let event = json!({
             "shipmentId": self.id,
             "shippingMethod": "standard",
-            "carrierName": required("carrierName")?,
-            "labelReference": required("labelReference")?,
+            "carrierName": required("carrierName", "Carrier name is required.")?,
+            "labelReference": required("labelReference", "Label reference is required.")?,
             "labelDocumentUrl": optional("labelDocumentUrl")?,
-            "trackingIdentifier": required("trackingIdentifier")?,
+            "trackingIdentifier": required("trackingIdentifier", "Tracking identifier is required.")?,
             "postageProviderName": optional("providerName")?,
             "postageProviderMode": optional("providerMode")?,
             "postageProviderShipmentId": optional("providerShipmentId")?,
             "postageProviderLabelId": optional("providerLabelId")?,
             "postageRateId": optional("providerRateId")?,
             "postageServiceLevel": optional("serviceLevel")?,
-            "postageAmountCents": amount.ok_or(Halt::Refused)?,
-            "postageCurrency": required("postageCurrency")?,
-            "addressOverrideAudit": self.override_audit(request)?,
-            "attachedAt": iso(bought.get("purchasedAt"))?,
+            "postageAmountCents": amount.ok_or(Halt::Refused(
+                "Postage amount must be a known non-negative whole number of cents.",
+            ))?,
+            "postageCurrency": required("postageCurrency", "Postage currency is required.")?,
+            "addressOverrideAudit": override_audit,
+            "attachedAt": iso(bought.get("purchasedAt"), "Label attachment must record a timestamp.")?,
         });
-        Ok(Some((vec![(ATTACHED, event)], at.to_owned())))
+        Ok((ATTACHED, event))
     }
 
     /// What a purchase that bought nothing records (`RecordShipmentLabelPurchaseFailed`):
@@ -304,15 +380,18 @@ impl Shipment {
         message: &str,
         at: &str,
     ) -> Result<Event, Halt> {
-        self.awaits_label()?;
+        self.awaits_label(
+            "Shipments must be packed before a label can be purchased.",
+            "Only shipments awaiting a label can record label purchase errors.",
+        )?;
         let given = |text: &str| Some(js::trim(text).to_owned()).filter(|text| !text.is_empty());
         let [name, mode] = provider.map(given);
         let event = json!({
             "shipmentId": self.id,
-            "postageProviderName": name.ok_or(Halt::Refused)?,
-            "postageProviderMode": mode.ok_or(Halt::Refused)?,
+            "postageProviderName": name.ok_or(Halt::Refused("Postage provider name is required."))?,
+            "postageProviderMode": mode.ok_or(Halt::Refused("Postage provider mode is required."))?,
             "errorCode": given(code),
-            "errorMessage": given(message).ok_or(Halt::Refused)?,
+            "errorMessage": given(message).ok_or(Halt::Refused("Label error message is required."))?,
             "failedAt": at,
         });
         Ok((UNBOUGHT, event))
@@ -325,7 +404,7 @@ impl Shipment {
             return Ok(Value::Null);
         };
         let side = given.get("changedSide").and_then(Value::as_str);
-        let own = |snapshot: &Option<Value>| address(snapshot.as_ref()).map_err(|_| Halt::Refused);
+        let own = |snapshot: &Option<Value>| address(snapshot.as_ref()).map_err(|_| UNSAID);
         let sent = |party: &str| sent_address(request.get(party));
         let origin = own(&self.origin)?;
         let destination = own(&self.destination)?;
@@ -340,9 +419,9 @@ impl Shipment {
             "originalRecipientSnapshot": destination,
             "submittedRecipientAddress": recipient,
             "changedSide": side,
-            "reason": required(given.get("reason"))?,
-            "actor": required(given.get("actor"))?,
-            "timestamp": iso(given.get("timestamp"))?,
+            "reason": required(given.get("reason"), "Address override reason is required.")?,
+            "actor": required(given.get("actor"), "Address override actor is required.")?,
+            "timestamp": iso(given.get("timestamp"), "Address override timestamp is required.")?,
         }))
     }
 
@@ -355,8 +434,20 @@ impl Shipment {
         answer: &Value,
     ) -> Result<Vec<Event>, Halt> {
         let status = answer.get("refundStatus").and_then(Value::as_str);
-        let status = status.filter(|status| *status == "submitted" || decided(status));
-        let status = status.ok_or(Halt::Poisoned)?;
+        let is_known = status.is_some_and(|status| status == "submitted" || decided(status));
+        is_known.then_some(()).ok_or(Halt::Poisoned)?;
+        self.void_as_told(request, label, answer)
+    }
+
+    /// The same for the seller who asked, with the words for an answer that says no such thing.
+    pub fn void_as_told(
+        &self,
+        request: &Value,
+        label: Option<&str>,
+        answer: &Value,
+    ) -> Result<Vec<Event>, Halt> {
+        let status = answer.get("refundStatus").and_then(Value::as_str);
+        let status = status.unwrap_or_default();
         if self.refund_decided() {
             return Ok(Vec::new());
         }
@@ -374,24 +465,32 @@ impl Shipment {
         at: Option<Option<&Value>>,
     ) -> Result<Vec<Event>, Halt> {
         let label = js::trim(label);
-        if self.id.is_none() || !self.labels.iter().any(|own| own == label) {
-            return Err(Halt::Refused);
-        }
+        is(self.id.is_some(), UNCREATED)?;
+        is(
+            !label.is_empty(),
+            "Postage provider label identity is required.",
+        )?;
+        is(
+            self.labels.iter().any(|own| own == label),
+            "Postage provider label identity was not attached to this shipment.",
+        )?;
         let status = js::trim(status);
+        is(!status.is_empty(), "Label refund status is required.")?;
         let last = matches!(status, "refunded" | "rejected");
-        if !last && status != "submitted" {
-            return Err(Halt::Refused);
-        }
+        is(
+            last || status == "submitted",
+            "Label refund status must be submitted, refunded, or rejected.",
+        )?;
         let reference = optional(reference)?;
         let at = match at {
-            Some(at) => iso(at)?,
+            Some(at) => iso(at, "Label void must record a timestamp.")?,
             None => "",
         };
         let mut terminal = Vec::new();
         if last {
             match self.recorded(label) {
                 Some(recorded) if recorded == status => return Ok(terminal),
-                Some(_) => return Err(Halt::Refused),
+                Some(_) => return Err(Halt::Refused(CONTRADICTED)),
                 None => {}
             }
             let event = json!({
@@ -407,9 +506,14 @@ impl Shipment {
         if self.label.as_deref() != Some(label) || self.standing == Standing::Requested {
             return Ok(terminal);
         }
-        if self.status != Some("label-attached") || self.standing != Standing::Purchased {
-            return Err(Halt::Refused);
-        }
+        is(
+            self.status == Some("label-attached"),
+            "Only attached labels can be voided before dispatch.",
+        )?;
+        is(
+            self.standing == Standing::Purchased,
+            "Only purchased labels can be voided.",
+        )?;
         let event = json!({
             "shipmentId": self.id,
             "refundStatus": status,
@@ -436,9 +540,7 @@ impl Shipment {
 
 /// The label an operation voids (`postageProviderLabelIdForOperation`).
 fn voided_label<'a>(request: &'a Value, own: Option<&'a str>) -> Result<&'a str, Halt> {
-    if !request.is_object() {
-        return Err(Halt::Refused);
-    }
+    is(request.is_object(), "Postage operation request is invalid.")?;
     let label = own.or_else(|| request.get("providerLabelId").and_then(Value::as_str));
     label
         .filter(|label| !js::trim(label).is_empty())
@@ -455,7 +557,7 @@ fn decided(status: &str) -> bool {
 
 /// `addressSnapshotFromPostage`
 fn sent_address(of: Option<&Value>) -> Result<Value, Halt> {
-    let of = of.ok_or(Halt::Refused)?;
+    let of = of.ok_or(UNSAID)?;
     let snapshot = json!({
         "name": of.get("name"),
         "company": of.get("company"),
@@ -468,7 +570,7 @@ fn sent_address(of: Option<&Value>) -> Result<Value, Halt> {
         "phone": of.get("phone"),
         "email": of.get("email"),
     });
-    address(Some(&snapshot)).map_err(|_| Halt::Refused)
+    address(Some(&snapshot)).map_err(|_| UNSAID)
 }
 
 /// `normalizeOptionalText`, which throws on what is no text.
@@ -476,14 +578,14 @@ fn optional(of: Option<&Value>) -> Result<Option<&str>, Halt> {
     match of {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(js::trim(text)).filter(|text| !text.is_empty())),
-        Some(_) => Err(Halt::Refused),
+        Some(_) => Err(UNSAID),
     }
 }
 
-fn required(of: Option<&Value>) -> Result<&str, Halt> {
-    optional(of)?.ok_or(Halt::Refused)
+fn required<'a>(of: Option<&'a Value>, or: &'static str) -> Result<&'a str, Halt> {
+    optional(of)?.ok_or(Halt::Refused(or))
 }
 
-fn iso(of: Option<&Value>) -> Result<&str, Halt> {
-    iso_text(of).map_err(|_| Halt::Refused)
+fn iso<'a>(of: Option<&'a Value>, or: &'static str) -> Result<&'a str, Halt> {
+    iso_text(of).map_err(|_| Halt::Refused(or))
 }

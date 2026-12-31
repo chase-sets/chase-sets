@@ -762,8 +762,8 @@ async fn write(
     references: &HashMap<String, References>,
 ) -> Result<(), Error> {
     let identities = identities(handler, shared, items).await?;
-    let resolved = || items.iter().zip(&identities);
-    let bound: Vec<Binds> = resolved()
+    let shown = || items.iter().zip(&identities);
+    let bound: Vec<Binds> = shown()
         .map(|(item, identity)| pages::identity(item, identity))
         .collect();
     execute(handler, PERSIST_IDENTITIES_SQL, &columns(&bound)).await?;
@@ -794,12 +794,12 @@ async fn write(
     let direct = fields().filter_map(|entry| pages::reference_id(entry.value.as_ref()));
     let records = page_records(handler, unique(direct)).await?;
 
-    let bound: Vec<Binds> = resolved()
+    let bound: Vec<Binds> = shown()
         .map(|(item, identity)| pages::list(item, identity, &names))
         .collect();
     execute(handler, LIST_UPSERT_SQL, &columns(&bound)).await?;
     let none = References::default();
-    let bound: Vec<Binds> = resolved()
+    let bound: Vec<Binds> = shown()
         .map(|(item, identity)| {
             let references = references.get(&item.id).unwrap_or(&none);
             pages::detail(item, identity, &names, references, &records)
@@ -818,13 +818,33 @@ pub async fn resolve(source: &impl Rows, items: &[Item]) -> Result<Vec<Identity>
     identities(source, &shared, items).await
 }
 
+/// An item as its row is now.
+pub async fn stored(source: &impl Rows, id: &str) -> Result<Option<Item>, Error> {
+    let found = rows(source, ITEMS_SQL, &[Some(list(&[id]))]).await?;
+    found.first().map(item).transpose()
+}
+
 /// The display identity an item resolves to as its row is now. None without a row.
 pub async fn resolve_stored(source: &impl Rows, id: &str) -> Result<Option<Identity>, Error> {
-    let found = rows(source, ITEMS_SQL, &[Some(list(&[id]))]).await?;
-    let Some(row) = found.first() else {
-        return Ok(None);
-    };
-    Ok(resolve(source, &[item(row)?]).await?.pop())
+    match stored(source, id).await? {
+        Some(item) => Ok(resolve(source, &[item]).await?.pop()),
+        None => Ok(None),
+    }
+}
+
+/// The display identity of an item behind this alias, for a caller that has chosen
+/// it already: the alias rows can be behind what it has just written. None shows no
+/// alias.
+pub async fn resolve_behind(
+    source: &impl Rows,
+    item: &Item,
+    alias: Option<&Alias>,
+) -> Result<Identity, Error> {
+    let shared = Shared::load(source, &direct_references(&item.fields)).await?;
+    let given = alias.map(|alias| (item.id.clone(), alias.clone()));
+    let aliases = given.into_iter().collect();
+    let mut identities = resolved(source, &shared, std::slice::from_ref(item), &aliases).await?;
+    identities.pop().ok_or(Error::State)
 }
 
 /// `resolveCatalogItemDisplayIdentities`.
@@ -832,6 +852,18 @@ async fn identities(
     source: &impl Rows,
     shared: &Shared,
     items: &[Item],
+) -> Result<Vec<Identity>, Error> {
+    let targets: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+    let aliases = display_aliases(source, ITEM_ALIASES_SQL, &targets, shared.collation).await?;
+    resolved(source, shared, items, &aliases).await
+}
+
+/// The items' identities, each behind the alias held for its id.
+async fn resolved(
+    source: &impl Rows,
+    shared: &Shared,
+    items: &[Item],
+    aliases: &HashMap<String, Alias>,
 ) -> Result<Vec<Identity>, Error> {
     let fields = || items.iter().flat_map(|item| &item.fields);
     let definitions = map(
@@ -844,8 +876,6 @@ async fn identities(
     .await?;
     let direct = fields().filter_map(|entry| identity::reference_id(entry.value.as_ref()));
     let records = history_records(source, unique(direct)).await?;
-    let targets: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
-    let aliases = display_aliases(source, ITEM_ALIASES_SQL, &targets, shared.collation).await?;
     let resolver = Resolver {
         definitions: &definitions,
         templates: &shared.templates,
