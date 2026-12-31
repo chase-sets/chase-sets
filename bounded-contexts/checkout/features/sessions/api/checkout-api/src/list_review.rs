@@ -590,7 +590,9 @@ fn addressed(stored: &Value) -> Result<Value, Failed> {
         let said = value.map(|value| coerce::string(value).ok_or_else(unread));
         said.transpose()
     };
-    let needed = |name: &str, usual: &str| Ok(said(name)?.unwrap_or_else(|| usual.to_owned()));
+    let needed = |name: &str, usual: &str| -> Result<String, Failed> {
+        Ok(said(name)?.unwrap_or_else(|| usual.to_owned()))
+    };
     Ok(json!({
         "name": needed("name", "")?,
         "company": said("company")?,
