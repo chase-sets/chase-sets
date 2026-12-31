@@ -25,6 +25,9 @@ resource "digitalocean_droplet" "observability" {
   tags       = local.tags
   volume_ids = [digitalocean_volume.observability_data.id]
 
+  # A disk can never shrink again, so a new size changes only CPU and memory.
+  resize_disk = false
+
   user_data = local.cloud_init_user_data
 
   lifecycle {
@@ -103,6 +106,47 @@ resource "digitalocean_record" "observability_a" {
   name   = each.value.name
   value  = digitalocean_droplet.observability.ipv4_address
   ttl    = 60
+}
+
+# DigitalOcean measures the memory and sends this alert, so it still arrives when nothing on the host answers.
+resource "digitalocean_monitor_alert" "host_memory" {
+  count = length(var.alert_emails) > 0 ? 1 : 0
+
+  description = "${local.name_prefix} memory utilization above 90% for 10m"
+  type        = "v1/insights/droplet/memory_utilization_percent"
+  compare     = "GreaterThan"
+  value       = 90
+  window      = "10m"
+  enabled     = true
+  entities    = [digitalocean_droplet.observability.id]
+
+  alerts {
+    email = var.alert_emails
+  }
+}
+
+# Asked from outside, so it also notices a host that is switched off, or a proxy or certificate that no longer works.
+resource "digitalocean_uptime_check" "grafana" {
+  name    = "${local.name_prefix}-grafana"
+  target  = "https://${local.primary_grafana_domain}/api/health"
+  type    = "https"
+  regions = ["us_east", "us_west", "eu_west"]
+  enabled = true
+}
+
+resource "digitalocean_uptime_alert" "grafana_down" {
+  count = length(var.alert_emails) > 0 ? 1 : 0
+
+  name       = "${local.name_prefix}-grafana-down"
+  check_id   = digitalocean_uptime_check.grafana.id
+  type       = "down_global"
+  period     = "2m"
+  comparison = "less_than"
+  threshold  = 1
+
+  notifications {
+    email = var.alert_emails
+  }
 }
 
 check "observability_storage_posture" {

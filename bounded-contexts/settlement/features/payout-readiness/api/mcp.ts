@@ -23,7 +23,7 @@ function readRequiredString(args: Readonly<Record<string, unknown>>, key: string
   return value;
 }
 
-/** The key goes to the payout provider in a request header, which carries only printable ASCII. */
+/** Which keys this tool takes. The provider is given a key made from it, never this one. */
 function readProviderCommandKey(value: unknown) {
   const { key, error } = readCommandKey(value);
   if (error !== null) throw new Error(error);

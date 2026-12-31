@@ -109,7 +109,7 @@ for (const { label, open = true, hasStore = true, observations } of cases) {
     async query(statement, params) {
       queries.push({ statement: statement.trim().replace(/\s+/g, " "), params });
       assert.match(statement, /FROM platform_worker_quiesces/);
-      assert.deepEqual(params, ["platform-worker"]);
+      assert.deepEqual(params, ["platform-worker", '["legacy.event","new.event"]']);
       if (observation.readError) throw new Error("fixture control-plane read failed");
       if (observation.missingRow) return { rows: [] };
       const { snapshotMs, quiescedMs, workers, leaseOwnerIds } = observation;

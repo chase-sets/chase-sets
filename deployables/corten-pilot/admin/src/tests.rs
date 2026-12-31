@@ -1289,7 +1289,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed" | "/ops/req_return_waits_remedy"
             | "/ops/req_return_back_remedy" | "/ops/req_return_back_proposed" | "/ops/req_return_back_refused"
             | "/ops/req_return_disputed_remedy" | "/ops/req_return_waits_expired" | "/ops/req_return_back_expired"
-            | "/ops/req_return_back_corrected",
+            | "/ops/req_return_back_corrected" | "/ops/req_return_declined",
         ) => {
             // The last word says whether a remedy decides its refund.
             let (rest, remedy) = match rest.rsplit_once('_') {
@@ -1310,6 +1310,12 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
                 "/ops/req_return_back" => {
                     ("req_return_back", "awaiting-return-inspection", json!("2099-05-22 00:00:00+00"), Value::Null)
                 }
+                "/ops/req_return_declined" => (
+                    "req_return_declined",
+                    "return-refund-declined",
+                    json!("2026-05-22 00:00:00+00"),
+                    json!("2026-05-20 09:00:00+00"),
+                ),
                 _ => (
                     "req_return_disputed",
                     "return-condition-disputed",
@@ -9977,6 +9983,13 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
     assert!(back.contains("The seller has until May 22, 2099") && back.contains(release) && !back.contains(record), "{back}");
     let disputed = sheet("req_return_disputed").await;
     assert!(disputed.contains("reported a problem with the item on May 20, 2026") && disputed.contains(release), "{disputed}");
+    assert!(disputed.contains("If you decide against a refund, the item is still the buyer’s"), "{disputed}");
+    // Support decided against a refund: the item goes back, and there is nothing left to release.
+    let declined = sheet("req_return_declined").await;
+    assert!(declined.contains("Support decided against a refund. The item is still the buyer’s"), "{declined}");
+    assert!(declined.contains("If the seller won’t send it back, look at the refund again."), "{declined}");
+    assert!(!declined.contains(release) && !declined.contains(record), "{declined}");
+    assert!(!declined.contains("waits until you act") && !declined.contains("goes out within minutes"), "{declined}");
     let waits = sheet("req_return_waits").await;
     assert!(waits.contains(record) && !waits.contains(release), "{waits}");
     assert!(waits.contains("a day more than five days ago releases the refund soon after you save"), "{waits}");

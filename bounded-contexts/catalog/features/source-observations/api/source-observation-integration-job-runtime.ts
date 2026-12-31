@@ -794,6 +794,7 @@ export function createSourceObservationIntegrationJobRuntime({
       laneName?: string | null;
     } & SourceObservationJobRunContext,
   ): Promise<number> {
+    const claimedAtMs = performance.now();
     const claimResult = await integrationWorkUnitStore.claimNext({
       claimOwnerId: input.claimOwnerId,
       claimTtlMs: input.claimTtlMs,
@@ -818,6 +819,7 @@ export function createSourceObservationIntegrationJobRuntime({
         signal: input.signal,
         throwIfLeaseLost: input.throwIfLeaseLost,
         claimTtlMs: input.claimTtlMs,
+        claimedAtMs,
       });
       const itemResult = await runProviderSendJob(deps, job.jobId, () =>
         reapplyObservationIds({
