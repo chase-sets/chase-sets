@@ -2952,10 +2952,16 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain('createRunnerGroup("dispatch",jobRunners.dispatch,');
     expect(flat).toContain('createRunnerGroup("scheduled",jobRunners.scheduled,');
     expect(flat.match(/\bjobComposition\b/gu)).toHaveLength(3);
-    // One slot for each of the host's admissions, so a long pass holds back no short job.
+    // Those that take turns with the projections wait for theirs together at a host with a schedule,
+    // and in one slot of this worker without one.
     expect(flat).toContain(
-      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
+      "constturnTakingJobRunners=nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName));",
     );
+    expect(flat).toContain(
+      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,turnTakingJobRunners,nativeSchedule?turnTakingJobRunners.length:1,undefined,undefined,nativeSchedule?createDueScheduledRunnersRead(pools.control,config.workerId,",
+    );
+    expect(flat).toContain("dueRunners:group.dueRunners,");
+    // One slot for the admission of the long ones, so a long pass holds back no short job.
     expect(flat).toContain(
       "createRunnerGroup(APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
     );
