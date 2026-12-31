@@ -5,6 +5,7 @@ import type { CatalogAssetStoragePutInput } from "./asset-storage";
 import {
   extractApprovedLorcanaImageEvidence,
   extractApprovedOnePieceImageEvidence,
+  fillsItsFrame,
   normalizeLorcanaImageAsset,
   normalizePromotionImageAsset,
   normalizeProductAssetSet,
@@ -340,6 +341,40 @@ describe("product asset normalization", () => {
     }
     expect(picture.cornerRadii().map((radius) => Math.round(radius))).toEqual([31, 31, 31, 31]);
     expect([picture.alpha(315, 0), picture.alpha(0, 440), picture.alpha(33, 33)]).toEqual([255, 255, 255]);
+  });
+
+  it("skips the trim of transparent padding only where that trim would cut nothing", async () => {
+    let seed = 7;
+    const random = (below: number) => (seed = (seed * 16807) % 2147483647) % below;
+    for (let round = 0; round < 60; round += 1) {
+      const [width, height, channels] = [3 + random(24), 3 + random(24), 4] as const;
+      const frame = { width, height, channels };
+      const pixels = Buffer.from(Array.from({ length: width * height * 4 }, () => random(256)));
+      const alphaAt = (x: number, y: number) => (y * width + x) * 4 + 3;
+      // The least that qualifies: nothing but the middle of each edge is there.
+      for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) pixels[alphaAt(x, y)] = 0;
+      const [middleX, middleY] = [Math.floor((width - 3) / 2), Math.floor((height - 3) / 2)];
+      const blocks = [
+        [middleX, 0],
+        [middleX, height - 3],
+        [0, middleY],
+        [width - 3, middleY],
+      ] as const;
+      for (const [left, top] of blocks)
+        for (let at = 0; at < 9; at += 1) pixels[alphaAt(left + (at % 3), top + Math.floor(at / 3))] = 255;
+
+      expect(fillsItsFrame(pixels, frame)).toBe(true);
+      const { data, info } = await sharp(pixels, { raw: frame })
+        .trim({ background: { r: 0, g: 0, b: 0, alpha: 0 }, threshold: 8 })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      expect([info.width, info.height, info.channels, data.equals(pixels)]).toEqual([width, height, 4, true]);
+
+      const [left, top] = blocks[round % 4]!;
+      pixels[alphaAt(left + random(3), top + random(3))] = 254;
+      expect(fillsItsFrame(pixels, frame)).toBe(false);
+    }
+    expect(fillsItsFrame(new Uint8Array(2 * 9 * 4).fill(255), { width: 2, height: 9, channels: 4 })).toBe(false);
   });
 
   it("keeps a black border, which a picture without an alpha channel also has", async () => {

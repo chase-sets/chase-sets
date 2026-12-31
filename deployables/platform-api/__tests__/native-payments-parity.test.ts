@@ -4,6 +4,7 @@ const reads = () => import("./native-parity/payments-reads");
 const checkout = () => import("./native-parity/payments-checkout");
 const changes = () => import("./native-parity/payments-changes");
 const methods = () => import("./native-parity/payments-methods");
+const availability = () => import("./native-parity/payments-availability");
 
 describeParity(
   "the native host answers for Payments",
@@ -23,6 +24,7 @@ describeParity(
     "the fee policy in force": async () => (await changes()).feePolicies,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
+    "whether funds can be added": async () => (await availability()).told,
     "methods that cannot be chosen": async () => (await methods()).refusals,
     "the method an account pays with": async () => (await methods()).choices,
     "what came of a choice": async () => (await methods()).histories,

@@ -1264,7 +1264,7 @@ it.skipIf(!config)(
         // applied meanwhile, by either runtime and also when the other had the pass before.
         await catalog("catalog-unknown", "category-assigned");
         await written(factsKeys[1], (await head("catalog.item-catalog-unknown")) - 1);
-        for (const left of [3, 2, 1]) {
+        const goesOn = async (tag: string, left: number) => {
           await stocked("item-l-a", left);
           await inventory("item.adjusted", { itemId: "item-l-a" });
           const applied = [0, 0, 0, 0];
@@ -1277,11 +1277,35 @@ it.skipIf(!config)(
             if (i < 5) await incumbentPass.catch((error) => expect(String(error)).toContain("has not applied "));
             else await expect(incumbentPass).rejects.toThrow("has not applied ");
           }
-          note("m-goes-on-" + left, applied.join(",") + " | " + (await news()));
+          note(tag, applied.join(",") + " | " + (await news()));
           await parity();
           await expect(ts(native, control)).rejects.toThrow("has not applied ");
           await parity();
-        }
+        };
+        await goesOn("m-goes-on", 3);
+        await goesOn("m-goes-on-again", 2);
+        // Handed back with changes left to apply, and taken over again.
+        await stocked("item-l-a", 3);
+        await inventory("item.adjusted", { itemId: "item-l-a" });
+        const untilItWaits = async (db: typeof native, c: typeof control) => {
+          let passes = 0;
+          for (; passes < 20; passes++) {
+            const waited = await ts(db, c).then(
+              () => "",
+              (error: unknown) => String(error),
+            );
+            if (!waited) continue;
+            expect(waited).toContain("has not applied ");
+            break;
+          }
+          expect(passes).toBeGreaterThan(0);
+          expect(passes).toBeLessThan(20);
+        };
+        await untilItWaits(native, control);
+        await untilItWaits(inc, otherControl);
+        note("m-handed-back", await news());
+        await parity();
+        await goesOn("m-taken-over", 1);
         await written(factsKeys[1], everything);
         await both("m-went-on");
         // What the group appends itself, and an eBay listing fact, wait for nothing.
@@ -1300,16 +1324,18 @@ it.skipIf(!config)(
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[1]]);
         const heldOpen = async (tag: string) => {
-          note(tag, (await recoverUntilSettled()) + " | " + (await news()));
-          note(tag + "-incumbent", await incumbentSync());
+          note(tag, await recoverUntilSettled());
+          note(tag + "-incumbent", (await incumbentSync()).replace(/evt_\w+/u, "it"));
           for (const db of [native, inc])
             expect(await generation(db)).toMatchObject({ state: "rebuilding", rebuilding: true });
           await parity();
         };
         await heldOpen("p-waits");
+        await news();
         await stocked("item-l-a", 2);
         await inventory("item.adjusted", { itemId: "item-l-a" });
         await heldOpen("p-goes-on");
+        note("p-sent", await news());
         await written(factsKeys[1], everything);
         note("p-completes", await recoverUntilSettled());
         note("p-completes-incumbent", await incumbentSync());
@@ -1600,12 +1626,21 @@ const RECEIPTS = [
   "m-inventory-written=0,0,1,4 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; complete 1; complete 1",
   "m-channels=0,0 0,0 0,0 0,0",
   "m-channels-written=0,0,0,3 | run a2/connection:a2; complete 2",
-  "m-goes-on-3=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x3; complete 1; complete 1",
-  "m-goes-on-2=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x2; complete 1; complete 1",
-  "m-goes-on-1=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x1; complete 1; complete 1",
+  "m-goes-on=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x3; complete 1; complete 1",
+  "m-goes-on-again=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x2; complete 1; complete 1",
+  "m-handed-back=run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x3; complete 1; complete 1",
+  "m-taken-over=0,0,1,5 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3200x1; complete 1; complete 1",
   "m-went-on=0,1,0,0 | ",
   "m-own=1,0,1,8 | update l-a 3300x1; run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; run gone/connection:gone; complete 1; complete 1; complete 0",
-  "m-later=1,0,0,1 | update l-a 3400x1",
+  "p-waits=reset,replayed,recovery waits",
+  "p-waits-incumbent=channel-catalog-publication-facts has not applied catalog.catalog-item.category-assigned it yet.",
+  "p-goes-on=replayed,recovery waits",
+  "p-goes-on-incumbent=channel-catalog-publication-facts has not applied catalog.catalog-item.category-assigned it yet.",
+  "p-sent=run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3300x2; complete 1; complete 1",
+  "p-completes=completed",
+  "p-completes-incumbent=completed",
+  "p-after=0,0,0,0 | ",
+  "m-later=1,0,0,1 | update l-a 3400x2",
   "m-stopped=2,0,0,2 blocked 1,0,0,0 | publish l-lane 500x2; publish l-lane 500x2",
   "m-stopped-goes-on=0,0,1,5 blocked 1,0,0,0 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3500x2; complete 1; complete 1",
   "m-stopped-goes-on-again=0,0,1,5 blocked 1,0,0,0 | run a/inventory-item:item-l-a; run a2/inventory-item:item-l-a; update l-a 3500x1; complete 1; complete 1",
