@@ -398,10 +398,9 @@ describe("connector SKU reads", () => {
     expect(orders).toHaveProperty("history");
     expect(orders).not.toHaveProperty("marketEvidence");
     // An older connector can't say which of its orders are new, so all of them go first.
+    const { newOrders: _newOrders, ...withoutNewOrders } = all;
     const older = harness({ granted: true, market: true, priceTurn: true });
-    expect(
-      await older.services.claim(older.input, { ...all, newOrders: undefined }, older.identify, true),
-    ).toHaveProperty("history");
+    expect(await older.services.claim(older.input, withoutNewOrders, older.identify, true)).toHaveProperty("history");
     expect(claimMarket).not.toHaveBeenCalled();
 
     // No card is due: the import goes on, and the cards are looked up once.

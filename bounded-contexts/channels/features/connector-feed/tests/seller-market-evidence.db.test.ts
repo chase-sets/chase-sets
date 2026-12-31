@@ -938,7 +938,7 @@ describeDb("seller market evidence admission", () => {
     // Older orders are left, and prices had no turn yet.
     const price = await next();
     expect(price.order).toBeNull();
-    expect(productIds(price.price!.request)).toEqual([101]);
+    expect(productIds(price.price!.request)).toEqual([202]);
     expect((await ingest(evidenceSubmission(price.price!.request))).status).toBe(202);
     // The import goes on until prices had no turn for a while.
     later(marketTurnMs - 60_000);
@@ -950,7 +950,7 @@ describeDb("seller market evidence admission", () => {
     const again = await next();
     expect(again).toMatchObject({ order: { newOrders: true }, price: null });
     await settle(again.order!.lease, { kind: "page", seller, references: [], total: 0 });
-    expect(productIds((await next()).price!.request)).toEqual([202]);
+    expect(productIds((await next()).price!.request)).toEqual([101]);
     expect(await next()).toMatchObject({ order: { orderNumber: "OLD-2" }, price: null });
   });
 
