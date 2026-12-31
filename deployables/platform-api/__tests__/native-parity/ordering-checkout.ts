@@ -1,8 +1,9 @@
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { strike } from "./collections-failures";
-import type { Answer, Ask } from "./compare";
+import { Comparison, type Answer, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
+import { startTypeScriptApi } from "./hosts";
 import * as held from "./identity-attempts";
 import { buyer, checkouts, offer, orders, product, sellers, type Thing } from "./ordering-checkout-fixtures";
 import { postage } from "./ordering-reads";
@@ -699,6 +700,39 @@ export async function races(bench: Bench) {
       await compare.same(`${name}, ${n} after all`, answers[n]!.status, ask(n));
     await align(bench);
   }
+}
+
+/** Nobody checks out before launch, or learns what it would come to, whatever is asked. */
+export async function closed(bench: Bench) {
+  const { databases } = bench;
+  const api = await startTypeScriptApi(databases.urls.typescript, false, false, undefined, false, true);
+  try {
+    await bench.restart({ CHASE_SETS_CHECKOUT_CLOSED: "true" });
+    const { port } = bench.native();
+    const ports = { typescript: { front: api.port, back: api.port }, native: { front: port, back: port } };
+    const shut = { ...bench, compare: new Comparison(() => ports, false) };
+    const asked = body(701, [locked("plain")]);
+    const large = body(701, [locked("plain")], { more: "x".repeat(3_000_000) });
+    for (const path of [previewPath, confirmPath]) {
+      await everyCaller(shut, "a caller", [["POST", path, 503, { body: asked }]]);
+      for (const [name, what] of [
+        ["no body", ""],
+        ["no JSON", "{"],
+        ["null", "null"],
+        ["nothing in it", {}],
+        ["a large body", large],
+      ] as const)
+        await shut.compare.same(`${path} with ${name}`, 503, post(shut, path, what));
+      await shut.compare.same(`${path} by nobody`, 401, post(shut, path, large, "nobody"));
+    }
+    shut.compare.settle();
+    must(bench, "what is left of one that was refused", await left(bench, 701), "");
+  } finally {
+    await api.close();
+    await bench.restart();
+  }
+  await bench.compare.same("the same once it is open", 201, post(bench, confirmPath, body(701, [locked("plain")])));
+  await align(bench);
 }
 
 /** All that is stored is the same, and nothing private is in what the native host tells others. */
