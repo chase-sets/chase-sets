@@ -2481,7 +2481,7 @@ fn labels_are_voided_as_the_incumbent_does() {
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 11] = [
+const LEFT: [&str; 5] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-postage/labels",
     "POST /api/marketplace/operations/return-intake/evidence",

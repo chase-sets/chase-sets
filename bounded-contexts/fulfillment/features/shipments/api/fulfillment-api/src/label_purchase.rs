@@ -4,10 +4,7 @@
 //! log.
 
 use crate::{
-    batches::{
-        CONFIRMED, CONFIRMED_ANOTHER, CONFIRMED_IN_PARTS, CONFIRMED_PART, PREFIX, batch_id,
-        label_key,
-    },
+    batches::{CONFIRMED, CONFIRMED_ANOTHER, CONFIRMED_IN_PARTS, CONFIRMED_PART, PREFIX, batch_id},
     channel_labels::{Another, BUYS, First, Purchase, TAKEN},
     label_operations::Claim,
     label_orders::{Order, known},
