@@ -5,7 +5,8 @@
 //! also the person, was made by an operator, and says nothing about who they are.
 
 use crate::{
-    owners::{Contact, Invalid, Kind, Owner, Told, User},
+    commands::Told,
+    owners::{Contact, Invalid, Kind, Owner, User},
     switched_off::SYSTEM,
     user_commands::VERIFIED,
 };
