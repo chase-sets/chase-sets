@@ -16,7 +16,7 @@ describe("the native host's telemetry", () => {
         OTEL_TRACES_SAMPLER_ARG: "0.1",
         NODE_ENV: "production",
         DEPLOYMENT_ENVIRONMENT: "staging",
-        DATABASE_URL: "postgresql://not-for-the-host",
+        CATALOG_DATABASE_URL: "postgresql://not-for-the-host",
       }),
     ).toEqual({
       ...collector,
