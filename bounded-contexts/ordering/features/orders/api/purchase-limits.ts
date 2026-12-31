@@ -3,7 +3,6 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { OrderingDomainError, type OrderSourceType } from "../domain/common";
 import type { MarketplaceSupplyCandidate } from "../domain/policies";
 import { getOrderingSupplyCandidateByListingId } from "../integrations/supply/supply-queries";
-import { lockOpenEvidenceWindowSource } from "./evidence-window-source-release";
 
 type PurchaseLimitCheckoutPlan = Readonly<{
   orderDrafts: readonly Readonly<{
@@ -190,7 +189,6 @@ export async function claimPlanPurchaseLimitUsage(
   db: PgTransactionalPool,
   buyerAccountId: string,
   plan: PurchaseLimitCheckoutPlan,
-  governed = false,
   lockSource?: (client: PgQueryable) => Promise<void>,
   ownHoldIds: readonly string[] = [],
 ) {
@@ -212,9 +210,6 @@ export async function claimPlanPurchaseLimitUsage(
 
   await withPgTransaction(db, async (client) => {
     await lockSource?.(client);
-    if (governed && !(await lockOpenEvidenceWindowSource(client, { sourceType, sourceReferenceId, buyerAccountId }))) {
-      throw new OrderingDomainError("Evidence window source binding is missing.");
-    }
     // Every checkout takes usage locks in the same order, including reversed plans.
     for (const [listingId, quantity] of [...quantities.entries()].sort(([a], [b]) => a.localeCompare(b))) {
       const candidate = await getOrderingSupplyCandidateByListingId(client, listingId, { ownHoldIds });

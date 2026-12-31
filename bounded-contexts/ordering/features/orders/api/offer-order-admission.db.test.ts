@@ -223,7 +223,6 @@ describeDb("open order places reserved for Offers being accepted", () => {
         db,
         [{ sellerAccountId: seller, orderIds: ["ord_one"], mayExceedCap: true, offerSourceIds: ["off_one"] }],
         undefined,
-        undefined,
         cleared === "while its Order is being created"
           ? async (client) => {
               await client.query("UPDATE ordering_seller_order_capacity_inputs SET max_open_orders = NULL");

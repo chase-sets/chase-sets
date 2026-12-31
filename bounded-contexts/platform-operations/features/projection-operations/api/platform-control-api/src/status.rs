@@ -61,8 +61,16 @@ const EXPIRED_MS: i64 = 10 * ACTIVE_MS;
 const WINDOW_MS: i64 = 7 * 24 * 60 * ACTIVE_MS;
 const EXPIRED_AT_MOST: i64 = 100;
 
-/// All of it. What the workers said lately of a group goes before what this process last read.
-pub async fn overview(control: &Pool, groups: &Groups) -> Result<Value, Failed> {
+/// The state of all groups, where it is from, and what is stuck.
+pub struct Blocked {
+    pub told: Vec<Value>,
+    pub source: &'static str,
+    pub stuck: Vec<Value>,
+}
+
+/// `loadBlockedProjectionState`. What the workers said lately of a group goes before what this process
+/// last read.
+pub async fn blocked(control: &Pool, groups: &Groups) -> Result<Blocked, Failed> {
     let snapshots = all(&mut control.session().await?, SNAPSHOTS, &[]).await?;
     let (told, source) = overlaid(&groups.held(), &snapshots, clock());
     let mut stuck = Vec::new();
@@ -83,6 +91,20 @@ pub async fn overview(control: &Pool, groups: &Groups) -> Result<Value, Failed> 
             }
         }
     }
+    Ok(Blocked {
+        told,
+        source,
+        stuck,
+    })
+}
+
+/// All of it.
+pub async fn overview(control: &Pool, groups: &Groups) -> Result<Value, Failed> {
+    let Blocked {
+        told,
+        source,
+        stuck,
+    } = blocked(control, groups).await?;
     let mut db = control.session().await?;
     let (workers, history) = workers(&mut db).await?;
     let runners = all(&mut db, RUNNERS, &[]).await?;
