@@ -124,9 +124,9 @@ export async function failures(bench: Bench) {
     client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [stream(quiet)]),
   );
   await resume(bench, quiet);
-  // The TypeScript API fails at a connection somebody else has just changed, and the native host looks again.
+  // Both look again at a connection somebody else has just changed.
   const seen = await version(bench, quiet);
-  await behind("a pause behind another", { typescript: 500, native: 200 }, (client, side) =>
+  await behind("a pause behind another", { typescript: 200, native: 200 }, (client, side) =>
     createPostgresEventStore({ pool: databases.on(side, context) }).appendToStreamsInTransaction(client, [
       event(quiet, "paused", seen),
     ]),

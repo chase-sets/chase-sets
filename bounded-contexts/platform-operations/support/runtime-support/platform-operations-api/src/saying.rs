@@ -75,6 +75,9 @@ pub const LONG_NOTE: &str = "Operator note must be 2000 characters or fewer.";
 /// Somebody else changed the feedback since it was read.
 pub const BEHIND: &str = "Expected stream version does not match current version.";
 pub const UNREADABLE: &str = "The request body could not be read.";
+pub const UNSETTLED: &str = "order-refund-unknown";
+pub const TRY_AGAIN: &str =
+    "We're still working out what was paid for this order. Try again in a minute.";
 pub const HOLDS_NULL: &str = "A text must not hold a null character.";
 
 /// Why a change was not made.
@@ -82,6 +85,10 @@ pub const HOLDS_NULL: &str = "A text must not hold a null character.";
 pub enum Stop {
     /// It cannot be, and this is what the caller is told.
     Refused(&'static str),
+    /// The same, in words that name an amount.
+    Told(String),
+    /// What was paid for an order is not known yet, so no refund of it can be worked out.
+    Unsettled,
     /// It names who says it, which only the session does.
     NotYours,
     /// Another writer was first.
@@ -103,6 +110,12 @@ pub fn answered(told: Result<Answer, Stop>) -> Result<Answer, Failed> {
             "validation_failed",
             message,
         )),
+        Err(Stop::Told(message)) => Ok(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "validation_failed",
+            &message,
+        )),
+        Err(Stop::Unsettled) => Ok(Answer::error(StatusCode::CONFLICT, UNSETTLED, TRY_AGAIN)),
         Err(Stop::NotYours) => Ok(Answer::error(
             StatusCode::FORBIDDEN,
             "authorization_forbidden",
@@ -179,7 +192,11 @@ fn text(body: &Value, name: &str) -> Result<String, Stop> {
 }
 
 /// One of a few words.
-fn one_of(known: &[&'static str], text: &str, message: &'static str) -> Result<&'static str, Stop> {
+pub fn one_of(
+    known: &[&'static str],
+    text: &str,
+    message: &'static str,
+) -> Result<&'static str, Stop> {
     let text = js::trim(text);
     let known = known.iter().find(|known| **known == text);
     known.copied().ok_or(Stop::Refused(message))

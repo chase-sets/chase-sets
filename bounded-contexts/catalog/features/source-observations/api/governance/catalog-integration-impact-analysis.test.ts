@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildCatalogLifecycleImpactReadModel,
   buildCatalogReplayReapplyImpactReadModel,
-  type CatalogIntegrationImpactJobSample,
 } from "./catalog-integration-impact-analysis";
+import type { ProfileLifecycleBlockingJobs } from "../../read-model/profile-lifecycle-blocking-jobs";
 import type { CatalogAdminProfileVersionPointer } from "../admin/admin-control-plane-read-model-contracts";
 
 const profile: CatalogAdminProfileVersionPointer = {
@@ -19,13 +19,19 @@ const profile: CatalogAdminProfileVersionPointer = {
   sourceMappingFingerprint: null,
 };
 
-const activeJob: CatalogIntegrationImpactJobSample = {
-  jobId: "job_active",
-  jobKind: "integration",
-  action: "reapply",
-  status: "running",
-  providerKey: "tcgdex",
-  profileVersion: "v1",
+// Three jobs overlap, and the caller started one of them.
+const activeJobs: ProfileLifecycleBlockingJobs = {
+  count: 3,
+  jobs: [
+    {
+      jobId: "job_active",
+      jobKind: "integration",
+      action: "reapply",
+      status: "running",
+      providerKey: "tcgdex",
+      profileVersion: "v1",
+    },
+  ],
 };
 
 describe("catalog integration impact analysis", () => {
@@ -34,7 +40,7 @@ describe("catalog integration impact analysis", () => {
       generatedAt: "2026-06-08T00:00:00.000Z",
       unitKey: "tcgdex:pokemon:single-card:source-observation-import",
       profile,
-      activeJobs: [activeJob],
+      activeJobs,
       impact: {
         matchedObservations: 12,
         eligibleObservations: 7,
@@ -61,7 +67,8 @@ describe("catalog integration impact analysis", () => {
       blockedObservations: 5,
       impactedCatalogItemCount: 3,
       externalReferenceCount: 4,
-      activeJobCount: 1,
+      activeJobCount: 3,
+      activeJobSamples: activeJobs.jobs,
     });
     expect(model.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
       "reapply-scope-ineligible-observations",
@@ -101,7 +108,7 @@ describe("catalog integration impact analysis", () => {
       unitKey: "tcgdex:pokemon:single-card:source-observation-import",
       profile,
       operation: "rollback",
-      activeJobs: [activeJob],
+      activeJobs,
       impact: {
         referencedObservationCount: 0,
         sourceProfileReferenceCount: 0,
@@ -115,7 +122,7 @@ describe("catalog integration impact analysis", () => {
     });
 
     expect(model.allowed).toBe(false);
-    expect(model.impactedJobCount).toBe(1);
+    expect(model.impactedJobCount).toBe(3);
     expect(model.blockers[0]?.code).toBe("profile-lifecycle-active-jobs");
   });
 });
