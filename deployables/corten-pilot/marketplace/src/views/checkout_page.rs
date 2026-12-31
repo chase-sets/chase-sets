@@ -294,14 +294,22 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         }
                         if screen.ambiguous {
                             <section class={Callout::WARNING} aria-labelledby="checkout-confirmation-result">
-                                <h2 class={Strong} id="checkout-confirmation-result">{t.page_confirmation_ambiguous_title()}</h2>
-                                <p role="status">{t.page_confirmation_ambiguous_description()}</p>
+                                <h2 class={Strong} id="checkout-confirmation-result">
+                                    {screen.held.map_or(t.page_confirmation_ambiguous_title(), |held| held.title(p))}
+                                </h2>
+                                <p role="status">
+                                    {screen.held.map_or(t.page_confirmation_ambiguous_description(), |held| held.text(p))}
+                                </p>
                                 <p>
                                     <a
                                         class={outline()}
                                         href={url::BuyCheckout { id: &screen.session.session_id, place: Place::default() }}
                                     >
-                                        {t.page_confirmation_ambiguous_refresh()}
+                                        {if screen.held.is_some() {
+                                            p.checkout_payment_check()
+                                        } else {
+                                            t.page_confirmation_ambiguous_refresh()
+                                        }}
                                     </a>
                                 </p>
                             </section>

@@ -327,29 +327,85 @@ pub(crate) fn refused_access(error: &crate::api::ApiError) -> bool {
     matches!(error.status(), Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN))
 }
 
-/// When the buyer must pay by, from Ordering. A slow or failed read never holds the payment back:
-/// the page is drawn without the time.
-async fn deadline(config: &Shared, headers: &HeaderMap, payment: &AccountPayment) -> Option<String> {
-    if !awaits_buyer(payment) {
-        return None;
+/// Why no other payment can start for an order now. Both are refusals of Payments whose own words
+/// are not for a buyer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Payments sent a payment to the provider and has no answer yet. It may be the one this
+    /// request sent, so nobody can say that nothing was charged.
+    Checking,
+    /// The order has another payment, so this request sent nothing.
+    Already,
+}
+
+impl Held {
+    pub fn of(error: &crate::api::ApiError) -> Option<Self> {
+        match error.code()? {
+            "payment_creation_in_progress" | "payment_start_ambiguous" => Some(Held::Checking),
+            "active_payment_exists_for_order_set" => Some(Held::Already),
+            _ => None,
+        }
     }
+
+    pub fn title(self, p: Pilot) -> &'static str {
+        match self {
+            Held::Checking => p.checkout_payment_checking_title(),
+            Held::Already => p.checkout_payment_already_title(),
+        }
+    }
+
+    pub fn text(self, p: Pilot) -> &'static str {
+        match self {
+            Held::Checking => p.checkout_payment_checking(),
+            Held::Already => p.checkout_payment_already(),
+        }
+    }
+}
+
+/// What to tell a buyer whose payment was refused, when Payments' own words are not for buyers.
+pub(crate) fn refusal_words(p: Pilot, error: &crate::api::ApiError) -> Option<&'static str> {
+    match Held::of(error) {
+        Some(held) => Some(held.text(p)),
+        None => (error.code() == Some("payment_creation_rejected")).then(|| p.checkout_payment_not_made()),
+    }
+}
+
+/// The buyer's orders `ids` from Ordering, all of them or none. A slow or failed read never holds a
+/// payment page back: it is drawn without what they say.
+async fn buyer_orders(config: &Shared, headers: &HeaderMap, ids: &[String]) -> Option<Vec<OrderDetail>> {
     let caller = config.platform.caller(headers, config.proto, None);
     let caller = &caller;
-    let orders = futures_util::stream::iter(payment.order_ids.clone())
+    let orders = futures_util::stream::iter(ids.to_vec())
         .map(|id| async move { caller.order(Side::Buyer, &id).await })
         .buffer_unordered(ORDERS_AT_ONCE)
         .try_collect::<Vec<_>>();
     match tokio::time::timeout(DEADLINE_WAIT, orders).await {
-        Ok(Ok(orders)) => earliest_deadline(payment, &orders, SystemTime::now()),
+        Ok(Ok(orders)) => Some(orders),
         Ok(Err(error)) => {
-            tracing::warn!("a payment's deadline could not be read: {error}");
+            tracing::warn!("a payment's orders could not be read: {error}");
             None
         }
         Err(_) => {
-            tracing::warn!("a payment's deadline took too long to read");
+            tracing::warn!("a payment's orders took too long to read");
             None
         }
     }
+}
+
+/// The unfinished payment that one of the orders `ids` names.
+pub(crate) async fn unfinished(config: &Shared, headers: &HeaderMap, ids: &[String]) -> Option<String> {
+    let orders = buyer_orders(config, headers, ids).await?;
+    let waits = |order: &OrderDetail| order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved");
+    orders.into_iter().filter(waits).find_map(|order| order.payment_id)
+}
+
+/// When the buyer must pay by, from Ordering.
+async fn deadline(config: &Shared, headers: &HeaderMap, payment: &AccountPayment) -> Option<String> {
+    if !awaits_buyer(payment) {
+        return None;
+    }
+    let orders = buyer_orders(config, headers, &payment.order_ids).await?;
+    earliest_deadline(payment, &orders, SystemTime::now())
 }
 
 /// When the payment's dispute opened. Only its orders keep that, each of them the same time: the
@@ -618,7 +674,8 @@ pub(crate) async fn guest_write(
         Err(error) if refused_access(&error) => expired(&req, Some(&viewer)),
         Err(error) => {
             tracing::warn!("Retry payment was refused: {error}");
-            failed(error.refusal().unwrap_or(t.could_not_retry_this_payment()).to_owned()).await
+            let words = refusal_words(req.t(), &error).or(error.refusal());
+            failed(words.unwrap_or(t.could_not_retry_this_payment()).to_owned()).await
         }
     }
 }

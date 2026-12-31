@@ -7,7 +7,8 @@
 //! method's quote, and the purchases. Continue to payment posts the form to the page: Payments
 //! quotes the chosen method and wallet credit again and starts a payment at that quote, and the
 //! buyer goes on to the payment's page, read after the write. A refusal is the page again with
-//! Payments' words and the choices kept.
+//! Payments' words and the choices kept. When the orders already have a payment, the page says so in
+//! its own words and links to it, or to the purchase when the order does not name it.
 //!
 //! Marketplace computes the wallet's maximum from the total and balance it drew the page with,
 //! which the form carries; the pilot reads the orders and the wallet again when the form is posted,
@@ -43,7 +44,7 @@ use crate::{
     app::{ORDERS_MANAGE, Shared, read_failed, url},
     auth::{PaymentBuyer, Viewer},
     email_verification::{self, Purpose},
-    payment::Place,
+    payment::{Held, Place},
     text::{PaymentStartMsg, Pilot},
     views::{self, Layout},
 };
@@ -139,6 +140,8 @@ pub struct StartScreen {
     pub totals: Totals,
     pub chosen: StartForm,
     pub error: Option<String>,
+    /// Why the orders can start no payment now, and the page of the one they have when it is known.
+    pub held: Option<(Held, Option<String>)>,
     pub pending: bool,
     pub after_write: Option<String>,
 }
@@ -284,7 +287,7 @@ pub(crate) async fn page(
     };
     let chosen = StartForm { order_ids: ids.join(","), payment_method_category: "card".to_owned(), ..StartForm::default() };
     let after_write = receipt.as_ref().map(Receipt::param);
-    let mut screen = StartScreen { order_ids: ids, orders, wallet, quote, totals, chosen, error: None, pending, after_write };
+    let mut screen = StartScreen { order_ids: ids, orders, wallet, quote, totals, chosen, error: None, held: None, pending, after_write };
     screen.chosen.balance_credit_mode = if screen.wallet_usable() { "max" } else { "none" }.to_owned();
     draw(&req, &viewer, &screen, StatusCode::OK)
 }
@@ -373,6 +376,7 @@ pub(crate) async fn start(
         let started = caller.start_payment(&ids, credit.as_deref(), &method, &fingerprint, client).await;
         started.map(|started| Ok(Some(Some(started))))
     };
+    let mut held = None;
     let refusal = match started.await {
         Ok(Err(read)) => {
             tracing::warn!("Payments' quote for Continue to payment has an amount that is not money");
@@ -393,8 +397,14 @@ pub(crate) async fn start(
         Err(error) if receipt.is_some() && error.catching_up() => Some(t.wallet_catching_up().to_owned()),
         Err(error) => {
             tracing::warn!("Continue to payment was refused: {error}");
-            Some(error.refusal().unwrap_or(t.payment_could_not_be_started()).to_owned())
+            held = Held::of(&error);
+            let words = crate::payment::refusal_words(req.t(), &error).or(error.refusal());
+            held.is_none().then(|| words.unwrap_or(t.payment_could_not_be_started()).to_owned())
         }
+    };
+    let held = match held {
+        Some(held) => Some((held, crate::payment::unfinished(&config, &headers, &ids).await)),
+        None => None,
     };
     let chosen = StartForm { order_ids: ids.join(","), ..form };
     let after_write = receipt.as_ref().map(Receipt::param);
@@ -406,6 +416,7 @@ pub(crate) async fn start(
         totals,
         chosen,
         error: refusal,
+        held,
         pending: false,
         after_write,
     };
@@ -454,6 +465,7 @@ async fn accept_terms(
         totals,
         chosen,
         error: Some(t.terms_accept_failed().to_owned()),
+        held: None,
         pending: false,
         after_write: receipt.map(Receipt::param),
     };

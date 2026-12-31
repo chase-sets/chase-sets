@@ -22,6 +22,7 @@ use super::order_page::{display_reference, status_words};
 use crate::{
     api::{FeeQuote, PaymentOrder, Side},
     app::url,
+    payment::Held,
     payment_start::{StartForm, StartPlace, StartScreen, amount},
     text::{PaymentStartMsg, Pilot},
     views::on_public,
@@ -172,6 +173,18 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                     <p>{error}</p>
                 </div>
             }
+            if let Some((held, payment)) = &screen.held {
+                <div class={Callout::WARNING} role="alert">
+                    <p class={Strong}>{held.title(p)}</p>
+                    <p>
+                        {match (held, payment) {
+                            (Held::Already, Some(_)) => p.checkout_payment_already_open(),
+                            _ => held.text(p),
+                        }}
+                    </p>
+                    <p><Existing t={t} p={p} screen={screen} payment={payment.as_deref()} /></p>
+                </div>
+            }
             <form id={StartFormId} method="post" action={&action} class={Fields}>
                 <input type="hidden" name={f.order_ids} value={screen.order_ids.join(",")}>
                 <label class={Field}>
@@ -235,6 +248,20 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                 <button type="submit" class={(primary(), Wide, InCard)}>{t.continue_to_payment()}</button>
             </form>
         </section>
+    }
+}
+
+/// The way to the payment the orders already have: its page, else the purchase that waits for it.
+#[component(css = PaymentStartPage)]
+fn Existing<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScreen, payment: Option<&'a str>) -> impl Render {
+    html! {
+        if let Some(id) = payment {
+            <a class={outline()} href={url::BuyerPayment { id, place: Default::default() }}>{p.order_go_to_payment()}</a>
+        } else if let [id] = screen.order_ids.as_slice() {
+            <a class={outline()} href={url::Purchase { id, after: Default::default() }}>{t.open_purchase()}</a>
+        } else {
+            <a class={outline()} href={url::Purchases::default()}>{p.recorded_payment_purchases()}</a>
+        }
     }
 }
 
