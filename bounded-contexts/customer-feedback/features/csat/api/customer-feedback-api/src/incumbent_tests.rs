@@ -112,13 +112,13 @@ fn the_typescript_is_the_one_this_follows() {
             PRIVACY_ROUTES,
             "export function buildCustomerFeedbackPrivacyApi(",
             "",
-            0x4450_ccd5_c63a_680b,
+            0xb830_c3cf_96ea_3cfc,
         ),
         (
             PRIVACY_RUNTIME,
             "const retentionLeaseTtlMs =",
             "",
-            0x8fd4_4d80_9061_a227,
+            0xad26_aff6_f343_86ad,
         ),
         (
             PRIVACY,
@@ -136,13 +136,13 @@ fn the_typescript_is_the_one_this_follows() {
             INVITATION,
             "    case \"PlaceCsatResponsePrivacyHold\": {",
             "\n    default:",
-            0x36d0_6455_a0bf_3529,
+            0x55b0_6719_4f43_9f9b,
         ),
         (
             INVITATION,
             "    case \"customer-feedback.invitation.eligible\":",
             "\n    default:",
-            0x71e7_8b9f_edcb_a8ae,
+            0x2a1d_fbf5_12df_bf73,
         ),
         (
             INVITATION,

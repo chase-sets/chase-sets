@@ -107,6 +107,35 @@ export async function retained(bench: Bench) {
   await step("the run of that policy, later", 200, unread, [2, 0, 0, 2, 0, "completed"]);
 }
 
+/** Staff took a part of three of them away before. One key is what the retention itself once used. */
+export async function partly(bench: Bench) {
+  const { compare } = bench;
+  const parts = ["response-content", "direct-identifiers", "response-content"] as const;
+  for (const [n, scope] of parts.entries()) {
+    const { one } = await answered(bench, 400 * day);
+    await bench.sync();
+    const idempotencyKey = n === 2 ? `customer-feedback-privacy.v1:${one}` : "staff";
+    const body = { ...why, scope, idempotencyKey };
+    await compare.same(`${scope} is gone already, ${n}`, 200, post(bench, redactions(one), body));
+  }
+  await bench.sync();
+  const before = await stored(bench);
+  const step = async (name: string, mode: string, right: readonly unknown[]) => {
+    const { native } = await compare.same(name, 200, post(bench, runs, { mode }));
+    const told = () => {
+      const { scannedCount, redactedCount, heldCount, errorCount } = native.json<Run>();
+      return [scannedCount, redactedCount, heldCount, errorCount];
+    };
+    expected(bench, name, native, told, right);
+  };
+  await step("a look at what is left", "preview", [5, 0, 2, 0]);
+  await step("what is left goes", "execute", [5, 3, 2, 0]);
+  await step("what is left goes, before the pages know", "execute", [5, 3, 2, 0]);
+  compare.note("what was left", (await stored(bench)) === before + 3 ? null : "did not go once each");
+  await bench.sync();
+  await step("nothing is left", "execute", [2, 0, 2, 0]);
+}
+
 /** As many as one step may take, each with the longest answer there is. */
 export async function crowded(bench: Bench) {
   const comment = "é".repeat(2_000);

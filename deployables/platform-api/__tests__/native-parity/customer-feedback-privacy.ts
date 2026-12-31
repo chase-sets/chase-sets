@@ -400,7 +400,7 @@ export async function decided(bench: Bench) {
       if (isSynced) await bench.sync();
     };
     const redact = (scope: string, idempotencyKey: string) => ({ ...why, scope, idempotencyKey });
-    const active = "privacy_hold_active";
+    const [active, over, used] = ["privacy_hold_active", "privacy_hold_released", "idempotency_key_reused"];
     await change("a hold", 201, holds(one), { reason: " Legal-Case ", holdId: " h_1 " }, 1);
     await change("the same hold", 201, holds(one), { ...why, holdId: "h_1" }, 0);
     await change("a second hold", 409, holds(one), why, 0, active);
@@ -408,18 +408,24 @@ export async function decided(bench: Bench) {
     await change("the end of another hold", 409, release(one, "h_2"), why, 0, "privacy_hold_mismatch");
     await change("the end of the hold", 200, release(one, "h_1"), why, 1);
     await change("its end again", 200, release(one, "h_1"), why, 0);
+    await change("the hold that ended", 409, holds(one), { ...why, holdId: "h_1" }, 0, over);
     await change("a hold without a name", 201, holds(one), { ...why, holdId: [null, "", "  "][round] }, 1);
     const names = { typescript: await latest("typescript"), native: await latest("native") };
     compare.note("a hold without a name", names.native.startsWith("cfhold_") ? null : `is ${names.native}`);
     const ends = (side: Side) => post(bench, release(one, names[side]), why);
     await compare.same(`the end of a hold without a name, ${round}`, 200, ends);
+    if (isSynced) await bench.sync();
+    await change("a hold that ended before another", 409, holds(one), { ...why, holdId: "h_1" }, 0, over);
     if (round === 0) {
       await change("everything goes", 200, redactions(one), redact("all-sensitive", " k1 "), 1);
       await change("everything goes again", 200, redactions(one), redact("all-sensitive", "k2"), 0);
       await change("a part of what is gone", 200, redactions(one), redact("response-content", "k3"), 0);
+      await change("a part under the key of all", 200, redactions(one), redact("direct-identifiers", "k1"), 0);
     } else {
       await change("the words go", 200, redactions(one), redact("response-content", "k1"), 1);
       await change("the words go again", 200, redactions(one), redact("response-content", "k2"), 0);
+      for (const scope of ["direct-identifiers", "all-sensitive"])
+        await change(`${scope} under the key of the words`, 409, redactions(one), redact(scope, "k1"), 0, used);
       await change("who it was goes", 200, redactions(one), redact("direct-identifiers", "🐉".repeat(100)), 1);
       await change("what is left goes", 200, redactions(one), redact("all-sensitive", "k3"), 0);
     }

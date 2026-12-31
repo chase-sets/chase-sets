@@ -49,9 +49,12 @@ const START: &str = "INSERT INTO customer_feedback_retention_runs \
     ON CONFLICT (run_id) DO NOTHING";
 const CURSOR: &str = "SELECT cursor_invitation_id FROM customer_feedback_retention_runs \
     WHERE run_id = $1 AND policy_version = $2 AND mode = $3";
-const DUE: &str = "SELECT invitation_id, privacy_hold FROM customer_feedback_csat_invitations \
-    WHERE submitted_at < $1::timestamptz AND response_content_redacted_at IS NULL \
-        AND direct_identifiers_redacted_at IS NULL \
+const DUE: &str = "SELECT invitation_id, privacy_hold, \
+        response_content_redacted_at IS NOT NULL AS content_redacted, \
+        direct_identifiers_redacted_at IS NOT NULL AS identifiers_redacted \
+    FROM customer_feedback_csat_invitations \
+    WHERE submitted_at < $1::timestamptz \
+        AND (response_content_redacted_at IS NULL OR direct_identifiers_redacted_at IS NULL) \
         AND ($2::text IS NULL OR invitation_id > $2) \
     ORDER BY invitation_id ASC LIMIT $3";
 const COUNT: &str = "UPDATE customer_feedback_retention_runs \
@@ -186,11 +189,12 @@ async fn step(
         }
         let id = row["invitation_id"].as_str().ok_or_else(unread)?;
         lease.confirm().await?;
+        let scope = left(row);
         let redaction = Redaction {
-            scope: privacy::ALL,
+            scope,
             reason: "retention-schedule-elapsed".into(),
             actor: "customer-feedback-retention",
-            key: format!("{}:{id}", privacy::VERSION),
+            key: format!("{}:{id}:{scope}", privacy::VERSION),
             at: &maker.at,
         };
         match privacy::change(db, id, maker, |one| one.redact(&redaction)).await {
@@ -242,6 +246,19 @@ fn is_held(hold: &Value) -> bool {
     let is_none = matches!(hold, Value::Null | Value::Bool(false));
     !is_none && hold.get("releasedAt").is_none_or(Value::is_null)
 }
+
+/// What the page still has of a response, some of which staff may have taken away before.
+fn left(row: &Map<String, Value>) -> &'static str {
+    let is_gone = |part: &str| row[part] == true;
+    if is_gone("content_redacted") {
+        privacy::IDENTIFIERS
+    } else if is_gone("identifiers_redacted") {
+        privacy::CONTENT
+    } else {
+        privacy::ALL
+    }
+}
+
 fn text(value: &(dyn ToSql + Sync)) -> Param<'_> {
     (value, Type::TEXT)
 }
@@ -411,6 +428,18 @@ mod tests {
             let refusal = read(body.clone()).unwrap_err();
             assert_eq!(refusal.status, StatusCode::BAD_REQUEST);
             assert_eq!(refusal.body["error"]["code"], code, "{body}");
+        }
+    }
+
+    #[test]
+    fn only_what_is_left_is_taken_away() {
+        for (content, identifiers, scope) in [
+            (false, false, "all-sensitive"),
+            (true, false, "direct-identifiers"),
+            (false, true, "response-content"),
+        ] {
+            let row = json!({ "content_redacted": content, "identifiers_redacted": identifiers });
+            assert_eq!(left(row.as_object().unwrap()), scope);
         }
     }
 

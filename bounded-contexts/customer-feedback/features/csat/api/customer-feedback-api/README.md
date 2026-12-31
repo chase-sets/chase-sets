@@ -71,11 +71,13 @@ The host relays none. A test reads the TypeScript routes and fails when one is n
 2. What was redacted is not told from the moment its event is stored, whatever the page of the invitation still
    says. A redaction takes the comment (`response-content`), what leads to the person
    (`direct-identifiers`) or both (`all-sensitive`) from the pages. It stores an event, and the workers do the rest.
-3. A redaction needs a reason code and an `idempotencyKey` of up to 200 characters. One that was stored under the same
-   key, or whose scope is gone already, is answered with 200 and stores nothing.
+3. A redaction needs a reason code and an `idempotencyKey` of up to 200 characters. One whose scope is gone already is
+   answered with 200 and stores nothing, whatever its key. A key that took away less than what is asked now is 409
+   `idempotency_key_reused`.
 4. While a hold is active nothing of the response is redacted, by staff or by the retention: 409
-   `privacy_hold_active`. A response has one hold at a time. Placing the one it has again is 201 and releasing the
-   last one again is 200, and neither stores anything. Releasing another is 409 `privacy_hold_mismatch`.
+   `privacy_hold_active`. A response has one hold at a time. Placing the active one again is 201 and releasing the
+   last one again is 200, and neither stores anything. Releasing another is 409 `privacy_hold_mismatch`, and the id
+   of any hold that was released is not used again: 409 `privacy_hold_released`.
 5. What is decided comes from the invitation's own events, and is stored only if none came after them. Otherwise the
    answer is 409 `conflict`, and nothing was stored.
 6. The audit tells the newest 100 unless `limit` says otherwise, and 500 at most, of the views, the redactions and
@@ -85,7 +87,7 @@ One step of the retention looks at up to `batchLimit` responses, 100 unless aske
 
 1. It takes those submitted longer ago than `responseContentDays` of the policy
    `customer-feedback.retention-schedule` in force says, or 365 days without one, in the order of their ids.
-   `execute` redacts them, `preview` only counts them.
+   `execute` redacts what is left of each, `preview` only counts them.
 2. A run goes on where its last step ended. The answer is 202 while there may be more and 200 at the end. A run
    keeps its mode and its policy version; with another it is 409 `retention_run_mismatch`.
 3. Only one step runs at a time, whichever host has it: 409 `retention_already_running`. The right to it is a row

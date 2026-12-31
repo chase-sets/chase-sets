@@ -28,8 +28,8 @@ pub const AUDIT: &str = "customer-feedback.privacy.audit-feedback-privacy";
 
 pub const VERSION: &str = "customer-feedback-privacy.v1";
 pub const ALL: &str = "all-sensitive";
-const CONTENT: &str = "response-content";
-const IDENTIFIERS: &str = "direct-identifiers";
+pub const CONTENT: &str = "response-content";
+pub const IDENTIFIERS: &str = "direct-identifiers";
 
 const HELD: &str = "customer-feedback.response.privacy-hold-placed";
 const RELEASED: &str = "customer-feedback.response.privacy-hold-released";
@@ -319,11 +319,14 @@ fn missing() -> Answer {
 }
 
 fn active() -> Stop {
-    Stop::Refused(told(
-        StatusCode::CONFLICT,
+    conflict(
         "privacy_hold_active",
         "This response has an active hold. Release it first.",
-    ))
+    )
+}
+
+fn conflict(code: &str, message: &str) -> Stop {
+    Stop::Refused(told(StatusCode::CONFLICT, code, message))
 }
 
 /// Why there is no invitation.
@@ -395,6 +398,8 @@ pub struct Invitation {
     id: String,
     /// The last hold, with when it was released.
     hold: Option<Map<String, Value>>,
+    /// The ids of the holds that were released, which are not used again.
+    released: Vec<Value>,
     /// What was taken away, once for each time.
     scopes: Vec<Value>,
     keys: Vec<Value>,
@@ -435,6 +440,7 @@ impl Invitation {
                     invitation = Some(Self {
                         id: id.to_owned(),
                         hold: None,
+                        released: Vec::new(),
                         scopes: Vec::new(),
                         keys: Vec::new(),
                     });
@@ -459,7 +465,9 @@ impl Invitation {
                 self.hold = Some(hold);
             }
             RELEASED => {
-                let at = event.get("releasedAt").ok_or_else(unknown)?;
+                let told = |name: &str| event.get(name).ok_or_else(unknown);
+                let (id, at) = (told("holdId")?, told("releasedAt")?);
+                self.released.push(id.clone());
                 if let Some(hold) = &mut self.hold {
                     hold.insert("releasedAt".into(), at.clone());
                 }
@@ -504,11 +512,15 @@ impl Invitation {
 
     /// `PlaceCsatResponsePrivacyHold`
     fn hold(&self, id: &str, reason: &str, maker: &Maker) -> Result<Vec<NewEvent>, Stop> {
-        if self.known(id).is_some() {
-            return Ok(Vec::new());
-        }
         if self.is_held() {
-            return Err(active());
+            let is_same = self.known(id).is_some();
+            return is_same.then(Vec::new).ok_or_else(active);
+        }
+        if self.released.iter().any(|released| released == id) {
+            return Err(conflict(
+                "privacy_hold_released",
+                "That hold was already released. Use a new hold ID to hold this response again.",
+            ));
         }
         let own = json!({
             "holdId": id, "reason": reason, "actorId": maker.actor(), "placedAt": maker.at,
@@ -519,11 +531,10 @@ impl Invitation {
     /// `ReleaseCsatResponsePrivacyHold`
     fn release(&self, id: &str, reason: &str, maker: &Maker) -> Result<Vec<NewEvent>, Stop> {
         let hold = self.known(id).ok_or_else(|| {
-            Stop::Refused(told(
-                StatusCode::CONFLICT,
+            conflict(
                 "privacy_hold_mismatch",
                 "That isn't the hold on this response. Check it and try again.",
-            ))
+            )
         })?;
         if !is_active(hold) {
             return Ok(Vec::new());
@@ -536,8 +547,14 @@ impl Invitation {
 
     /// `RedactCsatResponse`
     pub fn redact(&self, asked: &Redaction<'_>) -> Result<Vec<NewEvent>, Stop> {
-        if self.keys.iter().any(|key| *key == *asked.key) || self.is_gone(asked.scope) {
+        if self.is_gone(asked.scope) {
             return Ok(Vec::new());
+        }
+        if self.keys.iter().any(|key| *key == *asked.key) {
+            return Err(conflict(
+                "idempotency_key_reused",
+                "That key was used to redact another part of this response. Use a new key.",
+            ));
         }
         if self.is_held() {
             return Err(active());
@@ -671,8 +688,17 @@ mod tests {
         assert_eq!(free.held()["hold"]["releasedAt"], AT);
         assert_eq!(free.held()["hold"]["reason"], "legal-case");
         assert_eq!(free.release("h1", "done", &maker).unwrap().len(), 0);
-        assert_eq!(free.hold("h1", "again", &maker).unwrap().len(), 0);
-        assert!(with(free.clone(), free.hold("h2", "again", &maker)).is_held());
+        let again = with(free.clone(), free.hold("h2", "again", &maker));
+        assert_eq!(again.hold("h2", "more", &maker).unwrap().len(), 0);
+        assert_eq!(
+            code(again.hold("h1", "more", &maker)),
+            "privacy_hold_active"
+        );
+        let both = with(again.clone(), again.release("h2", "done", &maker));
+        for (one, id) in [(&free, "h1"), (&both, "h1"), (&both, "h2")] {
+            let refused = code(one.hold(id, "again", &maker));
+            assert_eq!(refused, "privacy_hold_released");
+        }
         assert_eq!(free.redact(&redaction(ALL, "k")).unwrap().len(), 1);
     }
 
@@ -691,16 +717,23 @@ mod tests {
         });
         assert_eq!(first[0].payload, wanted);
         let half = with(opened(), opened().redact(&redaction(CONTENT, "k1")));
-        for (scope, key) in [(CONTENT, "k2"), (ALL, "k1"), (IDENTIFIERS, "k1")] {
-            let more = half.redact(&redaction(scope, key)).unwrap();
-            assert_eq!(more.len(), 0, "{scope} {key}");
+        for key in ["k1", "k2"] {
+            let more = half.redact(&redaction(CONTENT, key)).unwrap();
+            assert_eq!(more.len(), 0, "{key}");
+        }
+        for scope in [ALL, IDENTIFIERS] {
+            let refused = code(half.redact(&redaction(scope, "k1")));
+            assert_eq!(refused, "idempotency_key_reused", "{scope}");
         }
         let both = with(half.clone(), half.redact(&redaction(IDENTIFIERS, "k2")));
         assert_eq!(both.scopes, [CONTENT, IDENTIFIERS]);
         assert_eq!(both.redact(&redaction(ALL, "k3")).unwrap().len(), 0);
         let all = with(half.clone(), half.redact(&redaction(ALL, "k2")));
         assert_eq!(all.scopes, [CONTENT, ALL]);
-        assert_eq!(all.redact(&redaction(IDENTIFIERS, "k3")).unwrap().len(), 0);
+        for key in ["k1", "k3"] {
+            let more = all.redact(&redaction(IDENTIFIERS, key)).unwrap();
+            assert_eq!(more.len(), 0, "{key}");
+        }
     }
 
     #[test]

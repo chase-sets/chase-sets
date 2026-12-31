@@ -38,6 +38,7 @@ describeParity(
     "every caller on every privacy route": async () => (await privacy()).callers,
     "holds and redactions": async () => (await privacy()).decided,
     "what is taken away after its time": async () => (await retention()).retained,
+    "what staff left of an answer": async () => (await retention()).partly,
     "one run of the retention at a time": async () => (await retention()).alone,
     "redactions that are cut short": async () => (await retention()).failures,
     "a full step of the retention": async () => (await retention()).crowded,
