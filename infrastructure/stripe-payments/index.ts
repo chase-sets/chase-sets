@@ -1801,7 +1801,7 @@ export function createStripePaymentProcessorGateway(
             body: toFormBody({
               customer: input.providerCustomerReference,
               usage: "off_session",
-              ...savedMethodTypes,
+              ...savedMethods,
               "metadata[account_id]": input.accountId,
               "metadata[setup_reference]": input.consentId,
               "metadata[saved_payment_consent_id]": input.consentId,
@@ -1834,7 +1834,8 @@ export function createStripePaymentProcessorGateway(
         {
           method: "POST",
           body: toFormBody({
-            ...hostedSetup,
+            mode: "setup",
+            ...savedMethods,
             customer: input.providerCustomerReference,
             currency: input.currencyCode,
             ui_mode: "hosted_page",
@@ -3008,15 +3009,11 @@ const disputeStatuses: ReadonlySet<string> = new Set([
   "charge_refunded",
 ]);
 
-// The ways to pay an account can save. Link stays readable because Checkout still takes it.
-const savedMethodTypes = {
+// The ways to pay an account can save. Link stays readable because Checkout still takes it. A bank account has to be
+// confirmed at once: a typed-in one waits days for small deposits, while the page says that saving takes seconds.
+const savedMethods = {
   "allowed_payment_method_types[0]": "card",
   "allowed_payment_method_types[1]": "us_bank_account",
-};
-// Stripe's own page reports its end once, so it only takes a bank account that is confirmed there and then.
-const hostedSetup = {
-  mode: "setup",
-  ...savedMethodTypes,
   "payment_method_options[us_bank_account][verification_method]": "instant",
 };
 
@@ -3030,15 +3027,15 @@ function methodToSave(
   return ["card", "us_bank_account", "link"].includes(method.type ?? "") ? mapSavedPaymentMethod(method) : null;
 }
 
-// A typed-in bank account is on its setup days before the small deposits confirm it. Stripe reports the end of the
-// setup, and only then is it a way to pay.
+// A bank account typed in before setups asked for one confirmed at once is on its setup days before the small deposits
+// confirm it. Stripe reports the end of the setup, and only then is it a way to pay.
 function setupFinished(setup: StripeSetupIntentResponse): boolean {
   return setup.status === "succeeded";
 }
 
 /**
  * An order holds stock while it waits for its money, so it only takes a bank account that is confirmed at once. A typed-in
- * account waits days for small deposits. Saving a bank account keeps both ways, because no order waits there.
+ * account waits days for small deposits.
  */
 function orderMethodOptions(
   input: Pick<CreateProcessorPaymentInput, "cardAuthentication" | "paymentMethodCategory">,

@@ -220,8 +220,8 @@ it("knows and documents every workflow that shares the release group", () => {
     else if (Object.values(jobs).some((job) => joins(job.concurrency))) jobOnly.push(name);
   }
   expect(whole.sort()).toEqual([...OPERATOR_RELEASE_WORKFLOWS].sort());
-  // Only one job of these joins the group, so a run's status does not say whether that job is waiting.
-  expect(jobOnly.sort()).toEqual(["discovery-suggestion-image-publish.yml", "platform-production-cluster-addons.yml"]);
+  // Only one of its jobs joins the group, so a run's status does not say whether that job is waiting.
+  expect(jobOnly).toEqual(["platform-production-cluster-addons.yml"]);
   const runbook = readFileSync(new URL("../docs/runbooks/release-process-evolution.md", import.meta.url), "utf8");
   const paragraph = runbook.slice(runbook.indexOf("**Queued recovery runs.**"));
   for (const name of [...whole, ...jobOnly]) expect(paragraph).toContain(`\`${name}\``);

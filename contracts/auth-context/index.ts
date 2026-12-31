@@ -861,8 +861,9 @@ export type OperatorAuthorityDecision =
 /**
  * Identity-owned port that decides whether an actor may use operator
  * capabilities. Implementations read the actor's Membership aggregate, never
- * a projection. Consumers treat a thrown error or an absent port as a
- * denial (`authority-unavailable`).
+ * a projection. Consumers treat a thrown error, an absent port, or an
+ * unreadable decision as an unavailable authority (`authority-unavailable`):
+ * that gives no access and must not revoke a stored grant.
  */
 export type OperatorAuthority = (actor: ResolvedActor) => Promise<OperatorAuthorityDecision>;
 

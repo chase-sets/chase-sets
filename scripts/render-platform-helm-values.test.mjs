@@ -934,7 +934,7 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with one of its own among them and eight after them.
+    // Staging lists production's groups in the same order, with one of its own among them and nineteen after them.
     const own = [
       "collision-case",
       "inventory-supply",
@@ -945,6 +945,17 @@ describe("render platform Helm values", () => {
       "order-webhook",
       "account-closure",
       "magic-link-email",
+      "refund-basis",
+      "cancel-refund",
+      "support-refund",
+      "hold-release",
+      "payment-source",
+      "funding-source",
+      "coverage-reserve",
+      "coverage-recover",
+      "sold-quantity",
+      "quantity-claims",
+      "desired-state",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
@@ -1078,8 +1089,11 @@ describe("render platform Helm values", () => {
       "job:catalog.authoring-bulk-jobs.lane-1",
       "marketplace.unlisted-stock-work",
       "channels-drift-reconciliation",
+      "job:inventory.import-batch-jobs.lane-1",
+      "channels-live-export-snapshots",
+      "retention-sweeps",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(47);
+    expect(new Set(doksStagingNativeJobs).size).toBe(50);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1101,9 +1115,9 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    // Only the dispatchers open a database no group does, Notifications', so handing back any other job leaves the
-    // groups' host as it was.
-    const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher"));
+    // Only the dispatchers and the retention sweeps open a database no group does, Notifications', so handing back any
+    // other job leaves the groups' host as it was.
+    const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher") && name !== "retention-sweeps");
     expect(hostContexts(picker, groups, others)).toEqual(hostContexts(picker, groups));
     const added = hostContexts(picker, groups, jobs).filter((name) => !hostContexts(picker, groups).includes(name));
     expect(added).toEqual(others.length < jobs.length ? ["notifications"] : []);

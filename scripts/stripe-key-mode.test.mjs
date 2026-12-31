@@ -29,7 +29,9 @@ const ROOTS = Object.freeze([
   ".github/workflows",
 ]);
 const EXPECTED_BASE_ROOT_COUNTS = Object.freeze([6, 0, 1, 0, 0, 15, 7]);
-const EXPECTED_CANDIDATE_ROOT_COUNTS = Object.freeze([6, 0, 1, 1, 0, 12, 4]);
+const EXPECTED_CANDIDATE_ROOT_COUNTS = Object.freeze([11, 0, 1, 1, 0, 12, 4]);
+/** The one table native code tells keys apart by. It cannot import this one, so a test below compares them. */
+const NATIVE_KEY_TABLE = "infrastructure/stripe-connect/native/src/keys.rs";
 const PLANNED_FOOTPRINT = Object.freeze(
   [
     ".github/workflows/platform-pr.yml",
@@ -209,6 +211,7 @@ function partitionErrors(candidates, classSKeys, nonPredicateKeys) {
     seen.add(identity);
     const isAuthority =
       candidate.path === "infrastructure/platform-runtime/config-schema.ts" ||
+      candidate.path === NATIVE_KEY_TABLE ||
       candidate.path === "scripts/stripe-key-mode.mjs";
     const arms = [isAuthority, classSKeys.has(key), nonPredicateKeys.has(key)].filter(Boolean).length;
     if (arms === 0) errors.push(`unclassified:${candidate.path}:${candidate.line}`);
@@ -512,15 +515,39 @@ describe("seven-root tracked inventory and closed partition", () => {
   const classSKeys = new Set(classS.map(candidateKey));
   const nonPredicateKeys = new Set(nonPredicates.map(candidateKey));
 
-  it("reproduces the 29-line baseline and exact 24-line D1/D2 candidate partition", () => {
+  it("reproduces the 29-line baseline and exact 29-line D1/D2 candidate partition", () => {
     expect(baseline.candidates).toHaveLength(29);
     expect(baseline.census.map((entry) => entry.candidates)).toEqual(EXPECTED_BASE_ROOT_COUNTS);
     expect(baseline.candidates.filter((entry) => entry.detectors.includes("D2"))).toEqual([]);
-    expect(candidate.candidates).toHaveLength(24);
+    expect(candidate.candidates).toHaveLength(29);
     expect(candidate.census.map((entry) => entry.candidates)).toEqual(EXPECTED_CANDIDATE_ROOT_COUNTS);
     expect(candidate.candidates.filter((entry) => entry.detectors.includes("D2"))).toEqual([]);
     expect(partitionErrors(candidate.candidates, classSKeys, nonPredicateKeys)).toEqual([]);
     console.info("Stripe detector census", { baseline: baseline.census, candidate: candidate.census });
+  });
+
+  it("gives native code the same prefixes for the same kinds of key", () => {
+    const source = readFileSync(path.join(REPOSITORY_ROOT, ...NATIVE_KEY_TABLE.split("/")), "utf8");
+    const mode = (isLive) => (isLive === "true" ? "live" : "test");
+    const server = [...source.matchAll(/\("([a-z_]+)", kind\((true|false), (true|false)\)\)/gu)].map(
+      ([, prefix, isLive, isRestricted]) => ({
+        family: "server",
+        prefix,
+        mode: mode(isLive),
+        keyClass: isRestricted === "true" ? "restricted" : "standard",
+      }),
+    );
+    const publishable = [...source.matchAll(/\("([a-z_]+)", (true|false)\)/gu)].map(([, prefix, isLive]) => ({
+      family: "publishable",
+      prefix,
+      mode: mode(isLive),
+      keyClass: "standard",
+    }));
+    expect([...server, ...publishable]).toEqual(STRIPE_KEY_CASES.filter(({ prefix }) => prefix !== ""));
+    // Every line the census finds in that file is one of these.
+    const lines = candidate.candidates.filter((entry) => entry.path === NATIVE_KEY_TABLE);
+    const told = lines.flatMap(({ text }) => [...text.matchAll(/"([a-z_]+)"/gu)].map(([, prefix]) => prefix));
+    expect(told).toEqual([...server, ...publishable].map(({ prefix }) => prefix));
   });
 
   it("binds all ten O/W baseline anchors to rows 4-10 and their shared consumers", () => {
