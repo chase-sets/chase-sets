@@ -720,6 +720,7 @@ describe.skipIf(!config)("the native waitlist runner before its first checkpoint
   function operations(source: PgTransactionalPool, native: PgTransactionalPool, control: PgTransactionalPool) {
     const store = createPostgresEventStore({ pool: source });
     return {
+      source,
       native,
       async signUp() {
         for (const id of ids)
@@ -856,6 +857,42 @@ describe.skipIf(!config)("the native waitlist runner before its first checkpoint
       });
     }, 600_000);
   });
+
+  it("ends a page at the event whose payload fills it, and goes on from there", async () => {
+    await open(async (fixture, probe) => {
+      await fixture.incumbentRebuilds();
+      await fixture.signUp();
+      // Positions 4 and 5: the last sign-up is recorded twice more.
+      await fixture.source.query(
+        `INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,metadata,occurred_at,recorded_at,performed_by_user_id,for_account_id)
+         SELECT 'evt_page_' || i, stream_id, stream_version + i, tenant_id, stream_context_name, stream_category, event_type,
+           jsonb_set(payload, '{role}', CASE i WHEN 1 THEN '"buy"'::jsonb ELSE '"both"'::jsonb END), metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id
+         FROM event_store_events, generate_series(1, 2) i WHERE stream_id = $1 ORDER BY i`,
+        ["public-presence.waitlist-signup-sig_c"],
+      );
+      // Two events in a row that each fill a page. The second is the first of its stream.
+      await fixture.source.query(
+        `UPDATE event_store_events SET payload = payload || jsonb_build_object('padding', repeat('x', 17000000))
+         WHERE stream_id = ANY($1::text[]) AND stream_version = 1`,
+        [["public-presence.waitlist-signup-sig_b", "public-presence.waitlist-signup-sig_c"]],
+      );
+      const passes = [];
+      for (let i = 0; i < 4; i++) {
+        passes.push(await probe());
+        expect(await fixture.state()).toMatchObject({ checkpoint: [2, 3, 5, 5][i] });
+      }
+      expect(passes).toEqual(["applied 2 2", "applied 3 1", "applied 5 2", "applied 5 0"]);
+      const native = await rows(fixture.native);
+      expect(native.map((r) => [r.signup_id, r.role])).toEqual([
+        ["sig_a", "sell"],
+        ["sig_b", "sell"],
+        ["sig_c", "both"],
+      ]);
+      await fixture.native.query("TRUNCATE public_presence_waitlist_signups");
+      await fixture.incumbentRebuilds();
+      expect(await rows(fixture.native)).toEqual(native);
+    });
+  }, 600_000);
 
   it("restarts a rebuild whose rows a database crash emptied", async () => {
     await open(async (fixture, probe) => {
