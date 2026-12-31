@@ -4,7 +4,7 @@
 //! host that serves them all; only a projection's own handler and the thin entry
 //! points are compiled per projection.
 use super::{Error, Handler, Projection, Terminals, steps::Steps};
-use crate::{Fact, Replay, recovery::Reset};
+use crate::{Fact, Replay, pass::Transactions, recovery::Reset};
 use std::{future::Future, pin::Pin};
 
 /// A future built where it is returned. An async body is otherwise compiled in
@@ -43,7 +43,8 @@ pub struct Member<'a> {
     pub(crate) unhandled: &'static [&'static str],
     pub(super) reaction: bool,
     pub(super) signals: bool,
-    pub(crate) asks: bool,
+    asks: bool,
+    pub(super) only_reads: bool,
     pub(crate) independent: bool,
     pub(super) terminals: Terminals,
     handlers: &'a dyn Handles,
@@ -59,9 +60,19 @@ impl<'a> Member<'a> {
             reaction: P::REACTION,
             signals: P::SIGNALS,
             asks: P::ASKS,
+            only_reads: P::ONLY_READS,
             independent: false,
             terminals: P::TERMINALS,
             handlers: projection,
+        }
+    }
+
+    /// Which events of a page this projection applies in one transaction.
+    pub(crate) fn transactions(&self) -> Transactions {
+        match (self.asks, self.only_reads) {
+            (true, _) => Transactions::Event,
+            (_, true) => Transactions::Output,
+            _ => Transactions::Page,
         }
     }
 

@@ -10,6 +10,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[path = "pass_tests.rs"]
 mod tests;
 
+/// Which events of a page share a transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Transactions {
+    /// All of them, unless the checkpoint stride is smaller than the page.
+    Page,
+    /// None: each has its own.
+    Event,
+    /// Those up to and including the next that appends something.
+    Output,
+}
+
 /// How a pass left its subscription.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Left {
@@ -46,7 +57,7 @@ pub(crate) async fn pass(
             config,
             member.stream_prefixes,
             member.unhandled,
-            member.asks,
+            member.transactions(),
             member.independent,
         ),
         t,
@@ -77,6 +88,7 @@ pub(crate) fn classify(config: &Replay, err: &Error) -> SubscriptionHandlerFailu
                 SubscriptionHandlerFailureKind::TransactionBudgetExceeded
             }
             Error::Overrun => SubscriptionHandlerFailureKind::OutOfTime,
+            Error::Waiting => SubscriptionHandlerFailureKind::Waiting,
             _ => SubscriptionHandlerFailureKind::Transient,
         },
         message: if matches!(err, Error::Handler) {
@@ -108,14 +120,15 @@ fn waits(ended: &ApplySubscriptionPageError<Error>) -> bool {
 /// stream_prefixes narrows the page as the incumbent's streamPrefixes do;
 /// unhandled types are read past without a claim, as the incumbent does. A
 /// page that fails for a passing reason is applied again in the same pass, one
-/// event at a time. A projection that `asks` starts with that, so it asks once.
-/// An event that waits ends the pass of an `independent` source without an error.
+/// event at a time. With `Transactions::Event` it starts with that, so a projection
+/// that asks something outside does so once. An event that waits ends the pass of an
+/// `independent` source without an error, and of any other with `Error::Waiting`.
 async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
-    (config, stream_prefixes, unhandled, asks, independent): (
+    (config, stream_prefixes, unhandled, transactions, independent): (
         Replay,
         &'static [&'static str],
         &'static [&'static str],
-        bool,
+        Transactions,
         bool,
     ),
     t: &mut T,
@@ -190,12 +203,19 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                 config.event_types.contains(&kind) && !unhandled.contains(&kind)
             };
             let failure = classifying(&config);
-            let applied = if asks {
-                page.apply_individually(t, settings, &mut clock, now, active, handled, failure)
-                    .await
-            } else {
-                page.apply_batched(t, settings, &mut clock, now, active, handled, failure)
-                    .await
+            let applied = match transactions {
+                Transactions::Page => {
+                    page.apply_batched(t, settings, &mut clock, now, active, handled, failure)
+                        .await
+                }
+                Transactions::Event => {
+                    page.apply_individually(t, settings, &mut clock, now, active, handled, failure)
+                        .await
+                }
+                Transactions::Output => {
+                    page.apply_to_outputs(t, settings, &mut clock, now, active, handled, failure)
+                        .await
+                }
             };
             match applied {
                 Ok(r) => {
@@ -208,7 +228,8 @@ async fn replay<T: SubscriptionBatchTarget<Fact, Error = Error>>(
                     let checkpoint = r.last_checkpointed_global_position;
                     Some((checkpoint, r.processed, first_chunk, Left::Moved))
                 }
-                Err(ended) if independent && waits(&ended) => None,
+                Err(ended) if waits(&ended) && independent => None,
+                Err(ended) if waits(&ended) => return Err(Error::Waiting),
                 Err(_) => return Err(Error::Database),
             }
         }
