@@ -492,17 +492,18 @@ export async function settingsBroken(bench: Bench) {
   );
   await align(bench);
   // Whoever is overtaken is told so, nothing of it is stored, and the same request can be sent again.
-  const [five, plan, gone] = [
+  const [five, plan, gone, home] = [
     () => post(bench, capacity, named({ maxOpenOrders: 5 })),
     () => post(bench, window, planned()),
     () => post(bench, leave, named({ reasonCategory: "travel" })),
+    () => post(bench, back, named()),
   ];
   for (const [name, stream, before, ask] of [
     ["a limit", streams.limit, five, post(bench, capacity, named({ maxOpenOrders: 6 }))],
     ["no limit", streams.limit, five, drop(bench, capacity)],
     ["time away", streams.away, plan, gone()],
-    ["a return", streams.away, gone, post(bench, back, named())],
-    ["a window", streams.away, plan, post(bench, window, planned({ startsAt: farther }))],
+    ["a return", streams.away, gone, home()],
+    ["a window", streams.away, home, plan()],
     ["no window", streams.away, plan, drop(bench, window)],
   ] as const) {
     await fresh(bench);
