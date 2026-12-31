@@ -8,7 +8,9 @@ use crate::{
     shipment::{Halt, Kind, Shipment, Sold},
 };
 use chase_sets_easypost::{Bought, EasyPost, Found, Refund, RefundStatus};
-use chase_sets_fulfillment_order_source_runner::{postgres::one_tenant, shipment::stream};
+use chase_sets_fulfillment_order_source_runner::{
+    payment_hold::HOLD, postgres::one_tenant, shipment::stream,
+};
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -372,6 +374,10 @@ async fn take<'a>(
         } else {
             let label = operation.label.as_deref();
             match shipment.takes(kind, &operation.request, label) {
+                // A void is not held: the seller may give a label back while the bank decides.
+                Ok(()) if kind == Kind::Purchase && is_disputed(handler, &shipment).await? => {
+                    refusal = Some(PAYMENT_DISPUTED);
+                }
                 Ok(()) => {}
                 Err(Halt::Refused(_)) => refusal = Some(NOT_TAKEN),
                 Err(Halt::Poisoned) => return stop(handler, of, Halt::Poisoned, MISMATCH).await,
@@ -403,6 +409,20 @@ async fn take<'a>(
             (true, None) => Next::Ask(claim),
         },
     )
+}
+
+/// Whether a dispute of its payment holds the shipment's order. A held order gets no label.
+async fn is_disputed(handler: &Handler<'_>, shipment: &Shipment) -> Result<bool, Error> {
+    let Some(order) = shipment.order() else {
+        return Ok(false);
+    };
+    let asked = handler.prepare(HOLD).await?;
+    let rows = handler.query(&asked, &[&order]).await?;
+    let [row] = &rows[..] else {
+        return Err(Error::State);
+    };
+    let hold: Option<&str> = row.try_get(0).map_err(|_| Error::State)?;
+    Ok(hold.is_some())
 }
 
 /// Claims the void of a label its shipment never used, unless nobody is to ask for it

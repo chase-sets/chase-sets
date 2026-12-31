@@ -32,6 +32,7 @@ const partyColumns = [
   "opened_at",
   "updated_at",
   "seller_response_due_at",
+  "seller_response_paused",
   "support_review_due_at",
   "seller_condition_attestation_due_at",
   "order_return_context",

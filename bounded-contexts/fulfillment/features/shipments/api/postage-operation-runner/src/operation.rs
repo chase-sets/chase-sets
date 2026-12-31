@@ -117,6 +117,7 @@ pub const REJECTED: &str = "provider-refund-rejected";
 /// Why a reservation is closed before it reaches the carrier.
 pub const ACCOUNT_CHANGED: &str = "postage-account-changed";
 pub const NOT_TAKEN: &str = "shipment-refuses-postage-operation";
+pub const PAYMENT_DISPUTED: &str = "payment-disputed";
 
 /// Why the void of an unused label is closed when its shipment has the label after all.
 pub const IN_USE: &str = "label-in-use";

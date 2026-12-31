@@ -135,6 +135,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // What the README says the job needs, and no more.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON fulfillment_postage_label_operations TO postage_operation_target_writer;
         GRANT SELECT,UPDATE ON fulfillment_shipment_tenant_resolutions TO postage_operation_target_writer;
+        GRANT SELECT ON fulfillment_payment_dispute_holds TO postage_operation_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO postage_operation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO postage_operation_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO postage_operation_target_writer`);
@@ -1103,6 +1104,31 @@ it.skipIf(!config)(
         await again("f-none");
         console.info("f: quarantine");
 
+        // A dispute of an order's payment holds it until the bank decides for the seller, so no label is bought for
+        // it. Its shipment is told nothing, and a label it has may still be given back.
+        const disputed = async (id: string, state: string, from: string | null, until: string | null) => {
+          for (const { db } of sides)
+            await db.query(
+              `INSERT INTO fulfillment_payment_dispute_holds
+                  (provider_dispute_id,payment_id,order_ids,state,amount,disputed_at,reported_at,ended_at)
+                VALUES ('dp_' || $1,'pay_' || $1,ARRAY['ord_elsewhere','ord_' || $1],$2,4.63,$3,$4,$5)`,
+              [id, state, from, at(6), until],
+            );
+        };
+        await buys("frozen");
+        await disputed("frozen", "open", at(5), null);
+        await buys("forfeit");
+        await disputed("forfeit", "lost", at(5), at(7));
+        await buys("inquired");
+        await disputed("inquired", "inquiry", null, null);
+        await buys("acquitted");
+        await disputed("acquitted", "won", at(5), at(7));
+        await gives("given-back");
+        await disputed("given-back", "open", at(5), null);
+        easypost.says({ ...sells("inquired"), ...sells("acquitted"), ...refund("given-back", "submitted") });
+        await again("n-disputed");
+        console.info("n: orders a payment dispute holds");
+
         // A claim that lapses while the carrier answers stores nothing. The outcome is unknown then.
         await buys("slow");
         await buys("slow-uninsured", { request: { insuranceAmount: "250" } });
@@ -1231,6 +1257,7 @@ const RECEIPTS: readonly string[] = [
   "m-again=ran 6 6 1 | 6 0 0 0 | eps_unheard, eps_unheard/refund | shp_unheard+label-voided unheard+effect-applied/invocation-outcome-unknown",
   "f-contradictions=ran 9 3 0 answerless:postage-operation-authority-mismatch odd:postage-operation-authority-mismatch unsaid:postage-operation-authority-mismatch stranger:postage-operation-authority-mismatch missing:postage-operation-authority-mismatch foreign:postage-operation-authority-mismatch | 9 0 6 0 |  | shp_answerless+quarantined shp_foreign+quarantined shp_missing+quarantined shp_odd+quarantined shp_stranger+quarantined shp_unsaid+quarantined",
   "f-none=ran 3 3 0 | 3 0 0 0 |  | ",
+  "n-disputed=ran 8 8 5 | 8 0 0 2 | new inquired, eps_inquired/buy, new acquitted, eps_acquitted/buy, eps_given-back/refund | shp_acquitted+label-attached shp_given-back+label-voided shp_inquired+label-attached acquitted+effect-applied forfeit+failed-safe/payment-disputed frozen+failed-safe/payment-disputed given-back+effect-applied inquired+effect-applied",
   "g-raced=ran 8 6 3 slow:answer-unrecorded slow-uninsured:answer-unrecorded | 8 0 0 1 | new slow, eps_slow/buy, new slow-uninsured, eps_slow-uninsured/buy, new raced, eps_raced/buy, eps_raced, new after, eps_after/buy, new locked, eps_locked/buy | shp_after+label-attached shp_locked+label-attached after+effect-applied locked+effect-applied raced+failed-safe/label-voided slow+invoking slow-uninsured+invoking unused:raced+effect-applied",
   "g-later=ran 6 4 1 slow:invocation-outcome-unknown slow-uninsured:invocation-outcome-unknown | 6 0 0 0 | new later, eps_later/buy | shp_later+label-attached later+effect-applied slow+ambiguous/invocation-outcome-unknown slow-uninsured+ambiguous/invocation-outcome-unknown",
   "g-found=ran 4 3 0 shp_slow-uninsured.slow-uninsured:label-uninsured | 4 0 0 1 | key_slow-uninsured, eps_slow-uninsured, eps_slow-uninsured/refund | shp_slow-uninsured+label-purchase-failed slow-uninsured+failed-safe/label-uninsured unused:slow-uninsured+effect-applied",

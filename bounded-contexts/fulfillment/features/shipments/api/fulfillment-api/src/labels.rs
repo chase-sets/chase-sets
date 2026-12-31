@@ -7,7 +7,7 @@
 
 use crate::{
     NAME, Row,
-    changes::{Stop, history, is_json},
+    changes::{Stop, history, is_free, is_json},
     label_operations::{Claim, Moved, New, Operation, Owner, provider_key},
     label_request::{Asked, Planned, Wanted, hash},
     recovery::{POISONED, are_of, attempt_stream, digest, has_gap, payload, receipt, said, stored},
@@ -29,11 +29,11 @@ use chase_sets_fulfillment_postage_operation_runner::{
     carrier::{self, Closed, Lost},
     operation::{
         ACCOUNT_CHANGED, AMBIGUOUS, APPLIED, BEFORE_BUYING, FAILED, INVOKING, Move, NOT_NEEDED,
-        NOT_PURCHASED, SUCCEEDED, UNINSURED, UNINSURED_CODE, UNINSURED_WORDS, UNKNOWN,
+        NOT_PURCHASED, PAYMENT_DISPUTED, SUCCEEDED, UNINSURED, UNINSURED_CODE, UNINSURED_WORDS,
+        UNKNOWN,
     },
     shipment::{Event, Halt, Kind, Shipment, Sold},
 };
-use http::StatusCode;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -78,6 +78,7 @@ const VOIDED_ELSEWHERE: &str = "We changed postage accounts after this label was
 const UNNEEDED: &str =
     "This shipment no longer needs the label from this purchase. You were not charged for it.";
 const UNSOLD: &str = "The carrier sold no label for this purchase. Start a new one.";
+const HELD: &str = "No label was bought, because the order's payment was disputed first. You can buy one if the dispute is won.";
 
 /// What is asked for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,7 +151,7 @@ pub async fn make(
             told["id"] = owner.subject.into();
             Answer::ok(told)
         }
-        Err(stop) => Answer::error(StatusCode::BAD_REQUEST, code, &stop.words()),
+        Err(stop) => stop.answer(code),
     })
 }
 
@@ -289,6 +290,7 @@ impl Maker<'_> {
         let prior = self.find().await?;
         if prior.is_none() {
             shipment.may_buy().map_err(stop)?;
+            is_free(self.db, shipment.order()).await?;
             // Read after the shipment: when this key made the step that let it take a label, that is
             // found here.
             self.is_new_key().await?;
@@ -873,6 +875,7 @@ fn unfinished(operation: &Operation, act: &str) -> Stop {
     match operation.why.as_deref() {
         Some(NOT_NEEDED) => return Stop::told(UNNEEDED),
         Some(UNINSURED) => return Stop::told(UNINSURED_WORDS),
+        Some(PAYMENT_DISPUTED) => return Stop::told(HELD),
         Some(ACCOUNT_CHANGED) if act == "void" => return Stop::told(VOIDED_ELSEWHERE),
         _ => {}
     }
@@ -914,6 +917,7 @@ mod tests {
             (SUCCEEDED, None, true, pending),
             (FAILED, Some(NOT_NEEDED), true, UNNEEDED),
             (FAILED, Some(UNINSURED), true, UNINSURED_WORDS),
+            (FAILED, Some(PAYMENT_DISPUTED), false, HELD),
             (FAILED, Some(BEFORE_BUYING), false, UNSOLD),
             (FAILED, Some(NOT_PURCHASED), true, UNSOLD),
             (FAILED, Some(ACCOUNT_CHANGED), false, unsent),

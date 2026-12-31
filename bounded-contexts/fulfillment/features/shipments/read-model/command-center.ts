@@ -14,7 +14,7 @@ import {
   type SellerAttentionSeverity,
   type SellerAttentionSourceId,
 } from "@chase-sets/seller-attention-queue";
-import type { PostageLabelStatus, ShipmentStatus } from "../domain/common";
+import type { PaymentHold, PostageLabelStatus, ShipmentStatus } from "../domain/common";
 import { resolveShipmentActionPlan, type ShipmentActionPlan } from "../domain/shipment-action";
 
 // The fulfillment source in the Seller Desk attention contract. Resolved from the shared
@@ -65,6 +65,7 @@ export type FulfillmentCommandCenterShipmentInput = Readonly<{
     shipment_status: string;
     detected_at: string;
   }>[];
+  payment_hold: PaymentHold | null;
 }>;
 
 export type FulfillmentCommandCenterItem = Readonly<{
@@ -88,6 +89,8 @@ export type FulfillmentCommandCenterItem = Readonly<{
   severity: SellerAttentionSeverity;
   observedAt: string;
   conflicts: FulfillmentCommandCenterShipmentInput["conflicts"];
+  // Set while a dispute of the payment keeps the seller from packing or shipping.
+  paymentHold: PaymentHold | null;
   // The context-aware action plan (primary next action + disclosed actions).
   plan: ShipmentActionPlan;
   // The shared Seller Desk attention item this shipment contributes to the queue,
@@ -170,7 +173,12 @@ function toCommandCenterItem(shipment: FulfillmentCommandCenterShipmentInput): F
   const labelStatus = shipment.label_status as PostageLabelStatus;
   const severity = severityForConflicts(conflicts) ?? severityForBucket(bucket);
   const observedAt = shipment.created_at;
-  const plan = resolveShipmentActionPlan({ status, labelStatus, conflicts });
+  const plan = resolveShipmentActionPlan({
+    status,
+    labelStatus,
+    conflicts,
+    paymentHold: shipment.payment_hold,
+  });
 
   return {
     shipmentId: shipment.shipment_id,
@@ -191,6 +199,7 @@ function toCommandCenterItem(shipment: FulfillmentCommandCenterShipmentInput): F
     severity,
     observedAt,
     conflicts,
+    paymentHold: shipment.payment_hold,
     plan,
     attention: buildSellerAttentionItem({
       source: FULFILLMENT_ATTENTION_SOURCE,
