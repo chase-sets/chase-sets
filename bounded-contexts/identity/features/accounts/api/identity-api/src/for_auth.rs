@@ -13,7 +13,7 @@ use crate::{
     guests, logins,
     owners::{self, Invitation, Owner, PROVABLE, User, event},
     registering,
-    user_commands::{BY_CODE, UNMADE, VERIFIED, sign_in_by},
+    user_commands::{BY_CODE, UNMADE, VERIFIED, let_in_by, no_passkey_left},
 };
 pub use crate::{
     accepting::{Attempt, Authority, Person, fingerprint},
@@ -71,24 +71,35 @@ impl<'a> ForAuth<'a> {
         Self { commands }
     }
 
-    /// `enablePasswordCredentialForAuth`: that they sign in with a password, and Auth's id of it.
-    pub async fn attach_password(&self, user: &str, credential: &str) -> Result<(), Failed> {
+    /// `enablePasswordCredentialForAuth`: that they sign in with a password, and Auth's id of it. Where somebody
+    /// switched that off it stays off, unless whoever adds it `turns_on` what is theirs, signed in by another way.
+    pub async fn attach_password(
+        &self,
+        user: &str,
+        credential: &str,
+        turns_on: bool,
+    ) -> Result<(), Failed> {
         let is_so = |it: &User| it.password.as_deref() == Some(credential);
-        let added = self.add("password", user, (PASSWORD, credential), is_so);
+        let added = self.add(("password", turns_on), user, (PASSWORD, credential), is_so);
         added.await.map_err(undone)
     }
 
     /// `registerPasskeyCredentialForAuth`: the same of a passkey, of which they may have more than one.
-    pub async fn attach_passkey(&self, user: &str, credential: &str) -> Result<(), Failed> {
+    pub async fn attach_passkey(
+        &self,
+        user: &str,
+        credential: &str,
+        turns_on: bool,
+    ) -> Result<(), Failed> {
         let is_so = |it: &User| it.passkeys.contains(credential);
-        let added = self.add("passkey", user, (PASSKEY, credential), is_so);
+        let added = self.add(("passkey", turns_on), user, (PASSKEY, credential), is_so);
         added.await.map_err(undone)
     }
 
     /// `disablePasskeySignInForAuth`: that no passkey signs them in any more.
     pub async fn end_passkeys(&self, user: &str) -> Result<(), Failed> {
-        let ended = sign_in_by(&self.commands, user, Some("passkey"), false).await;
-        ended.map(drop).map_err(undone)
+        let ended = no_passkey_left(&self.commands, user);
+        ended.await.map_err(undone)
     }
 
     /// `resolveSocialLoginSubject`: whom a login with another company lets in. What that takes to find out is
@@ -242,10 +253,10 @@ impl<'a> ForAuth<'a> {
         verified.await.map(drop).map_err(undone)
     }
 
-    /// `enableSmsCodeForAuth`: that a code to their phone signs them in.
+    /// `enableSmsCodeForAuth`: that a code to their phone signs them in, unless somebody switched that off.
     pub async fn sign_in_by_code(&self, user: &str) -> Result<(), Failed> {
-        let added = sign_in_by(&self.commands, user, Some(BY_CODE), true).await;
-        added.map(drop).map_err(undone)
+        let added = let_in_by(&self.commands, user, BY_CODE, false);
+        added.await.map_err(undone)
     }
 
     /// One as it is now, or before it is made.
@@ -256,15 +267,15 @@ impl<'a> ForAuth<'a> {
         Owner::of(T::KIND, id, history.iter()).map_err(unread)
     }
 
-    /// These are two changes, so the first may be all there is of it until it is called again.
+    /// These are two changes, of which the second is made whatever became of the first, so the first may be all there is of it until it is called again.
     async fn add(
         &self,
-        way: &str,
+        (way, turns_on): (&'static str, bool),
         user: &str,
         (kind, credential): (&'static str, &str),
         is_so: impl Fn(&User) -> bool,
     ) -> Result<(), Ended> {
-        sign_in_by(&self.commands, user, Some(way), true).await?;
+        let_in_by(&self.commands, user, way, turns_on).await?;
         let added = self.commands.carry_out(user, |it: &User| {
             if !it.is_made {
                 return Err(refused(UNMADE));

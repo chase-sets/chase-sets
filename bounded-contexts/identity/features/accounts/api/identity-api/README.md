@@ -358,30 +358,32 @@ Auth keeps of it.
    hash of what was proved, so the same proof registers the same person however often it is sent, and makes up for what
    is missing of them. That they are registered is one more event, after that transaction. The account of somebody whom
    Auth says a wave of the waitlist let in is that of a founder for 60 days from then on, once.
-8. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
+8. A way to sign in that somebody switched off stays off, whatever Auth records of it, and nothing is said of that. Only
+   somebody signed in by another way who adds it anew turns it on.
+9. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
    look alike. One that is not taken after all is let go. One the host left behind when it died stays with the proof it
    was held for, which takes it again. The row holds what was proved. No event, failure or log does.
-9. A registration agrees to no policy, because none asks for it yet. A test fails when one does. Whoever registers by a
+10. A registration agrees to no policy, because none asks for it yet. A test fails when one does. Whoever registers by a
    page still sends the empty list back that `registration_consent.rs` signed for it: with HMAC-SHA256, by the key of the
    setting `REGISTRATION_CONSENT_SIGNING_SECRET`, or one made of `PLATFORM_INTERNAL_AUTH_SECRET` as the TypeScript
    API makes it. Auth's routes hand both over. It is compared with every key we have,
    in the same time. A list that names a policy all the same registers nobody.
-10. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
+11. A name that is refused is 400 and one that is taken 409, both with the code Auth tells whoever asked. A claim that
    does not fit what is there is 409 as well.
-11. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
+12. What somebody is reached by, and whether it was confirmed, is read from their own stream. That a number is theirs,
    that they sign in with codes, and that they sign in with no passkey any more are one event each, stored where it is
-   not so yet.
-12. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
+   not so yet. The last of these is the system's and switches nothing off for the person.
+13. What a link lets somebody accept is read by `accepting.rs` from the streams of the invitation, the account, the person,
    the membership and the attempt, all as they were at one moment. It is nothing where one of them does not agree with
    the others, whatever the reason. Without an attempt the person is whoever registered with the address, or has it in
    `identity_user_emails`.
-13. An invitation is accepted in one transaction: that it was, the membership, and what the attempt was, in a stream of its
+14. An invitation is accepted in one transaction: that it was, the membership, and what the attempt was, in a stream of its
    own, `identity.invitation-acceptance-<id>`. Nothing is stored where the person or the account changed since they were
    read. That is tried once more. The same attempt again stores nothing and is told the same. That somebody has
    joined is one more event, after that transaction, and is not made up for where it is lost.
-14. The host reads the streams of an attempt as they are. The TypeScript also refuses one of another tenant, or one that is
+15. The host reads the streams of an attempt as they are. The TypeScript also refuses one of another tenant, or one that is
    longer than any attempt can be. Nothing writes such a one.
-15. A guest at checkout has an account before they are anybody. `guests.rs` stores the account, the person and the membership as
+16. A guest at checkout has an account before they are anybody. `guests.rs` stores the account, the person and the membership as
    its owner, each in a transaction of its own and under a new id every time it is asked. So what was stored before a
    step that fails stays, and lets nobody in. That a guest has become somebody is one more event, once for the account and
    the person, and is not made up for where it is lost. Whether somebody else has the address is Auth's to ask.

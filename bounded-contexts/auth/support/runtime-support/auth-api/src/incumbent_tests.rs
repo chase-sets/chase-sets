@@ -23,8 +23,7 @@ const MARKETPLACE: &str =
     include_str!("../../../../../marketplace/features/listings/api/listing-consumer.ts");
 const SESSION_QUERIES: &str = include_str!("../../../../features/sessions/read-model/queries.ts");
 const PASSKEY_LIST: &str = include_str!("../../../../features/sign-in/api/passkey-removal.ts");
-const SWITCHED_OFF: &str =
-    include_str!("../../../../features/sign-in/api/switched-off-methods.ts");
+const SWITCHED_OFF: &str = include_str!("../../../../features/sign-in/api/switched-off-methods.ts");
 const FIRST_PROOF: &str = include_str!("../../../../features/sign-in/api/first-proof.ts");
 const END_GRANTS: &str =
     include_str!("../../../../../identity/features/agent-grants/api/end-user-grants.ts");
@@ -148,7 +147,7 @@ fn the_typescript_is_the_one_this_follows() {
             REGISTRATION,
             "  app.post(\"/register\",",
             "\n  });\n",
-            0x56de_1854_17d7_2977,
+            0x8b33_7e81_7932_4cde,
         ),
         (
             CONSENT,
@@ -392,6 +391,12 @@ fn the_typescript_is_the_one_this_follows() {
             0x9330_70df_fa86_6e15,
         ),
         (
+            SWITCHED_OFF,
+            "const identityMethodOf =",
+            "",
+            0x4c57_4d0f_d205_f6eb,
+        ),
+        (
             PASSKEY_LIST,
             "async function listLinkedLogins(",
             "\n}\n",
@@ -407,7 +412,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEY_LIST,
             "export async function removePasskey(",
             "\n}\n",
-            0xa504_5589_7a5f_a23c,
+            0x3ddb_ccc2_3922_6a82,
         ),
         (
             PASSKEY_LIST,
@@ -425,7 +430,7 @@ fn the_typescript_is_the_one_this_follows() {
             STORE,
             "export async function removePasskeyCredential(",
             "\n}\n",
-            0x8c2a_0cc8_8fcc_4cf7,
+            0x7c0c_71b6_8e0b_5bc3,
         ),
         (
             FIRST_PROOF,
@@ -492,7 +497,7 @@ fn the_typescript_is_the_one_this_follows() {
             PHONES,
             "  app.post(\"/phone-code/consume\",",
             "\n  });\n",
-            0xf538_6b43_a551_2729,
+            0xbbe4_02d6_effd_ce33,
         ),
         (
             PHONES,
@@ -504,7 +509,7 @@ fn the_typescript_is_the_one_this_follows() {
             LINKS,
             "  app.post(\"/magic-link/consume\",",
             "\n  });\n",
-            0xc045_0747_c19b_caa8,
+            0xbbea_bb98_f260_4be6,
         ),
         (
             STORE,
@@ -624,7 +629,7 @@ fn the_typescript_is_the_one_this_follows() {
             SOCIAL,
             "const SOCIAL_LOGIN_SIGN_IN_FALLBACK_PATH = ",
             "",
-            0xebe7_2e14_c782_8719,
+            0xb633_2ea7_53e0_beef,
         ),
         (
             PROVIDERS,
@@ -750,13 +755,13 @@ fn the_typescript_is_the_one_this_follows() {
             PASSWORDS,
             "  app.post(\"/password-sign-in\", async (c) => {",
             "\n  });\n",
-            0xe0ec_333f_7da6_bfaa,
+            0x2a4b_b7aa_19d8_84f0,
         ),
         (
             SELECTION,
             "export function registerAccountSelectionRoutes(",
             "",
-            0x4f0e_ae28_ae79_800e,
+            0xdda7_0334_d7f7_7dc3,
         ),
         (
             CHOICES,
@@ -1039,7 +1044,7 @@ fn the_typescript_is_the_one_this_follows() {
             GUESTS,
             "export function registerGuestCheckoutRoutes(",
             "\n}\n",
-            0xd1d5_6d35_b466_dfba,
+            0x1bbc_5b92_a762_0991,
         ),
         (
             GUESTS,
@@ -1213,7 +1218,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEYS,
             "  app.post(\"/passkeys/register\",",
             "\n  });\n",
-            0x4d57_bc34_786e_3995,
+            0xc785_721c_7dfd_99ec,
         ),
         (
             PASSKEYS,
@@ -1225,7 +1230,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEYS,
             "function passkeyAdditionRefusal(",
             "\n}\n",
-            0x68f3_9a21_c67c_e2ba,
+            0xe027_a169_bdeb_8fe8,
         ),
         (
             WEBAUTHN,
@@ -1249,7 +1254,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEYS,
             "  app.post(\"/passkeys/sign-in\",",
             "\n  });\n",
-            0x875b_289d_0be7_7e9e,
+            0x72af_01dc_8a76_c1c7,
         ),
         (
             PASSKEYS,
@@ -1401,7 +1406,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  });\n",
             0xb020_5be8_609e_f432,
         ),
-        (JOURNEY, "type JourneyInput = ", "", 0x3ea1_b115_25eb_803e),
+        (JOURNEY, "type JourneyInput = ", "", 0x3509_ad68_09c1_357e),
         (
             ATTEMPT,
             "export const ATTEMPT_MAX_EVENTS = ",
@@ -1666,7 +1671,7 @@ fn the_typescript_is_the_one_this_follows() {
             CHANGE,
             "export const PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES = ",
             "",
-            0xa3a0_4144_046f_8612,
+            0xb351_d545_b63c_c5a6,
         ),
         (
             STRENGTH,
@@ -1774,7 +1779,7 @@ fn the_typescript_is_the_one_this_follows() {
             IDENTITY,
             "export function createIdentityAuthRequestClient(",
             "\n}\n",
-            0x383f_3421_47ac_641c,
+            0x5931_5fcf_8142_fbdc,
         ),
         (
             ACTOR,

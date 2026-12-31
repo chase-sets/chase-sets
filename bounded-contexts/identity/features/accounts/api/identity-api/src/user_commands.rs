@@ -33,6 +33,7 @@ pub const WAYS: [&str; 5] = [
 ];
 /// Of which one is a code to a phone.
 pub const BY_CODE: &str = "sms-code";
+const PASSKEY: &str = "passkey";
 pub const UNMADE: &str = "User must be created first.";
 pub const IN_USE: &str = "Another user already has this contact method.";
 pub const NO_SUCH_WAY: &str = "Auth method is invalid.";
@@ -170,6 +171,39 @@ pub async fn sign_in_by(
         Ok(Vec::from_iter(is_new.then(|| about(ENABLED, way))))
     };
     changed(commands, id, tries, decide).await
+}
+
+/// `enableAuthMethodForAuth`: that they sign in this way, unless somebody switched it off. Then it stays off, but for
+/// somebody who `turns_on` one by adding it anew while they are signed in by another.
+pub async fn let_in_by(
+    commands: &Commands<'_>,
+    id: &str,
+    way: &'static str,
+    turns_on: bool,
+) -> Result<(), Ended> {
+    let decide = |user: &User| {
+        if user.switched_off.has(way) && !turns_on {
+            return Ok(vec![]);
+        }
+        if !user.is_made {
+            return Err(refused(UNMADE));
+        }
+        let is_new = !user.ways.contains(way);
+        Ok(Vec::from_iter(is_new.then(|| about(ENABLED, way))))
+    };
+    changed(commands, id, MOST_TRIES, decide).await.map(drop)
+}
+
+/// `disablePasskeySignInForAuth`: that no passkey is left. Nobody switches anything off by it.
+pub async fn no_passkey_left(commands: &Commands<'_>, id: &str) -> Result<(), Ended> {
+    let ended = commands.carry_out(id, |user: &User| {
+        if !user.is_made {
+            return Err(refused(UNMADE));
+        }
+        let is_listed = user.ways.contains(PASSKEY);
+        Ok(is_listed.then(|| about(DISABLED, PASSKEY)))
+    });
+    ended.await.map(drop)
 }
 
 /// `DELETE /users/:id/auth-methods/:authMethod`. Nobody does it to their own last way to sign in, and nobody at
@@ -378,7 +412,7 @@ mod tests {
     }
 
     const PASSWORD: &str = "password-credential-attached";
-    const PASSKEY: &str = "passkey-registered";
+    const REGISTERED: &str = "passkey-registered";
 
     /// Somebody whose address is proved or is not, and what happened to them since, and by whom.
     fn person(is_proven: bool, steps: &[(&str, &str, &str)]) -> User {
@@ -443,12 +477,12 @@ mod tests {
     #[test]
     fn a_passkey_counts_until_the_last_is_gone() {
         let system = "usr_identity_system";
-        let mut steps = vec![("on", "passkey", "usr_1"), (PASSKEY, "", "usr_1")];
+        let mut steps = vec![("on", "passkey", "usr_1"), (REGISTERED, "", "usr_1")];
         let ways = |steps: &[_]| working(&person(false, steps)).collect::<Vec<_>>();
         assert_eq!(ways(&steps), ["passkey"]);
         steps.extend([("off", "passkey", system), ("on", "passkey", "usr_1")]);
         assert_eq!(ways(&steps), [""; 0]);
-        steps.push((PASSKEY, "", "usr_1"));
+        steps.push((REGISTERED, "", "usr_1"));
         assert_eq!(ways(&steps), ["passkey"]);
         steps.push(("off", "passkey", "usr_2"));
         assert_eq!(ways(&steps), [""; 0]);
