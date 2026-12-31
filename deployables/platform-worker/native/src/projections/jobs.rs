@@ -10,6 +10,7 @@ use chase_sets_catalog_bulk_review_jobs_runner::{
     postgres as catalog_reviews, promotion::rollout as promotion_stops,
 };
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
+use chase_sets_catalog_recompute_jobs_runner::postgres as catalog_recomputes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_drift_runner::postgres as channel_drift;
 use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
@@ -31,9 +32,11 @@ use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddi
 use chase_sets_discovery_google_shopping_sync_runner::postgres::{
     self as google_shopping, lanes as google_lanes,
 };
+use chase_sets_fulfillment_carrier_event_retry_runner::postgres as carrier_events;
 use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
 use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
 use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
+use chase_sets_inventory_checkout_hold_expiry_runner::postgres as checkout_holds;
 use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -160,6 +163,7 @@ jobs! {
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
     "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, FURTHER;
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
+    "fulfillment.carrier-event-retry" => carrier_events::run_carrier_event_retry, CarrierEventRetry;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "discovery.search-embedding-enrichment" => search_embeddings::run_enrichment, Enrichment;
@@ -183,8 +187,11 @@ jobs! {
     "job:channels.ebay-listing-photos.lane-1" => ebay_photos::run_listing_photos, ListingPhotos, FURTHER;
     "channels.ebay-listing-comparison" => ebay_comparison::run_listing_comparison, ListingComparison;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
+    "inventory.checkout-hold-expiry" => checkout_holds::run_checkout_hold_expiry, CheckoutHoldExpiry, FURTHER;
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
+    "catalog.product-measure-sweep" => catalog_recomputes::run_product_measure_sweep, ProductMeasureSweep;
+    "catalog.display-identity-recompute" => catalog_recomputes::run_display_identity_recompute, DisplayIdentityRecompute;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
     "job:catalog.source-observation-bulk-jobs.lane-1" => catalog_reviews::run_bulk_reviews, BulkReviews, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
