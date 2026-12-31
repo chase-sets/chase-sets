@@ -340,6 +340,8 @@ const tables = [
   ["platform_policy_document_history", "history_id"],
   ["support_request_pages", "support_request_id"],
   ["support_shipment_sources", "shipment_id"],
+  ["support_order_sources", "order_id"],
+  ["support_payment_dispute_sources", "order_id, provider_dispute_id"],
   ["support_return_label_sources", "support_request_id"],
   ["event_store_events", "global_position"],
 ] as const;

@@ -371,6 +371,13 @@ pub const PROJECTIONS: &[Projection] = &[
         )],
     ),
     projection(
+        "support-payment-dispute-source-projection",
+        &[from(
+            "payments",
+            "support-payment-dispute-source-projection:payments:v1",
+        )],
+    ),
+    projection(
         "support-shipment-source-projection",
         &[from(
             "fulfillment",

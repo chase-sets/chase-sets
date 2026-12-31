@@ -38,7 +38,7 @@ impl Party {
 
 /// `partyColumns`: what both parties read as it is stored. A column that is neither here nor shaped
 /// below stays with support.
-pub const COLUMNS: [&str; 27] = [
+pub const COLUMNS: [&str; 28] = [
     "support_request_id",
     "display_reference",
     "order_id",
@@ -52,6 +52,7 @@ pub const COLUMNS: [&str; 27] = [
     "opened_at",
     "updated_at",
     "seller_response_due_at",
+    "seller_response_paused",
     "support_review_due_at",
     "seller_condition_attestation_due_at",
     "order_return_context",

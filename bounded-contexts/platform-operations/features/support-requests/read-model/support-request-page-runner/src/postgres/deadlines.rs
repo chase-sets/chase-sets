@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     Stop,
+    clock::{due, start},
     deadlines::{Basis, Event, Step, cents, decide, hours, needs_basis},
 };
 pub use chase_sets_projection_runner::postgres::{
@@ -31,30 +32,50 @@ const CONTEXT: &str = "platform-operations";
 const LIMIT: i64 = 100;
 
 /// `listSupportRequestsPastSellerResponseDeadline`.
-pub(crate) const SILENT: &str = "SELECT support_request_id, order_id, flow_type, opened_at::text AS opened_at,
-            seller_response_due_at::text AS seller_response_due_at,
-            seller_response_due_at::text AS sweep_at, support_request_id AS sweep_id
+pub(crate) const SILENT: &str = concat!(
+    "SELECT support_request_id, order_id, flow_type, ",
+    start!(),
+    "::text AS opened_at,
+            ",
+    due!(),
+    "::text AS seller_response_due_at,
+            support_request_pages.seller_response_due_at::text AS sweep_at, support_request_id AS sweep_id
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'
        AND seller_response_due_at IS NOT NULL
        AND seller_response_due_at <= $1::timestamptz
-       AND ($3::timestamptz IS NULL OR (seller_response_due_at, support_request_id) > ($3::timestamptz, $4::text))
-     ORDER BY seller_response_due_at ASC, support_request_id ASC
-     LIMIT $2";
+       AND ",
+    due!(),
+    " <= $1::timestamptz
+       AND ($3::timestamptz IS NULL OR (support_request_pages.seller_response_due_at, support_request_id) > ($3::timestamptz, $4::text))
+     ORDER BY support_request_pages.seller_response_due_at ASC, support_request_id ASC
+     LIMIT $2",
+);
 
 /// `listSupportRequestsNeedingResponseReminder`.
-pub(crate) const RESPONSE: &str = "SELECT support_request_id, flow_type, opened_at::text AS opened_at,
-            seller_response_due_at::text AS seller_response_due_at,
-            seller_response_due_at::text AS sweep_at, support_request_id AS sweep_id
+pub(crate) const RESPONSE: &str = concat!(
+    "SELECT support_request_id, flow_type, ",
+    start!(),
+    "::text AS opened_at,
+            ",
+    due!(),
+    "::text AS seller_response_due_at,
+            support_request_pages.seller_response_due_at::text AS sweep_at, support_request_id AS sweep_id
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'
        AND seller_response_reminder_sent_at IS NULL
        AND seller_response_due_at IS NOT NULL
-       AND seller_response_due_at > $1::timestamptz
-       AND opened_at + (seller_response_due_at - opened_at) * 0.5 <= $1::timestamptz
-       AND ($3::timestamptz IS NULL OR (seller_response_due_at, support_request_id) > ($3::timestamptz, $4::text))
-     ORDER BY seller_response_due_at ASC, support_request_id ASC
-     LIMIT $2";
+       AND ",
+    due!(),
+    " > $1::timestamptz
+       AND ",
+    due!(),
+    " - (support_request_pages.seller_response_due_at - support_request_pages.opened_at) * 0.5
+         <= $1::timestamptz
+       AND ($3::timestamptz IS NULL OR (support_request_pages.seller_response_due_at, support_request_id) > ($3::timestamptz, $4::text))
+     ORDER BY support_request_pages.seller_response_due_at ASC, support_request_id ASC
+     LIMIT $2",
+);
 
 /// `listSupportRequestsNeedingReviewReminder`.
 pub(crate) const REVIEW: &str = "SELECT support_request_id, flow_type, opened_at::text AS opened_at,
@@ -71,7 +92,8 @@ pub(crate) const REVIEW: &str = "SELECT support_request_id, flow_type, opened_at
      LIMIT $2";
 
 /// `listSupportRequestsOverdueForEscalation`.
-pub(crate) const OVERDUE: &str = "SELECT support_request_id,
+pub(crate) const OVERDUE: &str = concat!(
+    "SELECT support_request_id,
             LEAST(
               COALESCE(seller_response_due_at, 'infinity'::timestamptz),
               COALESCE(support_review_due_at, 'infinity'::timestamptz)
@@ -79,7 +101,9 @@ pub(crate) const OVERDUE: &str = "SELECT support_request_id,
      FROM support_request_pages
      WHERE status NOT IN ('waiting-on-seller', 'ready-for-support', 'resolved', 'closed', 'cancelled')
        AND (
-         seller_response_due_at <= $1::timestamptz
+         ",
+    due!(),
+    " <= $1::timestamptz
          OR support_review_due_at <= $1::timestamptz
        )
        AND ($3::timestamptz IS NULL OR (LEAST(
@@ -92,7 +116,8 @@ pub(crate) const OVERDUE: &str = "SELECT support_request_id,
          COALESCE(support_review_due_at, 'infinity'::timestamptz)
        ) ASC,
        support_request_id ASC
-     LIMIT $2";
+     LIMIT $2",
+);
 
 /// `listSupportRequestsReadyForAutoClose`.
 pub(crate) const CLOSABLE: &str = "SELECT support_request_id,
@@ -522,6 +547,10 @@ mod tests {
         let name = "${refundWaitsForNoRemedySql}";
         assert_eq!(queries.matches(name).count(), 2);
         let queries = queries.replace(name, shared);
+        // The moved due date is a text of its own there.
+        let queries = queries
+            .replace("${sellerResponseDueSql}", due!())
+            .replace("${sellerResponseStartSql}", start!());
         let runtime = include_str!("../../../../api/runtime.ts").replace("\r\n", "\n");
         let served: Vec<_> = runtime.split("await serveList(\"").skip(1).collect();
         assert_eq!(served.len(), LISTS.len());

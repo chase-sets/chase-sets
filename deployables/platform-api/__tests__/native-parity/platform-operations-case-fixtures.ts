@@ -459,3 +459,38 @@ export const shipmentRows: readonly Row[] = [...drawnShipments, ...endedRows.map
     updated_at: ago(day),
   }),
 );
+
+/** What became of the payments of some of the orders: disputes that hold the seller's time, and some that never did. */
+const drawnOrders = [...new Set(drawnRows.map(({ order_id }) => order_id as string))].sort();
+export const disputeRows: readonly Row[] = drawnOrders.flatMap((order, n) => {
+  const dispute = (one: number, state: string, since: number | null, until: number | null): Row => ({
+    order_id: order,
+    provider_dispute_id: `dp_${n}_${one}`,
+    state,
+    disputed_at: since === null ? null : ago(since),
+    reported_at: ago(hour),
+    ended_at: until === null ? null : ago(until),
+  });
+  const all: readonly (readonly Row[])[] = [
+    [],
+    [dispute(1, "open", 2 * day, null)],
+    [dispute(1, "lost", 6 * day, 4 * day)],
+    [dispute(1, "won", 40 * day, day)],
+    [dispute(1, "inquiry", null, null)],
+    // Two that overlap count their time once, and one that ended before it began not at all.
+    [dispute(1, "won", 4 * day, 2 * day), dispute(2, "won", 3 * day, day), dispute(3, "won", day, 2 * day)],
+  ];
+  return all[n % all.length]!;
+});
+/** The orders of those, of which some were cancelled. */
+export const orderRows: readonly Row[] = drawnOrders
+  .filter((_, n) => n % 5 !== 0)
+  .map((order, n) => ({
+    order_id: order,
+    buyer_account_id: owner,
+    seller_account_id: stranger,
+    status: n % 4 ? "ready-for-fulfillment" : "cancelled",
+    created_at: ago(40 * day),
+    updated_at: ago(day),
+    cancelled_at: n % 4 ? null : ago(day + hour),
+  }));

@@ -96,6 +96,7 @@ impl<'a> Sold<'a> {
 pub struct Shipment {
     status: Option<&'static str>,
     id: Option<Value>,
+    order: Option<String>,
     seller: Option<String>,
     origin: Option<Value>,
     destination: Option<Value>,
@@ -120,6 +121,7 @@ impl Shipment {
         let mut shipment = Self {
             status: lifecycle.status(),
             id: lifecycle.id().filter(|id| !id.is_null()).cloned(),
+            order: lifecycle.order().and_then(Value::as_str).map(str::to_owned),
             seller: None,
             origin: None,
             destination: None,
@@ -180,6 +182,11 @@ impl Shipment {
             }
             _ => {}
         }
+    }
+
+    /// The order it is for.
+    pub fn order(&self) -> Option<&str> {
+        self.order.as_deref()
     }
 
     pub fn sold_by(&self, seller: &str) -> bool {

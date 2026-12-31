@@ -219,7 +219,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "const cancelOrderAndReleaseLimits = (",
             "\n    });\n",
-            0xc908_0d4b_a9e9_02eb,
+            0x055e_d096_ac9a_65bf,
         ),
         (
             RUNTIME,
@@ -273,7 +273,7 @@ fn the_typescript_is_the_one_this_follows() {
             ORDER,
             "case \"CancelOrder\":",
             "\n    case \"MarkReadyForFulfillment\":",
-            0xd472_ca63_e1cf_4650,
+            0xb96b_ffac_af0d_dc8b,
         ),
         (
             COMMON,

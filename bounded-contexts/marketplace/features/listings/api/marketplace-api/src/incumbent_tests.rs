@@ -852,7 +852,7 @@ fn the_typescript_is_the_one_this_follows() {
             METRICS_COUNTS,
             "export async function computeSellerBehavioralMetrics(",
             "\n}\n",
-            0x6267_eb92_9b84_dff0,
+            0xe2ef_3218_98f4_6956,
         ),
         (
             METRICS_POLICY,

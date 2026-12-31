@@ -575,7 +575,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const contestedCaseSql =",
             "\nconst detailSelect =",
-            0x875d_7835_91b5_ff63,
+            0x8be1_a705_f8c2_1e48,
         ),
         (
             CASE_ROWS,
@@ -587,7 +587,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const SUPPORT_OPERATIONS_QUEUE_STATUSES =",
             "\nexport type SupportRequestReferenceRow =",
-            0x48c5_6043_527c_98a7,
+            0x8f32_47da_7525_80db,
         ),
         (
             APPROVALS,
@@ -677,7 +677,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const detailSelect =",
             "\nfunction normalizePageParams(",
-            0x2623_14e5_fcc3_300c,
+            0x2bc6_7e95_1915_eed9,
         ),
         (
             CASE_ROWS,

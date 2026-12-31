@@ -11,6 +11,21 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use http::StatusCode;
 use serde_json::{Value, json};
 
+/// `shipmentPaymentHoldSql`: the hold of a page. A parcel that has left can't be held any more.
+macro_rules! payment_hold {
+    () => {
+        concat!(
+            "  CASE
+      WHEN page.dispatched_at IS NULL AND page.status NOT IN ('cancelled', 'delivered', 'returned')
+      THEN ",
+            chase_sets_fulfillment_order_source_runner::order_payment_hold!("page.order_id"),
+            "
+    END AS payment_hold"
+        )
+    };
+}
+pub(crate) use payment_hold;
+
 /// `baseShipmentSelect`
 macro_rules! shipment {
     ($rest:literal) => {
@@ -64,7 +79,10 @@ SELECT
   page.exception_raised_at,
   COALESCE(line_stats.line_count, 0) AS line_count,
   COALESCE(line_stats.total_quantity, 0) AS total_quantity,
-  COALESCE(conflict_stats.conflicts, '[]'::jsonb) AS conflicts
+  COALESCE(conflict_stats.conflicts, '[]'::jsonb) AS conflicts,
+",
+            payment_hold!(),
+            "
 FROM fulfillment_shipment_pages AS page
 LEFT JOIN fulfillment_account_pages AS buyer
   ON buyer.account_id = page.buyer_account_id
@@ -234,7 +252,7 @@ ORDER BY occurred_at DESC, provider_event_id DESC
 LIMIT 25";
 
 /// `notForBuyer`: what only the seller is told. A buyer reads null.
-pub(crate) const SELLER_ONLY: [&str; 16] = [
+pub(crate) const SELLER_ONLY: [&str; 17] = [
     "shipping_origin_snapshot",
     "label_reference",
     "label_document_url",
@@ -251,6 +269,7 @@ pub(crate) const SELLER_ONLY: [&str; 16] = [
     "label_refund_status",
     "label_refund_reference",
     "label_voided_at",
+    "payment_hold",
 ];
 
 pub(crate) const NOT_FOUND: &str = "Shipment not found.";
@@ -389,6 +408,7 @@ pub async fn single(db: &Pool, side: Side, account: &str, id: &str) -> Result<An
             text(&shipment, "status")?,
             text(&shipment, "label_status")?,
             list(&shipment, "conflicts")?,
+            &shipment["payment_hold"],
         );
         shipment.insert("action_plan".into(), plan);
     }

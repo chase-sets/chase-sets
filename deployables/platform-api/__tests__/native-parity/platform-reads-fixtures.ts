@@ -152,6 +152,51 @@ export const orders: readonly Row[] = [
   // Of one time, and told apart by their ids alone.
   ...["b", "B", "a"].map((one, n) => order(20 + n, { order_id: `ord_${one}`, payment_deadline_at: ago(4 * hour) })),
 ];
+/** A paid order that nobody sent, and a dispute of its payment. */
+export const unsent = (n: number, change: Row = {}) => order(n, { status: "ready-for-fulfillment", ...change });
+export const dispute = (n: number, state: string, before: number | null, change: Row = {}): Row => ({
+  order_id: `ord_L${n}`,
+  provider_dispute_id: `dp_${n}`,
+  payment_id: `pay_L${n}`,
+  state,
+  opened_at: ago(5 * day),
+  reported_at: ago(3 * hour),
+  ended_at: before === null ? null : ago(before),
+  ...change,
+});
+const disputedOrders: readonly Row[] = [
+  unsent(30),
+  unsent(31, { display_reference: "" }),
+  // Lost a moment ago, disputed again, sent, won, and cancelled since.
+  ...[32, 33, 34, 35].map((n) => unsent(n)),
+  order(36, { status: "cancelled" }),
+  // Lost without a time, and lost twice.
+  ...[37, 38].map((n) => unsent(n)),
+  ...["d", "D"].map((one) => unsent(39, { order_id: `ord_${one}` })),
+];
+const disputes: readonly Row[] = [
+  dispute(30, "lost", 2 * day),
+  dispute(31, "lost", 2 * hour),
+  dispute(32, "lost", 30 * minute),
+  dispute(33, "lost", 2 * day),
+  dispute(33, "open", null, { provider_dispute_id: "dp_again" }),
+  dispute(34, "lost", 2 * day),
+  dispute(35, "won", 2 * day),
+  dispute(35, "inquiry", null, { provider_dispute_id: "dp_asked" }),
+  dispute(36, "lost", 2 * day),
+  dispute(37, "lost", null),
+  dispute(38, "lost", 30 * minute),
+  dispute(38, "lost", 25 * hour, { provider_dispute_id: "dp_before" }),
+  ...["d", "D"].map((one) => dispute(39, "lost", 4 * hour, { order_id: `ord_${one}` })),
+];
+const parcel = (n: number, status: string): Row => ({
+  order_id: `ord_L${n}`,
+  shipment_id: `shp_L${n}`,
+  shipment_status: status,
+  package_status: "packed",
+  created_at: ago(day),
+  updated_at: ago(day),
+});
 const deadline = (n: number, at: string): Row => ({
   order_id: `ord_L${n}`,
   payment_deadline_at: at,
@@ -377,7 +422,9 @@ export async function seedPlatformReads(urls: ContextUrls): Promise<Fixture> {
       ["settlement_wallet_adjustment_pages", [adjustment]],
     ]);
     await fill(pools.ordering!, [
-      ["ordering_order_pages", orders],
+      ["ordering_order_pages", [...orders, ...disputedOrders]],
+      ["ordering_order_payment_disputes", disputes],
+      ["ordering_fulfillment_cancellation_inputs", [parcel(34, "dispatched"), parcel(31, "packing")]],
       [
         "ordering_payment_deadline_inputs",
         [deadline(4, ago(2 * day)), deadline(5, ago(-day)), deadline(6, ago(6 * hour))],

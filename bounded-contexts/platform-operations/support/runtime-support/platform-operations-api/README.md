@@ -78,7 +78,8 @@ these routes its login also needs `SELECT` on:
    `platform_operations_public_doc_review_queue_pages` and
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
-3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`.
+3. `support_request_pages`, `support_return_label_sources`, `support_shipment_sources`,
+   `support_order_sources` and `support_payment_dispute_sources`.
 4. `event_store_events`, for the actions that answer a report and for what was done with a feedback, a
    report, a help page or a support request.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
