@@ -3366,6 +3366,23 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(rule.refusals, read.unwrap().refusals, "{path}");
             continue;
         }
+        if path == "/policies/offer-payment-consent/activate" {
+            // It says a code of its own to each caller it turns away, and so does `consent::activate`.
+            let handler = part(
+                CONSENT_ROUTES,
+                &format!("app.post(\"{path}\", "),
+                "\n  });\n",
+            );
+            let asks = "if (!hasPermission(actor, \"platform-policy.manage\"))";
+            assert_eq!(handler.matches(asks).count(), 1);
+            assert_eq!(rule.access, Access::SignedIn);
+            let refusals = Refusals {
+                signed_out: None,
+                forbidden: None,
+            };
+            assert_eq!(rule.refusals, refusals);
+            continue;
+        }
         if path == "/reviews/:id/report" {
             let handler = part(
                 REPORT_ROUTES,
@@ -3482,7 +3499,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 49);
+    assert_eq!(count, 50);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.

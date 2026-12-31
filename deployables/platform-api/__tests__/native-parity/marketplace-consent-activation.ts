@@ -79,8 +79,8 @@ async function forget({ databases }: Bench, ...streams: readonly string[]) {
 /** Only this was ever said of the text. */
 async function only(bench: Bench, ...history: readonly Told[]) {
   await forget(bench, consentStream);
-  if (history.length > 0) for (const side of sides) await tellConsent(bench.databases.on(side, context), 0, history);
   await align(bench);
+  if (history.length > 0) for (const side of sides) await tellConsent(bench.databases.on(side, context), 0, history);
 }
 /** Of the version after this one. */
 const later = "offer-automatic-charge-v2";
