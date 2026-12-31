@@ -15,6 +15,7 @@ export const repositoryWideTests = [
   "bounded-contexts/catalog/tests/catalog-integration-test-architecture.test.ts",
   "bounded-contexts/catalog/tests/display-identity-consumer-contract.test.ts",
   "bounded-contexts/catalog/tests/resolved-aliases-consumer-contract.test.ts",
+  "bounded-contexts/channels/features/connections/tests/channel-connection-scope-fence.test.ts",
   "bounded-contexts/channels/features/connections/tests/channels-services-production-ports.test.ts",
   "bounded-contexts/channels/features/connector-client/tests/staged-import-floor-owner-inventory.test.ts",
   "bounded-contexts/channels/features/connector-client/tests/tcgplayer-live-export-owner-caller-inventory.test.ts",

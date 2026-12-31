@@ -46,11 +46,10 @@ describe("repository-wide tests", () => {
       `${crate}/src/matches.rs`,
       `${crate}/Cargo.toml`,
     ]);
-    expect(read(test, { directories: [`${crate}/src`, path.posix.dirname(crate)] })).toEqual([
-      `${crate}/src/added-file.rs`,
-    ]);
     expect(read(test, { scans: [{ cwd: "", pathspecs: [crate] }] })).toEqual([`${crate}/added-file.rs`]);
     expect(read(test, { scans: [{ cwd: "", pathspecs: [`${crate}/**/*.sql`] }] })).toEqual([]);
+    // A listing alone does not show that the test wants Rust: many walk past crates to TypeScript.
+    expect(read(test, { directories: [`${crate}/src`] })).toEqual([]);
   });
 
   it("accepts what Change Scope already runs the test for, and files that are not in the repository", () => {

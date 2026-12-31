@@ -107,21 +107,14 @@ if (
 ) {
   const workspace = `${testPath.split("/").slice(0, 2).join("/")}/`;
   const record = recordRepositoryReads();
-  const { readdirSync } = fs;
-  const entriesOf = (directory) => {
-    try {
-      return readdirSync(path.join(repoRoot, directory));
-    } catch {
-      return [];
-    }
-  };
   afterAll(() => {
-    // Change Scope runs a workspace's tests for every file of its own except Rust.
+    // Change Scope runs a workspace's tests for every file of its own except Rust. A listing of its own directories does
+    // not count: most walk past Rust folders to TypeScript, and a test that wants the Rust also reads it.
     const isOwn = (entry) => `${entry}/`.startsWith(workspace);
     const reads = {
       test: testPath,
       files: [...record.files].filter((file) => !isOwn(file) || isRust(file)),
-      directories: [...record.directories].filter((entry) => !isOwn(entry) || entriesOf(entry).some(isRust)),
+      directories: [...record.directories].filter((entry) => !isOwn(entry)),
       scans: record.scans,
     };
     if (reads.files.length + reads.directories.length + reads.scans.length === 0) return;
