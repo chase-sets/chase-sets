@@ -1,0 +1,43 @@
+[package]
+name = "chase-sets-channels-ebay-listing-comparison-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-desired-state-runner/native-postgres",
+  "chase-sets-channels-ebay/native-postgres",
+  "chase-sets-channels-ebay-listing-check-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chrono",
+  "dep:futures-util",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:zeroize",
+]
+
+[dependencies]
+# How many of a listing a Connection may offer now.
+chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner" }
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client" }
+# The last check of a seller's listings, and what is recorded of a listing that ended.
+chase-sets-channels-ebay-listing-check-runner = { path = "../../../ebay-connection/api/listing-check-runner" }
+# How one eBay offer is read, and what eBay's own sold count says of it.
+chase-sets-channels-outbound-operations-runner = { path = "../../../outbound-sync/api/outbound-operations-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["time"], optional = true }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-chrono-0_4"], optional = true }
+zeroize = { version = "1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_comparison_parity"
+required-features = ["native-postgres"]

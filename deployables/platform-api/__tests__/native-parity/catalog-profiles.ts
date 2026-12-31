@@ -103,7 +103,7 @@ export async function versions(bench: Bench) {
     ["POST", address(card, "deprecate"), 400],
   ]);
 
-  // The reviews an operator queued before hold everything up, whichever provider they are of.
+  // The reviews queued before hold everything up, whichever provider they are of.
   const stored = await databases
     .on("typescript", "catalog")
     .query<{ provider: string; profile: string; version: string; unit: string; active: boolean }>(
@@ -117,7 +117,8 @@ export async function versions(bench: Bench) {
   compare.note("versions the Catalog comes with", built.length > 5 ? null : `are only ${built.length}`);
   const [first] = built;
   for (const action of ["rollback", "retire", "deprecate"] as const) await does(action, 409, first!.named);
-  await onBoth(bench, `UPDATE ${reviews} SET status = 'completed', completed_at = now() WHERE completed_at IS NULL`);
+  for (const jobs of [reviews, imports])
+    await onBoth(bench, `UPDATE ${jobs} SET status = 'completed', completed_at = now() WHERE completed_at IS NULL`);
 
   for (const { named } of built) await does("clone", 201, named, copied("parity-1"));
   for (const { named } of built) await does("clone", 201, named, copied("parity-2", { lifecycle: "test" }), "back");
@@ -167,10 +168,8 @@ export async function versions(bench: Bench) {
       [provider, version, "?profileKey=none"],
       [provider, version, "?ingestionUnitKey=none"],
     ] as const)
-      await alike(
-        `${action} ${none.join("@")}`,
-        at(address(none, action), admin, { method: "POST", body: confirmed(none, action) }),
-      );
+      if (action === "retire") await does(action, 404, none);
+      else await apart(action, 404, none);
   }
   for (const body of ["{", "null", "[]"]) await does("clone", 400, plain, body);
   for (const none of [
@@ -293,19 +292,23 @@ export async function used(bench: Bench) {
     [
       job("a", "import", reading("scryfall")),
       job("b", "import", reading("tcgdex"), { status: "completed", completed_at: "2026-01-03T03:04:05.678Z" }),
-      job("c", "catalog-sync-scope", reading("tcgdex")),
-      ...others.map(([name, context]) => job(name, "import", reading("tcgdex"), { event_context: context })),
+      job("c", "catalog-sync-scope", reading("tcgdex", { action: "catalog-sync-scope" })),
     ],
     200,
   );
+  const ofOthers = others.map(([name, context]) => job(name, "import", reading("tcgdex"), { event_context: context }));
+  await held("others' jobs", ofOthers, 409);
+  const many = [..."abcdefghijkl"].map((name) => job(name, "import", reading("tcgdex")));
+  await held("more jobs than are named", [...ofOthers, ...many], 409);
   const review = (action: string, scope: Row) => ({ action, scope, observationIds: [], selectionMode: "scope" });
   await held("reviews", [job("a", "promote", review("promote", { provider: "tcgdex" }))], 409, reviews);
-  await held("a review of any", [job("a", "defer", review("defer", {}))], 409, reviews);
+  await held("a review of any", [job("a", "promote", review("promote", {}))], 409, reviews);
   await held(
     "other reviews",
     [
       job("a", "reject", review("reject", { provider: "tcgdex" })),
       job("b", "promote", review("promote", { provider: "scryfall" })),
+      job("c", "defer", review("defer", {})),
     ],
     200,
     reviews,

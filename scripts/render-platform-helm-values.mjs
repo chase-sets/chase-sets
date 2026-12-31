@@ -639,13 +639,14 @@ export const nativeApiStagingContexts = {
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
-  "public-presence": [],
+  "public-presence": ["commercial-terms", "settlement", "platform-operations"],
 };
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
-// there before its entry here goes. A sync by hand is one piece: who reads how it stands may end a pairing.
+// there before its entry here goes. So is the item search, which asks Voyage. A sync by hand is one piece, because
+// who reads how it stands may end a pairing.
 export const manualSyncRoutes = [
   "GET ",
   "POST /compose",
@@ -659,6 +660,7 @@ export const manualSyncRoutes = [
   "POST /runs/{runId}/verify",
 ].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
+  "GET /api/marketplace/items",
   ...manualSyncRoutes,
   "checkout:writes",
   "discovery:writes",
@@ -693,7 +695,7 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
-  ordering: listingPhotoSettings,
+  ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
