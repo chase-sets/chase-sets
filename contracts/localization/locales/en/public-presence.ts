@@ -91,9 +91,9 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.compare.chaseSets.feeLock":
     "Every listing locks its fee the moment you create it. Later schedule changes never raise the fee on an existing listing.",
   "publicPresence.compare.chaseSets.payouts":
-    "Sale proceeds stay pending until delivery, risk, support, and aging rules clear, then become Chase Sets balance you can spend on cards or pay out.",
+    "Sale proceeds stay pending until delivery, risk, support, and aging rules clear, then you can ask for a payout.",
   "publicPresence.compare.chaseSets.processing":
-    "No separate seller payment-processing fee. Card processing is buyer-side at checkout and $0 when buyers pay with Chase Sets balance.",
+    "No separate seller payment-processing fee. Card processing is buyer-side at checkout.",
   "publicPresence.compare.chaseSets.protection":
     "Order Protection is included on every order. It's never itemized as a separate buyer fee.",
   "publicPresence.compare.chaseSets.sellerFees.fallback":
@@ -175,7 +175,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.faq.all": "Read every FAQ",
   "publicPresence.faq.description": "Quick, plain answers about buying, selling, fees, and protection.",
   "publicPresence.faq.fees.answer":
-    "The sales fee is set when you list an item. Sellers also pay for Order Protection. The Founders offer is a draft, not a current discount. Buyers see processing costs before payment: {checkoutCardRate} + {checkoutCardFixed} by card, {checkoutBankRate} by bank account, $0.00 with Chase Sets balance.",
+    "The sales fee is set when you list an item. Sellers also pay for Order Protection. The Founders offer is a draft, not a current discount. Buyers see processing costs before payment: {checkoutCardRate} + {checkoutCardFixed} by card, {checkoutBankRate} by bank account.",
   "publicPresence.faq.fees.question": "What do sellers pay during beta?",
   "publicPresence.faq.launch.answer":
     "Trading isn’t open yet. When it opens, it starts by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",

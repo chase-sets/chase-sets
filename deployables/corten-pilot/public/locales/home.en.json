@@ -2,7 +2,7 @@
   "brand": "Chase Sets",
   "faq.all": "Read every FAQ",
   "faq.description": "Quick, plain answers about buying, selling, fees, and protection.",
-  "faq.fees.answer": "The sales fee is set when you list an item. Sellers also pay for Order Protection. The Founders offer is a draft, not a current discount. Buyers see processing costs before payment: {checkoutCardRate} + {checkoutCardFixed} by card, {checkoutBankRate} by bank account, $0.00 with Chase Sets balance.",
+  "faq.fees.answer": "The sales fee is set when you list an item. Sellers also pay for Order Protection. The Founders offer is a draft, not a current discount. Buyers see processing costs before payment: {checkoutCardRate} + {checkoutCardFixed} by card, {checkoutBankRate} by bank account.",
   "faq.fees.question": "What do sellers pay during beta?",
   "faq.launch.answer": "Trading isn’t open yet. When it opens, it starts by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
   "faq.launch.question": "Is Chase Sets live yet?",
