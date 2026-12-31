@@ -1,6 +1,6 @@
 # Payments API
 
-Twelve reads of what an account pays and one change, under `/api/marketplace/account`, for the
+Thirteen reads of what an account pays and one change, under `/api/marketplace/account`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same
 tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with
@@ -20,11 +20,12 @@ tables and events, so requests may be split between them. `PLATFORM_API_NATIVE_E
 | `GET /account/payments/{id}` | `payments.rs` |
 | `GET /account/payments/{id}/timeline` | `payments.rs` |
 | `GET /account/wallet-fundings` | `funding.rs` |
+| `GET /account/wallet-fundings/availability` | `availability.rs` |
 | `GET /account/wallet-fundings/{fundingId}` | `funding.rs` |
 | `POST /account/payment-methods/{instrumentId}/default` | `chosen.rs` |
 
-The host relays the rest: every other write, a payment read with `readProcessorStatus=1` unless the host has
-a key for Stripe, and `wallet-fundings/availability`, which needs settings this host is not given.
+The host relays the rest: every other write, and a payment read with `readProcessorStatus=1` unless the host
+has a key for Stripe.
 
 ## Who may read what
 
@@ -79,15 +80,21 @@ says which keys it takes.
 2. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
+3. `SETTLEMENT_PREPAID_BALANCE_ENABLED`, `NODE_ENV`, `PRODUCTION_WALLET_FUNDING_APPROVED`,
+   `PRODUCTION_WALLET_FUNDING_REFERENCE` and `PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST`: whether money can
+   be added by card at all, as the TypeScript API is told it. Nobody can while the first is not `true`; unlike this
+   host, the TypeScript API takes no spaces around it. No host in production is given the last three yet, and
+   without them it refuses everybody there, whatever was approved. The render script has to name them first.
 
 ## Database access
 
-The host reads `DATABASE_URL_PAYMENTS`, `DATABASE_URL_COMMERCIAL_TERMS` and
-`DATABASE_URL_SETTLEMENT`, besides what every context needs. In Payments its login needs `SELECT` on:
+The host reads `DATABASE_URL_PAYMENTS`, `DATABASE_URL_COMMERCIAL_TERMS`, `DATABASE_URL_SETTLEMENT` and
+`DATABASE_URL_IDENTITY`, besides what every context needs. In Payments its login needs `SELECT` on:
 
 1. `payments_payment_pages`, `payments_payment_creation_reservations`, `payments_provider_operations`,
    `payments_provider_idempotency_keys` and `payments_provider_webhook_events`.
-2. `payments_order_inputs`, `payments_saved_checkout_instruments` and `payments_wallet_funding_pages`.
+2. `payments_order_inputs`, `payments_saved_checkout_instruments`, `payments_wallet_funding_pages`,
+   `payments_wallet_funding_creation_reservations` and `platform_policy_documents`.
 3. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_subscription_applications` and
@@ -100,8 +107,9 @@ For the change it needs besides:
 2. `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 3. `USAGE` on the sequence `event_store_events_global_position_seq`.
 
-In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Settlement on
-`settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`.
+In Commercial Terms it needs `SELECT` on `platform_policy_documents`, in Settlement on
+`settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, and in Identity on
+`identity_accounts` and `event_store_events`.
 
 ## What it refuses and what it keeps
 
@@ -129,6 +137,18 @@ In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Set
    `orders.manage` and refuse an agent.
 9. One wallet funding is read from its own events, not from the page behind the list. Events that make no
    funding are 500, as in the TypeScript.
+
+Whether money can be added is told with the first reason why it cannot:
+
+1. The settings, in the order above, and in production the approval and the accounts it is for.
+2. The account is not in good standing in Identity.
+3. The Payments Terms, by the events of their activation. While they are in force nobody can add money, because
+   nobody can agree to the ones that are published; `incumbent_tests.rs` fails once they can be agreed to. In
+   production nobody can while they are not in force either.
+4. The limits in force, or those of the launch, and what the account asked to add in the last 30 days. Limits
+   that cannot be read are `funding_limits_invalid`. The TypeScript API keeps them for up to a second.
+
+A database that fails and terms with a history that no command writes are 500.
 
 ## Proof
 

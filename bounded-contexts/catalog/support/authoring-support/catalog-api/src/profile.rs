@@ -201,7 +201,7 @@ impl Version {
 }
 
 /// A column of JSON. One that holds a text holds JSON in it.
-fn stored(value: &Value) -> Result<Value, Failed> {
+pub fn stored(value: &Value) -> Result<Value, Failed> {
     let value = match value {
         Value::String(text) => Cow::Owned(serde_json::from_str(text).map_err(|_| unread())?),
         value => Cow::Borrowed(value),
@@ -410,6 +410,57 @@ pub fn editable(version: &Version) -> Result<[(&'static str, Value); 15], Failed
     .map(|(name, (state, _))| (name, state)))
 }
 
+/// What a part's stored values are told apart by.
+pub fn revision(state: &Value) -> String {
+    format!("sha256:{}", sha256(&stable(state)))
+}
+
+/// `sourceMappingFingerprint`: what tells apart how two versions read their records. None for one that
+/// reads none.
+pub fn stored_mapping(version: &Version) -> Option<String> {
+    let contract = version.contract.as_ref()?;
+    is_truthy(contract.get("sourceObservation")).then(|| mapping(contract))
+}
+
+/// The same as an impact tells it: None for a contract without a member for either side.
+pub fn stored_reading(version: &Version) -> Option<String> {
+    let contract = version.contract.as_ref()?;
+    let has = |name: &str| contract.get(name).is_some();
+    (has("sourceObservation") && has("normalizedObservation")).then(|| mapping(contract))
+}
+
+/// `catalogProviderSourceMappingFingerprint`
+fn mapping(contract: &Value) -> String {
+    let of_contract = |name: &'static str| (name, contract.get(name).cloned());
+    let (mapping, _) = members([
+        of_contract("providerKey"),
+        of_contract("profileKey"),
+        of_contract("profileVersion"),
+        of_contract("sourceObservation"),
+        of_contract("normalizedObservation"),
+        ("naturalKeyNormalization", Some(natural_keys())),
+        of_contract("externalReferences"),
+        of_contract("duplicatePrevention"),
+    ]);
+    sha256(&js::stringify(&mapping))
+}
+
+/// `catalogNaturalKeyNormalizationContract`
+fn natural_keys() -> Value {
+    json!({
+        "version": 1,
+        "fields": {
+            "setCode": "trim and lowercase",
+            "collectorNumber": "trim and remove leading zeroes from numeric-only values",
+            "cardNumber": "trim and remove leading zeroes from numeric-only values",
+            "languageCode": "BCP-47",
+            "providerKey": "trim and lowercase",
+            "externalKey": "trim and preserve provider-issued casing and formatting",
+        },
+        "paddingPolicy": "Numeric-only card and collector numbers use their unpadded form. Alphanumeric or composite numbers remain provider/game significant.",
+    })
+}
+
 /// `stableJsonStringify` of `source-observation-job-serialization.ts`
 fn stable(value: &Value) -> String {
     match value {
@@ -471,10 +522,8 @@ pub fn told(version: &Version, references: i64) -> Result<Value, Failed> {
         None => None,
     };
     let options = list(profile, "optionQueries")?.iter().map(option_kind);
-    let revisions = editable(version)?.map(|(name, state)| {
-        let revision = format!("sha256:{}", sha256(&stable(&state)));
-        (name.to_owned(), Value::String(revision))
-    });
+    let revisions = editable(version)?;
+    let revisions = revisions.map(|(name, state)| (name.to_owned(), revision(&state).into()));
     let (told, _) = members([
         ("providerKey", Some(version.provider.clone().into())),
         ("profileKey", Some(version.profile_key.clone().into())),

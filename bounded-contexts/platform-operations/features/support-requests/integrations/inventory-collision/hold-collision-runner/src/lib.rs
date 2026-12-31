@@ -453,7 +453,7 @@ impl Collision<'_> {
 }
 
 /// `normalizeOrderReturnContext`.
-fn return_context(stored: &Value) -> Result<Vec<Value>, Stop> {
+pub fn return_context(stored: &Value) -> Result<Vec<Value>, Stop> {
     match stored {
         Value::Null => Ok(vec![]),
         Value::Array(lines) => lines.iter().map(return_line).collect(),
@@ -493,7 +493,7 @@ fn return_line(line: &Value) -> Result<Value, Stop> {
 }
 
 /// `normalizeAffectedLineItemAmounts` of the lines the order's page lists.
-fn affected_lines(stored: &Value) -> Result<Vec<Value>, Stop> {
+pub fn affected_lines(stored: &Value) -> Result<Vec<Value>, Stop> {
     let mut lines: Vec<Value> = Vec::new();
     for line in stored.as_array().ok_or(Stop::Shape)? {
         let id = required(line.get("lineId"))?;

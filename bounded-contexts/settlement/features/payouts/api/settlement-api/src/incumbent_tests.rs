@@ -3,9 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, WEBHOOK, adjusting, adjustments, holds, memberships, operations, payouts,
+    CONTEXT, WEBHOOK, adjusting, adjustments, attention, holds, memberships, operations, payouts,
     policies::{self, Policy},
     prepaid, preview,
+    routes::PREPAID_BALANCE,
     rules::Rules,
     support_holds::Kept,
     wallet,
@@ -20,6 +21,10 @@ const API: &str = include_str!("../../../../../api.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
 const FUNDINGS: &str = include_str!("../../../../wallets/api/prepaid-funding-candidates.ts");
+const ATTENTION: &str = include_str!("../../../../wallets/api/prepaid-attention.ts");
+const PREPAID_SETTING: &str = include_str!("../../../../wallets/api/prepaid-balance-setting.ts");
+const REFUND_ATTENTION: &str =
+    include_str!("../../../../../../payments/features/wallet-funding/api/refund-attention.ts");
 const KEPT: &str = include_str!(
     "../../../../wallets/integrations/wallet-funding-source/wallet-funding-source-projection.ts"
 );
@@ -1159,6 +1164,42 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (FUNDINGS, "function candidates(", "", 0xc846_eb28_4c13_a1ca),
         (
+            WALLET_ROUTES,
+            "function foreignRefund(",
+            "\n}\n",
+            0xbe8e_710b_1dd0_eed0,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/prepaid/attention\"",
+            "\n  });\n",
+            0xcc7b_401b_9064_6927,
+        ),
+        (
+            ATTENTION,
+            "export async function readPrepaidAttention(",
+            "",
+            0xd3ee_5892_ae8d_074f,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function listOpenPrepaidItems(",
+            "\n}\n",
+            0xddfd_3ac8_3656_7f37,
+        ),
+        (
+            REFUND_ATTENTION,
+            "type OtherRefunds =",
+            "\n/**\n * How many refund creations",
+            0x7cf3_81c2_5153_757c,
+        ),
+        (
+            PREPAID_SETTING,
+            "export function isPrepaidBalanceEnabled(",
+            "\n}\n",
+            0xfbce_6b5d_51e6_3602,
+        ),
+        (
             KEPT,
             "export const KEPT_FACT_OPERATOR_HOLD_REASON",
             "\n",
@@ -1367,6 +1408,29 @@ fn a_request_is_counted_the_same_way() {
     }
 }
 
+/// What waits for a person in Payments is asked for in Payments' own words.
+#[test]
+fn payments_is_asked_as_it_asks_itself() {
+    let source = part(REFUND_ATTENTION, "const ITEMS = `", "`;\n");
+    let mut asked = source.replacen("const ITEMS = `", "", 1);
+    for (name, from) in [
+        (
+            "RETURNED_MONEY_UNKNOWN",
+            "export const RETURNED_MONEY_UNKNOWN = ",
+        ),
+        (
+            "RETURNED_MONEY_UNKNOWN_HOURS",
+            "const RETURNED_MONEY_UNKNOWN_HOURS = ",
+        ),
+    ] {
+        let value = part(REFUND_ATTENTION, from, ";\n").replacen(from, "", 1);
+        asked = asked.replace(&format!("${{{name}}}"), value.trim_matches('"'));
+    }
+    assert_eq!(asked, attention::MATTERS);
+    let named = format!("export const PREPAID_BALANCE_SETTING = \"{PREPAID_BALANCE}\";");
+    assert!(PREPAID_SETTING.contains(&named));
+}
+
 const BASE: &str = "/api/settlement";
 
 /// The function `api.ts` calls for the routes of each feature, and the file that has it.
@@ -1386,8 +1450,7 @@ const FEATURES: [(&str, &str); 9] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 11] = [
-    "GET /wallet/prepaid/attention",
+const LEFT: [&str; 10] = [
     "GET /wallet/staging-proof-credits/{accountId}",
     "POST /payout-setup/account-management-embedded-session",
     "POST /payout-setup/embedded-session",

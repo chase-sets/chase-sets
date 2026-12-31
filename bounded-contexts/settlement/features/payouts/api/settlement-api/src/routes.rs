@@ -5,7 +5,7 @@ use crate::{
     NAME, Stop,
     adjusting::Adjuster,
     adjustments::{self, Asked},
-    asking, collections, health,
+    asking, attention, collections, health,
     holds::{self, Decision},
     jobs, kept, milliseconds, operations,
     operator::Operator,
@@ -18,7 +18,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Commits, Context, Failed, Hosted, Mount,
-    Page, Projection, Refusals, Rule, Subscription, Waits, coerce, job_events,
+    Page, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce, job_events,
 };
 use chase_sets_event_store::{Pool, now, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
@@ -63,6 +63,7 @@ const LEDGER: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/le
 const FUNDINGS: &str = "/api/settlement/wallet/prepaid-funding-candidates";
 const FUNDING: &str = "/api/settlement/wallet/prepaid-funding-candidates/{fundingId}";
 const PREPAID: &str = "/api/settlement/wallet/prepaid/accounts/{accountId}";
+const ATTENTION: &str = "/api/settlement/wallet/prepaid/attention";
 const SET_ASIDE: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside";
 const PUT_BACK: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/return";
 const COLLECTIONS: &str = "/api/settlement/wallet/negative-balances/evaluate-collections";
@@ -86,6 +87,12 @@ pub const ASKING_STRIPE: &[(Method, &str)] = &[
 
 /// The accounts that were closed and those an operator belongs to are in its database.
 const IDENTITY: &str = "identity";
+
+/// Where the money that accounts add by card waits for a person.
+const PAYMENTS: &str = "payments";
+
+/// `PREPAID_BALANCE_SETTING`. It is on when it is exactly `true`.
+pub(crate) const PREPAID_BALANCE: &str = "SETTLEMENT_PREPAID_BALANCE_ENABLED";
 
 /// Opens an operator's reads, and every account's payouts in them.
 const EVERY_ACCOUNT: &str = "payouts.platform.view";
@@ -244,6 +251,7 @@ pub static CONTEXT: Context = Context {
             own(FUNDINGS, Waits::All),
             own(FUNDING, Waits::All),
             read(PREPAID, Access::Permission(RECONCILE), Waits::All),
+            read(ATTENTION, Access::Permission(RECONCILE), Waits::All),
             reconcile(SET_ASIDE),
             reconcile(PUT_BACK),
             reconcile(COLLECTIONS),
@@ -280,14 +288,19 @@ pub static CONTEXT: Context = Context {
             "settlement-support-hold-lifecycle-projection": "platform-operations" "v1";
         },
     },
-    reads: &[IDENTITY],
-    settings: &[],
+    reads: &[IDENTITY, PAYMENTS],
+    settings: &[Setting {
+        name: PREPAID_BALANCE,
+        is_needed: false,
+    }],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     settlement: Pool,
     identity: Pool,
+    payments: Pool,
+    is_prepaid_on: bool,
 }
 
 impl Routes {
@@ -295,6 +308,8 @@ impl Routes {
         Self {
             settlement: hosted.database(NAME),
             identity: hosted.database(IDENTITY),
+            payments: hosted.database(PAYMENTS),
+            is_prepaid_on: hosted.setting(PREPAID_BALANCE) == Some("true"),
         }
     }
 
@@ -410,6 +425,11 @@ impl Routes {
             PREPAID => {
                 let id = page::id(given("accountId"), "acc", "accountId")?;
                 prepaid::of_account(&mut pool.session().await?, id).await?
+            }
+            ATTENTION => {
+                let asked = attention::Asked::read(query)
+                    .ok_or_else(|| Failed("an offset is past every row".into()))?;
+                attention::read(pool, &self.payments, self.is_prepaid_on, &asked).await?
             }
             _ => return Err(unhandled().into()),
         }))
@@ -665,7 +685,11 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone()), (IDENTITY, pool.clone())]),
+            HashMap::from([
+                (NAME, pool.clone()),
+                (IDENTITY, pool.clone()),
+                (PAYMENTS, pool.clone()),
+            ]),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );

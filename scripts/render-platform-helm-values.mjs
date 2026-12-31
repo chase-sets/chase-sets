@@ -453,6 +453,16 @@ export const doksProductionNativeProjectionGroups = [
   "offer-work",
   // Shipping measures of an item's products, published once `catalog-item` has applied the item's fact.
   "measure-publish",
+  // Listings a seller's stock pauses and returns, and repricing signals.
+  "inventory-supply",
+  "repricing-signal",
+  // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates and closed
+  // accounts. `listing-stock` waits for `inventory-supply`.
+  "card-variant",
+  "listing-stock",
+  "observe-retry",
+  "order-webhook",
+  "account-closure",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -478,7 +488,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups and nine more. It listed 147 groups at once, with ten scheduled jobs, for part
+// Staging hands the host the same groups and those only it names. It listed 147 groups at once, with ten scheduled jobs, for part
 // of 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
 // search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
@@ -486,16 +496,7 @@ export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups.flatMap((group) =>
     group === "shipment-source" ? [group, "collision-case"] : group,
   ),
-  // Listings a seller's stock pauses and returns, and repricing signals.
-  "inventory-supply",
-  "repricing-signal",
-  // Printings of a card, listings that follow their stock, order reads tried again, agents' order updates, closed
-  // accounts and sign-in emails. `listing-stock` waits for `inventory-supply`.
-  "card-variant",
-  "listing-stock",
-  "observe-retry",
-  "order-webhook",
-  "account-closure",
+  // Sign-in emails.
   "magic-link-email",
   // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
   // The coverage groups decide on what `payment-source` keeps.
@@ -510,6 +511,8 @@ export const doksStagingNativeProjectionGroups = [
   // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
   "sold-quantity",
   "quantity-claims",
+  // What each channel should show of a listing. It waits for the four groups that write down what it decides on.
+  "desired-state",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -545,7 +548,8 @@ export const doksProductionNativeJobs = [
   "work-signals.cleanup",
 ];
 // Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
-// email, the work that sellers and operators start, and the check of what sellers' channels show.
+// email, the work that sellers and operators start, the check of what sellers' channels show, sellers' import files,
+// their Live exports, and the hourly sweep of rows that no context keeps.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs.flatMap((job) =>
     job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
@@ -566,6 +570,9 @@ export const doksStagingNativeJobs = [
   "job:catalog.authoring-bulk-jobs.lane-1",
   "marketplace.unlisted-stock-work",
   "channels-drift-reconciliation",
+  "job:inventory.import-batch-jobs.lane-1",
+  "channels-live-export-snapshots",
+  "retention-sweeps",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -642,8 +649,8 @@ export const nativeApiContexts = {
   discovery: [],
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
-  payments: ["commercial-terms", "settlement"],
-  settlement: ["identity"],
+  payments: ["commercial-terms", "settlement", "identity"],
+  settlement: ["identity", "payments"],
 };
 
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
@@ -698,11 +705,18 @@ const nativeApiContextSettings = {
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
+// Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API
+// (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
+const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
+
 /** The TypeScript API's settings the native host needs too, by name. */
-function nativeApiSettings(contexts) {
+function nativeApiSettings(contexts, more) {
   // Sessions, permissions and rate limits, whichever context answers.
   const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
-  const own = new Set(Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []));
+  const own = new Set([
+    ...Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []),
+    ...more,
+  ]);
   return [
     "DEPLOYMENT_ENVIRONMENT",
     "NODE_ENV",
@@ -743,7 +757,7 @@ export const nativeApiRelay = {
 };
 
 /** The same host where it answers contexts itself. */
-function nativeApiHostOf(contexts, except = []) {
+function nativeApiHostOf(contexts, except = [], more = []) {
   return {
     ...nativeApiRelay,
     nativeHost: {
@@ -752,13 +766,17 @@ function nativeApiHostOf(contexts, except = []) {
         PLATFORM_API_NATIVE_CONTEXTS: Object.keys(contexts).sort().join(","),
         ...(except.length > 0 ? { PLATFORM_API_NATIVE_EXCEPT: except.join(",") } : {}),
       },
-      componentEnv: nativeApiSettings(contexts),
+      componentEnv: nativeApiSettings(contexts, more),
     },
   };
 }
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
-export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
+export const nativeApiStagingHost = nativeApiHostOf(
+  nativeApiStagingContexts,
+  nativeApiStagingExcept,
+  nativeApiStagingSettings,
+);
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, nativeApiProductionExcept);
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
