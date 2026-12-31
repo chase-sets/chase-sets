@@ -604,13 +604,17 @@ fn a_large_publication_is_recorded_in_parts_and_read_back() {
 fn a_publication_no_event_can_hold_is_refused() {
     assert_eq!(
         publish("i", &[], vec![measure(1, BUDGET)]),
-        Err(Stop::Poison)
+        Err(Stop::TooLarge(Some(
+            measure(1, 0)["productId"].as_str().unwrap().to_owned()
+        )))
     );
     // Exactly the budget is one event; one byte more is parts.
     let spare = BUDGET - bytes(&json!({ "catalogItemId": "i", "products": [measure(1, 0)] }));
     assert_eq!(publish("i", &[], vec![measure(1, spare)]).unwrap().len(), 1);
     assert_eq!(
         publish("i", &[], vec![measure(1, spare + 1)]),
-        Err(Stop::Poison)
+        Err(Stop::TooLarge(Some(
+            measure(1, 0)["productId"].as_str().unwrap().to_owned()
+        )))
     );
 }
