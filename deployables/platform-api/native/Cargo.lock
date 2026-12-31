@@ -1619,6 +1619,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-public-presence-api",
  "chase-sets-realtime-lease",
+ "chase-sets-schema-bootstrap",
  "chase-sets-settlement-api",
  "chase-sets-stripe",
  "corten-run",
@@ -1853,6 +1854,18 @@ name = "chase-sets-reported-content-facts"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-schema-bootstrap"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-managed-postgres",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

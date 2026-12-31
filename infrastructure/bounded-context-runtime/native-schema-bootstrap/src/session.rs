@@ -15,6 +15,11 @@ const PEER_LOSS: PeerLoss = PeerLoss {
 const TRIES: u32 = 30;
 const BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
+pub(crate) enum Unopened {
+    Connection(ConnectionError),
+    Sql(SqlError),
+}
+
 /// The one passing condition that a schema can also be in for good, so it is not tried for long.
 pub(crate) const MADE_TWICE: &str = "concurrent_creation";
 
@@ -89,6 +94,25 @@ pub(crate) fn literal(value: &str) -> String {
 }
 
 impl Session {
+    /// One try, and nothing it sends can change the database: the server refuses each write.
+    pub(crate) async fn read_only(url: &str, patience: Duration) -> Result<Self, Unopened> {
+        let (client, driver) = connect_noticing(url, PEER_LOSS)
+            .await
+            .map_err(Unopened::Connection)?;
+        let driver = tokio::spawn(async move {
+            let _ = driver.await;
+        });
+        let session = Self { client, driver };
+        let patience = patience.as_millis();
+        let sql = format!(
+            "SET default_transaction_read_only TO on;
+SET lock_timeout TO '{patience}ms';
+SET statement_timeout TO '{patience}ms'"
+        );
+        session.execute(&sql).await.map_err(Unopened::Sql)?;
+        Ok(session)
+    }
+
     /// Waits for a server that does not answer yet, but not for one that refuses the login.
     pub(crate) async fn open(url: &str) -> Result<Self, ConnectionError> {
         let mut tries = 1;

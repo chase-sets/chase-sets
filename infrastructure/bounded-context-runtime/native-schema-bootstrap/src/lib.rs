@@ -119,6 +119,18 @@ pub struct Lacking {
     pub migrations: Vec<String>,
 }
 
+/// What a bootstrap would find in a database.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Found {
+    pub database: String,
+    /// The migrations it lacks, in the order they would be applied.
+    pub missing: Vec<String>,
+    /// Those of them that need TypeScript here, so that [`bootstrap`] would stop.
+    pub needs_typescript: Vec<String>,
+    /// Rows of its ledger that the file does not have, such as those of a later release.
+    pub unknown: Vec<String>,
+}
+
 /// Why the bootstrap stopped. What it had finished stays, and another run goes on from there.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Failure {
@@ -241,6 +253,23 @@ impl fmt::Display for Failure {
 }
 
 impl std::error::Error for Failure {}
+
+/// Looks at every database and changes none: the server refuses each write of these sessions, and they hold nothing
+/// once a short read is done. `tell` gets one answer for each database, also after one that could not be read.
+/// `patience` is for each statement.
+pub async fn look(
+    schema: &Schema,
+    url_of: impl Fn(&str) -> Option<String>,
+    patience: Duration,
+    mut tell: impl FnMut(Result<Found, Failure>),
+) {
+    for database in std::iter::once(&schema.control).chain(&schema.contexts) {
+        tell(match url_of(&database.name) {
+            Some(url) => apply::find(database, &url, patience).await,
+            None => Err(Failure::NoAddress(database.name.clone())),
+        });
+    }
+}
 
 /// Applies the control plane's schema and then every context's, one after another, while the database at
 /// `lock_url` holds the lock that the TypeScript bootstrap takes as well. `url_of` gives a database's address

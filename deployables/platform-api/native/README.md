@@ -289,6 +289,12 @@ there are for it. No environment names it, so the TypeScript API goes on answeri
 `tools/call`, `resources/read` and the rules for `Origin` have to be written before the TypeScript API can go.
 `native-agent-tools-parity.test.ts` compares both hosts.
 
+## Looking at the schema
+
+`chase-sets-platform-api schema-look before|after <file>` is no host: it names the migrations that each database lacks,
+changes nothing and ends, with 1 when there is a problem. The bootstrap Job runs it. See
+[the native schema bootstrap](../../../infrastructure/bounded-context-runtime/native-schema-bootstrap/README.md#looking-only).
+
 ## Before the TypeScript API goes
 
 Besides the routes that are left to it, this host needs first:
