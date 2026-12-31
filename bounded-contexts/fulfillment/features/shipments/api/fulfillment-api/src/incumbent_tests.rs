@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, changes, command_center, intake,
+    CONTEXT, changes, command_center, intake, label_words,
     packing::{self, Command},
     pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
@@ -1139,10 +1139,177 @@ fn the_typescript_is_the_one_this_follows() {
             0xd346_7a9b_a822_3f1d,
         ),
         (
+            POSTAGE,
+            "  app.post(\"/ready\"",
+            "\n  });\n",
+            0xbf59_6a2c_7bb2_d400,
+        ),
+        (
+            POSTAGE,
+            "  app.post(\"/batch\"",
+            "\n  });\n",
+            0xac3b_48cb_4362_df0f,
+        ),
+        (
+            POSTAGE,
+            "  app.post(\"/drop\"",
+            "\n  });\n",
+            0xd076_8469_7bbe_ebed,
+        ),
+        (
+            POSTAGE,
+            "    default:\n",
+            "\n    }\n",
+            0x25cb_9eda_ae25_9d94,
+        ),
+        (
+            BATCH_RULES,
+            "export function labelVoid(",
+            "\n}\n",
+            0x18e7_ff33_ff8b_51ec,
+        ),
+        (
             BATCH_RULES,
             "export function packageState(",
-            "\n    case \"invoking\":",
-            0xe3e8_f6e7_17e1_fe39,
+            "\n}\n",
+            0x0ce2_b5dd_a54d_c8fe,
+        ),
+        (
+            BATCH_RULES,
+            "export function purchaseTarget(",
+            "\n}\n",
+            0x3f20_b551_5511_dfad,
+        ),
+        (
+            BATCH_RULES,
+            "export function anotherPurchaseTarget(",
+            "\n}\n",
+            0xcafa_f1ba_7405_2ef2,
+        ),
+        (
+            BATCH_RULES,
+            "export function holdsLabelTarget(",
+            "\n}\n",
+            0x4595_e58c_3850_0fe8,
+        ),
+        (BATCHES, "const quoteFreshMs =", "\n", 0x7f59_a093_f98d_b97b),
+        (
+            BATCHES,
+            "const unfinishedBatchLimit =",
+            "\n\n",
+            0xe3ad_3532_1092_d347,
+        ),
+        (
+            BATCHES,
+            "const reasonText:",
+            "\n};\n",
+            0x0f91_c330_d940_a023,
+        ),
+        (BATCHES, "const voidText:", "\n};\n", 0x43c7_81d3_da05_909a),
+        (BATCHES, "function named(", "\n}\n", 0x40e5_9956_b37e_5d5c),
+        (BATCHES, "function notes(", "\n}\n", 0xb7fc_7151_75a4_a76b),
+        (BATCHES, "function view(", "\n}\n", 0xf66b_7055_7150_70fc),
+        (
+            BATCHES,
+            "function neverStarted(",
+            "\n}\n",
+            0x917c_aee3_c22e_17b9,
+        ),
+        (
+            BATCHES,
+            "  async function leadOf(",
+            "\n  /**\n   * The purchases that hold a label",
+            0xa1fc_ac22_eedb_687c,
+        ),
+        (
+            BATCHES,
+            "  function tooOldToStart(",
+            "\n  }\n",
+            0x8fac_ae1a_434b_68c0,
+        ),
+        (
+            BATCHES,
+            "  async function voids(",
+            "\n  }\n",
+            0x1526_a45b_d86d_7314,
+        ),
+        (
+            BATCHES,
+            "  async function closeUnbought(",
+            "\n  }\n",
+            0x8ec2_935d_aae2_1dfd,
+        ),
+        (
+            BATCHES,
+            "  async function closeUnstarted(",
+            "\n  }\n",
+            0x9ebe_c7c2_6078_2ee2,
+        ),
+        (
+            BATCHES,
+            "  function reserveAnother(",
+            "\n  }\n",
+            0x1907_7a96_f132_981e,
+        ),
+        (
+            BATCHES,
+            "  function paidFor(",
+            "\n  }\n",
+            0xd628_ffaf_3936_e890,
+        ),
+        (
+            BATCHES,
+            "  async function progress(",
+            "\n  }\n",
+            0xee36_de61_cb13_cb01,
+        ),
+        (
+            BATCHES,
+            "  async function unfinished(",
+            "\n  }\n",
+            0xf50e_6922_ff90_aaab,
+        ),
+        (
+            BATCHES,
+            "    async ready(",
+            "\n    },\n",
+            0xd9dd_87f8_0dc2_6f2d,
+        ),
+        (
+            BATCHES,
+            "    async batch(",
+            "\n    },\n",
+            0x70b2_341e_f509_d189,
+        ),
+        (
+            BATCHES,
+            "    async drop(",
+            "\n    },\n",
+            0x8b29_2787_ecdc_d4f2,
+        ),
+        (
+            PICK_ORDERS,
+            "const unshippedLabels =",
+            "\n\n",
+            0x90a1_777c_a3c0_72b9,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function unfinishedPostageBatches(",
+            "\n}\n",
+            0xbefa_5350_72a1_820a,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function visibleChannelRecords(",
+            "\n}\n",
+            0xe222_d571_d050_8e51,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function readReadyChannelRecords(",
+            "\n}\n",
+            0xba8f_02a7_787e_7f27,
         ),
         (
             BATCHES,
@@ -1173,18 +1340,6 @@ fn the_typescript_is_the_one_this_follows() {
             "  async function ledger(",
             "\n  }\n",
             0x760f_c64f_77a4_005e,
-        ),
-        (
-            BATCHES,
-            "  async function progress(",
-            "\n    // The batch that replaces a label is named",
-            0xc04f_b44d_b22e_62df,
-        ),
-        (
-            BATCHES,
-            "...(state === \"bought\" && operation && replaced.has(",
-            "paidCents:",
-            0x13a6_bb6e_a363_7ea0,
         ),
         (
             LABEL_WORK,
@@ -1301,16 +1456,13 @@ fn what_can_happen_to_a_return_is_named() {
 const BASE: &str = "/api/marketplace";
 
 /// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
-const LEFT: [&str; 21] = [
+const LEFT: [&str; 18] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
-    "POST /api/marketplace/account/sales/channel-postage/batch",
     "POST /api/marketplace/account/sales/channel-postage/buy",
     "POST /api/marketplace/account/sales/channel-postage/check",
     "POST /api/marketplace/account/sales/channel-postage/documents",
-    "POST /api/marketplace/account/sales/channel-postage/drop",
     "POST /api/marketplace/account/sales/channel-postage/labels",
     "POST /api/marketplace/account/sales/channel-postage/preview",
-    "POST /api/marketplace/account/sales/channel-postage/ready",
     "POST /api/marketplace/account/sales/channel-postage/return-label",
     "POST /api/marketplace/account/sales/channel-postage/return-label/buy",
     "POST /api/marketplace/account/sales/channel-postage/return-label/check",
@@ -1569,6 +1721,11 @@ fn a_caller_reads_the_same_words() {
     ];
     for (key, told) in picks.into_iter().flatten() {
         let line = format!("\"fulfillment.features.channelFulfillment.picks.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    for (key, told) in label_words::all() {
+        let key = format!("fulfillment.features.channelFulfillment.postage.{key}");
+        let line = format!("\"{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
     said("shipment.not.found", shipments::NOT_FOUND);

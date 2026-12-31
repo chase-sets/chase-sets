@@ -4,12 +4,14 @@
 use crate::{
     NAME,
     changes::{self, Step},
+    channel_labels::Labels,
     command_center, intake,
     labels::{self, Act},
     operator, packages, pick_session,
     pick_sources::Sources,
+    postage::{self, Postage},
     preferences, recovery, returns,
-    setup::{self, Owner},
+    setup::{self, Owner, acting_for},
     shipments::{self, Side},
     unshipped,
 };
@@ -42,6 +44,9 @@ const RETURN: &str = "/api/marketplace/account/sales/shipments/{id}/return";
 const PICKS_READY: &str = "/api/marketplace/account/sales/channel-picks/ready";
 const PICKS_SESSION: &str = "/api/marketplace/account/sales/channel-picks/session";
 const PICKS_PREVIEW: &str = "/api/marketplace/account/sales/channel-picks/preview";
+const POSTAGE_READY: &str = "/api/marketplace/account/sales/channel-postage/ready";
+const POSTAGE_BATCH: &str = "/api/marketplace/account/sales/channel-postage/batch";
+const POSTAGE_DROP: &str = "/api/marketplace/account/sales/channel-postage/drop";
 const PACK_PACKAGE: &str =
     "/api/marketplace/account/sales/channel-postage/packages/{packageId}/pack";
 const SHIP_PACKAGES: &str = "/api/marketplace/account/sales/channel-postage/packages/ship";
@@ -65,6 +70,7 @@ const CHANNELS: &str = "channels";
 const IDENTITY: &str = "identity";
 const INVENTORY: &str = "inventory";
 const ORDERING: &str = "ordering";
+const SETTLEMENT: &str = "settlement";
 /// The list a guest sells from, which Checkout's server names.
 const GUEST_LIST: &str = "x-checkout-anonymous-sell-list-id";
 /// What the session of a guest who buys may do. No other session has it.
@@ -196,6 +202,9 @@ pub static CONTEXT: Context = Context {
             refusing(PICKS_READY, Waits::All),
             post(PICKS_SESSION),
             post(PICKS_PREVIEW),
+            post(POSTAGE_READY),
+            post(POSTAGE_BATCH),
+            post(POSTAGE_DROP),
             post(PACK_PACKAGE),
             post(SHIP_PACKAGES),
             post(RETRY_TRACKING),
@@ -236,9 +245,9 @@ pub static CONTEXT: Context = Context {
             "fulfillment-channel-tracking-writeback-subscription": "channels" "v1";
         },
     },
-    // For the cards and the places a pick list names, the orders a channel shows, who is an operator, and
-    // the postage policy in force.
-    reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING],
+    // For the cards and the places a pick list names, the orders a channel shows, who is an operator,
+    // the postage policy in force, and the wallet that a label which is not bought gives its money back to.
+    reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING, SETTLEMENT],
     settings: &[EASYPOST_KEY, EASYPOST_MODE, EASYPOST_BASE],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -267,6 +276,7 @@ struct Routes {
     easypost: Option<EasyPost>,
     ordering: Pool,
     identity: Pool,
+    settlement: Pool,
     sources: Sources,
 }
 
@@ -277,6 +287,7 @@ impl Routes {
             easypost: account(|setting| hosted.setting(setting.name)),
             ordering: hosted.database(ORDERING),
             identity: hosted.database(IDENTITY),
+            settlement: hosted.database(SETTLEMENT),
             sources: Sources {
                 channels: hosted.database(CHANNELS),
                 catalog: hosted.database(CATALOG),
@@ -316,6 +327,14 @@ impl Routes {
         match rule.path {
             PICKS_READY | PICKS_SESSION | PICKS_PREVIEW => {
                 let answer = self.picks(rule, call, acting).await?;
+                return Ok(if answer.is_relayed() {
+                    answer
+                } else {
+                    preferences::private(answer)
+                });
+            }
+            POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP => {
+                let answer = self.postage(rule, call, acting).await?;
                 return Ok(if answer.is_relayed() {
                     answer
                 } else {
@@ -424,6 +443,39 @@ impl Routes {
             PICKS_PREVIEW => pick_session::preview(db, sources, call).await,
             _ => Err(unhandled()),
         }
+    }
+
+    /// The batches of labels a seller bought for their channel orders, and the orders to choose for one.
+    async fn postage(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        let caller = call.caller.as_ref();
+        let step = match rule.path {
+            POSTAGE_READY => postage::Step::Ready,
+            POSTAGE_BATCH => postage::Step::Batch,
+            POSTAGE_DROP => postage::Step::Drop,
+            _ => return Err(unhandled()),
+        };
+        let is_change = matches!(step, postage::Step::Drop);
+        let changes = || CHOOSES.refuse(caller).filter(|_| is_change);
+        if let Some(refused) = PREFERS.refuse(caller).or_else(changes) {
+            return Ok(refused);
+        }
+        let context = acting_for(call.signed_in()?, call.trace.clone());
+        let postage = self.easypost.as_ref().map(|easypost| {
+            let labels = Labels {
+                db: &self.db,
+                settlement: &self.settlement,
+                context: &context,
+                mode: easypost.mode().as_str(),
+            };
+            Postage::new(&self.sources, labels)
+        });
+        let session = acting.and_then(|acting| acting.session_id);
+        postage::make(postage.as_ref(), call.body, session.as_deref(), step).await
     }
 
     /// Packs or sends off packages that have a label.
@@ -655,7 +707,11 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            [NAME, ORDERING, IDENTITY, CHANNELS, CATALOG, INVENTORY]
+            CONTEXT
+                .reads
+                .iter()
+                .copied()
+                .chain([NAME])
                 .map(|name| (name, pool.clone()))
                 .into(),
             [("EASYPOST_API_KEY", key.to_owned())]
@@ -706,7 +762,7 @@ mod tests {
             // Some have words of their own for it.
             let code = match rule.path {
                 SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
-                CORRECTIONS | RECONCILE => None,
+                CORRECTIONS | RECONCILE | POSTAGE_READY => None,
                 BUY_LABEL => Some((400, "label_purchase_failed")),
                 VOID_LABEL => Some((400, "label_void_failed")),
                 _ if rule.method == Method::POST => Some((400, "validation_failed")),
@@ -728,6 +784,12 @@ mod tests {
     async fn a_label_is_left_to_whoever_can_buy_it() {
         let odd = r#"{"note":"\ud800"}"#;
         for (path, key, body, is_left) in [
+            (POSTAGE_READY, "", "{}", true),
+            (POSTAGE_BATCH, "", "{}", true),
+            (POSTAGE_DROP, "", "{}", true),
+            (POSTAGE_DROP, "not-a-key", "{}", false),
+            // A page is signed with the session of who asks, and this caller names none.
+            (POSTAGE_READY, "not-a-key", "{}", true),
             (BUY_LABEL, "", "{}", true),
             (VOID_LABEL, "", "{}", true),
             (BUY_LABEL, "not-a-key", odd, true),
@@ -736,7 +798,9 @@ mod tests {
             (VOID_LABEL, "not-a-key", odd, false),
         ] {
             let rule = ruled(&Method::POST, path);
-            let caller = Some(caller("fulfillment.manage"));
+            let mut caller = caller("fulfillment.manage");
+            caller.permissions.push("fulfillment.view");
+            let caller = Some(caller);
             let headers = [("idempotency-key", KEY)];
             let told = hosted_with(key, rule, "", caller, None, &headers, body.into()).await;
             assert_eq!(told.unwrap().is_relayed(), is_left, "{path} {key} {body}");
@@ -969,6 +1033,31 @@ mod tests {
                 "{}",
                 (400, "invalid-input"),
             ),
+            (&post, POSTAGE_READY, "", signed_out(), "{", unknown),
+            (
+                &post,
+                POSTAGE_BATCH,
+                "",
+                who(&["fulfillment.manage"], "owner"),
+                "{}",
+                forbidden,
+            ),
+            (
+                &post,
+                POSTAGE_BATCH,
+                "",
+                who(&["fulfillment.view"], "owner"),
+                "{}",
+                (400, "validation_failed"),
+            ),
+            (
+                &post,
+                POSTAGE_DROP,
+                "",
+                who(&["fulfillment.view"], "owner"),
+                "{}",
+                forbidden,
+            ),
             (&put, SETUP, "", signed_out(), "{}", (403, "forbidden")),
             (
                 &put,
@@ -1014,7 +1103,9 @@ mod tests {
                 "{method} {path} {body}"
             );
             let kept = match path {
-                PREFERENCES | UNSHIPPED => "private, no-store",
+                PREFERENCES | UNSHIPPED | POSTAGE_READY | POSTAGE_BATCH | POSTAGE_DROP => {
+                    "private, no-store"
+                }
                 _ => "no-store",
             };
             assert_eq!(answer.headers.len(), 1, "{method} {path}");

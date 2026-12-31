@@ -119,7 +119,7 @@ pub async fn make(
     let owner = Owner {
         tenant: &caller.tenant_id,
         seller: &caller.account_id,
-        shipment: call.params.get("id"),
+        subject: call.params.get("id"),
     };
     let maker = Maker {
         db,
@@ -147,7 +147,7 @@ pub async fn make(
     };
     Ok(match made {
         Ok(mut told) => {
-            told["id"] = owner.shipment.into();
+            told["id"] = owner.subject.into();
             Answer::ok(told)
         }
         Err(stop) => Answer::error(StatusCode::BAD_REQUEST, code, &stop.words()),
@@ -281,7 +281,7 @@ impl Maker<'_> {
             plan: page.json("plan"),
         };
         let user = &self.context.performed_by_user_id;
-        let wanted = Wanted::new(self.owner.shipment, asked, &planned, user, &at)?;
+        let wanted = Wanted::new(self.owner.subject, asked, &planned, user, &at)?;
         if let Some(words) = wanted.refusal {
             self.refuse(words).await?;
             return Err(Stop::told(words));
@@ -357,7 +357,7 @@ impl Maker<'_> {
         if is_elsewhere && prior.is_none() {
             return Err(Stop::told(SOLD_ELSEWHERE));
         }
-        let target = format!("void:{}:{label}", self.owner.shipment);
+        let target = format!("void:{}:{label}", self.owner.subject);
         let reserved = self
             .reserve(VOID, &target, &request, &request, &now())
             .await?;
@@ -392,7 +392,7 @@ impl Maker<'_> {
         let Owner {
             tenant,
             seller,
-            shipment,
+            subject: shipment,
         } = self.owner;
         let events = history(self.db, shipment, [tenant, seller]).await?;
         let of = events.iter().map(|event| {
@@ -410,7 +410,7 @@ impl Maker<'_> {
 
     /// The shipment as a transaction finds it.
     async fn load(&self, session: &mut Session) -> Result<Loaded, Trouble> {
-        let mut events = read_recorded(session, &stream(self.owner.shipment), MOST).await?;
+        let mut events = read_recorded(session, &stream(self.owner.subject), MOST).await?;
         let of = events
             .iter()
             .map(|one| (one.event.kind.as_str(), &one.event.payload));
@@ -427,7 +427,7 @@ impl Maker<'_> {
 
     /// `getShipmentVersion`
     async fn version(&self) -> Result<i64, Stop> {
-        let events = stored(self.db, &stream(self.owner.shipment)).await?;
+        let events = stored(self.db, &stream(self.owner.subject)).await?;
         Ok(events.len() as i64)
     }
 
@@ -441,7 +441,7 @@ impl Maker<'_> {
         let Owner {
             tenant,
             seller,
-            shipment,
+            subject: shipment,
         } = self.owner;
         let attempt = stored(self.db, &attempt_stream(tenant, seller, self.key)).await?;
         if has_gap(&attempt) {
@@ -467,7 +467,7 @@ impl Maker<'_> {
         let Owner {
             tenant,
             seller,
-            shipment,
+            subject: shipment,
         } = self.owner;
         let hash = hash([tenant, seller, shipment], kind, target, asks);
         let new = New {
@@ -611,7 +611,7 @@ impl Maker<'_> {
             })
             .collect();
         let to = Append {
-            stream: &stream(self.owner.shipment),
+            stream: &stream(self.owner.subject),
             expected: Expected::Version(version),
             context: &self.context,
             events: &events,
@@ -711,7 +711,7 @@ impl Maker<'_> {
         // The platform bears a refund the carrier refuses, so an operator must see when this keeps
         // happening.
         tracing::warn!(
-            shipment = self.owner.shipment,
+            shipment = self.owner.subject,
             operation = claim.id,
             provider_shipment = label.shipment_id,
             "A label was sold without the insurance asked for."

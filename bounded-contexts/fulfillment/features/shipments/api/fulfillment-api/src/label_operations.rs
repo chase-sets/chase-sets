@@ -34,9 +34,13 @@ WHERE operation.tenant_id = $1
       AND authority.seller_account_id = operation.seller_account_id
   )";
 
-/// `reservePostageOperation`. Without a key for the provider it keeps an attempt that came too late,
-/// because the label's target already has an operation.
-const RESERVE: &str = "\
+/// `reservePostageOperation` for one kind of subject, whose tenant and seller a table has by its id.
+/// Without a key for the provider it keeps an attempt that came too late, because the label's target
+/// already has an operation.
+macro_rules! reserve {
+    ($kind:literal, $authority:literal, $id:literal) => {
+        concat!(
+            "\
 INSERT INTO fulfillment_postage_label_operations (
   operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
   key_digest, request_hash, target_key, provider_name, provider_mode, idempotency_key,
@@ -44,20 +48,45 @@ INSERT INTO fulfillment_postage_label_operations (
   created_at, updated_at, completed_at
 )
 SELECT 'postage-operation/v1:' || $1 || ':' || $2 || ':' || $4, 'pop_' || gen_random_uuid()::text, $5,
-  'shipment', $3, $1, $2, $4, $6, $7, $8, $9, COALESCE($12::text, ''), $12::text, $10::text::jsonb,
+  '",
+            $kind,
+            "', $3, $1, $2, $4, $6, $7, $8, $9, COALESCE($12::text, ''), $12::text, $10::text::jsonb,
   CASE WHEN $12::text IS NULL THEN 'failed-safe' ELSE 'reserved' END, 0,
   CASE WHEN $12::text IS NULL THEN 'active-target-conflict' END, false,
   $11::text::timestamptz, $11::text::timestamptz,
   CASE WHEN $12::text IS NULL THEN $11::text::timestamptz END
 WHERE EXISTS (
-  SELECT 1 FROM fulfillment_shipment_tenant_resolutions AS authority
-  WHERE authority.shipment_id = $3
+  SELECT 1 FROM ",
+            $authority,
+            " AS authority
+  WHERE authority.",
+            $id,
+            " = $3
     AND authority.status = 'resolved'
     AND authority.tenant_id = $1
     AND authority.seller_account_id = $2
 )
 ON CONFLICT DO NOTHING
-RETURNING operation_id";
+RETURNING operation_id"
+        )
+    };
+}
+const RESERVE: &str = reserve!(
+    "shipment",
+    "fulfillment_shipment_tenant_resolutions",
+    "shipment_id"
+);
+const RESERVE_FOR_RECORD: &str = reserve!(
+    "channel-fulfillment-record",
+    "fulfillment_channel_fulfillment_record_tenant_resolutions",
+    "channel_fulfillment_record_id"
+);
+
+/// `releasePostageOperationClaim`
+const RELEASE: &str = "\
+UPDATE fulfillment_postage_label_operations
+SET claim_token = NULL, claim_expires_at = NULL, updated_at = $5::text::timestamptz
+WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3 AND lifecycle_generation = $4";
 
 /// `takeOverBoughtPostageOperation`
 const TAKE_OVER: &str = "\
@@ -75,12 +104,12 @@ const STANDS: &str = "\
 SELECT status FROM fulfillment_postage_label_operations
 WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3 AND lifecycle_generation = $4";
 
-/// Whose operation it is, and of which shipment.
+/// Whose operation it is, and of what: a shipment, or the record of a channel's order.
 #[derive(Clone, Copy)]
 pub struct Owner<'a> {
     pub tenant: &'a str,
     pub seller: &'a str,
-    pub shipment: &'a str,
+    pub subject: &'a str,
 }
 
 /// An operation as a repeated request finds it.
@@ -161,7 +190,7 @@ impl Owner<'_> {
         session: &mut Session,
         digest: &str,
     ) -> Result<Option<Operation>, DbError> {
-        let of = [self.tenant, self.seller, self.shipment, digest];
+        let of = [self.tenant, self.seller, self.subject, digest];
         let rows = session.query(FIND, &texts(&of)).await?;
         let Some(row) = rows.first() else {
             return Ok(None);
@@ -182,9 +211,29 @@ impl Owner<'_> {
         }))
     }
 
-    /// The new operation's id, or None where its key or its target has one already.
+    /// The new operation's id for a shipment, or None where its key or its target has one already.
     pub async fn reserve(
         self,
+        session: &mut Session,
+        new: &New<'_>,
+        is_late: bool,
+    ) -> Result<Option<String>, DbError> {
+        self.insert(RESERVE, session, new, is_late).await
+    }
+
+    /// The same for the record of a channel's order.
+    pub async fn reserve_for_record(
+        self,
+        session: &mut Session,
+        new: &New<'_>,
+        is_late: bool,
+    ) -> Result<Option<String>, DbError> {
+        self.insert(RESERVE_FOR_RECORD, session, new, is_late).await
+    }
+
+    async fn insert(
+        self,
+        sql: &str,
         session: &mut Session,
         new: &New<'_>,
         is_late: bool,
@@ -193,7 +242,7 @@ impl Owner<'_> {
         let of = [
             self.tenant,
             self.seller,
-            self.shipment,
+            self.subject,
             new.digest,
             new.kind,
             new.hash,
@@ -206,34 +255,15 @@ impl Owner<'_> {
         let key = (!is_late).then(|| provider_key(new.digest));
         let mut params = texts(&of).to_vec();
         params.push((&key, Type::TEXT));
-        let rows = session.query(RESERVE, &params).await?;
+        let rows = session.query(sql, &params).await?;
         rows.first().map(|row| column(row, 0)).transpose()
     }
 
     /// Takes a new operation, so that this request alone may ask the carrier: `claimReservedPostageOperation`
     /// and the move to `invoking`.
     pub async fn take(self, session: &mut Session, id: String) -> Result<Option<Claim>, DbError> {
-        let at = now();
-        let rows = session
-            .query(
-                CLAIM,
-                &[
-                    (&id, Type::TEXT),
-                    (&self.tenant, Type::TEXT),
-                    (&0_i32, Type::INT4),
-                    (&RESERVED, Type::TEXT),
-                    (&at, Type::TEXT),
-                    (&HOLDS, Type::INT4),
-                ],
-            )
-            .await?;
-        let Some(row) = rows.first() else {
+        let Some(claim) = Claim::reserved(session, self.tenant, id, 0, HOLDS).await? else {
             return Ok(None);
-        };
-        let claim = Claim {
-            token: column(row, 0)?,
-            id,
-            generation: 1,
         };
         let invoking = Move {
             invoked: Some(true),
@@ -276,6 +306,45 @@ impl Owner<'_> {
 }
 
 impl Claim {
+    /// `claimReservedPostageOperation`: takes a reserved operation as it was read, unless somebody has it.
+    pub async fn reserved(
+        session: &mut Session,
+        tenant: &str,
+        id: String,
+        generation: i32,
+        seconds: i32,
+    ) -> Result<Option<Self>, DbError> {
+        let at = now();
+        let of: [Param<'_>; 6] = [
+            (&id, Type::TEXT),
+            (&tenant, Type::TEXT),
+            (&generation, Type::INT4),
+            (&RESERVED, Type::TEXT),
+            (&at, Type::TEXT),
+            (&seconds, Type::INT4),
+        ];
+        let rows = session.query(CLAIM, &of).await?;
+        let token = rows.first().map(|row| column(row, 0)).transpose()?;
+        Ok(token.map(|token| Self {
+            id,
+            token,
+            generation: generation + 1,
+        }))
+    }
+
+    /// Lets another take the operation at once.
+    pub async fn release(&self, session: &mut Session, tenant: &str) -> Result<(), DbError> {
+        let at = now();
+        let of: [Param<'_>; 5] = [
+            (&self.id, Type::TEXT),
+            (&tenant, Type::TEXT),
+            (&self.token, Type::TEXT),
+            (&self.generation, Type::INT4),
+            (&at, Type::TEXT),
+        ];
+        session.execute(RELEASE, &of).await.map(|_| ())
+    }
+
     /// Moves the operation, as long as the claim holds.
     pub async fn shift(
         &self,

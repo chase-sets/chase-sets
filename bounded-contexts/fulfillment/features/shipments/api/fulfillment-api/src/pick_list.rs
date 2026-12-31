@@ -28,7 +28,7 @@ use std::{
 };
 
 /// `readChannelRecords`: the chosen records that are the seller's, with nothing after their label.
-const CHOSEN: &str = "\
+pub const CHOSEN: &str = "\
 SELECT channel_fulfillment_record_id AS id, tenant_id
 FROM fulfillment_channel_fulfillment_record_tenant_resolutions
 WHERE seller_account_id = $1
@@ -57,10 +57,10 @@ pub const HELD_AT_ONCE: usize = 10;
 
 const CREATED: &str = "fulfillment.channel-fulfillment-record.created";
 const PART: &str = "fulfillment.channel-fulfillment-record.snapshot-part";
-const LABELED: &str = "fulfillment.channel-fulfillment-record.label-attached";
+pub const LABELED: &str = "fulfillment.channel-fulfillment-record.label-attached";
 pub const DISPATCHED: &str = "fulfillment.channel-fulfillment-record.dispatched";
 /// What may have happened to a record that can still be picked.
-const UNSENT: [&str; 3] = [PART, CREATED, LABELED];
+pub const UNSENT: [&str; 3] = [PART, CREATED, LABELED];
 /// What may have happened to one that was, or was not, sent off.
 pub const SENT: [&str; 4] = [PART, CREATED, LABELED, DISPATCHED];
 
