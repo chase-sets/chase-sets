@@ -581,7 +581,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
                             <li class={Match}>
                                 <div>
                                     <p class={Strong}>{&item.title}</p>
-                                    if let Some(about) = item.subtitle.as_ref().filter(|s| !s.trim().is_empty()).or(item.category.as_ref()) {
+                                    if let Some(about) = listing_new::set_line(p, item).or(item.category.clone()) {
                                         <p class={Muted}>{about}</p>
                                     }
                                     <PrintingLine
