@@ -9,6 +9,7 @@ export type ChannelSkuHeldReason =
   | ChannelSkuExclusion
   | "ignored"
   | "matching"
+  | "not-read"
   | "linked-elsewhere";
 
 /**
@@ -32,10 +33,23 @@ const heldReasons: Readonly<Record<ChannelSkuHeldReason, string>> = {
   "not-found-on-channel": "TCGplayer no longer lists this item, so it isn't stocked.",
   ignored: "You chose to ignore this item, so it isn't stocked.",
   matching: "We're still matching this TCGplayer listing to the catalog. Check the import again in a few minutes.",
+  "not-read": "We couldn't get this listing's details from TCGplayer yet, so it isn't stocked. We keep trying.",
   // Only an import row reaches this reason; the listing review never lists matched SKUs.
   "linked-elsewhere":
     "This TCGplayer listing is matched to a different product. Correct this import row's product to stock it.",
 };
+
+/**
+ * A SKU asked about this often without an answer that names it is shown as held, not as still
+ * matching. The waits between that many tries add up to about two hours. It is asked about again as
+ * before, and leaves the held list by itself once its details are read.
+ */
+export const channelSkuTriesBeforeHeld = 8;
+
+/** Whether a SKU still waits for its TCGplayer details after that many tries. */
+export function isUnreadChannelSku(link: Readonly<{ state: string; facts: unknown; attempts: number }>): boolean {
+  return link.state === "matching" && link.facts === null && link.attempts >= channelSkuTriesBeforeHeld;
+}
 
 const knownReasons = new Set<string>(Object.keys(heldReasons));
 

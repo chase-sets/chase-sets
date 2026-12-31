@@ -858,6 +858,7 @@
     "reason_condition": "This condition isn't in the Chase Sets catalog for this item.",
     "reason_conflict": "TCGplayer's details for this listing don't match the Chase Sets catalog.",
     "reason_gone": "TCGplayer no longer lists this.",
+    "reason_not_read": "We couldn't get this listing's details from TCGplayer yet. We keep trying while your paired browser is open.",
     "reason_ignored": "You chose not to link this listing.",
     "reason_unknown": "We can't link this listing yet."
   },

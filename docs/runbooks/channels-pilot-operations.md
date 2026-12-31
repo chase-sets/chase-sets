@@ -272,6 +272,18 @@ decoded (`killSwitch === null`), outbound work for every connection is held,
 not released. A malformed policy write is safe; a missing or corrupt policy
 read is not silently permissive.
 
+### Changes That Wait For A Read Of TCGplayer Live
+
+After Chase Sets moved a listing to Live, its next change needs a newer Live
+export to work out what to add or take off. The worker asks for that export as
+soon as a change waits for it, at most every 30 minutes for a connection and
+once after each move. The change goes out when the export has arrived. Orders
+waiting to ship are read first.
+
+If changes stay on hold with "Chase Sets needs a recent read of your TCGplayer
+Live inventory", check that the extension is open and signed in to TCGplayer,
+and that Live exports finish. Don't edit these rows.
+
 ### Quantities That Wait To Go Up On TCGplayer
 
 An automatic upload never raises a quantity on TCGplayer while Chase Sets can't

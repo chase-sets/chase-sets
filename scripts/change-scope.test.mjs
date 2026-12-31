@@ -723,6 +723,7 @@ const integrationRiskCases = [
 ];
 
 const schedulerOwnedArtifacts = [
+  "scripts/db-test-groups.mjs",
   "scripts/run-workspaces.mjs",
   "scripts/run-workspaces.test.mjs",
   "scripts/workspace-test-duration-hints-v1.json",

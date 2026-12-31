@@ -295,8 +295,8 @@ export function createConnectorTransport(
       // No change raises a quantity while orders are still to be read, or for a connector that says it reads orders
       // but can't list the ones waiting to ship. An earlier connector's list says nothing about this one.
       const raisesWait = ordersDue || (reads && value.history !== undefined && value.newOrders !== true);
-      // Order reads and other listing changes take turns, so neither a long price update nor many orders hold up the
-      // other. Taking a listing off sale never waits.
+      // Order reads take turns with other listing changes and Live exports, so neither a long price update nor many
+      // orders hold up the other. Taking a listing off sale never waits.
       const ordersTurn = salesFirst && !(await historyReadLast(deps.db, input.connectionId));
       const reserve = async (capabilities: readonly ConnectorClaimCapability[]) =>
         !reads || insufficient()
@@ -329,7 +329,9 @@ export function createConnectorTransport(
       )
         capabilities = capabilities.filter((kind) => !isWriteBack(kind));
       let reservation = await reserve(
-        ordersTurn ? capabilities.filter((kind) => kind !== "publish" && kind !== "update") : capabilities,
+        ordersTurn
+          ? capabilities.filter((kind) => kind !== "publish" && kind !== "update" && kind !== "tcgplayer-live-export")
+          : capabilities,
       );
       // Lets a connector confirm, between provider reads, that the server still authorizes them.
       const connectionState = admission.active ? ("active" as const) : ("inactive" as const);
