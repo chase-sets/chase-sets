@@ -431,6 +431,9 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
@@ -439,6 +442,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-event-store",
  "chase-sets-ordering-offer-acceptance-runner",
+ "chase-sets-ordering-order-page-runner",
  "serde_json",
  "sha2",
 ]
@@ -447,8 +451,12 @@ dependencies = [
 name = "chase-sets-ordering-order-page-runner"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]
