@@ -3,22 +3,37 @@ import type { request } from "node:https";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createUcpProfileResolver, type UcpProfileResolverOptions } from "./ucp-profile-resolver";
+import {
+  createUcpProfileResolver as buildUcpProfileResolver,
+  type UcpProfileResolverOptions,
+} from "./ucp-profile-resolver";
 import { UCP_VERSION } from "./ucp-contracts";
 
 const profile = { ucp: { version: UCP_VERSION, services: {}, payment_handlers: {}, capabilities: {} } };
 const publicAddress = { address: "8.8.8.8", family: 4 };
 const lookup = vi.fn(async () => [publicAddress]);
 
+function from(address: string) {
+  return new Request("https://marketplace.example/ucp/v1/catalog/search", { headers: { "X-Forwarded-For": address } });
+}
+
+/** Every call comes from its own address unless the test names one. */
+function createUcpProfileResolver(options: UcpProfileResolverOptions) {
+  const resolve = buildUcpProfileResolver(options);
+  let callers = 0;
+  return (url: string, request = from(`caller-${callers++}`)) => resolve(url, request);
+}
+
 function profileDb() {
   const rows = new Map<string, { profile: unknown; expires_at: string }>();
   const writes = vi.fn();
   const db: PgQueryable = {
     async query<Row>(sql: string, values: readonly unknown[] = []) {
-      if (sql.includes("SELECT")) {
+      if (sql.startsWith("SELECT")) {
         const row = rows.get(String(values[0]));
         return { rows: row ? [row as Row] : [], rowCount: row ? 1 : 0 };
       }
+      if (sql.includes("DELETE FROM")) return { rows: [], rowCount: 0 };
       writes(values);
       rows.set(String(values[0]), { profile: JSON.parse(String(values[1])), expires_at: String(values[3]) });
       return { rows: [], rowCount: 1 };
@@ -306,6 +321,78 @@ describe("bounded UCP platform profile resolver", () => {
     now = new Date("2026-10-13T00:01:00Z");
     await resolve("https://platform.example/61");
     expect(fetch).toHaveBeenCalledTimes(61);
+  });
+
+  it("starts at most ten fetches a minute for one address and leaves the others alone", async () => {
+    const { db } = profileDb();
+    let now = new Date("2026-10-13T00:00:00Z");
+    const fetch = vi.fn(async () => Response.json(profile));
+    const onFailure = vi.fn();
+    const resolve = createUcpProfileResolver({ db, lookup, fetch, onFailure, now: () => now });
+    for (let i = 0; i < 10; i++) {
+      expect(await resolve(`https://platform.example/${i}`, from("203.0.113.1"))).toMatchObject({ ok: true });
+    }
+    now = new Date("2026-10-13T00:00:20Z");
+    expect(await resolve("https://platform.example/11", from("203.0.113.1"))).toEqual({
+      ok: false,
+      code: "rate_limited",
+      retryAfterSeconds: 40,
+    });
+    expect(fetch).toHaveBeenCalledTimes(10);
+    expect(onFailure).not.toHaveBeenCalled();
+    // A kept profile starts no fetch, so it is served to the same address.
+    expect(await resolve("https://platform.example/0", from("203.0.113.1"))).toMatchObject({ ok: true });
+    expect(await resolve("https://platform.example/11", from("203.0.113.2"))).toMatchObject({ ok: true });
+    now = new Date("2026-10-13T00:01:00Z");
+    expect(await resolve("https://platform.example/12", from("203.0.113.1"))).toMatchObject({ ok: true });
+  });
+
+  it("never counts a kept profile or a fetch another caller started", async () => {
+    const { db } = profileDb();
+    const fetch = vi.fn(async () => Response.json(profile));
+    const resolve = createUcpProfileResolver({ db, lookup, fetch });
+    await Promise.all([
+      resolve("https://platform.example/shared", from("203.0.113.2")),
+      ...Array.from({ length: 20 }, () => resolve("https://platform.example/shared", from("203.0.113.1"))),
+    ]);
+    for (let i = 0; i < 20; i++) await resolve("https://platform.example/shared", from("203.0.113.1"));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 10; i++) {
+      expect(await resolve(`https://platform.example/${i}`, from("203.0.113.1"))).toMatchObject({ ok: true });
+    }
+  });
+
+  it("does not count a request the whole process had no room for", async () => {
+    const { db } = profileDb();
+    const releases: (() => void)[] = [];
+    const slow = vi.fn(() => new Promise<Response>((resolve) => releases.push(() => resolve(Response.json(profile)))));
+    const fetch = vi.fn<typeof globalThis.fetch>(slow);
+    const resolve = createUcpProfileResolver({ db, lookup, fetch });
+    const pending = [0, 1, 2, 3].map((id) => resolve(`https://platform.example/slow-${id}`));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
+    for (let i = 0; i < 12; i++) {
+      expect(await resolve(`https://platform.example/${i}`, from("203.0.113.1"))).toMatchObject({
+        code: "profile_unreachable",
+      });
+    }
+    releases.forEach((release) => release());
+    await Promise.all(pending);
+    fetch.mockImplementation(async () => Response.json(profile));
+    for (let i = 0; i < 10; i++) {
+      expect(await resolve(`https://platform.example/${i}`, from("203.0.113.1"))).toMatchObject({ ok: true });
+    }
+  });
+
+  it("answers one request once, also when its profile was not kept", async () => {
+    const fetch = vi.fn(async () => Response.json(profile));
+    const db: PgQueryable = { query: async () => ({ rows: [], rowCount: 0 }) };
+    const resolve = createUcpProfileResolver({ db, lookup, fetch });
+    const request = from("203.0.113.1");
+    const first = await resolve("https://platform.example/profile", request);
+    expect(await resolve("https://platform.example/profile", request)).toEqual(first);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await resolve("https://platform.example/other", request);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("refuses a fifth concurrent fetch without growing single-flight state", async () => {

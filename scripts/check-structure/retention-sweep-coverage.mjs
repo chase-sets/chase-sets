@@ -66,7 +66,10 @@ export const retentionCoverageExemptions = new Map([
     "catalog_tcgplayer_automation_domain_rate_limit_leases",
     "The Catalog TCGplayer shared-budget admission statement reclaims expired leases and release removes settled leases; this coordination table is not age-swept.",
   ],
-  ["platform_ucp_agent_profiles", "Agent profile expiry is authorization state, not disposable request history."],
+  [
+    "platform_ucp_agent_profiles",
+    "The UCP profile resolver removes expired rows when it keeps a profile, and bounds the rows in use.",
+  ],
   ["platform_ucp_idempotency_records", "The UCP idempotency store has its own expiry pruning path."],
   [
     "pricing_market_state_snapshots",
