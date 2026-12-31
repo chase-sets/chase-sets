@@ -136,9 +136,7 @@ import { attributeProjectionHotLag } from "@chase-sets/platform-runtime/projecti
 
 import {
   bootstrapPlatformControlPlane,
-  createEvidenceWindowCorrelation,
   createNullEvidenceWindowCorrelation,
-  createPostgresEvidenceWindowRegistration,
   createPostgresEvidenceWindowProviderWrite,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -217,10 +215,7 @@ const runtimeLifecycle = createRuntimeLifecycleRegistry();
 const controlPlane = createPostgresPlatformControlPlane(pools.control, {
   lifecycle: runtimeLifecycle,
 });
-const evidenceWindowCorrelation =
-  config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
-    ? createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(pools.control))
-    : createNullEvidenceWindowCorrelation();
+const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
 let projectionWakeRunnerLoop: WorkerRunnerLoop | null = null;
 let projectionRunnerLoop: WorkerRunnerLoop | null = null;
 const projectionWakeKey = createProjectionGroupRunnerName;
@@ -451,6 +446,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ebayListingStockEnabled: config.ebayListingStockEnabled,
       ebayListingPhotosEnabled: config.ebayListingPhotosEnabled,
       ebayListingComparisonEnabled: config.ebayListingComparisonEnabled,
+      channelListingRecheckEnabled: config.channelListingRecheckEnabled,
       // Photos from a seller's eBay listings go into their drafts here, stored where the API stores uploads. Support
       // evidence shares that store, so its settings are the listing photo settings.
       listingPhotoStorage: createCatalogAssetStorage(config.supportEvidenceStorage),
@@ -1003,8 +999,10 @@ const runnerGroups = [
   createRunnerGroup("dispatch", jobRunners.dispatch, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
   // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
-  // the host's two admissions, which must not hold back the TypeScript jobs. Each
-  // admission lets one pass in at a time, so one slot serves the jobs under it.
+  // the host's admissions, which must not hold back the TypeScript jobs. Each
+  // admission lets one pass in at a time, so one slot serves the jobs under it. Those that
+  // deliver have the third admission and stay in the dispatch group, so no long job is ahead
+  // of them there.
   createRunnerGroup(
     NATIVE_JOBS_RUNNER_GROUP,
     nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName)),

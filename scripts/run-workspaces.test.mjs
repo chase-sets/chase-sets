@@ -733,17 +733,13 @@ describe("DB duration scheduling", () => {
     expect(api.summary.eligibleCount + other.summary.eligibleCount).toBe(whole.summary.eligibleCount);
     expect(api.result).toBeUndefined();
     expect(other.result).toBeUndefined();
-    const first = await run("other", "--shard=1/2");
-    const second = await run("other", "--shard=2/2");
-    expect(first.result).toBeUndefined();
-    expect(second.result).toBeUndefined();
-    expect([...calls(first), ...calls(second)].sort()).toEqual(calls(other));
-    const firstNames = new Set(first.summary.tasks.map((task) => task.workspace));
-    expect(second.summary.tasks.every((task) => !firstNames.has(task.workspace))).toBe(true);
-    if (!scope.length) {
-      expect(first.summary.eligibleCount).toBeGreaterThan(0);
-      expect(second.summary.eligibleCount).toBeGreaterThan(0);
-    }
+    const shards = [];
+    for (const shard of ["1/3", "2/3", "3/3"]) shards.push(await run("other", `--shard=${shard}`));
+    expect(shards.every((shard) => shard.result === undefined)).toBe(true);
+    expect(shards.flatMap(calls).sort()).toEqual(calls(other));
+    const names = shards.flatMap((shard) => shard.summary.tasks.map((task) => task.workspace));
+    expect(new Set(names).size).toBe(names.length);
+    if (!scope.length) expect(shards.every((shard) => shard.summary.eligibleCount > 0)).toBe(true);
   });
 
   it("balances measured DB work independently of unknown suites, then runs the unknown suites first", async () => {
@@ -1303,7 +1299,13 @@ describe("DB duration scheduling", () => {
     ];
     for (const invalid of invalidRegistries) expect(() => validateDurationHintRegistry(invalid, [db])).toThrow();
     expect(() => validateDurationHintRegistry(registry, [workspace(db.name, {}, "db")])).toThrow("absent script");
-    expect(() => validateDurationHintRegistry(registry, [workspace(db.name, { "test:db": "db" })])).toThrow("obsolete");
+    // The sweep runs a DB suite whatever its test profile is, so its hint is valid; a unit hint still needs the profile.
+    const unprofiled = workspace(db.name, { "test:db": "db", "test:unit": "unit" });
+    expect(validateDurationHintRegistry(registry, [unprofiled])).toBe(registry);
+    expect((await captureDbRun({ workspaces: [unprofiled], registry })).summary.unhintedTasks).toEqual([]);
+    expect(() =>
+      validateDurationHintRegistry(durationRegistry([durationEntry(db.name, "test:unit", 2)]), [unprofiled]),
+    ).toThrow("obsolete");
     const { summary } = await captureDbRun({ workspaces: [db], registry });
     const invalidSummaries = [
       { ...summary, unknown: true },
@@ -1390,7 +1392,7 @@ describe("closed duration scheduling contracts", () => {
     const registry = readJson(registryPath);
     const workspaces = listWorkspacePackages();
     const eligibleKeys = workspaces.flatMap(({ name, packageJson }) =>
-      (packageJson.chaseSets?.testProfile === "db" ? ["test:unit", "test:db"] : ["test"])
+      [packageJson.chaseSets?.testProfile === "db" ? "test:unit" : "test", "test:db"]
         .filter((script) => typeof packageJson.scripts?.[script] === "string")
         .map((script) => `${name}\0${script}`),
     );

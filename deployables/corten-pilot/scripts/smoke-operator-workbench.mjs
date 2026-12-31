@@ -157,10 +157,17 @@ async function operator(width, theme, js) {
   const queue = page.locator("#attention-queue");
   await expect(queue).toContainText("did not return push-wake status");
   const rows = queue.locator("tbody tr");
-  await expect(rows).toHaveCount(5);
-  await expect(rows.first()).toContainText("OrderPlaced");
-  await expect(rows.nth(1)).toContainText("SR-1042");
-  await expect(rows.nth(2)).toContainText("ORD-A1B2C3D4");
+  // Every item the API sent, in its order, and no other.
+  await expect(rows).toHaveText([
+    /Poison event OrderPlaced/,
+    /Support case SR-1042 needs review/,
+    /Order ORD-A1B2C3D4 is unpaid/,
+    /Fraud warning on payment pay_2/,
+    /A fraud signal could not be read.*evt_9/,
+    /Only the newest fraud signals are listed/,
+    /Reported Content: critical/,
+    /Platform feedback/,
+  ]);
   const open = rows.first().getByRole("link", { name: "Open" });
   await expect(open).toHaveAccessibleDescription(/OrderPlaced/);
   if (phone) assert.ok((await open.boundingBox()).height >= 44);

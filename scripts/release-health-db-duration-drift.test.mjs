@@ -266,11 +266,12 @@ describe("unexpanded DB matrix", () => {
 describe("sharded DB observation", () => {
   const api = "@chase-sets/app-platform-api";
   const extra = "@chase-sets/another-db";
+  const third = "@chase-sets/third-db";
   const sharded = {
     ...options,
-    topology: "api-other-sharded/v1",
+    topology: "api-other-three-shards/v1",
     createdAfter: "2026-10-05T00:00:00Z",
-    workspaceNames: [api, workspaceName, extra],
+    workspaceNames: [api, workspaceName, extra, third],
   };
   const log = (...names) => `RUN_WORKSPACES_SUMMARY ${JSON.stringify(summary(names))}`;
 
@@ -283,22 +284,23 @@ describe("sharded DB observation", () => {
       name: "DB Profile Tests (other-2)",
       completed_at: "2026-10-05T12:01:00Z",
     });
-    data.logs.push(log(extra));
+    data.jobs.push({ ...data.jobs[1], id: 4, name: "DB Profile Tests (other-3)" });
+    data.logs.push(log(extra), log(third));
     return data;
   }
 
-  it("still needs all three logs when a check suite bounds a sharded run", async () => {
+  it("still needs every log when a check suite bounds a sharded run", async () => {
     const data = shardedSource();
     graphReady(data.runs[0]);
     const fetchImpl = github(data, graphBounds(data));
     const result = await collectDbDurationJobs({ ...sharded, fetchImpl });
     expect(result.status).toBe("complete");
-    expect(result.jobs[0].sources.map(({ jobId }) => jobId)).toEqual([1, 2, 3]);
+    expect(result.jobs[0].sources.map(({ jobId }) => jobId)).toEqual([1, 2, 3, 4]);
     expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/graphql"))).toHaveLength(1);
-    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(3);
+    expect(fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs"))).toHaveLength(4);
   });
 
-  it("joins both shards and API once, including baseline lookup, without pooling previous job spans", async () => {
+  it("joins every shard and API once, including baseline lookup, without pooling previous job spans", async () => {
     const data = shardedSource();
     data.jobs.reverse();
     const result = await collectDbDurationJobs({ ...sharded, baselineJobIds: [1], fetchImpl: github(data) });
@@ -310,12 +312,16 @@ describe("sharded DB observation", () => {
       jobId: 1,
       jobWallMs: 330000,
       topology: sharded.topology,
-      sources: [{ jobId: 1 }, { jobId: 2 }, { jobId: 3 }],
-      workspaces: { [api]: 240000, [workspaceName]: 240000, [extra]: 240000 },
+      sources: [{ jobId: 1 }, { jobId: 2 }, { jobId: 3 }, { jobId: 4 }],
+      workspaces: { [api]: 240000, [workspaceName]: 240000, [extra]: 240000, [third]: 240000 },
     });
-    const old = await collectDbDurationJobs({ ...sharded, fetchImpl: github(splitSource()) });
-    expect(old.jobs).toEqual([]);
-    expect(old.excluded[0].reason).toBe("different-topology");
+    const twoShards = shardedSource();
+    twoShards.jobs.pop();
+    for (const previous of [splitSource(), twoShards]) {
+      const old = await collectDbDurationJobs({ ...sharded, fetchImpl: github(previous) });
+      expect(old).toMatchObject({ status: "complete", jobs: [] });
+      expect(old.excluded[0].reason).toBe("different-topology");
+    }
   });
 
   it("reads the job names the Platform PR matrix produces by default, from the day it was split", async () => {
@@ -334,15 +340,15 @@ describe("sharded DB observation", () => {
     const result = await collectDbDurationJobs({
       ...byDefault,
       createdAfter: undefined,
-      checkedAt: "2026-12-24T00:00:00Z",
+      checkedAt: "2026-12-31T00:00:00Z",
       fetchImpl,
     });
     expect(result).toMatchObject({ status: "complete", jobs: [], excluded: [] });
     const created = fetchImpl.mock.calls.map(([url]) => new URL(url).searchParams.get("created")).filter(Boolean);
-    expect(created).toEqual(["2026-12-23T00:00:00.000Z..2026-12-24T00:00:00.000Z"]);
+    expect(created).toEqual(["2026-12-30T00:00:00.000Z..2026-12-31T00:00:00.000Z"]);
   });
 
-  it("excludes a scoped run from its two shards without reading the API log", async () => {
+  it("excludes a scoped run from its shards without reading the API log", async () => {
     const data = shardedSource();
     data.logs[2] = log();
     const fetchImpl = github(data);
@@ -350,12 +356,12 @@ describe("sharded DB observation", () => {
     expect(result).toMatchObject({ status: "complete", jobs: [] });
     expect(result.excluded).toEqual([{ eligible: false, runId: 101, jobId: 2, reason: "scoped-summary" }]);
     const logs = fetchImpl.mock.calls.filter(([url]) => url.endsWith("/logs")).map(([url]) => url.split("/").at(-2));
-    expect(logs).toEqual(["2", "3"]);
+    expect(logs).toEqual(["2", "3", "4"]);
   });
 
   it("resolves historical pair anchors but does not compare their wall times to sharded runs", async () => {
     const data = splitSource();
-    data.logs[1] = log(workspaceName, extra);
+    data.logs[1] = log(workspaceName, extra, third);
     const collection = await collectDbDurationJobs({ ...sharded, baselineJobIds: [1], fetchImpl: github(data) });
     expect(collection.status).toBe("complete");
     expect(collection.baselineTopology).toBe("api-other/v1");
@@ -366,7 +372,7 @@ describe("sharded DB observation", () => {
   });
 
   it.each([
-    ["missing shard", (d) => d.jobs.pop()],
+    ["missing shard", (d) => d.jobs.splice(2, 1)],
     [
       "duplicate shard",
       (d) => {

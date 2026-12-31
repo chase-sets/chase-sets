@@ -31,10 +31,19 @@ countable reviews. Some facts move money:
   were posted. One whose evidence disagrees with its authorization, or whose sellers'
   part no refunded order can take, moves nothing and is kept as `quarantined` with its
   reason, for an operator.
+- The reservation is read from the reserve's own events, and from the coverage's row only
+  when those neither reserve nor refuse it. A refund whose coverage has neither yet waits
+  for up to 15 minutes from when the refund was recorded, and the group's later facts wait
+  behind it. Each pass rolls the refund back and asks again, so a restart does not begin
+  the 15 minutes anew. After them the refund is decided without a reservation.
 - A refund that names a part of it as wallet balance credits that part to the buyer,
   once for each refund, and gives each lot of added funds back what the capture took.
   The sellers' part is still worked out from the whole refund.
-- A dispute debits its sellers, and a dispute that is won credits them back.
+- A dispute debits its sellers, and a dispute that is won credits each what the events of
+  their wallet say it took, whatever amount the last report names. An inquiry, which is a
+  bank's question before a dispute, moves nothing. When it closes in the sellers' favour,
+  each gets back what was taken for it, and nothing when none was or when the debit is of
+  a later time than the report.
 
 `src/liability.rs` decides a refund's allocation. The wallet comes from the label
 postage runner and the reserve's settlement from the coverage command runner, so
@@ -53,8 +62,9 @@ and not a reaction. The commit wakes are sent only when the host names Settlemen
 - Settlement target: SELECT, INSERT and UPDATE on `settlement_payment_sources`,
   `settlement_refund_sources`, `settlement_protection_reserve_facts`,
   `settlement_refund_liability_allocations`, `settlement_order_trust_signal_sources`
-  and `settlement_account_risk_sources`; SELECT on `settlement_account_review_sources`
-  and `settlement_protection_coverage`; SELECT and INSERT on `event_store_events`;
+  and `settlement_account_risk_sources`; SELECT on `settlement_account_review_sources`,
+  `settlement_protection_coverage` and `settlement_protection_coverage_rejections`;
+  SELECT and INSERT on `event_store_events`;
   SELECT, INSERT and UPDATE on `event_store_streams`; USAGE on
   `event_store_events_global_position_seq`; and the group's lease, checkpoint,
   ledger, cascade progress, quarantine, generation, revision and marker tables.
@@ -130,10 +140,14 @@ and reserve events, stream heads, ledger, quarantine and the row count of every 
 through:
 
 - captures, refunds, disputes, failures and cancellations
+- inquiries that close or become a dispute, with and without an earlier debit
+- disputes whose reports name different amounts, and an inquiry told of after its dispute
 - added funds spent, released and taken back for a lost dispute
 - a capture after its hold ended and its balance was spent, and refunds that return
   applied balance
 - refunds paid as they were authorized, and each reason one is quarantined
+- a refund that waits for its coverage until that is reserved, is refused or the 15
+  minutes are over
 - handback in both directions with increasing fencing tokens, and the commit wakes
 - a replay with the rows kept and with the rows lost, and an operator's rebuild
 - a wallet that moves under its posting, and a failure after the appends
@@ -145,4 +159,5 @@ census of stored payment and refund facts and of wallet and reserve events for t
 stalling shapes above, and a check that no stream is blocked and that the group's
 generation is `active`. The census has no protection coverage rows unless the
 projection that owns them is named before this group, so without it a refund the
-platform pays for is kept there as `quarantined`.
+platform pays for is kept there as `quarantined`, or stops the census when it is less
+than 15 minutes old.

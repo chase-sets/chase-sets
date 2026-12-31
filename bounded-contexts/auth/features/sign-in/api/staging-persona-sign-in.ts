@@ -136,7 +136,7 @@ export function registerStagingPersonaSignInRoutes(app: AuthApiApp, services: Au
       return noStoreJson(c, { error: "not-ready" }, 409);
     }
 
-    const rateLimitResponse = stagingPersonaRateLimits.check(c.req.raw, `alias:${persona.alias}`);
+    const rateLimitResponse = await stagingPersonaRateLimits.check(services.db, c.req.raw, `alias:${persona.alias}`);
     if (rateLimitResponse) {
       rateLimitResponse.headers.set("Cache-Control", "no-store");
       return rateLimitResponse;

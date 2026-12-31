@@ -1,17 +1,28 @@
-//! The reads of what an account sends and is sent, of how it ships, and of what comes back to a
-//! facility, for the platform API's native host. README.md lists them, those left to the TypeScript,
-//! and the database access they need.
+//! What an account sends and is sent, how it ships, what comes back to a facility, what a seller does to a
+//! parcel, and what an operator sees and changes of a seller, for the platform API's native host.
+//! README.md lists the routes, those left to the TypeScript, and the database access they need.
 
 mod actions;
+mod changes;
 mod command_center;
 #[cfg(test)]
 mod incumbent_tests;
+mod intake;
+mod operator;
+mod package;
+mod packages;
+mod packing;
+mod pick_list;
+mod pick_queue;
+mod pick_session;
+mod pick_sources;
 mod preferences;
 mod recovery;
 mod returns;
 mod routes;
 mod setup;
 mod shipments;
+mod unshipped;
 
 pub use routes::CONTEXT;
 
