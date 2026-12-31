@@ -126,23 +126,6 @@ async function plainly(
   return answers;
 }
 
-/** A program signs in with what each side told. */
-const signs = (
-  bench: Bench,
-  name: string,
-  status: number,
-  secret: (side: Side) => unknown,
-  door: "front" | "back" = "front",
-) =>
-  plainly(
-    bench,
-    `signing in with ${name}`,
-    status,
-    (side) => post(bench, "/resolve", { body: { secret: secret(side) } }),
-    [undefined, undefined, status === 200 ? 1 : 0],
-    door,
-  );
-
 export async function refused(bench: Bench) {
   const { compare } = bench;
   const before = await events(bench);
@@ -224,26 +207,22 @@ export async function made(bench: Bench) {
     const stranger = look(bench, first, make, "stranger");
     await same(bench, `what came of a key, to a stranger, ${door}`, 200, stranger, nothing, door);
   }
-  await signs(bench, "a key", 200, (side) => secretOf(one[side]));
 
   const anew = post(bench, `${path}/rotate`, { attempt: second });
   const next = await both(bench, "a key made anew", 200, anew, { ...isNew, destination: undefined }, "back");
   await kept(bench, "a key made anew", next);
-  compare.note("a key made anew", next.native.json<Said>().current!.version === 5 ? null : "has another version");
+  compare.note("a key made anew", next.native.json<Said>().current!.version === 4 ? null : "has another version");
   await again(bench, "a key made anew, again", anew);
   await again(bench, "what came of it", look(bench, second, `action=rotate-api-key&target=${made}`));
-  await signs(bench, "the secret of before", 401, (side) => secretOf(one[side]));
-  await signs(bench, "the secret of now", 200, (side) => secretOf(next[side]), "back");
 
   const end = post(bench, `${path}/revoke`, { attempt: third, body: "{" });
   const { native: ended } = await both(bench, "a key that ends", 200, end, isNew);
   const now = ended.json<Said>().current!;
-  compare.note("a key that ends", now.version === 7 && now.status === "revoked" ? null : JSON.stringify(now));
+  compare.note("a key that ends", now.version === 5 && now.status === "revoked" ? null : JSON.stringify(now));
   await same(bench, "a key that ends, again", 200, end, isOld, "back");
   await same(bench, "a key that ends twice", 200, post(bench, `${path}/revoke`, { attempt: fourth }), isNew);
   const late = post(bench, `${path}/rotate`, { attempt: attemptOf("key 5") });
   await same(bench, "a key made anew after its end", 409, late, conflict("conflict"));
-  await signs(bench, "the secret of a key that ended", 401, (side) => secretOf(next[side]));
   await again(bench, "a key that is asked for again after its end", ask);
   for (const side of sides)
     compare.note(`what is kept of a key that ended by ${side}`, (await rowOf(bench, side, made)) ? "is there" : null);
@@ -312,9 +291,7 @@ export async function plain(bench: Bench) {
   await plainly(bench, "made anew by a stranger", 403, to("rotate", first!, "stranger"));
   const next = await plainly(bench, "made anew", 200, to("rotate", first!), [4, "active", 2]);
   await kept(bench, "made anew", next);
-  await signs(bench, "what was made before", 401, (side) => secretOf(one[side]));
-  await signs(bench, "what is made anew", 200, (side) => secretOf(next[side]));
-  const last = await plainly(bench, "made anew by staff", 200, to("rotate", first!, staff), [7, "active", 2], "back");
+  const last = await plainly(bench, "made anew by staff", 200, to("rotate", first!, staff), [6, "active", 2], "back");
   await kept(bench, "made anew by staff", last);
   // One whose stream does not say what proves it.
   const old = await plainly(
@@ -326,7 +303,7 @@ export async function plain(bench: Bench) {
   );
   await kept(bench, "an old one, made anew", old, user.wren);
 
-  await plainly(bench, "one that ends", 200, to("revoke", first!), [8, "revoked", 1]);
+  await plainly(bench, "one that ends", 200, to("revoke", first!), [7, "revoked", 1]);
   for (const what of ["rotate", "revoke"])
     await plainly(bench, `${what} once it ended`, 400, to(what, first!), [], "back");
   await plainly(bench, "one that ends by staff", 200, to("revoke", second!, staff), [3, "revoked", 1], "back");
@@ -339,69 +316,6 @@ export async function plain(bench: Bench) {
   await compare.same("a key that ended", 200, (side) => bench.at(`${keys}/${first!(side)}`, "owner"));
 }
 
-export async function resolved(bench: Bench) {
-  const { compare, databases } = bench;
-  const one = await plainly(
-    bench,
-    "a key to sign in with",
-    201,
-    post(bench, "", { body: { userId: own, name: "Signs In" } }),
-    [2, "active", 2],
-  );
-  const secret: Of = (side) => secretOf(one[side]);
-  for (const door of ["front", "back"] as const) {
-    await signs(bench, `a key, ${door}`, 200, secret, door);
-    for (const [name, given] of [
-      ["the start of it", (side) => secret(side).slice(0, 12)],
-      ["another end", (side) => `${secret(side).slice(0, -1)}${secret(side).endsWith("0") ? "1" : "0"}`],
-      ["more than it", (side) => `${secret(side)}0`],
-      ["a space before it", (side) => ` ${secret(side)}`],
-      ["its digest", (side) => hashed(secret(side))],
-      ["capitals", (side) => secret(side).toUpperCase()],
-      ["nothing", () => ""],
-      ["a number", () => 7],
-      ["null", () => null],
-      ["what nobody has", () => `key_${"0".repeat(36)}`],
-      ["what proves another", () => "5e".repeat(32)],
-    ] as const satisfies readonly (readonly [string, (side: Side) => unknown])[])
-      await signs(bench, `${name}, ${door}`, 401, given, door);
-  }
-  const ask = (body: unknown) => post(bench, "/resolve", { body });
-  await plainly(bench, "signing in without a word", 401, ask({}));
-  await plainly(bench, "signing in with a list", 401, ask([]));
-  await plainly(bench, "signing in with no JSON", 500, ask("{"));
-  await apart(bench, "signing in with a body of null", ask("null"), [500, 401]);
-  await apart(bench, "signing in with the character NUL", ask({ secret: "key_\0" }), [500, 401]);
-
-  // The table may keep what was so before the stream went on.
-  await bench.sync();
-  await compare.same("a key that was used", 200, (side) => bench.at(`${keys}/${idOf(one[side])}`, "owner"));
-  const before = new Map<Side, Row>();
-  for (const side of sides) before.set(side, (await rowOf(bench, side, idOf(one[side])))!);
-  const anew = (side: Side) => post(bench, `/${idOf(one[side])}/rotate`);
-  const next = await plainly(bench, "a key to sign in with, made anew", 200, anew, [6, "active", 2]);
-  const set = async (side: Side, { key_prefix, secret_hash }: Pick<Row, "key_prefix" | "secret_hash">) =>
-    databases
-      .on(side, "identity")
-      .query("UPDATE identity_api_key_secrets SET key_prefix = $2, secret_hash = $3 WHERE api_key_id = $1", [
-        idOf(one[side]),
-        key_prefix,
-        secret_hash,
-      ]);
-  for (const side of sides) await set(side, before.get(side)!);
-  await signs(bench, "a secret the table still keeps", 401, secret);
-  await signs(bench, "a secret the table does not keep yet", 401, (side) => secretOf(next[side]));
-  const now = (side: Side) => secretOf(next[side]);
-  // One that begins as the key does now, and is not the one its stream says.
-  const like = (side: Side) => `${now(side).slice(0, 12)}${"0".repeat(28)}`;
-  for (const side of sides) await set(side, { key_prefix: now(side).slice(0, 12), secret_hash: hashed(like(side)) });
-  await signs(bench, "a secret the stream does not say", 401, like);
-  for (const side of sides) await set(side, { key_prefix: now(side).slice(0, 12), secret_hash: "x" });
-  await signs(bench, "what is kept as no digest", 401, now);
-  for (const side of sides) await set(side, { key_prefix: now(side).slice(0, 12), secret_hash: hashed(now(side)) });
-  await signs(bench, "a secret both say", 200, now);
-}
-
 export async function callers(bench: Bench) {
   const { compare, fixture } = bench;
   const mine = ["owner", "owner by bearer", "owner beside cookies nobody can decode", managingAgent];
@@ -412,7 +326,6 @@ export async function callers(bench: Bench) {
       ["", name === staff ? 404 : 403, { userId: user.nobody, name: "x" }],
       [`/${key.nobody}/rotate`, 404, {}],
       [`/${key.nobody}/revoke`, 404, {}],
-      ["/resolve", 401, {}],
     ] as const)
       await compare.same(
         `POST ${keys}${path} by ${name}`,
@@ -473,16 +386,12 @@ export async function damaged(bench: Bench) {
       await same(bench, `what came of it with another owner, ${door}`, 200, look(bench, attempt, make), nothing, door);
     }
   });
-  const secret = (side: Side) => ({ secret: secretOf(one[side]) });
   await broken(bench, 0, "payload", short, async () => {
     const before = await events(bench);
     await compare.alone("a key nobody can read, made anew", "native", anew, "front", 500);
-    const resolve = post(bench, "/resolve", { body: secret("native") });
-    await compare.alone("a key nobody can read, to sign in with", "native", resolve, "front", 500);
     compare.note("a key nobody can read", (await events(bench)) === before ? null : "is changed");
   });
   await each("nothing broken", 200, isOld);
-  await signs(bench, "a key that was damaged", 200, (side) => secretOf(one[side]));
 }
 
 export async function heldUp(bench: Bench) {
@@ -504,7 +413,6 @@ export async function heldUp(bench: Bench) {
   await blocking(bench, table, () => same(bench, "a key while what is kept is held", 503, anew, unknown));
   await align(bench);
   await same(bench, "what came of a key that was held", 200, look(bench, attempt, query), nothing);
-  await signs(bench, "the key as it was", 200, (side) => secretOf(one[side]));
   await blocking(bench, table, async (release) => {
     const asked = both(bench, "a key while what is kept is held for a moment", 200, anew, isNew);
     await waiting(bench);
@@ -593,11 +501,6 @@ export async function crowds(bench: Bench) {
     compare.note(name, anew.length > 0 ? null : "nobody was first");
     const proof = await provedBy(one);
     compare.note(name, anew.filter((secret) => hashed(secret) === proof).length === 1 ? null : "keep none of them");
-    for (const secret of [...secrets, ...anew]) {
-      const resolve = post(bench, "/resolve", { body: { secret } });
-      const status = hashed(secret) === proof ? 200 : 401;
-      await compare.alone(`${name}, to sign in with`, "native", resolve, "front", status);
-    }
     await whole(bench, name);
   }
 }

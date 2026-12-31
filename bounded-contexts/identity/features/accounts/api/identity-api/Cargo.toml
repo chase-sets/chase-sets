@@ -20,7 +20,6 @@ icu_normalizer = "2"
 icu_properties = "2"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
-subtle = "2"
 url = "2"
 
 [dev-dependencies]

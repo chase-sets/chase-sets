@@ -65,7 +65,6 @@ const KEYS: &str = "/api/identity/api-keys";
 const KEY: &str = "/api/identity/api-keys/{id}";
 const ROTATE_KEY: &str = "/api/identity/api-keys/{id}/rotate";
 const REVOKE_KEY: &str = "/api/identity/api-keys/{id}/revoke";
-const RESOLVE: &str = "/api/identity/api-keys/resolve";
 const HUB: &str = "/api/identity/access-hub";
 const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
 const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
@@ -229,7 +228,6 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, KEYS, SECURITY),
             command(Method::POST, ROTATE_KEY, SECURITY),
             command(Method::POST, REVOKE_KEY, SECURITY),
-            command(Method::POST, RESOLVE, SECURITY),
             command(Method::PUT, PREFERENCES, Access::SignedIn),
             command(Method::POST, ACCEPT, Access::SignedIn),
             command(Method::POST, ACTIVATE, Access::SignedIn),
@@ -578,7 +576,6 @@ impl Routes {
                     api_key_changes::revoke(&commands, user, is_admin, id).await
                 }
             }
-            RESOLVE => api_key_changes::resolve(&commands, &json_of(body).await?).await,
             _ => Err(unhandled().into()),
         }
     }
@@ -1619,39 +1616,6 @@ mod tests {
                 400,
                 "apiKeyId must",
             ),
-            ("POST", "api-keys/resolve", "owner", UNREAD, 413, LARGE),
-            (
-                "POST",
-                "api-keys/resolve",
-                "owner",
-                Ok("{}"),
-                401,
-                api_key_changes::NO_KEY,
-            ),
-            (
-                "POST",
-                "api-keys/resolve",
-                staff,
-                Ok("null"),
-                401,
-                api_key_changes::NO_KEY,
-            ),
-            (
-                "POST",
-                "api-keys/resolve",
-                "owner",
-                Ok(r#"{"secret":7}"#),
-                401,
-                api_key_changes::NO_KEY,
-            ),
-            (
-                "POST",
-                "api-keys/resolve",
-                "owner",
-                Ok(r#"{"secret":"a\u0000"}"#),
-                401,
-                api_key_changes::NO_KEY,
-            ),
         ] {
             let method: Method = method.parse().unwrap();
             let path = format!("/api/identity/{path}");
@@ -1749,7 +1713,6 @@ mod tests {
             ("POST", "api-keys", PLATFORM_ADMIN, r#"{"userId":"usr_2"}"#),
             ("POST", "api-keys/key_1/rotate", "owner", "{"),
             ("POST", "api-keys/key_1/revoke", "owner", "{"),
-            ("POST", "api-keys/resolve", "owner", r#"{"secret":"key_1"}"#),
         ] {
             let method: Method = method.parse().unwrap();
             let path = format!("/api/identity/{path}");

@@ -94,7 +94,6 @@ describeParity(
     "a key that is asked for with a key": async () => (await programs()).made,
     "a key that is not made": async () => (await programs()).refused,
     "a key that is made without a key": async () => (await programs()).plain,
-    "a program that signs in": async () => (await programs()).resolved,
     "every caller on keys": async () => (await programs()).callers,
     "a key or its receipt that is damaged": async () => (await programs()).damaged,
     "keys that somebody holds up": async () => (await programs()).heldUp,

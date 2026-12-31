@@ -9,8 +9,8 @@ membership that is revoked or reinstated, a consent that is taken back, and a ke
 made, made anew or revoked. Also what somebody reports about the
 profile of an account, and commands, which take no key: the same fourteen changes, and an account that is made,
 suspended, given back or closed, a badge it is given or loses, a person who is made, suspended or given back, where they
-are reached, that this is proved, how they may sign in, a membership that is made, an invitation that is
-declined, and a program that signs in with its key. And how somebody wants pages shown from now on, which text of a
+are reached, that this is proved, how they may sign in, a membership that is made, and an invitation that is
+declined. And how somebody wants pages shown from now on, which text of a
 consent is in force, and what an account may do beyond its role. They are for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
@@ -69,7 +69,6 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/users/{id}/reactivate` | `user_commands.rs` |
 | `POST /api/identity/memberships` | `memberships.rs` |
 | `POST /api/identity/invitations/{id}/decline` | `invitations.rs` |
-| `POST /api/identity/api-keys/resolve` | `api_key_changes.rs` |
 | `PUT /api/identity/preferences` | `preference_changes.rs` |
 | `POST /api/identity/consents/terms-of-service/accept` | `activation.rs` |
 | `POST /api/identity/admin/consents/{policyKey}/activate` | `activation.rs` |
@@ -86,6 +85,7 @@ The host relays the rest:
    TypeScript API knows. One nobody knows is answered here.
 4. `PUT /api/identity/preferences` with a language or a time zone that is not in the lists of
    `preference_changes.rs`, whole and before anything is stored.
+5. `POST /api/identity/api-keys/resolve`.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
@@ -219,8 +219,7 @@ A key a program signs in with has rules of its own:
    answer makes the key anew with another `Idempotency-Key`.
 2. Only the SHA-256 digest of the secret is stored, in the key's stream and in `identity_api_key_secrets`, together
    with its first twelve characters. The row there, the events and the receipt are stored in one transaction.
-3. The secret and its digest are in no log and no failure. A digest is compared in the same time wherever it
-   differs.
+3. The secret and its digest are in no log and no failure.
 4. The id of a new key is made of the attempt. `userId` may be left out, and so may the name.
 5. What was made anew or revoked opens nothing from then on. A revoked key is not made anew, and revoking it once
    more stores a receipt and no event.
@@ -288,7 +287,6 @@ loses the answer reads what is there now, and makes a key anew whose secret was 
 | `platform-admin` with `security.manage` | Says where a person is reached and that it is proved, suspends them and gives them back |
 | `platform-admin`, and the person with `security.manage` | Says how that person may sign in |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes a membership, in a role that is not above their own, and declines an invitation |
-| Whoever has `security.manage` | Asks whose key a secret is, which stores that it was used. `anonymousRoutes` in `context.json` names this path, and Identity's API asks for the permission all the same |
 
 The fourteen changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
 refused, as above.
@@ -348,8 +346,6 @@ Where this differs from the TypeScript:
 6. Whoever waited over 2 seconds for a history is told as anybody who was second. The TypeScript says that a retry may
    help.
 7. A wallet in another currency than US dollars is one that cannot be read. There is none.
-8. A secret to sign in with that is no text or holds the character NUL is 401, and so is a `null` for the body. The
-   TypeScript answers 500 for the last two.
 
 ## How somebody wants pages shown
 
@@ -462,7 +458,7 @@ To change anything it needs:
    The login for `DATABASE_URL_MARKETPLACE` needs those three as well. To suspend an account or a person, to give
    one back or to close an account it needs the same three in both.
 5. To make a person and to say where one is reached, `SELECT` on `identity_user_emails` and `identity_user_phones`.
-6. To make a key, make it anew, revoke it and sign in with it, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+6. To make a key, make it anew and revoke it, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
    `identity_api_key_secrets`.
 7. To close an account, in the login for `DATABASE_URL_SETTLEMENT`, `SELECT` on `event_store_events` and
    `settlement_wallet_funding_kept_facts`.

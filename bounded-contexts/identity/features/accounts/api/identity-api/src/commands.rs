@@ -6,7 +6,6 @@
 
 use crate::{
     NAME,
-    api_key_changes::ApiKey,
     attempts::MOST,
     books::Book,
     changes::{self, KEEP, TAKE_BACK},
@@ -136,7 +135,7 @@ macro_rules! told {
     )+};
 }
 
-told!(Account Account, User User, Invitation Invitation, Membership Member, Book Book, ApiKey ApiKey);
+told!(Account Account, User User, Invitation Invitation, Membership Member, Book Book);
 
 impl Told for Consent {
     const KIND: Kind = Kind::Consent;

@@ -1311,12 +1311,6 @@ fn the_typescript_is_the_one_this_follows() {
             0x456f_06e8_3b2a_068b,
         ),
         (
-            API,
-            "  app.post(\"/api-keys/resolve\", async (c) => {",
-            "\n  });\n",
-            0xa3fc_e7b0_77b6_5684,
-        ),
-        (
             KEY_ROUTES,
             "  app.post(\"/\", async (c) => {",
             "\n  });\n",
@@ -1486,11 +1480,12 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, or what a provider is asked for.
-const LEFT: [&str; 21] = [
+/// Between services, whose key a secret is, or what a provider is asked for.
+const LEFT: [&str; 22] = [
     "GET /api/identity/internal/auth/registration-consent",
     "GET /api/identity/internal/auth/users/{id}/contact-proof",
     "POST /api/identity/accounts/{accountId}/shipping-addresses",
+    "POST /api/identity/api-keys/resolve",
     "POST /api/identity/internal/auth/guest-accounts",
     "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
     "POST /api/identity/internal/auth/invitations/{id}/accept",
@@ -2099,18 +2094,14 @@ fn a_projection_is_asked_that_reads_what_is_named() {
 }
 
 /// The host lets nobody without a session or a grant to a path of Identity that `anonymousRoutes` does
-/// not name, whatever the mount says of itself. It names one, for which Identity's own API then asks the
-/// permission every path of keys needs.
+/// not name, whatever the mount says of itself.
 #[test]
 fn nobody_reads_without_being_known() {
     let context = json(CONTEXT_JSON);
     let open = list(&context["anonymousRoutes"]).iter();
     let open: Vec<&str> = open.map(|it| it["routePath"].as_str().unwrap()).collect();
-    assert_eq!(open, ["/api/identity/api-keys/resolve"]);
     for rule in CONTEXT.mount.rules {
-        assert!(!rule.access.is_for(None), "{}", rule.path);
-        if open.contains(&rule.path) {
-            assert_eq!(rule.access, Access::Permission("security.manage"));
-        }
+        assert_ne!(rule.access, Access::Open, "{}", rule.path);
+        assert!(!open.contains(&rule.path), "{}", rule.path);
     }
 }
