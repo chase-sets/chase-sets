@@ -4,9 +4,11 @@ import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { createEbaySellerSetupRuntime } from "../api/setup-runtime";
 import { createEbayListingMatches } from "../api/listing-matches";
 import { claimCheck, interruptCheck, saveProgress } from "../read-model/listing-checks";
+import { reserveListingCensus } from "../read-model/listing-census-budget";
 import { ebayPublicationScope, linkVersion, matchingStock } from "../read-model/listing-matches";
 import {
   deriveChannelListingId,
@@ -905,7 +907,7 @@ describe("committed existing offer links", () => {
     });
     const limits = {
       cooldownSeconds: 3600,
-      sellerChecksPerDay: 3,
+      sellerChecksPerDay: 4,
       appCallsPerDay: 10,
       callsPerCheck: 2,
       windowSeconds: 86400,
@@ -938,7 +940,12 @@ describe("committed existing offer links", () => {
     expect(provider).toHaveBeenCalledTimes(2);
 
     // Within the cooldown nothing starts and the last results stay, with the reason.
-    expect(await jobs.listingMatches(target, scanCommand)).toEqual({ ...first, deferred: "seller-cooldown" });
+    expect(await jobs.listingMatches(target, scanCommand)).toMatchObject({
+      ...first,
+      deferred: "seller-cooldown",
+      deferredAt: expect.any(String),
+      managementAvailable: true,
+    });
     expect(await reservations()).toHaveLength(1);
     expect(provider).toHaveBeenCalledTimes(2);
 
@@ -965,10 +972,138 @@ describe("committed existing offer links", () => {
     await db.query("DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id='other-seller'");
     expect(await short.listingMatches(target, scanCommand)).toEqual({ state: "checking", checked: 0, total: null });
     expect(await short.processListingCheck()).toBe(1);
-    // Three checks today: the seller's daily allowance is spent.
-    expect(await short.listingMatches(target, scanCommand)).toMatchObject({ deferred: "seller-daily" });
+    // Three checks today: the final slot stays available for management.
+    expect(await short.listingMatches(target, scanCommand)).toMatchObject({
+      deferred: "seller-daily",
+      deferredAt: expect.any(String),
+      managementAvailable: true,
+    });
     expect(provider).toHaveBeenCalledTimes(4);
     expect(await reservations()).toHaveLength(3);
+    const bindingId = (
+      await db.query<{ binding_id: string }>(
+        "SELECT binding_id FROM channels_ebay_seller_bindings WHERE current_connection_id=$1",
+        [connectionId],
+      )
+    ).rows[0]!.binding_id;
+    expect(await reserveListingCensus(db, bindingId, "manage", limits)).toEqual(
+      expect.objectContaining({ reservationId: expect.any(String) }),
+    );
+  });
+
+  it("names the time a refused eBay check can start, and offers management only while it would be accepted", async () => {
+    const db = f.db();
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations");
+    const limits = {
+      cooldownSeconds: 120,
+      sellerChecksPerDay: 4,
+      appCallsPerDay: 100,
+      callsPerCheck: 3,
+      windowSeconds: 86400,
+    };
+    const reserve = (bindingId: string, intent: string, secondsAgo: number, calls = 1) =>
+      db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used,reserved_at)
+         VALUES (gen_random_uuid(),$1,$2,$3,$3,now()-make_interval(secs=>$4))`,
+        [bindingId, intent, calls, secondsAgo],
+      );
+    const secondsUntilNext = async (refused: Awaited<ReturnType<typeof reserveListingCensus>>) => {
+      if (!("deferred" in refused)) throw new Error("The check was not refused.");
+      const { rows } = await db.query<{ seconds: number }>(
+        "SELECT extract(epoch FROM $1::timestamptz-now())::float8 AS seconds",
+        [refused.deferredAt],
+      );
+      return rows[0]!.seconds;
+    };
+    const near = (seconds: number, expected: number) => {
+      expect(seconds).toBeGreaterThan(expected - 30);
+      expect(seconds).toBeLessThanOrEqual(expected + 1);
+    };
+
+    // A second scan waits for the cooldown, not for the day; managing isn't spaced.
+    await reserve("cooling", "scan", 20);
+    const cooling = await reserveListingCensus(db, "cooling", "scan", limits, false, 1);
+    expect(cooling).toMatchObject({ deferred: "seller-cooldown", managementAvailable: true });
+    near(await secondsUntilNext(cooling), 100);
+
+    // Three of four used: the fourth is kept, even from a scan that is willing to wait.
+    await reserve("kept", "scan", 80000);
+    await reserve("kept", "review", 70000);
+    await reserve("kept", "scan", 20);
+    const kept = await reserveListingCensus(db, "kept", "scan", limits, true, 1);
+    expect(kept).toMatchObject({ deferred: "seller-daily", managementAvailable: true });
+    near(await secondsUntilNext(kept), 6400);
+
+    // All four used: managing waits for the oldest to expire, anything else for the second oldest.
+    await reserve("kept", "manage", 10);
+    const scan = await reserveListingCensus(db, "kept", "scan", limits, false, 1);
+    expect(scan).toMatchObject({ deferred: "seller-daily", managementAvailable: false });
+    near(await secondsUntilNext(scan), 16400);
+    const manage = await reserveListingCensus(db, "kept", "manage", limits);
+    expect(manage).toMatchObject({ deferred: "seller-daily", managementAvailable: false });
+    near(await secondsUntilNext(manage), 6400);
+
+    // The application's limit waits until enough calls have expired for a whole check.
+    await reserve("busy", "scan", 86000, 1);
+    await reserve("busy", "scan", 50000, 94);
+    const busy = await reserveListingCensus(db, "new-seller", "manage", limits);
+    expect(busy).toMatchObject({ deferred: "app-daily", managementAvailable: false });
+    near(await secondsUntilNext(busy), 16400);
+  });
+
+  it("keeps the last seller check for management, with independent sellers and a serialized slot", async () => {
+    const db = f.db();
+    await db.query("DELETE FROM channels_ebay_listing_census_reservations");
+    const limits = {
+      cooldownSeconds: 0,
+      sellerChecksPerDay: 24,
+      appCallsPerDay: 100,
+      callsPerCheck: 1,
+      windowSeconds: 86400,
+    };
+    for (let n = 0; n < 23; n++) {
+      await db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+         VALUES (gen_random_uuid(),$1,'scan',1,1)`,
+        ["seller-a"],
+      );
+      await db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+         VALUES (gen_random_uuid(),$1,'scan',1,1)`,
+        ["seller-b"],
+      );
+    }
+
+    const ordinary = await reserveListingCensus(db, "seller-a", "review", limits, false, 1);
+    expect(ordinary).toMatchObject({
+      deferred: "seller-daily",
+      managementAvailable: true,
+      deferredAt: expect.any(String),
+    });
+    const management = await reserveListingCensus(db, "seller-a", "manage", limits);
+    expect(management).toMatchObject({ reservationId: expect.any(String) });
+    const otherSeller = await reserveListingCensus(db, "seller-b", "manage", limits);
+    expect(otherSeller).toMatchObject({ reservationId: expect.any(String) });
+
+    for (let n = 0; n < 23; n++) {
+      await db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used)
+         VALUES (gen_random_uuid(),'seller-c','scan',1,1)`,
+      );
+    }
+    // A check is reserved in the transaction that starts it, which is what holds the lock.
+    const manage = (bindingId: string) =>
+      withPgTransaction(db, (tx) => reserveListingCensus(tx, bindingId, "manage", limits));
+    const [firstAvailable, secondAvailable] = await Promise.all([manage("seller-c"), manage("seller-c")]);
+    expect([firstAvailable, secondAvailable].filter((result) => "reservationId" in result)).toHaveLength(1);
+    expect([firstAvailable, secondAvailable].filter((result) => "deferred" in result)).toHaveLength(1);
+
+    const [first, second] = await Promise.all([manage("seller-a"), manage("seller-a")]);
+    expect([first, second].filter((result) => "reservationId" in result)).toHaveLength(0);
+    expect([first, second]).toEqual([
+      expect.objectContaining({ deferred: "seller-daily" }),
+      expect.objectContaining({ deferred: "seller-daily" }),
+    ]);
   });
 });
 

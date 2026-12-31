@@ -1,11 +1,13 @@
 //! A seller's channel connections: `connections/api/route.ts` over `connections/read-model/queries.ts`,
 //! and one of them as its events tell it, `loadOwned` of `runtime.ts`.
 
+mod ending;
+
 use crate::{
     NAME, Row,
     closing::{Fence, Stop, stream},
     configuration::Which,
-    cursor, refused, safe, sent, text, told,
+    cursor, holds_null, refused, safe, sent, text, told,
 };
 use chase_sets_api_mounts::{
     Answer, Body, Commits, Failed, Query,
@@ -411,9 +413,38 @@ pub fn environment(deployment: Option<&str>, node: Option<&str>) -> Option<&'sta
     }
 }
 
+/// `GET /connections/providers`: the channels there are to connect, for who may. `ebay` says to which of its
+/// environments sellers can sign in here, or that they cannot. The TypeScript API answers while it says nothing.
+pub fn providers(
+    query: &Query,
+    may_connect: bool,
+    environment: Option<&str>,
+    ebay: Option<&str>,
+) -> Answer {
+    if !query.is_empty() || query.has_nameless() {
+        return refused(StatusCode::BAD_REQUEST, "invalid-request");
+    }
+    if !may_connect {
+        return Answer::ok(json!({ "items": [] }));
+    }
+    let is_there = match ebay {
+        Some("off") => false,
+        Some(there @ ("sandbox" | "production")) => environment == Some(there),
+        _ => return Answer::relayed(),
+    };
+    let Some(environment) = environment else {
+        return failed();
+    };
+    let channels = [Some(TCGPLAYER), is_there.then_some(EBAY)];
+    let items = channels.into_iter().flatten();
+    let items = items.map(|key| json!({ "providerKey": key, "environment": environment }));
+    Answer::ok(json!({ "items": items.collect::<Vec<_>>() }))
+}
+
 /// Who changes which connection, and where what it rests on is.
 pub struct Changing<'a> {
     pub fence: Fence<'a>,
+    pub auth: &'a Pool,
     pub inventory: &'a Pool,
     pub which: Which<'a>,
     pub context: &'a Context,
@@ -445,10 +476,10 @@ impl Changing<'_> {
         if environment.is_none() {
             return failed();
         }
-        match rows::all(db, ENDED, &[Bind::Text(account)]).await {
+        match has_closed(db, account).await {
             Err(_) => return failed(),
-            Ok(closed) if !closed.is_empty() => return conflict("invalid-transition"),
-            Ok(_) => {}
+            Ok(true) => return conflict("invalid-transition"),
+            Ok(false) => {}
         }
         if provider != Some(TCGPLAYER) {
             return conflict("provider-setup-not-registered");
@@ -463,6 +494,23 @@ impl Changing<'_> {
             answer.status = StatusCode::CREATED;
         }
         answer
+    }
+
+    /// `POST /connections/{id}/activate`
+    pub async fn activate(&self, body: Body) -> Answer {
+        let sent = match sent(body).await {
+            Ok(sent) => sent.unwrap_or_default(),
+            Err(refused) => return refused,
+        };
+        let chosen =
+            chosen(&sent).filter(|_| is_opaque(self.which.account) && is_opaque(self.which.id));
+        let Some(chosen) = chosen else {
+            return refused(StatusCode::BAD_REQUEST, "invalid-request");
+        };
+        if holds_null(&sent) {
+            return refused(StatusCode::BAD_REQUEST, "invalid_input");
+        }
+        ended(self.activated(&chosen).await)
     }
 
     /// `POST /connections/{id}/pause`
@@ -495,6 +543,66 @@ impl Changing<'_> {
             return Ok(());
         }
         Err(refused(StatusCode::BAD_REQUEST, "invalid-request"))
+    }
+
+    /// One that never sold sells from these places on, as they are now.
+    async fn activated(&self, chosen: &[&str]) -> Result<Answer, Stop> {
+        let Which { account, id } = self.which;
+        let (events, version) = events(self.fence.db, id).await?;
+        let past = match folded(&events, account, id) {
+            Ok(past) => past,
+            Err(untold) => return Ok(untold.answer()),
+        };
+        let provider = past.known.provider;
+        match (past.status, provider) {
+            ("disconnected", _) => return Ok(conflict("connection-disconnected")),
+            // What it rests on besides, the TypeScript API knows.
+            ("pending-setup" | "active", EBAY) => {
+                changes_only_databases();
+                return Ok(Answer::relayed());
+            }
+            ("pending-setup", _) => {}
+            _ => return Ok(conflict("invalid-transition")),
+        }
+        if has_closed(self.fence.db, account)
+            .await
+            .map_err(|_| Stop::Failed)?
+        {
+            return Ok(conflict("invalid-transition"));
+        }
+        if provider != TCGPLAYER {
+            return Ok(conflict("provider-setup-not-registered"));
+        }
+        if let Some(refused) = self.unready(chosen.is_empty()).await {
+            return Ok(refused);
+        }
+        let Some(revisions) = revisions(self.inventory, account, chosen).await? else {
+            return Ok(conflict("binding-not-current"));
+        };
+        let bindings = chosen
+            .iter()
+            .zip(revisions)
+            .map(|(place, revision)| json!({ "storageLocationId": place, "revision": revision }));
+        let event = NewEvent {
+            kind: ACTIVATED,
+            payload: json!({
+                "connectionId": id,
+                "credentialReference": null,
+                "bindings": bindings.collect::<Vec<_>>(),
+            }),
+            metadata: Value::Null,
+        };
+        self.store(id, events, version, event).await
+    }
+
+    /// Why no connection to TCGplayer can sell now, or not one without a place.
+    async fn unready(&self, is_placeless: bool) -> Option<Answer> {
+        // Whatever keeps it from being read, the seller is told the same.
+        let policy = in_force(self.fence.db, StagedImport).await;
+        if !matches!(policy, Ok(Ok(_))) {
+            return Some(conflict("required-policy-incomplete"));
+        }
+        is_placeless.then(|| conflict("binding-required"))
     }
 
     /// `decideChannelConnection` of a pause, stored unless the connection is paused already.
@@ -537,15 +645,11 @@ impl Changing<'_> {
         if past.reference.is_some() {
             return Ok(conflict("credential-not-current"));
         }
-        // Whatever keeps it from being read, the seller is told the same.
-        let policy = in_force(self.fence.db, StagedImport).await;
-        if !matches!(policy, Ok(Ok(_))) {
-            return Ok(conflict("required-policy-incomplete"));
+        if let Some(refused) = self.unready(past.places.is_empty()).await {
+            return Ok(refused);
         }
-        if past.places.is_empty() {
-            return Ok(conflict("binding-required"));
-        }
-        if !are_current(self.inventory, account, &past.places).await? {
+        let (chosen, seen): (Vec<&str>, Vec<i64>) = past.places.iter().copied().unzip();
+        if revisions(self.inventory, account, &chosen).await? != Some(seen) {
             return Ok(conflict("binding-not-current"));
         }
         self.store(id, events, version, only(RESUMED, id)).await
@@ -597,26 +701,43 @@ fn provider(sent: &Value) -> Option<&str> {
         .filter(|_| sent.len() == 1)
 }
 
-/// `createStorageLocationAuthority`: whether the seller still has each place as it was when they chose it.
-async fn are_current(
+/// The places of a body that names nothing else: `assertStorageLocationIds`.
+fn chosen(sent: &Value) -> Option<Vec<&str>> {
+    let sent = sent.as_object().filter(|sent| sent.len() == 1)?;
+    let ids = sent.get("storageLocationIds")?.as_array()?;
+    let ids: Vec<&str> = ids.iter().map(Value::as_str).collect::<Option<_>>()?;
+    let is_once = |(at, id): (usize, &&str)| is_opaque(id) && !ids[..at].contains(id);
+    (ids.len() <= 200 && ids.iter().enumerate().all(is_once)).then_some(ids)
+}
+
+/// `tcgplayerSellerAccountClosed`
+async fn has_closed(db: &Pool, account: &str) -> Result<bool, Failed> {
+    let closed = rows::all(db, ENDED, &[Bind::Text(account)]).await?;
+    Ok(!closed.is_empty())
+}
+
+/// `createStorageLocationAuthority`: how the seller has each place now, or none when one of them is not theirs
+/// or no longer in use.
+async fn revisions(
     inventory: &Pool,
     account: &str,
-    places: &[(&str, i64)],
-) -> Result<bool, Stop> {
+    places: &[&str],
+) -> Result<Option<Vec<i64>>, Stop> {
     let mut session = inventory.session().await.map_err(StoreError::from)?;
-    for (id, revision) in places {
+    let mut revisions = Vec::with_capacity(places.len());
+    for id in places {
         let stream = format!("inventory.storage-location-{id}");
         let stored = match read_stream(&mut session, &stream, usize::MAX).await {
             // A place nobody can read is none.
-            Err(StoreError::History) => return Ok(false),
+            Err(StoreError::History) => return Ok(None),
             stored => stored?,
         };
-        let version = stored.last().map_or(0, |event| event.version);
-        if version != *revision || !is_open(&stored, account, id) {
-            return Ok(false);
+        if !is_open(&stored, account, id) {
+            return Ok(None);
         }
+        revisions.push(stored.last().map_or(0, |event| event.version));
     }
-    Ok(true)
+    Ok(Some(revisions))
 }
 
 /// `evolveStorageLocation`: whether the events tell of this place of this account, still in use.
@@ -859,6 +980,74 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_channels_there_are_depend_on_where_sellers_sign_in_at_ebay() {
+        let told = |raw: &str, may: bool, environment: Option<&str>, ebay: Option<&str>| {
+            providers(&Query::parse(Some(raw)), may, environment, ebay)
+        };
+        let both = |environment: &str| {
+            json!([
+                { "providerKey": "tcgplayer", "environment": environment },
+                { "providerKey": "ebay", "environment": environment },
+            ])
+        };
+        let one = |environment: &str| json!([both(environment)[0]]);
+        for (environment, ebay, right) in [
+            ("sandbox", "sandbox", both("sandbox")),
+            ("production", "production", both("production")),
+            ("sandbox", "production", one("sandbox")),
+            ("production", "sandbox", one("production")),
+            ("sandbox", "off", one("sandbox")),
+        ] {
+            let answer = told("", true, Some(environment), Some(ebay));
+            assert_eq!(answer, Answer::ok(json!({ "items": right })), "{ebay}");
+        }
+        // Whoever may not connect one is told of none, whatever is set.
+        for ebay in [None, Some("off")] {
+            assert_eq!(
+                told("", false, None, ebay),
+                Answer::ok(json!({ "items": [] }))
+            );
+        }
+        for ebay in [None, Some(""), Some("Sandbox")] {
+            assert!(told("", true, Some("sandbox"), ebay).is_relayed());
+        }
+        assert_eq!(told("", true, None, Some("off")), failed());
+        for raw in ["a=1", "=1", "a"] {
+            let answer = told(raw, false, Some("sandbox"), None);
+            assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{raw}");
+        }
+    }
+
+    #[test]
+    fn places_are_named_once_and_nothing_else_is() {
+        let named = |ids: Value| json!({ "storageLocationIds": ids });
+        let most: Vec<String> = (0..200).map(|n| format!("loc_{n}")).collect();
+        for (ids, right) in [
+            (json!([]), 0),
+            (json!(["loc_1", "loc_2"]), 2),
+            (json!(most), 200),
+        ] {
+            assert_eq!(chosen(&named(ids)).map(|ids| ids.len()), Some(right));
+        }
+        let mut more = most;
+        more.push("loc_200".into());
+        for body in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({ "storageLocationIds": ["loc_1"], "more": 1 }),
+            named(json!(null)),
+            named(json!("loc_1")),
+            named(json!([1])),
+            named(json!([""])),
+            named(json!(["loc_1", "loc_1"])),
+            named(json!(["a".repeat(129)])),
+            named(json!(more)),
+        ] {
+            assert_eq!(chosen(&body), None, "{body}");
+        }
+    }
     fn place(kind: &str, payload: Value) -> Stored {
         Stored {
             kind: format!("inventory.storage-location.{kind}"),

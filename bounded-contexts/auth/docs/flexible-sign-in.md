@@ -38,8 +38,10 @@ When the browser is already signed in as that User, nothing ends. Otherwise the 
 
 - Passkeys and linked logins no longer sign anybody in, and earlier Sessions, unfinished Account selections, connected extensions and linked agents end.
 - The password is set aside. It signs nobody in until the person confirms or replaces it.
-- An email or phone entered before the proof and not confirmed since does not sign anybody in to that User, also while the proof is still being finished.
+- Any other email or phone that was there before the proof and has not been confirmed since does not sign anybody in to that User, also while the proof is still being finished. That includes one an operator confirmed before the proof; an operator can confirm it again.
 - What the person sees in the Account stays for them to review: the display name, other contact methods, addresses, members and API keys.
+
+An operator who confirms an email or phone verifies it, with every permission that follows, but proves nothing for the person: the first proof the person makes still ends what came before it. Identity tells the two apart by who recorded the confirmation. Auth records a proof as the system; a confirmation by anybody else, also by an operator for their own User, came from the operator screen or tool. `contact-proof` answers this as `provenByPerson`, next to `proven`, which counts every confirmation. It also says when each contact method was last confirmed.
 
 The sign-in answer then carries `firstProof: true`, and the marketplace opens `/account/check-details`, which says what ended and asks for the password. `GET /api/auth/password` answers `needs-confirmation` while one is set aside. `POST /api/auth/password/confirm` with the old password puts it back in use, at the same rate limits as password sign-in, and `POST /api/auth/password` sets another. Skipping the page is safe: the password stays unusable, and password sign-in answers `403 password_needs_confirmation` to somebody who types it correctly.
 

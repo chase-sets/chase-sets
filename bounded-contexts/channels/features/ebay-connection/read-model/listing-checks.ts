@@ -72,7 +72,7 @@ export async function listingCheck(
   census?: CensusLimits | null,
   // Whether a check too soon after the last one starts later instead of not at all.
   mayWait = false,
-): Promise<Status | Result | { deferred: CensusDeferral } | null> {
+): Promise<Status | Result | { deferred: CensusDeferral; deferredAt?: string; managementAvailable?: boolean } | null> {
   const keys = [bindingId, target.accountId, target.connectionId, fence];
   if (request) {
     let reservation: string | null = null;
@@ -96,7 +96,7 @@ export async function listingCheck(
         (row.state !== "checking" || row.fence !== fence) &&
         (request.action.intent === "scan" || row.state === "complete"));
     if (starts && census) {
-      const reserved = await reserveListingCensus(db, bindingId, request.action.intent, census, mayWait);
+      const reserved = await reserveListingCensus(db, bindingId, request.action.intent, census, mayWait, 1);
       if ("deferred" in reserved) return reserved;
       reservation = reserved.reservationId;
       waitSeconds = reserved.waitSeconds;

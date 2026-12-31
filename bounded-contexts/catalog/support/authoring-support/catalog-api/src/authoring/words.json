@@ -1,0 +1,208 @@
+{
+  "changes": [
+    {
+      "path": "lifecycle",
+      "label": "Lifecycle",
+      "severity": "warning",
+      "activationImpact": "Controls whether the candidate can be activated or edited."
+    },
+    {
+      "path": "profile.status",
+      "label": "Status",
+      "severity": "info",
+      "activationImpact": "Changes profile visibility/status only."
+    },
+    {
+      "path": "profile.capabilities",
+      "label": "Capabilities",
+      "severity": "warning",
+      "activationImpact": "Changes available import, reference extraction, and promotion workflows."
+    },
+    {
+      "path": "profile.supportedScopes",
+      "label": "Supported Scopes",
+      "severity": "warning",
+      "activationImpact": "Changes which provider scopes operators can import."
+    },
+    {
+      "path": "profile.languageOptions",
+      "label": "Language Options",
+      "severity": "info",
+      "activationImpact": "Changes selectable import languages."
+    },
+    {
+      "path": "profile.optionQueries",
+      "label": "Provider Option Queries",
+      "severity": "warning",
+      "activationImpact": "Changes import filters, parent scopes, and option discovery behavior."
+    },
+    {
+      "path": "profile.connector.kind",
+      "label": "Connector",
+      "severity": "warning",
+      "activationImpact": "Changes the provider transport/integration implementation."
+    },
+    {
+      "path": "profile.connector",
+      "label": "Connector Contract",
+      "severity": "warning",
+      "activationImpact": "Changes provider endpoints, repository metadata, authentication, retry, or evidence settings."
+    },
+    {
+      "path": "sourceContract",
+      "label": "Source Contract",
+      "severity": "info",
+      "activationImpact": "Changes authored contract provenance and fixture set documentation."
+    },
+    {
+      "path": "fixtures.coveredFlows",
+      "label": "Fixture Coverage",
+      "severity": "warning",
+      "activationImpact": "Changes fixture validation coverage before activation."
+    },
+    {
+      "path": "fixtures",
+      "label": "Fixture Contract",
+      "severity": "warning",
+      "activationImpact": "Changes fixture root, covered flows, and live-call safety."
+    },
+    {
+      "path": "profile.normalizedObservationMapping",
+      "label": "Static Normalized Mapping",
+      "severity": "warning",
+      "activationImpact": "Changes normalized output kind, variant rules, and duplicate-reference handling."
+    },
+    {
+      "path": "profile.catalogFieldMapping",
+      "label": "Catalog Field Mapping",
+      "severity": "warning",
+      "activationImpact": "Changes Catalog blueprint, category, or field assignment behavior."
+    },
+    {
+      "path": "executableMappingContract.normalizedObservation.outputKind",
+      "label": "Normalized Output Kind",
+      "severity": "error",
+      "activationImpact": "Changes the normalized Source Observation kind and replay/promotion expectations."
+    },
+    {
+      "path": "executableMappingContract.normalizedObservation.fields",
+      "label": "Normalized Fields",
+      "severity": "warning",
+      "activationImpact": "Changes Catalog truth fields generated from provider payloads."
+    },
+    {
+      "path": "executableMappingContract.normalizedObservation.hashMaterial",
+      "label": "Hash Material",
+      "severity": "error",
+      "activationImpact": "Changes replay identity/hash behavior and may require migration evidence."
+    },
+    {
+      "path": "executableMappingContract.normalizedObservation.mergeIdentity",
+      "label": "Merge Identity",
+      "severity": "error",
+      "activationImpact": "Changes duplicate candidate matching and replay reuse behavior."
+    },
+    {
+      "path": "executableMappingContract.externalReferences",
+      "label": "External References",
+      "severity": "warning",
+      "activationImpact": "Changes emitted external Catalog/Product references and selected-option evidence."
+    },
+    {
+      "path": "profile.selectedOptionMapping",
+      "label": "Selected Option Mapping",
+      "severity": "warning",
+      "activationImpact": "Changes provider option normalization used by product references."
+    },
+    {
+      "path": "executableMappingContract.referenceHierarchy",
+      "label": "Reference Hierarchy",
+      "severity": "warning",
+      "activationImpact": "Changes provisioned Reference Records and parent chains."
+    },
+    {
+      "path": "executableMappingContract.duplicatePrevention",
+      "label": "Duplicate Prevention",
+      "severity": "error",
+      "activationImpact": "Changes duplicate candidate order, evidence, or replay policy."
+    },
+    {
+      "path": "sourceMappingFingerprint",
+      "label": "Source Mapping Fingerprint",
+      "severity": "error",
+      "activationImpact": "Summarizes whether replay/hash behavior changed and whether migration evidence is required."
+    },
+    {
+      "path": "promotionCommandPlan.commands",
+      "label": "Promotion Commands",
+      "severity": "warning",
+      "activationImpact": "Changes ordered Catalog promotion commands."
+    },
+    {
+      "path": "retirementPlan",
+      "label": "Retirement Plan",
+      "severity": "info",
+      "activationImpact": "Changes planned cleanup tracking only."
+    },
+    {
+      "path": "migrationEvidence",
+      "label": "Migration Evidence",
+      "severity": "warning",
+      "activationImpact": "Records operator evidence for fingerprint-changing activation."
+    },
+    {
+      "path": "authoringAudit",
+      "label": "Authoring Audit",
+      "severity": "info",
+      "activationImpact": "Shows who authored the candidate and when."
+    }
+  ],
+  "concepts": {
+    "ingestion-unit-identity": "Ingestion Unit",
+    "profile-identity": "Profile Identity",
+    "profile-lifecycle": "Lifecycle",
+    "source-contract": "Source Contract",
+    "fixture-contract": "Fixture Coverage",
+    "provider-options": "Provider Options",
+    "connector-binding": "Connector Binding",
+    "normalized-observation": "Normalized Observation",
+    "condition-certification-mapping": "Condition And Certification",
+    "external-references": "External References",
+    "selected-options": "Selected Options",
+    "reference-hierarchy": "Reference Hierarchy",
+    "duplicate-prevention": "Duplicate Prevention",
+    "promotion-plan": "Promotion Plan",
+    "migration-evidence": "Migration Evidence",
+    "retirement-plan": "Retirement Plan"
+  },
+  "checks": {
+    "activation-mutable-lifecycle": {
+      "remediation": "Move the profile version to draft or test before activation.",
+      "blockingBehavior": "activation-blocking"
+    },
+    "activation-executable-mapping-contract": {
+      "remediation": "Attach an executable mapping contract before activation.",
+      "blockingBehavior": "activation-blocking"
+    },
+    "activation-import-eligibility": {
+      "remediation": "Add source-observation-import capability before activation.",
+      "blockingBehavior": "activation-blocking"
+    },
+    "activation-fixture-live-calls": {
+      "remediation": "Remove live provider calls from fixture validation.",
+      "blockingBehavior": "activation-blocking"
+    },
+    "activation-fixture-covered-flow": {
+      "remediation": "Add fixture coverage for the named flow.",
+      "blockingBehavior": "activation-blocking"
+    },
+    "activation-profile-validation": {
+      "remediation": "Resolve profile validation diagnostics before activation.",
+      "blockingBehavior": "activation-blocking"
+    },
+    "activation-migration-evidence": {
+      "remediation": "Record migration evidence for mapping fingerprint changes.",
+      "blockingBehavior": "activation-blocking"
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   confirmed,
+  confirmFor,
   identityEvent,
   letIn,
   lose,
@@ -9,8 +10,10 @@ import {
   person,
   proofs,
   recorded,
+  sent as sentCode,
   unproven,
   updating,
+  use as useCode,
   type Loss,
 } from "./auth-codes";
 import { current } from "./auth-reads";
@@ -218,6 +221,29 @@ export async function firstProofs(bench: Bench) {
   const inside = use(bench, await sent(bench, own.email), {}, { ...elsewhere(), ...own.headers });
   await letIn(bench, "a first link from inside", inside);
   await recorded(bench, "a first link from inside", own.user, [confirmed]);
+
+  // What an operator confirmed is verified, and they have yet to prove it.
+  for (const door of doors) {
+    const said = { ...unproven, address: true, saidBy: "an operator" } as const;
+    const [first, who] = [await person(bench, said), await person(bench, said)];
+    const name = `an address an operator confirmed, ${door}`;
+    await letIn(bench, name, await useNew(bench, first), true, door);
+    await recorded(bench, name, first.user, [noPasskeys]);
+    await letIn(bench, `${name}, again`, await useNew(bench, first), false, door);
+    // Where another one is proved first, it lets nobody in until it is confirmed again.
+    await letIn(bench, `${name}, a code first`, useCode(bench, await sentCode(bench, who.phone)), true, door);
+    await refused(bench, `${name}, after a code`, 403, unavailable, await useNew(bench, who), door);
+    await confirmFor(bench, who, who.address);
+    await letIn(bench, `${name}, confirmed again`, await useNew(bench, who), false, door);
+  }
+  // Proved where they are signed in, it ends nothing, and their number lets them in as before.
+  const kept = await person(bench, { ...unproven, address: true, saidBy: "an operator" });
+  const name = "an address an operator confirmed, from inside";
+  await letIn(bench, name, use(bench, await sent(bench, kept.email), {}, { ...elsewhere(), ...kept.headers }));
+  await recorded(bench, name, kept.user, []);
+  for (const headers of kept.others)
+    await compare.same(`${name}, elsewhere`, 200, bench.at(current, "nobody", { headers }));
+  await letIn(bench, `${name}, then a code`, useCode(bench, await sentCode(bench, kept.phone)));
 }
 
 let newcomers = 0;

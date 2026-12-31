@@ -138,7 +138,7 @@ impl Projection for AdminBlueprints {
         // wait, which its group retries as transient.
         let source = source_projection_key(&row.kind).ok_or(Error::State)?;
         if !handler.target_projection_applied(source).await? {
-            return Err(Error::Source);
+            return Err(Error::Waiting);
         }
         let Some(planned) = refresh(row).map_err(stopped)? else {
             return Ok(());

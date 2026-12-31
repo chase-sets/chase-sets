@@ -184,7 +184,7 @@ pub fn counted(rows: &[Value]) -> Option<i64> {
 }
 
 /// `listSourceObservations`
-async fn list(db: &Pool, query: &Query) -> Result<Value, Failed> {
+pub async fn list(db: &Pool, query: &Query) -> Result<Value, Failed> {
     let asked = plan(ListInput {
         provider: query.decoded("provider"),
         source: query.decoded("source"),
@@ -204,7 +204,7 @@ async fn list(db: &Pool, query: &Query) -> Result<Value, Failed> {
 }
 
 /// `listCatalogMergeCandidates`
-async fn candidates(db: &Pool, query: &Query, caller: &Caller) -> Result<Value, Failed> {
+pub async fn candidates(db: &Pool, query: &Query, caller: &Caller) -> Result<Value, Failed> {
     let asked = merge_candidates::plan(Some(&caller.permissions), |name| query.decoded(name));
     let asked = asked.map_err(unread)?;
     let mut parts = Vec::new();
@@ -367,8 +367,17 @@ fn whole(value: &mut Value) {
     }
 }
 
-/// `readPromotionOutcome`. A job that has not ended has none yet.
-async fn outcome(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Answer>, Failed> {
+/// What came of a job of the caller's own that promotes.
+pub async fn promotion_outcome(
+    db: &Pool,
+    id: &str,
+    caller: &Caller,
+) -> Result<Option<Value>, Failed> {
+    Ok(terminal(db, id, caller).await?.flatten())
+}
+
+/// `readPromotionOutcome`. The outer is none of a job that is not the caller's own or promotes nothing.
+async fn terminal(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Option<Value>>, Failed> {
     let rows = read_jobs(db, &Read::status(id)).await?;
     let Some(row) = rows.first() else {
         return Ok(None);
@@ -383,6 +392,14 @@ async fn outcome(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Answer>,
             whole(&mut told[count]);
         }
     }
+    Ok(Some(told))
+}
+
+/// A job that has not ended has no outcome yet.
+async fn outcome(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Answer>, Failed> {
+    let Some(told) = terminal(db, id, caller).await? else {
+        return Ok(None);
+    };
     let is_there = told.is_some();
     let mut answer = Answer::ok(json!({ "outcome": told }));
     if !is_there {

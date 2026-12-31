@@ -342,6 +342,8 @@ export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./wo
 
 /** How long a loop that is told which runners are due waits for one of them before it starts the next. */
 const DUE_RUNNER_START_LIMIT_MS = 5_000;
+/** How long a loop waits for a runner to say whether it has work before it takes that for a no. */
+const HAS_WORK_LIMIT_MS = 5_000;
 
 type WorkerRunnerLoopOptions = Readonly<{
   workerId: string;
@@ -1207,6 +1209,13 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
   const priorityRefreshIntervalMs = Math.max(0, Math.floor(options.priorityRefreshIntervalMs ?? 0));
   let priorityRefreshTimer: ReturnType<typeof setInterval> | null = null;
   let priorityRefreshing = false;
+  const askedRunners = options.dueRunners ? [] : options.runners.filter((runner) => runner.hasWork);
+  const withWork = new Set<string>();
+  const startedEarly = new Set<string>();
+  const unanswered = new Set<string>();
+  const turnsTaken = new Map<string, number>();
+  let workTimer: ReturnType<typeof setInterval> | null = null;
+  let askingForWork = false;
   let holderLifecycleErrorReported = false;
   const notifyHolderLifecycle = (runner: WorkerRunner, event: WorkerHolderLifecycleEvent): void => {
     if (runner.kind !== "projection-group" || !options.observer?.holderLifecycle) {
@@ -1395,6 +1404,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
 
   /** `started`: the run has ended or is only waiting. */
   const startRunner = (runner: WorkerRunner, slotPool: "reserved" | "shared", started?: () => void) => {
+    if (runner.hasWork) turnsTaken.set(runner.name, (turnsTaken.get(runner.name) ?? 0) + 1);
     const runAbortController = new AbortController();
     let completedResult: ProjectorRunResult | undefined;
     let leaseAcquired = false;
@@ -1605,6 +1615,57 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     priorityRefreshTimer.unref?.();
   };
 
+  const mayStart = (runner: WorkerRunner) => {
+    const now = Date.now();
+    const eligibleAt = Math.max(failedRunnerBackoffs.get(runner.name)?.eligibleAt ?? 0, runner.notBefore?.() ?? 0);
+    return !activeRunnerNames.has(runner.name) && eligibleAt <= now && !blocksNewProjectionAcquisition(runner, now);
+  };
+
+  const hasWork = async (runner: WorkerRunner): Promise<boolean> => {
+    const answer = Promise.resolve()
+      .then(() => runner.hasWork?.() ?? false)
+      .catch(() => false)
+      .finally(() => unanswered.delete(runner.name));
+    unanswered.add(runner.name);
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      limit = setTimeout(() => {
+        resolve(false);
+        options.onError?.(new Error("The runner did not say in time whether it has work."), runner);
+      }, HAS_WORK_LIMIT_MS);
+      limit.unref?.();
+    });
+    return await Promise.race([answer, late]).finally(() => clearTimeout(limit));
+  };
+
+  const askForWork = async (): Promise<void> => {
+    if (stopped || askingForWork) return;
+    askingForWork = true;
+    let found = false;
+    for (const runner of askedRunners) {
+      const { name } = runner;
+      if (stopped) break;
+      if (withWork.has(name) || startedEarly.has(name) || unanswered.has(name) || !mayStart(runner)) continue;
+      // Its own turn may come while the answer is on its way.
+      const asked = turnsTaken.get(name);
+      if (!(await hasWork(runner)) || asked !== turnsTaken.get(name)) continue;
+      withWork.add(name);
+      found = true;
+    }
+    askingForWork = false;
+    if (found) queueImmediateSchedule();
+  };
+
+  /** Starts those that have work ahead of the round, which goes on where it was. */
+  const startEarly = () => {
+    for (const runner of askedRunners) {
+      if (activeSharedSlotCount >= sharedRunnerSlots) return;
+      if (!withWork.delete(runner.name) || !mayStart(runner)) continue;
+      startedEarly.add(runner.name);
+      startRunner(runner, "shared");
+    }
+  };
+
   const dueCandidates = new Map(options.runners.map((runner) => [runner.name, runner]));
   let startingDue = false;
   let readDueAgain = false;
@@ -1675,6 +1736,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
         startRunner(selection.runner, "reserved");
       }
 
+      startEarly();
+
       // The shared slots keep the original fair rotation across every runner
       // class, so reserved runners beyond their reservation compete equally and
       // the shared class is never starved by the reservation itself.
@@ -1695,6 +1758,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           break;
         }
         nextRunnerIndex = (selection.index + 1) % options.runners.length;
+        startedEarly.delete(selection.runner.name);
+        withWork.delete(selection.runner.name);
         startRunner(selection.runner, "shared");
       }
 
@@ -1733,6 +1798,10 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
   return {
     start: () => {
       startPriorityRefreshTimer();
+      if (askedRunners.length > 0 && !workTimer) {
+        workTimer = setInterval(() => void askForWork(), options.pollIntervalMs);
+        workTimer.unref?.();
+      }
       schedule();
     },
     nudge: queueImmediateSchedule,
@@ -1780,6 +1849,10 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       if (priorityRefreshTimer) {
         clearInterval(priorityRefreshTimer);
         priorityRefreshTimer = null;
+      }
+      if (workTimer) {
+        clearInterval(workTimer);
+        workTimer = null;
       }
       for (const abortController of activeAbortControllers.values()) {
         abortController.abort(new WorkerStoppedError());

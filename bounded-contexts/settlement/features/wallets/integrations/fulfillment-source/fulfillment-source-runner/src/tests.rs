@@ -460,6 +460,18 @@ fn the_rules_are_the_incumbent_text() {
             0xd512_4c3f_8c99_a713,
         ),
         (
+            DOMAIN,
+            "    case \"PlaceSpendHold\": {",
+            "    case \"ChargeSpendHold\": {",
+            0xf9b6_21b5_119e_9b1d,
+        ),
+        (
+            RUNTIME,
+            "    async reserveSpendHold(",
+            "\n    },\n",
+            0x65af_9bc2_42c3_4348,
+        ),
+        (
             PREPAID_TS,
             "export function prepaidLotRemainingAmount(",
             "/** Prepaid money a new purchase may use",

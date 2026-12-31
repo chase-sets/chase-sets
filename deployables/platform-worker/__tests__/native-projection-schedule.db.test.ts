@@ -1652,25 +1652,24 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       await admissionFree("notification-dispatch");
       await until("the long job to run again", 30_000, async () => (await began()) !== before);
       if (schedule === "native") {
-        // Nothing here reads its context, so the host has a pass of the dispatcher each second.
-        const [dispatcher] = mixed.idle;
-        const ran = async () =>
+        // Nothing here reads its context, so the host has a pass of the dispatcher each second, which claims its schedule.
+        const claimed = async () =>
           (
             await rowsOf<{ at: string }>(
               pools.control!,
-              "SELECT last_ran_at::text AS at FROM platform_runner_statuses WHERE runner_name = $1",
-              [dispatcher],
+              "SELECT last_started_at::text AS at FROM platform_scheduled_runners WHERE runner_name = $1",
+              [mixed.idle[0]],
             )
           )[0]!.at;
         const again = async (what: string) => {
-          const at = await ran();
-          await until(what, 90_000, async () => (await ran()) !== at);
+          const at = await claimed();
+          await until(what, 30_000, async () => (await claimed()) !== at);
         };
         await again("the dispatcher to run");
         await admissionElsewhere("delivery");
-        const at = await ran();
+        const at = await claimed();
         await sleep(4_000);
-        expect(await ran()).toBe(at);
+        expect(await claimed()).toBe(at);
         await admissionFree("delivery");
         await again("the dispatcher to run again");
       }
