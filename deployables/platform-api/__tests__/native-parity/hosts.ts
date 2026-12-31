@@ -26,6 +26,7 @@ import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } f
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { pictureSettings, pictureStorage } from "./pictures";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 
 /** The name both hosts are called by. */
@@ -94,6 +95,7 @@ export function composeTypeScriptApi(urls: ContextUrls, control?: PlatformApiCon
       moneyMovementGateway: createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
+      returnIntakeEvidenceStorage: pictureStorage(),
       ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
     },
@@ -269,6 +271,7 @@ export async function nativeHosts(
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
         MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
+        ...pictureSettings(),
         GOOGLE_SOCIAL_LOGIN_CLIENT_ID: google.clientId,
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",

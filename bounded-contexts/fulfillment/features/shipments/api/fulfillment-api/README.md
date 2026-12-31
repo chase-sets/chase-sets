@@ -1,16 +1,16 @@
 # Fulfillment API
 
-Fifteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and nineteen changes: eight of a
+Sixteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
+comes back to a facility, and of what an operator asks about a seller, and twenty-one changes: eight of a
 shipment, two of the lists a seller picks from, three of the packages of a label batch, three of how one
-ships, what an operator lets a seller do, and two of what a facility took in, under `/api/marketplace`, for the
+ships, what an operator lets a seller do, and four of what a facility takes in, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all nineteen changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all twenty-one changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
-Nothing here sends a file, asks a carrier, or buys, prices or voids postage. Where the TypeScript API
+Nothing here asks a carrier, keeps a file, or buys, prices or voids postage. Where the TypeScript API
 writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
 
 | Route | Handler |
@@ -28,6 +28,7 @@ writes while it reads, this leaves the request to it (points 9 and 15 of what it
 | `GET /guest/seller-shipping-setup` | `setup.rs` |
 | `GET /operations/return-intake` | `returns.rs` |
 | `GET /operations/return-intake/resolve` | `returns.rs` |
+| `GET /operations/return-intake/evidence/{attachmentId}` | `evidence.rs` |
 | `GET /operations/accounts/{accountId}/seller-shipping-support` | `setup.rs`, `operator.rs` |
 | `GET /operations/accounts/{accountId}/unshipped-orders` | `unshipped.rs` |
 
@@ -58,17 +59,19 @@ The other changes are these.
 | `PUT /account/seller-shipping-setup` | Where the account ships from, and how it makes labels | `setup.rs` |
 | `PUT /guest/seller-shipping-setup` | The same for the list a guest sells from | `setup.rs` |
 | `POST /operations/seller-shipping-support` | Which labels an operator lets a seller make | `setup.rs`, `operator.rs` |
+| `POST /operations/return-intake/{returnShipmentId}/complete` | A parcel arrived that somebody waited for | `taking.rs`, `evidence.rs` |
+| `POST /operations/return-intake/unidentified` | A parcel arrived that nobody could name | `taking.rs`, `evidence.rs` |
 | `POST /operations/return-intake/{returnShipmentId}/corrections` | What was written down wrong about a parcel that was taken in | `intake.rs` |
 | `POST /operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile` | Which return a parcel without a name belongs to | `intake.rs` |
 
 The host relays the rest: the other changes, the carrier's webhook, and
-`GET /operations/return-intake/evidence/{attachmentId}`, which sends a picture.
+`POST /operations/return-intake/evidence`, which draws a picture anew before it is kept.
 
 A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
 
 ## Who may read what
 
-1. Every route but the two setups, the two of a facility and the two of an operator needs `fulfillment.view`
+1. Every route but the two setups, those of a facility and the two of an operator needs `fulfillment.view`
    and reads only what the session's account bought, sold or saved. Another account's shipment is not found, and is left out of
    the packing slips.
 2. A buyer is not told what belongs to the seller. The place a parcel starts from, the label, the
@@ -83,7 +86,9 @@ A test names every route that is relayed, and fails when the TypeScript gains on
    guest's is told for the list `X-Checkout-Anonymous-Sell-List-Id` names.
 7. What comes back to a facility is told to who holds `return-intake.view`, which no role of a seller or a
    buyer has. They read all of a return: both addresses, the label, its cost, and who took the parcel in.
-   A return is found only at the facility it is expected at. The two changes need `return-intake.manage`.
+   A return is found only at the facility it is expected at. The changes need `return-intake.manage`.
+   A picture is told to who may read the parcel it is of, by the facility that took it in, and until the day
+   it is kept for.
 
 8. An operator is a platform administrator with a session of their own. For what a seller may do with
    labels, Identity's own events of the membership must say so too: the role a session has is a copy. An
@@ -176,6 +181,27 @@ stored it.
    correction sent again is another correction, or 409 `stale_intake` with the version it named before.
 7. A parcel without a name belongs to one return of its own facility. The same return again is told the
    version there is, and another one is refused.
+8. A parcel is taken in with one to many pictures. Each is asked of the bucket, one after another, and must be
+   what the request says: under the facility's name, of the same type and length, and with the same digest. That is
+   done before the return is looked at, and nothing is locked while the bucket is asked.
+9. A return is taken in once. After that it is only seen again: that is stored, nothing of how it was changes,
+   and the answer has `duplicate` and what was found the first time. Of several who take it in together one is
+   first. The others are looked at once more, and whoever is overtaken again is 409 `stale_intake`.
+10. One that was cancelled or expired is taken in for quarantine or for a manual review only, and that it came
+   nevertheless is stored in the same transaction.
+11. A parcel without a name is recorded once under the id its form gives it. The same form again is told the
+   version there is, and one with another facility or another custody is refused. Without an id it gets a new one.
+
+## Settings
+
+The pictures of a facility are in the bucket the TypeScript API is given for the photos of a listing, as private
+objects. This host uses it when `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` is `s3` and
+`MARKETPLACE_LISTING_PHOTO_S3_BUCKET`, `_REGION`, `_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` are all set.
+`_ENDPOINT` and `_FORCE_PATH_STYLE` may be. It only reads: `s3:GetObject` on `return-intake/*` is enough.
+
+Without a bucket it can use, it leaves the three routes that need one to the TypeScript API. It does so too where
+that API keeps the pictures in a folder, or in the bucket of `CATALOG_ASSET_STORAGE_KIND`, which it falls back to
+in production: give this host that bucket under the names above. No environment does so today.
 
 ## Database access
 
@@ -294,15 +320,22 @@ Of the others:
 6. A choice of orders, or counts, that cannot be read are 400 `validation_failed`. An order that cannot be picked
    is 409 `selection_unavailable`, counts that do not fit the list are 400 `invalid_counts`, and a count of a
    card that is known better by now is 409 `rows_changed`.
-7. For the two changes of a facility, a body that is no JSON, or `null`, is 500, and so is what point 5
-   names. A return nobody expects at the facility is 404 for a correction, and 409 `reconciliation_conflict`
-   for a parcel without a name. A correction the return does not allow is 400 `correction_failed`. A change
-   that another writer went before is 409 `stale_intake` for both.
+7. For the four changes of a facility, a body that is no JSON, or `null`, is 500, and so is what point 5
+   names. A return nobody expects at the facility is 404 for a correction and when it is taken in, and 409 `reconciliation_conflict`
+   for a parcel without a name. A correction the return does not allow is 400 `correction_failed`. What
+   cannot be taken in is 400 `intake_failed` or `unidentified_package_failed`, with the reason, and so is a
+   picture that is not there or not the one that was kept. A change that another writer went before is 409
+   `stale_intake` for all but a parcel that is recorded or seen again. A bucket that fails is 500, and nothing is stored.
 8. What is asked of packages and cannot be read is 400 `validation_failed`. What a package does not allow is 409,
    and the words for it are its `code`. A database that fails, or something stored that cannot be read, is 500.
    The TypeScript answers 409 to those too, except when packages are sent.
 9. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
    come.
+10. A picture is named by an id and a digest of letters and digits, as the TypeScript API names it. One with
+    anything else in either, or for a facility without a name, is told as one that is not there.
+11. A picture that a page has without its type, or with one that is none of JPEG, PNG and WebP, is 500. The
+    TypeScript API sends it with that type. Nothing stores one.
+12. The time of a picture without a zone, which nothing writes, is left to the TypeScript API.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
 host's README says. One that finds no connection is told what its handler makes of a database that fails.

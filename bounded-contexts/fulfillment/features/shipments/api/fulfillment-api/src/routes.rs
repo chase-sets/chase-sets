@@ -4,18 +4,19 @@
 use crate::{
     NAME,
     changes::{self, Step},
-    command_center, intake, operator, packages, pick_session,
+    command_center, evidence, intake, operator, packages, pick_session,
     pick_sources::Sources,
     preferences, recovery, returns,
     setup::{self, Owner},
     shipments::{self, Side},
-    unshipped,
+    taking, unshipped,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount,
     Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::{Pool, room::changes_only_databases};
+use chase_sets_object_storage::Bucket;
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -46,6 +47,9 @@ const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
 const INTAKE: &str = "/api/marketplace/operations/return-intake";
 const EXPECTED: &str = "/api/marketplace/operations/return-intake/resolve";
+const COMPLETE: &str = "/api/marketplace/operations/return-intake/{returnShipmentId}/complete";
+const UNNAMED: &str = "/api/marketplace/operations/return-intake/unidentified";
+const PICTURE: &str = "/api/marketplace/operations/return-intake/evidence/{attachmentId}";
 const CORRECTIONS: &str =
     "/api/marketplace/operations/return-intake/{returnShipmentId}/corrections";
 const RECONCILE: &str =
@@ -209,6 +213,9 @@ pub static CONTEXT: Context = Context {
             refusing(UNSHIPPED, Waits::All),
             rule(INTAKE, TAKE_IN, INTAKE_WORDS, Waits::All),
             rule(EXPECTED, TAKE_IN, INTAKE_WORDS, Waits::All),
+            rule(PICTURE, TAKE_IN, INTAKE_WORDS, Waits::All),
+            intake_change(COMPLETE),
+            intake_change(UNNAMED),
             intake_change(CORRECTIONS),
             intake_change(RECONCILE),
         ],
@@ -232,7 +239,7 @@ pub static CONTEXT: Context = Context {
     // For the cards and the places a pick list names, the orders a channel shows, who is an operator, and
     // the postage policy in force.
     reads: &[CATALOG, CHANNELS, IDENTITY, INVENTORY, ORDERING],
-    settings: &[],
+    settings: &evidence::SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -241,6 +248,8 @@ struct Routes {
     ordering: Pool,
     identity: Pool,
     sources: Sources,
+    /// Where a facility's pictures are.
+    pictures: Option<Bucket>,
 }
 
 impl Routes {
@@ -254,6 +263,7 @@ impl Routes {
                 catalog: hosted.database(CATALOG),
                 inventory: hosted.database(INVENTORY),
             },
+            pictures: evidence::bucket(hosted),
         }
     }
 }
@@ -311,6 +321,9 @@ impl Routes {
             }
             RECOVERY => return self.recovery(call).await,
             CORRECTIONS => return intake::correct(&self.db, call).await,
+            COMPLETE => return taking::complete(&self.db, self.pictures.as_ref(), call).await,
+            UNNAMED => return taking::record(&self.db, self.pictures.as_ref(), call).await,
+            PICTURE => return evidence::picture(&self.db, self.pictures.as_ref(), call).await,
             RECONCILE => return intake::reconcile(&self.db, call).await,
             _ if !is_read => return self.change(rule, call).await,
             _ => {}
@@ -605,11 +618,21 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        // A bucket nothing is asked of.
+        let settings = evidence::SETTINGS.map(|setting| {
+            let value = match setting.name.rsplit('_').next() {
+                Some("KIND") => "s3",
+                Some("ENDPOINT") => "http://127.0.0.1:9",
+                Some("STYLE") => "true",
+                _ => "any",
+            };
+            (setting.name, value.to_owned())
+        });
         let hosted = Hosted::new(
             [NAME, ORDERING, IDENTITY, CHANNELS, CATALOG, INVENTORY]
                 .map(|name| (name, pool.clone()))
                 .into(),
-            HashMap::new(),
+            HashMap::from(settings),
             Arc::new(Limits::new(pool)),
         );
         let mut given = HeaderMap::new();
@@ -646,7 +669,7 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let query = match rule.path {
                 PACKING_SLIPS => "shipmentIds=shp_1",
-                INTAKE | EXPECTED => "facilityId=fac_1&identifier=9400",
+                INTAKE | EXPECTED | PICTURE => "facilityId=fac_1&identifier=9400",
                 _ => "",
             };
             let told = answered(rule, query).await;
@@ -654,7 +677,7 @@ mod tests {
             // Some have words of their own for it.
             let code = match rule.path {
                 SUPPORT | SUPPORT_OF => Some((503, "authority-unavailable")),
-                CORRECTIONS | RECONCILE => None,
+                COMPLETE | UNNAMED | CORRECTIONS | RECONCILE => None,
                 _ if rule.method == Method::POST => Some((400, "validation_failed")),
                 RECOVERY => Some((409, "mutation_recovery_unavailable")),
                 SETUP | GUEST_SETUP => Some((503, "source-unavailable")),

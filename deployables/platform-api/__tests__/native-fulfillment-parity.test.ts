@@ -4,6 +4,7 @@ const reads = () => import("./native-parity/fulfillment-reads");
 const changes = () => import("./native-parity/fulfillment-changes");
 const returns = () => import("./native-parity/fulfillment-returns");
 const intake = () => import("./native-parity/fulfillment-intake");
+const takings = () => import("./native-parity/fulfillment-takings");
 const packing = () => import("./native-parity/fulfillment-packing");
 const choices = () => import("./native-parity/fulfillment-choices");
 const picks = () => import("./native-parity/fulfillment-picks");
@@ -33,6 +34,9 @@ describeParity(
     "reads after what the TypeScript API writes": async () => (await settings()).afterChanges,
     "what was wrong about a return": async () => (await intake()).corrections,
     "which return a parcel belongs to": async () => (await intake()).reconciliations,
+    "returns a facility takes in": async () => (await takings()).takings,
+    "parcels a facility cannot name": async () => (await takings()).strays,
+    "pictures of what a facility took in": async () => (await takings()).pictures,
     "every caller on every change at a facility": async () => (await intake()).facilityStaff,
     "changes at a facility that somebody holds up": async () => (await intake()).facilityHeldUp,
     "hosts that die over a change at a facility": async () => (await intake()).facilityCut,

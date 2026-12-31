@@ -12,6 +12,7 @@ import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
 import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
+import { startPictures, type Pictures } from "./pictures";
 import { startVoyage, voyageKey, voyageKeyBehind, type Voyage } from "./voyage";
 
 export type Fixture = Readonly<{
@@ -97,6 +98,8 @@ export type Bench = Readonly<{
   hosts: NativeHosts;
   /** What stands in for the provider of embeddings, for every host. */
   voyage: Voyage;
+  /** What stands in for the bucket with a facility's pictures, for every host. */
+  pictures: Pictures;
   /** Where each side is asked now. */
   ports: () => Ports;
   /** The native host that is in front now. */
@@ -165,6 +168,8 @@ export async function openBench(
     const { callers, secrets } = fixture!;
     const voyage = await startVoyage();
     opened.push(voyage.close);
+    const pictures = await startPictures();
+    opened.push(pictures.close);
     const keys = { typescript: voyageKey, native: voyageKeyBehind } as const;
     const incumbent = (side: Side, only: boolean) =>
       startTypeScriptApi(
@@ -205,6 +210,7 @@ export async function openBench(
       databases,
       hosts,
       voyage,
+      pictures,
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {

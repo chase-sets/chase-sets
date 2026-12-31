@@ -100,6 +100,15 @@ pub struct Public<'a> {
     pub cache_control: &'a str,
 }
 
+/// What a bucket keeps under a key.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Object {
+    /// None where the bucket names none that is text.
+    pub content_type: Option<String>,
+    /// None for more bytes than were asked for.
+    pub bytes: Option<Vec<u8>>,
+}
+
 /// One request, but for what every request has.
 #[derive(Default)]
 struct Asked<'a> {
@@ -354,6 +363,15 @@ impl Bucket {
     /// The object of this key, or None where there is none. One of more than `most` bytes is
     /// `Fault::Invalid`.
     pub async fn get(&self, key: &str, most: usize) -> Result<Option<Vec<u8>>, Fault> {
+        match self.object(key, most).await? {
+            Some(object) => object.bytes.map(Some).ok_or(Fault::Invalid),
+            None => Ok(None),
+        }
+    }
+
+    /// The same with the type it was kept with. Of an object of more than `most` bytes the rest is not
+    /// read.
+    pub async fn object(&self, key: &str, most: usize) -> Result<Option<Object>, Fault> {
         sendable(&[key.to_owned()])?;
         let ask = async || {
             let mut reply = self
@@ -369,14 +387,27 @@ impl Bucket {
                     _ => Err(answer.miss()),
                 };
             }
-            let mut bytes = Vec::new();
+            let content_type = reply.headers().get("content-type");
+            let content_type = content_type.and_then(|name| name.to_str().ok());
+            let content_type = content_type.map(str::to_owned);
+            let object = |bytes| {
+                Ok(Some(Object {
+                    content_type,
+                    bytes,
+                }))
+            };
+            let length = usize::try_from(reply.content_length().unwrap_or_default());
+            let Some(length) = length.ok().filter(|length| *length <= most) else {
+                return object(None);
+            };
+            let mut bytes = Vec::with_capacity(length);
             while let Some(part) = reply.chunk().await? {
                 if bytes.len() + part.len() > most {
-                    return Err(Miss::lasting(Fault::Invalid));
+                    return object(None);
                 }
                 bytes.extend_from_slice(&part);
             }
-            Ok(Some(bytes))
+            object(Some(bytes))
         };
         within(self.limit, self.tried(ask)).await
     }

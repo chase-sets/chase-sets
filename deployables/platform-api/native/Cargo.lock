@@ -733,6 +733,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-object-storage",
  "chase-sets-projection-runner",
  "futures-util",
  "getrandom 0.4.4",
@@ -1115,6 +1116,19 @@ dependencies = [
  "chase-sets-event-store",
  "http",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-object-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "hmac",
+ "md-5",
+ "reqwest 0.12.28",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]

@@ -6,10 +6,12 @@ import { holding, trap, until } from "./collections-failures";
 import { send, type Ask } from "./compare";
 import type { Side } from "./databases";
 import type { Stored } from "./fulfillment-histories";
+import { facilityWork, keepPictures, record, take } from "./fulfillment-evidence";
 import {
   base,
   expected,
   facilities,
+  fresh,
   open,
   openTracking,
   streamOf,
@@ -23,7 +25,7 @@ type Said = Readonly<Record<string, unknown>>;
 type Refused = Readonly<{ error: Readonly<{ code: string; message: string }> }>;
 type Changed = Readonly<{ version: number }>;
 
-const stored = (bench: Bench) => held.events(bench, "native", context);
+export const stored = (bench: Bench) => held.events(bench, "native", context);
 const align = (bench: Bench) => held.align(bench, context);
 const post = ({ at }: Bench, path: string, body: unknown, caller: CallerName = "platform admin") =>
   at(path, caller, { method: "POST", body });
@@ -31,7 +33,7 @@ const post = ({ at }: Bench, path: string, body: unknown, caller: CallerName = "
 /** What was written down wrong about a return. */
 const wrong: Said = { facilityId: facilities.open, reason: " Asked for ", owner: "facility" };
 /** Another field or several of a correction, or a body of its own. */
-const correct = (bench: Bench, of: number | string, change: Said | string = {}) =>
+export const correct = (bench: Bench, of: number | string, change: Said | string = {}) =>
   post(
     bench,
     `${base}/${typeof of === "number" ? id("rsh", of) : encodeURIComponent(of)}/corrections`,
@@ -46,7 +48,7 @@ const reconcile = (bench: Bench, n: number, to: unknown, change: Said = {}) =>
   });
 
 /** Compares an answer that refuses, and looks at the code and the words of the native side. */
-async function refused(bench: Bench, name: string, status: number, code: string, words: string, ask: Ask) {
+export async function refused(bench: Bench, name: string, status: number, code: string, words: string, ask: Ask) {
   const { native } = await bench.compare.same(name, status, ask);
   if (native.status === status) {
     const { error } = native.json<Refused>();
@@ -221,14 +223,17 @@ export async function reconciliations(bench: Bench) {
 }
 
 /** Only who works at a facility may change something, and is told so before the body is read. */
-export const facilityStaff = (bench: Bench) =>
-  everyCaller(bench, "return-intake.manage", [
+export async function facilityStaff(bench: Bench) {
+  keepPictures(bench);
+  await everyCaller(bench, "return-intake.manage", [
     ["POST", `${base}/${id("rsh", open.ready)}/corrections`, 404],
     ["POST", `${base}/${id("rsh", open.untaken)}/corrections`, 400, { body: wrong }],
     ["POST", `${base}/${id("rsh", open.ready)}/corrections`, 500, { body: "{" }],
     ["POST", `${base}/unidentified/${id("urp", unnamed.known)}/reconcile`, 409],
     ["POST", `${base}/unidentified/${id("urp", 9_999)}/reconcile`, 404],
+    ...facilityWork,
   ]);
+}
 
 const audit = {
   tenantId: "tnt_identity",
@@ -237,11 +242,14 @@ const audit = {
 const kinds = {
   corrected: "fulfillment.return-shipment.facility-intake-corrected.v1",
   reconciled: "fulfillment.unidentified-return-package.reconciled.v1",
+  taken: "fulfillment.return-shipment.facility-intake-completed.v1",
+  recorded: "fulfillment.unidentified-return-package.recorded.v1",
 } as const;
 
 /** Somebody else changes the same thing, or holds it for a moment. */
 export async function facilityHeldUp(bench: Bench) {
   const { compare, databases } = bench;
+  keepPictures(bench);
   const row = (stream: string) => (client: PgPoolClient) =>
     client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [stream]);
   const beside =
@@ -256,6 +264,16 @@ export async function facilityHeldUp(bench: Bench) {
         },
       ]);
   const other: Stored = ["fulfillment.return-shipment.duplicate-intake-scan-observed.v1", {}];
+  const taken: Stored = [
+    kinds.taken,
+    { returnShipmentId: id("rsh", fresh.overtaken), intake: { receivedAt: ago(hour), discrepancies: [] } },
+  ];
+  const ended: Stored = ["fulfillment.return-shipment.expired.v1", { reason: "x", expiredAt: ago(hour) }];
+  const known: Stored = [
+    kinds.recorded,
+    { unidentifiedPackageId: id("urp", 50), facilityId: facilities.fresh, custodyIdentifier: "custody-1" },
+  ];
+  const late = take(bench, fresh.ended, { disposition: "quarantine" });
   const first: Stored = [
     kinds.reconciled,
     { unidentifiedPackageId: id("urp", unnamed.overtaken), returnShipmentId: id("rsh", open.ready), reason: "First" },
@@ -275,6 +293,15 @@ export async function facilityHeldUp(bench: Bench) {
       reconcile(bench, unnamed.overtaken, open.ready),
       409,
     ],
+    ["a return that waits", row(streamOf(fresh.held)), take(bench, fresh.held), 200],
+    [
+      "a return that is taken in meanwhile",
+      beside(streamOf(fresh.overtaken), 1, taken),
+      take(bench, fresh.overtaken),
+      200,
+    ],
+    ["a return that expires meanwhile", beside(streamOf(fresh.ended), 1, ended), late, 409],
+    ["a parcel that is recorded meanwhile", beside(unnamedStream(50), 0, known), record(bench, 50), 201],
   ] as const) {
     await held.blocking(
       bench,
@@ -284,13 +311,13 @@ export async function facilityHeldUp(bench: Bench) {
         await held.waiting(bench, context);
         await release();
         const { native } = await answer;
-        const isTold = status === 200 || native.text.includes('"stale_intake"');
+        const isTold = status !== 409 || native.text.includes('"stale_intake"');
         compare.note(name, isTold ? null : native.text);
       },
       context,
     );
     await align(bench);
-    await compare.same(`${name}, again`, 200, ask);
+    await compare.same(`${name}, again`, status === 201 ? 201 : 200, ask);
   }
 }
 
@@ -298,13 +325,18 @@ export async function facilityHeldUp(bench: Bench) {
 export async function facilityCut(bench: Bench) {
   const { compare, databases } = bench;
   const native = databases.on("native", context);
+  keepPictures(bench);
   for (const [name, request, write, other, version] of [
     ["a correction", correct(bench, open.cut, { expectedVersion: 2 }), held.inserted(kinds.corrected), 500, 3],
     ["the commit of a correction", correct(bench, open.lost), held.committing(kinds.corrected), 200, 4],
     ["a parcel", reconcile(bench, unnamed.cut, open.ready), held.inserted(kinds.reconciled), 500, 2],
     ["the commit of a parcel", reconcile(bench, unnamed.lost, open.ready), held.committing(kinds.reconciled), 200, 2],
+    ["a return", take(bench, fresh.cut), held.inserted(kinds.taken), 500, 2],
+    ["the commit of a return", take(bench, fresh.lost), held.committing(kinds.taken), 200, 3],
+    ["a stray", record(bench, 51), held.inserted(kinds.recorded), 500, 1],
+    ["the commit of a stray", record(bench, 52), held.committing(kinds.recorded), 201, 1],
   ] as const) {
-    const isStored = other === 200;
+    const isStored = other !== 500;
     const undo = [await trap(native, !isStored, write)];
     if (!isStored) undo.push(await trap(databases.on("typescript", context), true, write));
     await compare.alone(`the other side at ${name}`, "typescript", request, "front", other);
@@ -327,7 +359,7 @@ export async function facilityCut(bench: Bench) {
     await bench.restart();
     await align(bench);
     const again = `${name} again`;
-    const answers = await compare.same(again, 200, request);
+    const answers = await compare.same(again, name.endsWith("stray") ? 201 : 200, request);
     const is = answers.native.json<Changed>().version;
     compare.note(again, is === version ? null : `is version ${is}, not ${version}`);
   }
@@ -338,6 +370,7 @@ const crowded = 12;
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
 export async function facilityAtOnce(bench: Bench) {
   const { compare, databases } = bench;
+  keepPictures(bench);
   const lengthOf = async (stream: string) => {
     const sql = "SELECT count(*) FROM event_store_events WHERE stream_id = $1";
     const { rows } = await databases.on("native", context).query<{ count: string }>(sql, [stream]);
@@ -345,11 +378,11 @@ export async function facilityAtOnce(bench: Bench) {
   };
   const must = (name: string, found: number, right: number) =>
     compare.note(name, found === right ? null : `${found}, not ${right}`);
-  const crowd = (name: string, ask: Ask) =>
+  const crowd = (name: string, ask: Ask, status = 200) =>
     atOnce(
       bench,
       name,
-      [200, 409],
+      [status, 409],
       Array.from({ length: crowded }, () => ask),
     );
   const done = (answers: readonly Readonly<{ status: number }>[]) =>
@@ -366,4 +399,16 @@ export async function facilityAtOnce(bench: Bench) {
   must(name, (await lengthOf(streamOf(open.crowd))) - before, made);
   await crowd("one parcel many times", reconcile(bench, unnamed.crowd, open.ready));
   must("one parcel many times", await lengthOf(unnamedStream(unnamed.crowd)), 2);
+  // Whoever comes later sees that it was taken in. One that two others came before is told to ask again.
+  const scans = done(await crowd("one return many times", take(bench, fresh.crowd)));
+  must("one return many times", await lengthOf(streamOf(fresh.crowd)), 1 + scans);
+  const { rows } = await databases
+    .on("native", context)
+    .query("SELECT FROM event_store_events WHERE stream_id = $1 AND event_type = $2", [
+      streamOf(fresh.crowd),
+      kinds.taken,
+    ]);
+  must("one return many times", rows.length, 1);
+  await crowd("one stray many times", record(bench, 53), 201);
+  must("one stray many times", await lengthOf(unnamedStream(53)), 1);
 }
