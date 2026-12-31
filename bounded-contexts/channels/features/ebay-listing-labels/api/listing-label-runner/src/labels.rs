@@ -40,7 +40,7 @@ pub struct Choice {
     pub label: String,
 }
 
-/// Listings that get no label here, for one reason.
+/// Listings left out for one reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Skipped {
     pub reason: &'static str,
@@ -153,7 +153,8 @@ pub fn judge(read: &Read<'_>) -> Result<List, Refusal> {
     })
 }
 
-fn skip(skipped: &mut Vec<Skipped>, reason: &'static str, listing: &Listing) {
+/// Counts a listing under why it is left out, in the order the reasons came up.
+pub fn skip(skipped: &mut Vec<Skipped>, reason: &'static str, listing: &Listing) {
     let known = skipped.iter().position(|group| group.reason == reason);
     let at = known.unwrap_or_else(|| {
         skipped.push(Skipped {

@@ -10,7 +10,11 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "@chase-sets/inventory";
-import { readSoldStockCosts, type RecordExternalChannelSale } from "@chase-sets/inventory/server";
+import {
+  readSoldStockCosts,
+  type CancelExternalChannelSale,
+  type RecordExternalChannelSale,
+} from "@chase-sets/inventory/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as channelsModule } from "../../../index";
 import { Hono } from "hono";
@@ -20,6 +24,8 @@ import { createTcgplayerOrderRuntime } from "../api/runtime";
 import { claimHistory, recordHistory, settleHistory } from "../read-model/history";
 import { readAutomaticSalesStatus, setSaleAbsorption } from "../read-model/absorption";
 import { answerOrderToCheck } from "../read-model/orders-to-check";
+import { readRaiseHold } from "../read-model/raise-hold";
+import { salesReadBeforeChanges } from "../read-model/sales-before-changes";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import type { HistoricalOrder, OrderShipping } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
@@ -35,7 +41,10 @@ import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/compositi
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { readConnectionAttention } from "../../connection-attention/read-model/query";
 import { createChannelProviderRegistry } from "../../publication-port/api/registry";
-import { createChannelsWorkerExternalChannelSaleRecorder } from "../../../support/runtime-support/worker-jobs";
+import {
+  createChannelsWorkerExternalChannelSaleCanceller,
+  createChannelsWorkerExternalChannelSaleRecorder,
+} from "../../../support/runtime-support/worker-jobs";
 import { createChannelReconciliationRuntime } from "../../reconciliation/api/runtime";
 import { CHANNEL_RECONCILIATION_POLICY_FALLBACK } from "../../reconciliation/domain/policy";
 import { channelHealthPolicy } from "../../connection-health/domain/policy";
@@ -655,8 +664,9 @@ describeDb("TCGplayer connector sale interpretation", () => {
     ]);
     await runtime().interpretConnection("connection-1");
     expect(await openOrderAttention()).toEqual([{ order_reference: "KEPT", reason: "tcgplayer-order-cancelled" }]);
-    // The sale stays and Inventory is not reversed: the seller decides what to do with the stock.
-    expect(await inventoryEvents()).toEqual(inventory);
+    // The sale stays and stock is not put back: the seller decides what to do with it. Only its Listing hears of it.
+    expect((await inventoryEvents()).slice(0, -1)).toEqual(inventory);
+    expect(await cancellations()).toEqual(["listing-101"]);
     expect((await historyObservations()).every((row) => row.state === "completed")).toBe(true);
     const before = await effects();
     await runtime().interpretConnection("connection-1");
@@ -1686,6 +1696,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
         saleCompleted = true;
         return result;
       },
+      channelSaleCanceller: canceller(),
       readAdmittedConnectorInboundEvents,
       backdatingAttentionAfterMs: async () => 21600000,
     });
@@ -1725,6 +1736,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
     const scheduled = createTcgplayerOrderRuntime({
       db: pools.channels,
       channelSaleRecorder: recorder(),
+      channelSaleCanceller: canceller(),
       readAdmittedConnectorInboundEvents: read,
       backdatingAttentionAfterMs: async () => 21600000,
     });
@@ -2261,6 +2273,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       const scheduled = createTcgplayerOrderRuntime({
         db: pools.channels,
         channelSaleRecorder: failingFor(new Set(["BROKEN"])),
+        channelSaleCanceller: canceller(),
         readAdmittedConnectorInboundEvents: read,
         backdatingAttentionAfterMs: async () => 21600000,
       });
@@ -2303,6 +2316,44 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(previous.rows.map((row) => row.state)).toEqual(["processing", "pending", "pending"]);
       const sequences = previous.rows.map((row) => Number(row.sequence));
       expect(sequences).toEqual([...sequences].sort((left, right) => left - right));
+    });
+
+    it("holds only its own SKU's higher quantities, and other listing changes for ten minutes", async () => {
+      const db = pools.channels;
+      await link("102", "Lightly Played");
+      // Automatic sales are on, and the orders waiting to ship were read. Neither list is due while this runs.
+      await db.query(
+        `INSERT INTO channel_order_absorption (connection_id,account_id,absorb_from,updated_at)
+         VALUES ('connection-1','account-1',now(),now())`,
+      );
+      await db.query(
+        `INSERT INTO channel_order_history_scans
+           (connection_id,account_id,scan_id,listing,total,status,due_at,last_attempt,new_orders_due_at,new_orders_read)
+         VALUES ('connection-1','account-1',$1,false,0,'complete',now()+interval '1 day',now(),now()+interval '1 day',true)`,
+        [crypto.randomUUID()],
+      );
+      await admit(numbered("BROKEN"));
+      await admit({ ...order, orderNumber: "NEXT", lines: [{ ...order.lines[0]!, skuId: "102", quantity: 1 }] });
+      const failing = new Set(["BROKEN"]);
+      const orders = runtime(failingFor(failing));
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(await reads()).toEqual(["BROKEN processing", "NEXT completed"]);
+      const { rows } = await db.query<{ received_at: Date }>(
+        "SELECT max(received_at) AS received_at FROM channel_order_observations",
+      );
+      const after = (seconds: number) => new Date(rows[0]!.received_at.getTime() + seconds * 1000);
+      const held = () => readRaiseHold(db, "connection-1", after(601));
+      expect(await held()).toEqual({ reason: "sale-unrecorded", skus: ["101"] });
+      expect(await salesReadBeforeChanges(db, "connection-1", after(590))).toBe(true);
+      expect(await salesReadBeforeChanges(db, "connection-1", after(601))).toBe(false);
+
+      // Trying it again does not start the ten minutes anew, and once it is recorded nothing is held.
+      await expect(orders.interpretConnection("connection-1")).rejects.toThrow(refused);
+      expect(await salesReadBeforeChanges(db, "connection-1", after(601))).toBe(false);
+      failing.clear();
+      await orders.interpretConnection("connection-1");
+      expect(await held()).toBeNull();
+      expect(await salesReadBeforeChanges(db, "connection-1", after(0))).toBe(false);
     });
 
     it("changes nothing more once another worker has taken the connection over", async () => {
@@ -2367,6 +2418,103 @@ describeDb("TCGplayer connector sale interpretation", () => {
     await runtime().interpretConnection("connection-1");
     expect(await effects()).toEqual(before);
     expect(await sales()).toHaveLength(0);
+  });
+
+  describe("tells Inventory when TCGplayer cancels", () => {
+    const cancelled = { ...order, pullId: "later-pull", cancelled: true };
+    const pass = (cancel?: CancelExternalChannelSale, record?: RecordExternalChannelSale) =>
+      runtime(record, undefined, undefined, cancel).interpretConnection("connection-1");
+
+    it.each([
+      ["with its lines", order.lines],
+      ["without them", []],
+    ])("a recorded sale once, from a read %s", async (_name, lines) => {
+      await admit(order);
+      await pass();
+      expect(await cancellations()).toEqual([]);
+      const cancel = vi.fn(canceller());
+      await admit({ ...cancelled, lines });
+      await pass(cancel);
+      expect(await cancellations()).toEqual(["listing-101"]);
+      await admit({ ...cancelled, pullId: "last-pull", lines });
+      await pass(cancel);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(await soldFrom()).toEqual(["listing-101"]);
+    });
+
+    it("again when a pass stopped before the read was done", async () => {
+      await admit(order);
+      await pass();
+      await admit(cancelled);
+      await expect(
+        pass(async (command) => {
+          await canceller()(command);
+          throw new Error("stopped");
+        }),
+      ).rejects.toThrow("stopped");
+      expect((await observations()).map(({ state }) => state)).toEqual(["completed", "processing"]);
+      await pass();
+      expect(await cancellations()).toEqual(["listing-101"]);
+      expect((await observations()).every(({ state }) => state === "completed")).toBe(true);
+    });
+
+    it("about a sale whose own read finishes after the one that cancels it", async () => {
+      await admit(order);
+      const refuse = vi.fn(async () => ({ code: "external-channel-sale-conflict" }) as never);
+      await pass(undefined, refuse);
+      expect(await observations()).toEqual([{ state: "gap" }]);
+      await admit(cancelled);
+      const told: string[] = [];
+      await pass(
+        async (command) => {
+          told.push(`cancel after ${(await sales()).length}`);
+          await canceller()(command);
+        },
+        async (command) => {
+          told.push("record");
+          return recorder()(command);
+        },
+      );
+      expect(told).toEqual(["cancel after 0", "record", "cancel after 1"]);
+      expect(await cancellations()).toEqual(["listing-101"]);
+    });
+
+    it("nothing about a cancellation an earlier release has read", async () => {
+      await admit(order);
+      await pass();
+      await admit(cancelled);
+      // What an earlier release did with that read.
+      await pass(async () => {});
+      await admit({ ...cancelled, pullId: "last-pull" });
+      await pass();
+      expect(await cancellations()).toEqual([]);
+    });
+
+    it("each sale once, however many reads the order has and whichever began it", async () => {
+      const second = { ...order.lines[0]!, skuId: "102" };
+      const many = (first: number, last: number, record: unknown, started: readonly string[]) =>
+        pools.channels.query(
+          `INSERT INTO channel_order_observations
+             (provider_event_id,connection_id,account_id,sequence,pull_id,order_reference,record,state,sale_started,received_at)
+           SELECT 'many-'||n,'connection-1','account-1',n,'pull-'||n,$1,$2::jsonb,'completed',$3::jsonb,now()
+           FROM generate_series($4::int,$5::int) AS n`,
+          [order.orderNumber, JSON.stringify(record), JSON.stringify(started), first, last],
+        );
+      const identity = (line: (typeof order.lines)[number]) => JSON.stringify([line.productId, line.skuId]);
+      // Only the oldest read has the second line.
+      await many(1000, 1000, { ...order, lines: [order.lines[0], second] }, [identity(second)]);
+      await many(1001, 1600, order, [identity(order.lines[0]!)]);
+      await many(1601, 2200, order, []);
+      await admit(cancelled);
+      const cancel = vi.fn<CancelExternalChannelSale>(async () => {});
+      await pass(cancel);
+      expect(
+        cancel.mock.calls.map(([{ saleKey }]) => (JSON.parse(saleKey.orderLineIdentity) as string[]).slice(1)).sort(),
+      ).toEqual([
+        [order.orderNumber, order.lines[0]!.productId, order.lines[0]!.skuId],
+        [order.orderNumber, order.lines[0]!.productId, "102"],
+      ]);
+    });
   });
 
   it("tcgplayer-order-steady-state: conflicting facts keep first committed sale and an independent gap", async () => {
@@ -3020,6 +3168,9 @@ async function seedLiveSnapshot(generation: number, capturedAt: Date, source: "c
 function recorder() {
   return createChannelsWorkerExternalChannelSaleRecorder(pools.inventory);
 }
+function canceller() {
+  return createChannelsWorkerExternalChannelSaleCanceller(pools.inventory);
+}
 async function seedScheduledConnection(connectionId: string, providerKey = "tcgplayer") {
   await pools.channels.query(
     `INSERT INTO channel_connections
@@ -3032,10 +3183,12 @@ function runtime(
   record: RecordExternalChannelSale = recorder(),
   threshold = 21600000,
   readStockCount?: ChannelSkuReadPort["stockCount"],
+  cancel: CancelExternalChannelSale = canceller(),
 ) {
   return createTcgplayerOrderRuntime({
     db: pools.channels,
     channelSaleRecorder: record,
+    channelSaleCanceller: cancel,
     ...(readStockCount ? { readStockCount } : {}),
     readAdmittedConnectorInboundEvents: createConnectorInboundReader(pools.channels),
     backdatingAttentionAfterMs: async () => threshold,
@@ -3070,6 +3223,12 @@ async function soldFrom() {
        WHERE event_type='inventory.item.adjusted' ORDER BY global_position`,
     )
   ).rows.map((row) => row.listing);
+}
+/** The Listing of each sale Inventory was told its channel cancelled. */
+async function cancellations() {
+  return (await inventoryEvents()).flatMap(({ event_type, payload }) =>
+    event_type === "inventory.external-channel-sale.cancelled" ? [(payload as { listingId: string }).listingId] : [],
+  );
 }
 async function observations() {
   return (

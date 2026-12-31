@@ -195,7 +195,7 @@ const wishes = {
 } as const satisfies Readonly<Record<Kind, readonly string[]>>;
 
 /** The position of the last event of the native side. */
-const last = async ({ databases }: Bench) => {
+export const last = async ({ databases }: Bench) => {
   const sql = "SELECT max(global_position)::text AS last FROM event_store_events";
   return Number((await databases.on("native", context).query<{ last: string }>(sql)).rows[0]!.last);
 };

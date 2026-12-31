@@ -81,6 +81,7 @@ async fn probe(data: Value) -> Option<String> {
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
     let pass = match data.get("job")?.as_str()? {
         "voids" => run_label_voids(interval, target, control, OWNER).await,
+        "purchases" => run_label_purchases(interval, target, control, OWNER).await,
         "operations" => run_postage_operations(interval, target, control, OWNER).await,
         _ => return None,
     };

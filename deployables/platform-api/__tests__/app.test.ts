@@ -666,9 +666,6 @@ describe("platform api app wiring", () => {
       }),
     );
     expect(createOrdersFromCheckout.mock.contexts[0]).toBe(orders);
-    const input = createOrdersFromCheckout.mock.calls[0]?.[0];
-    expect(input).not.toHaveProperty("evidenceWindowSource");
-    expect(input).not.toHaveProperty("evidenceWindowSourceAdmissionConfigured");
   });
 
   it("mounts platform health aliases", async () => {

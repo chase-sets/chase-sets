@@ -940,13 +940,13 @@ fn the_typescript_is_the_one_this_follows() {
             EPOCHS,
             "export function createConnectionEpochs(",
             "\n}\n",
-            0x14e5_b45a_ee34_7f56,
+            0xff23_b6a7_be9a_2699,
         ),
         (
             EPOCHS,
             "export function createConnectionPersistence(",
             "\n}\n",
-            0x0d8c_5d3a_9022_6aad,
+            0x5cea_da1c_fdc0_e0a9,
         ),
         (
             ROUTES,
