@@ -295,12 +295,15 @@ impl Worker<'_> {
         for (i, part) in served.iter().enumerate() {
             given.extend(self.part(*part, i));
         }
-        let apart = served.iter().filter_map(|part| match part {
-            Part::Job(job, _) => is_apart(job.name()).then(|| job.name()),
-            _ => None,
-        });
-        let apart = apart.collect::<Vec<_>>().join(",");
-        given.insert("DISCOVERY_SCHEDULE_APART".into(), apart);
+        let jobs = |of: fn(&str) -> bool| {
+            let names = served.iter().filter_map(|part| match part {
+                Part::Job(job, _) => of(job.name()).then(|| job.name()),
+                _ => None,
+            });
+            names.collect::<Vec<_>>().join(",")
+        };
+        given.insert("DISCOVERY_SCHEDULE_APART".into(), jobs(is_apart));
+        given.insert("DISCOVERY_SCHEDULE_DELIVERIES".into(), jobs(delivers));
         if let Some(ca) = local {
             let deployment = self.settings.deployment.name();
             given.insert(DEPLOYED.into(), deployment.into());
@@ -650,6 +653,12 @@ fn is_apart(name: &str) -> bool {
             "auth.session-closure-recovery",
         ]
         .contains(&name)
+}
+
+/// Whether a pass of this job, which runs apart, delivers what somebody waits for: mail, or an agent's
+/// order update.
+fn delivers(name: &str) -> bool {
+    jobs::sends(name) || name == "auth.agent-webhook-dispatcher"
 }
 
 /// A binding of the host: an address and what it says of the role and the database.
