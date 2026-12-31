@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { initializeConfigurationConsumer } from "@chase-sets/event-core-postgres";
 import { platformAgentGuardrailsSchemaSql } from "@chase-sets/platform-runtime/agent-guardrails";
-import { IDEMPOTENCY_KEY_TOO_OLD, IDEMPOTENCY_OUTCOME_UNKNOWN } from "@chase-sets/platform-runtime/idempotency";
 import { platformMcpAuditLogSchemaSql } from "@chase-sets/platform-runtime/mcp-audit-log";
 import type { Subject } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
@@ -88,8 +87,8 @@ const reasons: readonly (readonly [outcome: string, reason: string | null])[] = 
     "Too many MCP tool calls are already running. Retry shortly.",
     "This agent grant is sending writes too quickly. Retry after the rate-limit window.",
     "MCP tool call limiter is unavailable.",
-    IDEMPOTENCY_OUTCOME_UNKNOWN,
-    IDEMPOTENCY_KEY_TOO_OLD,
+    "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.",
+    "This idempotency key was used before and its answer is no longer kept. Look up what that call did. The key will not run it again.",
     "Missing required OAuth scope: listings:write",
     "Missing required permission: listings.manage",
     "Confirmation is required for this tool.",
