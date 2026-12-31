@@ -373,8 +373,8 @@ anything. No environment names it, so the TypeScript API goes on answering all o
    over HTTPS from a public address only: the name is resolved first, every address it has must be public, and the
    request goes to one that was checked. No redirect is followed. It may take 5 seconds and have 128 KiB. One request at a
    time is made for the same profile, four at once for all, and 60 in a minute for each process. Past that, and
-   whenever nothing comes, the agent is refused with 424. One client address can have ten asked for in a minute,
-   which `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*` change. A profile that is kept or on its way does not count.
+   whenever nothing comes, the agent is refused with 424. One client address can have ten asked for in a minute
+   by each process, which `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*` change. A profile that is kept or on its way does not count.
    The next is 429 with `Retry-After`. An address that is not to be asked is 400, and what is no profile 422. None
    of that is kept. Up to 1,000 profiles are kept at once. One past that is used for its request only. Whenever one
    is kept, up to 100 that are past their time go.
@@ -385,12 +385,14 @@ anything. No environment names it, so the TypeScript API goes on answering all o
    not read as JSON here. A caller at a host with characters that no name has.
 5. **What differs.** A name with several addresses is asked at each in turn, where the TypeScript API asks the
    first only. A profile with half of a surrogate pair, with a number no double holds, or more than 128 levels
-   deep is `profile_malformed`. An address with `/ucp/mcp` in its query is a request like any other. While no
+   deep is `profile_malformed`. An address with `/ucp/mcp` in its query is a request like any other.
+   Of a limit for one address that is no whole number, the fraction does not count. While no
    connection to a database is free, a checkout is 503 with `Retry-After`, where the TypeScript API says that it
    is not valid.
 
 Before an environment names it, this host needs `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, the two addresses of
-pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the four databases and the grants below. The three `POST` routes only
+pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the four databases and the grants below. If
+`CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*` are set, both hosts need the same. The three `POST` routes only
 read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does every route that is no `GET`.
 
 `native-agent-commerce-parity.test.ts`, `native-agent-checkouts-parity.test.ts` and
