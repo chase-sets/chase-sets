@@ -1201,10 +1201,10 @@ describe("shared CI gate plan", () => {
       "key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}",
     );
     expect(readFileSync(".github/workflows/corten-pilot.yml", "utf8")).toContain("    runs-on: ubuntu-24.04\n");
-    expect(job).toContain("run: cargo build --locked -p corten-pilot-marketplace");
+    expect(job).toContain("cargo build --locked -p corten-pilot-marketplace");
     expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-marketplace");
     // Its worker runs the native Discovery host it builds, from a cache main saves under the same key.
-    expect(job).toContain("run: cargo build --locked --features discovery-projections --bin discovery-projections");
+    expect(job).toContain("cargo build --locked --features discovery-projections --bin discovery-projections");
     const hostCacheKey =
       "key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}";
     expect(job).toContain(hostCacheKey);
@@ -1375,7 +1375,7 @@ describe("shared CI gate plan", () => {
   it("runs every Corten browser sandbox's worker on the native Discovery host it builds from main's cache", () => {
     const hostCacheKey =
       "key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}";
-    const hostBuild = "run: cargo build --locked --features discovery-projections --bin discovery-projections";
+    const hostBuild = "cargo build --locked --features discovery-projections --bin discovery-projections";
     for (const id of ["corten-marketplace-browser", "corten-admin-browser", "corten-public-browser"]) {
       const job = workflowJob(headWorkflow, id).text;
       expect(job, id).toContain(hostCacheKey);
@@ -1403,6 +1403,41 @@ describe("shared CI gate plan", () => {
       // The newest copy from main still saves most of the work after a lockfile change.
       expect(step.with).toEqual({ path, key, "restore-keys": key.slice(0, key.lastIndexOf("${{ hashFiles")) });
     }
+  });
+
+  it("makes the checked-out files newer than every restored Cargo target before Cargo runs", () => {
+    const files = execFileSync("git", ["ls-files", "-z", ".github/workflows", ".github/actions"], {
+      encoding: "utf8",
+      maxBuffer: GIT_LISTING_MAX_BUFFER,
+    })
+      .split("\0")
+      .filter((file) => /\.ya?ml$/.test(file));
+    const restores = [];
+    for (const file of files) {
+      const { jobs = {}, runs } = parseYaml(readFileSync(file, "utf8"));
+      for (const { steps = [] } of [...Object.values(jobs), ...(runs ? [runs] : [])]) {
+        steps.forEach((step, index) => {
+          if (!/^actions\/cache(\/restore)?@/.test(step.uses ?? "") || !/\/target$/m.test(step.with.path)) return;
+          restores.push(file);
+          // Only main's own cache build skips it: it saves nothing after a hit, and a miss restores nothing.
+          if (file === ".github/workflows/native-discovery-host-cache.yml") {
+            expect(step.with["restore-keys"]).toBeUndefined();
+            return;
+          }
+          const after = steps.slice(index + 1);
+          const touched = after.findIndex(({ run }) => run === "git ls-files -z | xargs -0 touch -c -h");
+          expect(touched, `${file} ${step.with.path}`).toBeGreaterThan(-1);
+          expect(after[touched].if).toBeUndefined();
+          expect(after.slice(0, touched).filter(({ run }) => /\b(cargo|corten check)\b/.test(run ?? ""))).toEqual([]);
+        });
+      }
+    }
+    expect(restores.sort()).toEqual([
+      ".github/actions/corten-pilot-check/action.yml",
+      ".github/workflows/native-discovery-host-cache.yml",
+      ...Array(6).fill(".github/workflows/platform-pr.yml"),
+      ".github/workflows/release-route-pictures.yml",
+    ]);
   });
 
   it("selects Corten Pilot Check from the pilot's code, its build and export files, its action and bounded context manifests", () => {
