@@ -214,6 +214,9 @@ export const nativeHeaders: Readonly<Record<string, string>> = {
   "x-content-type-options": "nosniff",
 };
 
+/** What the TypeScript API lets a picture do that it shows. */
+const picturePolicy = "default-src 'none'; sandbox";
+
 /** `JSON.parse` as Node 21 and later have it, which tells how a value was written. */
 const parse = JSON.parse as (
   text: string,
@@ -349,8 +352,8 @@ export class Comparison {
       const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
       // The native host's server adds that an answer with a cookie is for one browser alone.
       if (header === "cache-control" && native.headers["set-cookie"] && right === `private, ${left}`) continue;
-      // It writes one policy on all it answers, whatever the TypeScript API says of a picture.
-      if (header === "content-security-policy" && right !== undefined && right === own[header]) continue;
+      // It writes one policy on all it answers, where the TypeScript API has another for a picture.
+      if (left === picturePolicy && right !== undefined && right === own[header]) continue;
       if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
       else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
         const difference = this.twins.difference(headerText(header, left), headerText(header, right));
