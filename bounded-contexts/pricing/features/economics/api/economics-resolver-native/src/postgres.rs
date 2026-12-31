@@ -18,7 +18,7 @@ use tokio_postgres::{
 };
 
 use crate::{
-    Evidence, Refused, Request, Resolution,
+    Evidence, Place, Refused, Request, Resolution,
     cost::Stock,
     cycle::{Acquisition, Sale},
     evidence::{INVENTORY_CHECKPOINT, SALES_CHECKPOINT},
@@ -161,8 +161,8 @@ impl Source for Handler<'_> {
     }
 }
 
-/// `createEconomicsRuntime`'s `resolve` of each request at `at`, a time of whole
-/// milliseconds, from what the source holds. A refusal is its request's own, also
+/// `createEconomicsRuntime`'s `resolve` of each request at `at`, a time that PostgreSQL
+/// reads too, from what the source holds. A refusal is its request's own, also
 /// where Commercial Terms cannot say yet what its account is charged. An error is
 /// the whole page's.
 pub async fn resolve<S: Source>(
@@ -170,7 +170,7 @@ pub async fn resolve<S: Source>(
     at: &str,
     requests: &[Request],
 ) -> Result<Vec<crate::Result<Resolution>>, S::Error> {
-    let (evidence, waiting) = read(source, at, requests).await?;
+    let (evidence, waiting) = read(source, &Place::marketplace(), at, requests).await?;
     Ok(answered(&evidence, &waiting, at, requests))
 }
 
@@ -181,7 +181,7 @@ pub async fn resolve_now<S: Source>(
     at: &str,
     requests: &[Request],
 ) -> Result<Vec<crate::Result<Resolution>>, S::Error> {
-    let (evidence, mut waiting) = read(source, at, requests).await?;
+    let (evidence, mut waiting) = read(source, &Place::marketplace(), at, requests).await?;
     waiting.retain(|_, refused| *refused != NO_ACCOUNT);
     Ok(answered(&evidence, &waiting, at, requests))
 }
@@ -193,9 +193,19 @@ pub async fn resolve_shown<S: Source>(
     at: &str,
     requests: &[Request],
 ) -> Result<Vec<crate::Result<Resolution>>, S::Error> {
-    let (mut evidence, waiting) = read(source, at, requests).await?;
+    resolve_shown_in(source, &Place::marketplace(), at, requests).await
+}
+
+/// `resolve_shown` where the seller sells.
+pub async fn resolve_shown_in<S: Source>(
+    source: &S,
+    place: &Place,
+    at: &str,
+    requests: &[Request],
+) -> Result<Vec<crate::Result<Resolution>>, S::Error> {
+    let (mut evidence, waiting) = read(source, place, at, requests).await?;
     evidence.accounts.retain(|id, _| !waiting.contains_key(id));
-    Ok(evidence.resolve(at, requests))
+    Ok(evidence.resolve_in(place, at, requests))
 }
 
 fn answered(
@@ -216,6 +226,7 @@ fn answered(
 /// The rows of a page, and the accounts whose terms it has to wait for.
 async fn read<S: Source>(
     source: &S,
+    place: &Place,
     at: &str,
     requests: &[Request],
 ) -> Result<(Evidence, HashMap<String, Refused>), S::Error> {
@@ -224,15 +235,14 @@ async fn read<S: Source>(
     let documents = source.rows((DOCUMENTS, &[Param::Text(POLICY_KEY)])).await?;
     found.documents = documents.iter().map(document).collect::<Result<_, _>>()?;
     // Every request is refused at a time, or under a policy, that is unreadable.
-    let Some(at) = Instant::parse(at) else {
+    let Some(instant) = Instant::parse(at) else {
         return Ok((found, waiting));
     };
-    let Ok(policy) = Policy::in_force(&found.documents, &at) else {
+    let Ok(policy) = Policy::in_force(&found.documents, &instant) else {
         return Ok((found, waiting));
     };
-    let since = time::iso(policy.observed_since(&at)).ok_or(Error::State)?;
-    let at = time::iso(at.ms()).ok_or(Error::State)?;
-    let (since, at) = (Param::Text(&since), Param::Text(&at));
+    let since = time::iso(policy.observed_since(&instant)).ok_or(Error::State)?;
+    let (since, at) = (Param::Text(&since), Param::Text(at));
 
     let checkpoints = Param::Texts(&[INVENTORY_CHECKPOINT, SALES_CHECKPOINT]);
     for row in source.rows((CHECKPOINTS, &[checkpoints, at])).await? {
@@ -249,9 +259,16 @@ async fn read<S: Source>(
     found.acquisitions = by_key(&acquisitions, acquisition)?;
     let sales = source.rows((SALES, &observed)).await?;
     found.sales = by_key(&sales, sale)?;
-    for stream in distinct(requests, |own| stream_id(&own.account_id, &own.currency)) {
+    for stream in distinct(requests, |own| {
+        stream_id(&own.account_id, &place.key, &own.currency)
+    }) {
         let events = source.events(&stream).await?;
         found.overrides.insert(stream, events);
+    }
+
+    // What a channel charges is not Commercial Terms' to say.
+    if place.untold != Place::marketplace().untold {
+        return Ok((found, waiting));
     }
 
     // An id of another form never has terms, so nothing waits for them.

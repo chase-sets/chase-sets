@@ -27,6 +27,7 @@ mod policies;
 mod policy;
 mod recommendations;
 mod requests;
+mod resolving;
 mod results;
 mod routes;
 mod rules;
@@ -48,6 +49,8 @@ const NAME: &str = "pricing";
 const CATALOG: &str = "catalog";
 /// Who says what a seller is charged.
 const TERMS: &str = "commercial-terms";
+/// Who says which channel a connection is to.
+const CHANNELS: &str = "channels";
 /// Whose names the listings of a repricing activity have.
 const MARKETPLACE: &str = "marketplace";
 

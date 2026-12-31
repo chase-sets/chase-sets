@@ -81,7 +81,7 @@ impl<'a> Asked<'a> {
         let at = text(if is_set { "setAt" } else { "clearedAt" })?;
         let ms = instant_ms(at).filter(|_| instant::is_iso(at))?;
         let asked = Self {
-            scope: scope(&body["scope"])?,
+            scope: Scope::read(&body["scope"])?.key(),
             currency,
             version: version as i64,
             facts,
@@ -117,24 +117,41 @@ impl<'a> Asked<'a> {
 }
 
 /// `requireClosedRecord`
-fn closed<'a>(value: &'a Value, fields: &[&str]) -> Option<&'a Row> {
+pub fn closed<'a>(value: &'a Value, fields: &[&str]) -> Option<&'a Row> {
     let record = value.as_object()?;
     let has_all = fields.iter().all(|name| record.contains_key(*name));
     (has_all && record.len() == fields.len()).then_some(record)
 }
 
-/// `economicsScopeKey` of a `scope`: the marketplace, or a connected channel.
-fn scope(value: &Value) -> Option<String> {
-    let kind = value.get("kind")?.as_str()?;
-    if kind == "native-marketplace" {
-        closed(value, &["kind"])?;
-        return Some(kind.to_owned());
+/// Where a seller sells: an `EconomicsScope`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Scope<'a> {
+    Marketplace,
+    /// The connection of the channel.
+    Channel(&'a str),
+}
+
+impl<'a> Scope<'a> {
+    /// `parseEconomicsScope`
+    pub fn read(value: &'a Value) -> Option<Self> {
+        let kind = value.get("kind")?.as_str()?;
+        if kind == "native-marketplace" {
+            return closed(value, &["kind"]).map(|_| Self::Marketplace);
+        }
+        let connection = closed(value, &["connectionId", "kind"])?["connectionId"].as_str()?;
+        let is_one = kind == "channel-connection"
+            && !connection.is_empty()
+            && js::trim(connection) == connection;
+        is_one.then_some(Self::Channel(connection))
     }
-    let connection = closed(value, &["connectionId", "kind"])?["connectionId"].as_str()?;
-    let is_one = kind == "channel-connection"
-        && !connection.is_empty()
-        && js::trim(connection) == connection;
-    is_one.then(|| format!("{kind}:{connection}"))
+
+    /// `economicsScopeKey`
+    fn key(self) -> String {
+        match self {
+            Self::Marketplace => "native-marketplace".to_owned(),
+            Self::Channel(connection) => format!("channel-connection:{connection}"),
+        }
+    }
 }
 
 /// What the stream of a seller's own costs comes to: `evolveEconomicsOverrides`.

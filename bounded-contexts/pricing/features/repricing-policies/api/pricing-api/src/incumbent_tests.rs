@@ -63,6 +63,12 @@ const RECOMMENDATION_QUERIES: &str =
     include_str!("../../../../recommendations/read-model/queries.ts");
 const ECONOMICS_ROUTES: &str = include_str!("../../../../economics/api/route.ts");
 const ECONOMICS_REQUESTS: &str = include_str!("../../../../economics/api/contracts.ts");
+const CONNECTION_READER: &str =
+    include_str!("../../../../economics/api/channel-connection-identity-reader.ts");
+const CONNECTIONS: &str =
+    include_str!("../../../../../../channels/features/connections/read-model/queries.ts");
+const CONNECTION_CHECKS: &str =
+    include_str!("../../../../../../channels/features/connections/domain/validation.ts");
 const OVERRIDE_RUNTIME: &str = include_str!("../../../../economics/api/override-runtime.ts");
 const OVERRIDES: &str = include_str!("../../../../economics/domain/overrides.ts");
 const ECONOMICS: &str = include_str!("../../../../economics/domain/contracts.ts");
@@ -868,6 +874,42 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ECONOMICS_ROUTES,
+            "  app.post(\"/resolve\", async",
+            "\n  });\n",
+            0xf080_e069_f8c8_14ff,
+        ),
+        (
+            ECONOMICS_REQUESTS,
+            "export function parseAuthenticatedResolveEconomicsRequest(",
+            "\n}\n",
+            0x45a5_c23a_d734_515d,
+        ),
+        (
+            ECONOMICS,
+            "const REQUEST_INPUT_KEYS = [",
+            "\nexport function parseEconomicsScope(",
+            0xb102_07f5_e63d_0c64,
+        ),
+        (
+            CONNECTION_READER,
+            "export function createChannelConnectionIdentityReader(",
+            "",
+            0xcb02_88db_49b1_08fc,
+        ),
+        (
+            CONNECTIONS,
+            "export async function getPublicChannelConnection(",
+            "\n}\n",
+            0xddab_3db8_07df_2322,
+        ),
+        (
+            CONNECTION_CHECKS,
+            "export function assertOpaqueId(",
+            "\n}\n",
+            0x076b_9d77_62b6_d6be,
+        ),
+        (
+            ECONOMICS_ROUTES,
             "  app.post(\"/overrides/set\", async",
             "\n  return app;",
             0x063e_3345_2d6e_a9a3,
@@ -1390,9 +1432,6 @@ fn the_typescript_is_the_one_this_follows() {
 
 const BASE: &str = "/api/marketplace";
 
-/// One that works something out.
-const CHANGES_LEFT: [&str; 1] = ["/api/marketplace/account/economics/resolve"];
-
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
     ("createPricingHealthRoutes", HEALTH_ROUTES),
@@ -1424,9 +1463,9 @@ fn registered(method: &str, under: &str, code: &str) -> Vec<String> {
         .collect()
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here.
 #[test]
-fn every_route_is_here_or_left_on_purpose() {
+fn every_route_is_here() {
     let mounts = part(API, "export function buildPricingApi(", "\n}\n");
     let mounts: String = mounts.split_whitespace().collect();
     let (mut offered, mut changes) = (Vec::new(), Vec::new());
@@ -1456,19 +1495,10 @@ fn every_route_is_here_or_left_on_purpose() {
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     let mount = CONTEXT.mount;
-    let relayed = |left: &str| mount.relayed.iter().any(|it| it.path == left);
-    for (method, mut offered, left) in [
-        (Method::GET, offered, &[][..]),
-        (Method::POST, changes, &CHANGES_LEFT[..]),
-    ] {
+    for (method, mut offered) in [(Method::GET, offered), (Method::POST, changes)] {
         offered.sort_unstable();
-        let rules = || mount.rules.iter().filter(|rule| rule.method == method);
-        for left in left {
-            let is_taken = rules().any(|rule| takes(rule.path, left));
-            assert!(!is_taken || relayed(left), "{left}");
-        }
-        let mut here: Vec<&str> = rules().map(|rule| rule.path).collect();
-        here.extend(left);
+        let rules = mount.rules.iter().filter(|rule| rule.method == method);
+        let mut here: Vec<&str> = rules.map(|rule| rule.path).collect();
         here.sort_unstable();
         assert_eq!(here, offered);
     }

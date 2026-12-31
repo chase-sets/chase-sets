@@ -6,6 +6,7 @@ import { noteEvents } from "./freshness";
 import { composeTypeScriptApi } from "./hosts";
 import { seedAuthoring } from "./pricing-authoring";
 import { seedDryRuns } from "./pricing-dry-runs";
+import { seedConnections } from "./pricing-economics";
 import { seedHealth } from "./pricing-health-fixtures";
 import { seedMarkets } from "./pricing-markets";
 import { seedPolicies, seedShipping } from "./pricing-policies";
@@ -415,6 +416,7 @@ export async function seedPricing(urls: ContextUrls): Promise<Fixture> {
     await seedDryRuns(db, repricingEngine, traces, odd);
     await seedRecommendations(db);
     await seedMarkets(db);
+    await seedConnections(api.pools.channels);
     await seedHealth(db, api.pools["commercial-terms"], api.runtime.services.pricing);
     return { callers, secrets: [...tokens, ownWords, "Glurak"] };
   } finally {

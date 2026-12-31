@@ -65,6 +65,7 @@ export const pricing: Subject = {
       "SELECT, UPDATE ON event_request_terminals",
     ],
     "commercial-terms": ["SELECT ON commercial_terms_account_pages, platform_policy_documents"],
+    channels: ["SELECT ON channel_connections"],
   },
   seed: seedPricing,
   hasStreams: true,
