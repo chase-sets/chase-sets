@@ -1,0 +1,746 @@
+//! What Stripe reports of a seller's payout: that it reached their bank, or that it failed. `handleMoneyMovementEvent`
+//! of `payout-provider-events.ts`, and `completePayoutFromProvider` and `failPayoutAndReverseWallet` of
+//! `payout-primitives.ts` behind it.
+//!
+//! Stripe sends a report again until it is answered, so each step looks at what is on record before it adds to it.
+
+use crate::{NAME, signals::Signal};
+use chase_sets_api_mounts::Commits;
+use chase_sets_event_store::{
+    Append, Context, DbError, Expected, NewEvent, Param, Pool, Row, Session, StoreError, Type,
+    append_all, column, now,
+};
+use chase_sets_projection_runner::{Fact, js};
+use chase_sets_settlement_fulfillment_source_runner::wallet;
+use chase_sets_settlement_payout_check_runner::{
+    ANOTHER_COMPLETION, Cause, Event, Failure, Ledger, MISSING, Month, Owed, Payout, Refused,
+    Status, Tally, USD, month_stream, month_window, payout_stream,
+    records::{
+        ANOTHER_PAID, BY_COMPLETION, BY_FAILURE, Kind, MISMATCH, NOT_RETURNED, Named, ON_RECORD,
+        OTHER_REQUEST, OTHER_TRANSFER, Operation, Order, PAID_AFTER_FAILURE, PAYOUT, PROVIDER,
+        STILL_OUT, TRANSFER, TRANSFER_UNCLEAR, TWO_ACCOUNTS, UNCREDITED, trail,
+    },
+    sql,
+};
+use chase_sets_settlement_payout_runner::display_reference;
+use chase_sets_stripe::{
+    Stripe,
+    payouts::{Sending, Stuck},
+};
+
+/// How often a change is made anew because somebody else wrote first.
+const TRIES: usize = 5;
+/// The largest payload the event store takes.
+const PAYLOAD_LIMIT: usize = 65_536;
+
+/// Why a report could not be taken in. Stripe is told only that it was not, and sends it again.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// Somebody else wrote first.
+    Overtaken,
+    /// A few words that are safe to log.
+    Other(String),
+}
+
+impl Trouble {
+    pub fn of(why: &str) -> Self {
+        Self::Other(why.to_owned())
+    }
+}
+
+impl Trouble {
+    /// Says in the log why Stripe has to send a report again.
+    pub fn log(&self) {
+        let reason = match self {
+            Self::Overtaken => "somebody else wrote first",
+            Self::Other(why) => why,
+        };
+        tracing::warn!(reason, "A report from Stripe was not taken in.");
+    }
+}
+
+impl From<DbError> for Trouble {
+    fn from(error: DbError) -> Self {
+        Self::Other(error.to_string())
+    }
+}
+
+impl From<StoreError> for Trouble {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Conflict => Self::Overtaken,
+            error => Self::Other(error.to_string()),
+        }
+    }
+}
+
+impl From<Refused> for Trouble {
+    fn from(refused: Refused) -> Self {
+        Self::of(refused.code)
+    }
+}
+
+/// A payout as Stripe reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// Stripe's name for it.
+    pub reference: String,
+    /// The payout it was created for, where it says so.
+    pub payout: Option<String>,
+    pub status: String,
+    pub cents: Option<i64>,
+    pub currency: Option<String>,
+    pub failure_code: Option<String>,
+    /// Stripe's own words. For the record only, never for a log.
+    pub failure_message: Option<String>,
+    pub at: String,
+}
+
+/// The payout a report is taken to be of, as its page has it, or its own stream where there is no page.
+#[derive(Debug)]
+struct Found {
+    id: String,
+    account: String,
+    has_failed: bool,
+    has_reference: bool,
+    cents: Option<i64>,
+    currency: String,
+}
+
+macro_rules! page {
+    ($filter:literal) => {
+        concat!(
+            "SELECT payout_id, account_id, status, provider_payout_reference IS NOT NULL, net_amount::text, \
+                currency_code FROM settlement_payout_pages WHERE ",
+            $filter
+        )
+    };
+}
+
+/// `getPayoutByProviderPayoutReference`
+const BY_REFERENCE: &str = page!("provider_payout_reference = $1");
+/// `getPayoutByProviderOperationReference`
+const BY_OPERATION: &str = page!(
+    "payout_id = (SELECT payout_id FROM settlement_provider_operations \
+        WHERE provider_object_reference = $1 AND payout_id IS NOT NULL \
+        ORDER BY completed_at DESC NULLS LAST, updated_at DESC, operation_key DESC LIMIT 1)"
+);
+/// `readCompleteStream`, a page at a time.
+const HISTORY: &str = "SELECT stream_version, event_type, payload FROM event_store_events \
+    WHERE stream_id = $1 AND stream_version > $2 ORDER BY stream_version LIMIT 500";
+
+/// Every event of a stream. Only what a decision reads of one is there.
+async fn history(db: &mut Session, stream: &str) -> Result<Vec<Fact>, DbError> {
+    let mut history: Vec<Fact> = Vec::new();
+    loop {
+        let after = history.last().map_or(0, |fact| fact.version);
+        let params: [Param<'_>; 2] = [(&stream, Type::TEXT), (&after, Type::INT8)];
+        let rows = db.query(HISTORY, &params).await?;
+        for row in &rows {
+            history.push(Fact {
+                id: String::new(),
+                stream: String::new(),
+                version: column(row, 0)?,
+                position: 0,
+                kind: column(row, 1)?,
+                payload: column(row, 2)?,
+                recorded_at: String::new(),
+                occurred_at: String::new(),
+                trace_id: None,
+            });
+        }
+        if rows.is_empty() {
+            return Ok(history);
+        }
+    }
+}
+
+/// What the wallet of a payout says of it, and the length of the wallet's history. That can be long, so nothing of
+/// a page is kept once it is read.
+async fn ledger(db: &mut Session, payout: &Payout) -> Result<(Ledger, i64), Trouble> {
+    let stream = wallet::stream(&payout.account);
+    let (mut tally, mut length) = (Tally::of(&payout.id), 0_i64);
+    loop {
+        let after = length;
+        let params: [Param<'_>; 2] = [(&stream, Type::TEXT), (&after, Type::INT8)];
+        let read = |rows: Vec<Row>| {
+            for row in &rows {
+                length = column(row, 0)?;
+                let (kind, payload): (String, serde_json::Value) =
+                    (column(row, 1)?, column(row, 2)?);
+                tally.apply(&kind, &payload)?;
+            }
+            Ok::<_, Trouble>(())
+        };
+        db.query_into(HISTORY, &params, read).await??;
+        if length == after {
+            return Ok((tally.ledger(), length));
+        }
+    }
+}
+
+/// Events for the end of one stream.
+pub struct Write {
+    pub stream: String,
+    pub version: i64,
+    pub events: Vec<Event>,
+}
+
+/// A payout and the length of the history it was read from.
+struct Own {
+    payout: Payout,
+    version: i64,
+}
+
+async fn own(db: &mut Session, id: &str) -> Result<Option<Own>, Trouble> {
+    let history = history(db, &payout_stream(id)).await?;
+    let payout = Payout::read(&history)?;
+    Ok(payout.map(|payout| Own {
+        payout,
+        version: history.len() as i64,
+    }))
+}
+
+impl Own {
+    fn write(&self, events: Vec<Event>) -> Write {
+        Write {
+            stream: payout_stream(&self.payout.id),
+            version: self.version,
+            events,
+        }
+    }
+}
+
+/// `listSettlementProviderOperationsForPayout`
+async fn operations(db: &mut Session, payout: &str) -> Result<Vec<Operation>, DbError> {
+    let rows = db.query(sql::OPERATIONS, &[(&payout, Type::TEXT)]).await?;
+    let made = rows.iter().map(|row| {
+        Ok(Operation {
+            name: column(row, 0)?,
+            kind: column(row, 1)?,
+            key: column(row, 2)?,
+            request: column(row, 3)?,
+            status: column(row, 4)?,
+            object: column(row, 5)?,
+            recent: column(row, 6)?,
+        })
+    });
+    made.collect()
+}
+
+/// `payoutRecordsDiffer`: why what was asked of Stripe for a payout does not fit it.
+fn differ(made: &[Operation], found: &Found) -> Option<Refused> {
+    if Named::by(made).differ() {
+        return Some(TWO_ACCOUNTS);
+    }
+    let net = found.cents.and_then(|cents| wallet::amount(cents).ok());
+    let own = [
+        ("payoutId", Some(&*found.id)),
+        ("accountId", Some(&*found.account)),
+        ("amount", net.as_deref()),
+        ("currencyCode", Some(&*found.currency)),
+    ];
+    let sent = |operation: &&Operation| matches!(&*operation.kind, TRANSFER | PAYOUT);
+    let is_other = made.iter().filter(sent).any(|operation| {
+        own.iter().any(|(field, own)| {
+            let asked = operation.request[field].as_str();
+            asked.is_some_and(|asked| Some(asked) != *own)
+        })
+    });
+    is_other.then_some(OTHER_REQUEST)
+}
+
+impl Report {
+    /// `reportsThisPayout`: whether it is all of this payout, and `reference` is how that is called.
+    fn is_of(&self, found: &Found, reference: &str) -> bool {
+        self.reference == reference
+            && self
+                .payout
+                .as_ref()
+                .is_none_or(|payout| *payout == found.id)
+            && self.cents.is_some()
+            && self.cents == found.cents
+            && self.currency.as_ref() == Some(&found.currency)
+    }
+
+    fn failure(&self) -> Failure<'_> {
+        Failure {
+            reported: Some(&self.reference),
+            reason: said(self.failure_message.as_deref()),
+            status: js::trim(&self.status),
+            code: said(self.failure_code.as_deref()),
+            message: said(self.failure_message.as_deref()),
+            cause: Some(Cause::PayoutFailed),
+        }
+    }
+}
+
+/// `normalizeOptionalText`
+fn said(text: Option<&str>) -> Option<&str> {
+    text.map(js::trim).filter(|text| !text.is_empty())
+}
+
+/// Takes in what Stripe reports.
+pub struct Books<'a> {
+    pub db: &'a Pool,
+    pub stripe: &'a Stripe,
+    /// Whose name it is stored in.
+    pub context: &'a Context,
+    pub commits: &'a Commits,
+}
+
+impl Books<'_> {
+    /// Adds to streams in the transaction the session has open, and ends it.
+    pub async fn commit(&self, db: &mut Session, writes: Vec<Write>) -> Result<(), Trouble> {
+        let writes: Vec<_> = writes
+            .into_iter()
+            .map(|write| {
+                let events = write.events.into_iter().map(|(kind, payload)| NewEvent {
+                    kind,
+                    payload,
+                    metadata: serde_json::Value::Null,
+                });
+                (write.stream, write.version, events.collect::<Vec<_>>())
+            })
+            .collect();
+        let mut events = writes.iter().flat_map(|(_, _, events)| events);
+        if events.any(|event| js::stringify(&event.payload).len() > PAYLOAD_LIMIT) {
+            return Err(Trouble::of("an event is too large"));
+        }
+        let appends: Vec<_> = writes
+            .iter()
+            .map(|(stream, version, events)| Append {
+                stream,
+                expected: Expected::Version(*version),
+                context: self.context,
+                events,
+            })
+            .collect();
+        let stored = append_all(db, &appends).await?;
+        db.commit().await?;
+        for stored in &stored {
+            self.commits.record(NAME, stored);
+        }
+        Ok(())
+    }
+
+    /// `getPayoutByProviderPayoutReference`, or by what it was asked for with, or by its own name.
+    async fn find(&self, report: &Report) -> Result<Found, Trouble> {
+        let mut db = self.db.session().await?;
+        for page in [BY_REFERENCE, BY_OPERATION] {
+            let rows = db.query(page, &[(&report.reference, Type::TEXT)]).await?;
+            if let Some(row) = rows.first() {
+                let status: String = column(row, 2)?;
+                let net: String = column(row, 4)?;
+                return Ok(Found {
+                    id: column(row, 0)?,
+                    account: column(row, 1)?,
+                    has_failed: status == "failed",
+                    has_reference: column(row, 3)?,
+                    cents: wallet::signed_cents(&net),
+                    currency: column(row, 5)?,
+                });
+            }
+        }
+        if let Some(id) = &report.payout
+            && let Some(Own { payout, .. }) = own(&mut db, id).await?
+        {
+            return Ok(Found {
+                has_failed: payout.status == Status::Failed,
+                has_reference: payout.payout.is_some(),
+                cents: Some(payout.cents),
+                currency: USD.into(),
+                id: payout.id,
+                account: payout.account,
+            });
+        }
+        Signal::MoneyWebhookIgnored.record(None, None);
+        Err(Trouble::of("no payout has this reference"))
+    }
+
+    /// `recordOperation` of a payout a person has to look at. It is told and logged once for each reason, until
+    /// what happened to the payout answers it.
+    async fn review(
+        &self,
+        db: &mut Session,
+        id: &str,
+        account: &str,
+        why: Refused,
+    ) -> Result<(), Trouble> {
+        let at = now();
+        let params: [Param<'_>; 5] = [
+            (&PROVIDER, Type::TEXT),
+            (&account, Type::TEXT),
+            (&id, Type::TEXT),
+            (&why.why, Type::TEXT),
+            (&at, Type::TEXT),
+        ];
+        if db.execute(sql::REVIEW, &params).await? > 0 {
+            Signal::PayoutToReview.record(Some(account), Some(why.code));
+        }
+        Ok(())
+    }
+
+    async fn asks_about(&self, found: &Found, why: Refused) -> Result<(), Trouble> {
+        let mut db = self.db.session().await?;
+        self.review(&mut db, &found.id, &found.account, why).await
+    }
+
+    /// What is on record for a payout: the reference its own stream has, the one it was asked for with, and why its
+    /// requests disagree when they do.
+    async fn records(
+        &self,
+        found: &Found,
+    ) -> Result<(Option<String>, Option<String>, Option<Refused>), Trouble> {
+        let mut db = self.db.session().await?;
+        let committed = own(&mut db, &found.id).await?;
+        let committed = committed.and_then(|own| own.payout.payout);
+        let made = operations(&mut db, &found.id).await?;
+        let asked = made.iter().find(|operation| operation.kind == PAYOUT);
+        let asked = asked.and_then(|operation| operation.object.clone());
+        Ok((committed, asked, differ(&made, found)))
+    }
+
+    /// `payout-completed`. Whether it changed anything.
+    pub async fn paid(&self, report: &Report) -> Result<bool, Trouble> {
+        let found = self.find(report).await?;
+        if found.has_failed {
+            self.asks_about(&found, PAID_AFTER_FAILURE).await?;
+            return Ok(false);
+        }
+        let (committed, asked, differs) = self.records(&found).await?;
+        // Another payout than the one on record is told apart where the payout is completed.
+        let reference = asked.filter(|_| committed.is_none());
+        let reference = reference.as_deref().unwrap_or(&report.reference);
+        if !report.is_of(&found, reference) {
+            self.asks_about(&found, MISMATCH).await?;
+            return Ok(false);
+        }
+        if let Some(why) = differs {
+            self.asks_about(&found, why).await?;
+        }
+        for _ in 1..TRIES {
+            match self.complete(&found, report).await {
+                Err(Trouble::Overtaken) => {}
+                told => return told,
+            }
+        }
+        self.complete(&found, report).await
+    }
+
+    /// `completePayoutFromProvider`
+    async fn complete(&self, found: &Found, report: &Report) -> Result<bool, Trouble> {
+        let mut db = self.db.session().await?;
+        db.begin().await?;
+        let own = own(&mut db, &found.id).await?.ok_or(MISSING)?;
+        let payout = &own.payout;
+        let status = said(Some(&report.status)).unwrap_or_default();
+        let refused = match payout.completed(&report.reference, status, &report.at) {
+            Err(ANOTHER_COMPLETION) => Some(ANOTHER_PAID),
+            _ if payout.status == Status::Failed => Some(PAID_AFTER_FAILURE),
+            Err(refused) => return Err(refused.into()),
+            Ok(events) => {
+                let is_changed = !events.is_empty();
+                let is_completed = payout.active();
+                self.answered(&mut db, payout, false, Some(&report.reference))
+                    .await?;
+                self.commit(&mut db, vec![own.write(events)]).await?;
+                if is_completed {
+                    Signal::PayoutCompleted.record(Some(&found.account), None);
+                }
+                return Ok(is_changed);
+            }
+        };
+        if let Some(why) = refused {
+            self.review(&mut db, &found.id, &found.account, why).await?;
+            db.commit().await?;
+        }
+        Ok(false)
+    }
+
+    /// `closeAnsweredReviews`: what became of a payout answers what was asked about it.
+    async fn answered(
+        &self,
+        db: &mut Session,
+        payout: &Payout,
+        has_failed: bool,
+        reference: Option<&str>,
+    ) -> Result<(), Trouble> {
+        let at = now();
+        let mut reasons: Vec<_> = BY_COMPLETION.iter().map(|asked| asked.why).collect();
+        if has_failed {
+            // The scheduled check asks the last of these, and the TypeScript API never does.
+            reasons.extend(
+                BY_FAILURE
+                    .iter()
+                    .chain([&UNCREDITED])
+                    .map(|asked| asked.why),
+            );
+        }
+        let unclear = has_failed.then_some(TRANSFER_UNCLEAR.why);
+        let params: [Param<'_>; 5] = [
+            (&payout.id, Type::TEXT),
+            (&reference, Type::TEXT),
+            (&at, Type::TEXT),
+            (&reasons, Type::TEXT_ARRAY),
+            (&unclear, Type::TEXT),
+        ];
+        db.execute(sql::ANSWERED, &params).await?;
+        Ok(())
+    }
+
+    /// `payout-failed`. Whether it changed anything.
+    pub async fn failed(&self, report: &Report) -> Result<bool, Trouble> {
+        let found = self.find(report).await?;
+        let (committed, asked, differs) = self.records(&found).await?;
+        let reference = committed.or(asked);
+        let reference = reference.as_deref().unwrap_or(&report.reference);
+        let why = if report.is_of(&found, reference) {
+            differs
+        } else {
+            Some(MISMATCH)
+        };
+        if let Some(why) = why {
+            // Nothing is credited: the money may be somewhere these records do not say.
+            self.asks_about(&found, why).await?;
+            return Ok(false);
+        }
+        if !found.has_reference && !found.has_failed {
+            self.name(&found, report).await?;
+        }
+        let (payout, is_new) = self.fail(&found, report).await?;
+        let is_changed = self.give_back(&payout, report).await? || is_new;
+        if is_changed {
+            Signal::PayoutFailed.record(Some(&found.account), None);
+        }
+        Ok(is_changed)
+    }
+
+    /// `recordPayoutProviderReferences`: a later failure names the payout at Stripe that a page does not have yet.
+    async fn name(&self, found: &Found, report: &Report) -> Result<(), Trouble> {
+        let mut db = self.db.session().await?;
+        db.begin().await?;
+        let own = own(&mut db, &found.id).await?.ok_or(MISSING)?;
+        if !own.payout.active() {
+            return Err(Trouble::of("the payout is settled"));
+        }
+        let (reference, status) = (Some(&*report.reference), said(Some(&report.status)));
+        let named = own.payout.referenced(None, reference, status, &report.at);
+        self.commit(&mut db, vec![own.write(named.into_iter().collect())])
+            .await
+    }
+
+    /// `commitPayoutFailure`: the payout as it is then, and whether it had not failed before.
+    async fn fail(&self, found: &Found, report: &Report) -> Result<(Payout, bool), Trouble> {
+        for _ in 1..TRIES {
+            match self.fail_once(found, report).await {
+                Err(Trouble::Overtaken) => {}
+                told => return told,
+            }
+        }
+        self.fail_once(found, report).await
+    }
+
+    async fn fail_once(&self, found: &Found, report: &Report) -> Result<(Payout, bool), Trouble> {
+        let mut db = self.db.session().await?;
+        db.begin().await?;
+        let own = own(&mut db, &found.id).await?.ok_or(MISSING)?;
+        let payout = &own.payout;
+        let failed = payout.failed(&report.failure(), &report.at)?;
+        let failed: Vec<_> = failed.into_iter().collect();
+        let after = payout.clone().after(&failed)?;
+        let stream = month_stream(&payout.account, &payout.requested_at)?;
+        let counted = history(&mut db, &stream).await?;
+        let month = Month::read(&counted)?;
+        let mut baseline = Vec::new();
+        if !month.initialized {
+            let [first, next] = month_window(&payout.requested_at)?;
+            let params: [Param<'_>; 3] = [
+                (&payout.account, Type::TEXT),
+                (&first, Type::TEXT),
+                (&next, Type::TEXT),
+            ];
+            for row in &db.query(sql::BASELINE, &params).await? {
+                baseline.push(column(row, 0)?);
+            }
+        }
+        let released = Write {
+            stream,
+            version: counted.len() as i64,
+            events: month.release(payout, baseline, &report.at),
+        };
+        let is_new = !failed.is_empty();
+        if is_new || !released.events.is_empty() {
+            let writes = vec![released, own.write(failed)];
+            self.commit(&mut db, writes).await?;
+        }
+        Ok((after, is_new))
+    }
+
+    /// The rest of `failPayoutAndReverseWallet`: the wallet of a failed payout gets its money once the platform has
+    /// it. Whether it got any.
+    async fn give_back(&self, payout: &Payout, report: &Report) -> Result<bool, Trouble> {
+        let mut db = self.db.session().await?;
+        let nobody: Option<&str> = None;
+        let held = db
+            .query(
+                sql::HELD,
+                &[(&payout.id, Type::TEXT), (&nobody, Type::TEXT)],
+            )
+            .await?;
+        if !held.is_empty() {
+            // Somebody may be sending it right now. A later check returns the money.
+            return Ok(false);
+        }
+        let made = operations(&mut db, &payout.id).await?;
+        let trail = trail(payout, &made);
+        let (ledger, _) = ledger(&mut db, payout).await?;
+        let words = words(payout, report);
+        // Before a transfer comes back for a credit the wallet would refuse.
+        ledger.refund(payout, &words, &report.at)?;
+        let is_open = if ledger.awaits_credit() {
+            match trail.owes(Some(Cause::PayoutFailed), false) {
+                Owed::Nothing => false,
+                Owed::Unclear => {
+                    self.review(&mut db, &payout.id, &payout.account, ON_RECORD)
+                        .await?;
+                    return Ok(false);
+                }
+                Owed::Return(transfer) => {
+                    drop(db);
+                    if !self.bring_back(payout, transfer).await? {
+                        return Ok(false);
+                    }
+                    db = self.db.session().await?;
+                    false
+                }
+            }
+        } else if trail.out() {
+            self.review(&mut db, &payout.id, &payout.account, STILL_OUT)
+                .await?;
+            true
+        } else {
+            false
+        };
+        if !is_open && (ledger.awaits_credit() || ledger.credited() || trail.transfer_returned) {
+            // Before the credit: a try that ends in between leaves money to give back, which the next one finishes.
+            let transfer = trail.transfer.as_deref();
+            self.answered(&mut db, payout, true, transfer).await?;
+        }
+        drop(db);
+        for _ in 1..TRIES {
+            match self.credit(payout, &words, &report.at).await {
+                Err(Trouble::Overtaken) => {}
+                told => return told,
+            }
+        }
+        self.credit(payout, &words, &report.at).await
+    }
+
+    /// `returnPayoutTransfer`, once it is known which transfer. Whether it is back. What is asked is on record before
+    /// Stripe hears of it, and no connection waits for the answer.
+    async fn bring_back(&self, payout: &Payout, transfer: &str) -> Result<bool, Trouble> {
+        let order = Order::new(Kind::Return(transfer.to_owned()), payout, "", &[])?;
+        let (kind, _) = order.kind.names();
+        let request = js::stringify(&order.request());
+        let at = now();
+        let params: [Param<'_>; 8] = [
+            (&order.operation, Type::TEXT),
+            (&PROVIDER, Type::TEXT),
+            (&kind, Type::TEXT),
+            (&payout.account, Type::TEXT),
+            (&payout.id, Type::TEXT),
+            (&order.key, Type::TEXT),
+            (&request, Type::TEXT),
+            (&at, Type::TEXT),
+        ];
+        self.db
+            .session()
+            .await?
+            .execute(sql::PENDING, &params)
+            .await?;
+        let sending = Sending {
+            payout_id: &payout.id,
+            account_id: &payout.account,
+            connected: "",
+            amount: payout.cents,
+            currency: USD,
+        };
+        let returned = self.stripe.bring_back(transfer, &sending, &order.key).await;
+        let mut db = self.db.session().await?;
+        db.begin().await?;
+        let at = now();
+        let is_back = match &returned {
+            Ok(reference) => {
+                let params: [Param<'_>; 3] = [
+                    (&order.operation, Type::TEXT),
+                    (reference, Type::TEXT),
+                    (&at, Type::TEXT),
+                ];
+                db.execute(sql::SUCCEEDED, &params).await?;
+                let params: [Param<'_>; 8] = [
+                    (&order.operation, Type::TEXT),
+                    (&PROVIDER, Type::TEXT),
+                    (&kind, Type::TEXT),
+                    (&payout.account, Type::TEXT),
+                    (&payout.id, Type::TEXT),
+                    (reference, Type::TEXT),
+                    (&order.key, Type::TEXT),
+                    (&at, Type::TEXT),
+                ];
+                db.execute(sql::KEY, &params).await?;
+                true
+            }
+            Err(stuck) => {
+                let why = match stuck {
+                    Stuck::OtherAmount => OTHER_TRANSFER.why.to_owned(),
+                    Stuck::Fault(fault) => fault.to_string(),
+                };
+                let params: [Param<'_>; 3] = [
+                    (&order.operation, Type::TEXT),
+                    (&why, Type::TEXT),
+                    (&at, Type::TEXT),
+                ];
+                db.execute(sql::FAILED, &params).await?;
+                self.review(&mut db, &payout.id, &payout.account, NOT_RETURNED)
+                    .await?;
+                false
+            }
+        };
+        db.commit().await?;
+        Ok(is_back)
+    }
+
+    /// Credits what the wallet paid for a payout and has not back, each once.
+    async fn credit(&self, payout: &Payout, words: &str, at: &str) -> Result<bool, Trouble> {
+        let mut db = self.db.session().await?;
+        db.begin().await?;
+        let (ledger, version) = ledger(&mut db, payout).await?;
+        let refund = ledger.refund(payout, words, at)?;
+        let credits = refund.events.iter();
+        let credits = credits.filter(|(kind, data)| {
+            *kind == wallet::POSTED && data["payoutId"].as_str() == Some(&payout.id)
+        });
+        let credits = credits.count();
+        if credits == 0 {
+            db.rollback().await?;
+            return Ok(false);
+        }
+        let write = Write {
+            stream: wallet::stream(&payout.account),
+            version,
+            events: refund.events,
+        };
+        self.commit(&mut db, vec![write]).await?;
+        for _ in 0..credits {
+            Signal::PayoutReversed.record(Some(&payout.account), None);
+        }
+        Ok(true)
+    }
+}
+
+/// What the wallet's credits are described with.
+fn words(payout: &Payout, report: &Report) -> String {
+    let told = report.failure_message.clone();
+    told.unwrap_or_else(|| format!("Reversed failed payout {}", display_reference(&payout.id)))
+}
