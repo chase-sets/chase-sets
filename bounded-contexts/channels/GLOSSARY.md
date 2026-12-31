@@ -314,9 +314,10 @@ Requests are issued from the Connector's idle claim, never on a seller click.
 Once the seller grants TCGplayer read access (one browser prompt shared with
 order history), a claim with nothing else to do may receive one request for
 in-stock items linked to a TCGplayer product and SKU, never while an earlier
-request is still answerable. A **full read** takes one item with up to 100 of
-its latest sales; it is an item's first read, and is repeated every 90 days or
-when sales may have been missed. A **later read** takes up to three items with
+request is still answerable. During a long import of orders or card details, one
+goes out every five minutes, after any new order. A **full read** takes one item
+with up to 100 of its latest sales; it is an item's first read, and is repeated
+every 90 days or when sales may have been missed. A **later read** takes up to three items with
 only the newest page of 25 sales each. The two take turns while both are due, so
 new items never hold up known ones. First reads start with items on sale, then
 the most recent stock change; later reads start with items whose stock changed
