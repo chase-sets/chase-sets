@@ -288,7 +288,7 @@ fn the_typescript_is_the_one_this_follows() {
             SIMILAR,
             "export const DISCOVERY_SIMILAR_ITEMS_DEFAULT_LIMIT",
             "",
-            0x2b98_e0f8_d324_9988,
+            0x2d11_a529_61a9_8b3a,
         ),
         (
             SET_ROUTES,
