@@ -1,12 +1,12 @@
 # Checkout API
 
 What is in a cart, how it is changed, whether it can be bought and what it costs delivered, how a checkout
-begins, is changed and is cancelled, what goes into a Sell List and out of it, what a Sell List
+begins, is changed, is confirmed and is cancelled, what goes into a Sell List and out of it, what a Sell List
 comes to, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
 write the same tables, so requests may be split between them. EasyPost is asked about the address a checkout is sent
-to. Nothing here asks the payment provider.
+to. A confirmation has Payments' code start the payment, which asks Stripe.
 
 | Route | Handler |
 | --- | --- |
@@ -33,6 +33,7 @@ to. Nothing here asks the payment provider.
 | `POST /account/checkout-sessions/{sessionId}/authenticity-check-opt-in` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/optimization-goal` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/fulfillment-preview` | `session_preview.rs` |
+| `POST /account/checkout-sessions/{sessionId}/confirm` | `confirm.rs`, `confirm/` |
 | `POST /account/checkout-sessions/{sessionId}/cancel` | `session_cancel.rs` |
 | `GET /account/checkout-sessions/{sessionId}/payment-confirmation` | `payments.rs` |
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
@@ -44,18 +45,19 @@ to. Nothing here asks the payment provider.
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
-The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-the confirmation of a checkout, where one is sent if the host has no `EASYPOST_API_KEY`, and whether a Sell List can be confirmed, its confirmation and
-how a guest's becomes that of an account.
+The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest: whether a Sell List
+can be confirmed, its confirmation and how a guest's becomes that of an account. It relays where a checkout is sent
+and its confirmation too if it has no `EASYPOST_API_KEY`, and the confirmation if it has no Stripe account.
 
 ## Who may read what
 
 1. The routes under `/account` need a session. A guest, who has `guest-checkout.manage`, reads its cart,
    what its payment came to, what confirms it and its payment methods, and looks up only the command that
    opened its own Checkout Session. It changes no cart of an account, but for the lines it takes into the
-   cart of the account its own session is of. It is not told what a cart costs delivered. It begins and
+   cart of the account its own session is of. It is not told what a cart costs delivered. It begins, confirms and
    cancels a checkout of its own like anybody else, except one that makes an Offer, which needs an account.
-   An agent makes one only with `offers.manage`.
+   Before it confirms, it has given a name and an email address, which Auth knows. An agent makes or confirms
+   an Offer only with `offers.manage`. To pay takes `orders.manage`, or that a guest pays.
 2. Everything is of the session's account. Another account's payment or session is not found. An Offer
    is shown only beside a Listing of the account that can sell what it asks for.
 3. The routes under `/guest` are open to everyone. Whose list it is, is what the caller says in
@@ -135,10 +137,42 @@ how a guest's becomes that of an account.
     fails, says nothing or cannot be understood, the address is taken as it is and is stored as unchecked. Nothing
     is sent out of the states or to a post office box.
 
+## What a confirmation does
+
+The steps come in this order, and each is stored before the next one begins, so that a confirmation that is sent
+again, to either host, goes on from there and does nothing twice.
+
+1. What cannot be paid for or offered is refused, and nothing is stored. What was ordered or paid with other
+   details is 409 `checkout_confirmation_changed`: the checkout keeps two hashes of what its buyer confirmed. A
+   checkout that has its payment or its Offer is told as it is.
+2. The shipping option, the authenticity check and the address that come with it are chosen as in rules 11 and 16.
+   Where the buyer saw another preview than there is now, it is 409 `fulfillment_preview_stale`, unless the
+   request says that the change was seen.
+3. An Offer goes to Marketplace, under a name that follows from the checkout. If Marketplace has that one already,
+   it is taken for this one. That ends it: nothing is held, ordered or paid.
+4. Stock is held at Inventory, one hold for all the units of a line, under an attempt that follows from the
+   checkout, the line and the hold before it. The holds are stored on the checkout even if one of them failed.
+   Where somebody else has the stock it is 409 `checkout_reservation_unavailable`, with the lines. Holds that were
+   made for an earlier quote and that nobody heard of are asked for before the new quote takes its place.
+5. Ordering makes the orders from what the preview says and the holds. If an earlier confirmation already has holds,
+   Ordering is asked first which orders it made. The orders are stored on the checkout with a plan of the cart lines
+   to take out, and those lines go next. If that fails it is 400, and sending it again goes on with the carts.
+6. Payments starts the payment of those orders, from the fees and the total the buyer was shown. While Payments does
+   not know the orders yet, it is asked again up to 24 times, half a second apart, and 15 seconds at most where
+   its own reads wait. After that it is 409 `payment_start_pending`. A quote that has changed is 409
+   `payment_quote_required`.
+7. Payments stores its attempt under one key for each checkout before it asks Stripe, and an attempt whose outcome
+   nobody knows is never started again. The buyer is then told 409 `payment_start_ambiguous` or
+   `payment_creation_in_progress`. If a card was taken and the checkout could not store its payment, the answer is
+   `payment_start_ambiguous` too, and the log has `checkout.payment-start-unrecorded` with the id of the checkout.
+
+What each step stored is in `commitMetadata` of the answer, so that the next page can wait for it.
+
 ## Settings
 
-`STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The secret
-key and the webhook secrets stay with the TypeScript API.
+`STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The secret key is read by
+[Payments](../../../../../payments/features/payments/api/payments-api/README.md) alone, and the webhook secrets stay
+with the TypeScript API.
 
 `CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
 whatever is not `0`, `false`, `no` or `off` closes. Then whatever begins or changes a checkout is 503
@@ -151,13 +185,18 @@ Neither has to be there.
 
 `EASYPOST_API_KEY`, `EASYPOST_MODE` and `EASYPOST_API_BASE_URL`: the account that addresses are checked with, as the
 TypeScript API reads them. None has to be there. Without the key the TypeScript API is left to say where a checkout is
-sent. The key is in no answer and no log, and neither is an address.
+sent, and to confirm. The key is in no answer and no log, and neither is an address.
+
+What is left are the settings of the routes a confirmation asks, which `routes.rs` lists: Marketplace's for an Offer,
+Payments' for Prepaid Balance, and the rate limits of Auth, Marketplace and Payments. None has to be there. Each counts
+as if the buyer had asked that route.
 
 ## Database access
 
 The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
-`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE` and `DATABASE_URL_IDENTITY` to start, besides what every context needs. In Checkout
-its login needs `SELECT` on:
+`DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_IDENTITY`, `DATABASE_URL_PRICING`,
+`DATABASE_URL_SETTLEMENT`, `DATABASE_URL_PAYMENTS`, `DATABASE_URL_AUTH` and `PLATFORM_CONTROL_DATABASE_URL` to start,
+besides what every context needs. In Checkout its login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
    `checkout_sell_payout_readiness_pages` and `checkout_ship_from_addresses`.
@@ -178,8 +217,8 @@ To make changes it needs besides:
 2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
 3. `DELETE` on `checkout_sell_list_line_pages`.
 
-Four things are worked out by the code of other contexts, over the databases of those contexts and with the
-access their READMEs list, even where the environment does not name them:
+Six things are done by the code of other contexts, over the databases of those contexts and with the access their
+READMEs list, even where the environment does not name them:
 
 1. A preview, by [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#what-checkout-asks).
 2. What paying by card costs, by
@@ -190,6 +229,11 @@ access their READMEs list, even where the environment does not name them:
 4. What a sale to an offer comes to, by
    [Marketplace](../../../../../marketplace/features/listings/api/marketplace-api/README.md#what-checkout-asks),
    from Commercial Terms and Identity.
+5. A confirmation, by the routes of Inventory, Ordering, Marketplace and Payments that hold stock, make and find
+   orders, make an Offer and start a payment. They are asked in this process as the buyer, with the same permissions,
+   limits and refusals as over HTTP, and are not relayed.
+6. Whether a guest can be reached, by
+   [Auth](../../../../../auth/support/runtime-support/auth-api/README.md).
 
 ## What it refuses and what it keeps
 
@@ -248,6 +292,12 @@ access their READMEs list, even where the environment does not name them:
     then, on both. An offer whose stored version is no version is 500. The TypeScript answers 400.
 20. An address that is too long for an event is 400 `payload_too_large` on both, in words of its own here.
 21. This host waits 15 seconds for EasyPost to say something of an address, and then takes it as unchecked.
+22. A confirmation that meets a failure of its own, as rule 15 and 17 have it, is 500 here and 400 there. Both leave
+    what was stored, and it can be sent again.
+23. A confirmation has the 30 seconds of every answer. After that its buyer is told 503, while the confirmation goes
+    on to its end. Sent again it is told what became of it, or that the payment is in progress.
+24. What the payment has to be read after is taken from the header `Chase-Sets-Read-After-Write`. The TypeScript
+    route also reads it from the query of the request.
 
 ## Proof
 
