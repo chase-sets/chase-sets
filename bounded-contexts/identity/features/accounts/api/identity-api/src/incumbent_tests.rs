@@ -1938,14 +1938,18 @@ fn a_projection_is_asked_that_reads_what_is_named() {
 }
 
 /// The host lets nobody without a session or a grant to a path of Identity that `anonymousRoutes` does
-/// not name, whatever the mount says of itself.
+/// not name, whatever the mount says of itself. It names one, for which Identity's own API then asks the
+/// permission every path of keys needs.
 #[test]
 fn nobody_reads_without_being_known() {
     let context = json(CONTEXT_JSON);
     let open = list(&context["anonymousRoutes"]).iter();
     let open: Vec<&str> = open.map(|it| it["routePath"].as_str().unwrap()).collect();
+    assert_eq!(open, ["/api/identity/api-keys/resolve"]);
     for rule in CONTEXT.mount.rules {
-        assert_ne!(rule.access, Access::Open, "{}", rule.path);
-        assert!(!open.contains(&rule.path), "{}", rule.path);
+        assert!(!rule.access.is_for(None), "{}", rule.path);
+        if open.contains(&rule.path) {
+            assert_eq!(rule.access, Access::Permission("security.manage"));
+        }
     }
 }

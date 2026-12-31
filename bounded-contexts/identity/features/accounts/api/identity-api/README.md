@@ -280,7 +280,7 @@ loses the answer reads what is there now, and makes a key anew whose secret was 
 | `platform-admin` with `security.manage` | Says where a person is reached and that it is proved, suspends them and gives them back |
 | `platform-admin`, and the person with `security.manage` | Says how that person may sign in |
 | `platform-admin`, and whoever has `memberships.manage` in the account | Makes a membership, in a role that is not above their own, and declines an invitation |
-| Whoever has `security.manage` | Asks whose key a secret is, which stores that it was used |
+| Whoever has `security.manage` | Asks whose key a secret is, which stores that it was used. `anonymousRoutes` in `context.json` names this path, and Identity's API asks for the permission all the same |
 
 The fourteen changes that take a key are commands without `Idempotency-Key`. A header that is there and is no key is
 refused, as above.
