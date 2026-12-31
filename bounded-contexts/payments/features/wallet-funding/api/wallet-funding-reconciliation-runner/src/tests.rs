@@ -52,7 +52,7 @@ fn told(kind: &str) -> Fact {
 }
 
 /// The payload of a fact about the funding, with more of its own.
-fn about(reference: &str, at: &str, more: Value) -> Value {
+pub(crate) fn about(reference: &str, at: &str, more: Value) -> Value {
     let mut about = json!({
         "fundingId": "wfp_1",
         "accountId": "acc_1",

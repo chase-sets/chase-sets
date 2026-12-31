@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{AT, refunding};
+use crate::tests::{AT, about, refunding};
 
 /// One that was paid, with a refund that was paid out.
 fn paid() -> Funding {
@@ -52,6 +52,22 @@ fn a_dispute_is_recorded_once_and_its_end_stands() {
             "{prior:?} {told}"
         );
     }
+}
+
+#[test]
+fn a_dispute_says_whose_money_it_is_of_and_stands_for_itself() {
+    let mut funding = paid();
+    funding
+        .disputed(&dispute(Some("dp_2"), "lost"), AT)
+        .unwrap();
+    funding.decided.clear();
+    funding
+        .disputed(&dispute(Some("dp_1"), "created"), AT)
+        .unwrap();
+    let of = json!({
+        "disputeId": "dp_1", "lifecycle": "opened", "disputeAmount": "20.60", "disputeFeeAmount": "15.00",
+    });
+    assert_eq!(funding.decided, [(DISPUTE_RECORDED, about("pi_1", AT, of))]);
 }
 
 #[test]
