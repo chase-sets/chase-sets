@@ -13248,7 +13248,7 @@ async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
             assert_eq!(page.matches(words).count(), 1, "{side} {order}: {page}");
             assert!(page.contains(day), "{side} {order}: {page}");
             // Nothing is left to ship on a cancelled sale, so it says nothing about shipping it.
-            assert!(!order.ends_with("_done") || !page.contains("ship"), "{side} {order}: {page}");
+            assert!(!order.ends_with("_done") || !page.contains("this order, you can"), "{side} {order}: {page}");
             // Money the bank gave back is not on its way to the seller.
             let lost = side == "sales" && matches!(order, "lost" | "lost_started");
             assert_eq!(page.contains("You don’t get this amount"), lost, "{side} {order}: {page}");
@@ -13890,6 +13890,7 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
         )),
         ("GET", "") => Some(Json(detail).into_response()),
         ("GET", "mutation-recovery") => Some(recovered(attempt)),
+        ("POST", _) if id.starts_with("shp_held") => Some(refusal(StatusCode::CONFLICT, "payment_disputed", HELD_WORDS)),
         ("POST", _) if attempt == SENT_AGAIN => Some(Json(json!({ "shipmentId": id })).into_response()),
         ("POST", _) if attempt == REFUSED_BEHIND => rule("This shipment has moved on."),
         ("POST", _) if attempt == APPLIED_BEFORE => rule("This request was already processed with a different body."),
@@ -13909,6 +13910,10 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
         _ => Some(StatusCode::METHOD_NOT_ALLOWED.into_response()),
     }
 }
+
+/// Fulfillment's answer to a step of a held shipment (`PaymentDisputedError`).
+const HELD_WORDS: &str =
+    "Don't pack or ship this order yet. The buyer's bank disputed its payment, and we'll tell you when that has ended.";
 
 /// A title as long as a promotional card's, to wrap on the narrowest phone.
 const LONG_ITEM: &str = "Monkey D. Luffy (Alternate Art) (Manga) - Awakening of the New Era Booster Pack Promotional Card";
@@ -15030,6 +15035,20 @@ async fn a_disputed_payment_keeps_its_shipment_from_being_packed_or_shipped() {
         for form in html.split("/packing/lines/").skip(1) {
             let controls = &form[form.find("<fieldset").expect("the line's controls")..];
             assert!(controls[..controls.find('>').unwrap()].contains("disabled"), "{id}: {form}");
+        }
+    }
+    // A page opened before the dispute still sends a step: the answer says why, in place and as a page,
+    // and turns packing off.
+    for script in [true, false] {
+        let line = "/account/sales/shipments/shp_held_packing/packing/lines/spl_2";
+        let (status, _, html) = pilot.send(post(line, "shipper", &format!("attempt={ATTEMPT}&quantity=1"), script)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(html.contains("bank disputed its payment"), "{html}");
+        let forms: Vec<&str> = html.split("/packing/lines/").skip(1).collect();
+        assert!(!forms.is_empty(), "{html}");
+        for form in forms {
+            let controls = &form[form.find("<fieldset").expect("the line's controls")..];
+            assert!(controls[..controls.find('>').unwrap()].contains("disabled"), "{form}");
         }
     }
     // Once the order is cancelled, the seller voids the label instead of waiting for the bank.
