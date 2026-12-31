@@ -177,7 +177,7 @@ pub fn compile(
         ", item.title ASC, item.catalog_item_id ASC"
     };
     let nearest = format!(
-            "SELECT item.catalog_item_id, item.slug, item.language_code, item.title_i18n, item.title,
+        "SELECT item.catalog_item_id, item.slug, item.language_code, item.title_i18n, item.title,
                     item.subtitle_i18n, item.subtitle, item.description_i18n, item.description,
                     item.display_badges,
                     item.blueprint_id, item.blueprint_name, item.status, item.category_names,
@@ -188,10 +188,10 @@ pub fn compile(
              WHERE {}
              ORDER BY {distance} ASC{order}
              LIMIT ${limit_slot}",
-            super::card_variant_column("item.catalog_item_id"),
-            filter.from,
-            conditions.join(" AND "),
-        );
+        super::card_variant_column("item.catalog_item_id"),
+        filter.from,
+        conditions.join(" AND "),
+    );
     let sql = if by_index {
         format!(
             "SELECT * FROM ({nearest}) AS nearest

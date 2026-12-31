@@ -2353,58 +2353,66 @@ describe("vector reads of a large catalog", () => {
   }
   const byIndex = /Index Scan using \S*embedding\S* on discovery_search_items/;
 
-  it("finds similar items by the vector index, as many as the page shows", () =>
-    withoutSorting(async (db, planOf) => {
-      const full = async () => {
-        for (const reference of ["item_1", "item_2", "item_3998"]) {
-          const similar = await findSimilarDiscoveryItems(db, reference);
-          expect(similar, reference).toMatchObject({ mode: "semantic", count: 8 });
-          expect(similar?.items.map((item) => item.catalog_item_id)).not.toContain(reference);
+  it(
+    "finds similar items by the vector index, as many as the page shows",
+    () =>
+      withoutSorting(async (db, planOf) => {
+        const full = async () => {
+          for (const reference of ["item_1", "item_2", "item_3998"]) {
+            const similar = await findSimilarDiscoveryItems(db, reference);
+            expect(similar, reference).toMatchObject({ mode: "semantic", count: 8 });
+            expect(similar?.items.map((item) => item.catalog_item_id)).not.toContain(reference);
+          }
+        };
+        await full();
+        const plan = await planOf("semantic_similarity");
+        expect(plan).toMatch(byIndex);
+        expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
+
+        // A few rewrites of the same embedding take no places away, although nothing was vacuumed in between.
+        for (let rewrite = 0; rewrite < 3; rewrite += 1) {
+          await db.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
         }
-      };
-      await full();
-      const plan = await planOf("semantic_similarity");
-      expect(plan).toMatch(byIndex);
-      expect(plan).not.toMatch(/Seq Scan|\bSort\b/);
+        await full();
+      }),
+    120_000,
+  );
 
-      // A few rewrites of the same embedding take no places away, although nothing was vacuumed in between.
-      for (let rewrite = 0; rewrite < 3; rewrite += 1) {
-        await db.query("UPDATE discovery_search_items SET subtitle = 'Rewritten', updated_at = now()");
-      }
-      await full();
-    }), 120_000);
-
-  it("finds a search's nearest items by the vector index, and every match of a filtered one", () =>
-    withoutSorting(async (db, planOf) => {
-      const stored = await db.query<{ embedding: string }>(
-        "SELECT search_embedding::text AS embedding FROM discovery_search_items WHERE catalog_item_id = 'item_1'",
-      );
-      const question = JSON.parse(stored.rows[0]?.embedding ?? "[]") as number[];
-      const exact = async (condition: string, limit: number) => {
-        const result = await db.query<{ catalog_item_id: string }>(
-          `SELECT catalog_item_id FROM discovery_search_items
+  it(
+    "finds a search's nearest items by the vector index, and every match of a filtered one",
+    () =>
+      withoutSorting(async (db, planOf) => {
+        const stored = await db.query<{ embedding: string }>(
+          "SELECT search_embedding::text AS embedding FROM discovery_search_items WHERE catalog_item_id = 'item_1'",
+        );
+        const question = JSON.parse(stored.rows[0]?.embedding ?? "[]") as number[];
+        const exact = async (condition: string, limit: number) => {
+          const result = await db.query<{ catalog_item_id: string }>(
+            `SELECT catalog_item_id FROM discovery_search_items
            WHERE status = 'active' AND ${condition} AND -(search_embedding <#> $1::halfvec(1024)) >= 0.52
            ORDER BY search_embedding <#> $1::halfvec(1024), title, catalog_item_id LIMIT $2`,
-          [stored.rows[0]?.embedding, limit],
-        );
-        return result.rows.map((row) => row.catalog_item_id);
-      };
+            [stored.rows[0]?.embedding, limit],
+          );
+          return result.rows.map((row) => row.catalog_item_id);
+        };
 
-      const nearest = await searchDiscoverySemanticItems(db, {}, question);
-      expect(nearest).toHaveLength(24);
-      expect(nearest[0]?.item.catalog_item_id).toBe("item_1");
-      const similarities = nearest.map(({ similarity }) => similarity);
-      expect(similarities).toEqual([...similarities].sort((left, right) => right - left));
-      const plan = await planOf("AS nearest");
-      expect(plan).toMatch(byIndex);
-      expect(plan).not.toMatch(/Seq Scan/);
+        const nearest = await searchDiscoverySemanticItems(db, {}, question);
+        expect(nearest).toHaveLength(24);
+        expect(nearest[0]?.item.catalog_item_id).toBe("item_1");
+        const similarities = nearest.map(({ similarity }) => similarity);
+        expect(similarities).toEqual([...similarities].sort((left, right) => right - left));
+        const plan = await planOf("AS nearest");
+        expect(plan).toMatch(byIndex);
+        expect(plan).not.toMatch(/Seq Scan/);
 
-      // Most of these are far from the question, so the index would not have come to them.
-      const rare = await exact("tags @> '[\"rare\"]'", 200);
-      expect(rare.length).toBeGreaterThan(10);
-      const filtered = await searchDiscoverySemanticItems(db, { tag: "rare" }, question, { limit: 200 });
-      expect(filtered.map(({ item }) => item.catalog_item_id)).toEqual(rare);
+        // Most of these are far from the question, so the index would not have come to them.
+        const rare = await exact("tags @> '[\"rare\"]'", 200);
+        expect(rare.length).toBeGreaterThan(10);
+        const filtered = await searchDiscoverySemanticItems(db, { tag: "rare" }, question, { limit: 200 });
+        expect(filtered.map(({ item }) => item.catalog_item_id)).toEqual(rare);
 
-      expect(await searchDiscoverySemanticItems(db, {}, question, { minimumSimilarity: 1_000 })).toEqual([]);
-    }), 120_000);
+        expect(await searchDiscoverySemanticItems(db, {}, question, { minimumSimilarity: 1_000 })).toEqual([]);
+      }),
+    120_000,
+  );
 });
