@@ -100,7 +100,8 @@ promotion would do and what came of one. It is put together by the same crate, w
 `primary-workbench-native-daily-cases.test.ts` holds to the TypeScript.
 
 1. A location below `/catalog/scopes/` is the page of a Scope Record. The record then says which game, series and
-   set are selected, whatever the address says of them. One that does not exist is 404.
+   set are selected, whatever the address says of them. A line break in a stored name is one space there. A record
+   that does not exist is 404.
 2. The selection says what else is read: up to 100 observations of its provider, the first 25 candidates, the
    result of the caller's own promotion, and for who may promote, the preview of one. The lists are named in
    `readModelFailures` if they cannot be read. Without a result or a preview, the page says that there is none.
@@ -109,7 +110,8 @@ promotion would do and what came of one. It is put together by the same crate, w
 4. A unit whose requests cost credits is only selected if an earlier import of it was settled. Otherwise an
    operator has to set a limit first. If it cannot be read which these are, none of them is selected.
 5. `catalogSyncScope` is what the page's own sync posts.
-6. An address with `evidenceRef` is left to the TypeScript API, before anything is read.
+6. A provider's unit without a name is left out of the page's units, which are then `degraded`.
+7. An address with `evidenceRef` is left to the TypeScript API, before anything is read.
 
 **What a scope is chosen from.** `daily/source-options` tells the languages, series, sets and the like that a
 provider has, which the daily page asks for once it is drawn, with the fields to choose them with.
