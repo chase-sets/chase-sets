@@ -21,6 +21,7 @@ mod drafts;
 mod evidence;
 mod evidence_policy;
 mod evidence_rules;
+mod evidence_steps;
 mod fees;
 mod gate;
 #[cfg(test)]

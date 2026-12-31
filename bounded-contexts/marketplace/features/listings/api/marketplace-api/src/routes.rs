@@ -4,8 +4,9 @@ use crate::{
     CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
     batch_changes, batch_prepare, batches,
     changes::{Maker, limited},
-    consent, drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_create,
-    listing_photo_changes, listing_stock, listings, metrics, offer_acceptance, offer_changes,
+    consent, drafts, evidence, evidence_policy, evidence_steps, fees, gate, listing_changes,
+    listing_create, listing_photo_changes, listing_stock, listings, metrics, offer_acceptance,
+    offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
     reports::{self, Reporter},
@@ -102,6 +103,9 @@ const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
 const DRAFTS: &str = "/api/marketplace/listing-evidence-policy/drafts";
 const ROLLBACK: &str = "/api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft";
+const VALIDATE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/validate";
+const REJECT: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/reject";
+const PUT_IN_FORCE: &str = "/api/marketplace/listing-evidence-policy/drafts/{id}/activate";
 const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
 const ACTIVATE: &str = "/api/marketplace/policies/offer-payment-consent/activate";
 
@@ -170,15 +174,12 @@ const fn operator_read(path: &'static str, waits: Waits) -> Rule {
     permitted(path, "listing-evidence-policy.view", OPERATORS, waits)
 }
 
-/// A new draft of the policy of evidence.
-const fn draft(path: &'static str) -> Rule {
-    change(
-        Method::POST,
-        path,
-        "listing-evidence-policy.draft",
-        OPERATORS,
-    )
+/// A new draft of the policy of evidence, or the next step of one.
+const fn drafted(path: &'static str, permission: &'static str) -> Rule {
+    change(Method::POST, path, permission, OPERATORS)
 }
+
+const DRAFT_EVIDENCE: &str = "listing-evidence-policy.draft";
 
 /// A change of what a seller sets for the whole account, or of a listing.
 const fn seller_change(method: Method, path: &'static str) -> Rule {
@@ -444,8 +445,11 @@ pub static CONTEXT: Context = Context {
                 Waits::On(&["platform-policy-document-projection"]),
             ),
             operator_read(SELECTORS, Waits::All),
-            draft(DRAFTS),
-            draft(ROLLBACK),
+            drafted(DRAFTS, DRAFT_EVIDENCE),
+            drafted(ROLLBACK, DRAFT_EVIDENCE),
+            drafted(VALIDATE, "listing-evidence-policy.validate"),
+            drafted(REJECT, DRAFT_EVIDENCE),
+            drafted(PUT_IN_FORCE, "listing-evidence-policy.activate"),
             ACTIVATING,
         ],
         // A listing that comes with its photos.
@@ -683,7 +687,9 @@ impl Routes {
             {
                 return self.offer(rule, call, acting).await;
             }
-            GATE | GATE_ONE | DRAFTS | ROLLBACK if rule.method != Method::GET => {
+            GATE | GATE_ONE | DRAFTS | ROLLBACK | VALIDATE | REJECT | PUT_IN_FORCE
+                if rule.method != Method::GET =>
+            {
                 return self.decide(rule, call).await;
             }
             ACTIVATE => {
@@ -863,6 +869,9 @@ impl Routes {
             GATE_ONE => gate::change(db, maker, Some(id), call.body).await,
             DRAFTS => evidence_policy::draft(db, maker, call.body).await,
             ROLLBACK => evidence_policy::rollback(db, maker, id).await,
+            VALIDATE => evidence_steps::validate(db, maker, id).await,
+            REJECT => evidence_steps::reject(db, maker, id).await,
+            PUT_IN_FORCE => evidence_steps::activate(db, maker, id, call.body).await,
             _ => Err(unhandled()),
         }
     }

@@ -81,6 +81,12 @@ fn the_typescript_is_the_one_this_follows() {
             0x59c0_fcf4_4707_7651,
         ),
         (
+            RUNTIME,
+            "    async readPolicyDocumentState(",
+            "\n    },\n",
+            0x00d2_8a3c_5a49_dc43,
+        ),
+        (
             DEFINITION,
             "export function encodePolicyValue(",
             FUNCTION,

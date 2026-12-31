@@ -99,6 +99,9 @@ offer becomes takes its place in that of Ordering.
 | `GET /listing-evidence-policy/selectors` | `evidence_policy.rs` |
 | `POST /listing-evidence-policy/drafts` | `evidence_policy.rs`, `evidence_rules.rs` |
 | `POST /listing-evidence-policy/documents/{id}/rollback-draft` | `evidence_policy.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/validate` | `evidence_steps.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/reject` | `evidence_steps.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/drafts/{id}/activate` | `evidence_steps.rs`, `evidence_rules.rs` |
 | `POST /policies/offer-payment-consent/activate` | `consent.rs` |
 
 The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` and `LEFT`
@@ -110,7 +113,6 @@ name the context's changes and reads among them:
 4. A new listing that comes as a form, as one with photos does.
 5. A photo that is added to a listing or put in the place of another.
 6. A listing's target price, and that it goes on sale on a channel.
-7. What is asked of a policy of evidence before it is in force, and that it is refused or comes into force.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -154,10 +156,10 @@ A route the TypeScript gains fails that test until it is added here or there.
     listing that is not its own, and so may a visitor, of whom only a fingerprint is stored. Whoever checks out
     without an account reports a listing as a visitor.
 14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
-    evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
-    activating one is the TypeScript API's. The text a buyer consents to is put in force with
-    `platform-policy.manage` by who signed in within the last 15 minutes, and only where `DEPLOYMENT_ENVIRONMENT` is
-    `test` or `staging`: no approval of its words is recorded yet.
+    evidence is drafted and rejected with `listing-evidence-policy.draft`, checked with
+    `listing-evidence-policy.validate` and put in force with `listing-evidence-policy.activate`. The text a buyer
+    consents to is put in force with `platform-policy.manage` by who signed in within the last 15 minutes, and only
+    where `DEPLOYMENT_ENVIRONMENT` is `test` or `staging`: no approval of its words is recorded yet.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
     for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
     the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
@@ -223,6 +225,12 @@ in Inventory.
    [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),
    and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the
    runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
+   A draft is checked before it is put in force (`evidence_steps.rs`): whether Marketplace knows every id it names, and
+   of how many listings it asks something else than the policy in force, 500 at a time and each looked at. A draft that
+   names an id nobody knows is answered 422 and stays as it is. The answer carries a hash of what it told, and only
+   who sends that hash puts the draft in force. That is one append: a new document, the end of the one it follows and
+   the end of the draft. It is stored only while the draft and every other document of the policy are as they were
+   read. The policy is compared with the listings there were when the draft was checked, and not again.
 7. What a seller sets, for the account or for one listing, carries its name in `idempotencyKey` or the header
    `Idempotency-Key`. The name is kept in
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
@@ -565,7 +573,8 @@ does the same for the changes. So do `native-marketplace-listing-create-parity.t
 `native-marketplace-listing-reports-parity.test.ts` and `native-marketplace-listing-batches-parity.test.ts` for those of
 listings,
 `native-marketplace-offers-parity.test.ts` and `native-marketplace-offer-acceptance-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
-for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
+for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid, and
+`native-marketplace-evidence-policies-parity.test.ts` for the steps of an evidence policy. They compare what the
 two sides stored, and end hosts while they store. All of them are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

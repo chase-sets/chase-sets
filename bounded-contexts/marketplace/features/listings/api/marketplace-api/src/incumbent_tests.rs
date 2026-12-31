@@ -4,9 +4,10 @@
 
 use crate::{
     CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches,
-    batches::sha256, commands, consent, drafts, evidence_policy, gate, listing, listing_changes,
-    listing_reports, listings, offer_acceptance, offer_changes, offers, policy_changes, previews,
-    public, reports, reviews, routes, seller_settings, time_away, unlisted, unlisted_changes,
+    batches::sha256, commands, consent, drafts, evidence_policy, evidence_steps, gate, listing,
+    listing_changes, listing_reports, listings, offer_acceptance, offer_changes, offers,
+    policy_changes, previews, public, reports, reviews, routes, seller_settings, time_away,
+    unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -1240,6 +1241,114 @@ fn the_typescript_is_the_one_this_follows() {
             "    async createRollbackDraft(",
             "\n    },\n",
             0x8421_1f18_9569_c227,
+        ),
+        (
+            POLICIES,
+            "function stableStringify(",
+            "\n}\n",
+            0x7cb7_3bae_3018_17d2,
+        ),
+        (
+            POLICIES,
+            "function contentHash(",
+            "\n}\n",
+            0x730c_d481_2553_0bb4,
+        ),
+        (
+            POLICIES,
+            "async function existingIds(",
+            "\n}\n",
+            0xe90c_4fc7_cdcc_3574,
+        ),
+        (
+            POLICIES,
+            "async function validateReferences(",
+            "\n}\n",
+            0x69fe_050a_a4c7_72f5,
+        ),
+        (
+            POLICIES,
+            "function semanticDiff(",
+            "\n}\n",
+            0x1406_2635_c1f7_b473,
+        ),
+        (
+            POLICIES,
+            "function asStringList(",
+            "\n}\n",
+            0x7dc6_009c_fc26_2aec,
+        ),
+        (
+            POLICIES,
+            "function factsFromRow(",
+            "\n}\n",
+            0xc007_d9be_883f_cb6e,
+        ),
+        (
+            POLICIES,
+            "function evaluationSignature(",
+            "\n}\n",
+            0x2d66_c606_17b7_8535,
+        ),
+        (
+            POLICIES,
+            "async function impactPreview(",
+            "\n}\n",
+            0x678d_fcde_f4fd_1ee6,
+        ),
+        (
+            POLICIES,
+            "  async function getDraft(",
+            "\n  }\n",
+            0x0af9_2d82_f47f_7f3a,
+        ),
+        (
+            POLICIES,
+            "  async function reviseDraft(",
+            "\n  }\n",
+            0x4048_a60b_17bc_2848,
+        ),
+        (
+            POLICIES,
+            "  async function validateValue(",
+            "\n  }\n",
+            0x4a8e_ae6b_979e_8ea9,
+        ),
+        (
+            POLICIES,
+            "    async validateDraft(",
+            "\n    },\n",
+            0xc703_2677_00f9_4519,
+        ),
+        (
+            POLICIES,
+            "    async rejectDraft(",
+            "\n    },\n",
+            0x01fb_a9e4_e9bb_1f95,
+        ),
+        (
+            POLICIES,
+            "    async activateDraft(",
+            "\n    },\n",
+            0xbb73_c6e3_70ab_1e34,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.post(\"/drafts/:id/validate\", async (c) => {",
+            "\n  });\n",
+            0x7096_a42d_36e5_ee55,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.post(\"/drafts/:id/reject\", async (c) => {",
+            "\n  });\n",
+            0x0b0b_158f_136e_339e,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.post(\"/drafts/:id/activate\", async (c) => {",
+            "\n  });\n",
+            0x3234_5e6a_ed6d_0eaf,
         ),
         (
             EVIDENCE_POLICY_ROUTES,
@@ -3077,14 +3186,11 @@ const LEFT: [&str; 3] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 7] = [
+const LEFT_CHANGES: [&str; 4] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
     "POST /account/listings/{id}/photos",
     "POST /account/listings/{id}/photos/{photoId}/replace",
-    "POST /listing-evidence-policy/drafts/{id}/validate",
-    "POST /listing-evidence-policy/drafts/{id}/reject",
-    "POST /listing-evidence-policy/drafts/{id}/activate",
 ];
 
 /// Each mount of the context, the function that builds it, and the file that has it.
@@ -3340,7 +3446,11 @@ fn a_change_asks_for_what_its_handler_asks_for() {
                 None => (
                     path.strip_prefix("/listing-evidence-policy").unwrap(),
                     EVIDENCE_POLICY_ROUTES,
-                    "listing-evidence-policy.draft",
+                    match path.rsplit('/').next() {
+                        Some("validate") => "listing-evidence-policy.validate",
+                        Some("activate") => "listing-evidence-policy.activate",
+                        _ => "listing-evidence-policy.draft",
+                    },
                 ),
             };
             let own = if own.is_empty() { "/" } else { own };
@@ -3487,7 +3597,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 50);
+    assert_eq!(count, 53);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -3506,6 +3616,14 @@ fn the_policies_are_declared_in_the_same_words() {
     for (told, times) in [
         (evidence_policy::MISSING, 2),
         (evidence_policy::NOT_ACTIVE, 1),
+        (evidence_steps::NOT_A_DRAFT, 1),
+        (evidence_steps::NOT_REJECTED, 1),
+        (evidence_steps::NO_BEGINNING, 1),
+        (evidence_steps::NO_END, 1),
+        (evidence_steps::ACTIVATED, 1),
+        (evidence_steps::NOT_VALIDATED, 1),
+        (evidence_steps::OUTDATED, 1),
+        (evidence_steps::NOT_ACKNOWLEDGED, 1),
     ] {
         assert_eq!(
             POLICIES.matches(&format!("\"{told}\"")).count(),
