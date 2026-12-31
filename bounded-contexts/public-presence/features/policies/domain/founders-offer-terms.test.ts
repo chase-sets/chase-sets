@@ -713,13 +713,6 @@ describe("founders clause-level source authority", () => {
         /marketplaceListingGatewayForAccount: \(accountId\)/,
         /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
-      [
-        "bounded-contexts/marketplace/features/listings/api/route.ts:1702-1743",
-        /"\/listings\/prices\/bulk"/,
-        /const batch = parseBulkListingPriceUpdates\(body, c\.req\.header\("Idempotency-Key"\)\)/,
-        /services.applyBulkListingPriceUpdates/,
-        /batchId: batch\.batchId, updates: batch\.updates/,
-      ],
     ];
     for (const [ref, ...patterns] of callers) {
       const [, path, from, to] = /^(.+):(\d+)-(\d+)$/.exec(ref)!;
@@ -729,5 +722,16 @@ describe("founders clause-level source authority", () => {
         .join("\n");
       for (const pattern of patterns) expect(slice, ref).toMatch(pattern);
     }
+    // The bulk route's whole handler, found by its path and not by line numbers.
+    const route = readSource("bounded-contexts/marketplace/features/listings/api/route.ts").replaceAll("\r\n", "\n");
+    const handlers = route.split('  app.post("/listings/prices/bulk", ');
+    expect(handlers, "one bulk price route").toHaveLength(2);
+    const handler = handlers[1]!.slice(0, handlers[1]!.indexOf("\n  });\n"));
+    for (const pattern of [
+      /const batch = parseBulkListingPriceUpdates\(body, c\.req\.header\("Idempotency-Key"\)\)/,
+      /services.applyBulkListingPriceUpdates/,
+      /batchId: batch\.batchId, updates: batch\.updates/,
+    ])
+      expect(handler).toMatch(pattern);
   });
 });
