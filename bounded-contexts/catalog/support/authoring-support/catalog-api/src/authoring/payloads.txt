@@ -129,6 +129,7 @@ tcgdex/en-sets.json
 tcgdex/ja-sets.json
 tcgdex/normal.json
 tcgdex/partial.json
+tcgdex/proven-species-names.json
 tcgdex/replay.json
 tcgdex/sealed-product.json
 tcgdex/stale.json
