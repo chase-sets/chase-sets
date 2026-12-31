@@ -1139,7 +1139,8 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned when the order runtime's planning functions gained their Shipping Rates parameter: Ordering's
   // Authenticity Check opt-in resolution, which the citation named when it was written at 1290-1307, is
   // byte-identical at 1379-1396. Those lines had since drifted onto the checkout preview revision.
-  [citationFencePaths.authenticityTerms]: "bdcc033e7060bca71716dc695aadfc17648474a2260e59e8797bae1065aaae2b",
+  // Repinned when the Terms got their liability cap: this document no longer points at a placeholder there.
+  [citationFencePaths.authenticityTerms]: "d346d82e8e060fddb4c6b4866ce5af9a88b41b3182da34b4ea4a3451832962ef",
   // Includes #7422 revocation, #9499 Inventory recovery storage, #10610 truthful search failure citations, the #9106 Search Interpretation marker in
   // stored search restoration, #9721 byte-identical citation relocations, and the #9034 rollout, notice-email,
   // and Connector Pairing manifest reconciliation; only C1-C7 digits remain normalized.
@@ -1201,7 +1202,7 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
-  [citationFencePaths.authenticityTest]: "ea1bc14056107ae2805bb6f19eb5c8c849102c4672be8c89f50d9ff09933cadc",
+  [citationFencePaths.authenticityTest]: "d76ef39b7f1e2e37a962b041725c13b91fcccd496f5e039e51135ab550da7d51",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {

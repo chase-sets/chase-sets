@@ -5091,6 +5091,8 @@ pub struct CommandCenterItem {
     pub total_quantity: u64,
     /// When the shipment was created, which is when its order was paid.
     pub observed_at: String,
+    /// As [`ShipmentDetail::payment_hold`].
+    pub payment_hold: Option<String>,
     pub plan: ActionPlan,
 }
 
@@ -5327,6 +5329,9 @@ pub struct ShipmentDetail {
     pub exceptions: Vec<ShipmentException>,
     pub postage_label_operations: Vec<PostageOperation>,
     pub postage_provider_events: Vec<PostageProviderEvent>,
+    /// While a dispute of the payment keeps a parcel that has not left from being packed or shipped:
+    /// `open` or `lost`. Only the seller's read says it, and a bank's inquiry holds nothing.
+    pub payment_hold: Option<String>,
     /// What the shipment's state lets its seller do next; only the seller's read carries it.
     pub action_plan: Option<ActionPlan>,
 }
@@ -10630,6 +10635,9 @@ pub struct SupportRequest {
     pub opened_by_role: String,
     pub opened_at: String,
     pub seller_response_due_at: Option<String>,
+    /// The seller can't ship while the payment is disputed, so their time to answer stands still and
+    /// has no end for now.
+    pub seller_response_paused: bool,
     pub support_review_due_at: Option<String>,
     pub seller_condition_attestation_due_at: Option<String>,
     pub checklist: Vec<SupportChecklistItem>,
