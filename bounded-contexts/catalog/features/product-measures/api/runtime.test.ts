@@ -717,7 +717,7 @@ describe("product measure runtime", () => {
       [catalogSeedIds.blueprints.yugiohSealedProduct, []],
     ] as const)
       expect(taken.filter((row) => row.match_blueprint_id === blueprint).map(({ key }) => key)).toEqual(keys);
-    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(16);
+    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(17);
   });
 
   it("issue-6299-acceptance-control appends after a complete 501-event history at the final stream version", async () => {
