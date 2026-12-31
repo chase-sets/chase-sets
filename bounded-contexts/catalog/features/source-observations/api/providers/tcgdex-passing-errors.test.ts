@@ -97,12 +97,11 @@ describe("TCGdex reads of an import while the provider cannot answer", () => {
     vi.useRealTimers();
   });
 
-  it.each([
-    ["502", refused(502)],
-    ["503", refused(503)],
-    ["504", refused(504)],
-    ["429", refused(429)],
-    ...[520, 521, 522, 523, 524].map((status) => [String(status), refused(status)] as const),
+  it.each<[string, Answer]>([
+    ...[429, 502, 503, 504, 520, 521, 522, 523, 524].map((status): [string, Answer] => [
+      String(status),
+      refused(status),
+    ]),
     ["a refused connection", dropped],
     ["a connection that drops within the answer", cutOff],
   ])("asks for the card again after %s", async (_name, answer) => {
