@@ -415,7 +415,8 @@ Two things differ from the TypeScript:
    attempt gave them. Who may register is not asked, because somebody invited them. A password that is too weak is 400,
    and that try does not count.
 6. A passkey is made as in "Making a passkey", for the address that was invited. What it was to sign is used up in the
-   transaction that keeps the passkey, so an attempt that stopped before that goes on with the same one.
+   transaction that keeps the passkey, so an attempt that stopped before that goes on with the same one. One that is
+   refused is 400 `invitation_attempt_invalid` here.
 7. What lets them in is told once. Whoever asks again after that is told `accepted-reauth-required`, and signs in.
 8. The answers are 409 `invitation_attempt_conflict` where the request says something else than the attempt it names,
    and 503 `invitation_attempt_ambiguous` where nobody can say now what came of it. That is also the answer where the link lets
@@ -432,7 +433,8 @@ Two things differ from the TypeScript:
 12. `auth_invitation_acceptance_attempts` is for retention alone. Nothing here reads what it says.
 
 Unlike in the TypeScript the password is hashed or compared in its turn, as in item 4 of "Signing in". Where the turn does
-not come within 5 seconds the answer is 503, and the attempt goes on when it is sent again.
+not come within 5 seconds the answer is 503, and the attempt goes on when it is sent again. A `label` with a zero
+character is 400 before anything is stored, because an attempt with one could never end.
 
 ## Database access
 
