@@ -1,6 +1,9 @@
 # Payment deadlines
 
-The opt-in `native-postgres` feature runs the worker's `ordering.payment-deadline-sweep` job.
+The opt-in `native-postgres` feature runs two of the worker's jobs: `ordering.payment-deadline-sweep`,
+and `ordering.payment-dispute-lost`, which [Lost disputes](#lost-disputes) describes.
+
+The first looks after the orders nobody paid in time.
 Each pass takes up to a hundred orders that still wait to be paid although their time for that
 is over, the oldest first. For each it finds out whether the order was paid after all, through
 `reconcile_order_payment_before_deadline` of Payments' payment reconciliation runner. That asks
@@ -119,3 +122,45 @@ needs.
 recorded. Before the cutover, look for overdue orders whose payment Stripe
 collected for another amount or currency: a person has to settle those. Confirm also that the
 worker's pods reach Stripe directly, since the host uses no proxy.
+
+## Lost disputes
+
+`ordering.payment-dispute-lost` cancels the paid orders whose payment the bank gave back to the buyer
+before they left their seller. Each pass lists up to a hundred of them by their id, from Ordering's
+own copy of what Payments and Fulfillment reported: the dispute ended as lost, at or after the time
+the host was given and at least five minutes ago, no other dispute about the order is open, and its
+parcel has not been handed over. It then reads the payment's history in Payments and cancels the
+order only when the bank gave back the whole of what was paid for it, balance included.
+
+Every other order stays. The worker's log names up to eight of a pass with the reason, failures
+first. Operations Attention lists each one an hour after its dispute was lost:
+
+- `kept-for-staff`: the bank gave back a part of its payment.
+- `outcome-unclear`: Payments does not say, or not yet, that the payment was lost.
+
+Neither keeps the pass from counting as completed. Whatever else fails for one order does, and the
+others have their turn all the same.
+
+- **An order is looked at once more in the transaction that cancels it.** It stays when its parcel
+  left, somebody cancelled it, or another dispute was opened while Payments was asked.
+- **An order whose packing had begun carries the time it began**, so that its seller says what goes
+  back on sale. The stock of any other is free at once.
+- **The cancellation and the purchase limits it gives back are one transaction.** A pass that dies
+  before its commit leaves the order as it was, and the next one takes it again.
+- No order but the first is taken up after 30 seconds of a pass. The next pass goes on after the last
+  order this one took up, once its interval has passed, and begins with the first again once it has
+  reached the end. A worker that starts begins with the first.
+
+The host runs the job when `WORKER_NATIVE_JOBS` lists it. The worker composes it only where
+`LOST_DISPUTE_CANCELLATION_FROM` is set, and hands that time to the host; the host takes none that is
+not a UTC time as JavaScript writes it. The job asks nothing outside the databases. Besides the
+schedule's tables the roles need:
+
+- Ordering: SELECT on `ordering_order_payment_disputes`, `ordering_fulfillment_cancellation_inputs`,
+  `ordering_order_pages` and `ordering_order_line_pages`, SELECT and UPDATE on
+  `ordering_listing_purchase_limit_claims` and `ordering_listing_purchase_limit_usage`, and the event
+  store as above.
+- Payments: SELECT on `event_store_events`.
+
+`../lost-dispute-native-runner-parity.db.test.ts` runs it against the incumbent over copies of the
+deployed schemas and compares every row, every event and the counts of each pass.

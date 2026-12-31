@@ -82,21 +82,27 @@ async fn probe(data: Value) -> Option<Vec<String>> {
             "payment_deadline_payments_writer",
         )?),
     };
-    // The host names both once, before its first pass. The stand-in is on this machine.
-    let base = data.get("base")?.as_str()?;
-    if !base.starts_with("http://127.0.0.1:")
-        || !keep(Stripe::new(data.get("key")?.as_str()?, Some(base))?)
-        || !contexts::keep(payments.map(|payments| (FURTHER[0], payments)))
-    {
+    // The host names each once, before its first pass. The stand-in is on this machine. The job
+    // over lost disputes asks nobody else, and comes with the time it begins at.
+    let is_named = match data.get("from") {
+        Some(at) => from(at.as_str()?.to_owned()),
+        None => {
+            let base = data.get("base")?.as_str()?;
+            base.starts_with("http://127.0.0.1:")
+                && keep(Stripe::new(data.get("key")?.as_str()?, Some(base))?)
+        }
+    };
+    if !is_named || !contexts::keep(payments.map(|payments| (FURTHER[0], payments))) {
         return None;
     }
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
     let owner = data.get("owner")?.as_str()?;
     let mut receipts = Vec::new();
     for _ in 0..data.get("passes")?.as_u64()? {
-        receipts.push(told(
-            run_payment_deadlines(interval, target, control, owner).await,
-        ));
+        receipts.push(told(match data.get("from") {
+            Some(_) => run_lost_disputes(interval, target, control, owner).await,
+            None => run_payment_deadlines(interval, target, control, owner).await,
+        }));
     }
     Some(receipts)
 }
