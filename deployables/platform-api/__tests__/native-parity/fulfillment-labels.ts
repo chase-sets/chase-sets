@@ -856,7 +856,6 @@ const claimed: Caught = {
 /** An order is held, or cannot be looked at, once its purchase is stored. Then the carrier is not asked. */
 export async function overtaken(bench: Bench) {
   const { compare, databases, carriers } = bench;
-  // Only the native host ends a purchase whose order it could not look at.
   for (const [what, on, begins, ends, status, reason, word, later] of [
     [
       "a dispute that came after the purchase was stored",
@@ -874,8 +873,8 @@ export async function overtaken(bench: Bench) {
       (_: number, side: Side) => databases.on(side, context).query(`ALTER TABLE ${holds} RENAME TO parity_away`),
       () => databases.on("native", context).query(`ALTER TABLE parity_away RENAME TO ${holds}`),
       400,
-      null,
-      "on our side",
+      "failed-before-carrier",
+      "before it reached the carrier",
       "before it reached the carrier",
     ],
   ] as const) {
@@ -922,6 +921,25 @@ export async function overtaken(bench: Bench) {
       const now = asks();
       compare.note(`${name}, and a new purchase`, now === JSON.stringify(all) ? null : `asked ${now}`);
     }
+  }
+  // Where the commit fails nothing is stored, so the same request can be sent again.
+  for (const [name, request, acts] of [
+    ["a purchase whose commit fails", buy(bench, await ready(bench)), all],
+    ["a void whose commit fails", giveBack(bench, await sold(bench)), ["refund"]],
+  ] as const) {
+    looked(bench);
+    const drop = await trap(databases.on("native", context), true, {
+      table: operations,
+      kind: "CONSTRAINT",
+      on: `AFTER INSERT ON ${operations} DEFERRABLE INITIALLY DEFERRED`,
+      when: "NEW.status = 'reserved'",
+    });
+    const { text } = await compare.alone(name, "native", request, "front", 400);
+    await drop();
+    compare.note(name, text.includes("on our side") ? null : text);
+    await compare.alone(`${name}, again`, "native", request, "front", 200);
+    const asked = JSON.stringify(carriers!.native.asked().map(({ act }) => act));
+    compare.note(name, asked === JSON.stringify(acts) ? null : `asked ${asked}`);
   }
 }
 
