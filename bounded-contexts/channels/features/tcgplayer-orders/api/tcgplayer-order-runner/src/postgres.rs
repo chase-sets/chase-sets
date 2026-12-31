@@ -15,8 +15,11 @@ use chase_sets_channels_observation_retry_runner::{
     },
 };
 use chase_sets_inventory_channel_sale_recorder::{
-    Command,
-    postgres::{Outcome as Recorded, record as record_in_inventory, stock_count},
+    Cancellation, Command,
+    postgres::{
+        Outcome as Recorded, cancel as cancel_in_inventory, record as record_in_inventory,
+        stock_count,
+    },
 };
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
@@ -138,6 +141,20 @@ pub(crate) const FAILED: &str =
 pub(crate) const OTHERS: &str = "SELECT pull_id,sequence::text,record,line_outcomes,sale_started FROM channel_order_observations
      WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3 AND provider_event_id<>$4
      ORDER BY (pull_id=$5) DESC NULLS LAST,channel_order_observations.sequence DESC LIMIT $6";
+/// `readCancellation`: whether any read of the order says it was cancelled, whether one
+/// that does was interpreted before, and each line any of them began recording.
+pub(crate) const CANCELLATION: &str = r#"WITH reads AS (
+       SELECT record->'cancelled'='true'::jsonb AS cancelled,
+         line_outcomes @> '[{"reason":"tcgplayer-order-cancelled"}]' AS told,
+         CASE WHEN sale_started<>'[]'::jsonb THEN record->'lines' END AS lines,sale_started
+       FROM channel_order_observations WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3
+         AND (record->'cancelled'='true'::jsonb OR sale_started<>'[]'::jsonb))
+     SELECT COALESCE(bool_or(cancelled),false) AS cancelled,COALESCE(bool_or(told),false) AS told,
+       (SELECT COALESCE(jsonb_agg(begun.line),'[]') FROM (
+          SELECT DISTINCT ON (identity) line FROM reads,jsonb_array_elements_text(sale_started) AS identity,
+            jsonb_array_elements(lines) AS line
+          WHERE identity::jsonb=jsonb_build_array(line->'productId',line->'skuId') ORDER BY identity) AS begun) AS started
+     FROM reads"#;
 /// `readRow` of the sale absorption, of what an order needs.
 pub(crate) const CUTOFF: &str =
     "SELECT absorb_from,interval_from,snapshot_captured_at,revision::text
@@ -696,6 +713,9 @@ struct Plan<'v> {
     whole: Whole,
     /// What a superseded read already says, which it goes on saying.
     kept: Option<Vec<Value>>,
+    /// The keys of the sales begun before the first read that says the order was
+    /// cancelled, which this one is. Inventory is told of them first.
+    withdrawn: Vec<Value>,
     lines: Vec<Planned<'v>>,
     /// The issues the seller answered, which do not open again.
     answered: Vec<String>,
@@ -720,6 +740,8 @@ struct Selling<'v> {
     started: bool,
     /// That attempt also kept where it sent it.
     sent: bool,
+    /// A read of the order says it was cancelled, though perhaps not this one.
+    cancelled: bool,
 }
 
 impl<'v> Plan<'v> {
@@ -752,6 +774,7 @@ impl<'v> Plan<'v> {
             });
         }
         let absorbed = allowed.map(|allowed| if asked { Absorbed::Sale } else { allowed });
+        let (cancelled, begun) = cancellation(handler, scope, order).await?;
         let sold_at = time::iso(order.sold).ok_or(Error::State)?;
         let sale = |(at, line)| {
             let named = !ambiguous(&order.lines, at);
@@ -844,6 +867,7 @@ impl<'v> Plan<'v> {
                             stock,
                             started,
                             sent: sent.is_some(),
+                            cancelled,
                         }),
                     }
                 }
@@ -852,6 +876,7 @@ impl<'v> Plan<'v> {
         Ok(Self {
             whole,
             kept,
+            withdrawn: begun,
             lines,
             answered,
             asked,
@@ -891,6 +916,32 @@ async fn history(
     });
     let others = others.collect::<Result<Vec<_>, Error>>()?;
     Ok(Rule::of(order, read.sequence, &others))
+}
+
+/// Whether any read of the order says it was cancelled and, for the first one that does,
+/// the keys of the sales begun before it. Inventory was told of those once such a read is
+/// settled, and hears of a later sale as it is made.
+async fn cancellation(
+    handler: &Handler<'_>,
+    scope: &Scope<'_>,
+    order: &Order<'_>,
+) -> Result<(bool, Vec<Value>), Error> {
+    let values: [&(dyn ToSql + Sync); 3] = [&scope.account, &scope.connection, &order.number];
+    let found = rows(handler, CANCELLATION, &values).await?;
+    let found = found.first().ok_or(Error::State)?;
+    let (cancelled, told): (bool, bool) = (get(found, 0)?, get(found, 1)?);
+    if !order.cancelled || told {
+        return Ok((cancelled, Vec::new()));
+    }
+    let begun = list(found, 2)?;
+    let key = |line: &Value| {
+        let part = |name: &str| line[name].as_str().ok_or(Error::State);
+        let (product, sku) = (part("productId")?, part("skuId")?);
+        let (account, connection) = (scope.account, scope.connection);
+        Ok(sale::key(account, connection, order.number, product, sku))
+    };
+    let keys = begun.iter().map(key).collect::<Result<_, Error>>()?;
+    Ok((cancelled, keys))
 }
 
 /// What the connection's cutoff allows the order to record.
@@ -942,8 +993,15 @@ enum Sold {
     Unsure,
 }
 
-/// Records what the plan sells, line by line, and returns what the order says in
-/// the end. None when the pass had no time for all of it.
+/// Tells Inventory that TCGplayer cancelled the order of a sale. A sale it never recorded
+/// is none to it, and telling it again changes nothing.
+async fn withdraw(steps: &mut Steps<'_>, account: &str, key: &Value) -> Result<(), Error> {
+    let cancellation = Cancellation::read(account, key.clone()).ok_or(Error::Handler)?;
+    Ok(cancel_in_inventory(steps, &cancellation).await?)
+}
+
+/// Tells Inventory what was cancelled, records what the plan sells, line by line, and
+/// returns what the order says in the end. None when the pass had no time for all of it.
 async fn carry_out(
     steps: &mut Steps<'_>,
     claim: &Claim<'_>,
@@ -954,11 +1012,19 @@ async fn carry_out(
     let Plan {
         mut whole,
         kept,
+        withdrawn,
         lines,
         answered,
         asked,
         backdated,
     } = plan;
+    // Before anything says the read is done, so a stop in between only tells it again.
+    for key in &withdrawn {
+        if steps.elapsed() >= RECORDING {
+            return Ok(None);
+        }
+        withdraw(steps, claim.account, key).await?;
+    }
     let late = backdated.then_some(BACKDATED);
     let mut said = Vec::with_capacity(lines.len());
     for line in lines {
@@ -1083,6 +1149,10 @@ impl Selling<'_> {
             Recorded::Committed(sale) => js::stringify(&sale),
             Recorded::Conflict => return Ok(Sold::Refused),
         };
+        // An earlier read of the order can be the last to finish.
+        if self.cancelled {
+            withdraw(steps, claim.account, &sale.key).await?;
+        }
         steps
             .settle(CHANNELS, async |handler: &mut Handler<'_>| {
                 claim.fence(handler).await?;

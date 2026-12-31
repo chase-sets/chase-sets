@@ -284,7 +284,7 @@ fn the_rules_are_the_incumbent_text() {
             "    case \"DispatchShipment\":",
             0x439c_33ef_2e25_8bcc,
         ),
-        (ORDER_GROUPS, "", "", 0xab2a_3f50_79b3_d2e4),
+        (ORDER_GROUPS, "", "", 0xd3ca_5c8a_07a5_cc12),
         (
             TYPED_IDS,
             "export function parseShipmentId(",
@@ -375,6 +375,23 @@ fn a_fact_passes_its_closed_schema_on_its_anchors_stream() {
             Some(Stop::Poison),
             "{kind} {change}"
         );
+    }
+}
+
+#[test]
+fn a_member_leaves_for_every_reason_the_contract_names() {
+    let named = ORDER_GROUPS
+        .split_once("export const memberRemovalReasons = [")
+        .and_then(|(_, rest)| rest.split_once("] as const;"))
+        .unwrap()
+        .0;
+    let reasons: Vec<_> = named.split('"').skip(1).step_by(2).collect();
+    assert_eq!(reasons.len(), 9);
+    for reason in reasons {
+        for kind in [MEMBER_REMOVED, DISSOLVED] {
+            let left = ordered(3, kind, with(payload(kind, 3), json!({ "reason": reason })));
+            assert!(Decoded::of(&left).is_ok(), "{kind} {reason}");
+        }
     }
 }
 
