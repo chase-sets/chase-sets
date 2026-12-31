@@ -1532,7 +1532,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPORT_ROUTES,
             "function visitorReporterKey(",
             "\nexport function createMarketplaceReportRoutes(",
-            0x743d_1ef0_184b_6532,
+            0x5af3_403a_906c_a938,
         ),
         (
             REPORT_ROUTES,
