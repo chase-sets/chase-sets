@@ -156,6 +156,22 @@ export type SourceObservationPokemonCardNormalized = JsonObject &
     externalCatalogItemReferences?: readonly SourceObservationExternalCatalogItemReference[];
   }>;
 
+export type SourceObservationSealedProductForm =
+  | "booster-pack"
+  | "booster-box"
+  | "elite-trainer-box"
+  | "bundle"
+  | "tin"
+  | "commander-deck"
+  | "theme-deck"
+  | "starter-deck"
+  | "starter-kit"
+  | "gift-set"
+  | "trove"
+  /** Only on stored observations: imports now say which deck it is, or "sealed-product". */
+  | "deck"
+  | "sealed-product";
+
 export type SourceObservationPokemonSealedProductNormalized = JsonObject &
   SourceObservationNormalizedBase &
   Readonly<{
@@ -166,14 +182,7 @@ export type SourceObservationPokemonSealedProductNormalized = JsonObject &
     setId: string | null;
     setCode: string | null;
     setName: string;
-    sealedProductForm:
-      | "booster-pack"
-      | "booster-box"
-      | "elite-trainer-box"
-      | "bundle"
-      | "tin"
-      | "deck"
-      | "sealed-product";
+    sealedProductForm: SourceObservationSealedProductForm;
     packCount: number;
     releaseDate: string | null;
     releaseYear: number | null;
@@ -255,7 +264,7 @@ export type SourceObservationMagicSealedProductNormalized = JsonObject &
     setCode: string;
     setName: string;
     setId: string | null;
-    sealedProductForm: "booster-pack" | "booster-box" | "bundle" | "deck" | "sealed-product";
+    sealedProductForm: SourceObservationSealedProductForm;
     packCount: number;
     releaseDate: string | null;
     releaseYear: number | null;
@@ -315,7 +324,7 @@ export type SourceObservationYugiohSealedProductNormalized = JsonObject &
     name: string;
     setCode: string | null;
     setName: string | null;
-    sealedProductForm: "booster-pack" | "booster-box" | "deck" | "tin" | "sealed-product";
+    sealedProductForm: SourceObservationSealedProductForm;
     releaseDate: string | null;
     productLineName: "Yu-Gi-Oh!";
     barcode: string | null;
@@ -395,7 +404,7 @@ export type SourceObservationOnePieceSealedProductNormalized = JsonObject &
     setId: string | null;
     setCode: string | null;
     setName: string | null;
-    sealedProductForm: "booster-pack" | "booster-box" | "starter-deck" | "deck" | "sealed-product";
+    sealedProductForm: SourceObservationSealedProductForm;
     releaseDate: string | null;
     releaseYear: number | null;
     productLineName: "One Piece Card Game";
@@ -460,14 +469,7 @@ export type SourceObservationLorcanaSealedProductNormalized = JsonObject &
     setId: string | null;
     setCode: string | null;
     setName: string | null;
-    sealedProductForm:
-      | "booster-pack"
-      | "booster-box"
-      | "starter-deck"
-      | "gift-set"
-      | "trove"
-      | "deck"
-      | "sealed-product";
+    sealedProductForm: SourceObservationSealedProductForm;
     releaseDate: string | null;
     releaseYear: number | null;
     productLineName: "Disney Lorcana";
