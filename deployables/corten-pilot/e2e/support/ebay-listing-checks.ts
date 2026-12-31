@@ -496,7 +496,7 @@ export function registerEbayListingCheckTests() {
       card("110002", "Muk 13/62 PSA 10", false),
       card("110003", "Ponyta 60/102 PSA 9", false),
     ];
-    const api = createServer(async (req, res) => {
+    const api = createServer((req, res) => {
       const json = (body: unknown) => {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(body));
@@ -515,13 +515,17 @@ export function registerEbayListingCheckTests() {
         res.writeHead(404).end();
         return;
       }
-      if (req.method === "POST") {
-        let body = "";
-        for await (const chunk of req) body += chunk;
+      const answer = () => {
+        const asked = cards.map((one) => (writes.length && !one.listOld ? { ...one, status: "waiting" } : one));
+        json({ enabled: true, total: 3, page: 1, pages: 1, unsaved: [], cards: asked });
+      };
+      if (req.method !== "POST") return answer();
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
         writes.push(JSON.parse(body));
-      }
-      const asked = cards.map((one) => (writes.length && !one.listOld ? { ...one, status: "waiting" } : one));
-      return json({ enabled: true, total: 3, page: 1, pages: 1, unsaved: [], cards: asked });
+        answer();
+      });
     });
     await withLocalMarketplace(page, api, async (origin) => {
       const fits = async () =>
