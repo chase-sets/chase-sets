@@ -11,13 +11,13 @@ use crate::{
     operator::Operator,
     page, payouts,
     policies::{self, Policy},
-    prepaid, readiness, reconciliation, status, wallet,
+    prepaid, readiness, reconciliation, status, support_holds, wallet,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page,
     Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce, job_events,
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Pool, now, room::changes_only_databases};
 use chase_sets_policy_documents::{self as documents, reads};
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -40,6 +40,9 @@ const JOB: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}";
 const JOB_EVENTS: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}/events";
 const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
 const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
+const SUPPORT_HOLDS: &str = "/api/settlement/accounts/{accountId}/support-holds";
+const RELEASE: &str =
+    "/api/settlement/accounts/{accountId}/support-holds/{supportRequestId}/release";
 const ADJUSTMENTS: &str = "/api/settlement/wallet-adjustments";
 const ADJUSTMENT: &str = "/api/settlement/wallet-adjustments/{adjustmentId}";
 const REPORT: &str = "/api/settlement/wallet-adjustments/reconciliation";
@@ -113,13 +116,24 @@ const fn reconcile(path: &'static str) -> Rule {
     change(Method::POST, path, RECONCILE)
 }
 
-const fn decide(method: Method) -> Rule {
+const fn decide(method: Method, path: &'static str) -> Rule {
     Rule {
         method,
-        path: HOLD,
+        path,
         access: Access::Permission(HOLDS),
         refusals: UNSAID,
         waits: Waits::None,
+    }
+}
+
+/// Of holds, which two permissions open.
+const fn of_holds(path: &'static str) -> Rule {
+    Rule {
+        method: Method::GET,
+        path,
+        access: Access::SignedIn,
+        refusals: UNSAID,
+        waits: Waits::All,
     }
 }
 
@@ -143,7 +157,7 @@ const fn of_adjustments(path: &'static str) -> Rule {
 fn own_permission(path: &str) -> Option<&'static str> {
     match path {
         UNFINISHED | RUNS | JOB | JOB_EVENTS => Some(RECONCILE),
-        HOLD => Some(HOLDS),
+        HOLD | SUPPORT_HOLDS => Some(HOLDS),
         _ => None,
     }
 }
@@ -182,15 +196,11 @@ pub static CONTEXT: Context = Context {
             read(JOB, Access::SignedIn, Waits::All),
             read(JOB_EVENTS, Access::SignedIn, Waits::All),
             read(KEYS, Access::Permission(RECONCILE), PAYOUT_PAGES),
-            Rule {
-                method: Method::GET,
-                path: HOLD,
-                access: Access::SignedIn,
-                refusals: UNSAID,
-                waits: Waits::All,
-            },
-            decide(Method::POST),
-            decide(Method::DELETE),
+            of_holds(HOLD),
+            decide(Method::POST, HOLD),
+            decide(Method::DELETE, HOLD),
+            of_holds(SUPPORT_HOLDS),
+            decide(Method::POST, RELEASE),
             of_adjustments(ADJUSTMENTS),
             of_adjustments(ADJUSTMENT),
             of_adjustments(REPORT),
@@ -241,19 +251,24 @@ pub static CONTEXT: Context = Context {
             "settlement-support-hold-lifecycle-projection": "platform-operations" "v1";
         },
     },
-    reads: &[],
+    reads: &[IDENTITY],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
+/// The accounts an operator belongs to are in its database.
+const IDENTITY: &str = "identity";
+
 struct Routes {
     settlement: Pool,
+    identity: Pool,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             settlement: hosted.database(NAME),
+            identity: hosted.database(IDENTITY),
         }
     }
 
@@ -327,6 +342,9 @@ impl Routes {
                 operations::keys(&mut pool.session().await?, of, limit).await?
             }
             HOLD => holds::read(&mut pool.session().await?, given("accountId")).await?,
+            SUPPORT_HOLDS => {
+                support_holds::all(&mut pool.session().await?, given("accountId")).await?
+            }
             ADJUSTMENTS => {
                 let asked = Asked::among_all(query)?;
                 adjustments::all(&mut pool.session().await?, &asked).await?
@@ -395,7 +413,7 @@ impl Routes {
     /// What an operator does about payouts, about accounts that owe money, and about facts that wait to be
     /// applied to a wallet.
     async fn operate(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
-        let operator = Operator::of(&call, self.settlement.clone())?;
+        let operator = Operator::of(&call, self.settlement.clone(), self.identity.clone())?;
         if matches!(rule.path, SET_ASIDE | PUT_BACK) {
             let reason = kept::reason(call.body).await?;
             let event = call.params.get("eventId");
@@ -415,6 +433,13 @@ impl Routes {
                 };
                 let account = call.params.get("accountId");
                 operator.hold(account, decision, &body).await
+            }
+            RELEASE => {
+                let (account, request) = (
+                    call.params.get("accountId"),
+                    call.params.get("supportRequestId"),
+                );
+                operator.release_support_hold(account, request, &body).await
             }
             RUN => {
                 let limit = jobs::limit(&body)
@@ -438,7 +463,7 @@ impl Routes {
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Stop> {
-        let adjuster = Adjuster::of(&call, self.settlement.clone())?;
+        let adjuster = Adjuster::of(&call, self.settlement.clone(), self.identity.clone())?;
         if matches!(rule.path, ADJUSTMENTS | APPROVE | REVERSE) {
             adjuster.step_up(acting.as_ref()).await?;
         }
@@ -492,6 +517,9 @@ impl Answers for Routes {
         acting: Option<Acting>,
     ) -> Answering {
         Box::pin(async move {
+            if rule.method != Method::GET {
+                changes_only_databases();
+            }
             let policy = match rule.path {
                 CLEARANCES | CLEARANCE => Some(Policy::Clearance),
                 BOUNDS | BOUND => Some(Policy::Bounds),
@@ -530,7 +558,7 @@ mod tests {
         query: &str,
         permissions: &[&'static str],
     ) -> Result<Answer, Failed> {
-        let body = r#"{"maximumAmount":"5","reason":"No.","targetAccountId":"acc_1","direction":"credit","amount":"5","reasonCode":"goodwill-cash-credit"}"#;
+        let body = r#"{"holdVersion":1,"maximumAmount":"5","reason":"No.","targetAccountId":"acc_1","direction":"credit","amount":"5","reasonCode":"goodwill-cash-credit"}"#;
         asked(rule, path, query, permissions, body).await
     }
 
@@ -549,7 +577,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            HashMap::from([(NAME, pool.clone()), (IDENTITY, pool.clone())]),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -578,7 +606,8 @@ mod tests {
     /// The path of a rule with ids its handler takes.
     fn filled(rule: &Rule) -> String {
         rule.path
-            .replace("{accountId}", "acc_1")
+            .replace("{accountId}", "acc_2")
+            .replace("{supportRequestId}", "sup_1")
             .replace("{adjustmentId}", "wad_1")
             .replace("{reference}", "WAD-1")
             .replace("{jobId}", "job_1")
@@ -592,7 +621,10 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let told = answered(rule, &filled(rule), "", &[EVERY_ACCOUNT]).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            assert!(told.is_err(), "{}", rule.path);
+            // Whose accounts an operator decides about is asked first, and nobody can say here.
+            let is_unread = |told: Answer| told.status == StatusCode::SERVICE_UNAVAILABLE;
+            let decides = rule.path == HOLD && rule.method != Method::GET;
+            assert_eq!(told.is_ok_and(is_unread), decides, "{}", rule.path);
         }
     }
 
@@ -644,6 +676,7 @@ mod tests {
                 (JOB, "payouts.reconcile"),
                 (JOB_EVENTS, "payouts.reconcile"),
                 (HOLD, "payout-review-holds.manage"),
+                (SUPPORT_HOLDS, "payout-review-holds.manage"),
             ]
         );
     }

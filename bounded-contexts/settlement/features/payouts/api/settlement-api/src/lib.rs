@@ -61,6 +61,7 @@ mod holds;
 mod incumbent_tests;
 mod jobs;
 mod kept;
+mod memberships;
 mod operations;
 mod operator;
 mod page;
@@ -74,6 +75,7 @@ mod rules;
 mod seller;
 mod signals;
 mod status;
+mod support_holds;
 mod wallet;
 
 pub use routes::CONTEXT;

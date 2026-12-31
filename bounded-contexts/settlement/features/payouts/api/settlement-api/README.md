@@ -1,7 +1,7 @@
 # Settlement API
 
-Twenty-five reads of wallets, payouts and payout setup under `/api/settlement`, the two policies
-behind them with four changes, the five requests that adjust a wallet, and six more things operators
+Twenty-six reads of wallets, payouts and payout setup under `/api/settlement`, the two policies
+behind them with four changes, the five requests that adjust a wallet, and seven more things operators
 do about wallets and payouts, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
@@ -34,6 +34,8 @@ tables and write the same events, so requests may be split between them. Nothing
 | `GET /payouts/provider-idempotency`                        | `operations.rs`     |
 | `GET /accounts/{accountId}/payout-review-hold`             | `holds.rs`          |
 | `POST` and `DELETE /accounts/{accountId}/payout-review-hold` | `holds.rs`        |
+| `GET /accounts/{accountId}/support-holds`                  | `support_holds.rs`  |
+| `POST /accounts/{accountId}/support-holds/{supportRequestId}/release` | `support_holds.rs` |
 | `GET /wallet-adjustments`                                  | `adjustments.rs`    |
 | `GET /wallet-adjustments/{adjustmentId}`                   | `adjustments.rs`    |
 | `GET /wallet-adjustments/reconciliation`                   | `reconciliation.rs` |
@@ -69,8 +71,6 @@ The host relays every other request under `/api/settlement`: the other changes, 
    streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 4. `/wallet/staging-proof-credits/{accountId}` is for staging only.
 5. `/wallet/prepaid/attention` also reads what waits for a person in Payments.
-6. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
-   workbench and nothing else.
 
 ## Who may read what
 
@@ -81,22 +81,27 @@ The host relays every other request under `/api/settlement`: the other changes, 
    payouts, jobs and keys of their own account. One account's added funds, kept facts and collections
    need `payouts.reconcile`, whichever account they are of. So does a run, which looks at the payouts of
    the account its operator is signed in to.
-3. A review hold is read with `payout-review-holds.manage` or `payouts.platform.view`, and changed with
-   the first.
+3. A review hold and what holds an account's sales are read with `payout-review-holds.manage` or
+   `payouts.platform.view`. Changing the first and releasing one of the others need
+   `payout-review-holds.manage`.
 4. Every read under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account. A
    preview and a request need `wallet-adjustments.create`, an approval and a rejection
    `wallet-adjustments.approve`, and a reversal `wallet-adjustments.reverse`. Whoever requests,
    approves or asks for a reversal has to have signed in as lately as the controls policy says, 15
    minutes at launch, or is answered 401 `step_up_required`. An agent never signed in.
-5. A policy is read with `payouts.platform.view` and changed with `payouts.manage`.
-6. The provider's codes and words are for operators. An account reads why a payout failed in
+5. Nobody decides about their own money, whichever account they are signed in to: not a review hold on an
+   account they belong to, a hold on a sale such an account is part of, or an adjustment of its wallet. While it
+   cannot be told which accounts those are, the answer is 503 `operator_accounts_unavailable` and nothing is
+   stored.
+6. A policy is read with `payouts.platform.view` and changed with `payouts.manage`.
+7. The provider's codes and words are for operators. An account reads why a payout failed in
    Settlement's own words (`seller.rs`), and no description of an adjustment or of a payout that
    came back.
 
 ## Database access
 
-The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In it its login needs
-`SELECT` on:
+The host reads `DATABASE_URL_SETTLEMENT` and `DATABASE_URL_IDENTITY`, besides what every context needs. In the
+first its login needs `SELECT` on:
 
 1. `settlement_wallet_pages`, `settlement_ledger_entry_pages`, `settlement_wallet_adjustment_pages`,
    `settlement_wallet_spend_holds`, `settlement_support_holds`, `settlement_support_hold_releases` and
@@ -109,6 +114,10 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
    review holds and for money added by card.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+In `DATABASE_URL_IDENTITY` it needs `SELECT` on `identity_user_memberships`, `event_store_events`,
+`event_projection_group_generations`, `event_projection_blocked_streams`, `event_projection_recovery_markers`,
+`event_subscription_checkpoints` and `event_subscription_applications`, for the accounts an operator belongs to.
 
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
 `event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence
@@ -181,9 +190,24 @@ Of a review hold:
 2. The hold's own events decide, not a page. Holding an account that is held, or releasing one that is
    released, stores nothing and answers `noop`, so a request may be sent again. The first release of an
    account nobody has decided about is stored.
-3. When somebody else decided first it is decided anew on what they left, up to four times, and is 400 then.
-4. A body that is no JSON asks for nothing, and one with half of a surrogate pair counts as such here. A
+3. On an account the operator belongs to it is 403 `authorization_forbidden`, also where it would store nothing.
+4. When somebody else decided first it is decided anew on what they left, up to four times, and is 400 then.
+5. A body that is no JSON asks for nothing, and one with half of a surrogate pair counts as such here. A
    database that fails is 500, where the TypeScript answers 400.
+
+Of a hold on a sale:
+
+1. The list has what holds an account's sales now, longest first: at most 100, and how many there are in all.
+   `releasable` is true for a fraud warning, a lost dispute and a support request that closed. Everything else
+   ends its own hold.
+2. A release names the version of the hold the operator saw, and says why in 1 to 500 characters. A hold that
+   changed since is 409 `hold_changed`, one that ended 409 `hold_ended`, and one whose dispute, review or
+   request still runs 409 `hold_in_progress`. A hold on a sale of an account the operator belongs to is 403.
+3. It moves no money, and ends no later version of the hold: when the dispute or the request moves on, the sale
+   is held again.
+4. Sent twice, the second is answered `already-released` and stores nothing. When somebody else was first it is
+   decided anew, up to four times, and is 409 `conflict` then. One with half of a surrogate pair counts as no
+   body.
 
 Of a run:
 
@@ -214,7 +238,7 @@ Of a change to a wallet:
 1. The id of an adjustment is made from who asks, for what, and the `Idempotency-Key` where there is one.
    So the same request again is the same adjustment and is answered 201 with how it stands now. Its ledger
    entry has an id made from that one, and no wallet takes two entries of one id.
-2. Who approves is who is signed in, never who asked for it and never somebody whose own account it is. A
+2. Who approves is who is signed in, never who asked for it and never somebody who belongs to the account. A
    body that names an approver is 400 `approver_not_accepted`, for a request and a reversal too.
 3. An amount at or over the threshold of its direction, a debit that leaves the account owing money, and
    every reversal need two people, each with a request of their own. After the first the adjustment is still
@@ -230,7 +254,10 @@ Of a change to a wallet:
    balance that was seen are for what is new. They do not stop a request that was made before or a rejection.
    What an account and an operator used is counted from the events, in the transaction that stores the
    request, and requests of the same account or operator take turns.
-8. A refusal of what was asked is 400, and of what cannot be done now 409, both with the reason. A body that
+8. On an account the operator belongs to, a request and a reversal are 409 `self_benefiting_blocked`, and an
+   approval or a rejection 409 `approver_account_blocked`. The halt answers first, and so does a request that was
+   made before. Whoever asked for an adjustment is refused its rejection as such.
+9. A refusal of what was asked is 400, and of what cannot be done now 409, both with the reason. A body that
    is no JSON is read as an empty one, and so is one with half of a surrogate pair, which the TypeScript
    takes. A database that fails is 500, where the TypeScript answers 409 with the words of the error; only
    a zero in a text is 409 here as well.
