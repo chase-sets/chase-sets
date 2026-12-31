@@ -973,7 +973,11 @@ mod tests {
             );
         }
         // An order whose time nobody can read fails as it is read, before there is an item.
-        let timeless = row(json!({"order_id": "ord_1", "payment_deadline_at": "infinity"}));
+        let timeless = row(json!({
+            "order_id": "ord_1",
+            "display_reference": "ORD-1",
+            "payment_deadline_at": "infinity",
+        }));
         let lost = late(&timeless, &now).err().unwrap();
         assert_eq!(lost.reason, "source unavailable");
     }
