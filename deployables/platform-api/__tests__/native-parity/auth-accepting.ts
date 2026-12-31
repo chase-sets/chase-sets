@@ -189,7 +189,7 @@ export async function accepting(bench: Bench) {
   }
 
   const waited = await invite(bench);
-  await admitted(bench, waited.email, 98);
+  await admitted(bench, waited.email, 93);
   await lets(bench, "whom the waitlist let in too", by(waited, password()));
   await founders(bench, "whom the waitlist let in too", waited.email, 1);
   for (const [n, role] of ["owner", "manager", "fulfillment"].entries())
