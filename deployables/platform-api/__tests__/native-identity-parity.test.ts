@@ -12,6 +12,7 @@ const reports = () => import("./native-parity/identity-reports");
 const memberships = () => import("./native-parity/identity-memberships");
 const commands = () => import("./native-parity/identity-commands");
 const plain = () => import("./native-parity/identity-plain");
+const programs = () => import("./native-parity/identity-keys");
 const closure = () => import("./native-parity/identity-closure");
 
 describeParity(
@@ -85,6 +86,13 @@ describeParity(
     "the last owner without a key": async () => (await plain()).kept,
     "consents without a key": async () => (await plain()).taken,
     "every caller on changes without a key": async () => (await plain()).askers,
+    "a key that is asked for with a key": async () => (await programs()).made,
+    "a key that is not made": async () => (await programs()).refused,
+    "a key that is made without a key": async () => (await programs()).plain,
+    "every caller on keys": async () => (await programs()).callers,
+    "a key or its receipt that is damaged": async () => (await programs()).damaged,
+    "keys that somebody holds up": async () => (await programs()).heldUp,
+    "hosts that die with a key": async () => (await programs()).died,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await attempts()).races,
@@ -95,5 +103,6 @@ describeParity(
     "many changes of members at once": async () => (await memberships()).rush,
     "many commands at once": async () => (await commands()).thronged,
     "many changes without a key at once": async () => (await plain()).flocked,
+    "many keys at once": async () => (await programs()).crowds,
   },
 );

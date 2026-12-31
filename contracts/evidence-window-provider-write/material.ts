@@ -170,6 +170,8 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
         "description",
         "statement_descriptor_suffix",
         "transfer_group",
+        "allowed_payment_method_types[0]",
+        "allowed_payment_method_types[1]",
         "payment_method_options[card][request_three_d_secure]",
         ...metadata([...baseMetadata, ...riskMetadata, ...savedMetadata, "funds_strategy", "transfer_group"]),
       );
@@ -327,7 +329,7 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
     if (name === "allowed_payment_method_types[0]" && !["card", "us_bank_account"].includes(value)) refuse();
     if (
       name === "allowed_payment_method_types[1]" &&
-      binding.writerKind === "payment-checkout" &&
+      (binding.writerKind === "payment-checkout" || binding.writerKind === "payment-saved") &&
       (value !== "link" || fields.get("allowed_payment_method_types[0]") !== "card")
     )
       refuse();

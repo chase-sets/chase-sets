@@ -2054,6 +2054,76 @@ describe("a native job's runner", () => {
     }
   });
 
+  it("lets the jobs that are due wait at the host together, and asks no pool while they do", async () => {
+    if (process.platform === "win32") return;
+    const { root } = await scratch();
+    const events: string[] = [];
+    const answers = new Map<string, (reply: string) => void>();
+    const names = [PUBLICATION, RESTORES, "marketplace.review-window-sweep"] as const;
+    const runners = await Promise.all(
+      names.map(async (name, index) => {
+        const socket = join(root, `job-${index}.sock`);
+        await listen(socket, () => {
+          events.push(`asked ${index}`);
+          return new Promise<string>((resolve) => answers.set(name, resolve));
+        });
+        const query = async () => {
+          events.push(`pool ${index}`);
+          return { rows: [] as unknown[] };
+        };
+        return createNativeJobDispatch(name, {
+          host: {
+            build,
+            databases: databasesOf([{ name, intervalMs: 60_000 }]),
+            jobs: { [name]: { socket, intervalMs: 60_000 } },
+          },
+          control: { query } as never,
+          admission: admitted as never,
+          logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        }).runner;
+      }),
+    );
+    const acquired: string[] = [];
+    const errors: unknown[] = [];
+    let due: readonly string[] = [names[2], names[0], names[1]];
+    const loop = createWorkerRunnerLoop({
+      workerId: "worker-a",
+      controlPlane: {
+        acquireLease: async ({ leaseName, ownerId }: { leaseName: string; ownerId: string }) => {
+          acquired.push(leaseName);
+          return { leaseName, ownerId, fencingToken: "1", expiresAt: new Date(Date.now() + 60_000).toISOString() };
+        },
+        renewLease: async () => true,
+        releaseLease: async () => undefined,
+        recordRunnerStatus: async () => undefined,
+      } as never,
+      runners,
+      maxConcurrentRunners: runners.length,
+      leaseTtlMs: 60_000,
+      leaseRenewIntervalMs: 60_000,
+      pollIntervalMs: 5,
+      dueRunners: async () => due,
+      onError: (error) => errors.push(error),
+    });
+    try {
+      loop.start();
+      await vi.waitFor(() => expect(answers.size).toBe(3), 5_000);
+      // Each has asked its pools before the next one begins to.
+      expect(events.filter((event) => event.startsWith("pool"))).toEqual(["pool 2", "pool 0", "pool 1"]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(events).toHaveLength(6);
+      expect(acquired).toEqual([names[2], names[0], names[1]].map((name) => `native-job:${name}`));
+      due = [];
+      answers.get(names[0])!("ran 1 1 1\n");
+      await vi.waitFor(() => expect(loop.status().activeRunnerCount).toBe(2), 5_000);
+    } finally {
+      await loop.stop();
+    }
+    // Neither waited for its answer once the worker stopped, and that is no failure of theirs.
+    expect(loop.status().activeRunnerCount).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   it("takes the host for a frequent job only while its own pool finds work waiting", async () => {
     if (process.platform === "win32") return;
     const { root } = await scratch();
@@ -2949,10 +3019,17 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain('createRunnerGroup("dispatch",jobRunners.dispatch,');
     expect(flat).toContain('createRunnerGroup("scheduled",jobRunners.scheduled,');
     expect(flat.match(/\bjobComposition\b/gu)).toHaveLength(3);
-    // One slot for each of the host's admissions, so a long pass holds back no short job.
+    // Those that take turns with the projections wait for theirs together at a host with a schedule,
+    // and in one slot of this worker without one.
     expect(flat).toContain(
-      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
+      "constturnTakingJobRunners=nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName));",
     );
+    expect(flat).toContain(
+      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,turnTakingJobRunners,nativeSchedule?turnTakingJobRunners.length:1,undefined,undefined,nativeSchedule?dueJobs:undefined,),",
+    );
+    expect(flat).toContain("constreadDueJobs=createDueScheduledRunnersRead(pools.control,config.workerId,");
+    expect(flat).toContain("dueRunners:group.dueRunners,");
+    // One slot for the admission of the long ones, so a long pass holds back no short job.
     expect(flat).toContain(
       "createRunnerGroup(APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
     );

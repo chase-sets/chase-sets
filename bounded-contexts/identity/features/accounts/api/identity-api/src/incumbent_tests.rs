@@ -57,6 +57,11 @@ const HUB_RUNTIME: &str = include_str!("../../../../access-hub/api/runtime.ts");
 const HUB_QUERIES: &str = include_str!("../../../../access-hub/read-model/queries.ts");
 const CAPABILITY_ROUTES: &str = include_str!("../../../../account-capabilities/api/route.ts");
 const KEY_ROUTES: &str = include_str!("../../../../api-keys/api/route.ts");
+const KEY_STORE: &str = include_str!("../../../../api-keys/api/secret-store.ts");
+const KEY_ADAPTERS: &str = include_str!("../../../../api-keys/api/secret-adapters.ts");
+const DIGESTS: &str = include_str!("../../../../../support/runtime-support/secret-digests.ts");
+const KEY_DOMAIN: &str = include_str!("../../../../api-keys/domain/domain.ts");
+const TABLES: &str = include_str!("../../../../../support/runtime-support/schema.ts");
 const KEY_QUERIES: &str = include_str!("../../../../api-keys/read-model/queries.ts");
 const KEY_SCHEMA: &str = include_str!("../../../../api-keys/read-model/schema.ts");
 const CONSENT_ROUTES: &str = include_str!("../../../../consents/api/route.ts");
@@ -80,7 +85,6 @@ const INVITATION_ROUTES: &str = include_str!("../../../../invitations/api/route.
 const INVITATION_RUNTIME: &str = include_str!("../../../../invitations/api/runtime.ts");
 const INVITATION_DOMAIN: &str = include_str!("../../../../invitations/domain/domain.ts");
 const ACCEPTANCE: &str = include_str!("../../../../invitations/api/acceptance-operation.ts");
-const DIGESTS: &str = include_str!("../../../../../support/runtime-support/secret-digests.ts");
 const INVITATION_QUERIES: &str = include_str!("../../../../invitations/read-model/queries.ts");
 const INVITATION_SCHEMA: &str = include_str!("../../../../invitations/read-model/schema.ts");
 const MEMBERSHIP_ROUTES: &str = include_str!("../../../../memberships/api/route.ts");
@@ -1728,6 +1732,72 @@ fn the_typescript_is_the_one_this_follows() {
             "    case \"ExpireInvitation\":\n",
             0x456f_06e8_3b2a_068b,
         ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xb177_a24a_723c_8084,
+        ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/:id/rotate\", async (c) => {",
+            "\n  });\n",
+            0xc88c_596a_8d9b_c7eb,
+        ),
+        (
+            KEY_ROUTES,
+            "  app.post(\"/:id/revoke\", async (c) => {",
+            "\n  });\n",
+            0x843b_6004_58f9_28c0,
+        ),
+        (
+            KEY_STORE,
+            "export async function upsertApiKeySecret(",
+            "",
+            0x2a08_a2ad_ffa5_62c3,
+        ),
+        (
+            KEY_ADAPTERS,
+            "export function createIdentitySecretAdapters(",
+            "",
+            0x299a_c610_27a4_3c72,
+        ),
+        (
+            DIGESTS,
+            "function isSha256HexDigest(",
+            "",
+            0x6e38_92dc_dce9_47a9,
+        ),
+        (
+            KEY_DOMAIN,
+            "export const initialApiKeyState:",
+            "\n};\n",
+            0xcdc6_1abf_5ed3_a764,
+        ),
+        (
+            KEY_DOMAIN,
+            "export const decideApiKey:",
+            "",
+            0x7a55_9ddf_2f4a_104f,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"api-key\":\n      if (request.action",
+            "      break;\n",
+            0xa494_05a2_7866_9f58,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.api-key.created\": object({",
+            "\n  \"identity.invitation.created\"",
+            0x0463_6e36_999e_bb92,
+        ),
+        (
+            TABLES,
+            "CREATE TABLE IF NOT EXISTS identity_api_key_secrets (",
+            ";",
+            0xbea9_6f3a_dffb_b04c,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1743,7 +1813,7 @@ const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
 /// Between services, about credentials, what a provider is asked for, or proved from streams and what this release was built or deployed with.
-const LEFT: [&str; 33] = [
+const LEFT: [&str; 30] = [
     "GET /api/identity/account-capabilities/{accountId}/{capabilityKey}",
     "GET /api/identity/consents/terms-of-service",
     "GET /api/identity/internal/auth/registration-consent",
@@ -1753,10 +1823,7 @@ const LEFT: [&str; 33] = [
     "POST /api/identity/accounts/{accountId}/shipping-addresses",
     "POST /api/identity/admin/consents/{policyKey}/activate",
     "POST /api/identity/admin/consents/{policyKey}/deactivate",
-    "POST /api/identity/api-keys",
     "POST /api/identity/api-keys/resolve",
-    "POST /api/identity/api-keys/{id}/revoke",
-    "POST /api/identity/api-keys/{id}/rotate",
     "POST /api/identity/consents/terms-of-service/accept",
     "POST /api/identity/internal/auth/guest-accounts",
     "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
@@ -1975,7 +2042,7 @@ fn every_column_is_told_or_kept_back_on_purpose() {
 }
 
 /// The columns of a key are all that is told of one, and an event of the hub is known by its name, whom and
-/// when. No statement here gets to what proves a key.
+/// when. No statement of these reads gets to what proves a key.
 #[test]
 fn what_proves_a_key_is_never_read() {
     assert_eq!(
@@ -2099,6 +2166,7 @@ fn a_caller_reads_the_same_words() {
         ("accounts.api.route.account.not.found", accounts::NOT_FOUND),
         ("apiKeys.api.route.forbidden", FORBIDDEN),
         ("apiKeys.api.route.api.key.not.found", api_keys::NOT_FOUND),
+        ("apiKeys.api.route.user.not.found", users::NOT_FOUND),
         ("consents.api.route.authentication.required", SIGNED_OUT),
         ("invitations.api.route.forbidden", FORBIDDEN),
         (

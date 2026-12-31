@@ -47,6 +47,14 @@ version. When it is asked again, and what is believed of its answer:
   request written from the record has the digest that was recorded. Stripe then answers with
   the payment it made the first time, if it made one. A request that Stripe refuses as it is
   (400) is never sent again.
+- **The request for a saved method names the types that method can have**, by the category recorded
+  with it. One recorded without a category is written without them, as it was sent.
+- **A refusal ends the payment of a saved method only when Stripe also has no such payment.** The refusal
+  counts at once if Stripe calls the request invalid and names no payment, but not in the first 75
+  seconds, when the request that recorded the payment may still be on its way. Any other counts
+  after 2 hours, for that long Stripe's search may miss one. The payment is then recorded as
+  rejected (`provider-rejection`), its orders are free and its wallet credit goes back. If the
+  search fails, nothing ends. Checkout Sessions do not end this way.
 - Otherwise the payment is looked for: a payment intent by its `metadata.payment_id`, a
   Checkout Session among those made around the time Stripe was first asked, and only once
   those 15 minutes are over. What is found counts however late it is, and while an evidence

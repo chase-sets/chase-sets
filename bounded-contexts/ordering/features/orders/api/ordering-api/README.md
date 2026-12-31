@@ -84,6 +84,14 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
    TypeScript finds some of it after, and then gives back its claims, so both leave the same.
 
+## What Checkout asks
+
+A checkout session keeps the preview of what it would order. The TypeScript API asks for it over HTTP, at
+`POST /account/purchases/checkout/preview`. Checkout's native routes call `for_checkout.rs` instead, which is
+the work of that route with the same answers and refusals, over Ordering's own database access. It is part of
+Checkout's routes: they work it out here even where the environment does not name `ordering`, or hands that
+route back to TypeScript.
+
 ## How an order is cancelled
 
 1. The order's page says whether it can be: while it waits for stock or payment, and once it is paid for as
@@ -125,6 +133,10 @@ without photos from both.
 
 4. `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` with `DEPLOYMENT_ENVIRONMENT`: whether production needs a provider to
    quote tax. There is none, so a checkout is then refused. An environment without a name counts as production.
+5. `CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
+   whatever is not `0`, `false`, `no` or `off` closes. Then a preview and a confirm are 503 `checkout_closed` for
+   whoever is signed in, before their body is read, and the refusal is logged with its route and the caller's
+   role. What Checkout asks is refused as well.
 
 ## Database access
 

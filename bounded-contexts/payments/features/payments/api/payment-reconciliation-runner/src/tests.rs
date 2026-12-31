@@ -704,6 +704,17 @@ fn what_was_declined_or_never_sent_leaves_no_payment() {
         let again = payment.reject(reference, AT).unwrap_err();
         assert_eq!(again.code, "creation-not-pending");
     }
+    // Stripe called the request invalid, and kept nothing of it.
+    let mut payment = read([recorded("saved")]);
+    payment.reject_invalid(AT).unwrap();
+    let rejected = json!({
+        "paymentId": "pay_1", "proof": "provider-rejection",
+        "processorPaymentReference": null, "rejectedAt": AT,
+    });
+    assert_eq!(decided(&mut payment), [(REJECTED, rejected)]);
+    assert_eq!(payment.credit(), Ok(Credit::Release));
+    let again = payment.reject_invalid(AT).unwrap_err();
+    assert_eq!(again.code, "creation-not-pending");
     // One that Stripe made and declined later was a payment.
     assert!(!read([created(), then(FAILED)]).rejected());
 }
@@ -879,6 +890,13 @@ fn a_request_is_written_again_as_it_was_sent() {
         replay::digest(&request),
         "18b0741acd9ccbe393ae488d991cbd9d5c8600d656718cee117e18517c2c65b7"
     );
+    // With the category recorded, the request names what may pay.
+    let mut named = saved.clone();
+    named.payload["recipe"]["savedInstrument"]["paymentMethodCategory"] = "bank-account".into();
+    let named = replay::request(&read([named])).unwrap();
+    let types = "&payment_method=pm_1&allowed_payment_method_types%5B0%5D=us_bank_account&confirm=";
+    let without = named.body.replace(types, "&payment_method=pm_1&confirm=");
+    assert!(named.body != without && without == request.body);
     let instrument = Instrument {
         id: "sci_1",
         consent: Some("spc_9"),
@@ -1319,7 +1337,7 @@ fn what_this_was_written_from_has_not_changed() {
         (include_str!("../../runtime.ts"), runtime),
         (
             include_str!("../../creation-recovery.ts"),
-            &[(from_start, to_end, 0xa86b_838f_5662_47d7)],
+            &[(from_start, to_end, 0xf4d8_67f9_486f_460d)],
         ),
         (
             include_str!("../../reservation-sweep.ts"),

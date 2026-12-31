@@ -5,6 +5,7 @@
 mod cancel;
 mod changes;
 mod checkout;
+pub mod for_checkout;
 #[cfg(test)]
 mod incumbent_tests;
 mod orders;
