@@ -1224,12 +1224,14 @@ it.skipIf(!config)(
         await forget();
         console.info("h: evidence window");
 
-        // Money of another currency or amount is not counted. Whose the payment says it is does not matter, nor
-        // does the amount of one nobody paid.
+        // Money of another currency or amount is not counted, and neither is a cancellation that names other money.
+        // Whose the payment says it is does not matter, nor does a cancelled one without an amount.
         await funds("other", 1, sent);
         await funds("euros", 1, sent);
         await funds("short", 1, sent);
         await funds("late_short", 25, sent);
+        await funds("late_blank", 25, sent);
+        await funds("ended_euros", 1, sent);
         await funds("anonymous", 1, ["claimed"]);
         stripe.says({
           "GET pi_other": [stands("other", "succeeded", { metadata: { payment_id: "wfp_paid" } })],
@@ -1237,6 +1239,9 @@ it.skipIf(!config)(
           "GET pi_short": [stands("short", "succeeded", { amount_received: 2602 })],
           "GET pi_late_short": [stands("late_short", "requires_action", { amount: 2602 })],
           "POST pi_late_short/cancel": [stands("late_short", "canceled", { amount: 2602 })],
+          "GET pi_late_blank": [stands("late_blank", "requires_action")],
+          "POST pi_late_blank/cancel": [stands("late_blank", "canceled", { amount: null })],
+          "GET pi_ended_euros": [stands("ended_euros", "canceled", { currency: "eur" })],
           "FIND wfp_anonymous": [found(intent("anonymous", "succeeded", { metadata: {} }))],
         });
         await again("i-mismatched");
@@ -1244,6 +1249,8 @@ it.skipIf(!config)(
           "GET pi_other": [stands("other", "succeeded")],
           "GET pi_euros": [stands("euros", "succeeded")],
           "GET pi_short": [stands("short", "succeeded")],
+          "GET pi_late_short": [stands("late_short", "canceled")],
+          "GET pi_ended_euros": [stands("ended_euros", "canceled")],
           "FIND wfp_anonymous": [found(intent("anonymous", "succeeded"))],
         });
         await again("i-matched");

@@ -1241,6 +1241,33 @@ it.skipIf(!config)(
         await recreate("e-cards");
         await forget();
 
+        // The answer to the request, or what is found, is of other money than was asked for. Nothing is recorded of
+        // it, and the next pass asks with the same key again. A cancellation that names no amount counts.
+        const others = ["othershort", "othereuros", "otherended", "otherendedeuros"];
+        for (const id of [...others, "otherblank", "otherfound"]) await begin(id, card);
+        const answersWith = (of: string, status: string, more: More): Script => ({
+          ...foundIntent(of, status, more),
+          ["CREATE " + of]: [stands(of, status, more)],
+        });
+        stripe.says({
+          ...answersWith("othershort", "succeeded", { amount_received: 1 }),
+          ...answersWith("othereuros", "succeeded", { currency: "eur" }),
+          ...answersWith("otherended", "canceled", { amount: 1 }),
+          ...answersWith("otherendedeuros", "canceled", { currency: "eur" }),
+          ...answersWith("otherblank", "canceled", { amount: null }),
+          ...answersWith("otherfound", "canceled", { amount: 1 }),
+          ...foundIntent("otherfound", "processing"),
+        });
+        await recreate("e-other-money");
+        stripe.says({
+          ...madeIntent("othershort", "succeeded"),
+          ...madeIntent("othereuros", "succeeded"),
+          ...madeIntent("otherended", "canceled"),
+          ...madeIntent("otherendedeuros", "canceled"),
+        });
+        await recreate("e-other-money-twice");
+        await forget();
+
         // Stripe cannot take some of them as they are, and cannot be heard about others. An operator is told after
         // the third time.
         for (const id of ["bad", "broken", "cutoff"]) await begin(id);
@@ -2118,20 +2145,25 @@ it.skipIf(!config)(
         await forget();
         console.info("l: handover and handback");
 
-        // What it was paid is not what was asked for.
-        for (const id of ["short", "euros"])
+        // What it was paid is not what was asked for, or it was cancelled as another amount.
+        for (const id of ["short", "euros", "endshort", "endeuros", "endblank"])
           expect(await pay(id, stands(id, "processing"), card), id).toBe("pending-confirmation");
         expect(await pay("shortly", open("shortly"))).toBe("pending-confirmation");
         stripe.says({
           "GET pi_short": [stands("short", "succeeded", { amount_received: 2602 })],
           "GET pi_euros": [stands("euros", "succeeded", { currency: "eur" })],
           "GET cs_shortly": [shows("shortly", "expired", "unpaid", { amount_total: 2604 })],
+          "GET pi_endshort": [stands("endshort", "canceled", { amount: 2602 })],
+          "GET pi_endeuros": [stands("endeuros", "canceled", { currency: "eur" })],
+          "GET pi_endblank": [stands("endblank", "canceled", { amount: null, currency: "eur" })],
         });
         await again("m-mismatched");
         stripe.says({
           "GET pi_short": [stands("short", "succeeded")],
           "GET pi_euros": [stands("euros", "succeeded")],
           "GET cs_shortly": [shows("shortly", "expired", "unpaid")],
+          "GET pi_endshort": [stands("endshort", "canceled")],
+          "GET pi_endeuros": [stands("endeuros", "canceled")],
         });
         await again("m-matched");
         await forget();

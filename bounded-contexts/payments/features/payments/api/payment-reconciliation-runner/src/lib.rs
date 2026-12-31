@@ -407,15 +407,31 @@ impl Payment {
         }
     }
 
-    /// Why a capture that Stripe reports cannot be recorded as this payment's
-    /// (`captureMismatch`). Once one is recorded, what is returned of it has its own facts.
-    pub fn capture_mismatch(&self, seen: &payments::Payment) -> Option<Reason> {
-        if seen.outcome != Outcome::Captured {
-            None
-        } else if !self.captured && seen.returned.is_some() {
+    /// Whether `seen` was captured or cancelled for other money than was asked for
+    /// (`isAboutOtherMoney`). A capture has to name its amount. A cancellation that names
+    /// none is no different.
+    pub fn other_money(&self, seen: &payments::Payment) -> bool {
+        let compared = match seen.outcome {
+            Outcome::Captured => true,
+            Outcome::Cancelled => seen.amount.is_some_and(|cents| cents > 0),
+            _ => false,
+        };
+        compared && !(self.same_amount(seen) && self.same_currency(seen))
+    }
+
+    /// Why a capture or a cancellation that Stripe reports cannot be recorded as this
+    /// payment's (`amountMismatch`). Once a capture is recorded, what is returned of it has
+    /// its own facts.
+    pub fn amount_mismatch(&self, seen: &payments::Payment) -> Option<Reason> {
+        let captured = seen.outcome == Outcome::Captured;
+        if captured && !self.captured && seen.returned.is_some() {
             Some(CAPTURE_RETURNED)
-        } else if !self.same_amount(seen) || !self.same_currency(seen) {
-            Some(OTHER_CAPTURE)
+        } else if self.other_money(seen) {
+            Some(if captured {
+                OTHER_CAPTURE
+            } else {
+                OTHER_CANCELLATION
+            })
         } else {
             None
         }
@@ -436,7 +452,7 @@ impl Payment {
     }
 
     /// What Stripe said of it at `at` (`applyProviderPaymentResult`), when that is neither
-    /// a `mismatch` nor a `capture_mismatch`. A reason means that it still waits for its
+    /// a `mismatch` nor an `amount_mismatch`. A reason means that it still waits for its
     /// buyer or its bank.
     pub fn record(&mut self, seen: &payments::Payment, at: &str) -> Result<Option<Reason>, Reason> {
         match seen.outcome {

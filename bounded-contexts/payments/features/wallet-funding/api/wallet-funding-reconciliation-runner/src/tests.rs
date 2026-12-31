@@ -304,6 +304,31 @@ fn a_capture_counts_only_for_the_whole_amount_and_with_no_money_returned() {
 }
 
 #[test]
+fn a_cancellation_counts_unless_it_names_other_money() {
+    for (amount, currency, counts) in [
+        (Some(2603), Some("USD"), true),
+        (Some(2602), Some("usd"), false),
+        (Some(2603), Some("eur"), false),
+        (Some(2603), None, false),
+        (None, Some("eur"), true),
+        (Some(0), Some("usd"), true),
+    ] {
+        for seen in [Seen::Cancelled, Seen::Expired] {
+            let mut funding = read([claimed(), created()]);
+            let ended = Answer {
+                amount,
+                currency,
+                ..answer(Some(seen))
+            };
+            let uncounted = (!counts).then_some("funding-provider-amount-mismatch");
+            assert_eq!(funding.observe(&ended, AT), Ok(uncounted));
+            assert_eq!(funding.freed, counts, "{seen:?} {amount:?} {currency:?}");
+            assert_eq!(funding.decided.is_empty(), !counts);
+        }
+    }
+}
+
+#[test]
 fn what_became_of_a_payment_is_recorded_once_and_a_capture_whatever_came_before() {
     let fact = |more| about("pi_1", AT, more);
     let failed = |reason: &str| Some((FAILED, fact(json!({ "reason": reason }))));

@@ -286,7 +286,7 @@ async fn find_out(
             _ => Err(Fault::Left(why)),
         };
     };
-    if payment.made(&seen) && payment.capture_mismatch(&seen).is_none() {
+    if payment.made(&seen) && payment.amount_mismatch(&seen).is_none() {
         attach(reach, work, Some(&seen)).await
     } else {
         Err(Fault::Left(UNCLEAR))
@@ -314,7 +314,9 @@ async fn send(
     }
     let answer = reach.order(async |stripe| stripe.create(&request, key).await);
     match answer.await? {
-        Ok(Created::Made(made)) if payment.made(&made) => attach(reach, work, Some(&made)).await,
+        Ok(Created::Made(made)) if payment.made(&made) && !payment.other_money(&made) => {
+            attach(reach, work, Some(&made)).await
+        }
         Ok(Created::Made(_)) => Err(Fault::Left(UNCLEAR)),
         Ok(Created::Declined(reference)) => reject(reach, work, Ended::Declined(&reference)).await,
         // An earlier one may have been taken.
