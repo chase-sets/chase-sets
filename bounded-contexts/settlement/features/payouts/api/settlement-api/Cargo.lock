@@ -173,8 +173,10 @@ name = "chase-sets-identity-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
  "chase-sets-identity-account-state",
+ "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "chase-sets-reported-content-facts",
  "http",
@@ -201,6 +203,18 @@ name = "chase-sets-native-fresh-policy-window"
 version = "0.1.0"
 dependencies = [
  "time",
+]
+
+[[package]]
+name = "chase-sets-owner-writes"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
