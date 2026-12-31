@@ -12,6 +12,6 @@ export const publicAgentConnectorTermsPublicationRecord = {
   counselApprovalReference: null,
   rolloutJurisdictionsOrProductLimits: [],
   launchRequired: true,
-  contentFingerprint: "sha256:84cd2241f98779190a1a37c415b10ee991079a1808c9b32d7e785cbe3f859090",
+  contentFingerprint: "sha256:49ba793f43d7328f1e09df7cdb42eed04acf3fc19d215b8078f54a56fc5eea63",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"agent-connector-terms">;
