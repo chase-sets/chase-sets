@@ -943,7 +943,7 @@ describe("committed existing offer links", () => {
       ...first,
       deferred: "seller-cooldown",
       deferredAt: expect.any(String),
-      managementAvailable: false,
+      managementAvailable: true,
     });
     expect(await reservations()).toHaveLength(1);
     expect(provider).toHaveBeenCalledTimes(2);
@@ -988,6 +988,65 @@ describe("committed existing offer links", () => {
     expect(await reserveListingCensus(db, bindingId, "manage", limits)).toEqual(
       expect.objectContaining({ reservationId: expect.any(String) }),
     );
+  });
+
+  it("names the time a refused eBay check can start, and offers management only while it would be accepted", async () => {
+    const db = f.db();
+    const limits = {
+      cooldownSeconds: 120,
+      sellerChecksPerDay: 4,
+      appCallsPerDay: 100,
+      callsPerCheck: 3,
+      windowSeconds: 86400,
+    };
+    const reserve = (bindingId: string, intent: string, secondsAgo: number, calls = 1) =>
+      db.query(
+        `INSERT INTO channels_ebay_listing_census_reservations(reservation_id,binding_id,intent,calls,used,reserved_at)
+         VALUES (gen_random_uuid(),$1,$2,$3,$3,now()-make_interval(secs=>$4))`,
+        [bindingId, intent, calls, secondsAgo],
+      );
+    const secondsUntilNext = async (refused: Awaited<ReturnType<typeof reserveListingCensus>>) => {
+      if (!("deferred" in refused)) throw new Error("The check was not refused.");
+      const { rows } = await db.query<{ seconds: number }>(
+        "SELECT extract(epoch FROM $1::timestamptz-now())::float8 AS seconds",
+        [refused.deferredAt],
+      );
+      return rows[0]!.seconds;
+    };
+    const near = (seconds: number, expected: number) => {
+      expect(seconds).toBeGreaterThan(expected - 30);
+      expect(seconds).toBeLessThanOrEqual(expected + 1);
+    };
+
+    // A second scan waits for the cooldown, not for the day; managing isn't spaced.
+    await reserve("cooling", "scan", 20);
+    const cooling = await reserveListingCensus(db, "cooling", "scan", limits);
+    expect(cooling).toMatchObject({ deferred: "seller-cooldown", managementAvailable: true });
+    near(await secondsUntilNext(cooling), 100);
+
+    // Three of four used: the fourth is kept, even from a scan that is willing to wait.
+    await reserve("kept", "scan", 80000);
+    await reserve("kept", "review", 70000);
+    await reserve("kept", "scan", 20);
+    const kept = await reserveListingCensus(db, "kept", "scan", limits, true);
+    expect(kept).toMatchObject({ deferred: "seller-daily", managementAvailable: true });
+    near(await secondsUntilNext(kept), 6400);
+
+    // All four used: managing waits for the oldest to expire, anything else for the second oldest.
+    await reserve("kept", "manage", 10);
+    const scan = await reserveListingCensus(db, "kept", "scan", limits);
+    expect(scan).toMatchObject({ deferred: "seller-daily", managementAvailable: false });
+    near(await secondsUntilNext(scan), 16400);
+    const manage = await reserveListingCensus(db, "kept", "manage", limits);
+    expect(manage).toMatchObject({ deferred: "seller-daily", managementAvailable: false });
+    near(await secondsUntilNext(manage), 6400);
+
+    // The application's limit waits until enough calls have expired for a whole check.
+    await reserve("busy", "scan", 86000, 1);
+    await reserve("busy", "scan", 50000, 94);
+    const busy = await reserveListingCensus(db, "new-seller", "manage", limits);
+    expect(busy).toMatchObject({ deferred: "app-daily", managementAvailable: false });
+    near(await secondsUntilNext(busy), 16400);
   });
 
   it("keeps the last seller check for management, with independent sellers and a serialized slot", async () => {

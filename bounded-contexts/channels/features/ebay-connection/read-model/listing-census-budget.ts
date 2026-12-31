@@ -28,6 +28,39 @@ export const listingCensusBudgetMigrations: readonly BcSchemaMigration[] = [
 
 const budgetLock = "channels-ebay-listing-census-budget";
 
+// When the limit that refused a check next leaves room for one: the last scan's cooldown ends,
+// or enough of the oldest checks or calls have left the rolling window.
+async function nextCensusAt(
+  db: PgQueryable,
+  bindingId: string,
+  deferred: CensusDeferral,
+  limits: CensusLimits,
+  over: Readonly<{ checksToExpire: number; callsToExpire: number }>,
+): Promise<string | undefined> {
+  const { rows } =
+    deferred === "seller-cooldown"
+      ? await db.query<{ retry_at: Date | null }>(
+          `SELECT max(reserved_at)+make_interval(secs=>$2) AS retry_at FROM channels_ebay_listing_census_reservations
+   WHERE binding_id=$1 AND intent='scan'`,
+          [bindingId, limits.cooldownSeconds],
+        )
+      : deferred === "seller-daily"
+        ? await db.query<{ retry_at: Date | null }>(
+            `SELECT reserved_at+make_interval(secs=>$2) AS retry_at FROM channels_ebay_listing_census_reservations
+   WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2)
+   ORDER BY reserved_at OFFSET $3 LIMIT 1`,
+            [bindingId, limits.windowSeconds, over.checksToExpire - 1],
+          )
+        : await db.query<{ retry_at: Date | null }>(
+            `SELECT min(reserved_at)+make_interval(secs=>$1) AS retry_at FROM (
+     SELECT reserved_at, sum(calls) OVER (ORDER BY reserved_at, reservation_id) AS freed
+     FROM channels_ebay_listing_census_reservations WHERE reserved_at>now()-make_interval(secs=>$1)
+   ) oldest WHERE freed>=$2`,
+            [limits.windowSeconds, over.callsToExpire],
+          );
+  return rows[0]?.retry_at?.toISOString();
+}
+
 // Reserves one check's worst case, or says why the census must wait. Every
 // reservation in the last day counts, settled ones at what they used; the
 // retention sweep removes rows older than two days.
@@ -54,37 +87,21 @@ export async function reserveListingCensus(
     [bindingId, limits.windowSeconds],
   );
   const usage = rows[0]!;
-  const deferred = censusDeferral(
-    { appCalls: usage.app_calls, sellerChecks: usage.seller_checks, sinceScanSeconds: usage.since_scan },
-    intent,
-    limits,
-  );
-  // Keep the last seller check for the action that makes matched listings managed. A
-  // scan, review or one-way move may use at most all but that final slot; management
-  // still gets the full daily allowance. The application-wide limit remains absolute.
-  const keepManagementSlot = intent !== "manage" && usage.seller_checks >= Math.max(0, limits.sellerChecksPerDay - 1);
-  const limited = deferred ?? (keepManagementSlot ? "seller-daily" : null);
+  const counted = { appCalls: usage.app_calls, sellerChecks: usage.seller_checks, sinceScanSeconds: usage.since_scan };
+  // The seller's last check of the day is kept for managing matched listings, so any other
+  // check may use all but that one. The application's own limit comes before both.
+  const allowed = intent === "manage" ? limits.sellerChecksPerDay : limits.sellerChecksPerDay - 1;
+  const refused = censusDeferral(counted, intent, limits);
+  const deferred = refused !== "app-daily" && usage.seller_checks >= allowed ? "seller-daily" : refused;
   const waits = mayWait && deferred === "seller-cooldown";
-  if (limited && !waits) {
-    const window = limits.windowSeconds;
-    const query =
-      limited === "seller-cooldown"
-        ? `SELECT max(reserved_at)+make_interval(secs=>$2) AS retry_at
-         FROM channels_ebay_listing_census_reservations
-         WHERE binding_id=$1 AND intent='scan' AND reserved_at>now()-make_interval(secs=>$2)`
-        : limited === "seller-daily"
-          ? `SELECT min(reserved_at)+make_interval(secs=>$2) AS retry_at
-           FROM channels_ebay_listing_census_reservations
-           WHERE binding_id=$1 AND reserved_at>now()-make_interval(secs=>$2)`
-          : `SELECT min(reserved_at)+make_interval(secs=>$1) AS retry_at
-           FROM channels_ebay_listing_census_reservations
-           WHERE reserved_at>now()-make_interval(secs=>$1)`;
-    const values = limited === "app-daily" ? [window] : [bindingId, window];
-    const retry = await db.query<{ retry_at: Date | null }>(query, values);
+  if (deferred && !waits) {
     return {
-      deferred: limited,
-      deferredAt: retry.rows[0]?.retry_at?.toISOString(),
-      managementAvailable: limited === "seller-daily" && keepManagementSlot,
+      deferred,
+      deferredAt: await nextCensusAt(db, bindingId, deferred, limits, {
+        checksToExpire: usage.seller_checks - allowed + 1,
+        callsToExpire: usage.app_calls + limits.callsPerCheck - limits.appCallsPerDay,
+      }),
+      managementAvailable: censusDeferral(counted, "manage", limits) === null,
     };
   }
   const reservationId = randomUUID();
