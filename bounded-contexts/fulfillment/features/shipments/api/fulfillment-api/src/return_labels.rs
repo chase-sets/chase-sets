@@ -15,6 +15,7 @@ use crate::{
     label_void,
     label_words::Reason,
     packages::uuid,
+    packing::number,
     pick_queue::is_hex,
     pick_sources::safe,
     postage::{FRESH, Package, Postage, millis},
@@ -105,7 +106,7 @@ fn parcel(record: &Value, from: &Value, to: &Value) -> Option<Value> {
     for (name, least) in LEAST {
         let planned = &package[name];
         let size = if planned.as_f64()? < least {
-            least.into()
+            number(least)
         } else {
             planned.clone()
         };

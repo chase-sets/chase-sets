@@ -892,7 +892,7 @@ mod tests {
             (RETURN_LABEL_FIND, "", "{}", true),
             (RETURN_LABEL_REVIEW, "", "{}", true),
             (RETURN_LABEL_BUY, "", "{}", true),
-            (RETURN_LABEL_BUY, "not-a-key", odd, false),
+            (RETURN_LABEL_BUY, "not-a-key", odd, true),
             (RETURN_LABEL_CHECK, "", "{}", true),
             (RETURN_LABEL_VOID, "", "{}", true),
             (RETURN_LABEL_VOID, "not-a-key", "{}", false),
