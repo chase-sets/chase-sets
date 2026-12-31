@@ -120,6 +120,13 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
 
 The last two apply only when the prices name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
 
+TCGdex writes the rarity `None` both for a card printed without a rarity symbol and for a card whose rarity it does not know. The word itself is never stored as a rarity:
+
+- A card numbered within the set's printed count gets `No rarity mark`.
+- Any other card gets no rarity: one numbered above the count, one whose number is not a plain number, and one in a set without a printed count. Its item stays a draft that lacks a required field until someone enters the rarity.
+- ACE SPEC cards of `SV7`, `SV7a`, `SV8` and `SV8a` get no rarity either. They are numbered within the count but carry the ACE SPEC mark.
+- Black Star Promos keep `Promo`.
+
 TCGdex also marks a finish when only a special copy of the card has it: a World Championship deck's copy of a holo without foil, stamped with the player's name, or a prize pack's foil copy of a common. Such a finish creates no observation (`specialCopyFinishes`), so the copy is not imported until Catalog can name it. A finish is left out when all of this holds:
 
 - Every version TCGdex details of that finish carries a stamp other than `1st-edition`. Jumbo versions do not count.

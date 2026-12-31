@@ -61,7 +61,11 @@ describe("the variants of a TCGdex card", () => {
       { variants: { ...marks, normal: false }, variants_detailed: [ball("masterball")] },
       [masterBall],
     ],
-    ["one without a detailed reverse foil", { variants: marks, variants_detailed: [] }, [["Standard Set*"], reverseFoil]],
+    [
+      "one without a detailed reverse foil",
+      { variants: marks, variants_detailed: [] },
+      [["Standard Set*"], reverseFoil],
+    ],
   ])("gives a card only the reverse foils TCGdex lists: %s", (_name, card, variants) => {
     expect(read(card)).toEqual(variants);
   });
