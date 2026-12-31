@@ -153,15 +153,15 @@ async fn change(
     Ok((version + 1, true))
 }
 
-/// `POST /support-requests/ops/escalate-overdue`: takes to support what is late among the first of the queue.
-/// The first that cannot be ends it, and those before it stay with support.
+/// `POST /support-requests/ops/escalate-overdue`: takes to support the first of what is late.
+/// One that ended or was changed after its page was read is passed over.
 pub async fn escalate_overdue(db: &Pool, body: &Value, maker: &Maker) -> Result<Answer, Failed> {
     saying::answered(escalated(db, body, maker).await)
 }
 
 async fn escalated(db: &Pool, body: &Value, maker: &Maker) -> Result<Answer, Stop> {
     let limit = most(body)?;
-    let (page, total) = queue::waiting(db, &maker.at, limit).await?;
+    let (page, total) = queue::late(db, &maker.at, limit).await?;
     let now = cases::millis(&maker.at)?;
     let is_capped = total > page.len() as i64;
     let (mut escalated, mut skipped) = (0, 0);
@@ -181,9 +181,10 @@ async fn escalated(db: &Pool, body: &Value, maker: &Maker) -> Result<Answer, Sto
         }
         let id = text("support_request_id").ok_or_else(rows::unread)?;
         let decide = |case: &Case<'_>| steps::escalate(case, LATE, None, &maker.at);
-        match change(&mut session, id, maker, decide).await? {
-            (_, true) => escalated += 1,
-            (_, false) => skipped += 1,
+        match change(&mut session, id, maker, decide).await {
+            Ok((_, true)) => escalated += 1,
+            Ok((_, false)) | Err(Stop::Refused(_) | Stop::Overtaken) => skipped += 1,
+            Err(stop) => return Err(stop),
         }
     }
     Ok(Answer::ok(json!({

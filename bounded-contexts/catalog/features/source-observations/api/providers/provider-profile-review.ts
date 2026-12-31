@@ -670,15 +670,16 @@ export async function updateCatalogProviderProfileVersionForReview(input: {
   activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
-  const existing = await requireProfileVersion(
-    input.store,
+  const saved = await input.store.changeProfileVersion(
     input.providerKey,
     input.profileVersion,
     profileVersionSelectorFromInput(input),
-  );
-  const saved = await input.store.upsertProfileVersion(
-    patchedProfileVersion(existing, input.patch, input.audit),
-    refuseImmutableDestination,
+    (persisted) =>
+      patchedProfileVersion(
+        foundProfileVersion(persisted, input.providerKey, input.profileVersion),
+        input.patch,
+        input.audit,
+      ),
   );
   return toProfileVersionReview(saved);
 }
@@ -851,35 +852,44 @@ export async function retireCatalogProviderProfileVersionForReview(input: {
   activeJobs?: readonly CatalogProviderProfileLifecycleBlockingJob[];
 }): Promise<CatalogProviderProfileVersionReview> {
   assertNoActiveProfileLifecycleBlockingJobs(input);
-  const existing = await requireProfileVersion(
-    input.store,
-    input.providerKey,
-    input.profileVersion,
-    profileVersionSelectorFromInput(input),
-  );
-  if (existing.active) {
-    throw new Error(
-      `Catalog provider profile version ${input.providerKey}@${input.profileVersion} must be deactivated before retirement.`,
-    );
-  }
+  const selector = profileVersionSelectorFromInput(input);
+  const assertDeactivated = (version: CatalogProviderIntegrationProfileVersionRecord) => {
+    if (version.active) {
+      throw new Error(
+        `Catalog provider profile version ${input.providerKey}@${input.profileVersion} must be deactivated before retirement.`,
+      );
+    }
+  };
+  assertDeactivated(await requireProfileVersion(input.store, input.providerKey, input.profileVersion, selector));
+  // Counting reads every reference, so it runs before the lock and not while others wait for it.
   const referenceCount = await input.store.countProfileVersionReferences(input.providerKey, input.profileVersion);
   if (referenceCount > 0) {
     throw new Error(
       `Catalog provider profile version ${input.providerKey}@${input.profileVersion} is referenced by ${referenceCount} Source Observations and cannot be retired.`,
     );
   }
-  const retired = await input.store.upsertProfileVersion({
-    ...existing,
-    lifecycle: "retired",
-    active: false,
-    executableMappingContract: existing.executableMappingContract
-      ? {
-          ...existing.executableMappingContract,
-          lifecycle: "retired",
-        }
-      : undefined,
-    authoringAudit: mergeAuthoringAudit(existing.authoringAudit ?? null, input.audit),
-  });
+  const retired = await input.store.changeProfileVersion(
+    input.providerKey,
+    input.profileVersion,
+    selector,
+    (persisted) => {
+      const existing = foundProfileVersion(persisted, input.providerKey, input.profileVersion);
+      // An activation or rollback may have finished since the first check.
+      assertDeactivated(existing);
+      return {
+        ...existing,
+        lifecycle: "retired",
+        active: false,
+        executableMappingContract: existing.executableMappingContract
+          ? {
+              ...existing.executableMappingContract,
+              lifecycle: "retired",
+            }
+          : undefined,
+        authoringAudit: mergeAuthoringAudit(existing.authoringAudit ?? null, input.audit),
+      };
+    },
+  );
   return toProfileVersionReview(retired);
 }
 
@@ -1686,7 +1696,18 @@ async function requireProfileVersion(
   profileVersion: string,
   selector?: CatalogProviderProfileVersionSelector | null,
 ): Promise<CatalogProviderIntegrationProfileVersionRecord> {
-  const version = await store.getProfileVersion(providerKey, profileVersion, selector);
+  return foundProfileVersion(
+    await store.getProfileVersion(providerKey, profileVersion, selector),
+    providerKey,
+    profileVersion,
+  );
+}
+
+function foundProfileVersion(
+  version: CatalogProviderIntegrationProfileVersionRecord | null,
+  providerKey: string,
+  profileVersion: string,
+): CatalogProviderIntegrationProfileVersionRecord {
   if (!version) {
     throw new CatalogProviderProfileVersionNotFoundError(providerKey, profileVersion);
   }

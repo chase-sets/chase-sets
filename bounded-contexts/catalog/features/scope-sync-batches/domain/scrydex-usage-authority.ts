@@ -123,6 +123,15 @@ export function foldScrydexUsage(
   };
 }
 
+/** The balance the evidence allows: zero after any overage, null when it is missing or contradicts itself. */
+export function scrydexUsageBalance(held: ScrydexUsageAuthority | null): number | null {
+  // Any overage stops paid spend for the period, whatever else was reported.
+  if (held && held.overage > 0) return 0;
+  if (held?.allowance == null || held.remaining === null || held.consumed === null) return null;
+  const bound = Math.min(held.remaining, held.allowance - held.consumed);
+  return bound < 0 ? null : bound;
+}
+
 /**
  * Whether authority is open, the balance it allows, and a fingerprint of the
  * conservative aggregate. The fingerprint carries no timestamps, so newer
@@ -135,15 +144,9 @@ export function scrydexUsageAuthorityView(held: ScrydexUsageAuthority | null) {
     held !== null &&
     held.checkedAt !== null &&
     (held.failedAt === null || Date.parse(held.checkedAt) > Date.parse(held.failedAt));
-  // Any overage stops paid spend for the period, whatever else was reported.
-  const bound =
-    held?.allowance == null || held.remaining === null || held.consumed === null
-      ? null
-      : Math.min(held.remaining, held.allowance - held.consumed);
-  const balance = held && held.overage > 0 ? 0 : bound === null || bound < 0 ? null : bound;
   return {
     open,
-    balance: open ? balance : null,
+    balance: open ? scrydexUsageBalance(held) : null,
     fingerprint: countFingerprint(
       held && {
         period: held.period,

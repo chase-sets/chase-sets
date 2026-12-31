@@ -59,6 +59,7 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "a password that is not changed": async () => (await passwords()).refusing,
   "a password that is put back": async () => (await passwords()).putBack,
   "too many wrong ones at a change": async () => (await passwords()).often,
+  "a change by somebody who is signed out meanwhile": async () => (await passwords()).signedOutMeanwhile,
   "changes that are lost": async () => (await passwords()).lostChanges,
   "a passkey that is removed": async () => (await removals()).removals,
   "a passkey that is not removed": async () => (await removals()).removalsRefused,

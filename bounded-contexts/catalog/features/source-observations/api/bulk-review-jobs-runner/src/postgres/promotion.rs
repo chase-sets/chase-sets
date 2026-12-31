@@ -1,6 +1,6 @@
 //! What a promotion asks of Catalog's database, on the transaction of one step.
 use super::{
-    BulkReviews, PAGE, bound, context_of, count_cancelled, get, member,
+    PAGE, Settings, bound, count_cancelled, get, member,
     pictures::{self, unstored},
 };
 use crate::{
@@ -27,7 +27,7 @@ use chase_sets_projection_runner::{
     postgres::{
         Error, Handler,
         append::{Append, Context, Decided, now},
-        lane::{Claim, Ended, Halt, Held, Record, Unit, UnitEnd, UnitState},
+        lane::{Claim, Ended, Halt, Held, Lane, Record, Unit, UnitEnd, UnitState},
         predicate::named,
     },
 };
@@ -807,6 +807,22 @@ impl Store for Catalog<'_, '_> {
     }
 }
 
+/// A lane whose units promote observations or bring promoted ones up to date, and what its jobs say
+/// of that in words of their own.
+pub trait Promotes: Lane {
+    fn settings(&self) -> &Settings;
+    /// The context a job was asked in, or why its units cannot be served whatever they are of.
+    fn context(job: &Record) -> Result<Context, String>;
+    /// Why a unit of a job fails that does not say by which version of a profile.
+    fn modeless(job: &str) -> String;
+    /// What the job of a unit keeps of how it ended.
+    fn result(
+        &self,
+        held: &mut Held<'_, '_>,
+        told: &Told,
+    ) -> impl Future<Output = Result<Value, Halt>>;
+}
+
 /// What a unit promotes.
 enum Of {
     Candidate {
@@ -819,7 +835,7 @@ enum Of {
 }
 
 impl Of {
-    fn read(job: &Record, unit: &Unit) -> Result<Self, Error> {
+    fn read<L: Promotes>(job: &Record, unit: &Unit) -> Result<Self, Error> {
         if job.kind == candidate::PROMOTION {
             let reason = job.payload.get("reason").and_then(Value::as_str);
             let reason = reason.ok_or(Error::State)?;
@@ -844,12 +860,7 @@ impl Of {
                     unit: unit.filter(|unit| !unit.is_empty()).map(str::to_owned),
                 }
             }),
-            _ => {
-                let id = &job.id;
-                return Ok(Self::Unasked(format!(
-                    "Source Observation bulk reapply job {id} is missing reapply profile mode."
-                )));
-            }
+            _ => return Ok(Self::Unasked(L::modeless(&job.id))),
         };
         Ok(Self::Observation(single::Task::Reapply(choice)))
     }
@@ -895,17 +906,17 @@ enum Turn {
 
 /// `applyCatalogMergeCandidatePromotion`, `promoteObservationIds` or `reapplyObservationIds` of the
 /// unit of this claim. The last step ends the unit in its own transaction.
-pub async fn promote(lane: &BulkReviews, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
+pub async fn promote<L: Promotes>(lane: &L, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
     let began = Instant::now();
     let (asked, is_last) = {
         let (job, unit) = (claim.job(), claim.unit().ok_or(Error::State)?);
         let id = unit.payload.get(member(&job.kind)).and_then(Value::as_str);
         let asked = Asked {
-            of: Of::read(job, unit)?,
+            of: Of::read::<L>(job, unit)?,
             id: id.ok_or(Error::State)?.to_owned(),
             job: job.id.clone(),
             unit: unit.id.clone(),
-            context: context_of(job),
+            context: L::context(job),
         };
         (asked, unit.attempt >= candidate::ATTEMPTS)
     };
@@ -1005,11 +1016,11 @@ fn has_room_for(next: Duration, spent: Duration) -> bool {
 /// The picture a promotion asked for, made while nothing is locked. The claim is held for its full
 /// time from here, which is longer than any picture takes.
 async fn picture(
-    lane: &BulkReviews,
+    lane: &impl Promotes,
     claim: &mut Claim<'_, '_>,
     order: &Order,
 ) -> Result<Made, Halt> {
-    let Some(studio) = &lane.settings.pictures else {
+    let Some(studio) = &lane.settings().pictures else {
         return Ok(unstored());
     };
     claim.renew().await?;
@@ -1034,16 +1045,16 @@ fn stored(fault: Fault) -> Error {
 impl Asked {
     fn observation<'a>(
         &'a self,
-        lane: &'a BulkReviews,
+        settings: &'a Settings,
         task: &'a single::Task,
     ) -> single::Unit<'a> {
         single::Unit {
             observation: &self.id,
             task,
-            stores: lane.settings.pictures.is_some(),
+            stores: settings.pictures.is_some(),
             rollout: match task.is_promotion() {
-                true => &lane.settings.promotions,
-                false => &lane.settings.reapplies,
+                true => &settings.promotions,
+                false => &settings.reapplies,
             },
         }
     }
@@ -1072,7 +1083,7 @@ impl Asked {
     /// One step. It may run again from the same `rest` once a reservation it met is settled.
     async fn turn(
         &self,
-        lane: &BulkReviews,
+        lane: &impl Promotes,
         held: &mut Held<'_, '_>,
         rest: &Option<Box<Rest>>,
         made: &Option<Made>,
@@ -1081,7 +1092,8 @@ impl Asked {
             Ok(context) => context,
             Err(words) => return self.end(lane, held, self.failed(words)).await,
         };
-        if rest.is_none() && lane.settings.windows && !bound(held, &self.job).await? {
+        let settings = lane.settings();
+        if rest.is_none() && settings.windows && !bound(held, &self.job).await? {
             return self.end(lane, held, self.failed(UNBOUND)).await;
         }
         let mut catalog = Catalog {
@@ -1100,7 +1112,7 @@ impl Asked {
                         user: &context.audit.performed_by_user_id,
                         account: &context.audit.for_account_id,
                     },
-                    rollout: &lane.settings.promotions,
+                    rollout: &settings.promotions,
                 };
                 let step = match rest {
                     None => Box::pin(apply::begin(&mut catalog, unit)).await,
@@ -1113,7 +1125,7 @@ impl Asked {
             }
             Of::Unasked(words) => return self.end(lane, held, self.failed(words)).await,
             Of::Observation(task) => {
-                let unit = self.observation(lane, task);
+                let unit = self.observation(settings, task);
                 let step = match rest {
                     None => Box::pin(single::begin(&mut catalog, unit)).await,
                     Some(Rest::Observation(rest)) => {
@@ -1136,7 +1148,7 @@ impl Asked {
 
     async fn end(
         &self,
-        lane: &BulkReviews,
+        lane: &impl Promotes,
         held: &mut Held<'_, '_>,
         told: Told,
     ) -> Result<Turn, Halt> {
@@ -1147,9 +1159,10 @@ impl Asked {
         };
         let is_candidate = matches!(self.of, Of::Candidate { .. });
         let is_failed = state == UnitState::Failed;
+        let result = lane.result(held, &told).await?;
         let end = UnitEnd {
             state,
-            result: Some(&told.value),
+            result: Some(&result),
             message: told
                 .reason
                 .as_deref()

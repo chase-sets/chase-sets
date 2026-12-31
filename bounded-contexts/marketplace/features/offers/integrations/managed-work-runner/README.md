@@ -5,7 +5,9 @@ Two scheduled jobs of the worker, ported from `../managed-work.ts` and what it c
 
 - `marketplace.managed-offer-work` is due every second. It claims the next piece of work for a minute, takes up to a
   hundred submitted offers on the work's Product, and brings each to the price its buyer's policy asks for at the
-  current Market Price. An offer whose price cannot be used is held, with the reason, once for each reason and consent.
+  current Market Price. An offer that stands at that price without a current record of it gets the record alone, because
+  sellers cannot accept it before. An offer whose price cannot be used is held, with the reason, once for each reason
+  and consent.
 - `marketplace.managed-offer-recovery` is due every minute. It asks for work on every managed offer's Product, a
   hundred offers at a time, and waits until one page's work is done before it asks for the next.
 
@@ -31,5 +33,7 @@ once its minute is over. The operation id names the work and the offer, so an of
   that way as nothing done.
 - Work whose last fact is available from a time that only a JavaScript engine could read counts as due, because the
   projection already found it due.
+- A `freshUntil` in an earlier evaluation or in the buyer's consent that is not text, or that only a JavaScript engine
+  could read, counts as ended, so the offer is recorded at its price once more.
 - A Market Price dated outside the years 0 to 9999 fails the pass, where the incumbent holds the offer.
 - The recovery runs in one transaction, with its cursor locked.

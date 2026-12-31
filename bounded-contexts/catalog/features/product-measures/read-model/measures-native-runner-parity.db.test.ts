@@ -533,7 +533,7 @@ it.skipIf(!config)(
         await appendTo("catalog.product-measures-q3", resolved, { catalogItemId: "ci_3", products: [null] });
         await appendTo("catalog.product-measures-q4", resolved, {
           catalogItemId: "ci_missing",
-          products: [product("ci_missing", null)],
+          products: [product("ci_missing", null), product("ci_missing", "o1")],
         } as JsonObject);
         await appendTo(stream("q5"), completed, {
           catalogItemId: "q5",
@@ -622,6 +622,32 @@ it.skipIf(!config)(
         }
         console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
 
+        // A list that names a product twice keeps the later one, and a number is
+        // the same product as its text. A longer list than one statement takes
+        // also moves a product over from another item.
+        await appendTo("catalog.product-measures-k_n", resolved, {
+          catalogItemId: "ci_1",
+          products: [
+            { productId: "n1", selectedOptions: [], unitWeightOunces: 1 },
+            { productId: "7", selectedOptions: [], unitWeightOunces: 1 },
+            { productId: "n1", selectedOptions: [{ dimensionId: "d1" }], unitWeightOunces: 2 },
+            { productId: 7, unitWeightOunces: 2 },
+          ].map((entry) => ({ selectedOptions: [], ...entry })),
+        });
+        await appendTo("catalog.product-measures-k_m", resolved, {
+          catalogItemId: "ci_3",
+          products: [{ productId: "n1", selectedOptions: [] }].concat(
+            Array.from({ length: 700 }, (_, i) => ({ productId: "m" + i, selectedOptions: [] })),
+          ),
+        });
+        note("n", await probe());
+        await ts();
+        await parity();
+        const written = (await rows(native)).measures;
+        expect(written.filter((r) => r.catalog_item_id === "ci_1").map((r) => r.product_id)).toEqual(["7"]);
+        expect(written.filter((r) => r.catalog_item_id === "ci_3")).toHaveLength(701);
+        console.info("n: a product named twice, and more products than one statement writes");
+
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both replay and complete no rebuild. The native replay
         // stops at the first stalled fact.
@@ -690,6 +716,7 @@ const RECEIPTS = [
   "o-native=page refused",
   "o-incumbent=1",
   "o-resume=applied 22 0",
+  "n=applied 24 2",
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'catalog.catalog-product-measures-projection' cannot complete rebuild with blocked streams.",
 ];

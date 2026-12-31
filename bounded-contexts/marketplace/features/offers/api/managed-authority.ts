@@ -11,7 +11,7 @@ import {
   evolveBuyerOfferPolicy,
   initialBuyerOfferPolicyState,
 } from "../../offer-policy/domain/domain";
-import type { MarketplaceOfferState } from "../domain/domain";
+import type { MarketplaceOfferEvent, MarketplaceOfferState } from "../domain/domain";
 import { marketplaceRecoveryLoader } from "../../mutation-recovery/api/repository";
 
 export type ManagedOfferTargetRequest = Readonly<{
@@ -40,6 +40,17 @@ export class ManagedOfferConflictError extends Error {
     );
     this.name = "ManagedOfferConflictError";
   }
+}
+
+/** Whether the Market Price behind an evaluation is still fresh. */
+export function isCurrentEvidence(evidence: JsonObject): boolean {
+  const marketPrice = evidence.marketPrice;
+  return (
+    typeof marketPrice === "object" &&
+    marketPrice !== null &&
+    "freshUntil" in marketPrice &&
+    Date.parse(String(marketPrice.freshUntil)) > Date.now()
+  );
 }
 
 export function createManagedOfferAuthority(eventStore: EventStore, pricing?: ManagedOfferPricing) {
@@ -109,6 +120,37 @@ export function createManagedOfferAuthority(eventStore: EventStore, pricing?: Ma
       authorized?.type === "marketplace.offer-policy.authorized" && authorized.data.revision === policy.state.revision
     );
   }
+  /**
+   * Whether the reads already show sellers that this Offer stands at its policy's price: `managed_status` in
+   * ../read-model/queries.ts, decided from the streams. Its last fact has to be an evaluation that found the price, or,
+   * before the first under this consent, the price has to be the one the buyer agreed to. Either lasts as long as the
+   * Market Price behind it.
+   */
+  function isConfirmed(
+    policy: Awaited<ReturnType<typeof load>>,
+    offer: MarketplaceOfferState,
+    offerEvents: readonly MarketplaceOfferEvent[],
+  ) {
+    const evaluation = [...offerEvents].reverse().find((event) => event.type === "marketplace.offer.managed-evaluated");
+    if (
+      evaluation?.type === "marketplace.offer.managed-evaluated" &&
+      evaluation.data.evidence.policyRevision === policy.state.revision
+    )
+      return (
+        evaluation === offerEvents.at(-1) &&
+        evaluation.data.status === "applied" &&
+        evaluation.data.reason === "market-price-target" &&
+        isCurrentEvidence(evaluation.data.evidence)
+      );
+    const consent = [...policy.events].reverse().find((event) => event.type === "marketplace.offer-policy.authorized");
+    if (consent?.type !== "marketplace.offer-policy.authorized") return false;
+    const agreed = consent.data.outcomes?.find((outcome) => outcome.offerId === offer.offerId)?.result;
+    return (
+      agreed?.status === "target" &&
+      agreed.unitItemAmount === offer.priceAmount &&
+      isCurrentEvidence(agreed.evidence as JsonObject)
+    );
+  }
   async function acceptance(offer: MarketplaceOfferState, version: number, context: EventStoreContext) {
     try {
       const policy = await load(offer);
@@ -122,5 +164,5 @@ export function createManagedOfferAuthority(eventStore: EventStore, pricing?: Ma
       throw error;
     }
   }
-  return { load, evaluate, evaluatePage, request, guard, acceptance, hasSameConsentRevision };
+  return { load, evaluate, evaluatePage, request, guard, acceptance, hasSameConsentRevision, isConfirmed };
 }

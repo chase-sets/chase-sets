@@ -3,7 +3,7 @@
 //! back from where the TypeScript kept it, and is checked as if somebody else had written it.
 
 use chase_sets_api_mounts::coerce;
-use chase_sets_auth_request_actor::role_permissions;
+use chase_sets_auth_request_actor::of_role;
 use serde_json::Value;
 use url::Url;
 
@@ -257,7 +257,7 @@ impl Destination {
             (_, "root") => return role == "platform-admin",
             (_, policy) => of(POLICIES, policy),
         };
-        let held = role_permissions(role);
+        let held = of_role(role);
         wanted.is_some_and(|wanted| wanted.iter().any(|one| held.contains(one)))
     }
 }
