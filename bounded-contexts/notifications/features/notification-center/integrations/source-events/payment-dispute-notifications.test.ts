@@ -32,7 +32,10 @@ async function sent(...events: readonly TransportEvent[]) {
   const enqueueNotification = vi.fn(async (input: EnqueueNotificationInput) => ({
     deliveryId: createNotificationDeliveryId(input.message, input.message.channels[0]!, 0),
   }));
-  const handlers = buildNotificationsPaymentDisputeProjectionHandlers({ enqueueNotification } as never);
+  const handlers = buildNotificationsPaymentDisputeProjectionHandlers({ enqueueNotification } as never, {
+    anyQueued: async (keys) =>
+      enqueueNotification.mock.calls.some(([{ message }]) => keys.includes(message.idempotencyKey)),
+  });
   for (const event of events) await handlers["payments.payment-disputed"]!(event as never);
   return enqueueNotification.mock.calls.map(([input]) => input.message);
 }
@@ -79,6 +82,45 @@ describe("payment dispute notifications", () => {
     expect(asked!.body).not.toContain("don't ship");
     expect(disputed!.body).toContain("don't ship it");
     expect(disputed!.idempotencyKey).not.toBe(asked!.idempotencyKey);
+  });
+
+  const asked = { disputeLifecycleState: "created", disputeMessage: "warning_needs_response" };
+  const closed = { disputeLifecycleState: "won", disputeMessage: "warning_closed" };
+  const opened = { disputeLifecycleState: "created", disputeMessage: "needs_response" };
+  const updated = { disputeLifecycleState: "updated", disputeMessage: "under_review" };
+  const won = { disputeLifecycleState: "won", disputeMessage: "won" };
+  const lost = { disputeLifecycleState: "lost", disputeMessage: "lost" };
+
+  // Stripe can deliver its reports in any order, and one that was missed is looked up later.
+  it.each([
+    ["the opening after the win", [won, opened], ["won"]],
+    ["an update after the win", [opened, won, updated], ["opened", "won"]],
+    ["the opening after the loss", [lost, opened], ["lost"]],
+    ["the question after the dispute", [opened, asked], ["opened"]],
+    ["the question's end after the dispute", [asked, opened, closed], ["inquiry", "opened"]],
+    ["the question after its end", [closed, asked], ["inquiryClosed"]],
+    [
+      "a dispute after the question's end",
+      [asked, closed, opened, lost],
+      ["inquiry", "inquiryClosed", "opened", "lost"],
+    ],
+    ["everything in order", [asked, opened, updated, won], ["inquiry", "opened", "opened", "won"]],
+  ])("says nothing that later news has overtaken: %s", async (_case, reports, notices) => {
+    const messages = await sent(
+      ...reports.map((dispute, index) => report(`evt_${index}`, dispute, payouts.slice(0, 1))),
+    );
+    expect(messages.map(({ messageType }) => messageType.split(".").at(-1))).toEqual(notices);
+  });
+
+  it("still tells of another dispute of the same payment after the first was won", async () => {
+    const messages = await sent(
+      report("evt_1", won, payouts.slice(0, 1)),
+      report("evt_2", { ...opened, providerDisputeId: "du_2" }, payouts.slice(0, 1)),
+    );
+    expect(messages.map(({ idempotencyKey }) => idempotencyKey)).toEqual([
+      `notifications:payments:dispute_won:du_1:${first}`,
+      `notifications:payments:dispute_opened:du_2:${first}`,
+    ]);
   });
 
   it.each([undefined, null, []])("has nobody to tell when the payment names no seller (%j)", async (sellerPayouts) => {

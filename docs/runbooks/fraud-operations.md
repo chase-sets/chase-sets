@@ -199,6 +199,17 @@ Manual repayment:
 - Manual repayment through a Stripe payment against the balance is not part of the current runtime path.
 - Until that follow-up exists, operators should direct recovery through continued sales or Finance-approved manual ledger adjustment with audit notes.
 
+## Dispute Notices To Sellers
+
+Notifications tells each seller of a disputed payment about an inquiry, its end, a dispute, and a win or a loss, once for each dispute and order. The projection group is `notifications-payment-dispute-outbox-projection`.
+
+Reports can arrive out of order. A notice is left out when a later one for the same dispute and order is already in `notification_outbox`: nothing follows a win or a loss, and no inquiry notice follows the dispute. A dispute that follows a closed inquiry is still told.
+
+The outbox keeps a finished notice for 30 days, so after that the later notice is no longer found:
+
+- A replay, or a group that catches up, writes the earlier notice again, but never sends it when its event is 30 days old or older. The row ends as `failed` with `not sent: created after the outbox retention horizon`.
+- A report that Payments records for the first time that late has a new event, so its notice is sent. This is not expected: Stripe sends a missed report again for three days, and the hourly lookup reads the last 30. If a seller asks about such a notice, the order's `payment_dispute_state` says how the dispute ended.
+
 ## Payment Disputes In Fulfillment
 
 Fulfillment keeps the disputes of payments in `fulfillment_payment_dispute_holds`, one row for each dispute. The projection group is `fulfillment-payment-dispute-source-projection`. While a dispute of its payment is open, or was lost and none is open, a shipment that has not left is held:
