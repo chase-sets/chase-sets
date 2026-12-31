@@ -6,10 +6,10 @@ import { tcgdexPokemonTcgProviderProfile as profile } from "./profiles";
 type Card = Parameters<typeof correctTcgdexCard>[0];
 
 /** Each variant a card is stored as, with the TCGplayer key it is linked to. */
-function read(setId: string, source: Card) {
-  const card = correctTcgdexCard(source, setId, "en");
+function read(setId: string, source: Card, languageCode = "en") {
+  const card = correctTcgdexCard(source, setId, languageCode);
   const cardVariants = tcgdexCardVariants(profile, card);
-  const references = tcgdexCardReferencesByVariant({ profile, card, cardVariants, languageCode: "en" });
+  const references = tcgdexCardReferencesByVariant({ profile, card, cardVariants, languageCode });
   return cardVariants.map((variant) => [
     variant.displayName,
     ...(references.get(variant.key) ?? []).map((reference) => reference.externalKey),
@@ -142,6 +142,45 @@ describe("the printings TCGdex leaves out", () => {
     const card = { variants: ordinaryOnly, variants_detailed: [version] };
     expect(read("bw11", { ...card, localId: "RC4" })).toEqual(foil);
     expect(read("bw11", { ...card, localId: "RC1" })).toEqual(standard);
+  });
+
+  const reverseToo = [["Standard Set"], ["Parallel Set - Reverse Foil"]];
+  it.each<[string, string, string, string, number, readonly (readonly string[])[]]>([
+    ["SV8a", "ja", "142", "Neo Upper Energy", 187, foil],
+    ["SV8a", "ja", "188", "A secret card", 187, foil],
+    ["SV7", "ja", "094", "An ACE SPEC", 102, foil],
+    ["SV7a", "ja", "065", "A secret card", 64, foil],
+    ["SV8a", "zh-tw", "142", "Neo Upper Energy", 187, unknown],
+    ["SV8a", "zh-tw", "188", "A secret card", 187, unknown],
+    ["SV8a", "ja", "1", "\u30bf\u30de\u30bf\u30de", 187, standard],
+    ["SV-P", "ja", "197", "\u30d4\u30ab\u30c1\u30e5\u30a6", 0, unknown],
+    ["S-P", "ja", "1", "A promo", 0, unknown],
+    ["M-P", "ja", "1", "A promo", 0, unknown],
+    ["SV11W", "ja", "20", "\u30ec\u30b7\u30e9\u30e0ex", 86, unknown],
+    ["MC", "ja", "743", "A card above the count", 742, unknown],
+    ["SM7a", "ja", "61", "A common card above the count", 60, standard],
+    ["sv08", "en", "250", "A card of an English set", 191, standard],
+  ])("reads the finish of %s in %s, card %s (%s), that TCGdex marks as ordinary", (setId, language, localId, name, official, printings) => {
+    const version = { type: "normal", size: "standard", variantId: "endfynwn4n10gzq" };
+    const card = { localId, name, rarity: "None", set: { cardCount: { official } }, variants: ordinaryOnly };
+    expect(read(setId, { ...card, variants_detailed: [version] }, language)).toEqual(printings);
+  });
+
+  it("reads an ACE SPEC card as one foil, whether TCGdex adds a reverse foil or filled its version in", () => {
+    const card = { localId: "187", rarity: "None", set: { cardCount: { official: 187 } } };
+    const both = {
+      variants: { ...ordinaryOnly, reverse: true },
+      variants_detailed: [{ type: "normal" }, { type: "reverse" }],
+    };
+    expect(read("SV8a", { ...card, ...both }, "ja")).toEqual(foil);
+    expect(read("SV8a", { ...card, ...both, localId: "1" }, "ja")).toEqual(reverseToo);
+    expect(read("SV8", { ...card, ...filledIn, localId: "95" }, "ja")).toEqual(foil);
+  });
+
+  it("believes TCGplayer's prices before what is known of a Japanese set", () => {
+    const card = { localId: "188", rarity: "None", set: { cardCount: { official: 187 } }, variants: ordinaryOnly };
+    const priced = { ...card, variants_detailed: [{ type: "normal" }], pricing: sold(7, "normal") };
+    expect(read("SV8a", priced, "ja")[0]?.[0]).toBe("Standard Set");
   });
 });
 

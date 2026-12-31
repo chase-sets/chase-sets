@@ -122,6 +122,10 @@ TCGdex records some printings wrongly for whole sets. The corrections, in `card-
   - Any other card, and any reprint whose number ends in a letter, gets the variant `Unclassified Variant - Unknown Finish`. Its merge candidate has the blocking conflict `unknown-finish`, so a set's promotion leaves it out. Look up the printed finish and add the card to the list; do not guess.
 - The Radiant Collection cards of Legendary Treasures listed there are foils, though TCGdex details an ordinary version.
 - A card marked as ordinary only, whose TCGplayer prices name only a holofoil, is a holofoil.
+- Asian sets, for a card without TCGplayer prices that TCGdex marks as ordinary and not as a holo:
+  - In the Japanese `SV7`, `SV7a`, `SV8` and `SV8a`, ACE SPEC cards and cards numbered above the printed count are foils, without a reverse foil. TCGdex lacks their rarity there. It has both kinds as foils in every other Japanese Scarlet & Violet expansion.
+  - The same cards in another language, and cards numbered above the count in any other Asian Scarlet & Violet or Mega Evolution set, get the unknown finish.
+  - So do cards of those sets whose name ends in `ex`, and every card of the promo sets `S-P`, `SV-P` and `M-P`, where TCGdex marks all cards as ordinary.
 
 TCGplayer's prices are used only when they name a printing and do not tell editions apart. TCGdex repeats those prices for a card's other languages, so they are corrected the same way.
 

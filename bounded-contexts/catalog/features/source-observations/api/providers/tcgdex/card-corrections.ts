@@ -132,7 +132,7 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
     ...card,
     ...(languageCode.toLowerCase() === "en" ? cardFactCorrections.get(setId)?.get(String(card.localId ?? "")) : {}),
   } as Card;
-  const printed = correctPrintings(corrected, setId);
+  const printed = correctPrintings(corrected, setId, languageCode);
   if (blackStarPromoSetIds.has(setId)) return { ...printed, rarity: "Promo" };
   if (printed.rarity !== "None") return printed;
   if (isPrintedWithoutRarityMark(card, setId)) return { ...printed, rarity: noRarityMark };
@@ -146,13 +146,21 @@ export function correctTcgdexCard<Card extends CorrectableCard>(
  * know, such as secret rares. Those count as cards without a rarity, which can't be published.
  */
 function isPrintedWithoutRarityMark(card: CorrectableCard, setId: string): boolean {
-  const localId = String(card.localId ?? "");
-  const number = /^\d+$/.test(localId) ? Number(localId) : 0;
-  const printedCount = card.set?.cardCount?.official ?? 0;
-  return number >= 1 && number <= printedCount && !aceSpecCardNumbers.get(setId)?.has(number);
+  const number = cardNumber(card);
+  return number >= 1 && number <= printedCount(card) && !aceSpecCardNumbers.get(setId)?.has(number);
 }
 
-function correctPrintings<Card extends CorrectableCard>(card: Card, setId: string): Card {
+/** The number a card is printed with, or 0 when it isn't a plain number. */
+function cardNumber(card: CorrectableCard): number {
+  const localId = String(card.localId ?? "");
+  return /^\d+$/.test(localId) ? Number(localId) : 0;
+}
+
+function printedCount(card: CorrectableCard): number {
+  return card.set?.cardCount?.official ?? 0;
+}
+
+function correctPrintings<Card extends CorrectableCard>(card: Card, setId: string, languageCode: string): Card {
   const { variants, variants_detailed: details } = card;
   if (variants?.reverse && setIdsWithoutReverseFoils.has(setId)) {
     // The card itself is real, so unless it is a holo the mark stands for the ordinary printing.
@@ -184,6 +192,19 @@ function correctPrintings<Card extends CorrectableCard>(card: Card, setId: strin
   }
 
   const sold = soldPrintings(card.pricing);
+  const asianPrint = sold || !variants?.normal || variants.holo ? null : asianPrintMarkedOrdinary(card, setId, languageCode);
+  if (asianPrint) {
+    return {
+      ...card,
+      variants: { ...variants, normal: false, reverse: false, ...asianPrint },
+      variants_detailed:
+        asianPrint === foilPrint
+          ? details
+              ?.filter((detail) => detail.type === "normal" && detail.variantId !== "generated")
+              .map((detail) => ({ ...detail, type: "holo" }))
+          : [],
+    };
+  }
   const onlyOrdinary = !variants?.holo && !variants?.reverse;
   if (onlyOrdinary && details?.length && details.every((detail) => detail.variantId === "generated")) {
     // TCGdex knows no version of this card and filled in an ordinary one, so that mark says nothing.
@@ -253,6 +274,39 @@ function printedFinishes(card: CorrectableCard, setId: string): Readonly<Record<
   if (blackStarPromoSetIds.has(setId) || !/\d$/.test(number)) return unknownPrint;
   if (foilRarities.has(card.rarity ?? "")) return foilPrint;
   return card.rarity === "Common" || card.rarity === "Uncommon" ? ordinaryPrint : unknownPrint;
+}
+
+/** The Asian Scarlet & Violet and Mega Evolution sets. The English ones are written in small letters. */
+const asianModernSetId = /^(?:SV|M)[\dA-Z-]/;
+
+/** Asian promo sets. TCGdex marks every card in them as ordinary, foils too. */
+const asianPromoSetIds: ReadonlySet<string> = new Set(["S-P", "SV-P", "M-P"]);
+
+/**
+ * Asian sets where TCGdex lacks the rarity of ACE SPEC cards or of the cards numbered above the
+ * printed count, and marks those as ordinary. In Japanese both are foils: TCGdex has them as foils in
+ * every other Scarlet & Violet expansion, and
+ * https://bulbapedia.bulbagarden.net/wiki/Holofoil_(TCG) says so of rarities from Rare up.
+ */
+const setIdsWithFoilsMarkedOrdinary: ReadonlySet<string> = new Set(["SV7", "SV7a", "SV8", "SV8a"]);
+
+/**
+ * The finish of an unpriced card from an Asian set that TCGdex marks as ordinary though it can't be
+ * relied on, or null when the mark stands.
+ */
+function asianPrintMarkedOrdinary(
+  card: CorrectableCard,
+  setId: string,
+  languageCode: string,
+): Readonly<Record<string, boolean>> | null {
+  if (asianPromoSetIds.has(setId)) return unknownPrint;
+  if (!asianModernSetId.test(setId)) return null;
+  const number = cardNumber(card);
+  const isSecret = printedCount(card) > 0 && number > printedCount(card);
+  if (isSecret || aceSpecCardNumbers.get(setId)?.has(number)) {
+    return languageCode.toLowerCase() === "ja" && setIdsWithFoilsMarkedOrdinary.has(setId) ? foilPrint : unknownPrint;
+  }
+  return /ex$/.test(card.name ?? "") ? unknownPrint : null;
 }
 
 /** Where TCGdex has the card's picture, but for its size. The one it names itself always comes first. */
