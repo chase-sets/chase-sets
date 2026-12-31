@@ -957,7 +957,7 @@
       "resolverVersion": 3,
       "resolutionStatus": "degraded",
       "missingTokens": ["reference.nope"],
-      "hash": "8ee5c108384a268b036f9a41c6f6806834c2b6b881c00f3de6691da9bddf1fd3"
+      "hash": "493dcdc8acb56d36559183c418ae019920baf4f5f71d7f27687a5d60bcf3dd16"
     },
     {
       "catalogItemId": "i_order",
