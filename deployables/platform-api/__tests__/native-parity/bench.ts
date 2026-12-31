@@ -10,7 +10,7 @@ import type { StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { companies } from "./companies";
-import { Comparison, type Ask } from "./compare";
+import { Comparison, type Answer, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import {
   control as platform,
@@ -335,9 +335,14 @@ type Route = readonly [
 /**
  * Every kind of caller on every route. `status` is what one who may use the route is answered, and
  * `needs` is what opens a route that does not name anything else. A `POST` and a `PUT` carry an
- * empty object unless the route gives another body.
+ * empty object unless the route gives another body. `told` is what `Comparison.same` takes.
  */
-export async function everyCaller({ compare, fixture, at }: Bench, needs: Needs, routes: readonly Route[]) {
+export async function everyCaller(
+  { compare, fixture, at }: Bench,
+  needs: Needs,
+  routes: readonly Route[],
+  told?: (answer: Answer) => string,
+) {
   for (const [name, caller] of Object.entries(fixture.callers))
     for (const [method, path, status, own] of routes)
       for (const verb of method === "GET" ? ["GET", "HEAD"] : [method])
@@ -348,6 +353,7 @@ export async function everyCaller({ compare, fixture, at }: Bench, needs: Needs,
             method: verb,
             ...(verb === "POST" || verb === "PUT" ? { body: own?.body ?? {} } : {}),
           }),
+          { told },
         );
 }
 

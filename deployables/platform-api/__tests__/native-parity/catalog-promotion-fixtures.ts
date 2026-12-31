@@ -97,6 +97,27 @@ const pokemon = (
     imageDisclaimer: null,
   });
 
+/** The same, as it is stored before anything is made of it. */
+export const card = (observationId: string, number: string) => {
+  const found = pokemon(observationId, number);
+  return {
+    observation_id: observationId,
+    provider_key: found.providerKey,
+    external_key: found.externalKey,
+    source_url: found.sourceUrl,
+    language_code: found.languageCode,
+    source_record_hash: found.sourceRecordHash,
+    source_updated_at: found.sourceUpdatedAt,
+    observed_at: found.observedAt,
+    source_profile_key: found.sourceProfileKey,
+    source_profile_version: found.sourceProfileVersion,
+    source_mapping_fingerprint: found.sourceMappingFingerprint,
+    normalized: found.normalized,
+    source_payload: found.sourcePayload,
+    updated_at: found.observedAt,
+  };
+};
+
 /** What Catalog starts with, and observations that are ready to be promoted or not. */
 export async function seedPromotions(urls: ContextUrls): Promise<Fixture> {
   const api = composeTypeScriptApi(urls);

@@ -3,9 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, attention, batches, blueprints, categories, components, coverage,
-    dimensions, fields, impact, import_changes, imports, items, jobs, mappings, observations,
-    profiles, publishing, references, scopes, templates, uses,
+    CONTEXT, acceptance, aliases, attention, attention_queue, batches, blueprints, categories,
+    components, coverage, dimensions, fields, impact, import_changes, imports, items, jobs,
+    mappings, observations, profiles, publishing, references, scopes, table::iso_utc, templates,
+    uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -176,6 +177,15 @@ const ATTENTION_ITEMS: &str =
     include_str!("../../../../features/attention-queue/read-model/attention-item.ts");
 const ATTENTION_WORDS: &str =
     include_str!("../../../../features/attention-queue/ui/localization/locales/en.ts");
+const QUEUE: &str = include_str!("../../../../features/attention-queue/api/runtime.ts");
+const QUEUE_CONTRACT: &str = include_str!("../../../../features/attention-queue/api/contracts.ts");
+const QUEUE_ITEMS: &str =
+    include_str!("../../../../features/attention-queue/read-model/collectors.ts");
+const QUEUE_DRAFTS: &str =
+    include_str!("../../../../features/attention-queue/read-model/missing-field-queries.ts");
+const QUEUE_ASIDE: &str =
+    include_str!("../../../../features/attention-queue/read-model/dismissal-queries.ts");
+const SEED_IDS: &str = include_str!("../../../../../../contracts/catalog-seed/ids.ts");
 const OBSERVATION_ROUTES: &str =
     include_str!("../../../../features/source-observations/api/route.ts");
 const OBSERVATION_REVIEW_ROUTES: &str = include_str!(
@@ -2425,6 +2435,54 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xbbe5_893d_8fb8_efd0,
         ),
+        (
+            ATTENTION_ROUTES,
+            "  app.get(\"/\"",
+            "  app.post(\"/commands\"",
+            0x2e99_6b7b_8b86_ed05,
+        ),
+        (
+            ATTENTION_ITEMS,
+            "export const CATALOG_ATTENTION_SEVERITY_RANK: ",
+            "export type CatalogAttentionResolutionMode = ",
+            0x6286_ddd5_9a18_88e0,
+        ),
+        (
+            ATTENTION_ITEMS,
+            "export function sortCatalogAttentionItems(",
+            "",
+            0xab93_9711_1017_e1f1,
+        ),
+        (
+            QUEUE,
+            "  async function readObservedControlPlane(",
+            "",
+            0x763b_8706_f0da_42bb,
+        ),
+        (
+            QUEUE_CONTRACT,
+            "export function parseCatalogAttentionQueueWindow(",
+            "",
+            0xaaf4_40b5_df41_5f7d,
+        ),
+        (
+            QUEUE_ITEMS,
+            "function drawerResolution(",
+            "",
+            0x4bd1_1ac8_2ff5_230d,
+        ),
+        (
+            QUEUE_DRAFTS,
+            "export async function readCatalogMissingFieldAttentionRows(",
+            "",
+            0xbbb4_8ac6_82ea_aee1,
+        ),
+        (
+            QUEUE_ASIDE,
+            "function activeDismissalSql(",
+            "export async function listAttentionDismissals(",
+            0xcd4c_3dd0_f215_f317,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -2484,6 +2542,116 @@ fn the_names_and_the_cards_of_a_set_are_read_as_the_typescript_reads_them() {
     );
     let counts = counts.replace("${supersededCatalogMergeCandidateSql(\"c\")}", &superseded);
     assert_eq!(flat(&counts), scopes::CARDS);
+}
+
+/// The statements of the attention queue, whose parts the TypeScript puts together, besides how they are
+/// laid out and that the times they are given are said to be times.
+#[test]
+fn what_waits_for_an_operator_is_read_as_the_typescript_reads_it() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let quoted = |source: &str, from: &str| {
+        let text = part(source, from, "`");
+        text[from.len()..].to_owned()
+    };
+    let aside = |of: &str| {
+        let text = quoted(QUEUE_ASIDE, "nowSql: string): string {\n  return `(");
+        flat(&format!("({text}"))
+            .replace("${alias}", of)
+            .replace("${nowSql}", "$1::timestamptz")
+    };
+    let parked = |text: &str| {
+        let whole = quoted(QUEUE_ASIDE, "return `EXISTS (");
+        let whole = format!("EXISTS ({whole}").replace(
+            "${activeDismissalSql(\"parked\", nowSql)}",
+            &aside("parked"),
+        );
+        let (before, rest) = text
+            .split_once("${catalogAttentionItemParkedSql(\"")
+            .unwrap();
+        let (key, after) = rest.split_once("\", \"$1\")}").unwrap();
+        format!("{before}{}{after}", whole.replace("${itemKeySql}", key))
+    };
+    let timed = |text: &str| {
+        let mut text = text.to_owned();
+        while let Some((before, rest)) = text.split_once("${catalogIsoUtcTimestamp(\"") {
+            let (named, after) = rest.split_once("\")}").unwrap();
+            let (column, name) = named.split_once("\", \"").unwrap();
+            text = format!("{before}{}{after}", iso_utc(column, name));
+        }
+        text
+    };
+    let status = part(ALIAS_QUERIES, "const candidateReviewStatus = \"", "\";");
+    let status = status.split_once('"').unwrap().1;
+    let from = quoted(ALIAS_QUERIES, "const candidateReviewFrom = `");
+    let superseded = part(
+        OBSERVATION_QUERIES,
+        "export function supersededCatalogMergeCandidateSql(",
+        "\n}\n",
+    );
+    let superseded = superseded.split('`').nth(1).unwrap();
+    let superseded = superseded.replace("${alias}", "c");
+    for (source, function, query) in [
+        (
+            MAPPING_ROWS,
+            "readProposedProviderScopeMappingAttentionWindow",
+            attention_queue::MAPPINGS,
+        ),
+        (
+            OBSERVATION_QUERIES,
+            "readCatalogMergeCandidateAttentionWindow",
+            attention_queue::CANDIDATES,
+        ),
+        (
+            ALIAS_QUERIES,
+            "readPendingAliasCandidateAttentionWindow",
+            attention_queue::ALIASES,
+        ),
+        (
+            SCOPE_QUERIES,
+            "readStaleActiveCatalogScopeRecordAttentionWindow",
+            attention_queue::SCOPES,
+        ),
+    ] {
+        let code = part(
+            source,
+            &format!("export async function {function}("),
+            "\n}\n",
+        );
+        let texts: Vec<&str> = code.split('`').skip(1).step_by(2).collect();
+        let [cohort, counted, told] = texts[..] else {
+            panic!("{function}: {}", texts.len());
+        };
+        let cohort = parked(cohort)
+            .replace("${candidateReviewFrom}", &from)
+            .replace("${candidateReviewStatus}", status)
+            .replace("${supersededCatalogMergeCandidateSql(\"c\")}", &superseded)
+            .replace("updated_at < $2", "updated_at < $2::timestamptz");
+        let put = |text: &str| {
+            let text = text.replace("${cohort}", &cohort);
+            flat(&timed(&text.replace("${candidateReviewStatus}", status)))
+        };
+        assert_eq!(put(counted), query.counted(), "{function}");
+        assert_eq!(put(told), query.told(), "{function}");
+    }
+    let drafts = quoted(QUEUE_DRAFTS, "await db.query<DraftGroupRow>(\n    `");
+    assert_eq!(flat(&timed(&drafts)), attention_queue::DRAFTS);
+    let asked = quoted(QUEUE_ASIDE, "await db.query<{ item_key: string }>(\n    `");
+    let asked = asked.replace(
+        "${activeDismissalSql(\"dismissal\", \"$1\")}",
+        &aside("dismissal"),
+    );
+    assert_eq!(flat(&asked), attention_queue::ASIDE);
+    for (name, id) in ["set", "expansion"].iter().zip(attention_queue::SET_FIELDS) {
+        let line = format!("{name}: \"{id}\" as SeedFieldId,");
+        assert!(SEED_IDS.contains(&line), "{line}");
+    }
+    let [usual, most] = attention_queue::LIMITS;
+    for line in [
+        format!("CATALOG_ATTENTION_DEFAULT_WINDOW_LIMIT = {usual};"),
+        format!("CATALOG_ATTENTION_MAX_WINDOW_LIMIT = {most};"),
+    ] {
+        assert!(ATTENTION_ITEMS.contains(&line), "{line}");
+    }
 }
 
 /// What a change of a version would race is counted by the TypeScript's own query, besides how it is
@@ -2943,6 +3111,7 @@ fn a_caller_reads_the_same_words() {
         ("kindRequired", attention::NO_KIND),
         ("reasonRequired", attention::NO_REASON),
         ("deferTimeRequired", attention::NO_TIME),
+        ("unknownKind", attention_queue::UNKNOWN),
     ] {
         let line = format!("\"catalog.features.attentionQueue.api.route.{one}\": \"{told}\",");
         said(&words, &line);

@@ -9,9 +9,10 @@ use serde_json::{
 
 use crate::{
     AllocationRow, COUNT_FRESH_MS, CountAccountSlot, CountDebitBinding, CountDebitClaim,
-    CountDebitMode, CountLedgerQuoteKey, CountLedgerWriteTransaction, CountOwnedQuote,
-    CountPeriodDecision, CountPeriodGate, CountWholeReservation, ObservedCountAuthority,
-    PreparationAllocationsQuery, QuoteOwner, QuoteRefused, UsageTotals, UsageTotalsQuery,
+    CountDebitMode, CountLedgerQuoteKey, CountLedgerTransaction, CountLedgerWriteTransaction,
+    CountOwnedQuote, CountPeriodDecision, CountPeriodGate, CountWholeReservation,
+    ObservedCountAuthority, PreparationAllocationsQuery, QuoteOwner, QuoteRefused, UsageTotals,
+    UsageTotalsQuery,
     billing_period::{PeriodSnapshot, billing_period, decide_period},
     capture_journal::bootstrap_planned_credits,
     count_fingerprint,
@@ -117,10 +118,19 @@ pub struct CountPeriodCredits {
     pub uncertain: u64,
 }
 
+/// What retaining a usage read needs: the summary beside the ledger, and nothing of any quote.
+pub trait UsageLedgerTransaction<E>: CountLedgerTransaction<E> + UsageAuthorityReads<E> {
+    /// Rewrite the slot's usage authority summary (USAGE_AUTHORITY_UPSERT_SQL).
+    fn write_usage_authority(
+        &mut self,
+        write: UsageAuthorityWrite<'_>,
+    ) -> impl Future<Output = Result<(), E>>;
+}
+
 /// All reads use the one headroom-locked session. Execute only the fixed
 /// statements and decode their named columns; no policy decisions in the port.
 pub trait CountLedgerAdmissionTransaction<E>:
-    CountLedgerWriteTransaction<E> + UsageAuthorityReads<E>
+    CountLedgerWriteTransaction<E> + UsageLedgerTransaction<E>
 {
     fn count_executions(
         &mut self,
@@ -142,12 +152,6 @@ pub trait CountLedgerAdmissionTransaction<E>:
         &mut self,
         key: CountClaimLatestKey<'_>,
     ) -> impl Future<Output = Result<Option<CountClaimLatestDebit>, E>>;
-
-    /// Rewrite the slot's usage authority summary (USAGE_AUTHORITY_UPSERT_SQL).
-    fn write_usage_authority(
-        &mut self,
-        write: UsageAuthorityWrite<'_>,
-    ) -> impl Future<Output = Result<(), E>>;
     fn read_usage_totals(
         &mut self,
         key: UsageTotalsQuery<'_>,
@@ -305,7 +309,7 @@ impl ScrydexCountUsageObservation<'_> {
 /// rewritten under the same lock, folding every history row it has not folded,
 /// or the whole history when it is missing or unreadable. Unknown commits are
 /// not retried.
-pub async fn retain_count_capture_usage_observation<E, T: CountLedgerAdmissionTransaction<E>>(
+pub async fn retain_count_capture_usage_observation<E, T: UsageLedgerTransaction<E>>(
     mut tx: T,
     slot: &CountAccountSlot,
     observation: &ScrydexCountUsageObservation<'_>,
