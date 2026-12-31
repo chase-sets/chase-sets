@@ -476,7 +476,7 @@ async fn written(handler: &Handler<'_>, facts: &str, row: &Fact) -> Result<(), E
         .query(&statement, &[&facts, &row.stream, &row.position])
         .await?;
     if found.is_empty() {
-        return Err(Error::Source);
+        return Err(Error::Waiting);
     }
     Err(Error::Handler)
 }

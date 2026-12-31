@@ -13,6 +13,8 @@ struct Memory {
     lose_checkpoint: bool,
     asks: bool,
     interrupted: bool,
+    /// The position of an event that waits for another projection.
+    waits_at: Option<i64>,
     asked: usize,
 }
 
@@ -21,7 +23,7 @@ impl Memory {
         self.pass(size).await.map(|(receipt, _)| receipt)
     }
 
-    async fn pass(&mut self, size: i64) -> Result<(Receipt, bool), Error> {
+    async fn pass(&mut self, size: i64) -> Result<(Receipt, Left), Error> {
         let config = fixture();
         // The source holds events 1..=size; a page reads only those after the checkpoint.
         let after = self.checkpoint.unwrap_or(0);
@@ -39,7 +41,7 @@ impl Memory {
             &|| true,
             async |db, _, key| {
                 assert_eq!(key, config.checkpoint);
-                if db.lose_checkpoint && !db.committed.is_empty() {
+                if db.lose_checkpoint && db.committed.iter().any(|position| *position > 0) {
                     return Ok(None);
                 }
                 Ok(db.checkpoint.map(|position| CheckpointRecoveryRow {
@@ -87,6 +89,9 @@ impl SubscriptionApplicationTransaction<Fact> for Memory {
         self.asked += 1;
         if self.interrupted {
             return Err(Error::Database);
+        }
+        if self.waits_at == Some(row.position) {
+            return Err(Error::Waiting);
         }
         self.pending.push(row.position);
         Ok(if self.committed.is_empty() {
@@ -234,8 +239,8 @@ async fn partial_then_resume(checkpoint: Option<i64>, size: i64) {
 async fn only_a_caught_up_pass_reports_idle() {
     let mut db = Memory::default();
     db.run(1).await.unwrap();
-    let (applied, idle) = db.pass(1).await.unwrap();
-    assert!(!idle);
+    let (applied, left) = db.pass(1).await.unwrap();
+    assert_eq!(left, Left::Moved);
     assert_eq!(
         applied,
         Receipt::Applied {
@@ -250,9 +255,61 @@ async fn only_a_caught_up_pass_reports_idle() {
                 checkpoint: 1,
                 processed: 0
             },
-            true
+            Left::Idle
         ))
     );
+}
+
+#[tokio::test]
+async fn an_event_that_waits_ends_the_pass_and_what_came_before_it_stands() {
+    let applied = |checkpoint, processed| Receipt::Applied {
+        checkpoint,
+        processed,
+    };
+    for (asks, checkpoint) in [(false, None), (false, Some(0)), (true, None)] {
+        let mut db = Memory {
+            checkpoint,
+            asks,
+            // No event is the first, whose cascade would take a pass of its own.
+            committed: vec![0],
+            waits_at: Some(3),
+            ..Memory::default()
+        };
+        assert_eq!(db.pass(5).await, Ok((applied(2, 2), Left::Waits)));
+        assert_eq!(
+            (db.checkpoint, &db.committed[..]),
+            (Some(2), &[0, 1, 2][..])
+        );
+        // It is asked again, and nothing after it is applied until it goes through.
+        assert_eq!(db.pass(5).await, Ok((applied(2, 0), Left::Waits)));
+        assert_eq!(
+            (db.checkpoint, &db.committed[..]),
+            (Some(2), &[0, 1, 2][..])
+        );
+        db.waits_at = None;
+        assert_eq!(db.pass(5).await, Ok((applied(5, 3), Left::Moved)));
+        assert_eq!(db.pass(5).await, Ok((applied(5, 0), Left::Idle)));
+    }
+}
+
+#[tokio::test]
+async fn a_first_event_that_waits_leaves_no_checkpoint() {
+    let mut db = Memory {
+        committed: vec![0],
+        waits_at: Some(1),
+        ..Memory::default()
+    };
+    let nothing = Receipt::Applied {
+        checkpoint: 0,
+        processed: 0,
+    };
+    assert_eq!(db.pass(2).await, Ok((nothing, Left::Waits)));
+    assert_eq!((db.checkpoint, db.writes.len()), (None, 0));
+    // A checkpoint that is gone after the pass is no wait.
+    db.checkpoint = Some(0);
+    db.lose_checkpoint = true;
+    db.waits_at = Some(2);
+    assert_eq!(db.pass(2).await, Err(Error::Cursor));
 }
 
 #[tokio::test]
@@ -320,6 +377,7 @@ fn an_event_the_pass_had_no_time_for_has_not_failed() {
         (Error::Overrun, OutOfTime),
         (Error::TransactionBudget, TransactionBudgetExceeded),
         (Error::Database, Transient),
+        (Error::Waiting, Transient),
     ] {
         assert_eq!(classify(&fixture(), &error).kind, kind);
     }

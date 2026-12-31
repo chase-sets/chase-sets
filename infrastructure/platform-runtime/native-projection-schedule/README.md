@@ -32,12 +32,16 @@ One long pass would keep every small group waiting. When the worker starts the s
 
 1. It uses none of the first one's databases. A group holds the context it writes, every further context its handlers read, and the context of each group it waits for (`Hosted::share`). A source of which it reads the events alone counts only as a session. So two groups of one context never pass at the same time, and whoever reads another context's tables passes before or after the groups that write them. A group whose databases are not all known passes alone.
 2. Both together open at most the eight sessions that the widest group opens by itself, so a worker needs no more connections than before.
-3. It needs a pass and is no more than a page behind, its last pass took less than three seconds, it is not failing, and no database it uses refuses. A step of a recovery, a job, a pass that the worker asks for and the check of a refused database have the host to themselves.
+3. It needs a pass and is no more than a page behind, its last pass took less than three seconds, it is not failing and has no event that waits, and no database it uses refuses. A step of a recovery, a job, a pass that the worker asks for and the check of a refused database have the host to themselves.
 4. No other group that waits before it holds one of its databases, so it never goes ahead of a group whose order towards it matters.
 
 The first turn is chosen as without a second one. Both groups have leases of their own, and whichever pass ends last gives the admission back. A pass begins beside another only while the admission outlasts the longest a pass may take; else the lease is renewed first, and when that fails the pass waits. None begins either while another worker waits for the admission, or once ten seconds have gone by since the pass that took the lease ended: two that relieve each other could otherwise keep it for good.
 
 `beside_tests.rs` and `second_turn_tests.rs` check these rules one by one. `crowd_tests.rs` runs forty groups against a source that has more events than one turn after another can apply.
+
+## Groups With An Event That Waits
+
+When an event waits until another group has applied it, the pass goes on with the group's other sources, and the host answers `waiting` with what each of them did. The schedule confirms and publishes that as after any pass, reports the turn as failed with the cause `waiting`, and asks again after 1, 2, 4 and then every 5 polls instead of doubling up to a minute, because the other sources go on only with the group's turns. So one event that waits for an hour costs the host about twelve short turns a minute. `Group::awaits` spares a turn when what the event waits for is another group in line.
 
 ## Quiet Groups
 

@@ -42,6 +42,7 @@ const STAGES: ReadonlySet<string> = new Set(["before", "lease", "run", "after", 
 const CAUSES: ReadonlySet<string> = new Set([
   "deadline",
   "overrun",
+  "waiting",
   "refused",
   "host",
   "not-run",

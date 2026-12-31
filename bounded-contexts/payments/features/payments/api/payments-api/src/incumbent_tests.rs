@@ -12,6 +12,8 @@ const API: &str = include_str!("../../../../../api.ts");
 const ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const TRANSACTION: &str = include_str!("../../webhook-transaction.ts");
+const DEFERRED: &str = include_str!("../../../domain/deferred-checkout-payment.ts");
+const STRIPE: &str = include_str!("../../../../../../../infrastructure/stripe-payments/index.ts");
 const FEES: &str = include_str!("../../marketplace-checkout-fee-policy.ts");
 const AFFORDANCES: &str = include_str!("../../checkout-affordances.ts");
 const DISPUTES: &str = include_str!("../../payment-dispute-read.ts");
@@ -69,6 +71,36 @@ fn the_typescript_is_the_one_this_follows() {
             "function paymentAccessDecision(",
             "\n}\n",
             0x81b5_5331_0b38_1c5b,
+        ),
+        (
+            DEFERRED,
+            "export function isDeferredCheckoutPayment(",
+            "",
+            0xe566_607e_47ed_df16,
+        ),
+        (
+            STRIPE,
+            "    async retrievePaymentResult(",
+            "\n    },\n",
+            0x9bf2_5dd0_fc17_84c3,
+        ),
+        (
+            STRIPE,
+            "function bankDepositAction(",
+            "\n}\n",
+            0x7c29_ddf1_1053_6371,
+        ),
+        (
+            STRIPE,
+            "  async function retrieveChargeFactsForIntent(",
+            "\n  }\n",
+            0x613d_d4a2_38a5_64c1,
+        ),
+        (
+            STRIPE,
+            "function mapPaymentIntentReconciliationResult(",
+            "\n}\n",
+            0xc6f1_6509_c38c_007e,
         ),
         (
             ROUTES,
@@ -767,10 +799,10 @@ fn every_read_of_an_account_is_here_or_left_on_purpose() {
     assert_eq!(here, offered);
 }
 
-/// The host asks no provider, so a read that does is left to the TypeScript.
+/// The host answers a read that asks the provider only with an account there. Without one it is left to the TypeScript.
 #[test]
-fn a_read_that_asks_the_provider_is_relayed() {
-    let Asked::Query(name, value) = routes::ASKS_PROVIDER else {
+fn a_read_that_asks_the_provider_is_set_apart() {
+    let Some(Asked::Query(name, value)) = routes::ASKED_OF_STRIPE.asked else {
         panic!("the query says so");
     };
     let asks = format!("c.req.query(\"{name}\") === \"{value}\"");
@@ -779,7 +811,7 @@ fn a_read_that_asks_the_provider_is_relayed() {
     let relayed: Vec<_> = relayed.map(|one| (one.path, one.asked)).collect();
     let payment = "/api/marketplace/account/payments/{id}";
     let right = [
-        (payment, Some(routes::ASKS_PROVIDER)),
+        (payment, routes::ASKED_OF_STRIPE.asked),
         (routes::AVAILABILITY, None),
     ];
     assert_eq!(relayed, right);

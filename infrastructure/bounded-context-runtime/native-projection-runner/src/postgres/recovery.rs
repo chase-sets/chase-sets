@@ -7,7 +7,7 @@ use super::{
     target::Target,
 };
 use crate::{
-    pass::pass,
+    pass::{Left, pass},
     recovery::{self, Generation, GroupState, Step},
 };
 use chase_sets_bounded_context_runtime::{CheckpointRecoveryRow, load_checkpoint_recovery_state};
@@ -124,7 +124,7 @@ fn recover<'a>(
                 loop {
                     let began = Instant::now();
                     let passed = pass(source, &mut target, owner_id, token, active).await;
-                    let (receipt, idle) = match passed {
+                    let (receipt, left) = match passed {
                         Err(Error::Overrun) if total > 0 => return Ok(replayed(last, total)),
                         passed => passed?,
                     };
@@ -138,7 +138,13 @@ fn recover<'a>(
                     };
                     total = total.saturating_add(processed);
                     last = checkpoint;
-                    if idle {
+                    if left == Left::Waits {
+                        return match total {
+                            0 => Err(Error::Waiting),
+                            _ => Ok(replayed(last, total)),
+                        };
+                    }
+                    if left == Left::Idle {
                         let settled = target.settle_rebuild(&[config.checkpoint]).await;
                         return match settled.map_err(|error| target.ended(error)) {
                             Err(Error::Overrun) if total > 0 => Ok(replayed(last, total)),

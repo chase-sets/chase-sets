@@ -120,8 +120,8 @@ pub async fn single(db: &Pool, id: &str) -> Result<Answer, Failed> {
     })
 }
 
-/// `POST /listing-gate-policy`, and `PUT` of the document that has `id`. Only numbers out of their limits are
-/// refused. Whatever else keeps a change from being made is a failure.
+/// `POST /listing-gate-policy`, and `PUT` of the document that has `id`. Every refusal has the same words. A field
+/// that JavaScript cannot make a number of, and another writer who was first, are failures.
 pub async fn change(
     db: &Pool,
     maker: &Maker,
@@ -137,23 +137,38 @@ pub async fn change(
         Ok(value.map(|value| (body, value)))
     });
     let Some((fields, value)) = asked.map_err(failed)? else {
-        return Ok(Answer::error(
-            StatusCode::BAD_REQUEST,
-            "listing_gate_policy_invalid",
-            INVALID,
-        ));
+        return Ok(invalid());
     };
     let is_active = fields
         .get("status")
         .is_none_or(|status| status != "inactive");
-    let window = body::Window::read(fields, &now(), &documents::WINDOW).map_err(failed)?;
+    let window = match body::Window::read(fields, &now(), &documents::WINDOW) {
+        Ok(window) => window,
+        Err(stop) => return refused(stop),
+    };
     let change = Change {
         is_active,
         window: &window,
         value: &value,
     };
     let changed = chase_sets_policy_documents::change(db, POLICY, id, &change, maker).await;
-    changed.map_err(failed)
+    changed.or_else(refused)
+}
+
+fn invalid() -> Answer {
+    Answer::error(
+        StatusCode::BAD_REQUEST,
+        "listing_gate_policy_invalid",
+        INVALID,
+    )
+}
+
+/// What the rules of every policy refuse, such as two documents at one time.
+fn refused(stop: Stop) -> Result<Answer, Failed> {
+    match stop {
+        Stop::Refused(_) => Ok(invalid()),
+        stop => Err(failed(stop)),
+    }
 }
 
 fn failed(stop: Stop) -> Failed {
@@ -163,8 +178,7 @@ fn failed(stop: Stop) -> Failed {
     }
 }
 
-/// `policyValueFromBody` as a policy: none where a number is out of its limits. What is no number at all fails,
-/// as in `encodePolicyValue`, before any limit is looked at.
+/// `policyValueFromBody` as a policy: none where a number is out of its limits, or is no number.
 fn asked(body: body::Fields<'_>) -> Result<Option<Value>, Stop> {
     let mut numbers = Vec::new();
     for limit in &LIMITS {
@@ -177,7 +191,7 @@ fn asked(body: body::Fields<'_>) -> Result<Option<Value>, Stop> {
         });
     }
     if !numbers.iter().all(|number| number.is_finite()) {
-        return Err(Stop::refused("a limit is no number"));
+        return Ok(None);
     }
     let whole = LIMITS.iter().zip(numbers).map(|(limit, number)| {
         let number = limit.whole(number)?;
@@ -262,7 +276,7 @@ mod tests {
             let mut body = stored();
             body["anonymousListingDraftTtlDays"] = json!(0);
             body["maxListingEvidenceCount"] = value;
-            assert!(asked(&body).is_err(), "{body}");
+            assert_eq!(asked(&body).unwrap(), None, "{body}");
         }
         assert_eq!(asked(&json!([])).unwrap(), None);
         body["evidenceGarbageCollectionSafeDelayHours"] = json!({ "valueOf": 1, "toString": 1 });

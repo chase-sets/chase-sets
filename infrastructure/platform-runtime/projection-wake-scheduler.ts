@@ -1,6 +1,10 @@
 import type { WorkerRunner as JobRunner } from "@chase-sets/bounded-context-module";
 import { createHash } from "node:crypto";
-import type { ContextProjectionGroup, ContextSubscriptionRunner } from "@chase-sets/bounded-context-runtime";
+import {
+  projectionDependencyWaitEventId,
+  type ContextProjectionGroup,
+  type ContextSubscriptionRunner,
+} from "@chase-sets/bounded-context-runtime";
 import type { ProjectionRunContext, ProjectorRunResult } from "@chase-sets/event-core/projector";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -597,14 +601,23 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
           // multi-batch backlog does not burn one claim cycle per batch.
           for (let runs = 0; runs < maxRunsPerClaim; runs += 1) {
             wakeRunContext.throwIfLeaseLost?.();
-            await entry.runner!.runOnce(wakeRunContext);
+            let wait: unknown;
+            try {
+              await entry.runner!.runOnce(wakeRunContext);
+            } catch (error) {
+              // One of the group's other sources may be the one that waits.
+              if (projectionDependencyWaitEventId(error) === null) throw error;
+              wait = error;
+            }
             const status = subscription.getStatus();
             const position = BigInt(status.lastGlobalPosition);
             const progressed = position > checkpointPosition;
             checkpointPosition = position;
             blockedStreamCount = status.blockedStreamCount;
             poisonEventCount = status.poisonEventCount;
-            if (position >= requiredPosition || !progressed) {
+            if (position >= requiredPosition) break;
+            if (!progressed) {
+              if (wait !== undefined) throw wait;
               break;
             }
           }

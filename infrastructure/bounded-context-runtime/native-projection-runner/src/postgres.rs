@@ -194,6 +194,9 @@ pub enum Error {
     Overrun,
     /// A write's owner predicate still waits on an open reservation.
     Unsettled,
+    /// A handler waits for another projection to apply the fact first, as the
+    /// incumbent's dependency wait does: nothing failed, and the fact is tried again.
+    Waiting,
     Database,
     Cursor,
     Drain,

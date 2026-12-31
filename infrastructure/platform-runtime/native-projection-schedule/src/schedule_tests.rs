@@ -96,6 +96,8 @@ struct World {
     unrecorded: Cell<bool>,
     /// A group whose passes apply one event each.
     pages: Cell<Option<usize>>,
+    /// A group whose latest event waits for another projection.
+    waiting: Cell<Option<usize>>,
     /// How long a move of checkpoints takes.
     moving: Cell<Duration>,
     /// Group b waits for the checkpoint of c.
@@ -143,6 +145,7 @@ impl World {
             unanswered: Cell::new(false),
             unrecorded: Cell::new(false),
             pages: Cell::new(None),
+            waiting: Cell::new(None),
             moving: Cell::new(Duration::from_millis(5)),
             awaiting: Cell::new(false),
             runs: RefCell::default(),
@@ -224,6 +227,10 @@ impl World {
         if self.pages.get() == Some(i) {
             head = head.min(member.position.unwrap_or(0) + 1);
         }
+        let waits = self.waiting.get() == Some(i);
+        if waits {
+            head = (head - 1).max(member.position.unwrap_or(0));
+        }
         let processed = head - member.position.unwrap_or(0);
         if processed > 0 {
             member.position = Some(head);
@@ -238,6 +245,7 @@ impl World {
                 checkpoint: head,
                 processed: processed.unsigned_abs(),
             })],
+            waits,
         }
     }
 
@@ -414,6 +422,7 @@ impl Host for World {
         let mut steps = self.steps.borrow_mut();
         let at = steps.iter().position(|(group, _)| *group == i);
         match at.map(|at| steps.remove(at).1).unwrap_or(Step::Failed) {
+            Step::Failed if self.waiting.get() == Some(i) => StepReply::Failed(Cause::Waiting),
             Step::Failed => StepReply::Failed(Cause::Refused),
             Step::Contended => StepReply::Contended,
             step => {
@@ -892,6 +901,69 @@ async fn a_failing_group_backs_off_and_the_others_go_on() {
         world.runs.borrow_mut().clear();
         seconds(61).await;
         assert!(world.events.borrow().contains(&Event::Completed { group: 0 }));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_group_with_an_event_that_waits_goes_on_with_the_others_every_few_polls() {
+    let world = World::new();
+    during(&world, async |_| {
+        seconds(3).await;
+        world.noted();
+        world.events.take();
+        world.waiting.set(Some(0));
+        world.append("one");
+        world.append("one");
+        seconds(120).await;
+        // After 1, 2 and 4 s, then every 5.
+        let runs = world.count("run a");
+        assert!((22..=27).contains(&runs), "{runs}");
+        // What it did apply is told at once, and that it is not level each time.
+        assert_eq!(world.count("ready a 6"), 1);
+        assert_eq!(
+            world.count("publish a 1 \"behind\""),
+            1,
+            "{:?}",
+            world.noted()
+        );
+        let events = world.events.take();
+        let waits = Event::Failed {
+            group: 0,
+            stage: Stage::Run,
+            failure: Cause::Waiting.into(),
+        };
+        assert_eq!(events.iter().filter(|event| **event == waits).count(), runs);
+        assert!(!events.contains(&Event::Completed { group: 0 }));
+
+        // What another of its sources appended meanwhile is applied with the next pass.
+        world.append("one");
+        seconds(6).await;
+        assert_eq!(world.count("ready a 7"), 1);
+        world.waiting.set(None);
+        seconds(6).await;
+        assert_eq!(world.count("ready a 8"), 1);
+        assert!(
+            world
+                .events
+                .borrow()
+                .contains(&Event::Completed { group: 0 })
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recovery_with_an_event_that_waits_takes_a_step_every_few_polls() {
+    let world = World::new();
+    world.stored.borrow_mut()[0] = crashed();
+    world.waiting.set(Some(0));
+    during(&world, async |_| {
+        seconds(60).await;
+        let steps = world.count("step a");
+        assert!((11..=14).contains(&steps), "{steps}");
+        let outcomes = world.recoveries();
+        assert!(outcomes.iter().all(|o| *o == Recovery::Failed(STEP_WAITS)));
     })
     .await;
 }
