@@ -200,6 +200,8 @@ describe("settlement payout routes", () => {
       body: JSON.stringify({
         amount: "12.50",
         note: "Weekly payout",
+        // An old client may still send this. Nothing reads it.
+        sensitiveActionToken: "synthetic",
       }),
       headers: { "Content-Type": "application/json" },
     });
@@ -222,7 +224,6 @@ describe("settlement payout routes", () => {
         amount: "12.50",
         destinationReference: null,
         note: "Weekly payout",
-        sensitiveActionToken: null,
       },
       context,
     );

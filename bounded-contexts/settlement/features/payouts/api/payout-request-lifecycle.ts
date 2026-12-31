@@ -62,7 +62,6 @@ import type {
   PayoutDestinationFrictionPolicy,
   PayoutRuntimeDeps,
   PayoutServices,
-  SensitiveActionVerifier,
 } from "./runtime";
 
 async function requireExistingPayout(db: PgQueryable, payoutId: string, accountId: string) {
@@ -224,7 +223,6 @@ export function createPayoutRequestLifecycle(
     | "moneyMovementGateway"
     | "policies"
     | "payoutDestinationFrictionPolicy"
-    | "sensitiveActionVerifier"
     | "payoutPostingFault"
   >,
   primitives: Pick<
@@ -270,14 +268,6 @@ export function createPayoutRequestLifecycle(
     failPayoutAndReverseWallet,
   } = primitives;
   const destinationFrictionPolicy = payoutDestinationFrictionPolicy(deps.payoutDestinationFrictionPolicy);
-  const sensitiveActionVerifier = deps.sensitiveActionVerifier ?? (async () => false);
-
-  async function verifySensitiveAction(input: Parameters<SensitiveActionVerifier>[0]) {
-    if (!input.token.trim()) {
-      return false;
-    }
-    return sensitiveActionVerifier(input);
-  }
 
   // Replay the payout an idempotency reservation points at, straight from the
   // aggregate (strongly consistent — never the lagging read model). A reservation
@@ -799,25 +789,17 @@ export function createPayoutRequestLifecycle(
       }
       const coolingWindowEndsAt = payoutDestinationCoolingWindowEndsAt(readiness, destinationFrictionPolicy);
       if (coolingWindowEndsAt) {
-        const verified = await verifySensitiveAction({
+        await recordOperation({
+          kind: "payout-request-blocked-by-destination-friction",
           accountId: params.accountId,
-          userId: params.actorUserId ?? null,
-          token: params.sensitiveActionToken ?? "",
-          purpose: "payout-request",
+          amount,
+          currencyCode,
+          providerReference: readiness.provider_reference,
+          reason: `Payout destination changed within cooling period ending ${coolingWindowEndsAt}.`,
         });
-        if (!verified) {
-          await recordOperation({
-            kind: "payout-request-blocked-by-destination-friction",
-            accountId: params.accountId,
-            amount,
-            currencyCode,
-            providerReference: readiness.provider_reference,
-            reason: `Payout destination changed within cooling period ending ${coolingWindowEndsAt}.`,
-          });
-          throw new SettlementDomainError(
-            "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
-          );
-        }
+        throw new SettlementDomainError(
+          "Confirm it is you before requesting a payout, or wait until the payout destination cooling period ends.",
+        );
       }
       const riskSummary = await getAccountPayoutRiskSummary(deps.db, params.accountId);
       if (riskSummary.failed_payout_count > 0) {

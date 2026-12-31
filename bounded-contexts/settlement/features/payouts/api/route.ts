@@ -451,7 +451,6 @@ export function createPayoutRoutes(services: PayoutServices) {
         destinationReference: typeof body.destinationReference === "string" ? body.destinationReference : null,
         note: typeof body.note === "string" ? body.note : null,
         actorUserId: access.actor.userId,
-        sensitiveActionToken: typeof body.sensitiveActionToken === "string" ? body.sensitiveActionToken : null,
         ...(typeof body.notificationEmail === "string" ? { notificationEmail: body.notificationEmail } : {}),
         ...(idempotencyKey ? { idempotencyKey } : {}),
       };

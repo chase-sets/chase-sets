@@ -30,7 +30,7 @@ import {
 import type { CommittedManualPayoutReviewBadgeReader } from "../../features/wallets/integrations/account-risk-source/payout-review-hold-migration";
 import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecorder } from "./operations";
-import type { PayoutDestinationFrictionPolicy, SensitiveActionVerifier } from "../../features/payouts/api/runtime";
+import type { PayoutDestinationFrictionPolicy } from "../../features/payouts/api/runtime";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
 import type { ClosedAccountsPort } from "../../features/wallets/read-model/closed-account-balances";
@@ -48,14 +48,6 @@ export type SettlementHostPorts = Readonly<{
   notificationOutbox?: NotificationOutbox;
   negativeBalancePolicy?: NegativeBalancePolicy;
   payoutDestinationFrictionPolicy?: Partial<PayoutDestinationFrictionPolicy>;
-  /**
-   * Payout **requests** only. Unwired, the payout-destination cooling window is
-   * an unconditional block -- the friction it exists to apply. The embedded
-   * account-management surface deliberately takes no verifier: it evaluates
-   * Auth's recent-authentication fact instead, so no action carries two
-   * competing step-up contracts.
-   */
-  sensitiveActionVerifier?: SensitiveActionVerifier;
   webhookTelemetry?: ProviderWebhookTelemetry;
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
@@ -183,7 +175,6 @@ export function createSettlementServices(
     notificationOutbox,
     policies,
     payoutDestinationFrictionPolicy: ports.payoutDestinationFrictionPolicy,
-    sensitiveActionVerifier: ports.sensitiveActionVerifier,
     webhookTelemetry: ports.webhookTelemetry,
     closedAccounts: ports.closedAccounts,
   });

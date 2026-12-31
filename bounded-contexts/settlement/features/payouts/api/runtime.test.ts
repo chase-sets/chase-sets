@@ -1372,7 +1372,7 @@ describe("settlement payout runtime", () => {
     });
   });
 
-  it("requires step-up for payout requests inside the payout destination cooling window", async () => {
+  it("refuses payout requests until the payout destination cooling window ends, whatever an old client sends", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-02T10:00:00.000Z"));
     const { eventStore } = createInMemoryEventStore();
@@ -1389,7 +1389,6 @@ describe("settlement payout runtime", () => {
       })),
       postEntry: vi.fn(async () => ({ ledgerEntryId: "led_test", version: 1 })),
     };
-    const sensitiveActionVerifier = vi.fn(async (input: { token: string }) => input.token === "fresh-step-up");
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
@@ -1399,7 +1398,6 @@ describe("settlement payout runtime", () => {
         payoutDestinationChangedAt: "2026-06-02T09:00:00.000Z",
       }),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
-      sensitiveActionVerifier,
     });
 
     const preview = await payouts.previewPayoutRequest({ accountId: "acc_seller" as never, amount: "12.50" }, context);
@@ -1408,25 +1406,15 @@ describe("settlement payout runtime", () => {
     await expect(payouts.requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context)).rejects.toThrow(
       "Confirm it is you before requesting a payout",
     );
-    await expect(
-      payouts.requestPayout(
-        {
-          accountId: "acc_seller" as never,
-          amount: "12.50",
-          actorUserId: "usr_seller",
-          sensitiveActionToken: "fresh-step-up",
-        },
-        context,
-      ),
-    ).resolves.toMatchObject({ payout: { status: "in-transit" } });
-    expect(sensitiveActionVerifier).toHaveBeenCalledWith(
-      expect.objectContaining({
-        accountId: "acc_seller",
-        userId: "usr_seller",
-        token: "fresh-step-up",
-        purpose: "payout-request",
-      }),
+    // Requests used to accept a token here. A client that still sends one waits like everybody else.
+    const oldClient = { accountId: "acc_seller", amount: "12.50", sensitiveActionToken: "synthetic" } as never;
+    await expect(payouts.requestPayout(oldClient, context)).rejects.toThrow(
+      "Confirm it is you before requesting a payout",
     );
+    vi.setSystemTime(new Date("2026-06-03T09:00:00.000Z"));
+    await expect(payouts.requestPayout(oldClient, context)).resolves.toMatchObject({
+      payout: { status: "in-transit" },
+    });
     vi.useRealTimers();
   });
 
