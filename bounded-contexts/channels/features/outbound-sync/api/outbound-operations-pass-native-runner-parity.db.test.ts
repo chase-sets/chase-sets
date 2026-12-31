@@ -750,7 +750,7 @@ it.skipIf(!config)(
           });
           for (const handlers of kept) await handlers[event!.eventType]?.(toTransportEvent(event!));
           // Changes are claimed in the order they were queued, so no two are queued at once.
-          for (const now = Date.now(); Date.now() === now; ) await new Promise((resolve) => setImmediate(resolve));
+          for (const now = Date.now(); Date.now() === now;) await new Promise((resolve) => setImmediate(resolve));
           followed = String(at);
         }
       };
@@ -1636,6 +1636,89 @@ it.skipIf(!config)(
         await pass("t-unreadable", {}, exports);
         console.info("t: exports");
 
+        // Live is read again ahead of its time for a change that waits to know what a move left there.
+        await empty();
+        type Moved = Readonly<{
+          moved: number | null;
+          read: readonly [minutes: number, status: "succeeded" | "failed"];
+          member?: "composed" | "refused";
+          held?: string;
+        }>;
+        const moves: Readonly<Record<string, Moved>> = {
+          "t-moved": { moved: 40, read: [60, "succeeded"] },
+          "t-read-since": { moved: 40, read: [35, "succeeded"] },
+          "t-moved-lately": { moved: 10, read: [15, "succeeded"] },
+          "t-read-failed": { moved: 40, read: [35, "failed"] },
+          "t-read-failed-lately": { moved: 40, read: [10, "failed"] },
+          "t-not-moved": { moved: null, read: [60, "succeeded"] },
+          "t-refused": { moved: 40, read: [60, "succeeded"], member: "refused" },
+          "t-held-else": { moved: 40, read: [60, "succeeded"], held: "staged-other" },
+        };
+        for (const [
+          at,
+          [
+            seller,
+            {
+              moved,
+              read: [minutes, status],
+              member = "composed",
+              held,
+            },
+          ],
+        ] of Object.entries(moves).entries()) {
+          const id = await joined(seller);
+          await inc.channels.query(
+            `INSERT INTO channel_live_export_schedules (connection_id,generation,next_due_at,last_scheduled_at,revision,updated_at)
+              VALUES ($1,4,$2,$3,5,$3)`,
+            [id, ago(-300), ago(60)],
+          );
+          await asked("live-export", seller, null, ago(minutes), status);
+          await inc.channels.query(
+            `INSERT INTO channel_sync_runs (run_id,revision,sequence,connection_id,provider_key,reservation_id,claimant_kind,
+                claimant_id,lease_expires_at,state,basis_kind,basis_digest,upload_attempted_at,upload_file_name,staged_readback,
+                move_attempted_at,csv_header,member_count,member_digest,created_at,updated_at,last_stream_version)
+              VALUES ('run-'||$1,3,1,$1,'tcgplayer','reservation-'||$1,'connector','pairing-'||$1,$2,$3,'connector-readback',$4,$2,
+                'run.csv','{}',$5,'[]',1,$4,$2,$2,3)`,
+            [id, ago(50), moved === null ? "staged-applied" : "application-unknown", digest(id), moved && ago(moved)],
+          );
+          const composed = member === "composed";
+          await inc.channels.query(
+            `INSERT INTO channel_sync_run_rows (run_id,operation_id,ordinal,reservation_id,attempt_id,claim_generation,
+                channel_listing_id,listing_id,desired_state_sequence,listing_revision,payload_digest,member_kind,external_key,
+                basis_total_quantity,basis_price_amount_minor,target_quantity,target_price_amount_minor,csv_row_json,refusal_reason)
+              VALUES ('run-'||$1,'moved-'||$1,0,'reservation-'||$1,'attempt-'||$1,1,'channel-'||$1,$2,1,1,$3,$4,$5,0,26,3,26,$6,$7)`,
+            [
+              id,
+              seller,
+              digest(id),
+              member,
+              composed ? "sku" : null,
+              composed ? "[]" : null,
+              composed ? null : "fixture",
+            ],
+          );
+          await inc.channels.query(
+            `INSERT INTO channel_outbound_operations (operation_id,connection_id,channel_listing_id,listing_id,operation_kind,
+                listing_revision,source_desired_state_sequence,payload,payload_digest,status,revision,next_attempt_at,
+                last_rejection_code,source_event_id,source_stream_id,source_stream_version,source_global_position,
+                source_desired_state_hash,source_occurred_at,enqueued_at)
+              VALUES ('held-'||$1,$1,'channel-'||$1,$2,'update',1,2,'{}',$3,'pending',2,$4,$5,'event-'||$1,'stream-'||$1,2,$6,$3,$4,$4)`,
+            [id, seller, digest(id), ago(30 - at), held ?? "staged-liveSnapshot", at + 1],
+          );
+        }
+        await copy();
+        await pass("t-after-moves", {}, exports);
+        await pass("t-after-moves-again", {}, exports);
+        // One read follows each move. One that failed is asked for again half an hour after it was.
+        await inc.channels.query(
+          `UPDATE channel_live_export_operations SET status='failed',outcome='{"kind":"fixture"}',terminal_at=$1,enqueued_at=$1
+            WHERE status='pending'`,
+          [ago(31)],
+        );
+        await copy();
+        await pass("t-after-failed-reads", {}, exports);
+        console.info("t: exports after moves");
+
         // A sync run ends with the claim it was bound to.
         await empty();
         for (const seller of ["u-manual", "u-uploaded", "u-newer"]) await joined(seller);
@@ -1789,7 +1872,12 @@ it.skipIf(!config)(
                 },
                 context(accountId),
               ),
-            wants: (part: string, quantity: number) => desire(wanted.find((one) => one.part === part)!, 2, quantity),
+            wants: (part: string, quantity: number) =>
+              desire(
+                wanted.find((one) => one.part === part)!,
+                2,
+                quantity,
+              ),
           };
         };
         await syncing("u-manual", "manual", 90000701);
@@ -1998,6 +2086,9 @@ const RECEIPTS: readonly string[] = [
   "t-more-often=ran 2 2 2 | interval completed | processed 2 | t-asked #5 next in 1.0h, t-too-soon #5 next in 1.0h",
   "t-one-fails=ran 2 1 1 | interval unfinished | read t-listed, change t-listed at 15.00 | failed: connection-not-found | t-listed succeeded after 1 | ebay sandbox 1 asked 1 well | 1 channel-listing.publication-recorded | t-asked #6 next in 1.0h, t-due #6 next in 1.0h, t-early #5 next in 1.0h, t-first #2 next in 1.0h",
   "t-unreadable=ran 2 1 1 | interval unfinished | read t-listed, change t-listed at 16.00 | failed: The connector transport policy could not be resolved. | t-listed succeeded after 1, t-listed succeeded after 1 | ebay sandbox 2 asked 2 well | 1 channel-listing.publication-recorded | t-asked #6 next in 1.0h, t-due #6 next in 1.0h, t-early #5 next in 1.0h, t-first #2 next in 1.0h",
+  "t-after-moves=ran 2 2 2 | interval completed | processed 2 | t-moved pending after 0 staged-liveSnapshot, t-read-since pending after 0 staged-liveSnapshot, t-moved-lately pending after 0 staged-liveSnapshot, t-read-failed pending after 0 staged-liveSnapshot, t-read-failed-lately pending after 0 staged-liveSnapshot, t-not-moved pending after 0 staged-liveSnapshot, t-refused pending after 0 staged-liveSnapshot, t-held-else pending after 0 staged-other | t-moved #5 next in 6.0h, t-read-failed #5 next in 6.0h",
+  "t-after-moves-again=ran 0 0 0 | interval completed | processed 0 | t-moved pending after 0 staged-liveSnapshot, t-read-since pending after 0 staged-liveSnapshot, t-moved-lately pending after 0 staged-liveSnapshot, t-read-failed pending after 0 staged-liveSnapshot, t-read-failed-lately pending after 0 staged-liveSnapshot, t-not-moved pending after 0 staged-liveSnapshot, t-refused pending after 0 staged-liveSnapshot, t-held-else pending after 0 staged-other | t-moved #5 next in 6.0h, t-read-failed #5 next in 6.0h",
+  "t-after-failed-reads=ran 2 2 2 | interval completed | processed 2 | t-moved pending after 0 staged-liveSnapshot, t-read-since pending after 0 staged-liveSnapshot, t-moved-lately pending after 0 staged-liveSnapshot, t-read-failed pending after 0 staged-liveSnapshot, t-read-failed-lately pending after 0 staged-liveSnapshot, t-not-moved pending after 0 staged-liveSnapshot, t-refused pending after 0 staged-liveSnapshot, t-held-else pending after 0 staged-other | t-moved #6 next in 6.0h, t-read-failed #6 next in 6.0h",
   "u-lapsed=ran 12 12 12 | interval completed | processed 12 | u-manual-changed pending after 1, u-manual-same succeeded after 1, u-manual-unlinked failed after 1 validation stopped, u-newer-changed pending after 0, u-newer-same succeeded after 1, u-newer-unlinked failed after 1 validation stopped, u-uploaded-changed failed after 1 outcome-unknown stopped, u-uploaded-same succeeded after 1, u-uploaded-unlinked failed after 1 validation stopped | 3 channel-listing.publication-blocked, 7 channel-listing.publication-recorded, 3 tcgplayer-sync-run.transitioned | run-u-manual abandoned to abandoned abandoned+applied+rejected, run-u-newer abandoned to abandoned abandoned+applied+rejected, run-u-uploaded application-unknown to application-unknown applied+outcome-unknown+rejected",
   "u-nothing-left=ran 0 0 0 | interval completed | processed 0 | u-manual-changed pending after 1, u-manual-same succeeded after 1, u-manual-unlinked failed after 1 validation stopped, u-newer-changed pending after 0, u-newer-same succeeded after 1, u-newer-unlinked failed after 1 validation stopped, u-uploaded-changed failed after 1 outcome-unknown stopped, u-uploaded-same succeeded after 1, u-uploaded-unlinked failed after 1 validation stopped | run-u-manual abandoned to abandoned abandoned+applied+rejected, run-u-newer abandoned to abandoned abandoned+applied+rejected, run-u-uploaded application-unknown to application-unknown applied+outcome-unknown+rejected",
   "v-woke=ran 3 3 3 | interval completed | read v-changed, change v-changed at 15.00, read v-ended | processed 3 | v-changed succeeded after 1, v-ended failed after 1 not-found stopped | ebay sandbox 2 asked 1 well | 2 channel-listing.publication-recorded, 1 tracking-writeback.reported | v-ended failed rejected not-connected",
