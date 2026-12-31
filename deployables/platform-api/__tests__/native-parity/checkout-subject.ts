@@ -38,7 +38,7 @@ export const checkout: Subject = {
         marketplace_offer_seller_declines, marketplace_buyer_offer_policy_pages,
         marketplace_buyer_offer_policy_memberships, marketplace_managed_offer_audit,
         marketplace_seller_listing_availability_pages, marketplace_supply_items, marketplace_supply_holds,
-        marketplace_catalog_items`,
+        event_store_streams`,
     ],
   },
   seed: seedCheckout,
