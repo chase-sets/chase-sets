@@ -58,7 +58,8 @@ pub(crate) async fn hot_lag(worker: &impl Worker, board: &impl Board) -> Result<
     let at = now().map_err(|_| Failure::from(Cause::Refused))?;
     let status = told(worker, board).await?;
     let snapshots = board.snapshots().await?;
-    let source = WakeTimestampSource::LiveWorker;
+    // What it told holds its dates as text.
+    let source = WakeTimestampSource::SerializedSnapshot;
     Ok(attribute_projection_hot_lag(
         &at,
         &status,
