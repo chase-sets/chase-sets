@@ -327,6 +327,11 @@ describe("deployment root-cause taxonomy", () => {
     expect(redacted).toContain("Missing DATABASE_URL_MARKETPLACE");
   });
 
+  it("redacts a long malformed environment assignment without backtracking", () => {
+    const diagnostic = `${"A_".repeat(1_000)}_PASSWORD${"_".repeat(1_000)}=environment-secret`;
+    expect(redactDeployDiagnosticText(diagnostic)).not.toContain("environment-secret");
+  });
+
   it("reads raw Terraform stderr diagnostics and lets text evidence outrank a production phase", () => {
     const directory = mkdtempSync(join(tmpdir(), "platform-deploy-diagnostics-"));
     const diagnosticsPath = join(directory, "terraform-stderr.txt");

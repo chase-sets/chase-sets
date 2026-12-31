@@ -135,8 +135,38 @@ const ROOT_CAUSES = Object.freeze({
   },
 });
 
+const SENSITIVE_ENV_NAMES = [
+  "PASSWORD",
+  "PWD",
+  "SECRET",
+  "TOKEN",
+  "API_KEY",
+  "COOKIE",
+  "DATABASE_URL",
+  "CONNECTION_STRING",
+];
+
+function isSensitiveEnvName(name) {
+  return SENSITIVE_ENV_NAMES.some(
+    (sensitive) =>
+      name === sensitive ||
+      name.startsWith(`${sensitive}_`) ||
+      name.endsWith(`_${sensitive}`) ||
+      name.includes(`_${sensitive}_`),
+  );
+}
+
+function redactEnvironmentAssignments(value) {
+  return value.replace(/\b[A-Z][A-Z0-9_]*\s*=\s*[^\s,;]+/g, (match) => {
+    const equals = match.indexOf("=");
+    const name = match.slice(0, equals).trim();
+    return isSensitiveEnvName(name) ? `${match.slice(0, equals + 1)}[REDACTED]` : match;
+  });
+}
+
 export function redactDeployDiagnosticText(value) {
-  return String(value ?? "")
+  const environmentRedacted = redactEnvironmentAssignments(String(value ?? ""));
+  return environmentRedacted
     .replace(/(^|\r?\n)(\s*(?:cookie|set-cookie)\s*:\s*)([^\r\n]*)/gim, (_match, lineStart, prefix, headerValue) => {
       const redactedValue = headerValue.replace(/(^|;\s*)([^=;\s]+)(\s*=\s*)[^;]*/g, "$1$2$3[REDACTED]");
       return `${lineStart}${prefix}${redactedValue}`;
@@ -149,10 +179,6 @@ export function redactDeployDiagnosticText(value) {
       "$1[REDACTED]",
     )
     .replace(/\b(?:gho_|ghp_|ghs_|github_pat_|dop_v1_|sk_(?:live|test)_)[A-Za-z0-9_-]+/gi, "[REDACTED_TOKEN]")
-    .replace(
-      /(\b(?:[A-Z][A-Z0-9_]*_)?(?:PASSWORD|PWD|SECRET|TOKEN|API_KEY|COOKIE|DATABASE_URL|CONNECTION_STRING)(?:_[A-Z0-9_]+)*\s*=\s*)([^\s,;]+)/g,
-      "$1[REDACTED]",
-    )
     .replace(
       /((?:\\?["'])?(?:password|pwd|secret|token|api[_-]?key|cookie|set-cookie|database[_-]?url|connection[_-]?string)(?:\\?["'])?\s*[=:]\s*(?:\\?["'])?)([^\s,;}'"\\]+)/gi,
       "$1[REDACTED]",

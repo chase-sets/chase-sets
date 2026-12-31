@@ -633,12 +633,18 @@ function validateImageCandidate(
 }
 
 function isLocalOrNonProductionHost(hostname: string) {
+  const stagingAliases = new Set([
+    "marketplace-staging.chasesets.com",
+    "admin-staging.chasesets.com",
+    "landing-staging.chasesets.com",
+  ]);
   return (
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
     hostname.endsWith(".local") ||
     hostname === "staging.chasesets.com" ||
-    hostname.endsWith(".staging.chasesets.com")
+    hostname.endsWith(".staging.chasesets.com") ||
+    stagingAliases.has(hostname)
   );
 }
 
