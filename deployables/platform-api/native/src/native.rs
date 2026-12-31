@@ -14,7 +14,7 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{
     Pool, Trace,
-    room::{Full, Held, Kept, Room, SIZES, holds, takes_in},
+    room::{self, Full, Held, Kept, Room, SIZES, holds, takes_in},
 };
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -137,6 +137,15 @@ impl Native {
             );
             errors::internal()
         };
+        let busy = || {
+            tracing::warn!(
+                r#type = "platform-api.native.no-connection",
+                method = %rule.method,
+                route = rule.path,
+                "Native API request found every database connection in use."
+            );
+            errors::response(mounts::Answer::busy())
+        };
         let shared = &self.0;
         let (Some(answers), Some(hosted), Some(actors)) = (
             shared.contexts.get(mount.name),
@@ -150,9 +159,11 @@ impl Native {
         let actor = match rule.access {
             Access::Open => None,
             Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
-                match actors.resolve(&Credentials::of(&parts.headers)).await {
-                    Ok(actor) => actor,
-                    Err(why) => return failed("caller", &why),
+                let credentials = Credentials::of(&parts.headers);
+                match room::looks(actors.resolve(&credentials)).await {
+                    (Ok(actor), _) => actor,
+                    (Err(_), true) => return busy(),
+                    (Err(why), false) => return failed("caller", &why),
                 }
             }
         };
@@ -161,7 +172,8 @@ impl Native {
             return errors::response(refused);
         }
         let started = Instant::now();
-        let waited = wait(mount, rule, &parts.headers, hosted, shared.patience).await;
+        let looking = wait(mount, rule, &parts.headers, hosted, shared.patience);
+        let (waited, found_no_connection) = room::looks(looking).await;
         if waited.has_looked {
             let handled = waited.handled;
             let outcome = match &waited.outcome {
@@ -187,6 +199,7 @@ impl Native {
         match waited.outcome {
             Ok(()) => {}
             Err(Unfresh::Told(answer)) => return errors::response(answer),
+            Err(Unfresh::Failed(_)) if found_no_connection => return busy(),
             Err(Unfresh::Failed(why)) => return failed("wait", &why),
         }
 
@@ -294,15 +307,11 @@ impl Native {
                     None => errors::response_of(answer, |text| kept(text, held)),
                 }
             }
-            Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => {
-                tracing::warn!(
-                    r#type = "platform-api.native.no-connection",
-                    method = %rule.method,
-                    route = rule.path,
-                    "Native API request found every database connection in use."
-                );
-                errors::response(mounts::Answer::busy())
-            }
+            Err(_) if held.had_no_connection() && held.left_nothing() && !has_stored() => busy(),
+            Err(Failed(why)) if held.had_no_room() => failed(
+                "room",
+                &format_args!("a write needs more than it may have, and ended with: {why}"),
+            ),
             Err(Failed(why)) => failed("handler", &why),
         };
         for (name, value) in commits.headers() {

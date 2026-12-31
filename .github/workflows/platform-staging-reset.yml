@@ -193,16 +193,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           terraform init \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=environment-dns/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
+            -backend-config=../spaces.s3.tfbackend \
+            -backend-config=key=environment-dns/staging.tfstate
 
       - name: Terraform format staging environment DNS
         working-directory: infrastructure/digitalocean/environment-dns
@@ -225,16 +217,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           terraform init \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=landing/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
+            -backend-config=../spaces.s3.tfbackend \
+            -backend-config=key=landing/staging.tfstate
 
       - name: Terraform format
         working-directory: infrastructure/digitalocean/platform
@@ -352,16 +336,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           terraform init \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=catalog-assets/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
+            -backend-config=../spaces.s3.tfbackend \
+            -backend-config=key=catalog-assets/staging.tfstate
 
       - name: Terraform format catalog assets
         working-directory: infrastructure/digitalocean/catalog-assets

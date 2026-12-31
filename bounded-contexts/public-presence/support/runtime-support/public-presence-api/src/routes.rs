@@ -3,7 +3,9 @@
 use crate::{
     NAME,
     addresses::Addresses,
-    admission, campaign, cohort, promo,
+    admission, campaign, cohort,
+    policy_values::{self, Commercial, Operations, Owners, Settlement},
+    promo,
     signup::Maker,
     standing,
     waitlist::{self, Count},
@@ -23,6 +25,7 @@ const COUNT: &str = "/api/public-presence/waitlist/count";
 const STANDING: &str = "/api/public-presence/waitlist/{signupId}/referral-summary";
 const COHORT: &str = "/api/public-presence/waitlist/{signupId}/cohort-quality";
 const PROMO_BAR: &str = "/api/public-presence/promo-bar-messages";
+const POLICIES: &str = "/api/public-presence/policy-values";
 const WAITLIST: &str = "/api/public-presence/admin/waitlist";
 const METRICS: &str = "/api/public-presence/admin/waitlist/metrics";
 const EXPORT: &str = "/api/public-presence/admin/waitlist/export";
@@ -81,6 +84,7 @@ pub static CONTEXT: Context = Context {
             open(Method::GET, COUNT, Waits::All),
             open(Method::GET, STANDING, Waits::All),
             open(Method::GET, PROMO_BAR, Waits::All),
+            open(Method::GET, POLICIES, Waits::All),
             read(
                 WAITLIST,
                 Waits::On(&["public-presence-waitlist-projection"]),
@@ -106,7 +110,7 @@ pub static CONTEXT: Context = Context {
         relayed: &[],
         projections: PROJECTIONS,
     },
-    reads: &[],
+    reads: &["commercial-terms", "settlement", "platform-operations"],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -156,6 +160,7 @@ const PROJECTIONS: &[Projection] = &[
 
 struct Routes {
     db: Pool,
+    owners: Owners,
     count: Count,
     /// Who asks where a signup stands, and who tells what one sells.
     asking: Addresses,
@@ -166,6 +171,11 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            owners: Owners {
+                commercial: Commercial(hosted.database("commercial-terms")),
+                settlement: Settlement(hosted.database("settlement")),
+                operations: Operations(hosted.database("platform-operations")),
+            },
             count: Count::default(),
             asking: Addresses::default(),
             telling: Addresses::default(),
@@ -192,6 +202,7 @@ impl Routes {
                 standing::read(db, call.params.get("signupId")).await
             }
             PROMO_BAR => promo::shown(db).await,
+            POLICIES => policy_values::told(&self.owners).await,
             WAITLIST => waitlist::list(db, &call.query).await,
             EXPORT => waitlist::export(db, &call.query).await,
             METRICS => match waves::in_force(db, &now()).await? {
@@ -281,7 +292,12 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            CONTEXT
+                .reads
+                .iter()
+                .chain(&[NAME])
+                .map(|name| (*name, pool.clone()))
+                .collect(),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );

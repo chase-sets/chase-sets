@@ -22,6 +22,11 @@ export type Answers = Readonly<Record<Side, Answer>>;
 /** `front` is where callers ask: the native host on its side. `back` is the TypeScript API behind it. */
 export type Door = "front" | "back";
 
+/** Longer than the 30 seconds the native host takes at most, so that its own answer is seen. */
+const silence = 45_000;
+/** When a request that has no answer yet is looked into. */
+const doubt = 20_000;
+
 /** One request on a connection of its own. */
 export function send(port: number, ask: Ask): Promise<Answer> {
   const body =
@@ -61,7 +66,7 @@ export function send(port: number, ask: Ask): Promise<Answer> {
         });
       },
     );
-    request.setTimeout(30_000, () => request.destroy(new Error(`no answer to ${ask.path}`)));
+    request.setTimeout(silence, () => request.destroy(new Error(`no answer from port ${port} to ${ask.path}`)));
     // A host that refuses a body it has not read may close the connection behind its answer.
     request.on("error", (error) => {
       if (!answered) reject(error);
@@ -79,12 +84,26 @@ const day = 24 * hour;
 const month = 30 * day;
 /**
  * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
- * or two days, a return is refunded after five days, a checkout as a guest lasts a day and keeps stock for 15 minutes
- * and then for 5 more, and somebody is signed in for two weeks and has ten minutes to choose an account and fifteen to
- * use a link. A founder is one for sixty days. A time that only one side puts ahead still differs, because the two may
- * not be `apart`.
+ * or two days, what the platform bears is reserved for a day, a return is refunded after five days, a decided
+ * request closes after seven, a checkout as a guest lasts a day and keeps stock for 15 minutes and then for 5 more,
+ * and somebody is signed in for two weeks and has ten minutes to choose an account and fifteen to use a link. A
+ * founder is one for sixty days. A time that only one side puts ahead still differs, because the two may not be
+ * `apart`.
  */
-const ahead = [0, 5 * minute, 10 * minute, 15 * minute, 4 * hour, day, 2 * day, 5 * day, 14 * day, month, 2 * month];
+const ahead = [
+  0,
+  5 * minute,
+  10 * minute,
+  15 * minute,
+  4 * hour,
+  day,
+  2 * day,
+  5 * day,
+  7 * day,
+  14 * day,
+  month,
+  2 * month,
+];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 
@@ -244,6 +263,8 @@ export class Comparison {
   constructor(
     private readonly ports: Ports,
     private readonly handledEvents = false,
+    /** Keeps what is known of a request that waits for long, and says where. */
+    private readonly lookInto: (side: Side) => Promise<string> = async () => "nowhere",
   ) {}
 
   get asked() {
@@ -254,10 +275,24 @@ export class Comparison {
     if (difference !== null) this.#differences.push(`${name}: ${difference}`);
   }
 
+  async #send(side: Side, door: Door, ask: Ask): Promise<Answer> {
+    let looked: Promise<string> | undefined;
+    const timer = setTimeout(() => {
+      looked = this.lookInto(side).catch((error: unknown) => `nowhere: ${String(error)}`);
+    }, doubt);
+    try {
+      return await send(this.ports()[side][door], ask);
+    } catch (error) {
+      if (!looked) throw error;
+      throw new Error(`${side}, ${door}; what was going on is in ${await looked}`, { cause: error });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async ask(ask: AskOf, door: Door = "front"): Promise<Answers> {
-    const ports = this.ports();
     const [typescript, native] = await Promise.all(
-      sides.map((side) => send(ports[side][door], typeof ask === "function" ? ask(side) : ask)),
+      sides.map((side) => this.#send(side, door, typeof ask === "function" ? ask(side) : ask)),
     );
     return { typescript: typescript!, native: native! };
   }
@@ -323,7 +358,7 @@ export class Comparison {
   /** Asks one side only. Without a `status` the caller looks at the answer. */
   async alone(name: string, side: Side, ask: Ask, door: Door = "front", status?: number): Promise<Answer> {
     this.#asked += 1;
-    const answer = await send(this.ports()[side][door], ask);
+    const answer = await this.#send(side, door, ask);
     const isEarly = this.handledEvents && status === 503 && answer.status === 200;
     if (status !== undefined && answer.status !== status && !isEarly)
       this.note(name, `${side} answered ${answer.status}, not ${status}: ${answer.text.slice(0, 300)}`);

@@ -14,6 +14,7 @@ import {
 } from "@chase-sets/auth/server";
 import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
@@ -32,6 +33,7 @@ import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/
 import { askACompany, companies, isOfACompany, startCompanies } from "./companies";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
+import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
 
 /** The name both hosts are called by. */
 export const publicHost = "api.test";
@@ -102,12 +104,6 @@ const widgets = [
 
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
-/**
- * Items are compared by what is stored of their meaning only where a provider is set. Only a search
- * for words would ask it, and no spec may send one.
- */
-const searchEmbeddingConfig = { apiKey: "parity", rescueValue: "off" };
-
 /** What the TypeScript API asks of whoever registers. The host says it by settings. */
 export type Admission = NonNullable<
   NonNullable<Parameters<typeof createPlatformApiHost>[0]["hostPorts"]>["registrationAdmission"]
@@ -123,6 +119,7 @@ export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] 
 export function composeTypeScriptApi(
   urls: ContextUrls,
   control?: PlatformApiContextName,
+  embeddingKey?: string,
   registrationAdmission?: Admission,
   logins: Logins = {},
 ) {
@@ -152,7 +149,7 @@ export function composeTypeScriptApi(
       moneyMovementGateway: createFakeMoneyMovementGateway(),
       listingPhotoDelivery: delivery,
       listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
-      searchEmbeddingConfig,
+      ...createDiscoverySearchHostPorts({ apiKey: embeddingKey, queryTimeoutMs: embeddingWaitMs }),
       socialLoginProviders: [
         createGoogleSocialLoginProvider(companies.google),
         ...(logins.facebook ? [createFacebookSocialLoginProvider(companies.facebook)] : []),
@@ -190,12 +187,14 @@ export async function startTypeScriptApi(
   projectionInlineApplyEnabled = false,
   checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
+  embeddingKey?: string,
   registrationAdmission?: Admission,
   logins?: Logins,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
     control,
+    embeddingKey,
     registrationAdmission,
     logins,
   );
@@ -306,6 +305,7 @@ export async function nativeHosts(
   databases: Databases,
   upstreamPort: number,
   contexts: string,
+  voyage: Voyage,
   /** As for the TypeScript API. */
   control?: PlatformApiContextName,
 ): Promise<NativeHosts> {
@@ -356,6 +356,9 @@ export async function nativeHosts(
           ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" }
           : {}),
         UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
+        DISCOVERY_QUERY_EMBEDDING_STAND_IN: voyage.address,
+        DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS: String(embeddingWaitMs),
+        VOYAGE_API_KEY: voyageKey,
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...addresses,
