@@ -37859,9 +37859,10 @@ async fn moving_the_extension_asks_once_and_unpairs_exactly_the_pairing_shown() 
         for expected in [
             "Your extension is paired.",
             "Move to another browser",
-            "Unpair this extension?",
+            "Unpair the extension?",
             "listing changes wait and new TCGplayer orders aren&#39;t read, so an item that sells there could also sell here.",
             "Your stock, prices, matches and settings stay as they are.",
+            "To finish the move, open this page in the other browser and pair it there.",
             "that upload may still finish, so we don&#39;t send it again until we&#39;ve read your TCGplayer listings.",
         ] {
             assert!(words.contains(expected), "{id}: {expected}: {words}");

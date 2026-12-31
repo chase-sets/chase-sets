@@ -254,7 +254,7 @@ test("seller without the extension in this browser sees what to do next @marketp
 });
 
 const moveButton = (page: Page) => page.getByRole("button", { name: "Move to another browser" });
-const question = (page: Page) => page.getByRole("dialog", { name: "Unpair this extension?" });
+const question = (page: Page) => page.getByRole("dialog", { name: "Unpair the extension?" });
 const fits = (page: Page) => page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth);
 
 /** Unpairs from the page after its question, with or without a script. */
