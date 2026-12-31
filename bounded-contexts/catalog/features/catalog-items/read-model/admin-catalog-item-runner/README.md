@@ -48,8 +48,10 @@ in; the authoring jobs and the API resolve it there too), stores it in
 templates, records and aliases with the identities and hashes both
 implementations must produce; `display-identity-native-parity.test.ts` checks
 the incumbent against it and `src/tests.rs` this crate. Change them together.
-`identity::own` is an item by its own title and subtitle, without a template,
-for a promotion that renames an item no template has shown yet.
+`identity::own` is an item by its own title and subtitle, without a template and
+behind the alias it is given, for a promotion that renames an item no template
+has shown yet. `postgres::resolve_behind` resolves one item behind an alias its
+caller chose, whatever the alias rows say.
 
 A refresh from rows makes two passes, 500 items at a time, in the fact's one
 transaction. The first checks every item before anything is written and

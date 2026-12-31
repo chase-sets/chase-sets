@@ -223,6 +223,14 @@ fn compose(alias: &str, native: &str) -> String {
     }
 }
 
+/// The native title with the item's alias in front, or as it is without one.
+fn titled(alias: Option<&Alias>, native: &str) -> String {
+    match alias {
+        Some(alias) => compose(&alias.text, native),
+        None => native.to_owned(),
+    }
+}
+
 /// `normalizeLanguageCode`. Lowercasing outside ASCII is not followed.
 fn language(code: Option<&str>) -> Result<String, Stop> {
     let code = js::trim(code.unwrap_or_default());
@@ -318,20 +326,21 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// `catalogItemOwnDisplayIdentity`: an item by its own title and subtitle. No
-/// template was looked for, so none is missing.
-pub fn own(item: &Item, collation: Collation) -> Result<Identity, Stop> {
+/// `catalogItemOwnDisplayIdentity`: an item by its own title and subtitle, with
+/// this alias in front of the title. No template was looked for, so none is
+/// missing.
+pub fn own(item: &Item, alias: Option<&Alias>, collation: Collation) -> Result<Identity, Stop> {
     let subtitle = item.subtitle.as_deref().map(js::trim);
     let mut identity = Identity {
         language: language(item.language.as_deref())?,
-        title: item.title.clone(),
+        title: titled(alias, &item.title),
         subtitle: subtitle.filter(|text| !text.is_empty()).map(str::to_owned),
         template: None,
         hash: String::new(),
         status: "degraded",
         missing: Vec::new(),
     };
-    identity.hash = hash(&snapshot(&identity, item, None, collation));
+    identity.hash = hash(&snapshot(&identity, item, alias, collation));
     Ok(identity)
 }
 
@@ -383,10 +392,6 @@ impl Resolver<'_> {
             records: self.records,
             reference_aliases: self.reference_aliases,
         };
-        let titled = |native: &str| match alias {
-            Some(alias) => compose(&alias.text, native),
-            None => native.to_owned(),
-        };
         let (template, title, subtitle, missing) = match self.select(&context)? {
             Ok(template) => {
                 let missing = context.unresolved(&template.title)?;
@@ -399,11 +404,11 @@ impl Resolver<'_> {
                     Some(text) if !text.is_empty() => context.render(text)?,
                     _ => String::new(),
                 };
-                (Some(template), titled(native), subtitle, missing)
+                (Some(template), titled(alias, native), subtitle, missing)
             }
             Err(missing) => (
                 None,
-                titled(&item.title),
+                titled(alias, &item.title),
                 item.subtitle.clone().unwrap_or_default(),
                 if missing.is_empty() {
                     vec![NO_TEMPLATE.to_owned()]
