@@ -121,7 +121,11 @@ describe("Marketplace owner lookup", () => {
       ownerStatus: "committed",
       ownerReceipt: { id: "lst_asked_for", version: 1 },
     });
-    for (const other of [{ accountId: "acc_other" }, { listingId: "lst_other" }, { attemptId: "lookup_listing_other" }])
+    for (const other of [
+      { accountId: "acc_other" },
+      { listingId: "lst_other" },
+      { attemptId: "lookup_listing_create_03" },
+    ])
       await expect(ownLookup({ ...ownQuery, ...other })).resolves.toMatchObject({ ownerStatus: "not-observed" });
 
     const incompleteStore = createInMemoryEventStore();
