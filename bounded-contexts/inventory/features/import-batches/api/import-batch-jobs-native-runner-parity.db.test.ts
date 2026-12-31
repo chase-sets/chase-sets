@@ -448,8 +448,8 @@ async function changed(jobs: Jobs) {
   }
 }
 
-/** A job is tried ten times and a unit until it ends. The native lane also gives up
- * a unit that ten workers in a row lost, as if it had ended each of them. */
+/** A job is tried ten times and a unit until it ends. Either also gives up a unit
+ * that ten workers in a row lost, as if it had ended each of them. */
 async function attempts(jobs: Jobs) {
   const { native, inc, ask, onBoth, both, note, probe, ts, state, unitStates, gone } = jobs;
   const [spent, lost, last] = [await ask(many(2)), await ask(many(2)), await ask(many(2))];
@@ -1024,9 +1024,9 @@ const RECEIPTS: string[] = [
   "g-says=completed completed 2/2 attempt 10 Import validation completed. | 2 completed attempt 1 accepted",
   "g-unit=ran 2 2 2 0 | processed 2",
   "g-unit-says=completed completed 2/2 attempt 0 Import validation completed. | 1 completed attempt 11 accepted; 1 completed attempt 1 accepted",
-  "g-unit-lost=ran 1 0 0 1 | processed 2",
+  "g-unit-lost=ran 1 0 0 1 | processed 1",
   "g-unit-lost-says=failed processing 1/2 attempt 0 Validated row. import_validation_failed_reconciliation_required | 1 failed attempt 11 rejected import_validation_failed_reconciliation_required; 1 queued attempt 0",
-  "g-unit-lost-says=completed completed 2/2 attempt 0 Import validation completed. | 1 completed attempt 11 accepted; 1 completed attempt 1 accepted",
+  "g-unit-lost-says=failed processing 1/2 attempt 0 Validated row. import_validation_failed_reconciliation_required | 1 failed attempt 11 rejected import_validation_failed_reconciliation_required; 1 queued attempt 0",
   "h-unit-claimed=ran 0 0 0 0 | processed 0",
   "h-unit-lapsed=ran 5 5 5 0 | processed 5",
   "h-says=completed completed 2/2 attempt 0 Import validation completed. | 1 completed attempt 1 accepted; 1 completed attempt 2 accepted",
