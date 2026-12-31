@@ -13,6 +13,7 @@ import {
   resolveActorFromRequest,
 } from "@chase-sets/auth/server";
 import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import type { PostageLabelProvider, PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { parseCapabilityAdministrationAuthority } from "@chase-sets/identity/server";
@@ -121,6 +122,12 @@ export type Admission = NonNullable<
   NonNullable<Parameters<typeof createPlatformApiHost>[0]["hostPorts"]>["registrationAdmission"]
 >;
 
+/** What the TypeScript API asks a carrier with, and what it takes from it. */
+type CarrierPorts = Readonly<{
+  postageLabelProvider: PostageLabelProvider;
+  postageWebhookGateway: PostageProviderWebhookGateway;
+}>;
+
 /** Whose logins are taken besides Google's, and the workspaces whose people the admin site is for. */
 export type Logins = Readonly<{ facebook?: true; workspaces?: readonly string[] }>;
 
@@ -138,6 +145,7 @@ export function composeTypeScriptApi(
   accountsApi?: StripeConnectAccountsApi,
   registrationAdmission?: Admission,
   logins: Logins = {},
+  carrier?: CarrierPorts,
 ) {
   const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
@@ -206,6 +214,7 @@ export function composeTypeScriptApi(
         open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
         ...(urls.control ? { db: pools.control } : {}),
       }),
+      ...(carrier ? { ...carrier, addressVerificationProvider: carrier.postageLabelProvider } : {}),
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -241,6 +250,7 @@ export async function startTypeScriptApi(
   accountsApi?: StripeConnectAccountsApi,
   registrationAdmission?: Admission,
   logins?: Logins,
+  carrier?: CarrierPorts,
 ) {
   const { pools, runtime, sync, close, controlPool, controlPlane, workSignalStore } = composeTypeScriptApi(
     urls,
@@ -250,6 +260,7 @@ export async function startTypeScriptApi(
     accountsApi,
     registrationAdmission,
     logins,
+    carrier,
   );
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();

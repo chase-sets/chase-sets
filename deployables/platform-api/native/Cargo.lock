@@ -696,6 +696,7 @@ name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-store",
  "chase-sets-inventory-api",
  "chase-sets-marketplace-api",
@@ -937,6 +938,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-easypost"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-event-core-postgres-read-model"
 version = "0.1.0"
 
@@ -960,8 +969,13 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-store",
+ "chase-sets-fulfillment-carrier-event-retry-runner",
+ "chase-sets-fulfillment-order-observation-runner",
  "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
  "chase-sets-object-storage",
  "chase-sets-projection-runner",
  "futures-util",
@@ -970,10 +984,42 @@ dependencies = [
  "http",
  "icu_collator",
  "icu_locale_core",
+ "icu_normalizer",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "tracing",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-carrier-event-retry-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-channel-record-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-order-observation-runner"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-fulfillment-channel-record-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -983,6 +1029,26 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-postage-operation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-return-label-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -999,6 +1065,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-event-store",
  "chase-sets-identity-account-state",

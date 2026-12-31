@@ -147,6 +147,7 @@ name = "chase-sets-checkout-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-easypost",
  "chase-sets-event-store",
  "chase-sets-inventory-api",
  "chase-sets-marketplace-api",
@@ -184,6 +185,14 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-native-fresh-policy-window",
  "ryu-js",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-easypost"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
  "serde_json",
 ]
 

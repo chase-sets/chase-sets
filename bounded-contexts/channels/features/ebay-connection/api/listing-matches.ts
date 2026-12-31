@@ -142,6 +142,8 @@ export function createEbayListingMatches(deps: {
         return {
           ...((await listingCheck(db, target, before.scope.bindingId, before.fence)) ?? summary()),
           deferred: receipt.deferred,
+          deferredAt: receipt.deferredAt,
+          managementAvailable: receipt.managementAvailable === true,
         };
       return receipt ?? summary();
     });
