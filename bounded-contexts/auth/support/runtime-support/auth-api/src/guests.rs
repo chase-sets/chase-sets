@@ -18,7 +18,7 @@ use chase_sets_auth_request_actor::Credentials;
 use chase_sets_event_store::{Pool, create_id};
 use chase_sets_identity_api::for_auth::{ForAuth, Sort};
 use chase_sets_projection_runner::js;
-use http::StatusCode;
+use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
 /// What only our own servers know, and the header they send it in.
@@ -121,6 +121,12 @@ pub struct Guest {
     pub contact: Option<Contact>,
 }
 
+/// What a guest comes with: their account, and the hash of the token of it.
+pub struct Token {
+    account: String,
+    hash: String,
+}
+
 /// One count for each of what is asked for.
 pub struct Guests {
     secret: Option<String>,
@@ -190,10 +196,10 @@ impl Guests {
     pub async fn stepping(
         &self,
         db: &Pool,
-        (call, acting): (&Call, Option<&Acting>),
+        token: Option<Token>,
         step: &str,
     ) -> Result<Result<Guest, Answer>, Failed> {
-        let Some(guest) = Guest::of(db, call, acting).await? else {
+        let Some(guest) = Guest::of(db, token).await? else {
             return Ok(Err(no_guest()));
         };
         let refused = self.steps(db, step, &guest.account).await?;
@@ -204,14 +210,13 @@ impl Guests {
     pub async fn contact(
         &self,
         db: &Pool,
-        call: &Call,
-        acting: Option<&Acting>,
+        from: &str,
+        token: Option<Token>,
     ) -> Result<Answer, Failed> {
-        let from = call.address();
-        if let Some(refused) = self.reads_from.one_more(db, place(&from)).await? {
+        if let Some(refused) = self.reads_from.one_more(db, place(from)).await? {
             return Ok(refused);
         }
-        let Some(guest) = Guest::of(db, call, acting).await? else {
+        let Some(guest) = Guest::of(db, token).await? else {
             return Ok(no_guest());
         };
         if let Some(refused) = self.reads.one_more(db, place(&guest.hash)).await? {
@@ -224,17 +229,26 @@ impl Guests {
     }
 }
 
+impl Token {
+    pub fn of(call: &Call, acting: Option<&Acting>) -> Option<Self> {
+        let is_guest = acting.is_some_and(|it| it.role_key == ROLE);
+        let caller = call.caller.as_ref().filter(|_| is_guest)?;
+        let token = Credentials::of(&call.headers).guest_token()?;
+        Some(Self {
+            account: caller.account_id.clone(),
+            hash: secrets::hashed(&token),
+        })
+    }
+}
+
 impl Guest {
     /// `requireGuestCheckoutContext`
-    async fn of(db: &Pool, call: &Call, acting: Option<&Acting>) -> Result<Option<Self>, Failed> {
-        let is_guest = acting.is_some_and(|it| it.role_key == ROLE);
-        let caller = call.caller.as_ref().filter(|_| is_guest);
-        let token = Credentials::of(&call.headers).guest_token();
-        let (Some(caller), Some(token)) = (caller, token) else {
+    async fn of(db: &Pool, token: Option<Token>) -> Result<Option<Self>, Failed> {
+        let Some(Token { account, hash }) = token else {
             return Ok(None);
         };
-        let held = Self::held(db, secrets::hashed(&token)).await?;
-        Ok(held.filter(|guest| guest.account == caller.account_id))
+        let held = Self::held(db, hash).await?;
+        Ok(held.filter(|guest| guest.account == account))
     }
 
     async fn held(db: &Pool, hash: String) -> Result<Option<Self>, Failed> {
@@ -323,8 +337,8 @@ pub async fn end_all(db: &Pool, account: &str) -> Result<(), Failed> {
 
 /// `POST /guest-checkout/exit`: ends the checkout whose cookie comes along, whoever sends it. Without one, or a second
 /// time, there is nothing to end and the answer is the same.
-pub async fn exit(db: &Pool, call: &Call) -> Result<Answer, Failed> {
-    if let Some(token) = Credentials::of(&call.headers).guest_token() {
+pub async fn exit(db: &Pool, headers: &HeaderMap) -> Result<Answer, Failed> {
+    if let Some(token) = Credentials::of(headers).guest_token() {
         rows::all(db, REVOKE, &[Bind::Text(&secrets::hashed(&token))]).await?;
     }
     Ok(Answer::ok(json!({ "status": "guest-checkout-ended" })))
