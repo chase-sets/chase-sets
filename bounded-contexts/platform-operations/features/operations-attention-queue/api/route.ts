@@ -143,8 +143,9 @@ function sourceFor(
             if (!Number.isInteger(result.total) || result.total > result.items.length || result.total < items.length)
               return loaded([...items, reportedContentIncompleteItem(context)], "unknown");
             return loaded(items, result.total);
-          } catch {
+          } catch (error) {
             // Never expose the database exception or reporter evidence as a source reason.
+            logFailure(id, error);
             return loaded([reportedContentIncompleteItem(context)], "unknown");
           }
         },
