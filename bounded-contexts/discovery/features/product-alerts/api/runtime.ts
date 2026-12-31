@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import { createHash } from "node:crypto";
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
@@ -62,7 +63,7 @@ function normalizeOptionalText(value: string | null | undefined) {
 
 function normalizeAnonymousOwnerId(value: string) {
   const normalized = normalizeRequiredText(value, "Anonymous Product Alert owner is required.");
-  assertDiscovery(normalized.startsWith("anon_"), "Anonymous Product Alert owner is invalid.");
+  assertDiscovery(isGuestOwnerId(normalized), "Anonymous Product Alert owner is invalid.");
   return normalized;
 }
 

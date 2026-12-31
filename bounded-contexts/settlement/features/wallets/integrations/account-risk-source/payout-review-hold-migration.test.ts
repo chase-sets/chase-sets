@@ -39,7 +39,16 @@ const badgeHistories: Record<Badge, readonly Readonly<{ badgeKey: string; direct
 
 function createMigrationHarness() {
   const store = createInMemoryEventStore();
-  const holds = createPayoutReviewHoldRuntime({ eventStore: store.eventStore });
+  const holds = createPayoutReviewHoldRuntime({
+    eventStore: store.eventStore,
+    // The badge migration must not need it: only an operator's own commands ask.
+    operatorAccounts: {
+      listAccountIdsForUser: async (userId) => {
+        if (userId !== operatorContext.audit.performedByUserId) throw new Error("Only an operator has accounts.");
+        return [operatorContext.audit.forAccountId];
+      },
+    },
+  });
   const identityLog: TransportEvent[] = [];
   const riskSourceBadges = new Map<string, boolean>();
   const query = vi.fn(async (sql: string, params: readonly unknown[] = []) => {

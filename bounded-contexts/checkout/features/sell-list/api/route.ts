@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import { createMarketplaceRequestApiClient } from "../integrations/marketplace/request-support/api-client";
 import { SellListHandoffInterruptedError } from "./marketplace-handoff";
 import { SellListPreparationRefusedError, SellListReviewPlanStaleError } from "./handoff-contracts";
@@ -36,7 +37,7 @@ const createGuestSellListContext = () =>
 
 function requireAnonymousSellListId(c: { req: { header: (name: string) => string | undefined } }) {
   const ownerId = c.req.header("x-checkout-anonymous-sell-list-id")?.trim() ?? "";
-  if (!ownerId.startsWith("anon_")) {
+  if (!isGuestOwnerId(ownerId)) {
     return null;
   }
 
