@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Who records what Identity does by itself: `IDENTITY_BOOTSTRAP_USER_ID`.
-const SYSTEM: &str = "usr_identity_system";
+pub const SYSTEM: &str = "usr_identity_system";
 const PASSKEY: &str = "passkey";
 
 /// Each with who did.
@@ -45,7 +45,7 @@ pub fn is_last_passkey_gone(kind: &str, payload: &Value, by: &str) -> bool {
     kind == "identity.user.auth-method-disabled" && payload["authMethod"] == PASSKEY && by == SYSTEM
 }
 
-/// `readSwitchedOffAuthMethods`: from the person's own stream in Identity's database, so it is never behind.
+/// `switchedOffAuthMethods` of the person's own stream in Identity's database, so it is never behind.
 pub async fn switched_off(identity: &Pool, user: &str) -> Result<SwitchedOff, Failed> {
     let stream = Kind::User.stream(user);
     let history = read_stream(&mut identity.session().await?, &stream, usize::MAX).await?;
