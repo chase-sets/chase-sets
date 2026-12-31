@@ -15,6 +15,7 @@ mod handled;
 mod incumbent_tests;
 pub mod instant;
 pub mod job_events;
+pub mod launch;
 mod limits;
 pub mod money;
 mod page;

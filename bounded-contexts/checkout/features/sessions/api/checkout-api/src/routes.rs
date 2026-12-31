@@ -19,6 +19,7 @@ use crate::{
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Limit,
     Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    launch::{self, Checkout},
 };
 use chase_sets_event_store::{self as store, Pool, room::changes_only_databases};
 use chase_sets_projection_runner::js;
@@ -65,11 +66,8 @@ const ATTEMPT: &str = "/api/marketplace/account/command-attempts/{attemptId}";
 const GUEST_ATTEMPT: &str = "/api/marketplace/guest/command-attempts/{attemptId}";
 
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
-/// Whether nobody may check out yet.
-const CLOSED: &str = "CHASE_SETS_CHECKOUT_CLOSED";
 
 pub(crate) const SIGNED_OUT: &str = "Authentication required.";
-pub(crate) const NOT_OPEN: &str = "Checkout is closed until public launch.";
 pub(crate) const NOT_A_SELLER: &str = "Sell List review requires a seller account.";
 pub(crate) const FORBIDDEN: &str = "Forbidden.";
 pub(crate) const TOO_OFTEN: &str =
@@ -248,7 +246,7 @@ pub static CONTEXT: Context = Context {
         },
         // Without it nobody could tell whether a buyer may go on.
         Setting {
-            name: CLOSED,
+            name: launch::CLOSED,
             is_needed: true,
         },
     ],
@@ -258,7 +256,7 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     db: Pool,
     publishable_key: Option<String>,
-    is_closed: bool,
+    checkout: Checkout,
     signals: Signals,
     captures: Limiter,
     list_captures: Limiter,
@@ -270,7 +268,7 @@ impl Routes {
         Self {
             db: hosted.database(NAME),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
-            is_closed: is_closed(hosted.setting(CLOSED)),
+            checkout: Checkout::told(hosted.setting(launch::CLOSED)),
             signals: Signals::for_service(),
             captures: Limiter::new(CAPTURES, MOST_CAPTURES),
             list_captures: Limiter::new(CAPTURES, MOST_CAPTURES),
@@ -430,16 +428,17 @@ impl Routes {
     ) -> Result<Answer, Failed> {
         let caller = call.signed_in()?;
         let session = call.params.get("sessionId");
-        if self.is_closed {
+        if let Some(refused) = self.checkout.refusal() {
             let role = acting.map(|acting| acting.role_key).unwrap_or_default();
             tracing::info!(
-                r#type = "checkout_closed_refusal",
+                r#type = launch::REFUSAL,
                 route = rule.path.replace("{sessionId}", session),
                 method = %rule.method,
                 actorKind = role,
-                "checkout_closed_refusal"
+                "{}",
+                launch::REFUSAL
             );
-            return Ok(not_open());
+            return Ok(refused);
         }
         let (buyer, context) = (caller.account_id.clone(), by(caller, &call));
         let body = match call.body.read().await {
@@ -627,17 +626,6 @@ fn session_way(path: &str) -> Option<session_change::Way> {
     })
 }
 
-/// Nobody checks out by mistake: whatever does not say that it is open is closed.
-fn is_closed(setting: Option<&str>) -> bool {
-    let said = setting.map(str::to_lowercase);
-    !matches!(said.as_deref(), Some("0" | "false" | "no" | "off"))
-}
-
-fn not_open() -> Answer {
-    let status = StatusCode::SERVICE_UNAVAILABLE;
-    Answer::error(status, "checkout_closed", NOT_OPEN)
-}
-
 fn too_often(message: &str, seconds: i64) -> Answer {
     let code = "anonymous_request_rate_limited";
     let refused = Answer::error(StatusCode::TOO_MANY_REQUESTS, code, message);
@@ -727,7 +715,7 @@ mod tests {
         let hosted = Hosted::new(
             HashMap::from([(NAME, pool.clone())]),
             closed
-                .map(|said| (CLOSED, said.to_owned()))
+                .map(|said| (launch::CLOSED, said.to_owned()))
                 .into_iter()
                 .collect(),
             Arc::new(Limits::new(pool)),
@@ -833,7 +821,7 @@ mod tests {
             for rule in CONTEXT.mount.rules {
                 for permissions in [&[][..], &[GUEST]] {
                     let told = answered_while(closed, rule, permissions, "", None).await;
-                    let is_refused = told == Ok(not_open());
+                    let is_refused = told.ok() == Checkout::Closed.refusal();
                     let is_choice = session_way(rule.path).is_some();
                     assert_eq!(
                         is_refused,

@@ -1531,7 +1531,10 @@ fn a_caller_reads_the_same_words() {
         session_state::NOT_FOUND,
     );
     let key = "checkout.support.request.checkout.closed.until.public.launch";
-    let line = format!("\"{key}\": \"{}\",", routes::NOT_OPEN);
+    let line = format!(
+        "\"{key}\": \"{}\",",
+        chase_sets_api_mounts::launch::NOT_OPEN
+    );
     assert_eq!(words.matches(&line).count(), 1);
     for (source, word) in [
         (SESSION_READ, sessions::STALE),

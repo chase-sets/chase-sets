@@ -133,6 +133,10 @@ without photos from both.
 
 4. `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` with `DEPLOYMENT_ENVIRONMENT`: whether production needs a provider to
    quote tax. There is none, so a checkout is then refused. An environment without a name counts as production.
+5. `CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
+   whatever is not `0`, `false`, `no` or `off` closes. Then a preview and a confirm are 503 `checkout_closed` for
+   whoever is signed in, before their body is read, and the refusal is logged with its route and the caller's
+   role. What Checkout asks is refused as well.
 
 ## Database access
 

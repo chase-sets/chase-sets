@@ -9,8 +9,9 @@ use crate::{
     postage, postage_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
-    Reaction, Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
+    Projection, Reaction, Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    launch::{self, Checkout},
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -220,6 +221,11 @@ pub static CONTEXT: Context = Context {
         optional(PROFILE),
         optional(DEPLOYMENT),
         optional(TAX_QUOTES),
+        // Without it nobody could tell whether a buyer may go on.
+        Setting {
+            name: launch::CLOSED,
+            is_needed: true,
+        },
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -227,6 +233,7 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     ordering: Pool,
     sources: checkout::Sources,
+    checkout: Checkout,
     photos: Option<Base>,
 }
 
@@ -235,6 +242,7 @@ impl Routes {
         Self {
             ordering: hosted.database(NAME),
             sources: sources(hosted),
+            checkout: Checkout::told(hosted.setting(launch::CLOSED)),
             photos: Base::configured(|name| hosted.setting(name)),
         }
     }
@@ -260,7 +268,30 @@ fn needs_tax_quotes<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> bool {
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
         Box::pin(async move {
+            if [PREVIEW, CONFIRM].contains(&rule.path)
+                && let Some(refused) = self.checkout.refusal()
+            {
+                let role = acting.map(|acting| acting.role_key).unwrap_or_default();
+                tracing::info!(
+                    r#type = launch::REFUSAL,
+                    route = rule.path,
+                    method = %rule.method,
+                    actorKind = role,
+                    "{}",
+                    launch::REFUSAL
+                );
+                return Ok(refused);
+            }
             if rule.method == Method::GET {
                 self.read(rule, call).await
             } else {
@@ -346,6 +377,15 @@ mod tests {
     }
 
     async fn asked(rule: &'static Rule, query: &str, body: &'static str) -> Result<Answer, Failed> {
+        asked_while(Some("false"), rule, query, body).await
+    }
+
+    async fn asked_while(
+        closed: Option<&str>,
+        rule: &'static Rule,
+        query: &str,
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -355,7 +395,10 @@ mod tests {
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
             HashMap::from([NAME, "checkout", "commercial-terms"].map(|name| (name, pool.clone()))),
-            HashMap::new(),
+            closed
+                .map(|said| (launch::CLOSED, said.to_owned()))
+                .into_iter()
+                .collect(),
             Arc::new(Limits::new(pool)),
         );
         let caller = Caller {
@@ -428,6 +471,24 @@ mod tests {
                 let told = &refused.body["error"];
                 assert_eq!(told["code"], "validation_failed", "{path} {body}");
                 assert_eq!(told["message"], checkout::NO_OBJECT, "{path} {body}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_checks_out_while_checkout_is_closed() {
+        for (closed, is_open) in [(None, false), (Some("true"), false), (Some("off"), true)] {
+            for rule in CONTEXT.mount.rules {
+                // The refusal comes before the body is read, so what it says does not matter.
+                let told = asked_while(closed, rule, "", "{").await;
+                let is_refused = told.ok() == Checkout::Closed.refusal();
+                let is_checkout = [PREVIEW, CONFIRM].contains(&rule.path);
+                let (method, path) = (&rule.method, rule.path);
+                assert_eq!(
+                    is_refused,
+                    is_checkout && !is_open,
+                    "{method} {path} {closed:?}"
+                );
             }
         }
     }
