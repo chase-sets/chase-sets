@@ -16,6 +16,7 @@ pub enum Bind<'a> {
     Maybe(Option<&'a str>),
     Texts(&'a [&'a str]),
     Whole(i64),
+    Real(f64),
     Flag(bool),
 }
 
@@ -26,6 +27,7 @@ impl<'a> Bind<'a> {
             Self::Maybe(text) => (text, Type::TEXT),
             Self::Texts(texts) => (texts, Type::TEXT_ARRAY),
             Self::Whole(number) => (number, Type::INT8),
+            Self::Real(number) => (number, Type::FLOAT8),
             Self::Flag(flag) => (flag, Type::BOOL),
         }
     }

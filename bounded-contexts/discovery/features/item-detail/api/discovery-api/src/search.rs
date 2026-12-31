@@ -1,7 +1,7 @@
 //! What the search index is asked besides a search: what somebody may be typing, what a search would
-//! put in a cart, and the items of a set.
+//! put in a cart, and the items of a set. What a search itself asks is here too: `searching.rs`.
 
-use crate::{NAME, told};
+use crate::{NAME, counts::Counts, told};
 use chase_sets_api_mounts::{
     Answer, Failed, Query,
     rows::{self, Bind, unread},
@@ -10,9 +10,13 @@ use chase_sets_discovery_search_paging::{
     Binding,
     bulk_cart::{ItemRow, PreviewPage, SchemaRow, plan_search},
     lexical::{
-        CategoryCount, FacetGroupRead, FacetSummary, FacetValueRow, LexicalListProjection,
-        LexicalQueryPort, LexicalRankTransport, LexicalReadError, ListRows, MarketSummaryRow,
-        SearchRow, Statement, VisibleRows,
+        CategoryCount, CountRead, FacetGroupRead, FacetSummary, FacetValueRead, FacetValueRow,
+        FilterCounts, LexicalListProjection, LexicalQueryPort, LexicalRankTransport,
+        LexicalReadError, ListRows, MarketSummaryRow, SearchRow, Statement, VisibleRows,
+        correction::{CorrectionQueryPort, Terms},
+        interpretation::CatalogOptionRow,
+        recovery::RecoveryQueryPort,
+        semantic::SemanticQueryPort,
         text::{ServedSetCodes, TextPreparer},
     },
 };
@@ -26,30 +30,32 @@ use chase_sets_discovery_suggestions::{
     decode_stored_vocabulary, get_suggestions_of,
 };
 use chase_sets_event_store::{Pool, now};
-use futures_util::future::try_join;
+use discovery_seller_overlay::{collation::EnglishOfferCollation, projection::OfferCollation};
+use futures_util::future::{try_join, try_join_all};
 use http::StatusCode;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use std::fmt;
+use std::{cmp::Ordering, fmt, sync::Arc};
 
 /// `discovery.features.browse.api.route.set.not.found`
 pub const NO_SUCH_SET: &str = "Set not found.";
 
 pub async fn suggest(db: &Pool, query: &Query) -> Result<Answer, Failed> {
-    let found = get_suggestions_of(&mut Reads(db), query.raw(), || vocabulary(db)).await?;
+    let found = get_suggestions_of(&mut Reads::alone(db), query.raw(), || vocabulary(db)).await?;
     told(200, json(found)?)
 }
 
 /// The prices of what is found are not asked for, because nothing here tells them.
 pub async fn bulk_cart_preview(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     let (mut request, _) = SearchRequest::from_query(query.raw()).into_raw_read();
-    let reads = Reads(db);
+    let reads = Reads::alone(db);
     let expansions = &vocabulary(db).await?;
     let terms = match request.paging.search.as_deref() {
         None => None,
         Some(text) => {
             let port = &reads;
-            let prepared = TextPreparer { port, expansions }.prepare(text).await?;
+            let prepared = TextPreparer { port, expansions }.prepare(text).await;
+            let prepared = prepared.map_err(|Unserved(failed)| failed)?;
             Some(prepared.terms)
         }
     };
@@ -93,7 +99,7 @@ fn with_clauses(mut row: SearchRow) -> SearchRow {
 }
 
 pub async fn set(db: &Pool, slug: &str) -> Result<Answer, Failed> {
-    let found = browse_set(&mut Reads(db), slug).await;
+    let found = browse_set(&mut Reads::alone(db), slug).await;
     let found = found.map_err(|error| match error {
         SetBrowseError::Read(failed) => failed,
         SetBrowseError::NullRelationship => unread(),
@@ -128,7 +134,7 @@ const LAUNCH: &str = r#"{"expansions": {
 }}"#;
 
 /// What is searched for besides a word somebody types, by the policy in force.
-async fn vocabulary(db: &Pool) -> Result<Vocabulary, Failed> {
+pub async fn vocabulary(db: &Pool) -> Result<Vocabulary, Failed> {
     let (key, now) = (format!("{NAME}.{POLICY}"), now());
     let found = rows::all(db, IN_FORCE, &[Bind::Text(&key), Bind::Text(&now)]).await?;
     let value = match found.into_iter().next() {
@@ -139,11 +145,40 @@ async fn vocabulary(db: &Pool) -> Result<Vocabulary, Failed> {
         .map_err(|_| Failed(format!("the active {key} policy cannot be read")))
 }
 
-struct Reads<'a>(&'a Pool);
+/// The filter counts that every search of this process shares.
+pub struct Shared {
+    counts: Counts<FilterCounts>,
+    collation: Arc<EnglishOfferCollation>,
+}
+
+impl Shared {
+    pub fn new(collation: Arc<EnglishOfferCollation>) -> Self {
+        let counts = Counts::new();
+        Self { counts, collation }
+    }
+}
+
+/// It owns what it reads with: the compiler cannot follow a borrow in it through a whole search.
+pub struct Reads {
+    db: Pool,
+    shared: Option<Arc<Shared>>,
+}
+
+impl Reads {
+    fn alone(db: &Pool) -> Self {
+        let (db, shared) = (db.clone(), None);
+        Self { db, shared }
+    }
+
+    pub fn sharing(db: &Pool, shared: &Arc<Shared>) -> Self {
+        let (db, shared) = (db.clone(), Some(shared.clone()));
+        Self { db, shared }
+    }
+}
 
 /// A failure, for a search that wants an error of its reads.
 #[derive(Debug)]
-struct Unserved(Failed);
+pub struct Unserved(pub Failed);
 
 impl fmt::Display for Unserved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -162,19 +197,29 @@ async fn bound(db: &Pool, sql: &str, bindings: &[Binding]) -> Result<Vec<SearchR
             _ => Vec::new(),
         })
         .collect();
-    let binds: Option<Vec<Bind<'_>>> = bindings
+    let ranks: Vec<String> = bindings
         .iter()
-        .zip(&lists)
-        .map(|(binding, list)| match binding {
-            Binding::Text(text) | Binding::Numeric(text) | Binding::Jsonb(text) => {
-                Some(Bind::Text(text))
-            }
-            Binding::TextArray(_) => Some(Bind::Texts(list)),
-            Binding::Bigint(number) => Some(Bind::Whole(*number)),
-            _ => None,
+        .map(|binding| match binding {
+            Binding::Float4(rank) => rank.to_string(),
+            _ => String::new(),
         })
         .collect();
-    let binds = binds.ok_or_else(|| Failed("a search binds what no read here can".into()))?;
+    let binds: Vec<Bind<'_>> = bindings
+        .iter()
+        .zip(lists.iter().zip(&ranks))
+        .map(|(binding, (list, rank))| match binding {
+            Binding::Text(text)
+            | Binding::Numeric(text)
+            | Binding::Jsonb(text)
+            | Binding::TimestampTz(text)
+            | Binding::Halfvec(text) => Bind::Text(text),
+            Binding::TextArray(_) => Bind::Texts(list),
+            Binding::Integer(number) => Bind::Whole((*number).into()),
+            Binding::Bigint(number) => Bind::Whole(*number),
+            Binding::Float4(_) => Bind::Text(rank),
+            Binding::Float8(number) => Bind::Real(*number),
+        })
+        .collect();
     rows::all(db, sql, &binds).await
 }
 
@@ -196,10 +241,21 @@ fn text_of(mut row: SearchRow, column: &str) -> Result<String, Failed> {
     }
 }
 
-impl Reads<'_> {
+impl Reads {
     async fn of<T: DeserializeOwned>(&self, statement: &Statement) -> Result<Vec<T>, Unserved> {
-        let found = bound(self.0, statement.sql(), statement.bindings()).await;
+        let found = bound(&self.db, statement.sql(), statement.bindings()).await;
         found.and_then(typed).map_err(Unserved)
+    }
+
+    /// The values of one filter. Its statement names their column by what they are.
+    async fn values(&self, read: &FacetValueRead) -> Result<Vec<FacetValueRow>, Unserved> {
+        let mut found: Vec<SearchRow> = self.of(&read.statement).await?;
+        for row in &mut found {
+            if let Some(id) = row.remove(read.id_column) {
+                row.insert("id".into(), id);
+            }
+        }
+        typed(found).map_err(Unserved)
     }
 
     async fn count(&self, statement: Option<&Statement>) -> Result<Option<String>, Unserved> {
@@ -212,12 +268,24 @@ impl Reads<'_> {
     }
 }
 
-/// What only a search of its own asks.
-fn unasked<T>() -> Result<T, Unserved> {
-    Err(Unserved(Failed("no read here asks for facets".into())))
+async fn count(
+    db: Pool,
+    collation: Arc<EnglishOfferCollation>,
+    read: CountRead,
+) -> Result<FilterCounts, Failed> {
+    let compare = move |left: &str, right: &str| collation.compare_text(left, right);
+    read.now(&Reads::alone(&db), compare).await.map_err(failed)
 }
 
-impl LexicalQueryPort for Reads<'_> {
+/// Why a search was not read, as it is logged.
+pub fn failed(error: LexicalReadError<Unserved>) -> Failed {
+    match error {
+        LexicalReadError::Port(Unserved(failed)) => failed,
+        error => Failed(error.to_string()),
+    }
+}
+
+impl LexicalQueryPort for Reads {
     type Error = Unserved;
 
     /// `node_row` reads no `REAL` either.
@@ -239,8 +307,8 @@ impl LexicalQueryPort for Reads<'_> {
         Ok(ListRows { items, count })
     }
 
-    async fn structured_hits(&self, _: &Statement) -> Result<Vec<SearchRow>, Unserved> {
-        unasked()
+    async fn structured_hits(&self, statement: &Statement) -> Result<Vec<SearchRow>, Unserved> {
+        self.of(statement).await
     }
 
     async fn market_summaries(
@@ -250,40 +318,88 @@ impl LexicalQueryPort for Reads<'_> {
         self.of(statement).await
     }
 
-    async fn facet_summaries(&self, _: &Statement) -> Result<Vec<FacetSummary>, Unserved> {
-        unasked()
+    async fn facet_summaries(&self, statement: &Statement) -> Result<Vec<FacetSummary>, Unserved> {
+        self.of(statement).await
     }
 
     async fn facet_values(
         &self,
-        _: &[FacetGroupRead<'_>],
+        reads: &[FacetGroupRead<'_>],
     ) -> Result<Vec<Vec<FacetValueRow>>, Unserved> {
-        unasked()
+        try_join_all(reads.iter().map(|read| self.values(&read.query))).await
     }
 
-    async fn category_counts(&self, _: &Statement) -> Result<Vec<CategoryCount>, Unserved> {
-        unasked()
+    async fn category_counts(&self, statement: &Statement) -> Result<Vec<CategoryCount>, Unserved> {
+        self.of(statement).await
+    }
+
+    async fn filter_counts(
+        &self,
+        read: &CountRead,
+        collate: impl Fn(&str, &str) -> Ordering + Send,
+    ) -> Result<FilterCounts, LexicalReadError<Unserved>> {
+        let Some(shared) = &self.shared else {
+            return read.now(self, collate).await;
+        };
+        let key = read.key();
+        // Others may wait for it when this search has gone.
+        let Shared { counts, collation } = &**shared;
+        let count = || count(self.db.clone(), collation.clone(), read.clone());
+        let told = counts.read(&key, count).await;
+        told.map_err(|failed| LexicalReadError::Port(Unserved(failed)))
     }
 }
 
-impl ServedSetCodes for Reads<'_> {
-    type Error = Failed;
-
-    async fn served_set_codes(&self, statement: &Statement) -> Result<Vec<String>, Failed> {
-        let found = bound(self.0, statement.sql(), statement.bindings()).await?;
-        found
-            .into_iter()
-            .map(|row| text_of(row, "set_code"))
-            .collect()
+impl CorrectionQueryPort for Reads {
+    async fn correction_terms(&self, statement: &Statement) -> Result<Terms, Unserved> {
+        Ok(self.of(statement).await?.pop().unwrap_or_default())
     }
 }
 
-impl SuggestionRead for Reads<'_> {
+impl RecoveryQueryPort for Reads {
+    async fn interpretation_options(
+        &self,
+        statement: &Statement,
+    ) -> Result<Vec<CatalogOptionRow>, Unserved> {
+        self.of(statement).await
+    }
+}
+
+impl SemanticQueryPort for Reads {
+    type Error = Unserved;
+
+    fn text_market_price(&self) -> bool {
+        true
+    }
+
+    async fn semantic_candidates(&self, statement: &Statement) -> Result<Vec<SearchRow>, Unserved> {
+        self.of(statement).await
+    }
+
+    async fn market_summaries(
+        &self,
+        statement: &Statement,
+    ) -> Result<Vec<MarketSummaryRow>, Unserved> {
+        self.of(statement).await
+    }
+}
+
+impl ServedSetCodes for Reads {
+    type Error = Unserved;
+
+    async fn served_set_codes(&self, statement: &Statement) -> Result<Vec<String>, Unserved> {
+        let found: Vec<SearchRow> = self.of(statement).await?;
+        let codes = found.into_iter().map(|row| text_of(row, "set_code"));
+        codes.collect::<Result<_, _>>().map_err(Unserved)
+    }
+}
+
+impl SuggestionRead for Reads {
     type Error = Failed;
 
     async fn served_set_codes(&mut self, candidates: &[String]) -> Result<Vec<String>, Failed> {
         let candidates: Vec<&str> = candidates.iter().map(String::as_str).collect();
-        let found = rows::all(self.0, SERVED_SET_CODES, &[Bind::Texts(&candidates)]).await?;
+        let found = rows::all(&self.db, SERVED_SET_CODES, &[Bind::Texts(&candidates)]).await?;
         found
             .into_iter()
             .map(|row| text_of(row, "set_code"))
@@ -297,17 +413,17 @@ impl SuggestionRead for Reads<'_> {
         let texts = [status, english, simple].map(Bind::Text);
         let [status, english, simple] = texts;
         let binds = [status, english, simple, Bind::Whole(limit)];
-        typed(rows::all(self.0, SUGGESTIONS, &binds).await?)
+        typed(rows::all(&self.db, SUGGESTIONS, &binds).await?)
     }
 }
 
-impl SetBrowseReads for Reads<'_> {
+impl SetBrowseReads for Reads {
     type Item = SearchRow;
     type Error = Failed;
 
     async fn lookup_set(&mut self, read: SetLookup<'_>) -> Result<Option<SetRecord>, Failed> {
         let binds = [Bind::Text(read.slug), Bind::Texts(read.type_keys())];
-        rows::first(rows::all(self.0, read.statement(), &binds).await?)
+        rows::first(rows::all(&self.db, read.statement(), &binds).await?)
     }
 
     async fn reference_batch(
@@ -315,7 +431,7 @@ impl SetBrowseReads for Reads<'_> {
         read: ReferenceBatch<'_>,
     ) -> Result<Vec<ReferenceRecord>, Failed> {
         let ids: Vec<&str> = read.ids.iter().map(String::as_str).collect();
-        typed(rows::all(self.0, read.statement(), &[Bind::Texts(&ids)]).await?)
+        typed(rows::all(&self.db, read.statement(), &[Bind::Texts(&ids)]).await?)
     }
 
     async fn search_grid(&mut self, read: SetGrid<'_>) -> Result<GridResult<SearchRow>, Failed> {

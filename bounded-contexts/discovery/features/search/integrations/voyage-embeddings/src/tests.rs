@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
 };
 
 /// Answers one request with `reply`, and returns its head and its body.
@@ -96,6 +96,65 @@ async fn a_batch_is_asked_for_once_and_answered_in_its_own_order() {
             r#"","title: b/c"],"model":"voyage-4-lite","input_type":"document","output_dimension":1024,"output_dtype":"float"}"#
         )
     );
+}
+
+/// Reads one request from a connection that may carry more, and answers it.
+async fn answer_kept(stream: &mut TcpStream, body: &str) -> String {
+    let mut request = Vec::new();
+    loop {
+        assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+        let text = String::from_utf8_lossy(&request);
+        let Some((head, sent)) = text.split_once("\r\n\r\n") else {
+            continue;
+        };
+        let length: usize = header(head, "content-length").unwrap().parse().unwrap();
+        if sent.len() == length {
+            let sent = sent.to_owned();
+            let length = body.len();
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{body}");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            return sent;
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_is_searched_for_is_asked_as_a_query_over_one_connection() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let here = format!("http://{}/v1/embeddings", listener.local_addr().unwrap());
+    let voyage = Voyage::for_queries("fixture-key", Some(&here), "voyage-4-lite").unwrap();
+    let answered = |axis| json!({ "data": [entry(json!(0), &along(axis, 2.0))] }).to_string();
+    let serve = async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let first = answer_kept(&mut stream, &answered(3)).await;
+        (first, answer_kept(&mut stream, &answered(4)).await)
+    };
+    let ask = async { (voyage.query("mew \"ex\"").await, voyage.query("mew").await) };
+    let ((first, second), told) = tokio::join!(serve, ask);
+    assert_eq!(told, (Ok(along(3, 1.0)), Ok(along(4, 1.0))));
+    let body = |text: &str| {
+        let input = json!([text]);
+        format!(
+            r#"{{"input":{input},"model":"voyage-4-lite","input_type":"query","output_dimension":1024,"output_dtype":"float"}}"#
+        )
+    };
+    assert_eq!((first, second), (body("mew \"ex\""), body("mew")));
+}
+
+#[test]
+fn a_query_goes_to_voyage_or_to_this_machine() {
+    let to = |stand_in| Voyage::for_queries("key", stand_in, "voyage-4-lite").is_some();
+    assert!(to(None) && to(Some("http://127.0.0.1:1/v1")));
+    for elsewhere in [
+        "https://example.test/",
+        "http://example.test/",
+        "https://127.0.0.1/",
+        "",
+    ] {
+        assert!(!to(Some(elsewhere)), "{elsewhere}");
+    }
+    assert!(Voyage::for_queries("key", None, "voyage 4").is_none());
+    assert!(Voyage::for_queries(" ", None, "voyage-4-lite").is_none());
 }
 
 #[tokio::test]

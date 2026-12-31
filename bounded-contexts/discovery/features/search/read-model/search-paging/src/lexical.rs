@@ -16,8 +16,9 @@ pub mod text;
 mod text_unicode17;
 
 pub use execute::{
-    InitialRetrieval, InitialRetrievalMode, LexicalQueryPort, LexicalReadError, LexicalReadOptions,
-    ListRows, SearchPage, read_initial_page, read_lexical_page,
+    CountRead, FilterCounts, InitialRetrieval, InitialRetrievalMode, LexicalQueryPort,
+    LexicalReadError, LexicalReadOptions, ListRows, SearchPage, read_initial_page,
+    read_lexical_page,
 };
 pub use facet_groups::{
     FacetBatchLengthError, FacetGroup, FacetGroupRead, FacetSummary, FacetValueBatch,
@@ -91,7 +92,7 @@ impl<'de> Deserialize<'de> for LexicalRequest {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MarketActivity {
     Listings,
@@ -99,14 +100,14 @@ pub enum MarketActivity {
     Any,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldFilter {
     pub field_id: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReferenceFilter {
     pub type_key: String,
@@ -115,7 +116,7 @@ pub struct ReferenceFilter {
 
 /// Output of the Discovery vocabulary stage. The SQL compiler does not
 /// resolve policy, look up set codes, or normalize search text itself.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchTerms {
     pub english: String,
