@@ -239,12 +239,17 @@ describe("Corten admin staging deployment", () => {
     // address.
     const api = "chase-sets-platform-chase-sets-platform-platform-api";
     for (const [environment, manifests] of Object.entries({ staging: staged, production })) {
-      const { containers } = manifests.find(({ kind, metadata }) => kind === "Deployment" && metadata.name === api).spec
-        .template.spec;
+      // Production's API is a Rollout, which holds the same Pod template.
+      const { containers } = manifests.find(
+        ({ kind, metadata }) => ["Deployment", "Rollout"].includes(kind) && metadata.name === api,
+      ).spec.template.spec;
       const origins = containers.flatMap(({ env = [] }) =>
         env.filter(({ name }) => name === "CHASE_SETS_INTERNAL_API_ORIGIN"),
       );
-      expect(origins, environment).toContainEqual({ name: "CHASE_SETS_INTERNAL_API_ORIGIN", value: `http://${api}:8080` });
+      expect(origins, environment).toContainEqual({
+        name: "CHASE_SETS_INTERNAL_API_ORIGIN",
+        value: `http://${api}:8080`,
+      });
     }
     expect(JSON.stringify(production)).not.toContain("admin-corten.staging.chasesets.com");
     // #13285: ingress-nginx refuses bodies over 1 MB, which refused a 15.5 MB TCGplayer export. Only the routes that
