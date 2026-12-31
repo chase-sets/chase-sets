@@ -21,6 +21,9 @@ CREATE INDEX IF NOT EXISTS checkout_payment_summary_pages_buyer_account_idx
 
 ALTER TABLE checkout_payment_summary_pages
   ADD COLUMN IF NOT EXISTS processor_client_secret text NULL;
+
+ALTER TABLE checkout_payment_summary_pages
+  ADD COLUMN IF NOT EXISTS marketplace_checkout_fee_amount text NULL;
 `;
 
 export const checkoutPaymentSummarySchemaMigrations: readonly BcSchemaMigration[] = [
