@@ -32324,6 +32324,7 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         // Support recorded its delivery, so its carrier's own word is an old one.
         "sup_unscanned" => ("expired", "ready", "awaiting-return-inspection"),
         "sup_refunded" => ("delivered", "ready", "return-refund-released"),
+        "sup_declined" => ("delivered", "ready", "return-refund-declined"),
         _ => return None,
     };
     let mut row = ended_return("sup_failed", buyer)?;
@@ -32636,18 +32637,34 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
     for shown in [&seller, &buyer] {
         assert!(shown.contains("The item is back, and support has to decide"), "{shown}");
         assert!(shown.contains("Waiting for support to decide") && !shown.contains("item to be checked"), "{shown}");
+        assert!(shown.contains("If support decides against a refund, the item is still"), "{shown}");
+    }
+    // Support decided against a refund: the item is still the buyer's.
+    let seller = case("sup_declined", "case_ended_seller").await;
+    assert!(seller.contains("The item is still the buyer’s, so you must offer to send it back."), "{seller}");
+    let buyer = case("sup_declined", "case_ended").await;
+    assert!(buyer.contains("The item is still yours, so the seller must offer to send it back."), "{buyer}");
+    for shown in [&seller, &buyer] {
+        assert!(shown.contains("support decided against a refund") && shown.contains("No refund"), "{shown}");
+        assert!(shown.contains("unless the refund was refused because of a mistake by us"), "{shown}");
+        assert!(shown.contains("we look at the refund again") && shown.contains("Contact support"), "{shown}");
+        assert!(!shown.contains("has to decide") && !shown.contains("will be deducted"), "{shown}");
     }
     // A refund that goes with a remedy is sent on the remedy's terms, so no day is promised for it.
     for (id, progress) in [
         ("sup_back_remedied", "Refund in progress"),
         ("sup_objected_remedied", "Refund in progress"),
         ("sup_back_proposed", "Waiting for support to decide"),
+        // Support looked at the refund again and gave it as a remedy.
+        ("sup_declined_remedied", "Refund in progress"),
     ] {
         for session in ["case_ended", "case_ended_seller"] {
             let shown = case(id, session).await;
             assert!(shown.contains("The item is back") && shown.contains(progress), "{id}, {session}: {shown}");
             assert!(
-                !shown.contains("refund after Jan 25, 2099") && !shown.contains("refund waits until"),
+                !shown.contains("refund after Jan 25, 2099")
+                    && !shown.contains("refund waits until")
+                    && !shown.contains("against a refund"),
                 "{id}, {session}: {shown}"
             );
             let timing = shown.contains("The refund can be submitted after Chase Sets receives and checks the item.");
