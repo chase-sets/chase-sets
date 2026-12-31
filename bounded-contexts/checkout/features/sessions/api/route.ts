@@ -164,7 +164,7 @@ function errorCode(error: unknown) {
  * text nor that nothing happened.
  */
 function refusalOf(error: unknown): Readonly<{ code: string; message: string }> {
-  if (error instanceof Error && error.name.endsWith("DomainError") && !isUnhandledVariant(error)) {
+  if (error instanceof CheckoutDomainError && !isUnhandledVariant(error)) {
     return { code: errorCode(error), message: error.message };
   }
 
