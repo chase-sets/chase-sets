@@ -156,11 +156,13 @@ describe("retention sweep Postgres integration", () => {
        UNION ALL
        VALUES ('global', 1, now() - interval '25 hours'),
               ('connection:account:open', 1, now() - interval '25 hours'),
+              ('connection:account:expired', 1, now() - interval '25 hours'),
               ('connection:account:recent', 0, now() - interval '23 hours')`,
     );
     await pools.retention.query(
       `INSERT INTO platform_realtime_stream_leases (lease_id, connection_key, expires_at, acquired_at)
-       VALUES ('lease', 'account:open', now() + interval '30 seconds', now() - interval '25 hours')`,
+       VALUES ('open', 'account:open', now() + interval '30 seconds', now() - interval '25 hours'),
+              ('expired', 'account:expired', now() - interval '24 hours', now() - interval '25 hours')`,
     );
     const counterSweep = platformControlRetentionSweeps.find(
       (candidate) => candidate.tableName === "platform_realtime_stream_counters",
@@ -174,6 +176,7 @@ describe("retention sweep Postgres integration", () => {
       "SELECT counter_key FROM platform_realtime_stream_counters ORDER BY counter_key",
     );
     expect(rows.rows.map((row) => row.counter_key)).toEqual([
+      "connection:account:expired",
       "connection:account:open",
       "connection:account:recent",
       "global",
