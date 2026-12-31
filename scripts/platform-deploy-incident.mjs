@@ -172,7 +172,7 @@ function redactEnvironmentAssignments(value) {
 }
 
 export function redactDeployDiagnosticText(value) {
-  let redacted = String(value ?? "")
+  return String(value ?? "")
     .replace(/(^|\r?\n)(\s*(?:cookie|set-cookie)\s*:\s*)([^\r\n]*)/gim, (_match, lineStart, prefix, headerValue) => {
       const redactedValue = headerValue.replace(/(^|;\s*)([^=;\s]+)(\s*=\s*)[^;]*/g, "$1$2$3[REDACTED]");
       return `${lineStart}${prefix}${redactedValue}`;
@@ -184,15 +184,14 @@ export function redactDeployDiagnosticText(value) {
       /((?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps):\/\/)[^\s"']+/gi,
       "$1[REDACTED]",
     )
-    .replace(/\b(?:gho_|ghp_|ghs_|github_pat_|dop_v1_|sk_(?:live|test)_)[A-Za-z0-9_-]+/gi, "[REDACTED_TOKEN]");
-  redacted = redactEnvironmentAssignments(redacted)
+    .replace(/\b(?:gho_|ghp_|ghs_|github_pat_|dop_v1_|sk_(?:live|test)_)[A-Za-z0-9_-]+/gi, "[REDACTED_TOKEN]")
+    .replace(/[\s\S]+/, (text) => redactEnvironmentAssignments(text))
     .replace(
       /((?:\\?["'])?(?:password|pwd|secret|token|api[_-]?key|cookie|set-cookie|database[_-]?url|connection[_-]?string)(?:\\?["'])?\s*[=:]\s*(?:\\?["'])?)([^\s,;}'"\\]+)/gi,
       "$1[REDACTED]",
     )
     .replace(/((?:x-api-key|x-auth-token|proxy-authorization)\s*:\s*)\S+/gi, "$1[REDACTED]")
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gi, "[REDACTED_PRIVATE_KEY]");
-  return redacted;
 }
 
 // Deploy Staging steps that verify a release already running on staging. A failure here says the
