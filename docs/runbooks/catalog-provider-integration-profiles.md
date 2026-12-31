@@ -7,13 +7,13 @@ Catalog provider profile versions control provider option queries, Source Observ
 1. Open Catalog Integrations admin with `catalog.manage`.
 2. Clone the current profile version.
 3. Edit the draft or test version through guided profile sections. Do not edit raw profile JSON for normal operator work.
-4. Run fixture dry-runs against committed fixture payloads and review grouped diagnostics, redaction summary, normalized output, duplicate-prevention decisions, selected Options, external references, and promotion command-plan preview.
+4. Review the activation readiness of the version and its fixture cases. The committed fixtures themselves run when the version is activated.
 5. Compare the candidate against the active profile and review lifecycle, capabilities, option queries, connector, mapping, evidence, duplicate-prevention, promotion-plan, fixture, and mapping-fingerprint impact.
 6. Record structured migration evidence when the mapping fingerprint changes. Include before/after fingerprints, fixture run id, replay scope, observed impact, and an operator note.
-7. Activate the version from admin. Activation must pass the fixture harness and migration-evidence guard before it can become active.
+7. Activate the version from admin. Activation must pass the fixture harness and migration-evidence guard before it can become active; a refused activation changes nothing. A clone has no fixture cases of its own, so it is checked against the committed cases of the same profile and has to meet those of one of its versions in full.
 8. Run a narrow provider import or reapply job and review Source Observation counts, job result summary, grouped failures, and promoted/reapplied counts before broad import. For the TCGdex Japanese Pokemon proof path, use Catalog Integrations to load source options, select Language `Japanese`, Series `SV`, and Expansion `SV8`, then sync that selected scope from the UI.
 
-Activation diagnostics with code `profile_activation_blocked` are operator-actionable. Fix the reported fixture, mapping, redaction, or migration-evidence issue, then retry activation. Do not bypass the fixture harness with live provider calls.
+Activation diagnostics with code `profile_activation_blocked` are operator-actionable. Fix the reported fixture, mapping, redaction, or migration-evidence issue, then retry activation. When an edit is meant to change what a fixture case expects, change the case through a pull request first. Do not bypass the fixture harness with live provider calls.
 
 ## View-Only Access
 
@@ -27,9 +27,8 @@ When activation is blocked:
 
 1. Open the activation readiness or compare panel for the candidate profile.
 2. Fix diagnostics in the relevant guided section. The diagnostic path should identify the section/control without requiring JSON editing.
-3. Re-run the fixture dry-run for the failing flow.
-4. Add or update migration evidence if the active/candidate mapping fingerprint changed.
-5. Retry activation only after readiness checks are non-blocking.
+3. Add or update migration evidence if the active/candidate mapping fingerprint changed.
+4. Retry activation only after readiness checks are non-blocking. It runs the fixtures again.
 
 Never paste raw provider payloads, secrets, pricing, inventory, seller, listing, order, message, or operations facts into evidence notes.
 
@@ -37,11 +36,9 @@ Never paste raw provider payloads, secrets, pricing, inventory, seller, listing,
 
 Fixture failures indicate a profile contract problem, stale fixture coverage, or unsafe evidence use.
 
-1. Select the failing fixture flow in the dry-run workbench.
-2. Review grouped diagnostics and redaction summary.
-3. Use safe typed override controls only for supported fixture variations.
-4. Update the profile section or fixture metadata through guided controls.
-5. Commit fixture changes through the owning code path when fixture evidence needs to change.
+1. Read the diagnostics of the refused activation. Each names the fixture flow and the path that failed.
+2. Update the profile section or fixture metadata through guided controls.
+3. Commit fixture changes through the owning code path when fixture evidence needs to change.
 
 Do not use live provider calls to satisfy activation evidence.
 

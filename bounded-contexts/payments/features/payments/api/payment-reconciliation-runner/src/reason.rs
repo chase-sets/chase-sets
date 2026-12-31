@@ -46,6 +46,7 @@ pub(crate) const CREDIT_RETURNED: Reason = reason(
     "credit-returned",
     "This payment was captured after it failed and its account balance was returned to the buyer.",
 );
+#[cfg(feature = "native-postgres")]
 pub(crate) const PAID_OTHERWISE: Reason = reason(
     "paid-otherwise",
     "This payment was captured after it failed and its orders have another payment.",

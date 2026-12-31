@@ -1,19 +1,20 @@
 use super::*;
 
 const CLAMP: &str = include_str!("../../runtime.ts");
+const CONTRACTS: &str = include_str!("../../../domain/contracts.ts");
 const LISTINGS: &str = include_str!("../../../../listings/api/runtime.ts");
 const DOMAIN: &str = include_str!("../../../../listings/domain/domain.ts");
 const ATTEMPT: &str = include_str!("../../../../listings/api/listing-attempt.ts");
 const RECOVERY: &str = include_str!("../../../../mutation-recovery/domain/contracts.ts");
 
-const RUN: Run<'_> = Run {
+pub const RUN: Run<'_> = Run {
     account: "acc_1",
     connection: "chc_1",
     id: "csr_1",
 };
 
 /// The events of `lst_1` in order, each named for what follows `marketplace.listing.`.
-fn history(events: &[(&str, Value)]) -> Vec<Fact> {
+pub fn history(events: &[(&str, Value)]) -> Vec<Fact> {
     let fact = |(at, (kind, payload)): (usize, &(&str, Value))| Fact {
         id: format!("evt_{at}"),
         stream: "marketplace.listing-lst_1".into(),
@@ -37,7 +38,7 @@ fn created() -> Value {
     })
 }
 
-fn paused(reason: &str) -> Vec<Fact> {
+pub fn paused(reason: &str) -> Vec<Fact> {
     history(&[
         ("created", created()),
         ("published", json!({})),
@@ -209,27 +210,6 @@ fn orders_move_a_dark_pause_and_do_not_end_it() {
 }
 
 #[test]
-fn the_requirements_on_record_are_the_last_ones() {
-    let requirements = |hash: &str| json!({ "requirementHash": hash });
-    let mut made = created();
-    assert_eq!(required(&[]), None);
-    assert_eq!(required(&history(&[("created", made.clone())])), None);
-    made["evidenceRequirements"] = requirements("a");
-    let refreshed = |hash: &str| {
-        let payload = json!({ "evidenceRequirements": requirements(hash) });
-        ("evidence-requirements-refreshed", payload)
-    };
-    let mut events = vec![("created", made), ("published", json!({}))];
-    assert_eq!(required(&history(&events)), Some("a"));
-    events.extend([
-        refreshed("b"),
-        refreshed("c"),
-        ("paused", json!({ "reason": DARK })),
-    ]);
-    assert_eq!(required(&history(&events)), Some("c"));
-}
-
-#[test]
 fn a_run_holds_only_its_accounts_listing_whose_pause_stands() {
     assert!(holds(&paused(DARK), 3));
     assert!(!holds(&paused(DARK), 2));
@@ -304,6 +284,33 @@ fn the_statements_are_the_incumbents() {
     ] {
         assert!(incumbent.contains(&plain(sql)), "{sql}");
     }
+
+    use crate::postgres::engage::*;
+    let named = incumbent.replace("${LISTING_STREAM_PREFIX}", "marketplace.listing-");
+    // What this host binds and tells otherwise.
+    let bound = |sql: &str| {
+        plain(sql)
+            .replace("::text::timestamptz", "")
+            .replace("$2::text[]::jsonb[]", "$2::jsonb[]")
+            .replace(
+                "date_trunc('milliseconds',stream.updated_at)::text",
+                "stream.updated_at",
+            )
+    };
+    for sql in [
+        UNCONFIRMED,
+        MOVED,
+        REQUESTED,
+        CREATED,
+        CURRENT,
+        PENDING,
+        DELETED,
+        SHARED,
+    ] {
+        assert!(named.contains(&bound(sql)), "{sql}");
+    }
+    let page = format!("MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE = {PAGE};");
+    assert!(CONTRACTS.contains(&page));
 }
 
 /// The decisions this crate translates. A changed one is read again before its

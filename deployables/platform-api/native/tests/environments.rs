@@ -4,7 +4,7 @@
 
 use chase_sets_api_mounts::{Asked, Rule};
 use chase_sets_platform_api::{CONTEXTS, config::Config};
-use corten::http::{HeaderMap, HeaderName, HeaderValue, Method};
+use corten::http::{HeaderMap, HeaderName, HeaderValue, Method, header::CONTENT_LENGTH};
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
@@ -93,9 +93,18 @@ const CHANGES: &[&str] = &[
 
 /// The changes a preview's host leaves to the TypeScript API, though it answers their context. It makes every other one.
 const NOT_IN_PREVIEWS: &[&str] = &[
-    // The host takes no file whose size it is not told, and nothing here tells one.
-    "POST /api/inventory/import-batches",
-    // These two ask Stripe or check what it sent, and no preview gives the host a key.
+    // They ask Stripe or check what it sent, and no preview gives the host a key.
+    "POST /api/marketplace/account/payment-methods/reconcile",
+    "POST /api/marketplace/account/payment-methods/setup-sessions",
+    "POST /api/marketplace/account/payment-methods/setup-sessions/{processorSetupReference}/reconcile",
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
+    "POST /api/marketplace/admin/refunds/{refundId}/resume",
+    "POST /api/payments/provider/webhooks",
+    "POST /api/settlement/payout-setup/account-management-embedded-session",
+    "POST /api/settlement/payout-setup/embedded-session",
+    "POST /api/settlement/payout-setup/notification-banner-session",
+    "POST /api/settlement/payout-setup/refresh",
+    "POST /api/settlement/payouts",
     "POST /api/settlement/payouts/preview",
     "POST /api/settlement/provider/money-movement/webhooks",
 ];
@@ -230,6 +239,7 @@ fn owned(values: &str) -> Vec<(&'static str, Vec<&'static Rule>)> {
                 HeaderName::from_static(name),
                 HeaderValue::from_static("some"),
             )),
+            Some(Asked::Larger(_)) => Some((CONTENT_LENGTH, HeaderValue::from_static("0"))),
             _ => None,
         });
         let headers: HeaderMap = needed.collect();

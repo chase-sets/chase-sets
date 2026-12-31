@@ -14,6 +14,7 @@ import {
   nativeApiProductionExcept,
   nativeApiProductionHost,
   nativeApiRelay,
+  manualSyncRoutes,
   nativeApiStagingExcept,
   nativeApiStagingHost,
 } from "./render-platform-helm-values.mjs";
@@ -96,7 +97,13 @@ const streams = ["PLATFORM_CONTROL_DATABASE_URL", "REALTIME_STREAM_LIMITER"];
  * then reads none of these for that, so giving it the key is what turns those requests on.
  */
 const stripeKey = "NATIVE_STRIPE_SECRET_KEY";
-const stripe = ["STRIPE_PUBLISHABLE_KEY", "STRIPE_CONNECT_ACCOUNTS_API", "STRIPE_CONNECT_WEBHOOK_SECRET"];
+const stripe = [
+  "STRIPE_PUBLISHABLE_KEY",
+  "STRIPE_CONNECT_ACCOUNTS_API",
+  "STRIPE_CONNECT_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET",
+  "STRIPE_WEBHOOK_SECRET_PREVIOUS",
+];
 const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
 
 describe("the platform API's native host in its pod", () => {
@@ -210,7 +217,7 @@ describe("the platform API's native host in its pod", () => {
     const others = Object.keys(nativeApiContexts).filter((context) => !changed.includes(context));
     const writes = others.sort().map((context) => `${context}:writes`);
     // The item search is a read that asks Voyage, so it is tried in previews first too.
-    expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...writes]);
+    expect(nativeApiStagingExcept).toEqual(["GET /api/marketplace/items", ...manualSyncRoutes, ...writes]);
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
   });
 
@@ -300,11 +307,18 @@ describe("the platform API's native host in its pod", () => {
     const gallery = "bounded-contexts/marketplace/features/listings/domain/native-public-gallery";
     const usesGallery = (context) =>
       readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(gallery));
+    // What stops an import or a promotion is read by the crate of the Catalog's review jobs.
+    const reviews = "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner";
+    const usesReviews = (context) =>
+      readFileSync(`${crates[context]}/Cargo.toml`, "utf8").includes(path.basename(reviews));
     const sources = [
       "deployables/platform-api/native/src/config.rs",
       "deployables/platform-api/native/src/wakes.rs",
       "infrastructure/observability/native/src/lib.rs",
       ...(Object.keys(answered).some(usesGallery) ? [`${gallery}/src/lib.rs`] : []),
+      ...(Object.keys(answered).some(usesReviews)
+        ? globSync(`${reviews}/src/promotion/{rollout.rs,rollout/*.rs}`)
+        : []),
       // Wherever its crate names one.
       ...Object.keys(answered).flatMap((context) =>
         globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs")),

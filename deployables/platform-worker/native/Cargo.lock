@@ -188,11 +188,13 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-projection-runner",
  "http",
+ "opentelemetry",
  "ryu-js",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1339,6 +1341,15 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "chase-sets-commercial-terms-public-fee-windows"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "ryu-js",
+ "serde_json",
 ]
 
 [[package]]
@@ -2531,6 +2542,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-public-gallery"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-review-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -2900,6 +2920,29 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-payments-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-payment-outcome-runner",
+ "chase-sets-payments-refund-effect-runner",
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
+ "futures-util",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
+ "tracing",
  "url",
 ]
 
@@ -3291,11 +3334,11 @@ dependencies = [
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",
  "chase-sets-payments-account-risk-runner",
+ "chase-sets-payments-api",
  "chase-sets-payments-dispute-evidence-runner",
  "chase-sets-payments-dispute-submission-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-payments-payment-email-runner",
- "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-payment-runner",
  "chase-sets-payments-refund-effect-runner",
  "chase-sets-payments-refund-email-runner",
@@ -3371,6 +3414,18 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "chase-sets-policy-documents"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -4911,6 +4966,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "opentelemetry"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c1f1a6ac9c875a4941e4c7c085b61e8f4daa326de03b4701768c3491a6ad9ee"
+dependencies = [
+ "js-sys",
+]
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5680,7 +5744,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "pin-project-lite",
+ "tracing-attributes",
  "tracing-core",
+]
+
+[[package]]
+name = "tracing-attributes"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

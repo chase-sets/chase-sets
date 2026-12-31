@@ -144,7 +144,6 @@ describe("Catalog provider profile review", () => {
         }),
       ]),
     );
-    expect(result.duplicatePreventionCandidatePreview).toBeNull();
     expect(result.promotionCommandPlan.commands.map((command) => command.commandName)).toEqual([
       "CreateCatalogItem",
       "SetCatalogItemFieldValue",
@@ -843,6 +842,45 @@ describe("Catalog provider profile review", () => {
         repositoryRoot: repositoryRoot(),
       }),
     ).rejects.toThrow("requires the source-observation-import capability");
+  });
+
+  it("asks why records are to be read in another way, however the provider is spelled", async () => {
+    const draft = tcgdexVersion("2026.06.04", "test", false);
+    const contract = draft.executableMappingContract;
+    if (!contract?.normalizedObservation) {
+      throw new Error("Expected a TCGdex mapping contract that makes observations.");
+    }
+    const { hashMaterial } = contract.normalizedObservation;
+    const store = mutableProfileStore([
+      ...catalogProviderIntegrationProfileVersions.filter((version) => version.providerKey === "tcgdex"),
+      {
+        ...draft,
+        migrationEvidence: null,
+        executableMappingContract: {
+          ...contract,
+          normalizedObservation: {
+            ...contract.normalizedObservation,
+            hashMaterial: [...hashMaterial, hashMaterial[0]],
+          },
+        },
+      },
+    ]);
+
+    for (const providerKey of ["tcgdex", "TCGdex", " tcgdex "]) {
+      await expect(
+        activateCatalogProviderProfileVersionForReview({
+          store: {
+            ...store,
+            getProfileVersion: (key, version, selector) =>
+              store.getProfileVersion(key.trim().toLowerCase(), version, selector),
+          },
+          providerKey,
+          profileVersion: "2026.06.04",
+          fixtureCases: fixtureCasesForProfileVersion("tcgdex", "2026.06.04"),
+          repositoryRoot: repositoryRoot(),
+        }),
+      ).rejects.toThrow("requires explicit migration evidence before activation");
+    }
   });
 
   it("rejects edits to immutable active profile versions", async () => {

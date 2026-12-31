@@ -32,7 +32,6 @@ import {
 } from "./catalog-integration-readiness-evidence";
 import { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import type { ProviderTransportDiagnostic } from "../provider-adapters/provider-adapter";
-import { resolveCatalogProviderDuplicatePrevention } from "../promotion/provider-duplicate-prevention-resolver";
 import type {
   CatalogIntegrationControlPlaneReadiness,
   CatalogIntegrationControlPlaneUnitReadiness,
@@ -41,7 +40,6 @@ import type {
   SourceObservationSelectedOptionAuthoringSchema,
   SourceObservationPromotionTargetAuthoringSchema,
   SourceObservationPromotionTargetAuthoringRecord,
-  SourceObservationDuplicatePreventionCandidatePreview,
   CatalogProviderIntegrationProfileVersionReader,
   SourceObservationIntegrationProfileSnapshot,
 } from "../source-observation-runtime-contracts";
@@ -703,45 +701,4 @@ export async function loadPromotionTargetAuthoringRecords(
     name: row.name,
     status: row.status,
   }));
-}
-
-export function duplicatePreventionCandidatePreview(
-  result: Awaited<ReturnType<typeof resolveCatalogProviderDuplicatePrevention>>,
-): SourceObservationDuplicatePreventionCandidatePreview {
-  if (result.status === "none") {
-    return {
-      status: "none",
-      ruleKey: null,
-      candidateCount: 0,
-      candidateCatalogItemIds: [],
-      diagnosticText: null,
-      evidenceSummary: null,
-      evidenceSummaries: result.evidenceSummaries,
-    };
-  }
-
-  const candidateCatalogItemIds = result.status === "matched" ? [result.catalogItemId] : result.candidateCatalogItemIds;
-  return {
-    status: result.status,
-    ruleKey: result.ruleKey,
-    candidateCount: candidateCatalogItemIds.length,
-    candidateCatalogItemIds,
-    diagnosticText: result.status === "blocked" ? result.diagnosticText : null,
-    evidenceSummary: result.evidenceSummary,
-    evidenceSummaries: [result.evidenceSummary],
-  };
-}
-
-export function notEvaluatedDuplicatePreventionPreview(
-  diagnosticText: string,
-): SourceObservationDuplicatePreventionCandidatePreview {
-  return {
-    status: "not-evaluated",
-    ruleKey: null,
-    candidateCount: 0,
-    candidateCatalogItemIds: [],
-    diagnosticText,
-    evidenceSummary: null,
-    evidenceSummaries: [],
-  };
 }

@@ -6,6 +6,10 @@ eBay as Chase Sets wants them. It sends each change of price or quantity and tak
 off sale that were withdrawn. It also asks sellers' extensions for the TCGplayer Live
 exports that are due, and settles what a stopped worker or extension left open.
 
+The smaller `runs` feature has only how the changes for a sync run are taken and how the run
+and its operations end, without eBay's client. Channels' API composes and ends a seller's own
+run with it.
+
 This crate selects nothing. The worker's native host runs the lane when `WORKER_NATIVE_JOBS`
 lists it, which is empty by default. The host calls `chase_sets_channels_ebay::keep` with the
 eBay application and the credential keyring before the first pass, and names Inventory's
@@ -72,7 +76,8 @@ completed. The others still have their turn.
 - A host with a commit wake context is told of this lane's Channels events. The incumbent
   tells nobody.
 - Read-backs of a TCGplayer sync that are already stored are not checked for their shape again.
-- Of the settlement of a sync run's members, it has only what an expired claim can end as.
+- Of the settlement of a sync run's members, it has only what an expired claim and a seller's
+  word on a run of their own can end as.
 - Scheduling order pulls is left out, because no deployment has the authority it needs.
 - eBay's own words for a refusal are not logged. The incumbent logs them
   (`../../../ebay-publication/api/refusal-log.ts`), so this has to be added before the cutover.
@@ -100,7 +105,9 @@ themselves.
 
 The Channels role needs:
 
-- SELECT on every Channels table and on `platform_policy_documents`;
+- SELECT on every Channels table, on `platform_policy_documents`, and on
+  `event_subscription_applications`, `event_subscription_checkpoints` and
+  `event_projection_blocked_streams`;
 - UPDATE on `platform_policy_documents`, `channel_connections`,
   `channel_connector_pairings` and `channels_ebay_seller_bindings`, which are only locked,
   and on `channels_ebay_sale_links`, `channel_outbound_lanes`,

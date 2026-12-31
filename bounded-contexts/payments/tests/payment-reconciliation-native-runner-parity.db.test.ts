@@ -22,6 +22,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { providerWriteDigest } from "@chase-sets/evidence-window-provider-write/material";
 import {
   createEvidenceWindowCorrelation,
   createPostgresEvidenceWindowProviderWrite,
@@ -231,7 +232,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,UPDATE ON payments_order_cancellation_refund_effects,payments_support_refund_effects TO ${target};
         GRANT SELECT,UPDATE ON payments_payment_creation_reservations,payments_provider_operations TO ${target};
         GRANT SELECT,INSERT,UPDATE ON payments_work_claims,payments_provider_idempotency_keys TO ${target};
-        GRANT SELECT,INSERT ON payments_reconciliation_runs TO ${target}`);
+        GRANT SELECT,INSERT ON payments_reconciliation_runs,payments_provider_webhook_events TO ${target};
+        GRANT SELECT ON payments_wallet_funding_pages TO ${target}`);
   await wallets.query(`${appends(wallet)}
         GRANT SELECT ON settlement_wallet_spend_holds TO ${wallet}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${lease};
@@ -270,13 +272,18 @@ function about(method: string, url: URL, form: URLSearchParams) {
   if (path === "checkout/sessions" && method === "GET") return "SESSIONS" + from;
   if (path === "checkout/sessions" || path === "payment_intents")
     return "CREATE " + form.get("metadata[order_ids]")?.split(",")[0]!.replace("ord_", "");
-  return method + " " + path;
+  return method + " " + path + (path === "events" ? from : "");
 }
+
+/** Stripe is asked for its own reports of disputes. */
+const LOOKS = "GET events";
 
 /** Stands in for Stripe on this machine: it keeps what it was asked and answers from its script. */
 async function startStripe() {
   const asked: { about: string; wire: string }[] = [];
   const headers = new Set<string>();
+  /** Whether a case is about the reports of disputes. Any other pass looks for them as well, once an hour. */
+  let looking = false;
   let script: Script = {};
   let left = new Map<string, Reply[]>();
   const server = createServer((request, response) => {
@@ -292,7 +299,12 @@ async function startStripe() {
         "stripe-version": version,
         "idempotency-key": once,
       } = request.headers;
-      asked.push({ about: said, wire: [request.method, request.url, once ?? "-", body].join(" ") });
+      // How far back the reports of disputes are asked for is the same in every pass, and when it ends is not.
+      const [from, until] = ["gte", "lte"].map((end) => Number(url.searchParams.get(`created[${end}]`)));
+      const target = said.startsWith(LOOKS)
+        ? request.url!.replace(/(created%5Bgte%5D=)\d+(&created%5Blte%5D=)\d+/u, `$1from$2${until! - from!}s`)
+        : request.url;
+      asked.push({ about: said, wire: [request.method, target, once ?? "-", body].join(" ") });
       headers.add([authorization, type, version].join(" "));
       const [creates, order] = said.split(" ");
       if (creates === "CREATE")
@@ -304,12 +316,13 @@ async function startStripe() {
       const listed = left.get(said);
       const reply =
         (said === "SESSIONS" ? listed?.[0] : listed?.shift()) ??
-        (said.startsWith("GET ch_") ? { body: { id: said.slice(4) } } : undefined);
+        (said.startsWith("GET ch_") ? { body: { id: said.slice(4) } } : undefined) ??
+        // No dispute was reported, unless a case says so.
+        (said === LOOKS ? { body: { object: "list", has_more: false, data: [] } } : undefined);
       await reply?.first?.();
       if (reply?.hangsUp) return response.destroy();
       let answer = typeof reply?.body === "function" ? (reply.body as () => unknown)() : (reply?.body ?? {});
       if (said === "SESSIONS" && Array.isArray(answer)) {
-        const [from, until] = ["gte", "lte"].map((end) => Number(url.searchParams.get(`created[${end}]`)));
         const data = answer.filter(({ created }) => created >= from! && created <= until!);
         answer = { object: "list", has_more: false, data };
       }
@@ -324,6 +337,7 @@ async function startStripe() {
   return {
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     says: (next: Script) => {
+      looking = LOOKS in next;
       script = next;
       rewind();
     },
@@ -332,6 +346,9 @@ async function startStripe() {
       rewind();
       return asked.splice(0);
     },
+    /** Whatever was asked so far is of no matter. */
+    forget: () => void asked.splice(0),
+    isLooking: () => looking,
     headers,
     close: async () => {
       server.closeAllConnections();
@@ -484,7 +501,8 @@ async function incumbent({ control, services }: Side) {
     config: { paymentReconciliationIntervalMs: intervalMs, workerId: worker, leaseTtlMs: 30_000 },
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: {
-      info: (_: string, { result }: { result: Scanned }) => {
+      info: (_: string, { type, result }: { type: string; result: Scanned }) => {
+        if (type !== job) return;
         const { checked, repaired, attention } = result;
         const { provider_operations_checked, provider_operations_resolved } = result;
         log.push([checked, repaired, provider_operations_checked, provider_operations_resolved, attention].join(" "));
@@ -746,12 +764,16 @@ it.skipIf(!config)(
       const forget = async () => {
         await project(theirs);
         await inc.query(
-          "TRUNCATE payments_payment_pages,payments_payment_orders,payments_payment_creation_reservations,payments_provider_operations,payments_provider_idempotency_keys,payments_work_claims,payments_reconciliation_runs,payments_refund_pages,payments_order_cancellation_refund_effects,payments_support_refund_effects",
+          "TRUNCATE payments_payment_pages,payments_payment_orders,payments_payment_creation_reservations,payments_provider_operations,payments_provider_idempotency_keys,payments_work_claims,payments_reconciliation_runs,payments_refund_pages,payments_order_cancellation_refund_effects,payments_support_refund_effects,payments_wallet_funding_pages",
         );
       };
 
       type Asked = ReturnType<typeof stripe.asked>;
-      const said = (asked: Asked) => asked.map(({ about }) => about).join(", ");
+      const said = (asked: Asked) =>
+        asked
+          .map(({ about }) => about)
+          .filter((about) => stripe.isLooking() || about !== LOOKS)
+          .join(", ");
       const wires = (asked: Asked) => asked.map(({ wire }) => wire).sort();
       /** What the last request to pay asked of Stripe. */
       let requested: Asked = [];
@@ -881,8 +903,11 @@ it.skipIf(!config)(
             [copied[i]],
           )) {
             copied[i] = String(at);
-            const of = namedIn(String(stream_id)).replace(/^payments\.payment-|^payments\.|^settlement\./u, "");
-            const what = String(event_type).replace(/^payments\.payment[.-]|^settlement\.wallet[.-]|\.v1$/gu, "");
+            const of = namedIn(String(stream_id))
+              .replace(/^payments\.payment-|^payments\.|^settlement\./u, "")
+              .replace(/^wallet-funding-wfp_\w+$/u, "balance");
+            const kind = /^payments\.payment[.-]|^payments\.wallet-funding-|^settlement\.wallet[.-]|\.v1$/gu;
+            const what = String(event_type).replace(kind, "");
             told.push(of + "+" + what);
           }
         return told.join(" ");
@@ -914,6 +939,7 @@ it.skipIf(!config)(
         // The native job and the incumbent's over the same payments: they ask Stripe the same things, record the
         // same facts and tell an operator the same.
         const both = async (tag: string) => {
+          stripe.forget();
           running = ours;
           const ran = await probe();
           const asked = stripe.asked();
@@ -1043,17 +1069,23 @@ it.skipIf(!config)(
         // What the API hears from Stripe while the job asks is recorded once, and stands.
         const created = Math.floor(Date.now() / 1000) - 60;
         /** Stripe tells the API of the side whose pass it answers. */
-        const hears = (type: string, object: () => More) => async () => {
-          const rawBody = JSON.stringify({
-            id: "evt_" + String(object().id),
-            type,
-            created,
-            data: { object: object() },
-          });
-          const at = Math.floor(Date.now() / 1000);
-          const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
-          await running.services.payments.processWebhook({ rawBody, signatureHeader: `t=${at},v1=${digest}` }, context);
-        };
+        const hears =
+          (type: string, object: () => More, event: More = {}) =>
+          async () => {
+            const rawBody = JSON.stringify({
+              id: "evt_" + String(object().id),
+              type,
+              created,
+              data: { object: object() },
+              ...event,
+            });
+            const at = Math.floor(Date.now() / 1000);
+            const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
+            await running.services.payments.processWebhook(
+              { rawBody, signatureHeader: `t=${at},v1=${digest}` },
+              context,
+            );
+          };
         const heard = (of: string, event: string, status: string, more: More = {}) =>
           hears("payment_intent." + event, () => intent(of, status, { latest_charge: null, ...more }));
         for (const id of ["hookpaid", "hooksame", "hookfail", "hookend", "hooklate", "hookgone"])
@@ -1407,6 +1439,83 @@ it.skipIf(!config)(
           ...foundIntent("oldcard", "succeeded"),
         });
         await recreate("e-looked-for");
+        await forget();
+
+        // The request for a saved method names what may pay, and is sent again as it was. One that was recorded before
+        // it did is sent again without that.
+        const account = await saved("account", { paymentMethodCategory: "bank-account" });
+        const bankAccount = { ...account, paymentMethodCategory: "bank-account" } as const;
+        const create = () => requested.find(({ about }) => about.startsWith("CREATE "))!.wire.split(" ");
+        const types = (body: string) =>
+          [...new URLSearchParams(body)].filter(([field]) => field.startsWith("allowed_")).map(([, type]) => type);
+        await begin("typedbank", bankAccount);
+        expect(types(create()[3]!)).toEqual(["us_bank_account"]);
+        await begin("typedcard", card);
+        expect(types(create()[3]!)).toEqual(["card", "link"]);
+        await begin("untyped", card);
+        const [, endpoint, , typed] = create();
+        const bodyText = typed!.replace(/&allowed_payment_method_types[^&]*/gu, "");
+        expect(types(bodyText)).toEqual([]);
+        await recorded(
+          "untyped",
+          "providerRequestDigest",
+          await providerWriteDigest({
+            accountScope: "platform",
+            apiVersion: STRIPE_API_VERSION,
+            bodyKind: "form",
+            bodyText,
+            connectedAccountReference: null,
+            endpoint: endpoint!,
+            method: "POST",
+            target: null,
+          }),
+        );
+        await inc.query(
+          "UPDATE event_store_events SET payload=payload #- '{recipe,savedInstrument,paymentMethodCategory}' WHERE stream_id=$1",
+          ["payments.payment-" + known("untyped").id],
+        );
+        stripe.says({
+          ...madeIntent("typedbank", "processing"),
+          ...madeIntent("typedcard", "succeeded"),
+          ...madeIntent("untyped", "processing"),
+        });
+        await recreate("e-types");
+        await forget();
+
+        // Stripe calls the request for a saved method invalid. That ends its payment once Stripe also has none, and not
+        // while the request that recorded it may still be on its way. A refusal without that reason ends it when
+        // Stripe's search has had time enough to find one.
+        await begin("refbank", { ...bankAccount, credit: "10.00" });
+        for (const id of ["refcard", "refmade", "refdown", "refplain", "refyoung"]) await begin(id, card);
+        await begin("refsession");
+        const twoMinutesAgo = new Date(Date.now() - 2 * 60_000).toISOString();
+        for (const id of ["refbank", "refcard", "refmade", "refdown", "refplain", "refsession"])
+          await recorded(id, "providerRequestedAt", twoMinutesAgo);
+        stripe.says({
+          ...unmade("refbank", invalid),
+          ...unmade("refcard", invalid),
+          "CREATE refmade": [invalid],
+          "FIND refmade": [found("refmade", "processing")],
+          "CREATE refdown": [invalid],
+          "FIND refdown": [refusal(503)],
+          ...unmade("refplain", refusal(400)),
+          ...unmade("refyoung", invalid),
+          "CREATE refsession": [invalid],
+        });
+        await recreate("e-refused");
+        const left = ["refdown", "refplain", "refyoung"];
+        const none = Object.fromEntries(left.map((of) => ["FIND " + of, [finds()]]));
+        const blockedFor = (minutes: number) =>
+          inc.query(
+            "UPDATE payments_provider_operations SET creation_replay_blocked_at=clock_timestamp()-make_interval(mins=>$1) WHERE creation_replay_blocked_at IS NOT NULL AND status='pending'",
+            [minutes],
+          );
+        await blockedFor(119);
+        stripe.says(none);
+        await recreate("e-refused-long-ago");
+        await blockedFor(121);
+        stripe.says({ ...none, "FIND refdown": [refusal(503)] });
+        await recreate("e-refused-longer-ago");
         await forget();
 
         // The API hears of them from Stripe while the job asks.
@@ -2113,6 +2222,164 @@ it.skipIf(!config)(
         await forget();
         console.info("n: where they part");
 
+        // Disputes whose report never arrived are taken in from Stripe's own list, each once and under its own name.
+        for (const id of ["lookpaid", "looktold", "lookbad"])
+          expect(await pay(id, stands(id, "processing"), card), id).toBe("pending-confirmation");
+        expect(await pay("lookelse", open("lookelse"))).toBe("pending-confirmation");
+        stripe.says({
+          ...Object.fromEntries(
+            ["lookpaid", "looktold", "lookbad"].map((of) => ["GET pi_" + of, [stands(of, "succeeded")]]),
+          ),
+          ...settles("lookelse"),
+        });
+        await again("o-paid");
+        const reportedAt = Math.floor(Date.now() / 1000);
+        const report = (of: string, change: string, status: string, hoursAgo: number, more: More = {}) => ({
+          id: `evt_${of}_${change}`,
+          object: "event",
+          type: "charge.dispute." + change,
+          created: reportedAt - hoursAgo * 3600,
+          data: {
+            object: {
+              id: "dp_" + of,
+              object: "dispute",
+              charge: "ch_" + of,
+              payment_intent: "pi_" + of,
+              amount: known(of).cents,
+              currency: "usd",
+              status,
+              reason: "fraudulent",
+              balance_transactions: [{ fee: 1500, currency: "usd" }],
+              ...more,
+            },
+          },
+        });
+        type Reported = ReturnType<typeof report>;
+        const reports = (reports: readonly Reported[], isAll = true): Reply => ({
+          body: { object: "list", has_more: !isAll, data: [...reports].sort((a, b) => b.created - a.created) },
+        });
+        /** Stripe was last asked for them more than an hour ago. */
+        const hourLater = () =>
+          inc.query(
+            "UPDATE payments_reconciliation_runs SET completed_at=completed_at-interval '2 hours' WHERE kind='processor-dispute-reports'",
+          );
+        const looks = async (tag: string, script: Script) => {
+          await hourLater();
+          await prepare();
+          stripe.says(script);
+          await both(tag);
+        };
+        // Stripe has the payment, and it names none of ours.
+        const elsewhere = (of: string) => stands(of, "succeeded", { metadata: {} });
+        const funding = createId("wfp");
+        await createPostgresEventStore({ pool: inc }).appendToStream({
+          streamId: "payments.wallet-funding-" + funding,
+          expectedVersion: 0,
+          context,
+          events: [
+            {
+              eventType: "payments.wallet-funding-quoted",
+              payload: {
+                fundingId: funding,
+                accountId: buyer,
+                requestedAmount: "25.00",
+                feeAmount: "1.03",
+                grossAmount: "26.03",
+                currencyCode: "usd",
+                quoteFingerprint: "ab".repeat(32),
+                quotedAt: "2026-12-01T09:59:00.000Z",
+                savedInstrumentId: null,
+              },
+            },
+            {
+              eventType: "payments.wallet-funding-created",
+              payload: { processorPaymentReference: "pi_lookbalance", processorRedirectUrl: null },
+            },
+            { eventType: "payments.wallet-funding-captured", payload: { occurredAt: "2026-12-01T10:00:00.000Z" } },
+          ],
+        });
+        await inc.query(
+          `INSERT INTO payments_wallet_funding_pages (funding_id,account_id,state,status,processor_payment_reference,last_stream_version,updated_at)
+            VALUES ($1,$2,$3::jsonb,'captured','pi_lookbalance',3,'2026-12-01T10:00:00Z')`,
+          [funding, buyer, JSON.stringify({ fundingId: funding })],
+        );
+        // One that the webhook has already told of is left out before anything is asked.
+        const told = report("looktold", "created", "needs_response", 5);
+        stripe.says({});
+        running = theirs;
+        await hears(told.type, () => told.data.object, told)();
+        const listing = [
+          report("lookpaid", "created", "needs_response", 6),
+          report("lookpaid", "closed", "lost", 2),
+          told,
+          report("lookbad", "created", "needs_response", 4, { amount: null }),
+          report("lookelse", "created", "needs_response", 4),
+          report("lookbalance", "created", "needs_response", 3),
+          report("lookbalance", "closed", "won", 1),
+          report("looksoon", "created", "needs_response", 1),
+          report("lookgone", "created", "needs_response", 48),
+          report("looklost", "created", "needs_response", 49),
+        ];
+        const whose: Script = {
+          "GET pi_lookelse": [stands("lookelse", "succeeded")],
+          "GET cs_lookelse": [shows("lookelse", "complete", "paid", { payment_intent: "pi_another" })],
+          "GET pi_looksoon": [elsewhere("looksoon")],
+          "GET pi_lookgone": [elsewhere("lookgone")],
+          "GET pi_looklost": [refusal(404)],
+        };
+        await looks("o-first", { [LOOKS]: [reports(listing)], ...whose });
+        // Within the hour nobody asks again. After it, only what is still open is looked at.
+        await prepare();
+        stripe.says({ [LOOKS]: [reports(listing)] });
+        await both("o-within-the-hour");
+        await looks("o-again", { [LOOKS]: [reports(listing)], ...whose });
+        // Without a list the next pass asks again at once.
+        for (const [tag, reply] of [
+          ["down", refusal(500)],
+          ["cut", lost],
+          ["garbled", { body: "<html>" }],
+          ["no-list", { body: { object: "list", has_more: false } }],
+          ["no-end", { body: { object: "list", data: [] } }],
+          ["stuck", { body: { object: "list", has_more: true, data: [] } }],
+        ] as const satisfies readonly (readonly [string, Reply])[])
+          await looks("o-" + tag, { [LOOKS]: [reply] });
+        await prepare();
+        stripe.says({ [LOOKS]: [reports([])] });
+        await both("o-back");
+        // Stripe has more pages than are read, and more reports are new than one lookup takes in.
+        const many = Array.from({ length: 5 }, (_, page) =>
+          Array.from({ length: 5 }, (_, i) =>
+            report(`lookmany${page}${i}`, "created", "needs_response", 30 + page * 5 + i),
+          ),
+        );
+        const lastOf = (page: number) => many[page]!.at(-1)!.id;
+        await hourLater();
+        await prepare();
+        stripe.says({
+          [LOOKS]: [reports(many[0]!, false)],
+          ...Object.fromEntries(
+            many.slice(1).map((page, i) => [`${LOOKS} after ${lastOf(i)}`, [reports(page, false)]]),
+          ),
+          ...Object.fromEntries(
+            many.flat().map(({ id }) => {
+              const of = id.replace(/^evt_|_created$/gu, "");
+              return ["GET pi_" + of, [elsewhere(of)]];
+            }),
+          ),
+        });
+        // Which of them have their turn depends on the hour.
+        running = ours;
+        const ran = await probe();
+        const lookedUp = stripe.asked();
+        running = theirs;
+        expect(await incumbent(theirs)).toBe("0 0 0 0 0");
+        const pagesRead = said(lookedUp.filter(({ about }) => about.startsWith(LOOKS)));
+        note("o-many", ran.split(" ").slice(0, 4).join(" "), ran.split("=dispute-of-no-payment").length - 1, pagesRead);
+        expect(wires(lookedUp)).toEqual(wires(stripe.asked()));
+        await parity();
+        await forget();
+        console.info("o: disputes whose report never arrived");
+
         // Facts nobody can read keep only their own payment open, and so does somebody who will not let go of it.
         for (const id of ["odd", "locked", "free"].map((id) => "facts" + id))
           expect(await pay(id, stands(id, "processing"), card), id).toBe("pending-confirmation");
@@ -2196,6 +2463,10 @@ const RECEIPTS = [
   "e-credit-settled=ran 2 2 0 | 0 0 2 2 0 |  | ",
   "e-not-again=ran 2 0 0 cardremoved=creation-not-repeatable cardrevoked=creation-not-repeatable | 0 0 2 0 0 | FIND cardremoved, FIND cardrevoked | ",
   "e-looked-for=ran 9 5 5 oldnone=creation-not-repeatable oldtwice=stripe-unreadable olddown=stripe-unavailable windowmade=creation-not-repeatable | 0 0 9 5 0 | SESSIONS, GET cs_oldopen, SESSIONS, GET cs_oldpaid, GET pi_oldpaid, GET ch_oldpaid, SESSIONS, GET cs_oldexpired, SESSIONS, SESSIONS, SESSIONS, GET cs_oldshort, SESSIONS, GET cs_olddown, FIND oldcard, GET ch_oldcard | oldopen+provider-session-attached oldopen+created oldpaid+provider-session-attached oldpaid+created oldpaid+captured oldexpired+provider-session-attached oldexpired+created oldshort+provider-session-attached oldshort+created oldcard+provider-session-attached oldcard+created oldcard+captured",
+  "e-types=ran 3 3 3 | 0 0 3 3 0 | CREATE typedbank, CREATE typedcard, CREATE untyped | typedbank+provider-session-attached typedbank+created typedcard+provider-session-attached typedcard+created typedcard+captured untyped+provider-session-attached untyped+created",
+  "e-refused=ran 7 3 3 refdown=stripe-unavailable refplain=creation-refused refyoung=creation-refused refsession=creation-refused | 0 0 7 3 0 | CREATE refbank, FIND refbank, CREATE refcard, FIND refcard, CREATE refmade, FIND refmade, CREATE refdown, FIND refdown, CREATE refplain, FIND refplain, CREATE refyoung, FIND refyoung, CREATE refsession | refbank+provider-rejected refcard+provider-rejected refmade+provider-session-attached refmade+created wallet-acc_buyer+spend-hold-released",
+  "e-refused-long-ago=ran 4 0 0 refdown=creation-not-repeatable refplain=creation-not-repeatable refyoung=creation-not-repeatable refsession=creation-not-repeatable | 0 0 4 0 0 | FIND refdown, FIND refplain, FIND refyoung | ",
+  "e-refused-longer-ago=ran 4 2 2 refdown=stripe-unavailable refsession=creation-not-repeatable | 0 0 4 2 2 | FIND refdown, FIND refplain, FIND refyoung | refplain+provider-rejected refyoung+provider-rejected",
   "e-webhooks=ran 2 2 2 | 0 0 2 2 0 | CREATE hookmade, CREATE hookcard | hookmade+provider-session-attached hookmade+created hookmade+captured hookcard+provider-session-attached hookcard+created hookcard+captured",
   "e-wallet-gone=ran 1 0 0 unheard=wallet-unavailable | 0 0 1 0 0 | CREATE unheard | unheard+provider-session-attached unheard+created",
   "e-wallet-back=ran 1 1 0 | 0 0 1 1 0 |  | wallet-acc_buyer+spend-hold-expiry-set",
@@ -2245,6 +2516,18 @@ const RECEIPTS = [
   "n-creations=ran 2 2 1 | SESSIONS, CREATE fourth | oldhook+provider-session-attached oldhook+created oldhook+captured fourth+provider-session-attached fourth+created",
   "n-operations=ran 4 0 0 shortop=capture-mismatch payments.earlier.shortop=capture-mismatch payments.earlier.evidence=operation-unconfirmed payments.revoked-grant-detach.pm_stays=still-attached | GET pi_shortop, GET ch_shortop, GET pi_shortop, GET ch_shortop, GET pm_stays, POST pm_stays/detach | ",
   "n-operations-left=evidence=pending | shortop=pending | pm_stays=pending",
+  "o-paid=ran 4 4 4 | 4 4 0 0 0 | GET pi_lookpaid, GET ch_lookpaid, GET pi_looktold, GET ch_looktold, GET pi_lookbad, GET ch_lookbad, GET cs_lookelse, GET pi_lookelse, GET ch_lookelse | lookpaid+captured looktold+captured lookbad+captured lookelse+captured",
+  "o-first=ran 9 5 5 evt_looksoon_created=dispute-of-unknown-payment evt_looklost_created=dispute-report-not-recorded evt_lookgone_created=dispute-of-no-payment evt_lookelse_created=dispute-of-another-payment | 0 0 0 0 0 | GET events, GET pi_looklost, GET pi_lookgone, GET ch_lookgone, GET pi_lookelse, GET ch_lookelse, GET cs_lookelse, GET pi_looksoon, GET ch_looksoon | lookpaid+disputed lookbad+disputed balance+dispute-recorded lookpaid+disputed balance+dispute-recorded",
+  "o-within-the-hour=ran 0 0 0 | 0 0 0 0 0 |  | ",
+  "o-again=ran 2 0 0 evt_looksoon_created=dispute-of-unknown-payment evt_looklost_created=dispute-report-not-recorded | 0 0 0 0 0 | GET events, GET pi_looklost, GET pi_looksoon, GET ch_looksoon | ",
+  "o-down=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-cut=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-garbled=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-no-list=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-no-end=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-stuck=ran 1 0 0 disputes=dispute-reports-not-listed | 0 0 0 0 0 | GET events | ",
+  "o-back=ran 0 0 0 | 0 0 0 0 0 | GET events | ",
+  "o-many=ran 25 0 0 | 20 | GET events, GET events after evt_lookmany04_created, GET events after evt_lookmany14_created, GET events after evt_lookmany24_created, GET events after evt_lookmany34_created",
   "m-facts=ran 3 1 1 factsodd=record-refused factslocked=record-unavailable | GET pi_factslocked, GET ch_factslocked, GET pi_factsfree, GET ch_factsfree | factsfree+captured",
   "m-facts-unlocked=ran 3 2 1 factsodd=record-refused | GET pi_factslocked, GET ch_factslocked, GET pi_factsfree, GET ch_factsfree | factslocked+captured",
   "m-without-reservations=database refused | failed | ",

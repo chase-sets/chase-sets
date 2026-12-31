@@ -7,6 +7,7 @@ pub mod caller;
 pub mod config;
 mod errors;
 mod files;
+mod freshness;
 #[cfg(test)]
 mod incumbent_tests;
 mod native;
@@ -25,10 +26,12 @@ use relay::Relay;
 
 /// Every context this build can answer. Which of them it does answer is configuration.
 pub static CONTEXTS: &[&Context] = &[
+    &chase_sets_agent_authorizations_api::CONTEXT,
     &chase_sets_agent_documents_api::CONTEXT,
     &agent_tools::CONTEXT,
     &chase_sets_auth_api::CONTEXT,
     &chase_sets_catalog_api::CONTEXT,
+    &chase_sets_catalog_promotions_api::CONTEXT,
     &chase_sets_channels_api::CONTEXT,
     &chase_sets_checkout_api::CONTEXT,
     &chase_sets_collections_api::CONTEXT,
@@ -41,6 +44,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_marketplace_api::CONTEXT,
     &chase_sets_notifications_api::CONTEXT,
     &chase_sets_notifications_api::webhooks::CONTEXT,
+    &chase_sets_operator_session_api::CONTEXT,
     &chase_sets_ordering_api::CONTEXT,
     &chase_sets_payments_api::CONTEXT,
     &chase_sets_platform_control_api::CONTEXT,
@@ -62,6 +66,7 @@ pub fn app(config: config::Config) -> App {
             "A route of an enabled context stays with the TypeScript API."
         );
     }
+    chase_sets_event_store::watch(observe::stored);
     let native = Native::new(&config);
     if let Some(stripe) = config.stripe {
         chase_sets_stripe::keep(stripe);
@@ -77,6 +82,7 @@ pub fn app(config: config::Config) -> App {
     app.api(|api| native::routes::api(api).errors(errors::shape))
         .api(|api| native::well_known::api(api).errors(errors::shape))
         .api(|api| native::agents::api(api).errors(errors::shape))
+        .api(|api| native::agent_access::api(api).errors(errors::shape))
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native))

@@ -1,9 +1,13 @@
 use super::*;
 use crate::*;
 use std::{
+    collections::VecDeque,
     pin::pin,
     task::{Context, Poll, Waker},
 };
+
+#[path = "subscription_outputs_tests.rs"]
+mod outputs;
 
 struct Row {
     id: String,
@@ -61,8 +65,20 @@ struct Target {
     leaves: Option<i64>,
     leaving: bool,
     owes: bool,
+    /// Set for `apply_to_outputs`: the events whose handler appends something.
+    outputs: Option<Vec<i64>>,
+    /// The next failures of a handler, in order: each once, at its event.
+    fails: VecDeque<(i64, &'static str)>,
+    /// How many more times the lease is found held. None: always.
+    lease: Option<usize>,
 }
 impl Target {
+    fn fails(&mut self, row: &Row) -> Result<(), &'static str> {
+        match self.fails.pop_front_if(|(at, _)| *at == row.position) {
+            Some((_, error)) => Err(error),
+            None => Ok(()),
+        }
+    }
     fn log(&mut self, msg: impl Into<String>) {
         self.log.push(msg.into());
     }
@@ -71,8 +87,12 @@ impl Target {
         if self.incomplete == Some(row.position) {
             return SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 4 };
         }
+        let appended = self.outputs.as_ref().map(|outputs| {
+            let appends = outputs.contains(&row.position);
+            Vec::from_iter(appends.then_some(1000 + row.position))
+        });
         SubscriptionHandlerProgress::Complete {
-            output_global_positions: None,
+            output_global_positions: appended,
         }
     }
 }
@@ -136,6 +156,7 @@ impl SubscriptionApplicationTransaction<Row> for Target {
     }
     async fn apply(&mut self, row: &Row) -> Result<SubscriptionHandlerProgress, Self::Error> {
         self.log(format!("individual {}", row.id));
+        self.fails(row)?;
         if row.position == 2
             && let Some(e) = self.individual_error
         {
@@ -232,6 +253,7 @@ impl SubscriptionBatchTarget<Row> for Target {
             ));
         }
         self.log(format!("page {}", row.id));
+        self.fails(row)?;
         if row.position == 2
             && let Some(e) = self.page_error
         {
@@ -329,38 +351,52 @@ async fn run(
     )
     .await
     .unwrap();
-    page.apply_batched(
-        db,
-        ApplySubscriptionPageSettings {
-            lease: SubscriptionCheckpointLease {
-                projection: "items",
-                source_context: "catalog",
-                subscription_version: 3,
-                owner: "worker",
-                fencing_token: 1,
-            },
-            policy: SubscriptionErrorPolicy::StrictPerStream,
-            checkpoint_stride: 100.try_into().unwrap(),
-            settle_idle_checkpoints: true,
-            target_context: "discovery",
-            batch_bounded_cascades: false,
-            budget_escalation_ms: 1000.try_into().unwrap(),
+    let to_outputs = db.outputs.is_some();
+    let settings = ApplySubscriptionPageSettings {
+        lease: SubscriptionCheckpointLease {
+            projection: "items",
+            source_context: "catalog",
+            subscription_version: 3,
+            owner: "worker",
+            fencing_token: 1,
         },
-        &mut IdleCheckpointClock::default(),
-        || 0,
-        || true,
-        |r| r.stream != "unmatched",
-        |e| SubscriptionHandlerFailure {
-            kind: match *e {
-                "bad" => SubscriptionHandlerFailureKind::Permanent,
-                "late" => SubscriptionHandlerFailureKind::OutOfTime,
-                _ => SubscriptionHandlerFailureKind::Transient,
-            },
-            message: e,
-            stack: None,
+        policy: SubscriptionErrorPolicy::StrictPerStream,
+        checkpoint_stride: if to_outputs { 1 } else { 100 }.try_into().unwrap(),
+        settle_idle_checkpoints: true,
+        target_context: "discovery",
+        batch_bounded_cascades: false,
+        budget_escalation_ms: 1000.try_into().unwrap(),
+    };
+    let clock = &mut IdleCheckpointClock::default();
+    let mut lease = db.lease;
+    let active = || match &mut lease {
+        None => true,
+        Some(0) => false,
+        Some(left) => {
+            *left -= 1;
+            true
+        }
+    };
+    let matches = |r: &Row| r.stream != "unmatched";
+    if to_outputs {
+        page.apply_to_outputs(db, settings, clock, || 0, active, matches, classify)
+            .await
+    } else {
+        page.apply_batched(db, settings, clock, || 0, active, matches, classify)
+            .await
+    }
+}
+fn classify<'e>(e: &'e &'static str) -> SubscriptionHandlerFailure<'e> {
+    SubscriptionHandlerFailure {
+        kind: match *e {
+            "bad" => SubscriptionHandlerFailureKind::Permanent,
+            "late" => SubscriptionHandlerFailureKind::OutOfTime,
+            "wait" => SubscriptionHandlerFailureKind::Waiting,
+            _ => SubscriptionHandlerFailureKind::Transient,
         },
-    )
-    .await
+        message: e,
+        stack: None,
+    }
 }
 fn ready<T>(future: impl Future<Output = T>) -> T {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {

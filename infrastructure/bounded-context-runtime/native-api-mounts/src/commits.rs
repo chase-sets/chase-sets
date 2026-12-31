@@ -29,14 +29,25 @@ pub struct Commits(Arc<Mutex<Vec<Commit>>>);
 
 impl Commits {
     pub fn record(&self, context: &'static str, stored: &[Stored]) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(stored.iter().map(|event| Commit {
-                context,
-                position: event.position,
-                event: event.id.clone(),
-            }));
+        let events = stored
+            .iter()
+            .map(|event| (event.id.clone(), event.position));
+        self.record_ids(context, events);
+    }
+
+    /// The same of events known by their id and position alone.
+    pub fn record_ids(
+        &self,
+        context: &'static str,
+        events: impl IntoIterator<Item = (String, i64)>,
+    ) {
+        let commits = events.into_iter().map(|(event, position)| Commit {
+            context,
+            position,
+            event,
+        });
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.extend(commits);
     }
 
     /// Names what others stored for this request before its own, as the TypeScript does, which takes theirs from

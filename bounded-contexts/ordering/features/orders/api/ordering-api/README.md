@@ -1,8 +1,8 @@
 # Ordering API
 
 Ten reads of an account's purchases and sales, and of the postage policies operators keep. Beside them what
-a checkout would order, the orders it becomes, the cancellation of an order by either side, and what
-operators change of the policies. They are under
+a checkout would order, the orders it becomes, the cancellation of an order by either side, what became of
+the stock of a cancelled one, and what operators change of the policies. They are under
 `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `ordering`. Both read the same
@@ -25,6 +25,7 @@ asks another service.
 | `POST /account/purchases/checkout/preview` | `checkout/preview.rs` |
 | `POST /account/purchases/checkout` | `checkout/confirm.rs` |
 | `POST /account/purchases/{id}/cancel` | `cancel.rs` |
+| `POST /account/purchases/{id}/cleanup-authority` | `cleanup.rs` |
 | `POST /account/sales/{id}/cancel` | `cancel.rs` |
 | `POST /admin/postage-policies/preview` | `postage_changes.rs` |
 | `POST /admin/postage-policies` | `postage_changes.rs` |
@@ -33,10 +34,9 @@ asks another service.
 | `POST /admin/postage-policies/{id}/clone` | `postage_changes.rs` |
 | `POST /admin/postage-policies/{id}/retire` | `postage_changes.rs` |
 
-One of Ordering's routes is not here: `POST /account/purchases/{id}/cleanup-authority`. The host relays it
-and every other request under `/api/marketplace`. A test reads the TypeScript routes and fails when another
-one is missing. A confirm that names an evidence window, in `x-evidence-window-id` or
-`x-evidence-window-sub-invocation`, is relayed too, and the TypeScript refuses it.
+All of Ordering's routes are here. The host relays every other request under `/api/marketplace`. A test reads
+the TypeScript routes and fails when one is missing. A confirm that names an evidence window, in
+`x-evidence-window-id` or `x-evidence-window-sub-invocation`, is relayed too, and the TypeScript refuses it.
 Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
 would take them. Where Fulfillment is enabled and has the route, it answers.
@@ -84,6 +84,14 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
    TypeScript finds some of it after, and then gives back its claims, so both leave the same.
 
+## What Checkout asks
+
+A checkout session keeps the preview of what it would order. The TypeScript API asks for it over HTTP, at
+`POST /account/purchases/checkout/preview`. Checkout's native routes call `for_checkout.rs` instead, which is
+the work of that route with the same answers and refusals, over Ordering's own database access. It is part of
+Checkout's routes: they work it out here even where the environment does not name `ordering`, or hands that
+route back to TypeScript.
+
 ## How an order is cancelled
 
 1. The order's page says whether it can be: while it waits for stock or payment, and once it is paid for as
@@ -93,6 +101,27 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 3. An order that has been cancelled, and whose page does not say so yet, is told as cancelled and gains
    nothing. Once the page says so, it is refused.
 4. When another writer was first, nothing is kept and the caller is told to try again, as in the TypeScript.
+
+## What became of the stock of an order
+
+`POST /account/purchases/{id}/cleanup-authority` tells a buyer with `orders.view` whether the stock of a
+purchase was given back. It changes nothing.
+
+1. The body is `windowOpenedAt` alone, a time in UTC such as `2026-08-01T00:00:00Z`. Anything else is 400. An
+   order that was made before that time is 409.
+2. The answer comes from whole histories: the order's in Ordering, and in Inventory that of each reservation and
+   each hold. No projection is read, so nothing is waited for.
+3. An order that is not there, or is another buyer's, is 404. Whatever cannot be read, is not as it must be, or
+   says otherwise on one side than on the other is 409 `ordering_cleanup_authority_incomplete`, a database that
+   does not answer too: none of it is permission to take the stock for given back.
+4. `state` is one of these. The first two never look at Inventory.
+   a. `live-cancelable`: the order was neither paid nor cancelled.
+   b. `captured-remedy-required`: it was paid, whether it was cancelled since or not.
+   c. `cancelled-release-pending`: it was cancelled, and Inventory still holds some of its stock.
+   d. `cancelled-cleanup-blocked`: a hold was used, ran out, or was given back for another reason or before the
+      cancellation.
+   e. `cleanup-complete`: every hold was given back for the cancellation, or there never was one.
+5. An order may have up to 500 events and 64 requests for stock, and a hold up to 64 events.
 
 ## How a postage policy is changed
 
@@ -125,11 +154,15 @@ without photos from both.
 
 4. `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` with `DEPLOYMENT_ENVIRONMENT`: whether production needs a provider to
    quote tax. There is none, so a checkout is then refused. An environment without a name counts as production.
+5. `CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
+   whatever is not `0`, `false`, `no` or `off` closes. Then a preview and a confirm are 503 `checkout_closed` for
+   whoever is signed in, before their body is read, and the refusal is logged with its route and the caller's
+   role. What Checkout asks is refused as well.
 
 ## Database access
 
-The host needs `DATABASE_URL_ORDERING`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_CHECKOUT` and
-`DATABASE_URL_COMMERCIAL_TERMS` to start, besides what every context needs. For the reads its login needs
+The host needs `DATABASE_URL_ORDERING`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_CHECKOUT`,
+`DATABASE_URL_COMMERCIAL_TERMS` and `DATABASE_URL_INVENTORY` to start, besides what every context needs. For the reads its login needs
 `SELECT` in Ordering on:
 
 1. `ordering_order_pages`, `ordering_order_line_pages`, `ordering_order_hold_pages`,
@@ -163,7 +196,7 @@ For the changes it needs besides:
    `ordering_seller_order_capacity_inputs`.
 6. `SELECT` and `UPDATE` on `ordering_listing_quantities`, whose rows it locks.
 
-In Marketplace and in Checkout it needs `SELECT` on `event_store_events`, and in Commercial Terms on
+In Marketplace, Checkout and Inventory it needs `SELECT` on `event_store_events`, and in Commercial Terms on
 `platform_policy_documents`.
 
 ## What it refuses and what it keeps

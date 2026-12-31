@@ -2,7 +2,9 @@
 
 The opt-in `native-postgres` feature runs the worker's `payments.reconciliation` job.
 Each pass finds out from Stripe what became of whatever nobody has settled, and records
-it. In this order it
+it. The worker has the [Payments API](../payments-api/README.md#disputes-whose-report-never-arrived) look up disputes
+whose report never arrived before that, for at most 35 seconds. What that leaves open does not stop the pass, and a
+database that fails does. In this order the pass
 
 1. frees the orders of payments that were announced and never begun, and has Settlement
    give back the wallet credit held for them;
@@ -47,6 +49,14 @@ version. When it is asked again, and what is believed of its answer:
   request written from the record has the digest that was recorded. Stripe then answers with
   the payment it made the first time, if it made one. A request that Stripe refuses as it is
   (400) is never sent again.
+- **The request for a saved method names the types that method can have**, by the category recorded
+  with it. One recorded without a category is written without them, as it was sent.
+- **A refusal ends the payment of a saved method only when Stripe also has no such payment.** The refusal
+  counts at once if Stripe calls the request invalid and names no payment, but not in the first 75
+  seconds, when the request that recorded the payment may still be on its way. Any other counts
+  after 2 hours, for that long Stripe's search may miss one. The payment is then recorded as
+  rejected (`provider-rejection`), its orders are free and its wallet credit goes back. If the
+  search fails, nothing ends. Checkout Sessions do not end this way.
 - Otherwise the payment is looked for: a payment intent by its `metadata.payment_id`, a
   Checkout Session among those made around the time Stripe was first asked, and only once
   those 15 minutes are over. What is found counts however late it is, and while an evidence
@@ -134,7 +144,8 @@ Settlement therefore never change together.
 
 ## Evidence and cutover
 
-`../../../../tests/payment-reconciliation-native-runner-parity.db.test.ts` runs the job
+`../../../../tests/payment-reconciliation-native-runner-parity.db.test.ts` runs the job, as the Payments API
+builds it for the worker (`payments_reconciliation_runner_parity`, an example there),
 against the incumbent over copies of the deployed Payments and Settlement schemas, with one stand-in for
 Stripe on the same machine. It compares every row of every table, the facts, the run row, the
 schedule, and every request with its key, body and API version. It covers payments that
@@ -142,7 +153,7 @@ settled, failed, are under way, were cancelled, do not match or are unknown to S
 Stripe that refuses, hangs up, answers nonsense or takes too long; webhooks that arrive
 during a call; creations of every kind; refunds of every kind and detached methods; passes that are killed
 before and after each database, or lose their lease; two workers at once; open evidence
-windows; and handover in both directions. What the two do differently is run natively alone.
+windows; disputes whose report never arrived; and handover in both directions. What the two do differently is run natively alone.
 
 Nothing here was tried against Stripe itself. The stand-in filters Checkout Sessions by their
 time of creation as the job expects. If Stripe answered with none, a payment whose 15 minutes
@@ -157,7 +168,8 @@ The host binds Payments, Settlement and the control plane. The Payments role nee
   `payments_support_refund_effects`
 - SELECT, INSERT and UPDATE on `payments_work_claims` and
   `payments_provider_idempotency_keys`
-- SELECT and INSERT on `payments_reconciliation_runs`
+- SELECT and INSERT on `payments_reconciliation_runs` and `payments_provider_webhook_events`
+- SELECT on `payments_wallet_funding_pages`
 - SELECT and INSERT on `event_store_events`, with USAGE on its position sequence
 - SELECT, INSERT and UPDATE on `event_store_streams`
 

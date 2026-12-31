@@ -196,9 +196,11 @@ export async function loadSubscriptionCheckpoint(
 }
 
 // Only delegated passes need writer identity. Keep ordinary status refresh unchanged.
+// Until a pass has saved the checkpoint (a new subscription, or a raised version) there is
+// no writer, and the position is the 0 the first pass starts from.
 export async function loadSubscriptionWriterReceipt(db: PgQueryable, checkpointKey: string) {
   const { rows } = await db.query<{
-    position: string;
+    position: string | null;
     marker: string | null;
     owner: string | null;
     token: string | null;
@@ -206,11 +208,16 @@ export async function loadSubscriptionWriterReceipt(db: PgQueryable, checkpointK
     `SELECT checkpoint.last_global_position::text AS position,
             recovery.last_global_position::text AS marker,
             checkpoint.lease_owner_id AS owner, checkpoint.lease_fencing_token::text AS token
-     ${subscriptionCheckpointRecoveryJoinSql}
-     WHERE checkpoint.checkpoint_key = $1`,
+     FROM (SELECT $1::text AS checkpoint_key) AS named
+     LEFT JOIN ${SUBSCRIPTION_CHECKPOINTS_TABLE} AS checkpoint
+       ON checkpoint.checkpoint_key = named.checkpoint_key
+     LEFT JOIN ${PROJECTION_RECOVERY_MARKERS_TABLE} AS recovery
+       ON recovery.projection_kind = 'subscription'
+      AND recovery.projection_key = named.checkpoint_key`,
     [checkpointKey],
   );
-  return rows[0];
+  const row = rows[0];
+  return row && { ...row, position: row.position ?? "0", saved: row.position !== null };
 }
 
 export async function loadSubscriptionCheckpointRecoveryState(

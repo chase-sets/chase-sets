@@ -15,7 +15,7 @@ describe("source observation routes: bulk promotion preview token", () => {
     profileVersion: "2026.06.04",
     scope: { provider: "tcgdex", language: "en", setId: "base1" },
   };
-  const paths = ["/source-observations/bulk-promote/jobs", "/source-observations/bulk-promote"];
+  const path = "/source-observations/bulk-promote/jobs";
 
   function preview(overrides: Parameters<typeof promotionPreviewFixture>[0] = {}): SourceObservationPromotionPreview {
     return promotionPreviewFixture({
@@ -68,7 +68,7 @@ describe("source observation routes: bulk promotion preview token", () => {
   }
 
   // Issue #11142: a client needs only the daily answer and its explicit selection/choice.
-  it.each(paths)("%s consumes the daily API descriptor without route-support builders", async (path) => {
+  it("consumes the daily API descriptor without route-support builders", async () => {
     const next = { current: preview() };
     const { app, enqueueJob } = harness(next);
     const location =
@@ -98,40 +98,37 @@ describe("source observation routes: bulk promotion preview token", () => {
     expect(enqueueJob).toHaveBeenCalledTimes(1);
   });
 
-  it.each(paths)(
-    "%s previews and executes the daily answer's allowed scope and refuses scope or draft drift",
-    async (path) => {
-      const next = { current: preview() };
-      const { app, enqueueJob } = harness(next);
-      const location =
-        "/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex:pokemon:card:import&importScope=en:3:base:base1&profileVersion=2026.06.04";
-      const read = await app.request(
-        `/source-observations/workbench-surfaces/daily?${new URLSearchParams({ location })}`,
-      );
-      expect(read.status).toBe(200);
-      const answer = await read.json();
-      const descriptor = answer.readModel.actions.find(
-        (entry: { key: string }) => entry.key === "observation.promote",
-      ).commandPreview;
-      expect(descriptor.allowScopeSelection).toBe(true);
-      const original = { ...next.current, scope: descriptor.scope };
-      next.current = original;
-      const body = { scope: descriptor.scope, confirmation: descriptor.confirmation, promoteAsDraft: false };
-      const token = await previewToken(app, body);
-      // The recording preview stands in for what the real planner reads from the changed selection/choice.
-      const changedScope = { ...descriptor.scope, search: "synthetic-scope-drift" };
-      next.current = { ...original, scope: changedScope };
-      expect((await post(app, path, { ...body, scope: changedScope, previewToken: token })).status).toBe(409);
-      next.current = { ...original, validation: { ...original.validation, promoteAsDraft: true } };
-      expect((await post(app, path, { ...body, promoteAsDraft: true, previewToken: token })).status).toBe(409);
-      expect(enqueueJob).not.toHaveBeenCalled();
-      next.current = original;
-      expect((await post(app, path, { ...body, previewToken: token })).status).toBe(202);
-      expect(enqueueJob).toHaveBeenCalledTimes(1);
-    },
-  );
+  it("previews and executes the daily answer's allowed scope and refuses scope or draft drift", async () => {
+    const next = { current: preview() };
+    const { app, enqueueJob } = harness(next);
+    const location =
+      "/catalog/integrations?providerKey=tcgdex&unitKey=tcgdex:pokemon:card:import&importScope=en:3:base:base1&profileVersion=2026.06.04";
+    const read = await app.request(
+      `/source-observations/workbench-surfaces/daily?${new URLSearchParams({ location })}`,
+    );
+    expect(read.status).toBe(200);
+    const answer = await read.json();
+    const descriptor = answer.readModel.actions.find(
+      (entry: { key: string }) => entry.key === "observation.promote",
+    ).commandPreview;
+    expect(descriptor.allowScopeSelection).toBe(true);
+    const original = { ...next.current, scope: descriptor.scope };
+    next.current = original;
+    const body = { scope: descriptor.scope, confirmation: descriptor.confirmation, promoteAsDraft: false };
+    const token = await previewToken(app, body);
+    // The recording preview stands in for what the real planner reads from the changed selection/choice.
+    const changedScope = { ...descriptor.scope, search: "synthetic-scope-drift" };
+    next.current = { ...original, scope: changedScope };
+    expect((await post(app, path, { ...body, scope: changedScope, previewToken: token })).status).toBe(409);
+    next.current = { ...original, validation: { ...original.validation, promoteAsDraft: true } };
+    expect((await post(app, path, { ...body, promoteAsDraft: true, previewToken: token })).status).toBe(409);
+    expect(enqueueJob).not.toHaveBeenCalled();
+    next.current = original;
+    expect((await post(app, path, { ...body, previewToken: token })).status).toBe(202);
+    expect(enqueueJob).toHaveBeenCalledTimes(1);
+  });
 
-  it.each(paths)("%s admits a token that matches a fresh preview, in one transaction", async (path) => {
+  it("admits a token that matches a fresh preview, in one transaction", async () => {
     const next = { current: preview() };
     const { app, enqueueJob, enqueueUnits, previewPromotionSelection, transaction, statements } = harness(next);
     const token = await previewToken(app, { observationIds: ["obs_2", "obs_1"], confirmation: page });
@@ -215,19 +212,17 @@ describe("source observation routes: bulk promotion preview token", () => {
       const body = { scope: narrowScope, confirmation: { ...page, scope: narrowScope } };
       const token = await previewToken(app, body);
 
-      for (const path of paths) {
-        enqueueJob.mockClear();
-        enqueueUnits.mockClear();
-        const response = await post(app, path, { ...body, previewToken: token });
+      enqueueJob.mockClear();
+      enqueueUnits.mockClear();
+      const response = await post(app, path, { ...body, previewToken: token });
 
-        expect(response.status).toBe(202);
-        expect(enqueueJob).toHaveBeenCalledWith(
-          expect.objectContaining({ payload: expect.objectContaining({ scope: expect.objectContaining(coordinate) }) }),
-        );
-        expect(enqueueUnits).toHaveBeenCalledWith(
-          expect.objectContaining({ units: [expect.objectContaining({ unitId: "synthetic-in-scope" })] }),
-        );
-      }
+      expect(response.status).toBe(202);
+      expect(enqueueJob).toHaveBeenCalledWith(
+        expect.objectContaining({ payload: expect.objectContaining({ scope: expect.objectContaining(coordinate) }) }),
+      );
+      expect(enqueueUnits).toHaveBeenCalledWith(
+        expect.objectContaining({ units: [expect.objectContaining({ unitId: "synthetic-in-scope" })] }),
+      );
     },
   );
 
@@ -308,11 +303,9 @@ describe("source observation routes: bulk promotion preview token", () => {
     const { app, enqueueJob } = harness(next);
     const token = await previewToken(app, { observationIds: ["obs_1", "obs_2"], confirmation: page });
 
-    for (const path of paths) {
-      const response = await post(app, path, { observationIds: ["obs_1", "obs_2"], previewToken: token, confirmation });
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toMatchObject({ error: { code: "stale_promotion_preview" } });
-    }
+    const response = await post(app, path, { observationIds: ["obs_1", "obs_2"], previewToken: token, confirmation });
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "stale_promotion_preview" } });
     expect(enqueueJob).not.toHaveBeenCalled();
   });
 
@@ -325,11 +318,9 @@ describe("source observation routes: bulk promotion preview token", () => {
     const next = { current: preview() };
     const { app, enqueueJob } = harness(next);
 
-    for (const path of paths) {
-      const response = await post(app, path, { observationIds: ["obs_1", "obs_2"], ...extra });
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toMatchObject({ error: { code: "stale_promotion_preview" } });
-    }
+    const response = await post(app, path, { observationIds: ["obs_1", "obs_2"], ...extra });
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "stale_promotion_preview" } });
     expect(enqueueJob).not.toHaveBeenCalled();
   });
 
@@ -342,11 +333,9 @@ describe("source observation routes: bulk promotion preview token", () => {
     const next = { current: preview() };
     const { app, enqueueJob, previewPromotionSelection, statements } = harness(next);
 
-    for (const path of paths) {
-      const response = await post(app, path, body);
-      expect(response.status).toBe(409);
-      await expect(response.json()).resolves.toMatchObject({ error: { code: "stale_promotion_preview" } });
-    }
+    const response = await post(app, path, body);
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "stale_promotion_preview" } });
     expect(previewPromotionSelection).not.toHaveBeenCalled();
     expect(statements).toEqual([]);
     expect(enqueueJob).not.toHaveBeenCalled();

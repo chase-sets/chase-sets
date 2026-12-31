@@ -62,6 +62,11 @@ impl Signals {
         self.count(stale(actor));
     }
 
+    /// `recordUnassignedFulfillmentFailure`
+    pub fn unassigned(&self, actor: Actor) {
+        self.count(unassigned(actor));
+    }
+
     fn count(&self, labels: Labels) {
         let labels = labels.map(|(name, value)| KeyValue::new(name, value));
         self.0.add(1, &labels);
@@ -236,6 +241,31 @@ fn sold(confirmation: &Row, actor: Actor) -> Labels {
     shown.labels(actor).map(|(name, word)| match name {
         "provider_category" => (name, "marketplace"),
         "downstream_status" => (name, come),
+        _ => (name, word),
+    })
+}
+
+/// What is counted of a checkout that did not begin because nobody could send what was in it.
+fn unassigned(actor: Actor) -> Labels {
+    let shown = Shown {
+        name: "checkout.readiness.unassigned_fulfillment",
+        class: "readiness",
+        alert: "support-alert",
+        needs_operator: "true",
+        entry: "buy-now",
+        scenario: "unassigned-fulfillment",
+        visible: "readiness-decision-visible",
+        effects: "not-attempted",
+        contract: "checkout.buy-readiness.v1",
+        snapshot: "not-applicable",
+        revision: "missing-assigned-fulfillment",
+        has_reference: "false",
+        budget: "buy-cart-readiness-evaluation",
+        capability: "blocked",
+    };
+    shown.labels(actor).map(|(name, word)| match name {
+        "provider_category" => (name, "fulfillment"),
+        "fresh_state_scan_result" => (name, "blocked-before-checkout"),
         _ => (name, word),
     })
 }

@@ -236,7 +236,7 @@ pub async fn reserve(
             requests.append(handler, context, event).await?;
         }
         let done = Completed {
-            refund: ask.refund,
+            refund: Some(ask.refund),
             orders: &orders,
             cents: amount,
             credit,

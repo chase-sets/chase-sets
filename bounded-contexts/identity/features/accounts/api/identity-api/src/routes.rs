@@ -2,20 +2,24 @@
 //! mounts.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts, addresses, api_keys,
+    FORBIDDEN, NAME, SIGNED_OUT, account_commands, accounts,
+    activation::{self, Activation},
+    addresses, api_key_changes, api_keys,
     attempts::{Action, Key},
+    capabilities::{AUTHORITY, Administration, Authority, DEPLOYMENT, INSTANCE, NODE, RELEASE},
     changes::{self, Changes, Outcome},
     closing::MARKETPLACE,
     cohort,
     commands::{Commands, Ended, json_of},
     consents, display, hub, invitations, memberships,
     owners::Kind,
-    preferences, reports, user_commands, users,
+    preference_changes, preferences, reports, user_commands, users,
     wallet::SETTLEMENT,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Caller, Commits, Context, Failed,
-    Hosted, Mount, Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce,
+    Hosted, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits, coerce,
+    origin::{TRUST_FORWARDED, trusts_forwarded},
 };
 use chase_sets_event_store::{Pool, Trace};
 use http::{Method, StatusCode};
@@ -59,11 +63,20 @@ const CANCEL: &str = "/api/identity/invitations/{id}/cancel";
 const DECLINE: &str = "/api/identity/invitations/{id}/decline";
 const KEYS: &str = "/api/identity/api-keys";
 const KEY: &str = "/api/identity/api-keys/{id}";
+const ROTATE_KEY: &str = "/api/identity/api-keys/{id}/rotate";
+const REVOKE_KEY: &str = "/api/identity/api-keys/{id}/revoke";
 const HUB: &str = "/api/identity/access-hub";
 const HUB_ACCOUNT: &str = "/api/identity/access-hub/accounts/{accountId}";
 const HUB_USER: &str = "/api/identity/access-hub/users/{userId}/account";
 const COHORT: &str = "/api/public/identity/founders-cohort";
 const ATTEMPTS: &str = "/api/identity/account-management/attempts";
+const TERMS: &str = "/api/identity/consents/terms-of-service";
+const ACCEPT: &str = "/api/identity/consents/terms-of-service/accept";
+const ACTIVATE: &str = "/api/identity/admin/consents/{policyKey}/activate";
+const DEACTIVATE: &str = "/api/identity/admin/consents/{policyKey}/deactivate";
+const CAPABILITY: &str = "/api/identity/account-capabilities/{accountId}/{capabilityKey}";
+const GRANT: &str = "/api/identity/account-capabilities/grant";
+const TAKE_AWAY: &str = "/api/identity/account-capabilities/revoke";
 
 /// The header that makes a change one that can be asked after. Without it the same change is a command.
 const KEYED: &str = "idempotency-key";
@@ -96,6 +109,14 @@ const fn look(action: &'static str) -> Relayed {
         method: Method::GET,
         path: ATTEMPTS,
         asked: Some(Asked::Query("action", action)),
+    }
+}
+
+/// Without one of them nothing is given, or the site is taken for the one the host names.
+const fn setting(name: &'static str) -> Setting {
+    Setting {
+        name,
+        is_needed: false,
     }
 }
 
@@ -175,6 +196,8 @@ pub static CONTEXT: Context = Context {
             read(HUB_USER, VIEW, Waits::All),
             read(COHORT, Access::SignedIn, Waits::All),
             read(ATTEMPTS, Access::SignedIn, Waits::All),
+            read(TERMS, Access::SignedIn, Waits::All),
+            read(CAPABILITY, Access::SignedIn, Waits::All),
             command(Method::PUT, USER, SECURITY),
             command(Method::POST, INVITATIONS, INVITE),
             command(Method::POST, RESEND, INVITE),
@@ -202,14 +225,17 @@ pub static CONTEXT: Context = Context {
             command(Method::POST, REACTIVATE_USER, SECURITY),
             command(Method::POST, MEMBERSHIPS, INVITE),
             command(Method::POST, DECLINE, INVITE),
+            command(Method::POST, KEYS, SECURITY),
+            command(Method::POST, ROTATE_KEY, SECURITY),
+            command(Method::POST, REVOKE_KEY, SECURITY),
+            command(Method::PUT, PREFERENCES, Access::SignedIn),
+            command(Method::POST, ACCEPT, Access::SignedIn),
+            command(Method::POST, ACTIVATE, Access::SignedIn),
+            command(Method::POST, DEACTIVATE, Access::SignedIn),
+            command(Method::POST, GRANT, Access::SignedIn),
+            command(Method::POST, TAKE_AWAY, Access::SignedIn),
         ],
-        relayed: &[
-            look("create"),
-            look("update"),
-            look("create-api-key"),
-            look("rotate-api-key"),
-            look("revoke-api-key"),
-        ],
+        relayed: &[look("create"), look("update")],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "identity-account-projection": "identity" "v1";
@@ -228,7 +254,14 @@ pub static CONTEXT: Context = Context {
         },
     },
     reads: &[MARKETPLACE, SETTLEMENT],
-    settings: &[],
+    settings: &[
+        setting(AUTHORITY),
+        setting(INSTANCE),
+        setting(RELEASE),
+        setting(DEPLOYMENT),
+        setting(NODE),
+        setting(TRUST_FORWARDED),
+    ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -236,6 +269,9 @@ struct Routes {
     db: Pool,
     marketplace: Pool,
     settlement: Pool,
+    /// Who may say what an account may do beyond its role. None where nobody may.
+    authority: Option<Authority>,
+    trusts_forwarded: bool,
 }
 
 impl Routes {
@@ -244,6 +280,8 @@ impl Routes {
             db: hosted.database(NAME),
             marketplace: hosted.database(MARKETPLACE),
             settlement: hosted.database(SETTLEMENT),
+            authority: Authority::of(|name| hosted.setting(name)),
+            trusts_forwarded: trusts_forwarded(|name| hosted.setting(name)),
         }
     }
 }
@@ -274,9 +312,20 @@ impl Routes {
             ATTEMPTS => return self.look(call, acting.as_ref()).await,
             WITHDRAW => return self.withdraw(call, acting.as_ref()).await,
             REPORTS => return reports::submit(&self.db, call).await,
+            TERMS => return activation::terms(&self.db, call.signed_in()?).await,
+            ACCEPT => return Ok(activation::accept_terms(call.signed_in()?)),
+            PREFERENCES if rule.method == Method::PUT => {
+                let context = changes::context(call.signed_in()?, call.trace.clone());
+                let trusts_forwarded = self.trusts_forwarded;
+                return preference_changes::change(&self.db, call, &context, trusts_forwarded)
+                    .await;
+            }
             _ => {}
         }
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
+        if let ACTIVATE | DEACTIVATE | CAPABILITY | GRANT | TAKE_AWAY = rule.path {
+            return self.administer(rule.path, call, &acting).await;
+        }
         if rule.method != Method::GET {
             let action = takes_a_key(rule.path).filter(|_| call.headers.contains_key(KEYED));
             if let Some(action) = action {
@@ -315,6 +364,43 @@ impl Routes {
             COHORT => cohort::count(db).await,
             _ => Err(unhandled()),
         }
+    }
+
+    /// What an administrator says for everybody, or of what an account may do.
+    async fn administer(
+        &self,
+        path: &'static str,
+        call: Call,
+        acting: &Acting,
+    ) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let context = &changes::context(&caller, call.trace);
+        let (db, params, body) = (&self.db, &call.params, call.body);
+        let administration = Administration {
+            db,
+            authority: self.authority.as_ref(),
+            context,
+        };
+        Ok(match path {
+            CAPABILITY => {
+                let (account, key) = (params.get("accountId"), params.get("capabilityKey"));
+                administration.told(acting, account, key).await
+            }
+            GRANT | TAKE_AWAY => administration.change(acting, path == GRANT, body).await,
+            _ => {
+                let commits = &call.commits;
+                let activation = Activation {
+                    db,
+                    context,
+                    commits,
+                };
+                let text = params.get("policyKey");
+                let is_put_in_force = path == ACTIVATE;
+                activation
+                    .change(&caller, acting, text, body, is_put_in_force)
+                    .await
+            }
+        })
     }
 
     /// `submitAccountManagement`, behind what each route looks at before it.
@@ -477,6 +563,19 @@ impl Routes {
                 let id = invitation()?;
                 invitations::decline(&commands, &caller.account_id, is_admin, id).await
             }
+            KEYS => {
+                let body = json_of(body).await?;
+                api_key_changes::create(&commands, &caller.user_id, is_admin, &body).await
+            }
+            ROTATE_KEY | REVOKE_KEY => {
+                let id = crate::id(params.get("id"), "key", "apiKeyId")?;
+                let user = &caller.user_id;
+                if path == ROTATE_KEY {
+                    api_key_changes::rotate(&commands, user, is_admin, id).await
+                } else {
+                    api_key_changes::revoke(&commands, user, is_admin, id).await
+                }
+            }
             _ => Err(unhandled().into()),
         }
     }
@@ -557,6 +656,9 @@ fn takes_a_key(path: &str) -> Option<Action> {
         ACCOUNT => Action::UpdateProfile,
         USE => Action::UseAddress,
         ARCHIVE => Action::ArchiveAddress,
+        KEYS => Action::CreateApiKey,
+        ROTATE_KEY => Action::RotateApiKey,
+        REVOKE_KEY => Action::RevokeApiKey,
         _ => return None,
     })
 }
@@ -682,7 +784,7 @@ mod tests {
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
             // What came of a change is told as unknown, which the tests of changes hold.
-            if rule.method != Method::GET || rule.path == ATTEMPTS {
+            if rule.method != Method::GET || [ATTEMPTS, CAPABILITY].contains(&rule.path) {
                 continue;
             }
             let own = match rule.path {
@@ -1479,6 +1581,41 @@ mod tests {
                 400,
                 "invitationId must",
             ),
+            // The body, whose key it is to be, then who asks. A key has only its id to be looked at.
+            ("POST", "api-keys", "owner", UNREAD, 413, LARGE),
+            ("POST", "api-keys", "owner", Ok("[]"), 400, "userId must"),
+            (
+                "POST",
+                "api-keys",
+                staff,
+                Ok(r#"{"userId":"acc_1"}"#),
+                400,
+                "userId must",
+            ),
+            (
+                "POST",
+                "api-keys",
+                "owner",
+                Ok(r#"{"userId":"usr_2"}"#),
+                403,
+                FORBIDDEN,
+            ),
+            (
+                "POST",
+                "api-keys/usr_1/rotate",
+                "owner",
+                UNREAD,
+                400,
+                "apiKeyId must",
+            ),
+            (
+                "POST",
+                "api-keys/usr_1/revoke",
+                staff,
+                UNREAD,
+                400,
+                "apiKeyId must",
+            ),
         ] {
             let method: Method = method.parse().unwrap();
             let path = format!("/api/identity/{path}");
@@ -1572,6 +1709,10 @@ mod tests {
             ("POST", "users/usr_2/reactivate", PLATFORM_ADMIN, ""),
             ("POST", "memberships", "owner", granted),
             ("POST", "invitations/ivt_1/decline", "owner", ""),
+            ("POST", "api-keys", "owner", r#"{"userId":"usr_1"}"#),
+            ("POST", "api-keys", PLATFORM_ADMIN, r#"{"userId":"usr_2"}"#),
+            ("POST", "api-keys/key_1/rotate", "owner", "{"),
+            ("POST", "api-keys/key_1/revoke", "owner", "{"),
         ] {
             let method: Method = method.parse().unwrap();
             let path = format!("/api/identity/{path}");
@@ -1620,13 +1761,27 @@ mod tests {
             ("action=cancel-invitation", KEY),
             ("action=withdraw", KEY),
             ("action=withdraw&target=usr_1", KEY),
+            ("action=create-api-key&target=key_1", KEY),
+            ("action=rotate-api-key", KEY),
+            ("action=revoke-api-key&target=usr_1", KEY),
         ] {
             let told = look(query, key).await;
             assert_eq!(told, (200, true, nothing.into()), "{query}");
         }
         // Whether it was theirs to do depends on whose it was.
-        let told = look("action=withdraw&target=cns_1", KEY).await;
-        assert_eq!(told, (200, true, unknown.into()));
+        for asked in [
+            "action=withdraw&target=cns_1",
+            "action=create-api-key",
+            "action=create-api-key&target=",
+            "action=rotate-api-key&target=key_1",
+            "action=revoke-api-key&target=key_1",
+        ] {
+            assert_eq!(
+                look(asked, KEY).await,
+                (200, true, unknown.into()),
+                "{asked}"
+            );
+        }
     }
 
     async fn posted(
@@ -1670,6 +1825,27 @@ mod tests {
             let path = format!("{CONSENTS}/{id}/withdraw");
             let told = posted(&path, key, UNREAD).await;
             assert_eq!(told, (status, is_uncached, text.into()), "{id} {key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_of_a_program_is_asked_for_in_the_order_the_typescript_looks() {
+        const UNREAD: Result<&str, Unread> = Err(Unread::TooLarge);
+        const GOOD: &str = r#"{"userId":"usr_1","name":"x"}"#;
+        for (path, key, body, status, text) in [
+            ("", "", UNREAD, 413, "payload_too_large"),
+            ("", "usr_1", Ok("[]"), 400, "interruption-safe"),
+            ("", KEY, Ok("[]"), 400, "validation-failed"),
+            ("", KEY, Ok(GOOD), 503, "INDETERMINATE"),
+            ("/usr_1/rotate", "", UNREAD, 400, "apiKeyId must"),
+            ("/key_1/rotate", "", UNREAD, 400, "interruption-safe"),
+            ("/key_1/rotate", KEY, UNREAD, 503, "INDETERMINATE"),
+            ("/usr_1/revoke", KEY, UNREAD, 400, "apiKeyId must"),
+            ("/key_1/revoke", KEY, UNREAD, 503, "INDETERMINATE"),
+        ] {
+            let (found, _, told) = posted(&format!("{KEYS}{path}"), key, body).await;
+            assert_eq!(found, status, "{path} {text}");
+            assert!(told.contains(text), "{path} {text}");
         }
     }
 

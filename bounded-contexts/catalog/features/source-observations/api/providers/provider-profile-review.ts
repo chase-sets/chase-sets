@@ -228,7 +228,6 @@ export type CatalogProviderProfileDryRunResult = Readonly<{
     candidatePolicy: string;
     evidence: readonly CatalogProviderProfileDryRunEvidence[];
   }>[];
-  duplicatePreventionCandidatePreview: CatalogProviderProfileDuplicatePreventionCandidatePreview | null;
   promotionCommandPlan: Readonly<{
     requiresReview: true;
     commands: readonly Readonly<{
@@ -236,16 +235,6 @@ export type CatalogProviderProfileDryRunResult = Readonly<{
       inputs: readonly CatalogProviderProfileDryRunEvidence[];
     }>[];
   }>;
-}>;
-
-export type CatalogProviderProfileDuplicatePreventionCandidatePreview = Readonly<{
-  status: "matched" | "none" | "blocked" | "review-only" | "not-evaluated";
-  ruleKey: string | null;
-  candidateCount: number;
-  candidateCatalogItemIds: readonly string[];
-  diagnosticText: string | null;
-  evidenceSummary: JsonValue;
-  evidenceSummaries: JsonValue;
 }>;
 
 /** An editable section and its form's fields, so a client draws the form from Catalog, not a copy. */
@@ -537,7 +526,6 @@ export async function dryRunCatalogProviderProfileVersion(input: {
         `duplicatePrevention.identityRules.${index}.evidence`,
       ),
     })),
-    duplicatePreventionCandidatePreview: null,
     promotionCommandPlan: {
       requiresReview: contract.promotionCommandPlan.requiresReview,
       commands: contract.promotionCommandPlan.commands.map((command, commandIndex) => ({
@@ -591,23 +579,6 @@ export async function deprecateCatalogProviderProfileVersionForReview(input: {
   await requireProfileVersion(input.store, input.providerKey, input.profileVersion, selector);
   const deprecated = await input.store.deprecateProfileVersion(input.providerKey, input.profileVersion, selector);
   return toProfileVersionReview(deprecated);
-}
-
-export async function createCatalogProviderProfileVersionForReview(input: {
-  store: CatalogProviderIntegrationProfileVersionStore;
-  version: CatalogProviderIntegrationProfileVersionRecord;
-  audit?: CatalogProviderIntegrationProfileAuthoringAudit | null;
-}): Promise<CatalogProviderProfileVersionReview> {
-  assertMutableLifecycle(input.version.lifecycle);
-  const saved = await input.store.upsertProfileVersion(
-    {
-      ...assertProfileVersionIdentity(input.version),
-      active: false,
-      authoringAudit: mergeAuthoringAudit(null, input.audit),
-    },
-    refuseImmutableDestination,
-  );
-  return toProfileVersionReview(saved);
 }
 
 export async function cloneCatalogProviderProfileVersionForReview(input: {
@@ -1814,7 +1785,6 @@ function blockedDryRun(
       exactExternalCatalogItemReferencesFirst: false,
     },
     duplicatePreventionRules: [],
-    duplicatePreventionCandidatePreview: null,
     promotionCommandPlan: {
       requiresReview: true,
       commands: [],
@@ -1901,10 +1871,7 @@ async function assertMigrationEvidenceForActivation(input: {
     .filter(isSourceObservationProfileVersion)
     .find(
       (version) =>
-        version.providerKey === input.providerKey &&
-        version.active &&
-        version.lifecycle === "active" &&
-        catalogProviderProfileVersionsCompete(version, target),
+        version.active && version.lifecycle === "active" && catalogProviderProfileVersionsCompete(version, target),
     );
 
   if (!active || (target.profileKey === active.profileKey && target.profileVersion === active.profileVersion)) {

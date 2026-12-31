@@ -651,8 +651,8 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // host does not start.
 export const nativeApiContexts = {
   catalog: ["marketplace"],
-  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
-  checkout: [],
+  channels: ["auth", "fulfillment", "inventory", "marketplace", "ordering", "settlement"],
+  checkout: ["ordering", "commercial-terms", "inventory", "marketplace", "identity"],
   collections: ["catalog"],
   "commercial-terms": [],
   "customer-feedback": [],
@@ -662,7 +662,7 @@ export const nativeApiContexts = {
   inventory: ["marketplace", "pricing", "checkout"],
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
   notifications: [],
-  ordering: ["marketplace", "checkout", "commercial-terms"],
+  ordering: ["marketplace", "checkout", "commercial-terms", "inventory"],
   payments: ["commercial-terms", "settlement", "identity"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
@@ -673,9 +673,23 @@ export const nativeApiContexts = {
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
 // not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
-// there before its entry here goes. So is the item search, which asks Voyage.
+// there before its entry here goes. So is the item search, which asks Voyage. A sync by hand is one piece, because
+// who reads how it stands may end a pairing.
+export const manualSyncRoutes = [
+  "GET ",
+  "POST /compose",
+  "POST /ingest",
+  "POST /resume-listings",
+  "POST /runs/{runId}/download",
+  "POST /runs/{runId}/release",
+  "POST /runs/{runId}/retry-clamp",
+  "POST /runs/{runId}/upload-attempt",
+  "POST /runs/{runId}/validation-cancelled",
+  "POST /runs/{runId}/verify",
+].map((route) => route.replace(" ", " /api/channels/connections/{connectionId}/manual-sync"));
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
+  ...manualSyncRoutes,
   "catalog:writes",
   "checkout:writes",
   "commercial-terms:writes",
@@ -713,7 +727,8 @@ export const nativeApiProductionExcept = [
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
   catalog: ["CATALOG_PROVIDER_SEND_WINDOW_ENABLED"],
-  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY"],
+  // What an order would cost is worked out by Ordering's code.
+  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED"],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
     "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
@@ -722,10 +737,16 @@ const nativeApiContextSettings = {
     "DISCOVERY_SEARCH_RESCUE",
     "VOYAGE_API_KEY",
   ],
+  identity: [
+    "CHASE_SETS_DEPLOYMENT_INSTANCE",
+    "CHASE_SETS_IMPLEMENTATION_SHA",
+    "CHASE_SETS_TRUST_FORWARDED_HEADERS",
+    "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON",
+  ],
   // Only its mount `notification-webhooks`, which nothing names yet, reads it.
   notifications: ["SES_EVENT_TOPIC_ARN"],
   marketplace: ["CHASE_SETS_OFFER_LIFECYCLE_OPEN", ...listingPhotoSettings],
-  ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
+  ordering: ["CHASE_SETS_CHECKOUT_CLOSED", "TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
   payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
