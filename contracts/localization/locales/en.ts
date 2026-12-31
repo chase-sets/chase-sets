@@ -8090,7 +8090,7 @@ export const englishTranslations = {
   "identity.features.users.ui.userDetailPage.api.key.name": "API Key Name",
   "identity.features.users.ui.userDetailPage.auth.method": "Auth Method",
   "identity.features.users.ui.userDetailPage.auth.methods": "Auth Methods",
-  "identity.features.users.ui.userDetailPage.auth.methods.sessions": "Disabling a method stops new sign-ins with it. It does not sign the person out: end their sessions separately. If it is the only way they can sign in, they stay locked out until you enable it or another one. Email links work for everybody with a confirmed address, even when they are not listed here.",
+  "identity.features.users.ui.userDetailPage.auth.methods.sessions": "Disabling a method stops new sign-ins with it. It does not sign the person out: end their sessions separately. If it is the only way they can sign in, they stay locked out until you enable it or another one. Email links work for anyone with a confirmed address, listed here or not, unless you switched them off for this person.",
   "identity.features.users.ui.userDetailPage.contact.method.type": "Contact Method Type",
   "identity.features.users.ui.userDetailPage.contact.method.value": "Contact Method Value",
   "identity.features.users.ui.userDetailPage.contact.methods": "Contact Methods",

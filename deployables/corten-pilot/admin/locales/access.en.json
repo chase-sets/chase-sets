@@ -222,7 +222,7 @@
   "role.owner": "Owner",
   "role.viewer": "Viewer",
   "user_detail.auth.methods": "Auth Methods",
-  "user_detail.auth.methods.sessions": "Disabling a method stops new sign-ins with it. It does not sign the person out: end their sessions separately. If it is the only way they can sign in, they stay locked out until you enable it or another one. Email links work for everybody with a confirmed address, even when they are not listed here.",
+  "user_detail.auth.methods.sessions": "Disabling a method stops new sign-ins with it. It does not sign the person out: end their sessions separately. If it is the only way they can sign in, they stay locked out until you enable it or another one. Email links work for anyone with a confirmed address, listed here or not, unless you switched them off for this person.",
   "user_detail.auth.method": "Auth Method",
   "user_detail.add.contact.method": "Add Contact Method",
   "user_detail.api.key.name": "API Key Name",
