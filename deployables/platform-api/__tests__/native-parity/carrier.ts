@@ -28,8 +28,13 @@ type Parcel = Readonly<{
   insurance?: string;
 }>;
 
-/** What its address names. A request without a name is for rates. */
-const named = ["buy", "refund"] as const;
+/** What it knows to do, by the method and what its address names. */
+const acts: ReadonlyMap<string, Act> = new Map([
+  ["POST all", "rate"],
+  ["GET one", "look"],
+  ["POST buy", "buy"],
+  ["POST refund", "refund"],
+]);
 const service = (name: string, rate: string) => ({
   id: `rate_${name}`,
   carrier: "USPS",
@@ -72,12 +77,11 @@ export async function startCarrier(mode: Mode, isLive = false) {
       let text = "";
       for await (const chunk of request.setEncoding("utf8")) text += String(chunk);
       const body = text ? (JSON.parse(text) as Parcel) : null;
-      const [, id, last] = /^\/v2\/shipments(?:\/([^/]+)(?:\/(buy|refund))?)?$/u.exec(request.url ?? "") ?? [];
-      const isKnown = request.method === "POST" && request.url?.startsWith("/v2/shipments") === true;
+      const path = /^\/v2\/shipments(?:\/([^/]+)(?:\/(buy|refund))?)?$/u.exec(request.url ?? "");
+      const [, id, last = id === undefined ? "all" : "one"] = path ?? [];
       const authorization = `Basic ${Buffer.from(`${carrierKey}:`).toString("base64")}`;
       if (request.headers.authorization !== authorization) strangers.push(`${request.url}`);
-      const looks = request.method === "GET" && id !== undefined && last === undefined;
-      const act = looks ? "look" : isKnown ? (named.find((one) => one === last) ?? "rate") : null;
+      const act = (path && acts.get(`${request.method} ${last}`)) ?? null;
       let about = id ?? "";
       if (act === "rate") {
         const parcel = /\d+$/u.exec(body?.shipment?.to_address?.name ?? "")?.[0] ?? "nobody";
