@@ -1020,7 +1020,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASES,
             "app.post(\"/ops/:id/remedy-proposals/approve\", async (c) => {",
             ROUTE,
-            0x2fb3_054f_882e_f2fe,
+            0xc0fa_68b0_0df0_6c6b,
         ),
         (
             CASES,
@@ -1068,13 +1068,13 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_SERVICES,
             "    proposeRemedy: async (",
             "\n    },\n",
-            0xd93a_4590_0bec_3187,
+            0x7a52_95e2_3b7f_c4f5,
         ),
         (
             CASE_SERVICES,
             "    approveRemedy: async (",
             "\n    },\n",
-            0x52cb_9da1_ab23_5a2a,
+            0xfa54_4d19_5710_4e01,
         ),
         (
             CASE_SERVICES,
@@ -1170,13 +1170,19 @@ fn the_typescript_is_the_one_this_follows() {
             APPROVALS,
             "function requiredText(",
             "\nconst reservationDrivenStatuses:",
-            0xe796_2dd4_08db_70be,
+            0xa3c4_856a_2676_121b,
+        ),
+        (
+            APPROVALS,
+            "function decidedBy(",
+            "export function createRemedyApproval(",
+            0x07ca_c650_dc39_c997,
         ),
         (
             APPROVALS,
             "export function createRemedyApproval(",
             FUNCTION,
-            0x82d8_f949_5281_fd41,
+            0xf342_eb99_37cd_17ad,
         ),
         (
             REMEDIES,

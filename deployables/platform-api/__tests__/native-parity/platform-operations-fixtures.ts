@@ -372,18 +372,31 @@ const revisionRows: readonly Row[] = [
   revision(112, documents.other, keys.other),
 ];
 
-/** Two more operators, each of an account of their own: much money needs the yes of two. */
-export const colleagues = [6, 7].map((n) => ({
-  user: id("usr", 10 + n),
-  account: id("acc", n),
-  membership: id("mbr", 10 + n),
-  session: id("ses", 100 + n),
+/**
+ * More operators, because much money needs the yes of two: two of accounts of their own, one of the account the
+ * platform's administrator acts for, the first of them in the account of the second, and that administrator in the
+ * account of the first.
+ */
+export const colleagues = (
+  [
+    [16, id("acc", 6)],
+    [17, id("acc", 7)],
+    [18, accounts.platform],
+    [16, id("acc", 7)],
+    [9, id("acc", 6)],
+  ] as const
+).map(([n, account], index) => ({
+  user: id("usr", n),
+  account,
+  membership: id("mbr", 16 + index),
+  session: id("ses", 106 + index),
   secret: `session_${randomBytes(24).toString("base64url")}`,
 }));
 async function seedColleagues(auth: PgTransactionalPool) {
   const { sessions } = authModule.createServices(auth, {});
   const expiresAt = new Date(Date.now() + hour).toISOString();
-  for (const { user, account, membership, session, secret } of colleagues) {
+  // The first two are of accounts nobody else has.
+  for (const { account } of colleagues.slice(0, 2))
     await insert(auth, "auth_identity_accounts", {
       account_id: account,
       name: "colleague",
@@ -391,14 +404,7 @@ async function seedColleagues(auth: PgTransactionalPool) {
       account_type: "personal",
       status: "active",
     });
-    await insert(auth, "auth_identity_user_memberships", {
-      membership_id: membership,
-      user_id: user,
-      account_id: account,
-      role_key: "platform-admin",
-      role_permissions: [],
-      status: "active",
-    });
+  for (const { user } of colleagues.slice(0, 3)) {
     const email = `${user}@example.test`.toLowerCase();
     await insert(auth, "auth_identity_users", {
       user_id: user,
@@ -409,6 +415,16 @@ async function seedColleagues(auth: PgTransactionalPool) {
       status: "active",
       contact_methods: [{ type: "email", value: email, verifiedAt: "2026-12-01T00:00:00.000Z" }],
       social_login_links: [],
+    });
+  }
+  for (const { user, account, membership, session, secret } of colleagues) {
+    await insert(auth, "auth_identity_user_memberships", {
+      membership_id: membership,
+      user_id: user,
+      account_id: account,
+      role_key: "platform-admin",
+      role_permissions: [],
+      status: "active",
     });
     await sessions.commandHandler({
       streamId: `auth.session-${session}`,

@@ -291,6 +291,7 @@ async fn propose(
     };
     let act = Act {
         account,
+        user: &maker.context.performed_by_user_id,
         reason: &terms.reason,
         rationale: &rationale,
         evidence: &evidence,
@@ -311,7 +312,9 @@ async fn approve(
     let reason = said(body, "reasonCode")?;
     let rationale = said(body, "rationale")?;
     let evidence = texts(body, "evidenceReferences")?;
-    let key = format!("{}:{account}", key(body, KEY)?);
+    // Every operator is offered the same key, so the person is part of it.
+    let user = &maker.context.performed_by_user_id;
+    let key = format!("{}:{account}:{user}", key(body, KEY)?);
     let page = page(db, path.request).await?;
     check(!page.proposal.is_null(), NOT_PROPOSED)?;
     let authority = match caller.may(remedy_policy::APPROVE_ELEVATED) {
@@ -328,6 +331,7 @@ async fn approve(
     policy.allows(authority, amount, eligible)?;
     let act = Act {
         account,
+        user,
         reason: &reason,
         rationale: &rationale,
         evidence: &evidence,
@@ -351,6 +355,7 @@ async fn retry(
     let key = format!("{}:{account}", key(body, LONG_KEY)?);
     let act = Act {
         account,
+        user: &maker.context.performed_by_user_id,
         reason: &reason,
         rationale: &rationale,
         evidence: &[],
@@ -374,6 +379,7 @@ async fn correct(
     let key = format!("{}:{account}", key(body, KEY)?);
     let act = Act {
         account,
+        user: &maker.context.performed_by_user_id,
         reason: &reason,
         rationale: &rationale,
         evidence: &evidence,
@@ -398,6 +404,7 @@ async fn release(
     let reason = said(body, "reasonCode")?;
     let act = Act {
         account: &maker.context.for_account_id,
+        user: &maker.context.performed_by_user_id,
         reason: &reason,
         rationale: "",
         evidence: &[],
@@ -421,6 +428,7 @@ async fn waive(
     page(db, path.request).await?;
     let act = Act {
         account: &maker.context.for_account_id,
+        user: &maker.context.performed_by_user_id,
         reason: &reason,
         rationale: &rationale,
         evidence: &evidence,

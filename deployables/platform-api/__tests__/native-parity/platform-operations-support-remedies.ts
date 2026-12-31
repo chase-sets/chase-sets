@@ -83,8 +83,8 @@ const but = (part: "allocation" | "remedy", change: Line): Line => ({
 const previews = (bench: Bench, one: string, body: unknown) => staff(bench, one, "remedy-proposals/preview", body);
 const proposes = (bench: Bench, one: string, body: unknown) => staff(bench, one, "remedy-proposals", body);
 const says = (more: Line = {}): Line => ({ ...why, idempotencyKey: key(), ...more });
-/** The yes of the operator who proposes, or of one of two others. */
-const approves = (bench: Bench, one: string, more: Line = {}, colleague?: 0 | 1): Ask => {
+/** The yes of the operator who proposes, or of a colleague. */
+const approves = (bench: Bench, one: string, more: Line = {}, colleague?: number): Ask => {
   const ask = staff(bench, one, "remedy-proposals/approve", says(more));
   if (colleague === undefined) return ask;
   const cookie = `${AUTH_SESSION_COOKIE_NAME}=${colleagues[colleague]!.secret}`;
@@ -340,11 +340,7 @@ export async function refusals(bench: Bench) {
         otherPays,
         but("allocation", { sellerFundedAmount: "30.00", platformFundedAmount: "10.00" }),
       ],
-      [
-        "one of both that the seller pays",
-        otherPays,
-        but("allocation", { fundingKind: "split" }),
-      ],
+      ["one of both that the seller pays", otherPays, but("allocation", { fundingKind: "split" })],
       [
         "one of the platform that both pay",
         otherPays,
@@ -541,6 +537,67 @@ export async function everyRule(bench: Bench) {
     compare.note(name, (await count(bench, { one }, "completed")) === 1 ? null : "is not completed once");
   }
   await align(bench);
+}
+
+/** Two have to say yes, who are two people whatever accounts they use. */
+export async function approvers(bench: Bench) {
+  const { compare, databases } = bench;
+  const [first, second, sameAccount, firstElsewhere, proposerElsewhere] = [0, 1, 2, 3, 4];
+  const own = "Dual control requires an approver distinct from the proposer.";
+  const twice = "Each required approval must come from a distinct operator.";
+  const dual = (name: string) => begin(bench, name, terms("split"), reserved);
+  const approved = async (name: string, of: Of, wanted: number) => {
+    const found = await count(bench, of, "approved");
+    compare.note(name, found === wanted ? null : `is stored ${found} times`);
+    await refunds(bench, name, of, wanted === 2 ? 1 : 0);
+  };
+  const forget = async ({ one }: Of) => {
+    for (const side of sides)
+      await databases.on(side, context).query(
+        `UPDATE event_store_events
+          SET payload = payload #- '{workflow,proposedByUserId}' #- '{approval,approvedByUserId}'
+          WHERE stream_id = $1`,
+        [streamOf(one)],
+      );
+  };
+  for (const [n, door] of doors.entries()) {
+    const other = doors[1 - n]!;
+    const says200 = (name: string, ask: Ask, at = door) => compare.same(`${name}, ${door}`, 200, ask, { door: at });
+    const no = (name: string, message: string, ask: Ask, at = door) =>
+      refused(bench, `${name}, ${door}`, 400, message, ask, at);
+
+    // The page offers every operator the same key.
+    const same = { idempotencyKey: key() };
+    const shared = await dual(`one for two of an account, ${door}`);
+    await says200("a colleague of the proposer", approves(bench, shared.one, same, sameAccount));
+    await approved(`a colleague of the proposer, ${door}`, shared, 1);
+    await says200("the same yes again", approves(bench, shared.one, same, sameAccount), other);
+    await approved(`the same yes again, ${door}`, shared, 1);
+    await says200("somebody else with the same key", approves(bench, shared.one, same, second), other);
+    await approved(`somebody else with the same key, ${door}`, shared, 2);
+    const colleagues = await dual(`one for two of another account, ${door}`);
+    await says200("the first of an account", approves(bench, colleagues.one, same, firstElsewhere));
+    await says200("the second of it", approves(bench, colleagues.one, same, second), other);
+    await approved(`two of an account, ${door}`, colleagues, 2);
+
+    const once = await dual(`one for the same person, ${door}`);
+    await no("the proposer in another account", own, approves(bench, once.one, {}, proposerElsewhere));
+    await says200("somebody", approves(bench, once.one, same, first));
+    for (const more of [same, {}])
+      await no("the same person in another account", twice, approves(bench, once.one, more, firstElsewhere), other);
+    await approved(`the same person, ${door}`, once, 1);
+
+    // Before the person was kept, only the account was.
+    const old = await dual(`one from before, ${door}`);
+    await forget(old);
+    await no("a colleague of an old proposal", own, approves(bench, old.one, {}, sameAccount));
+    await says200("somebody of another account", approves(bench, old.one, {}, proposerElsewhere));
+    await forget(old);
+    await no("a colleague of an old yes", twice, approves(bench, old.one, {}, first), other);
+    await says200("one of a third account", approves(bench, old.one, {}, firstElsewhere), other);
+    await approved(`one from before, ${door}`, old, 2);
+  }
+  await bench.sync();
 }
 
 /** What cannot be done about a remedy, now or at all. */

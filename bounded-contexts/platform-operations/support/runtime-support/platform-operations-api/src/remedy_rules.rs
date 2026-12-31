@@ -122,6 +122,8 @@ pub type Making = Result<Made, Stop>;
 #[derive(Clone, Copy, Debug)]
 pub struct Act<'a> {
     pub account: &'a str,
+    /// The person.
+    pub user: &'a str,
     pub reason: &'a str,
     pub rationale: &'a str,
     pub evidence: &'a [String],
@@ -583,6 +585,7 @@ fn workflow(terms: &Value, demands: Demands<'_>, act: Act<'_>) -> Result<Value, 
     Ok(json!({
         "terms": terms,
         "proposedByAccountId": act.account,
+        "proposedByUserId": act.user,
         "proposalPermissionUsed": PROPOSE,
         "proposalRationale": rationale,
         "evidenceReferences": evidence,
@@ -622,6 +625,15 @@ fn coverage(terms: &Value) -> Option<Value> {
     }))
 }
 
+/// `decidedBy`: people are compared, so one person counts once in every account they use. A record from before the
+/// person was kept is compared by account, because nobody can tell which colleague it was.
+fn decided_by(account: Js<'_>, user: Js<'_>, act: Act<'_>) -> bool {
+    match user.filter(|user| truthy(Some(user))) {
+        Some(user) => is(Some(user), act.user),
+        None => is(account, act.account),
+    }
+}
+
 /// `createRemedyApproval`
 fn approval(proposal: &Value, permission: &str, act: Act<'_>) -> Result<Value, Stop> {
     let of = |name: &str| proposal.get(name);
@@ -648,15 +660,18 @@ fn approval(proposal: &Value, permission: &str, act: Act<'_>) -> Result<Value, S
             "A remedy can only be approved while its workflow is approval-pending; this workflow is {status}."
         )));
     }
-    let account = json!(act.account);
-    let has_approved = remedy::holds(of("approvals"), "approvedByAccountId", Some(&account));
-    check(!known(has_approved)?, ONE_EACH)?;
+    for held in known(list(of("approvals")))? {
+        let by = |name| known(member(Some(held), name));
+        let is_theirs = decided_by(by("approvedByAccountId")?, by("approvedByUserId")?, act);
+        check(!is_theirs, ONE_EACH)?;
+    }
     let needs = of("requiredApprovalCount").and_then(Value::as_f64);
     let needs_two = needs.ok_or_else(rows::unread)? > 1.0;
-    let is_own = is(of("proposedByAccountId"), act.account);
+    let is_own = decided_by(of("proposedByAccountId"), of("proposedByUserId"), act);
     check(!needs_two || !is_own, NOT_THE_SAME)?;
     Ok(json!({
         "approvedByAccountId": act.account,
+        "approvedByUserId": act.user,
         "permissionUsed": permission,
         "reasonCode": worded(act.reason, WHICH_APPROVAL)?,
         "rationale": worded(act.rationale, WHY_APPROVE)?,
@@ -849,9 +864,11 @@ mod tests {
         }
     }
 
-    fn act<'a>(account: &'a str, key: &'a str, evidence: &'a [String]) -> Act<'a> {
+    /// Whoever it is acts for one account.
+    fn act<'a>(user: &'a str, key: &'a str, evidence: &'a [String]) -> Act<'a> {
         Act {
-            account,
+            account: "acc_1",
+            user,
             reason: " because ",
             rationale: " it is so ",
             evidence,
@@ -869,7 +886,7 @@ mod tests {
         let made = after(&history).propose(
             &terms(None, trigger),
             one(),
-            act("acc_1", "p:acc_1", &proof),
+            act("usr_1", "p:acc_1", &proof),
         );
         assert_eq!(add(&mut history, made), [PROPOSED]);
         history
@@ -907,7 +924,7 @@ mod tests {
         assert_eq!(workflow["proposalRationale"], "it is so");
         assert_eq!(workflow["auditTrail"].as_array().unwrap().len(), 1);
         let proof = proof();
-        let made = after(&history).approve(APPROVE, act("acc_1", "a:acc_1", &proof));
+        let made = after(&history).approve(APPROVE, act("usr_1", "a:acc_1", &proof));
         let status = made.as_ref().unwrap().status.clone();
         assert_eq!(status, "remedy-in-progress");
         assert_eq!(add(&mut history, made), [APPROVED, AUTHORIZED, RELEASED]);
@@ -930,10 +947,10 @@ mod tests {
             })
         );
         // The same approval again finds it done, and nobody else can give one.
-        let again = after(&history).approve(APPROVE, act("acc_1", "a:acc_1", &proof));
+        let again = after(&history).approve(APPROVE, act("usr_1", "a:acc_1", &proof));
         let again = again.unwrap();
         assert_eq!((again.events.len(), again.status), (0, status));
-        let more = after(&history).approve(APPROVE, act("acc_2", "a:acc_2", &proof));
+        let more = after(&history).approve(APPROVE, act("usr_2", "a:acc_2", &proof));
         assert_eq!(
             told(more),
             "A remedy can only be approved while its workflow is approval-pending; this workflow is authorized."
@@ -944,21 +961,21 @@ mod tests {
     fn a_shared_remedy_waits_for_the_platform_and_for_two_people() {
         let (mut history, proof) = (before(), proof());
         let shared = terms(Some("cov_1"), "immediate");
-        let made = after(&history).propose(&shared, two(), act("acc_1", "p:acc_1", &proof));
+        let made = after(&history).propose(&shared, two(), act("usr_1", "p:acc_1", &proof));
         assert_eq!(made.as_ref().unwrap().status, "reservation-pending");
         assert_eq!(add(&mut history, made), [PROPOSED, COVERAGE]);
         let (_, asked) = history.last().unwrap();
         assert_eq!(asked["requestedAmount"], "12.50");
         assert_eq!(asked["idempotencyKey"], "p:acc_1:coverage-requested");
-        let approve = |history: &History, account: &str, key: &str, permission, at: &str| {
+        let approve = |history: &History, user: &str, key: &str, permission, at: &str| {
             let act = Act {
                 at,
-                ..act(account, key, &proof)
+                ..act(user, key, &proof)
             };
             after(history).approve(permission, act)
         };
         assert_eq!(
-            told(approve(&history, "acc_2", "a", APPROVE, T1)),
+            told(approve(&history, "usr_2", "a", APPROVE, T1)),
             NOT_RESERVED
         );
         let mut rejected = history.clone();
@@ -969,7 +986,7 @@ mod tests {
             Some("cov_1"),
         ));
         assert_eq!(
-            told(approve(&rejected, "acc_2", "a", APPROVE, T1)),
+            told(approve(&rejected, "usr_2", "a", APPROVE, T1)),
             "Protection coverage was rejected: r."
         );
         history.push(fact(
@@ -979,33 +996,73 @@ mod tests {
             Some("cov_1"),
         ));
         assert_eq!(
-            told(approve(&history, "acc_2", "a", APPROVE, LATER)),
+            told(approve(&history, "usr_2", "a", APPROVE, LATER)),
             RUN_OUT
         );
         assert_eq!(
-            told(approve(&history, "acc_1", "a", APPROVE, T1)),
+            told(approve(&history, "usr_1", "a", APPROVE, T1)),
             NOT_THE_SAME
         );
-        let first = approve(&history, "acc_2", "a", APPROVE, T1);
+        let first = approve(&history, "usr_2", "a", APPROVE, T1);
         assert_eq!(first.as_ref().unwrap().status, "approval-pending");
         assert_eq!(add(&mut history, first), [APPROVED]);
         assert_eq!(
-            told(approve(&history, "acc_2", "b", APPROVE_ELEVATED, T1)),
+            told(approve(&history, "usr_2", "b", APPROVE_ELEVATED, T1)),
             ONE_EACH
         );
         // Two without the one that is needed are not enough.
         let mut weak = history.clone();
-        let made = approve(&weak, "acc_3", "b", APPROVE, T1);
+        let made = approve(&weak, "usr_3", "b", APPROVE, T1);
         assert_eq!(add(&mut weak, made), [APPROVED]);
-        let last = approve(&history, "acc_3", "b", APPROVE_ELEVATED, T1);
+        let last = approve(&history, "usr_3", "b", APPROVE_ELEVATED, T1);
         assert_eq!(add(&mut history, last), [APPROVED, AUTHORIZED, RELEASED]);
         assert_eq!(after(&history).remedy["effects"][0]["status"], "satisfied");
     }
 
     #[test]
+    fn people_are_counted_and_not_their_accounts() {
+        let (mut history, proof) = (before(), proof());
+        let whole = terms(None, "immediate");
+        let made = after(&history).propose(&whole, two(), act("usr_1", "p", &proof));
+        assert_eq!(add(&mut history, made), [PROPOSED]);
+        let approve = |history: &History, user: &str, account: &str| {
+            let act = Act {
+                account,
+                ..act(user, "k", &proof)
+            };
+            after(history).approve(APPROVE_ELEVATED, act)
+        };
+        // Whoever proposed it is the same person in another account, and a colleague is somebody else.
+        assert_eq!(told(approve(&history, "usr_1", "acc_2")), NOT_THE_SAME);
+        let mut unnamed = history.clone();
+        let first = approve(&history, "usr_2", "acc_1");
+        assert_eq!(add(&mut history, first), [APPROVED]);
+        let approval = &history.last().unwrap().1["approval"];
+        assert_eq!(approval["approvedByUserId"], "usr_2");
+        assert_eq!(told(approve(&history, "usr_2", "acc_2")), ONE_EACH);
+        assert!(approve(&history, "usr_3", "acc_1").is_ok());
+
+        // From before the person was kept, the account decides.
+        let forget = |of: &mut Value, name: &str| drop(of.as_object_mut().unwrap().remove(name));
+        forget(
+            &mut unnamed.last_mut().unwrap().1["workflow"],
+            "proposedByUserId",
+        );
+        assert_eq!(told(approve(&unnamed, "usr_2", "acc_1")), NOT_THE_SAME);
+        let first = approve(&unnamed, "usr_1", "acc_2");
+        assert_eq!(add(&mut unnamed, first), [APPROVED]);
+        forget(
+            &mut unnamed.last_mut().unwrap().1["approval"],
+            "approvedByUserId",
+        );
+        assert_eq!(told(approve(&unnamed, "usr_2", "acc_2")), ONE_EACH);
+        assert!(approve(&unnamed, "usr_1", "acc_3").is_ok());
+    }
+
+    #[test]
     fn a_proposal_stands_and_is_refused_in_turn() {
         let proof = proof();
-        let by = |key| act("acc_1", key, &proof);
+        let by = |key| act("usr_1", key, &proof);
         let whole = terms(None, "immediate");
         assert_eq!(
             told(Held::new().propose(&whole, one(), by("k"))),
@@ -1092,7 +1149,7 @@ mod tests {
 
     fn authorized(trigger: &str) -> History {
         let (mut history, proof) = (proposed(trigger), proof());
-        let made = after(&history).approve(APPROVE, act("acc_2", "a", &proof));
+        let made = after(&history).approve(APPROVE, act("usr_2", "a", &proof));
         add(&mut history, made);
         history
     }
@@ -1102,7 +1159,7 @@ mod tests {
         let mut history = authorized("operator-release");
         assert_eq!(history.last().unwrap().0, AUTHORIZED);
         let release = |history: &History, id: &str, key: &str| {
-            after(history).release(id, act("acc_1", key, &[]))
+            after(history).release(id, act("usr_1", key, &[]))
         };
         assert_eq!(told(release(&history, "rmd_2", "r")), OTHER_EFFECT);
         assert_eq!(
@@ -1120,16 +1177,16 @@ mod tests {
     #[test]
     fn a_release_that_comes_before_its_remedy_counts_from_then_on() {
         let (mut history, proof) = (proposed("operator-release"), proof());
-        let made = after(&history).release("rmd_1", act("acc_1", "r", &[]));
+        let made = after(&history).release("rmd_1", act("usr_1", "r", &[]));
         assert_eq!(add(&mut history, made), [RECORDED]);
         assert_eq!(
             after(&history)
-                .release("rmd_1", act("acc_1", "r", &[]))
+                .release("rmd_1", act("usr_1", "r", &[]))
                 .unwrap()
                 .events,
             []
         );
-        let made = after(&history).approve(APPROVE, act("acc_2", "a", &proof));
+        let made = after(&history).approve(APPROVE, act("usr_2", "a", &proof));
         assert_eq!(add(&mut history, made), [APPROVED, AUTHORIZED, RELEASED]);
     }
 
@@ -1140,7 +1197,7 @@ mod tests {
         let waive = |history: &History, id: &str, effect: &str, act: Act<'_>| {
             after(history).waive(id, effect, act)
         };
-        let by = || act("acc_1", "w", &proof);
+        let by = || act("usr_1", "w", &proof);
         assert_eq!(told(waive(&before(), "rmd_1", "x", by())), NO_OVERRIDE);
         assert_eq!(told(waive(&history, "rmd_2", "x", by())), OTHER_OVERRIDE);
         assert_eq!(
@@ -1215,7 +1272,7 @@ mod tests {
             payload["fact"]["refundId"] = json!("ref_1");
             history.push((kind, payload));
         }
-        let made = after(&history).release("rmd_1", act("acc_1", "r", &[]));
+        let made = after(&history).release("rmd_1", act("usr_1", "r", &[]));
         assert_eq!(add(&mut history, made), [RECORDED, RELEASED, COMPLETED]);
         let (_, completed) = history.last().unwrap();
         assert_eq!(completed["refundId"], "ref_1");
@@ -1233,7 +1290,7 @@ mod tests {
         let retry = |history: &History, id: &str, effect: &str, act: Act<'_>| {
             after(history).retry(id, effect, act)
         };
-        let by = || act("acc_1", "t", &[]);
+        let by = || act("usr_1", "t", &[]);
         assert_eq!(
             told(retry(&proposed("immediate"), "rmd_1", "x", by())),
             NO_RETRY
@@ -1271,13 +1328,13 @@ mod tests {
     fn a_correction_ends_the_approvals() {
         let (mut history, proof) = (proposed("immediate"), proof());
         assert_eq!(
-            told(after(&before()).correct(act("acc_1", "c", &proof))),
+            told(after(&before()).correct(act("usr_1", "c", &proof))),
             NO_CORRECTION
         );
         let act = |reason, rationale, evidence| Act {
             reason,
             rationale,
-            ..act("acc_1", "c", evidence)
+            ..act("usr_1", "c", evidence)
         };
         assert_eq!(told(after(&history).correct(act("", "", &[]))), NO_PROOF);
         assert_eq!(

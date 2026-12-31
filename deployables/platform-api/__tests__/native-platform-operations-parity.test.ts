@@ -73,6 +73,7 @@ describeParity(
     "remedies that cannot be proposed": async () => (await remedies()).refusals,
     "every caller on the steps of a remedy": async () => (await remedies()).writers,
     "every remedy to its end": async () => (await remedies()).everyRule,
+    "who says yes to a remedy": async () => (await remedies()).approvers,
     "steps of a remedy that cannot be taken": async () => (await remedies()).stepRefusals,
     "refunds of returns that support lets go": async () => (await remedies()).returns,
     "remedies by the policy in force": async () => (await remedies()).policies,

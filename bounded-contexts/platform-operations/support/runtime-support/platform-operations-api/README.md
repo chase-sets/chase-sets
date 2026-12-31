@@ -264,8 +264,9 @@ Of a change:
     second approval or a stronger one is needed. A proposal names who pays, the seller, the platform or both, and is
     refused where its amounts say otherwise. It is held to the limit of the strongest permission of whoever makes it, and an approval to the one it is given by. Such a policy that cannot be read is 400, and
     nothing is proposed or approved meanwhile.
-36. A request has one proposal. Its approvals come from different accounts, and where two are needed neither
-    is the one that proposed it. What the platform bears has to be reserved first, and an approval that comes
+36. A request has one proposal. Its approvals come from different people, whichever accounts they use, and where
+    two are needed neither is the one who proposed it. What was recorded without a person is told apart by its
+    account. What the platform bears has to be reserved first, and an approval that comes
     after the reserve ran out is refused. The last approval starts the remedy, and releases the refund in the same
     append where nothing is left to wait for.
 37. The refund is released once, by the approval, the release of support or the waiver that was missing, and
