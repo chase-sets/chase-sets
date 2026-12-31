@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
 import { withLocalMarketplace } from "./support/local-marketplace";
+import { press } from "./support/press";
 import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // One-click extension pairing on a TCGplayer connection's page: the seller presses Pair this
@@ -258,15 +259,15 @@ const fits = (page: Page) => page.locator("html").evaluate((el) => el.scrollWidt
 
 /** Unpairs from the page after its question, with or without a script. */
 async function moveBrowser(page: Page, origin: string, api: ReturnType<typeof pairingApi>) {
-  await moveButton(page).click();
+  await press(moveButton(page));
   await expect(question(page)).toBeVisible();
   await expect(question(page).getByText("could also sell here", { exact: false })).toBeVisible();
   // Cancel changes nothing.
-  await question(page).getByRole("button", { name: "Cancel" }).click();
+  await press(question(page).getByRole("button", { name: "Cancel" }));
   await expect(question(page)).toBeHidden();
   expect(api.unpairs).toEqual([]);
-  await moveButton(page).click();
-  await question(page).getByRole("button", { name: "Unpair" }).click();
+  await press(moveButton(page));
+  await press(question(page).getByRole("button", { name: "Unpair" }));
   await expect(page).toHaveURL(origin + "/account/channels/cards#extension-pairing");
   await expect(page.getByText("Until a browser is paired", { exact: false })).toBeVisible();
   await expect(moveButton(page)).toHaveCount(0);
@@ -278,7 +279,7 @@ for (const colorScheme of ["light", "dark"] as const)
     page,
   }) => {
     test.skip(!onCortenMarketplace || onDeployedMarketplace, local);
-    await page.emulateMedia({ colorScheme });
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     const api = pairingApi();
     api.pair();
     const asked = await stubExtensions(page, { [sellerExtension]: { outcome: "paired" } }, () => api.pair());
@@ -286,6 +287,7 @@ for (const colorScheme of ["light", "dark"] as const)
       const picture = (name: string) =>
         page.screenshot({
           path: test.info().outputPath(`extension-${name}-${colorScheme}-${page.viewportSize()?.width}.png`),
+          fullPage: name === "unpaired",
         });
       await page.goto(origin + "/account/channels/cards");
       await page.locator("#extension-pairing").scrollIntoViewIfNeeded();
