@@ -17,6 +17,7 @@ import {
   namesOf,
   outcomeOf,
   paid,
+  statusOf,
   stored,
   type Outcome,
   type Row,
