@@ -48,6 +48,8 @@ export const ordering: Subject = {
     marketplace: ["SELECT ON event_store_events"],
     checkout: ["SELECT ON event_store_events"],
     "commercial-terms": ["SELECT ON platform_policy_documents"],
+    // What became of the stock of an order.
+    inventory: ["SELECT ON event_store_events"],
   },
   seed: seedOrdering,
 };

@@ -4,7 +4,7 @@
 use crate::{
     NAME, cancel,
     changes::{self, Maker, Stop},
-    checkout,
+    checkout, cleanup,
     orders::{self, Side},
     postage, postage_changes,
 };
@@ -27,6 +27,7 @@ const CONFIRM: &str = "/api/marketplace/account/purchases/checkout";
 const CHECKOUT_ORDERS: &str = "/api/marketplace/account/purchases/checkout/orders";
 const PURCHASE: &str = "/api/marketplace/account/purchases/{id}";
 const CANCEL_PURCHASE: &str = "/api/marketplace/account/purchases/{id}/cancel";
+const CLEANUP: &str = "/api/marketplace/account/purchases/{id}/cleanup-authority";
 const SALES: &str = "/api/marketplace/account/sales";
 const ORDER_CAPACITY: &str = "/api/marketplace/account/sales/order-capacity";
 const SALE: &str = "/api/marketplace/account/sales/{id}";
@@ -167,6 +168,8 @@ pub static CONTEXT: Context = Context {
             read(POLICIES, OPERATOR, POSTAGE),
             read(ACTIVE_POLICY, OPERATOR, POSTAGE),
             read(POLICY, OPERATOR, POSTAGE),
+            // It stores nothing, and looks only at whole histories.
+            change(Method::POST, CLEANUP, ORDERS),
             change(Method::POST, CANCEL_PURCHASE, CANCELS),
             change(Method::POST, CANCEL_SALE, CANCELS),
             change(Method::POST, PREVIEW, Access::SignedIn),
@@ -210,8 +213,8 @@ pub static CONTEXT: Context = Context {
         },
     },
     // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an
-    // authenticity check is a policy of Commercial Terms.
-    reads: &["marketplace", "checkout", "commercial-terms"],
+    // authenticity check is a policy of Commercial Terms. Inventory says what became of an order's stock.
+    reads: &["marketplace", "checkout", "commercial-terms", "inventory"],
     settings: &[
         optional(PHOTO_BASE),
         optional(PHOTO_STORAGE),
@@ -226,6 +229,7 @@ pub static CONTEXT: Context = Context {
 
 struct Routes {
     ordering: Pool,
+    inventory: Pool,
     sources: checkout::Sources,
     photos: Option<Base>,
 }
@@ -234,6 +238,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             ordering: hosted.database(NAME),
+            inventory: hosted.database("inventory"),
             sources: checkout::Sources {
                 ordering: hosted.database(NAME),
                 checkout: hosted.database("checkout"),
@@ -297,12 +302,20 @@ impl Routes {
         // cancelled order has no body to read.
         let otherwise = match rule.path {
             ACTIVATE | CLONE | RETIRE => Some(json!({})),
-            PREVIEW | CONFIRM => Some(Value::Null),
+            PREVIEW | CONFIRM | CLEANUP => Some(Value::Null),
             _ => None,
         };
         let body = async { changes::read(call.body, otherwise).await };
         let made = async {
             match rule.path {
+                CLEANUP => {
+                    let asked = cleanup::Asked {
+                        order: id,
+                        buyer: &caller.account_id,
+                        tenant: &caller.tenant_id,
+                    };
+                    cleanup::observe(db, &self.inventory, &asked, body.await).await
+                }
                 CANCEL_PURCHASE => cancel::cancel(db, Side::Buyer, id, maker).await,
                 CANCEL_SALE => cancel::cancel(db, Side::Seller, id, maker).await,
                 PREVIEW => checkout::preview(&self.sources, &body.await?, maker).await,
@@ -349,7 +362,10 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([NAME, "checkout", "commercial-terms"].map(|name| (name, pool.clone()))),
+            HashMap::from(
+                [NAME, "checkout", "commercial-terms", "inventory"]
+                    .map(|name| (name, pool.clone())),
+            ),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -388,8 +404,8 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let told = asked(rule, "offerIds=ofr_1&sourceType=buy-now", body).await;
             assert_ne!(told, Err(unhandled()), "{} {}", rule.method, rule.path);
-            // A preview is worked out from the request alone.
-            let is_told = rule.path == POLICY_PREVIEW;
+            // A preview is worked out from the request alone, and what is no time is refused.
+            let is_told = [POLICY_PREVIEW, CLEANUP].contains(&rule.path);
             assert_eq!(told.is_ok(), is_told, "{} {}", rule.method, rule.path);
         }
     }
@@ -424,6 +440,24 @@ mod tests {
                 assert_eq!(told["code"], "validation_failed", "{path} {body}");
                 assert_eq!(told["message"], checkout::NO_OBJECT, "{path} {body}");
             }
+        }
+    }
+
+    /// What cannot be read is no permission to take the stock for given back.
+    #[tokio::test]
+    async fn stock_nobody_can_read_of_is_not_told_as_given_back() {
+        let mut rules = CONTEXT.mount.rules.iter();
+        let rule = rules.find(|rule| rule.path == CLEANUP).unwrap();
+        for (body, status) in [
+            ("{", StatusCode::BAD_REQUEST),
+            ("{}", StatusCode::BAD_REQUEST),
+            (
+                r#"{"windowOpenedAt":"2026-08-01T00:00:00Z"}"#,
+                StatusCode::CONFLICT,
+            ),
+        ] {
+            let told = asked(rule, "", body).await.unwrap();
+            assert_eq!(told.status, status, "{body}");
         }
     }
 
