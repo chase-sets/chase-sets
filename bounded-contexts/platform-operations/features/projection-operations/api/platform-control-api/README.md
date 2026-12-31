@@ -1,10 +1,10 @@
-# The operators' routes for projections, natively
+# The operators' routes over all contexts, natively
 
-These answer part of `/api/platform/projections` for the platform API's native host
-(`deployables/platform-api/native`): how far every projection group is, the work an operator starts, and the wakes
-that start projections. The TypeScript is `infrastructure/platform-runtime/projection-operations-routes.ts` and
-`control-plane.ts`, with `projection-groups.ts` and `subscriptions.ts` of
-`infrastructure/bounded-context-runtime` for the state of the groups.
+These answer for the platform API's native host (`deployables/platform-api/native`) what operators ask of more than
+one context: how far every projection group is, the work an operator starts, the wakes that start projections, and
+Platform Operations' reads over several databases. The TypeScript of the first three is
+`infrastructure/platform-runtime/projection-operations-routes.ts` and `control-plane.ts`, with `projection-groups.ts`
+and `subscriptions.ts` of `infrastructure/bounded-context-runtime` for the state of the groups.
 
 They belong to no bounded context. `PLATFORM_API_NATIVE_CONTEXTS` turns them on under the name
 `platform-control`, and no environment names it.
@@ -24,6 +24,18 @@ They belong to no bounded context. `PLATFORM_API_NATIVE_CONTEXTS` turns them on 
 | `GET /wake-status` | `projection-operations.view` | What waits, who relays it, and what the registry says |
 
 The TypeScript API still answers the event stream of an operation, `GET /operations/{operationId}/events`.
+
+These paths begin with `/api/platform`. They wait for Platform Operations' projections, as all reads of that context
+do. The TypeScript is `insights-dashboards`, `offer-economics`, `support-reference-lookup` and
+`operations-attention-queue` in `bounded-contexts/platform-operations/features`.
+
+| Route | Permission | Answer |
+| --- | --- | --- |
+| `GET /insights/ops/summary` | `insights-dashboards.view` | What was sold in some days, how much there is to sell, and the ten best sellers unless `limit` says otherwise |
+| `GET /insights/ops/series` | `insights-dashboards.view` | The same by day, week or month |
+| `GET /insights/offer-economics/summary` | `insights-dashboards.view` | What sellers without a sales fee listed and sold, and what the standard fee would have been |
+| `GET /support-reference-lookup/{reference}` | `support.platform.manage` | What an order, shipment, payout, support, adjustment or checkout reference is of, or 404 |
+| `GET /operations-attention` | signed in | What waits for an operator, the most pressing first, of the sources the caller may see |
 
 ## What to know
 
@@ -54,6 +66,11 @@ The TypeScript API still answers the event stream of an operation, `GET /operati
    one reads the end of a source once for each subscription; here every end is read once, after all checkpoints. Reading an end waits for the saves under way in that database, at most five seconds.
 9. **A database that can't be read** fails the whole refresh with 500, and what was read before is kept.
 10. **A body** of more than 1 MiB is 413, as on every native route.
+11. **A `limit` that is no whole number** is 400 `invalid_query` for `/insights/ops/summary`.
+12. **A source that can't be read** does not hide the others in `/operations-attention`. The answer says
+    `source unavailable` of it, and the log says why (`operations_attention.source_unavailable`).
+13. **What is stuck** in `/operations-attention` follows item 7: a group no worker spoke of lately counts with what this
+    process read last.
 
 ## How the API is
 
@@ -92,10 +109,26 @@ Every context's database:
   `event_subscription_applications` and `event_subscription_checkpoints`
 - `USAGE` on the sequence `event_store_events_global_position_seq`
 
+For the reads over several contexts, `SELECT` on these too:
+
+- Checkout: `checkout_session_pages` and `checkout_sell_list_confirmation_pages`
+- Commercial Terms: `platform_policy_documents`
+- Fulfillment: `fulfillment_shipment_pages`
+- Marketplace: `marketplace_listing_pages`
+- Ordering: `ordering_order_pages` and `ordering_payment_deadline_inputs`
+- Payments: `event_store_events`
+- Platform Operations: `event_store_events`, `experience_platform_feedback_pages`,
+  `platform_operations_reported_content_queue_pages`, `support_request_pages`, `support_return_label_sources` and
+  `support_shipment_sources`
+- Pricing: `pricing_catalog_item_inputs`, `pricing_market_listing_inputs`, `pricing_market_state_snapshots`,
+  `pricing_market_trades`, `pricing_platform_daily_rollups` and `pricing_product_market_aggregates`
+- Settlement: `settlement_payout_pages`, `settlement_protection_reserve_facts` and
+  `settlement_wallet_adjustment_pages`
+
 `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` is read as in the TypeScript API: on unless it says no.
 
 ## Checks
 
-`cargo test` in this directory needs no database. `native-platform-control-parity.test.ts` in
-`deployables/platform-api/__tests__` compares both hosts on PostgreSQL 16 and 18. The native host's README says
-what it needs.
+`cargo test` in this directory needs no database. `native-platform-control-parity.test.ts` and, for the reads over
+several contexts, `native-platform-reads-parity.test.ts` in `deployables/platform-api/__tests__` compare both hosts on
+PostgreSQL 16 and 18. The native host's README says what they need.
