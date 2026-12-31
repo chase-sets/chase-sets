@@ -127,7 +127,7 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
     ) -> Result<Option<T>, Error> {
         let began = Instant::now();
         let stopped = Cell::new(false);
-        let done = self.admitted(work, ended, &stopped).await;
+        let done = self.admitted(admits, work, ended, &stopped).await;
         match &done {
             // The host stops before its turn came: nothing of it was cut off.
             Err(_) if stopped.get() => {}
@@ -142,6 +142,7 @@ impl<L: Leases, D: Database> Guarded<'_, '_, L, D> {
     /// when nothing ran because the host ends.
     async fn admitted<T>(
         &self,
+        admits: Admits,
         work: impl Future<Output = Result<Option<T>, Error>>,
         ended: impl FnOnce(&Guard<'_, L, D>, &Result<Option<T>, Error>, Duration),
         stopped: &Cell<bool>,
