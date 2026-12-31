@@ -20,15 +20,16 @@ pages it reads in the operator's own browser, and sends it to the routes that st
 
 ## What it refuses and what it keeps
 
-1. Every answer has `Cache-Control: no-store`, a refusal too. The handler therefore looks for the session and the
-   permission itself.
+1. Every answer of these routes has `Cache-Control: no-store`, a refusal too. The handler therefore looks for the
+   session and the permission itself.
 2. A change comes from a page of the host it is sent to: `Origin` is the address the request was sent to, and
    `Sec-Fetch-Site` is not `cross-site`. Otherwise it is 403 `forbidden`. A proxy in front is believed about that
    address only with `CHASE_SETS_TRUST_FORWARDED_HEADERS`. A host with a character that no name or address of a
-   host has is never the same. Corten refuses a change that may come from another site's page in words of its own,
-   and before a route sees it. Such a request goes to the TypeScript API instead: one with `Sec-Fetch-Site` other
-   than `same-origin` or `none`, or with `Origin` and no `Sec-Fetch-Site`. The extension sends `none` where it has
-   the right to this host.
+   host has is never the same. The host turns a change from another site's page away before that, as on every route:
+   403 with its own words, and `private, no-cache`. That is one with `Sec-Fetch-Site` other than `same-origin` or
+   `none`, or without it and with another `Origin`. The TypeScript API refuses here only `cross-site`, and does not
+   look at it where the extension ends its grant. The extension has the right to read this host, so its browser says
+   `none`.
 3. A change needs a sign-in of the last ten minutes, or is 400 `step_up_required`. Agents have none.
 4. A grant is 32 random bytes, told once. Only its SHA-256 is stored. It ends after 30 days without use, and at
    most one is alive.

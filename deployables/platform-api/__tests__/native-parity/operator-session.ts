@@ -145,6 +145,13 @@ export async function makers(bench: Bench) {
   await all("an operator again", true);
 }
 
+/** The native host turns a change from another site's page away before a route sees it, as everywhere. */
+async function turnedAway({ compare }: Bench, name: string, ask: Ask) {
+  const { status, text } = await compare.alone(name, "native", ask);
+  const isIt = status === 403 && text.includes("Cross-site request refused.");
+  compare.note(name, isIt ? null : `is ${status} ${text.slice(0, 200)}`);
+}
+
 /** Refused before anything is counted or looked up, one after the other. */
 export async function pages(bench: Bench) {
   const { compare } = bench;
@@ -158,19 +165,29 @@ export async function pages(bench: Bench) {
     ["the origin in capitals", { origin: `http://${publicHost.toUpperCase()}` }],
     ["another port", { origin: `http://${publicHost}:8080` }],
     ["another origin", { origin: "https://shop.example" }],
-    ["another site", { ...page, "sec-fetch-site": "cross-site" }],
     ["the name a proxy gave", { origin: "https://shop.example", "x-forwarded-host": "shop.example" }],
   ] as const;
-  // A browser says where a page is. Without that word the native host leaves the request to the TypeScript API.
   for (const [name, headers] of refused)
     for (const ask of [mint, disconnect])
-      for (const said of [{ "sec-fetch-site": "same-origin" }, {}])
-        await compare.same(
-          `${ask.name} with ${name}, ${Object.keys(said).length} words`,
-          403,
-          ask(bench, { ...said, ...headers }),
-        );
-  for (const site of ["same-origin", "same-site", "none", "CROSS-SITE"])
+      await compare.same(`${ask.name} with ${name}`, 403, ask(bench, { "sec-fetch-site": "same-origin", ...headers }));
+  for (const ask of [mint, disconnect]) {
+    await compare.alone(
+      `${ask.name} from another site`,
+      "typescript",
+      ask(bench, { ...page, "sec-fetch-site": "cross-site" }),
+      "front",
+      403,
+    );
+    for (const headers of [
+      { ...page, "sec-fetch-site": "cross-site" },
+      { ...page, "sec-fetch-site": "same-site" },
+      { origin: "https://shop.example" },
+      { origin: "null" },
+    ])
+      await turnedAway(bench, `${ask.name} with ${JSON.stringify(headers)}`, ask(bench, headers));
+  }
+  await compare.same("the end without a word of the site", 200, disconnect(bench, { origin: page.origin! }));
+  for (const site of ["same-origin", "none"])
     await compare.same(`the end from ${site}`, 200, disconnect(bench, { ...page, "sec-fetch-site": site }));
   await compare.same("a read from another site", 200, {
     ...status(bench),
@@ -265,19 +282,18 @@ export async function strangers(bench: Bench) {
   await compare.same("a grant with spaces around it", 200, (side) =>
     unpair(undefined, bearing(`Bearer ${grants[side]}  `)),
   );
-  // The extension's requests come from no page, and one without its rights to this host from another site.
-  for (const site of ["none", "cross-site"]) {
-    const its = await make(bench, `a grant that is ended from ${site}`);
-    await compare.same(`the end of one's own from ${site}`, 200, (side) =>
-      unpair(its[side], {
-        headers: {
-          authorization: `Bearer ${its[side]}`,
-          origin: "chrome-extension://abcdefghijklmnop",
-          "sec-fetch-site": site,
-        },
-      }),
-    );
-  }
+  // The extension may read this host, so its browser says "none". Without that right it is another site.
+  const its = await make(bench, "a grant that the extension ends");
+  const extension = (site: string) => (side: Side) =>
+    unpair(undefined, {
+      headers: {
+        authorization: `Bearer ${its[side]}`,
+        origin: "chrome-extension://abcdefghijklmnop",
+        "sec-fetch-site": site,
+      },
+    });
+  await turnedAway(bench, "the end of one's own from another site", extension("cross-site")("native"));
+  await compare.same("the end of one's own by the extension", 200, extension("none"));
   // It is no way to the operators' own routes.
   const next = await make(bench, "a grant that is no session");
   for (const [method, path] of [

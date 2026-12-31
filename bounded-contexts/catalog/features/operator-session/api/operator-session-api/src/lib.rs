@@ -7,8 +7,8 @@ mod incumbent_tests;
 mod turn;
 
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Hosted, Limit, Limiter,
-    Mount, PLATFORM_ADMIN, Refusals, Relayed, Rule, Setting, Waits, origin,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Hosted, Limit, Limiter, Mount,
+    PLATFORM_ADMIN, Refusals, Rule, Setting, Waits, origin,
 };
 use chase_sets_event_store::Pool;
 use http::{HeaderValue, Method, StatusCode, header};
@@ -54,14 +54,6 @@ const fn operators(method: Method, path: &'static str) -> Rule {
     }
 }
 
-const fn elsewhere(method: Method, path: &'static str) -> Relayed {
-    Relayed {
-        method,
-        path,
-        asked: Some(Asked::Elsewhere),
-    }
-}
-
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
@@ -78,11 +70,7 @@ pub static CONTEXT: Context = Context {
                 waits: Waits::None,
             },
         ],
-        relayed: &[
-            elsewhere(Method::DELETE, SESSION),
-            elsewhere(Method::POST, GRANT),
-            elsewhere(Method::DELETE, OWN_GRANT),
-        ],
+        relayed: &[],
         projections: &[],
     },
     reads: &[CATALOG],
