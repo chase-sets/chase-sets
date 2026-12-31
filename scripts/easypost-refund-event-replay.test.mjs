@@ -125,7 +125,19 @@ describe("easypost refund event replay", () => {
       flags.flatMap(([, flag, name]) => [flag, values[name]]),
       {},
     );
-    expect(Object.values(given).map(String)).toEqual(expect.arrayContaining(Object.values(values)));
+    expect(given).toMatchObject({
+      mode: values.REPLAY_MODE,
+      webhookUrl: values.WEBHOOK_URL,
+      eventId: values.EVENT_ID,
+      targetShipmentId: values.TARGET_SHIPMENT_ID,
+      targetRefundId: values.TARGET_REFUND_ID,
+      targetTrackingCode: values.TARGET_TRACKING_CODE,
+      startDatetime: values.START_DATETIME,
+      endDatetime: values.END_DATETIME,
+      maxPages: 7,
+      confirm: values.CONFIRM,
+    });
+    expect(flags).toHaveLength(Object.keys(values).length);
     const empty = parseEasyPostRefundEventReplayArgs(
       flags.flatMap(([, flag]) => [flag, ""]),
       {},
