@@ -4,17 +4,23 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+# Counts and logs what a payment provider reports.
+[features]
+reports = ["dep:opentelemetry", "dep:tracing"]
+
 [dependencies]
 bytes = "1"
 chase-sets-event-store = { path = "../../event-core-postgres/native-event-store" }
 chase-sets-projection-runner = { path = "../native-projection-runner", features = ["native-postgres"] }
 http = "1"
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"], optional = true }
 ryu-js = "1"
 serde = "1"
 # JSON.parse reads each number as the nearest double, and an object keeps the order it was written in.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["sync", "time"] }
+tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }

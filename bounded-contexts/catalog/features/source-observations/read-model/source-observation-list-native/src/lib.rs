@@ -5,6 +5,7 @@ pub mod impact;
 mod incumbent_tests;
 pub mod merge_candidates;
 pub mod product_contents;
+pub mod promotion;
 
 const LIST_COLUMNS: &str = r#"observation_id,
        sync_run_id,
@@ -157,17 +158,21 @@ fn filter<'a>(
     (filter, bindings)
 }
 
+/// `reviewableStatusesForScope`
+fn reviewed(input: &ListInput<'_>) -> Option<&'static [&'static str]> {
+    match query_text(input.status) {
+        None | Some("eligible") => Some(ELIGIBLE),
+        Some("observed") => Some(&["observed"]),
+        Some("changed") => Some(&["changed"]),
+        Some("promoted") => Some(&["promoted"]),
+        Some(_) => None,
+    }
+}
+
 /// `listSourceObservationIdsForPromotion`: what is left to review of those a filter finds, the last
 /// observed first. None for a status that nothing to review has.
 pub fn reviewable(input: ListInput<'_>) -> Option<Select<'_>> {
-    let statuses: &'static [&'static str] = match query_text(input.status) {
-        None | Some("eligible") => ELIGIBLE,
-        Some("observed") => &["observed"],
-        Some("changed") => &["changed"],
-        Some("promoted") => &["promoted"],
-        Some(_) => return None,
-    };
-    let (filter, parameters) = filter(&input, Some(statuses));
+    let (filter, parameters) = filter(&input, Some(reviewed(&input)?));
     let sql = format!(
         "SELECT observation_id FROM catalog_source_observations {filter} ORDER BY observed_at DESC"
     );

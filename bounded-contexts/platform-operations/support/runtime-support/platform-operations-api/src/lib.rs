@@ -35,6 +35,7 @@ macro_rules! rows_incomplete {
     };
 }
 
+mod actions;
 mod alerts;
 mod attention;
 mod cases;

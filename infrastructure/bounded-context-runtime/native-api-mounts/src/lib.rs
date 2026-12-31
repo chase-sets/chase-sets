@@ -21,10 +21,13 @@ pub mod money;
 pub mod origin;
 mod page;
 pub mod product_selection;
+pub mod proofs;
 mod query;
 mod reaction;
+pub mod reports;
 mod route_waits;
 pub mod rows;
+pub mod sites;
 
 pub use bytes::Bytes;
 pub use commits::Commits;
@@ -640,6 +643,11 @@ pub trait Answers: Send + Sync {
         _acting: Option<Acting>,
     ) -> Answering {
         self.answer(rule, call)
+    }
+
+    /// Headers of whatever this host answers under `rule` once its handler began, a failure too.
+    fn always(&self, _rule: &Rule) -> &'static [(&'static str, &'static str)] {
+        &[]
     }
 }
 
