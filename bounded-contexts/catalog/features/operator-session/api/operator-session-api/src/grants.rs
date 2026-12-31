@@ -56,7 +56,10 @@ async fn first(
 /// The grant that is there, or the last one that was. The rest is what the TypeScript API says of a
 /// provider's session, of which none is kept.
 pub async fn told(turn: &mut Session) -> Result<Value, Refused> {
-    let grant = first(turn, LAST, &[]).await?.map(|row| {
+    // The id, which is told to nobody, is of no type the row's reader knows.
+    let sql =
+        format!("SELECT created_at, last_used_at, idle_expires_at, active FROM ({LAST}) AS last");
+    let grant = first(turn, &sql, &[]).await?.map(|row| {
         json!({
             "active": row["active"],
             "createdAt": row["created_at"],
