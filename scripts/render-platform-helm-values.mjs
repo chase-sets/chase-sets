@@ -652,8 +652,8 @@ export const nativeApiContexts = {
   marketplace: ["commercial-terms", "identity", "pricing", "inventory", "ordering", "control"],
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
-  payments: ["commercial-terms", "settlement"],
-  settlement: ["identity"],
+  payments: ["commercial-terms", "settlement", "identity"],
+  settlement: ["identity", "payments"],
 };
 
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
@@ -716,11 +716,18 @@ const nativeApiDatabase = (context) =>
     ? "PLATFORM_CONTROL_DATABASE_URL"
     : `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`;
 
+// Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API
+// (`stagingPrepaidBalanceEnv`), and the chart refuses a host that names a setting its component lacks.
+const nativeApiStagingSettings = ["SETTLEMENT_PREPAID_BALANCE_ENABLED"];
+
 /** The TypeScript API's settings the native host needs too, by name. */
-function nativeApiSettings(contexts) {
+function nativeApiSettings(contexts, more) {
   // Sessions, permissions and rate limits, whichever context answers.
   const databases = new Set(["auth", "identity", "platform-operations", ...Object.entries(contexts).flat(2)]);
-  const own = new Set(Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []));
+  const own = new Set([
+    ...Object.keys(contexts).flatMap((context) => nativeApiContextSettings[context] ?? []),
+    ...more,
+  ]);
   return [
     "DEPLOYMENT_ENVIRONMENT",
     "NODE_ENV",
@@ -761,7 +768,7 @@ export const nativeApiRelay = {
 };
 
 /** The same host where it answers contexts itself. */
-function nativeApiHostOf(contexts, except = []) {
+function nativeApiHostOf(contexts, except = [], more = []) {
   return {
     ...nativeApiRelay,
     nativeHost: {
@@ -772,13 +779,17 @@ function nativeApiHostOf(contexts, except = []) {
         // Streams stay with the TypeScript API until they are turned on by themselves.
         ...(Object.values(contexts).flat().includes("control") ? { REALTIME_STREAM_LIMITER: "memory" } : {}),
       },
-      componentEnv: nativeApiSettings(contexts),
+      componentEnv: nativeApiSettings(contexts, more),
     },
   };
 }
 
 export const nativeApiPreviewHost = nativeApiHostOf(nativeApiContexts);
-export const nativeApiStagingHost = nativeApiHostOf(nativeApiStagingContexts, nativeApiStagingExcept);
+export const nativeApiStagingHost = nativeApiHostOf(
+  nativeApiStagingContexts,
+  nativeApiStagingExcept,
+  nativeApiStagingSettings,
+);
 export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContexts, nativeApiProductionExcept);
 
 // Who may let an account's platform admins open the photos on every support case, by exact Identity User id (the
