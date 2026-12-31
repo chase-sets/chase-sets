@@ -1,6 +1,6 @@
 import { keysOf } from "./agent-call-logs";
 import { holder } from "./agent-calls";
-import { forget, fresh, keptKeys, line, lines, open, quoted, sameKeys, seller } from "./agent-checkout-changes";
+import { forget, fresh, keptKeys, level, line, lines, open, quoted, sameKeys, seller } from "./agent-checkout-changes";
 import { profiles } from "./agent-commerce-subject";
 import { call, expected, outcome } from "./agent-shop-tools";
 import { signed, type Signing } from "./agent-signatures";
@@ -8,7 +8,6 @@ import { atOnce, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { ends, events, held, holdStream, over, released, stored, streamOf } from "./checkout-cancels";
 import { times } from "./checkout-cart-changes";
-import { level } from "./checkout-entry";
 import { listing, wares } from "./checkout-entry-fixtures";
 import { sessionId } from "./checkout-fixtures";
 import { strike } from "./collections-failures";

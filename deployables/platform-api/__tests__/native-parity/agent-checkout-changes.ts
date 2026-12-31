@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { keysOf } from "./agent-call-logs";
 import { profiles } from "./agent-commerce-subject";
 import { now, signed, type Signing } from "./agent-signatures";
@@ -5,8 +6,8 @@ import { atOnce, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { ends, events, held, holdStream, later, lineOf, over, released, stored, streamOf } from "./checkout-cancels";
 import { expected as found, times } from "./checkout-cart-changes";
-import { level } from "./checkout-entry";
-import { lessAt, listing, wares, type Ware } from "./checkout-entry-fixtures";
+import { level as positions } from "./checkout-entry";
+import { item, lessAt, listing, seller as sellers, wares, type Ware } from "./checkout-entry-fixtures";
 import { sessionId } from "./checkout-fixtures";
 import { cancelled, fact, ordered } from "./checkout-sessions";
 import { strike } from "./collections-failures";
@@ -53,6 +54,16 @@ let keys = 0;
 /** A key nobody has used. */
 export const fresh = () => `agent-key-${(keys += 1)}`;
 export const seller: CallerName = "agent that sells";
+
+let grants = 100;
+/** The same positions on both sides, and a grant whose changes nobody has counted yet. */
+export async function level(bench: Bench) {
+  await positions(bench);
+  const token = bench.fixture.callers[seller].headers.authorization!.slice("Bearer ".length);
+  const values = [id("upa", (grants += 1)), createHash("sha256").update(token).digest("hex")];
+  const sql = "UPDATE identity_linked_platform_authorizations SET authorization_id = $1 WHERE access_token_hash = $2";
+  for (const side of sides) await bench.databases.on(side, "identity").query(sql, values);
+}
 
 export const line = (ware: Ware, quantity: unknown = 1, change: Row = {}): Row => ({
   item: { id: listing(wares[ware]) },
@@ -122,11 +133,30 @@ export const quoted = {
     optimizationGoal: "lowest-total",
     readyLineKeys: ["line_1"],
     unavailableLineKeys: [],
-    sellerGroups: [{ lines: [{ listingId: listing(wares.kept), estimatedUnitPriceAmount: "3.10" }] }],
+    sellerGroups: [
+      {
+        lines: [
+          {
+            lineKey: "line_1",
+            listingId: listing(wares.kept),
+            sellerAccountId: sellers.usual,
+            inventoryItemId: item(wares.kept),
+            quantity: 1,
+            estimatedUnitPriceAmount: "3.10",
+          },
+        ],
+      },
+    ],
     unavailableLines: [],
     totals: { itemSubtotalAmount: "3.10", shippingAmount: "1.25", salesTaxAmount: "0.25", totalAmount: "4.60" },
     materialChangeReasons: [],
   },
+};
+
+/** The same, with an amount nobody can tell exactly. */
+const untold = {
+  ...quoted.fulfillmentPreviewSnapshot,
+  totals: { ...quoted.fulfillmentPreviewSnapshot.totals, itemSubtotalAmount: "3.105" },
 };
 
 export const keptKeys = async ({ databases }: Bench) => {
@@ -468,7 +498,7 @@ export async function states(bench: Bench) {
     [506, "that is ordered and over", past, [ordered()], [null, null, null]],
     [507, "that is paid", {}, [paid], [null, null, null]],
     [508, "whose Offer is made", {}, [offered], [null, null, null]],
-    [509, "that cannot be told of", { fulfillmentPreviewSnapshot: { revision: "first" } }, [], [null, null, null]],
+    [509, "that cannot be told of", { fulfillmentPreviewSnapshot: untold }, [], [null, null, null]],
   ] as const) {
     await held(bench, n, [{}], { ...mine, change: { ...quoted, ...change }, more });
     for (const [at, act] of (["say", "complete", "cancel", "cancel"] as const).entries()) {
@@ -590,16 +620,16 @@ export async function closed(bench: Bench) {
   }
 }
 
-/** Whatever fails on the way may have been stored, so the key stays taken. */
+/** Whatever fails on the way may have been stored, so the key stays taken. A hold nobody could let go of is a refusal. */
 export async function failures(bench: Bench) {
   const { compare, databases, hosts } = bench;
   await level(bench);
   const n = await held(bench, 571, [{}], { caller: accounts.owner, change: quoted });
-  for (const [database, table, act] of [
-    ["checkout", "event_store_events", "begin"],
-    ["discovery", "discovery_market_listings", "begin"],
-    ["checkout", "event_store_events", "cancel"],
-    ["inventory", "event_store_events", "cancel"],
+  for (const [database, table, act, status] of [
+    ["checkout", "event_store_events", "begin", 500],
+    ["discovery", "discovery_market_listings", "begin", 500],
+    ["checkout", "event_store_events", "cancel", 500],
+    ["inventory", "event_store_events", "cancel", 200],
   ] as const) {
     const everywhere = async (sql: string) => {
       for (const side of sides) await databases.on(side, database).query(sql);
@@ -607,10 +637,11 @@ export async function failures(bench: Bench) {
     const title = `${act} without ${table} of ${database}`;
     const ask = asks(bench, act, { of: act === "begin" ? "" : n });
     await everywhere(`ALTER TABLE ${table} RENAME TO ${table}_away`);
-    const answers = await compare.same(title, 500, ask);
+    const answers = await compare.same(title, status, ask);
     await everywhere(`ALTER TABLE ${table}_away RENAME TO ${table}`);
-    if (answers.native.status === 500) found(bench, title, codes(answers.native), unknown);
-    await same(bench, `${title}, again`, 409, ask, underWay);
+    const isUnknown = status === 500;
+    found(bench, title, codes(answers.native), isUnknown ? unknown : "error,validation_failed");
+    await same(bench, `${title}, again`, isUnknown ? 409 : 200, ask, isUnknown ? underWay : canceled);
   }
   await same(bench, "a cancel under another key", 200, asks(bench, "cancel", { of: n }), canceled);
   await ends(bench, "a cancel after failures", n, 1, 1);
