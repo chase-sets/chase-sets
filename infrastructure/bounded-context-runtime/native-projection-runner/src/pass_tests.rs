@@ -41,7 +41,7 @@ impl Memory {
             &|| true,
             async |db, _, key| {
                 assert_eq!(key, config.checkpoint);
-                if db.lose_checkpoint && !db.committed.is_empty() {
+                if db.lose_checkpoint && db.committed.iter().any(|position| *position > 0) {
                     return Ok(None);
                 }
                 Ok(db.checkpoint.map(|position| CheckpointRecoveryRow {
