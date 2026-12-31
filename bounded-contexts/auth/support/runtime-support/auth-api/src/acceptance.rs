@@ -134,6 +134,11 @@ impl Input {
         let (Some(invitation), Some(token), true) = (invitation, token, is_known) else {
             return Err(Unfit::Invalid);
         };
+        // It could never be stored, so the attempt would never end.
+        let called = some("label")?;
+        if called.as_ref().is_some_and(|label| label.contains('\0')) {
+            return Err(Unfit::Invalid);
+        }
         Ok(Self {
             attempt,
             invitation,
@@ -143,7 +148,7 @@ impl Input {
             challenge: some("challenge")?,
             response: text("webauthnResponse", 16_384)?.map(Value::String),
             external_id: some("externalCredentialId")?,
-            called: some("label")?,
+            called,
         })
     }
 
@@ -621,13 +626,14 @@ mod tests {
         assert!(empty.is_ok_and(|it| it.kind() == Kind::Password && it.password().is_none()));
         let long = "\u{e9}".repeat(4096);
         assert!(read(&|it| it["label"] = long.clone().into()).is_ok());
-        let refused: [&dyn Fn(&mut Value); 9] = [
+        let refused: [&dyn Fn(&mut Value); 10] = [
             &|it| it["more"] = 1.into(),
             &|it| it["invitationId"] = "inv_1".into(),
             &|it| it["token"] = "".into(),
             &|it| it["token"] = Value::Null,
             &|it| it["password"] = Value::Null,
             &|it| it["label"] = format!("{long}a").into(),
+            &|it| it["label"] = "a\0".into(),
             &|it| it["webauthnResponse"] = json!({}),
             &|it| it["webauthnResponse"] = "a".repeat(16_385).into(),
             &|it| *it = json!([]),

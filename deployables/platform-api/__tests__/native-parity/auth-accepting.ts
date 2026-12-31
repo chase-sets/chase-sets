@@ -317,6 +317,16 @@ export async function refusedAccepting(bench: Bench) {
   for (const door of doors) await refused(bench, `without an attempt, ${door}`, 400, invalid, without, door);
   const large = accept(bench, like({ label: "x".repeat(65_536) }))("native");
   await compare.alone("an attempt, too large", "native", large, "front", 413);
+  // The other side begins an attempt with it that never ends, so it is sent something else that is refused.
+  const unkept = like({ label: "a\u0000" });
+  const refusedToo = { ...unkept, body: () => ({ ...unkept.body("typescript"), label: 7 }) };
+  for (const [side, one] of [
+    ["native", unkept],
+    ["typescript", refusedToo],
+  ] as const) {
+    const { text } = await compare.alone("a name that no table holds", side, accept(bench, one)(side), "front", 400);
+    compare.note("a name that no table holds", text.includes(invalid) ? null : `says otherwise on ${side}`);
+  }
 
   // Whoever has no good link learns nothing else.
   const until = inEvents(-day);
