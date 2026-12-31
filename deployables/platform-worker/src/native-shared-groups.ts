@@ -897,6 +897,32 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-seller-metrics-support-source-projection",
     sourceContextName: "platform-operations",
   }),
+  "metrics-disputes": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-seller-metrics-payment-dispute-source-projection",
+    sourceContextName: "payments",
+  }),
+  // What Payments reports of a dispute, as each context that holds an order for it keeps it.
+  "dispute-holds": Object.freeze({
+    targetContextName: "fulfillment",
+    projectionName: "fulfillment-payment-dispute-source-projection",
+    sourceContextName: "payments",
+  }),
+  "dispute-orders": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-order-payment-dispute-projection",
+    sourceContextName: "payments",
+  }),
+  "dispute-support": Object.freeze({
+    targetContextName: "platform-operations",
+    projectionName: "support-payment-dispute-source-projection",
+    sourceContextName: "payments",
+  }),
+  "notice-disputes": Object.freeze({
+    targetContextName: "notifications",
+    projectionName: "notifications-payment-dispute-outbox-projection",
+    sourceContextName: "payments",
+  }),
   "offer-payment": Object.freeze({
     targetContextName: "marketplace",
     projectionName: "marketplace.offer-payment-authorization-projection",

@@ -187,9 +187,13 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
   /**
    * Decides every line command against one evolving in-memory cart state per
    * stream. Nothing is appended here: a command that refuses leaves no event,
-   * and the next command sees the state the earlier commands produced.
+   * and the next command sees the state the earlier commands produced. Commands
+   * in `refused` are refused with the error named there and are not tried.
    */
-  async function decideBatch(request: CheckoutCartAttemptRequest) {
+  async function decideBatch(
+    request: CheckoutCartAttemptRequest,
+    refused: ReadonlyMap<number, CheckoutDomainError> = new Map(),
+  ) {
     const streams = new Map<string, LoadedCartStream>();
     const load = async (ownerKey: string) => {
       const existing = streams.get(ownerKey);
@@ -217,11 +221,14 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
     const own = await load(request.ownerKey);
     let claimedOwnerKeys: readonly string[] | null = null;
     const outcomes: Array<Omit<CheckoutCartLineOutcome, "version"> & { streams: LoadedCartStream[] }> = [];
+    const refusals = new Map<number, CheckoutDomainError>();
 
     for (const [index, command] of request.commands.entries()) {
       const name: CheckoutCartLineCommandName = command.type;
       commandCheckpoints = new Map();
       try {
+        const refusal = refused.get(index);
+        if (refusal) throw refusal;
         switch (command.type) {
           case "add": {
             const catalogItem = await getCatalogItemSnapshot(command.catalogItemId);
@@ -403,6 +410,7 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
           stream.state = checkpoint.state;
           stream.events.length = checkpoint.eventCount;
         }
+        refusals.set(index, error);
         outcomes.push({
           index,
           command: name,
@@ -420,9 +428,34 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
       ...outcome,
       version: touched[0] ? finalVersion(touched[0]) : 0,
     }));
-    return { streams: [...streams.values()], vector };
+    return { streams: [...streams.values()], vector, refusals };
   }
 
+  /**
+   * Quantity and fulfillment commands about one line are one change: when one
+   * is refused, the others are refused with it, and the batch is decided again
+   * without them so that nothing else rests on them.
+   */
+  async function decideWholeLines(request: CheckoutCartAttemptRequest) {
+    const changes = [...request.commands.entries()].flatMap(([index, command]) =>
+      command.type === "quantity" || command.type === "fulfillment" ? [{ index, lineId: command.lineId }] : [],
+    );
+    let refused = new Map<number, CheckoutDomainError>();
+    for (;;) {
+      const decided = await decideBatch(request, refused);
+      const firstOfLine = new Map<CartLineId, CheckoutDomainError>();
+      for (const { index, lineId } of changes) {
+        const refusal = decided.refusals.get(index);
+        if (refusal && !firstOfLine.has(lineId)) firstOfLine.set(lineId, refusal);
+      }
+      refused = new Map();
+      for (const { index, lineId } of changes) {
+        const refusal = decided.refusals.get(index) ?? firstOfLine.get(lineId);
+        if (refusal) refused.set(index, refusal);
+      }
+      if ([...refused.keys()].every((index) => decided.refusals.has(index))) return decided;
+    }
+  }
   function baseResult(request: CheckoutCartAttemptRequest, fingerprint: string) {
     return {
       schemaVersion: 1 as const,
@@ -504,7 +537,7 @@ export function createCheckoutCartAttemptExecutor(deps: CheckoutCartAttemptDeps)
     }
 
     for (let decision = 0; decision <= CHECKOUT_CART_ATTEMPT_MAX_REDECISIONS; decision += 1) {
-      const decided = await decideBatch(request);
+      const decided = await decideWholeLines(request);
       const result: CheckoutCommandAttemptResult = {
         ...baseResult(request, fingerprint),
         ownerStatus: "committed",

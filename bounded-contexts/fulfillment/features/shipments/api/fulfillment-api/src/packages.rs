@@ -3,13 +3,14 @@
 
 use crate::{
     Row,
+    batches::{Confirmation, PREFIX, Torn, batch_id, label_key, void_key},
     package::{
         Bought, DISPATCHED, Fault, GONE, Label, Moment, PACKED, Package, Packing, RETRY_QUEUED,
         Refused, Why,
     },
     pick_list::{self, HELD_AT_ONCE, HISTORIES, SENT, by_stream, record_stream},
     pick_sources::safe,
-    recovery::{HISTORY, has_gap, hex, payload, said},
+    recovery::{HISTORY, has_gap, payload, said},
     setup::acting_for,
     text,
 };
@@ -28,7 +29,7 @@ use std::{
 };
 
 /// The seller's records among these, and which of them were at most labelled and sent off.
-const RECORDS: &str = "\
+pub const RECORDS: &str = "\
 SELECT channel_fulfillment_record_id AS id, tenant_id, NOT EXISTS (
     SELECT 1 FROM event_store_events AS event
     WHERE event.stream_id = 'fulfillment.channel-fulfillment-record-' || channel_fulfillment_record_id
@@ -115,11 +116,6 @@ WHERE tenant_id = $1
   AND request_json->>'replaces' = $4
 LIMIT 1";
 
-const CONFIRMED: &str = "fulfillment.channel-postage-batch.confirmed";
-const CONFIRMED_IN_PARTS: &str = "fulfillment.channel-postage-batch.confirmed-in-parts";
-const CONFIRMED_PART: &str = "fulfillment.channel-postage-batch.confirmed-part";
-const CONFIRMED_ANOTHER: &str = "fulfillment.channel-postage-batch.confirmed-another";
-
 /// `maxPostageOrders`
 const MOST_PACKAGES: usize = 500;
 /// How many packages are sent off at once.
@@ -173,6 +169,15 @@ impl From<Failed> for Stop {
 impl From<DbError> for Stop {
     fn from(why: DbError) -> Self {
         Self::Failed(why.into())
+    }
+}
+
+impl From<Torn> for Stop {
+    fn from(why: Torn) -> Self {
+        match why {
+            Torn::Incomplete => Self::Refused(INCOMPLETE),
+            Torn::Unread(why) => Self::Failed(why),
+        }
     }
 }
 
@@ -255,69 +260,23 @@ struct Batch {
     packages: Vec<Planned>,
 }
 
-/// The batch its events confirm: `readConfirmation` and `joinedConfirmation`. None where it is not this
-/// seller's.
+/// The batch its events confirm. None where it is not this seller's.
 fn batch(events: &[Row], context: &Context) -> Result<Option<Batch>, Stop> {
-    let is = |event: &Row, kinds: &[&str]| {
-        said(event, "event_type").is_ok_and(|kind| kinds.contains(&kind))
-    };
-    let begins = [CONFIRMED, CONFIRMED_IN_PARTS, CONFIRMED_ANOTHER];
-    let Some(first) = events.iter().find(|event| is(event, &begins)) else {
+    let Some(confirmation) = Confirmation::read(events, context)? else {
         return Ok(None);
     };
-    let is_own = text(first, "for_account_id")? == context.for_account_id
-        && text(first, "tenant_id")? == context.tenant_id;
-    if !is_own {
-        return Ok(None);
-    }
-    let head = payload(first);
-    let parts = events.iter().filter(|event| is(event, &[CONFIRMED_PART]));
-    let parts = parts.map(payload);
-    let parts = parts.filter(|part| part["batch"] == head["batch"]);
-    let mut parts: Vec<_> = parts.map(|part| (safe(&part["part"]), part)).collect();
-    parts.sort_by_key(|(at, _)| *at);
-    let announced = head.get("parts");
-    let count = if is(first, &[CONFIRMED_IN_PARTS]) {
-        announced.and_then(safe)
-    } else {
-        announced.is_none().then_some(1)
-    };
-    let is_whole = count == Some(parts.len() as i64 + 1)
-        && (1..).zip(&parts).all(|(at, (part, _))| *part == Some(at));
-    if !is_whole {
-        return Err(INCOMPLETE.into());
-    }
-    let mut whole = Batch::default();
-    for part in std::iter::once(head).chain(parts.into_iter().map(|(_, part)| part)) {
-        for record in part["recordIds"].as_array().ok_or_else(unread)? {
-            let record = record.as_str().ok_or_else(unread)?;
-            whole.records.push(record.to_owned());
-        }
-        for package in part["packages"].as_array().ok_or_else(unread)? {
-            let package = Planned::read(package).ok_or_else(unread)?;
-            whole.packages.push(package);
-        }
-    }
-    Ok(Some(whole))
+    let records = confirmation.list("recordIds")?.into_iter();
+    let records: Option<Vec<String>> = records.map(|id| id.as_str().map(str::to_owned)).collect();
+    let packages = confirmation.list("packages")?.into_iter();
+    let packages: Option<Vec<Planned>> = packages.map(Planned::read).collect();
+    Ok(Some(Batch {
+        records: records.ok_or_else(unread)?,
+        packages: packages.ok_or_else(unread)?,
+    }))
 }
 
-/// `postageBatchId`
-fn batch_id(seller: &str, attempt: &str) -> String {
-    let digest = hex(format!("channel-postage-batch/v1\n{seller}\n{attempt}"));
-    format!("cpb_{digest}")
-}
-
-/// `packageKeyDigest`
-fn label_key(batch: &str, record: &str) -> String {
-    hex(format!("channel-postage-package/v1\n{batch}\n{record}"))
-}
-
-fn package_stream(id: &str) -> String {
+pub fn package_stream(id: &str) -> String {
     format!("fulfillment.channel-package-{id}")
-}
-/// `channelLabelVoidDigest`
-fn void_key(purchase: &str) -> String {
-    hex(format!("channel-postage-void/v1\n{purchase}"))
 }
 
 /// A label that was bought.
@@ -379,7 +338,7 @@ enum Sent {
     },
 }
 
-fn texts<'a>(texts: &'a &[&str]) -> Param<'a> {
+pub(crate) fn texts<'a>(texts: &'a &[&str]) -> Param<'a> {
     (texts, Type::TEXT_ARRAY)
 }
 
@@ -392,7 +351,7 @@ fn named(rows: Vec<store::Row>) -> Result<Vec<Row>, Failed> {
 
 /// What `make` reads from the rows of one statement. They count towards what the host's requests may
 /// hold until then and no longer, because a batch may be read more than once.
-async fn read<T, E: From<Failed> + From<DbError>>(
+pub(crate) async fn read<T, E: From<Failed> + From<DbError>>(
     db: &Pool,
     sql: &str,
     params: &[Param<'_>],
@@ -417,7 +376,7 @@ impl Work<'_> {
     async fn load(&self, ids: &[&str]) -> Result<HashMap<String, Loaded>, Stop> {
         let (db, seller) = (self.db, self.context.for_account_id.as_str());
         let name = batch_id(seller, self.attempt);
-        let stream = format!("fulfillment.channel-postage-batch-{name}");
+        let stream = format!("{PREFIX}{name}");
         let of: [Param<'_>; 1] = [(&stream, Type::TEXT)];
         let batch = read(db, HISTORY, &of, |events| {
             if has_gap(&events) {
@@ -787,7 +746,7 @@ fn recorded(kind: &'static str, payload: Value) -> NewEvent {
 }
 
 /// The id of an attempt, written as `crypto.randomUUID` writes one.
-fn uuid<'a>(fields: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+pub(crate) fn uuid<'a>(fields: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     let is_uuid = |text: &&str| {
         text.len() == 36
             && text.bytes().enumerate().all(|(at, byte)| match at {
@@ -964,6 +923,7 @@ async fn ship(work: &Work<'_>, ids: &[&str]) -> Result<Answer, Failed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::batches::{CONFIRMED, CONFIRMED_IN_PARTS, CONFIRMED_PART};
 
     const ATTEMPT: &str = "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f";
 

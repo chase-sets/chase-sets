@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
     list_confirmation, list_lines, list_review, offer_match, payments, readiness, routes,
-    sell_list, session_cancel, session_change, session_preview, session_start, session_state,
-    sessions, support,
+    sell_list, session_address, session_cancel, session_change, session_preview, session_start,
+    session_state, sessions, support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -20,6 +20,7 @@ const SESSION_ROUTES: &str = include_str!("../../route.ts");
 const SESSION_RUNTIME: &str = include_str!("../../runtime.ts");
 const SESSION_READ: &str = include_str!("../../session-read.ts");
 const SESSION_ENTRY: &str = include_str!("../../session-entry.ts");
+const SESSION_ADDRESS: &str = include_str!("../../address-verification.ts");
 const SESSION_DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const SESSION_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const PREVIEW: &str = include_str!("../../../domain/fulfillment-preview.ts");
@@ -559,13 +560,13 @@ fn the_typescript_is_the_one_this_follows() {
             CART_ATTEMPTS,
             "async function decideBatch(",
             "\n  function baseResult(",
-            0xdbbe_6823_81e8_62ce,
+            0xba3b_ce24_9185_e5e3,
         ),
         (
             CART_ATTEMPTS,
             "function appendAll(",
             "\n  /**\n   * The owner lookup",
-            0x14cb_d249_6a65_8b97,
+            0x2025_eebe_b21a_83eb,
         ),
         (
             HISTORY,
@@ -1034,6 +1035,48 @@ fn the_typescript_is_the_one_this_follows() {
             "function parseShippingAddress(",
             "\nfunction parseAddressVerificationDecision(",
             0xbbaa_52d6_a24c_61c6,
+        ),
+        (
+            SESSION_ROUTES,
+            "function parseAddressVerificationDecision(",
+            "\nfunction normalizePreviewShippingOption(",
+            0x1fe9_619f_b2e8_0fbd,
+        ),
+        (
+            SESSION_ROUTES,
+            "  app.post(\"/checkout-sessions/:sessionId/shipping-address\",",
+            "\n  });\n",
+            0x26e0_dbdb_e967_c32b,
+        ),
+        (
+            SESSION_RUNTIME,
+            "    setShippingAddress: async (params, context) => {",
+            "\n    },\n",
+            0x5536_34de_7a6e_0938,
+        ),
+        (
+            SESSION_ADDRESS,
+            "export type AddressVerificationDecision =",
+            "",
+            0x839f_5482_9175_c14b,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function normalizeShippingAddress(",
+            "\n}\n\nfunction normalizeAddressVerification(",
+            0x6ea5_65c9_da6f_48a5,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function normalizeAddressVerification(",
+            "\n}\n",
+            0x34fb_5f69_4823_d57f,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"SetShippingAddress\":",
+            "\n      ];\n",
+            0x3ac0_e695_1706_7c69,
         ),
         (
             SESSION_ROUTES,
@@ -1596,11 +1639,9 @@ const NOT_CHANGED_HERE: [&str; 4] = [
     "/api/marketplace/guest/sell-list/readiness",
 ];
 
-/// What asks a provider of addresses or of payments.
-const NOT_CHOSEN_HERE: [&str; 2] = [
-    "/api/marketplace/account/checkout-sessions/{sessionId}/confirm",
-    "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address",
-];
+/// What asks the payment provider.
+const NOT_CHOSEN_HERE: [&str; 1] =
+    ["/api/marketplace/account/checkout-sessions/{sessionId}/confirm"];
 
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
 /// them.
@@ -1799,6 +1840,10 @@ fn a_caller_reads_the_same_words() {
         "sessions.api.route.authentication.required",
         routes::SIGNED_OUT,
     );
+    said(
+        "sessions.api.route.address.standardization.suggested",
+        session_address::SUGGESTED,
+    );
     said("cart.api.route.forbidden", routes::FORBIDDEN);
     said("cart.api.route.request.failed", attempts::INVALID);
     for (key, told) in [
@@ -1907,6 +1952,10 @@ fn a_caller_reads_the_same_words() {
         (SESSION_DOMAIN, session_preview::OFFERED),
         (SESSION_DOMAIN, session_preview::MISMATCHED),
         (SESSION_ROUTES, session_preview::NO_REVISION),
+        (SESSION_ADDRESS, session_address::UNDELIVERABLE),
+        (SESSION_ADDRESS, session_address::NOT_DELIVERED),
+        (SESSION_DOMAIN, session_address::ORDERED),
+        (SESSION_DOMAIN, session_address::OFFERED),
         (SESSION_ROUTES, routes::OFFERS),
         (COMMON, session_change::NOT_OFFERED),
         (SESSION_DOMAIN, session_change::STANDARD_ALONE),

@@ -1,3 +1,4 @@
+use crate::disputes::{QUEUED_SQL, Report};
 use crate::message::{ENQUEUE_SQL, Message};
 use crate::support::{self, CASE_SQL, Case, RECORD_CASE_SQL};
 use crate::value::{Js, Stop};
@@ -5,13 +6,14 @@ use crate::{
     ATTENTION_DIGEST, ATTENTION_REQUESTED, CASE_OPENED, CASE_RESOLVED, CUSTOMER_FEEDBACK,
     CUSTOMER_FEEDBACK_ORDER, FOLLOW_UP_REQUESTED, FULFILLMENT, FULFILLMENT_ORDER, INVENTORY,
     INVENTORY_ORDER, MARKETPLACE, MARKETPLACE_ORDER, ORDERING, ORDERING_ORDER, PLATFORM_OPERATIONS,
-    PLATFORM_OPERATIONS_ORDER, PRICING, PRICING_ORDER, SETTLEMENT, SETTLEMENT_ORDER, messages,
-    operations,
+    PLATFORM_OPERATIONS_ORDER, PRICING, PRICING_ORDER, PROJECTION, REPLAY, SETTLEMENT,
+    SETTLEMENT_ORDER, disputes, messages, operations,
 };
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
-    BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
-    GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
+    Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error,
+    GroupApplied, GroupRecovered, GroupRecovery, MemberPass, Receipt, Recovered, Recovery, Request,
+    Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
     Fact, Replay,
@@ -195,13 +197,18 @@ async fn prepared(
     }
 }
 
-async fn enqueue(handler: &Handler<'_>, row: &Fact, messages: &[Message]) -> Result<(), Error> {
+async fn enqueue(
+    handler: &Handler<'_>,
+    projection: &str,
+    row: &Fact,
+    messages: &[Message],
+) -> Result<(), Error> {
     if messages.is_empty() {
         return Ok(());
     }
     let statement = prepared(handler, ENQUEUE_SQL, &ENQUEUE_PARAMS).await?;
     for message in messages {
-        for values in message.enqueues(row, &now()) {
+        for values in message.enqueues(row, projection, &now()) {
             let binds = values.each_ref().map(|value| TextBind(Some(value)));
             let params = binds.each_ref().map(|bind| bind as &(dyn ToSql + Sync));
             handler.execute(&statement, &params).await?;
@@ -245,18 +252,18 @@ async fn apply_case(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
             let binds = case.each_ref().map(|value| TextBind(value.as_deref()));
             let params = binds.each_ref().map(|bind| bind as &(dyn ToSql + Sync));
             handler.execute(&statement, &params).await?;
-            enqueue(handler, row, &messages).await
+            enqueue(handler, PROJECTION, row, &messages).await
         }
         CASE_RESOLVED => {
             let messages = support::resolved(row).map_err(stopped)?;
-            enqueue(handler, row, &messages).await
+            enqueue(handler, PROJECTION, row, &messages).await
         }
         _ => {
             let Some(case) = stored_case(handler, row).await? else {
                 return Ok(());
             };
             let messages = support::followed(row, &case).map_err(stopped)?;
-            enqueue(handler, row, &messages).await
+            enqueue(handler, PROJECTION, row, &messages).await
         }
     }
 }
@@ -273,7 +280,62 @@ async fn apply(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
         }
         _ => messages(row).map_err(stopped)?,
     };
-    enqueue(handler, row, &messages).await
+    enqueue(handler, PROJECTION, row, &messages).await
+}
+
+/// Whether a notification under one of these keys was queued before.
+async fn is_queued(handler: &Handler<'_>, keys: &Vec<String>) -> Result<bool, Error> {
+    let statement = prepared(handler, QUEUED_SQL, &[Type::TEXT_ARRAY]).await?;
+    let rows = handler.query(&statement, &[keys]).await?;
+    let row = rows.first().ok_or(Error::State)?;
+    row.try_get(0).map_err(|_| Error::State)
+}
+
+/// What Payments reports of a dispute, told to the seller of each order whose later
+/// news is not queued yet.
+struct PaymentDisputes;
+impl Projection for PaymentDisputes {
+    const REPLAY: Replay = REPLAY;
+    const ORDER: u32 = disputes::ORDER;
+    // context.json: replay-only, owning no table. A replayed report upserts the same
+    // rows, keeping a sent one's message and schedule.
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        let report = Report::read(row).map_err(stopped)?;
+        for payout in report.payouts() {
+            let payout = payout.map_err(stopped)?;
+            let later = report.later(&payout);
+            if !later.is_empty() && is_queued(handler, &later).await? {
+                continue;
+            }
+            let message = report.message(&payout).map_err(stopped)?;
+            enqueue(handler, REPLAY.projection, row, &[message]).await?;
+        }
+        Ok(())
+    }
+}
+
+/// One pass of the payment dispute group, as the next functions are for its recovery
+/// and its retry (see the shared runner's functions of the same names).
+pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
+    postgres::run_once(PaymentDisputes, endpoints, owner).await
+}
+pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<Applied>, Error> {
+    postgres::run_fenced(PaymentDisputes, endpoints, owner).await
+}
+pub async fn recover_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    request: Request,
+) -> Result<Option<Recovered>, Error> {
+    postgres::recover_fenced(PaymentDisputes, endpoints, owner, request).await
+}
+pub async fn retry_fenced(
+    endpoints: Endpoints<'_>,
+    owner: &str,
+    stream: &str,
+) -> Result<Option<Retried>, Error> {
+    postgres::retry_fenced(PaymentDisputes, endpoints, owner, stream).await
 }
 
 macro_rules! members {
