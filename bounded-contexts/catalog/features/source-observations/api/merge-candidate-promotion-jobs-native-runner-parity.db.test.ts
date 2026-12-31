@@ -385,6 +385,16 @@ it.skipIf(!config)(
           [doubled],
         );
         await both("d-twins", twins);
+        // Nothing is looked for while an index is missing that the search goes by.
+        const INDEX = "catalog_promotion_item_reference_v1_idx";
+        const indexed = (db: typeof native) => all(db, "SELECT pg_get_indexdef($1::regclass) AS made", [INDEX]);
+        const definitions = [await indexed(native), await indexed(inc)];
+        await scene("unindexed");
+        await matched("unindexed", [await pokemon("obs_unindexed", "44")]);
+        const unindexed = await submit();
+        for (const db of [native, inc]) await db.query(`DROP INDEX ${INDEX}`);
+        await both("d-unindexed", unindexed);
+        for (const [i, db] of [native, inc].entries()) await db.query(String(definitions[i]![0]!.made));
         console.info("d: candidates that cannot be promoted");
 
         const deaths = {
@@ -1567,6 +1577,8 @@ const RECEIPTS: readonly string[] = [
   "d-nameless-says=nameless: failed promotion-plan-blocked:missing-field-value promotion-plan-blocked:missing-field-value: Catalog Merge Candidate promotion requires proposed fact 'name'.",
   "d-twins=ran 2 2 2 0 | processed 2",
   "d-twins-says=second: promoted refresh; third: failed promotion-plan-blocked:ambiguous-duplicate-candidates promotion-plan-blocked:ambiguous-duplicate-candidates: cat_source_4d85261dec0c489d596ffde6c2782588037c1f84bb91f0d10a4a6ebe9ba19fa9, itm_twin",
+  "d-unindexed=ran 1 1 1 0 | processed 1",
+  "d-unindexed-says=unindexed: failed unexpected-promotion-error promotion-target-access-paths-unavailable:index-missing:catalog_promotion_item_reference_v1_idx",
   "e-create-a=ran 1 1 1 0 | processed 1",
   "e-create-a-says=interrupted: promoted create",
   "e-create-b=ran 1 1 1 0 | processed 1",
