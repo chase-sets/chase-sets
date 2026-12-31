@@ -5,7 +5,6 @@ import {
   askedFor,
   begins,
   delivery,
-  everywhere,
   factsOf,
   hears,
   namesOf,
@@ -190,19 +189,20 @@ export async function intents(bench: Bench) {
     );
   }
 
-  // Stripe is asked before the payment is locked. By then it can have another session than the one that was asked for.
+  // Stripe is asked before the payment is locked. By then it can have a session that nobody could ask for.
   const lock = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
-  for (const [name, status, outcome, later] of [
-    ["has the same session", 200, "taken", (n: number) => namesOf(n).session],
-    ["got another session", 400, "handler-failure", (n: number) => `cs_later_parity_${n}`],
-  ] as const satisfies readonly (readonly [string, number, Outcome, (n: number) => string])[]) {
+  for (const [name, status, outcome, known] of [
+    ["has the same session", 200, "taken", 2],
+    ["got its session", 400, "handler-failure", 1],
+  ] as const satisfies readonly (readonly [string, number, Outcome, number])[]) {
     n += 1;
     const own = namesOf(n);
     const what = `a dispute: the payment ${name} once it is locked`;
-    const { page: known, events } = before(own.session)(n);
-    await begins(bench, n, { page: known, events: events.slice(0, -1) });
+    const { events } = before(own.session)(n);
+    await begins(bench, n, { page: null, events: events.slice(0, known) });
     await align(bench, "payments");
-    stripeOf(bench).answers([askedFor(n), sessionOf(n)]);
+    const both = [askedFor(n), sessionOf(n)];
+    stripeOf(bench).answers(both.slice(0, known));
     const report = disputed(n);
     const { native } = await blocking(
       bench,
@@ -210,17 +210,7 @@ export async function intents(bench: Bench) {
       async (release) => {
         const answer = bench.compare.same(what, status, delivery(report));
         await waiting(bench, "payments");
-        await tell(
-          bench,
-          `payments.payment-${own.payment}`,
-          [factsOf(n).attached(inSession(later(n))), factsOf(n).captured()],
-          "payments",
-        );
-        await everywhere(
-          bench,
-          "UPDATE payments_payment_pages SET processor_payment_reference = $2 WHERE payment_id = $1",
-          [own.payment, later(n)],
-        );
+        await tell(bench, `payments.payment-${own.payment}`, events.slice(known), "payments");
         await release();
         return answer;
       },
@@ -228,10 +218,10 @@ export async function intents(bench: Bench) {
     );
     const is = outcomeOf(native.text);
     bench.compare.note(what, is === outcome ? null : `is ${is}, not ${outcome}`);
-    bench.compare.note(what, stripeOf(bench).difference(2));
+    bench.compare.note(what, stripeOf(bench).difference(known));
     await stored(bench, what, n);
     const again = outcome === "taken" ? ("inbox-conflict" as const) : ("taken" as const);
-    const asked = outcome === "taken" ? [] : [askedFor(n), sessionOf(n, { id: later(n) })];
+    const asked = outcome === "taken" ? [] : both;
     await hears(bench, `${what}, again`, n, report, again, asked);
   }
 

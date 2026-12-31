@@ -1229,7 +1229,13 @@ fn the_typescript_is_the_one_this_follows() {
             STRIPE,
             "    async createSetupSession(",
             "\n    },\n",
-            0x4b3c_35ad_966e_6b73,
+            0xba25_b02e_8b6a_96d8,
+        ),
+        (
+            STRIPE,
+            "const savedMethods = {",
+            "\n};\n",
+            0x8435_578c_e054_818d,
         ),
         (
             STRIPE,

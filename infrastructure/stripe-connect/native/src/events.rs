@@ -5,7 +5,7 @@ use super::{
     Error, Stripe,
     methods::{self, Method},
     payments::{Kind, Liability, Returned, liability, reference, returned, text, three_d_secure},
-    read_within, trim,
+    read_within, take, trim,
 };
 use serde_json::Value;
 
@@ -522,7 +522,7 @@ impl Stripe {
             }
             let mut page = read_within(LARGEST_DISPUTE_PAGE, reply).await?;
             let (Some(is_more), Value::Array(told)) =
-                (page["has_more"].as_bool(), page["data"].take())
+                (page["has_more"].as_bool(), take(&mut page, "data"))
             else {
                 return Err(Error::Unreadable);
             };

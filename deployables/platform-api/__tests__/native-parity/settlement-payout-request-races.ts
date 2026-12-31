@@ -318,7 +318,10 @@ export async function races(bench: Bench) {
   );
   const done = answers.filter(({ status }) => status === 201).map((answer) => answer.json<Told>());
   const all = await payouts(bench, "native");
-  compare.note(many, all.length === done.length ? null : `${done.length} answers for ${all.length} payouts`);
+  // With this many at once a payout that failed may lose every turn at being closed. A later check closes it.
+  const lost = answers.filter(({ status, text }) => status === 400 && text.includes("Expected stream version"));
+  const isEach = done.length <= all.length && all.length <= done.length + lost.length;
+  compare.note(many, isEach ? null : `${done.length} answers for ${all.length} payouts, and ${lost.length} lost`);
   const sent = done.filter(({ status }) => status === "in-transit").map((payout) => payout.id);
   compare.note(many, sent.length > 0 && sent.length <= 5 ? null : `${sent.length} were sent`);
   once(many, sent.length);

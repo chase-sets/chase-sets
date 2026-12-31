@@ -244,6 +244,12 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             domain,
+            "    case \"AutoUnlistListing\": {",
+            "    case \"OperatorUnlistListing\": {",
+            0x0074_6483_1f63_64b4,
+        ),
+        (
+            domain,
             "    case \"OperatorUnlistListing\": {",
             "    case \"WithdrawListing\":",
             0x1fbe_5590_8930_b04f,
@@ -411,6 +417,63 @@ fn a_listing_off_sale_or_already_removed_for_this_action_is_left_alone() {
     ] {
         assert_eq!(over(&listed(after)), Ok(None));
     }
+}
+
+#[test]
+fn enough_reports_remove_a_listing_once() {
+    let reported = Reported {
+        report: RPT,
+        at: AT,
+        count: 3,
+        threshold: 2,
+    };
+    let over = |after, reported| unlist(&fold(&listed(after)).unwrap(), reported, LEA);
+    let removed = over(vec![], reported).unwrap().unwrap();
+    assert_eq!(removed.kind, AUTO_UNLISTED);
+    let record = json!({
+        "listingEnforcementActionId": LEA,
+        "source": "automatic-report-threshold",
+        "sourceActionId": RPT,
+    });
+    let same = by_reports(json!({ "threshold": 2 }), record);
+    assert_eq!(removed.payload, same.payload);
+    // It is not removed for the same report again, nor off sale.
+    let again = vec![
+        by_reports(json!({}), json!({})),
+        event("published", json!({})),
+    ];
+    assert_eq!(over(again, reported), Ok(None));
+    assert_eq!(over(vec![event("paused", json!({}))], reported), Ok(None));
+    for refused in [
+        Reported {
+            count: 1,
+            ..reported
+        },
+        Reported {
+            report: "rpt_1",
+            ..reported
+        },
+        Reported {
+            at: "yesterday",
+            ..reported
+        },
+    ] {
+        assert_eq!(over(vec![], refused), Err(Stop::Poison));
+    }
+}
+
+#[test]
+fn a_listing_is_on_sale_since_it_last_went_on_sale() {
+    let on_sale = |after| fold(&listed(after)).unwrap().activated;
+    assert_eq!(on_sale(vec![]), Some(1));
+    // Publishing one that is on sale changes nothing.
+    assert_eq!(on_sale(vec![event("published", json!({}))]), Some(1));
+    let back = vec![
+        event("paused", json!({})),
+        event("channel-activated", json!({})),
+    ];
+    assert_eq!(on_sale(back), Some(3));
+    assert_eq!(fold(&[created(json!({}))]).unwrap().activated, None);
 }
 
 #[test]

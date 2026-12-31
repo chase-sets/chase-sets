@@ -169,7 +169,7 @@ export async function refusals(bench: Bench) {
     ["no refund", 404, "%20"],
     ["another kind of name", 404, "pay_1"],
     ["what is no name", 404, "%F0%9F%90%89"],
-    ["a name with blanks around it", 200, `%20${refundOf(n)}%09`],
+    ["a name with blanks around it", 200, `%20${refundOf(n)}%C2%A0`],
   ] as const)
     await compare.same(`resuming ${name}`, status, resuming(bench, n, why, one));
   compare.note("what was refused", stripe.difference(0));

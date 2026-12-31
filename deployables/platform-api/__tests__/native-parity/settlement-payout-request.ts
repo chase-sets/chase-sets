@@ -5,7 +5,7 @@ import type { Ask } from "./compare";
 import type { Side } from "./databases";
 import { ready } from "./settlement-changes";
 import { failed, payout } from "./settlement-fixtures";
-import { refusal, whole, words } from "./settlement-preview";
+import { recorded, refusal, whole, words } from "./settlement-preview";
 import { balance, plenty, settlementAtStripe, stripeOf, usd } from "./settlement-stripe";
 import { tellWallet, walletOf, type WalletEvent } from "./settlement-wallets";
 import { add, everywhere, type Row } from "./settlement-webhook";
@@ -59,6 +59,8 @@ type Known = Readonly<{
   readiness?: Row;
   /** What the wallet's own stream says. It has 500 dollars unless it is said. */
   events?: readonly WalletEvent[];
+  /** The bank account in the setup's own stream, which is empty unless it is said. */
+  before?: string;
 }>;
 
 /** The seller has this wallet and this setup, and never asked for a payout. */
@@ -104,6 +106,8 @@ export async function has(bench: Bench, known: Known = {}) {
   });
   const events = known.events ?? earned("500.00");
   if (events.length > 0) await tellWallet(bench, account, events);
+  if (known.before)
+    await recorded(bench, { ...ready, account_id: account, payout_destination_fingerprint: known.before });
 }
 
 /** Both sides have stored the same of the seller, but for the words of a request that failed. */
@@ -299,7 +303,8 @@ export async function refused(bench: Bench) {
     { body: { ...theirs, metadata: { chase_sets_account_id: "acc_else" } } },
   ]);
   await no("a look that finds it unfinished", old, [{ body: { ...theirs, payouts_enabled: false } }]);
-  await no("a look that finds another bank account", old, [{ body: theirs }]);
+  // Where payouts went before is what the seller's own stream says.
+  await no("a look that finds another bank account", { ...old, before: "ba_0" }, [{ body: theirs }]);
   const bankAccount = "ba_1:bank_account:US:usd:6789:new";
   await has(bench, { readiness: { ...old.readiness, payout_destination_fingerprint: bankAccount } });
   await does(bench, "a look that finds all well", 201, pays(bench), [{ body: theirs }, ...allWell], "in-transit");

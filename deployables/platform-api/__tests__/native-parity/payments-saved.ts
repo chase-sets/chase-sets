@@ -280,10 +280,21 @@ export async function removals(bench: Bench) {
   await both("one that is not there since", 503, removing(bench, saved(gone), n));
 }
 
+/** Methods are listed by when they were last changed, so from here on no two of them change in one millisecond. */
+const inTurn = (bench: Bench) =>
+  everywhere(
+    bench,
+    `CREATE OR REPLACE FUNCTION parity_in_turn() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN PERFORM pg_sleep(0.002); RETURN NEW; END $$;
+      CREATE OR REPLACE TRIGGER parity_in_turn BEFORE INSERT OR UPDATE ON payments_saved_checkout_instruments
+        FOR EACH ROW EXECUTE FUNCTION parity_in_turn()`,
+  );
+
 /** How an account's methods stand is asked for all of them, and what was answered is stored. */
 export async function refreshes(bench: Bench) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
+  await inTurn(bench);
   const forget = () => everywhere(bench, "DELETE FROM payments_saved_checkout_instruments");
   /** `asked` is how many of them Stripe is asked for, and `says` what it says of some of them. */
   const refresh = async (name: string, status: number, asked: number, says: Readonly<Record<number, Reply>> = {}) => {

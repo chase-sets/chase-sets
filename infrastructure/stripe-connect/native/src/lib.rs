@@ -252,6 +252,11 @@ async fn whole(reply: Response) -> Result<Value, Error> {
     Ok(read(reply).await?)
 }
 
+/// The field out of a reply that may be anything.
+fn take(from: &mut Value, field: &str) -> Value {
+    from.get_mut(field).map_or(Value::Null, Value::take)
+}
+
 /// `whole`, which also tells a reply that came too late from a lost connection.
 async fn read(reply: Response) -> Result<Value, Fault> {
     read_within(LARGEST_REPLY, reply).await

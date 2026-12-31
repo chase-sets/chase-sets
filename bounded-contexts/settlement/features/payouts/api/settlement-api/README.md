@@ -1,6 +1,6 @@
 # Settlement API
 
-Twenty-nine reads of wallets, payouts and payout setup under `/api/settlement`, what a payout would
+Thirty reads of wallets, payouts and payout setup under `/api/settlement`, what a payout would
 cost, how a seller's payout account is set up, the two policies behind them with four changes, the five
 requests that adjust a wallet, seven more
 things operators do about wallets and payouts, and what Stripe reports by itself, for the

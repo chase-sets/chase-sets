@@ -1,7 +1,7 @@
 //! What `createStripePaymentProcessorGateway` asks Stripe about a payment and a saved
 //! payment method, and how it has Stripe end one. Nothing is asked twice: what came of a
 //! request whose answer did not come is the caller's to look up.
-use super::{Error, LIMIT, Stripe, creation::is_intent, refunds::request_id, trim, whole};
+use super::{Error, LIMIT, Stripe, creation::is_intent, refunds::request_id, take, trim, whole};
 use reqwest::{
     RequestBuilder, Url,
     header::{CONTENT_LENGTH, CONTENT_TYPE},
@@ -343,7 +343,7 @@ impl Stripe {
             let evidence = request_id(reply.headers());
             let mut page = whole(reply).await?;
             let (Some(more), Value::Array(things)) =
-                (page["has_more"].as_bool(), page["data"].take())
+                (page["has_more"].as_bool(), take(&mut page, "data"))
             else {
                 return Err(Error::Unreadable);
             };

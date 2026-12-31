@@ -11,6 +11,8 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as checkoutModule } from "../../../../index";
 import { buildCheckoutPaymentSummaryProjectionHandlers } from "./payment-summary-projection";
+import { getCheckoutPaymentSummary } from "./payment-summary-queries";
+import { checkoutPaymentSummarySchemaMigrations } from "./payment-summary-schema";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl && process.env.CI)
@@ -19,7 +21,7 @@ const describeDb = databaseUrl ? describe : describe.skip;
 
 // The summary stores amount as text, so the refund status comparison must run on real Postgres:
 // a text = numeric comparison has no operator and used to throw on every refund (#12899).
-describeDb("Checkout payment summary refunds on Postgres", () => {
+describeDb("Checkout payment summary on Postgres", () => {
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
@@ -48,7 +50,7 @@ describeDb("Checkout payment summary refunds on Postgres", () => {
     });
   }
 
-  async function created(paymentId: string, amount: string) {
+  async function created(paymentId: string, amount: string, change: Record<string, unknown> = {}) {
     const handlers = buildCheckoutPaymentSummaryProjectionHandlers(pool);
     await handlers["payments.payment-created"]!(
       event(paymentId, "payments.payment-created", 1, {
@@ -59,6 +61,7 @@ describeDb("Checkout payment summary refunds on Postgres", () => {
         currencyCode: "usd",
         processorClientSecret: null,
         createdAt: "2026-12-18T00:01:00.000Z",
+        ...change,
       }),
     );
   }
@@ -106,5 +109,45 @@ describeDb("Checkout payment summary refunds on Postgres", () => {
 
     await refunded("pay_3", 2, "2.00", "2.00");
     expect(await summary("pay_3")).toMatchObject({ status: "refunded", last_stream_version: 3 });
+  });
+
+  it("returns the checkout fee the payment stored, to a signed-in buyer and a guest alike", async () => {
+    for (const [paymentId, buyerAccountId] of [
+      ["pay_4", "acc_buyer"],
+      ["pay_5", "acc_guest"],
+    ] as const) {
+      await created(paymentId, "20.80", { buyerAccountId, marketplaceCheckoutFeeAmount: "0.11" });
+      await refunded(paymentId, 2, "5.00", "5.00");
+      expect(await getCheckoutPaymentSummary(pool, paymentId, buyerAccountId)).toEqual({
+        payment_id: paymentId,
+        amount: "20.80",
+        currency_code: "usd",
+        marketplace_checkout_fee_amount: "0.11",
+        status: "partially-refunded",
+      });
+    }
+    expect(await getCheckoutPaymentSummary(pool, "pay_5", "acc_buyer")).toBeNull();
+  });
+
+  it("keeps a fee of zero apart from a fee it was not told", async () => {
+    await created("pay_6", "10.00", { marketplaceCheckoutFeeAmount: "0.00" });
+    await created("pay_7", "10.00");
+    expect(await getCheckoutPaymentSummary(pool, "pay_6", "acc_buyer")).toMatchObject({
+      marketplace_checkout_fee_amount: "0.00",
+    });
+    expect(await getCheckoutPaymentSummary(pool, "pay_7", "acc_buyer")).toMatchObject({
+      marketplace_checkout_fee_amount: null,
+    });
+  });
+
+  it("answers no fee for a payment that was mirrored before the fee was kept", async () => {
+    await created("pay_8", "10.00", { marketplaceCheckoutFeeAmount: "0.11" });
+    await pool.query("ALTER TABLE checkout_payment_summary_pages DROP COLUMN marketplace_checkout_fee_amount");
+    for (const { statements } of checkoutPaymentSummarySchemaMigrations)
+      for (const statement of statements) await pool.query(statement);
+    expect(await getCheckoutPaymentSummary(pool, "pay_8", "acc_buyer")).toMatchObject({
+      amount: "10.00",
+      marketplace_checkout_fee_amount: null,
+    });
   });
 });

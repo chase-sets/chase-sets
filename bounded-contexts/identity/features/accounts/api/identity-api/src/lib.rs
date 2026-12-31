@@ -33,6 +33,7 @@ mod routes;
 mod shapes;
 mod user_commands;
 mod users;
+mod wallet;
 
 pub use display::primary_email;
 pub use history::{Membership, membership};

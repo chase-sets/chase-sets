@@ -256,6 +256,7 @@ async fn a_list_that_cannot_be_understood_names_nobody() {
         (listed(json!([]), true), Ok(None)),
         (listed(json!([{ "id": " " }]), true), Ok(None)),
         (listed(json!([of(" ", "acc_1")]), false), Ok(None)),
+        (listed(json!([null]), false), Err(Error::Unreadable)),
         (reply("200 OK", "["), Err(Error::Unreadable)),
         (
             reply("429 Too Many Requests", "{}"),

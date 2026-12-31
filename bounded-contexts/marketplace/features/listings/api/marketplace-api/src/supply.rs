@@ -107,6 +107,21 @@ pub async fn single(db: &Pool, account: &str, item: &str) -> Result<Option<Row>,
     found.into_iter().next().map(told).transpose()
 }
 
+/// How many of an item no one holds, whoever's it is or only `account`'s. None where there is no such item.
+pub async fn left(db: &Pool, item: &str, account: Option<&str>) -> Result<Option<i64>, Failed> {
+    let sql = format!(
+        "SELECT {LEFT} AS available_quantity FROM marketplace_supply_items AS item \
+         INNER JOIN marketplace_supply_locations AS location \
+         ON location.storage_location_id = item.storage_location_id {HELD} \
+         WHERE item.item_id = $1 AND ($2::text IS NULL OR item.account_id = $2)"
+    );
+    let found = rows::all(db, &sql, &[Bind::Text(item), Bind::Maybe(account)]).await?;
+    let left = found
+        .first()
+        .map(|row| counted(Some(row), "available_quantity"));
+    left.transpose()
+}
+
 fn told(mut row: Row) -> Result<Row, Failed> {
     let kinds: &Kinds = &[
         ("selected_options", or_empty),

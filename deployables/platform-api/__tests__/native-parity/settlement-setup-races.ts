@@ -225,7 +225,8 @@ export async function overtaken(bench: Bench) {
   await case_("a form, and somebody is first", 201, begin, [1], 4, 4, 2);
   // The form is shown once, and the account is asked for again.
   await case_("a form, and somebody is first behind it", 201, begin, [3], 4, 4, 2);
-  await case_("a form, and somebody is always first behind it", 400, begin, [3, 4, 5, 6, 7], 7, 7, 0);
+  // What came with the form is old by then, so the account is asked for five more times.
+  await case_("a form, and somebody is always first behind it", 400, begin, [3, 4, 5, 6, 7, 8], 8, 8, 0);
   compare.note("forms", askedFor(bench, "/account_sessions").length === 1 ? null : "were asked for again");
   await bench.keepAccountsWith("v2");
   await gaps(bench);
