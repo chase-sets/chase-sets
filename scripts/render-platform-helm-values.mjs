@@ -497,6 +497,19 @@ export const doksStagingNativeProjectionGroups = [
   "order-webhook",
   "account-closure",
   "magic-link-email",
+  // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
+  // The coverage groups decide on what `payment-source` keeps.
+  "refund-basis",
+  "cancel-refund",
+  "support-refund",
+  "hold-release",
+  "payment-source",
+  "funding-source",
+  "coverage-reserve",
+  "coverage-recover",
+  // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
+  "sold-quantity",
+  "quantity-claims",
 ];
 // The scheduled jobs that work on the databases alone and need no binding beyond those of the groups above.
 export const doksProductionNativeJobs = [
@@ -623,19 +636,19 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
 // databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
+  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
   notifications: [],
   ordering: ["marketplace", "checkout", "commercial-terms"],
   payments: ["commercial-terms", "settlement"],
-  settlement: [],
+  settlement: ["identity"],
 };
 
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
-  channels: ["fulfillment", "inventory", "ordering", "settlement"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
@@ -648,7 +661,6 @@ export const nativeApiStagingContexts = {
 // there before its entry here goes. So is the item search, which asks Voyage.
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
-  "channels:writes",
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",

@@ -9,6 +9,7 @@ use tokio::{
 mod creation;
 mod disputes;
 mod events;
+mod keys;
 mod onboarding;
 mod payouts;
 mod refunds;
@@ -243,25 +244,6 @@ async fn an_account_is_read_by_the_interface_it_was_created_with() {
 }
 
 #[test]
-fn a_key_says_what_it_is_for_and_is_never_printed() {
-    let kind = |key| key_kind(key).map(|kind| (kind.is_live, kind.is_restricted));
-    for (key, told) in [
-        ("sk_test_fixture", Some((false, false))),
-        ("sk_live_fixture", Some((true, false))),
-        ("rk_test_fixture", Some((false, true))),
-        ("rk_live_fixture", Some((true, true))),
-        ("pk_test_fixture", None),
-        ("SK_TEST_fixture", None),
-        ("fixture-key", None),
-        ("", None),
-    ] {
-        assert_eq!(kind(key), told, "{key}");
-    }
-    let stripe = Stripe::new("sk_test_fixture", None).unwrap();
-    assert_eq!(format!("{stripe:?}"), "Stripe { .. }");
-}
-
-#[test]
 fn a_key_goes_only_to_an_https_origin_or_this_machine() {
     let taken = |base| Stripe::new("fixture-key", base).is_some();
     for base in [
@@ -305,11 +287,6 @@ fn the_api_version_is_the_incumbent_s() {
         .filter((entry) => entry.currency === input.currencyCode)
         .reduce((sum, entry) => sum + (entry.amount ?? 0), 0);";
     assert!(gateway.replace('\r', "").contains(sum));
-    let schema = include_str!("../../../platform-runtime/config-schema.ts");
-    for start in ["sk_test_", "sk_live_", "rk_test_", "rk_live_"] {
-        assert!(schema.contains(&format!("secretKey.startsWith(\"{start}\")")));
-    }
-    assert_eq!(schema.matches("secretKey.startsWith(").count(), 4);
 }
 
 fn intent(more: Value) -> Value {
