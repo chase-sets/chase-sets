@@ -2,8 +2,8 @@ name: Platform CI Flake Digest
 
 on:
   schedule:
-    # Weekly, Monday 15:00 UTC.
-    - cron: "0 15 * * 1"
+    # Daily, so a test that passes only on retry shows within a day. Each run covers the last seven days.
+    - cron: "23 15 * * *"
   workflow_dispatch:
 
 permissions:

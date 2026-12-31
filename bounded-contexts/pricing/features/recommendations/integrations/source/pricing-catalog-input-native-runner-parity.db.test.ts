@@ -518,6 +518,28 @@ it.skipIf(!config)(
         await item("ci_a", "external-product-reference-linked", { providerKey: "ebay", externalKey: "9002" });
         await item("ci_a", "external-product-reference-unlinked", { providerKey: "ebay", externalKey: "9002" });
         await item("ci_a", "renamed", { title: "x" });
+        // Several lines at once: the nearest counts, then the lowest id. The
+        // two sets that are part of each other end the walk.
+        await reference("ref_line_2", "created", { typeKey: "product-line", name: "Second", relationships: [] });
+        await reference("ref_line_1", "created", { typeKey: "product-line", name: "First", relationships: [] });
+        await reference("ref_loop", "created", {
+          typeKey: "set",
+          name: "Loop",
+          relationships: [
+            { relationshipType: "part-of", referenceId: "ref_back" },
+            { relationshipType: "part-of", referenceId: "ref_line" },
+          ],
+        });
+        await reference("ref_back", "created", {
+          typeKey: "set",
+          name: "Back",
+          relationships: [{ relationshipType: "part-of", referenceId: "ref_loop" }],
+        });
+        await item("ci_c", "field-value-set", { fieldId: "set", value: { referenceId: "ref_back" } });
+        await item("ci_c", "field-value-set", { fieldId: "line", value: { referenceId: "ref_line_2" } });
+        await item("ci_c", "field-value-set", { fieldId: "other", value: { referenceId: "ref_line_1" } });
+        // A field of a card Pricing never saw.
+        await item("ci_unseen", "field-value-set", { fieldId: "set", value: { referenceId: "ref_set" } });
         await reference("ref_set", "deprecated");
         note("a", await probe());
         await ts();
@@ -526,7 +548,7 @@ it.skipIf(!config)(
         expect(a.items.map((r) => [r.catalog_item_id, r.status, r.category_ids, r.product_line_name])).toEqual([
           ["ci_a", "active", ["cat_a"], "Scarlet & Violet Series"],
           ["ci_b", "archived", [], null],
-          ["ci_c", "archived", [], null],
+          ["ci_c", "archived", [], "First"],
         ]);
         expect(a.products.map((p) => p.catalog_product_key)).toEqual([
           "ci_a::condition:NM|finish:Holofoil|Language:en",
@@ -648,18 +670,18 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filter passes over one fact.
-        "a=applied 33 32",
+        "a=applied 41 40",
         "b-incumbent=1",
-        "b-native=applied 35 1",
+        "b-native=applied 43 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 35 0",
+        "f-after=applied 43 0",
         "g-steps=reset,completed",
-        "g-after=applied 35 0",
+        "g-after=applied 43 0",
         // Six throws and rejections, the fact q1 defers and ci_a's category.
-        "d=applied 43 8",
+        "d=applied 51 8",
         'd-blocked=[["catalog.category-q5",0],["catalog.cat-q1",1],["catalog.item-q2",0],["catalog.item-q3",0],["catalog.item-q4",0],["catalog.reference-record-q6",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",

@@ -112,30 +112,8 @@ fn the_rules_are_the_incumbent_text() {
             "\n}\n",
             0x026a_a365_3363_a4a2,
         ),
-        (
-            ADAPTERS,
-            "export const importAdjustmentReasons",
-            "\n}",
-            0x4c21_140b_b93b_10b8,
-        ),
-        (
-            ADAPTERS,
-            "function clean(",
-            "function selectedOptionCandidates(",
-            0x8473_c8fc_f379_cc96,
-        ),
-        (
-            ADAPTERS,
-            "export function hasTcgplayerLiveColumns",
-            "const adapters",
-            0xf41c_b788_dfad_f83b,
-        ),
-        (
-            PROFILES,
-            "    sourceKey: \"tcgplayer-csv\"",
-            "    sourceKey: \"ebay-csv\"",
-            0x4295_fe84_554e_de5f,
-        ),
+        (ADAPTERS, "", "", 0xbac3_0eeb_144b_c416),
+        (PROFILES, "", "", 0x8375_13c1_67e1_0dc0),
         (
             QUERIES,
             "const UNNAMED_ITEM",
@@ -239,12 +217,7 @@ fn the_rules_are_the_incumbent_text() {
             "export function recoverInventoryHolds(",
             0xec66_8748_b814_b48d,
         ),
-        (
-            LIVE,
-            "export function isTcgplayerCustomListingId",
-            "export function parseTcgplayerMoneyToMinorUnits",
-            0xf0cf_cf81_2372_e0e5,
-        ),
+        (LIVE, "", "", 0xa4b8_ca6c_7ebe_cf23),
         (
             MONEY,
             "export const MONEY_AMOUNT_MAX_CENTS",
@@ -1031,7 +1004,10 @@ fn a_row_names_the_item_and_listing_it_makes() {
 #[test]
 fn a_query_is_the_incumbent_one() {
     use super::flat;
-    use crate::postgres::{batch, commit, records, stock};
+    use crate::{
+        postgres::{batch, commit, stock},
+        statements,
+    };
     let committed = commit::COMMITTED.replace("$4::text::timestamptz", "$4::timestamptz");
     let rows = batch::ROWS;
     let from = rows.find("to_char(acquisition").unwrap();
@@ -1050,18 +1026,18 @@ fn a_query_is_the_incumbent_one() {
     for (text, sql) in [
         (RUNTIME, commit::CLAIM),
         (RUNTIME, stock::IMPORTED),
-        (RUNTIME, stock::REFUSE),
-        (QUERIES, stock::ENTRIES),
+        (RUNTIME, statements::REFUSE),
+        (QUERIES, statements::ENTRIES),
         (QUERIES, stock::AHEAD),
-        (QUERIES, stock::SHARED),
-        (QUERIES, stock::GRADED),
+        (QUERIES, statements::SHARED),
+        (QUERIES, statements::GRADED),
         (RUNTIME, committed.as_str()),
         (RUNTIME, commit::COUNTED),
         (RUNTIME, commit::PENDING),
         (DELIVERY, commit::OFFER),
         (listed.as_str(), rows.as_str()),
-        (LINKS, records::FENCE),
-        (LINKS, records::HOLD_FENCES),
+        (LINKS, statements::FENCE),
+        (LINKS, statements::HOLD_FENCES),
     ] {
         assert!(flat(text).contains(&flat(sql)), "{sql}");
     }

@@ -4,13 +4,14 @@
 
 use crate::{
     bulk::{self, QUEUE},
-    form::{Entry, Form},
     jobs::{Job, uuid},
     maker::Maker,
     policy::Bulk,
 };
 use chase_sets_api_mounts::{
-    Answer, Call, Failed, coerce, money,
+    Answer, Call, Failed, coerce,
+    form::{Entry, Form},
+    money,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{DbError, Param, Pool, Session, Type, column};
@@ -197,15 +198,15 @@ impl Sent {
         if content_type.contains("multipart/form-data") {
             let form = Form::read(content_type, body)?;
             let (text, file) = match form.get("file") {
-                Some(Entry::File { name, text }) => (text, Some(name)),
+                Some(Entry::File(file)) => (file.text(), Some(file.name.to_owned())),
                 _ => {
-                    let file = js::trim(form.text("sourceFilename"));
+                    let file = js::trim(&form.text("sourceFilename")).to_owned();
                     (form.text("csvText"), Some(file).filter(|it| !it.is_empty()))
                 }
             };
             return Some(Self {
-                lines: of_csv(text),
-                file: file.map(str::to_owned),
+                lines: of_csv(&text),
+                file,
             });
         }
         // A body that is not JSON sends nothing.
