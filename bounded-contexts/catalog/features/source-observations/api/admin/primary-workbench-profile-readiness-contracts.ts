@@ -316,32 +316,6 @@ export type CatalogPrimaryWorkbenchProfileSectionField = Readonly<{
   options: readonly Readonly<{ value: string; label: string }>[];
 }>;
 
-export type CatalogPrimaryWorkbenchProfileOptionQueryDetail = Readonly<{
-  queryKind: string;
-  queryKeySynonyms: readonly string[];
-  displayName: string;
-  scope: string;
-  parentScope: string | null;
-  parentRequired: boolean;
-  parentValueKind: string | null;
-  parentDiagnosticText: string | null;
-  operation: string;
-  outputMappings: readonly Readonly<{
-    key: string;
-    label: string;
-    path: string;
-  }>[];
-  cacheState: Readonly<{
-    status: "ready" | "degraded" | "blocked" | "unknown";
-    label: string;
-    description: string;
-    diagnosticCodes: readonly string[];
-    freshTtlMinutes: number;
-    staleTtlHours: number;
-    cacheOnly: boolean;
-  }>;
-}>;
-
 export type CatalogPrimaryWorkbenchProfileSectionWorkspace = Readonly<{
   sectionKey: CatalogProviderProfileEditableSectionKey;
   displayName: string;
@@ -361,7 +335,6 @@ export type CatalogPrimaryWorkbenchProfileSectionWorkspace = Readonly<{
   /** The section's revision as this page read it; the save sends it so a newer change is refused. */
   sectionFingerprint: string;
   fields: readonly CatalogPrimaryWorkbenchProfileSectionField[];
-  optionQueries: readonly CatalogPrimaryWorkbenchProfileOptionQueryDetail[];
   diagnostics: readonly Readonly<{
     path: string;
     diagnosticText: string;
@@ -470,26 +443,6 @@ export function assertPrimaryWorkbenchProfileAuthoring(
     }
     if (workspace.fields.some((field) => /json/i.test(`${field.key} ${field.label} ${field.helpText ?? ""}`))) {
       throw new Error(`Primary workbench profile section ${workspace.sectionKey} must not expose raw JSON controls.`);
-    }
-    if (!Array.isArray(workspace.optionQueries)) {
-      throw new Error(`Primary workbench profile section ${workspace.sectionKey} option-query details are required.`);
-    }
-    for (const optionQuery of workspace.optionQueries) {
-      if (!optionQuery.queryKind || !optionQuery.displayName || !optionQuery.scope || !optionQuery.operation) {
-        throw new Error(
-          `Primary workbench profile section ${workspace.sectionKey} option queries must expose canonical query metadata.`,
-        );
-      }
-      if (optionQuery.outputMappings.length === 0) {
-        throw new Error(
-          `Primary workbench profile section ${workspace.sectionKey} option queries must expose output mappings.`,
-        );
-      }
-      if (!optionQuery.cacheState.label || !optionQuery.cacheState.description) {
-        throw new Error(
-          `Primary workbench profile section ${workspace.sectionKey} option-query cache state must be explainable.`,
-        );
-      }
     }
     assertCatalogPrimaryWorkbenchActionState(workspace.actionState);
     assertPrimaryWorkbenchBlockers(workspace.blockers);
