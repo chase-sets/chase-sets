@@ -883,7 +883,7 @@ const RECEIPTS = [
   "a-incumbent=processed 29",
   // The dependency wait: the native pass stops on it as transient, the
   // incumbent throws it; both resume once the field projection applies it.
-  "w-native=page refused",
+  "w-native=waiting",
   "w-incumbent=dependency wait",
   "w-resume=applied 32 1",
   "w-resume-incumbent=processed 1",

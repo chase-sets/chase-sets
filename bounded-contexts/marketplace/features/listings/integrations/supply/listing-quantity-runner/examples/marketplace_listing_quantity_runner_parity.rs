@@ -175,6 +175,7 @@ async fn probe(data: Value) -> Option<String> {
             Err(Error::Identity) => "identity refused".into(),
             Err(Error::Source) => "source refused".into(),
             Err(Error::Database) => "page refused".into(),
+            Err(Error::Waiting) => "waiting".into(),
             Err(Error::Cursor) => "cursor refused".into(),
             Err(Error::Drain) => "drain unconfirmed".into(),
             Err(_) => "pass refused".into(),
