@@ -1,6 +1,8 @@
 //! What agents read of the Catalog at `/mcp`: the `mcp.ts` of its features. Each tool tells what a route tells,
 //! and what that route reads answers it. All are for who operates the platform.
 
+pub mod changes;
+
 use crate::{
     NAME, Stop, batches, blueprints, categories, contents, coverage, discoveries, fields, items,
     jobs, mappings, measures, observations, publishing, references::records, schedule, scopes,
@@ -54,6 +56,7 @@ const fn tool(name: &'static str, path: &'static str) -> Tool {
     Tool {
         name,
         same_as: (Method::GET, path),
+        answers_once: false,
     }
 }
 
@@ -227,35 +230,38 @@ fn asked(call: &ToolCall) -> Query {
 
 /// `z.int()`: a page is refused whose numbers are past those that are counted one by one, in the library's words.
 fn held<'a>(call: &ToolCall, asked: &'a Query) -> Result<&'a Query, Stopped> {
-    let issues = ["limit", "offset"].into_iter().filter_map(|name| {
-        let number = call.arguments.get(name)?.as_f64()?;
-        let (code, bound, last, words) = if number > SAFE as f64 {
-            ("too_big", "maximum", SAFE, "Too big: expected int to be <=")
-        } else if number < -SAFE as f64 {
-            (
-                "too_small",
-                "minimum",
-                -SAFE,
-                "Too small: expected int to be >=",
-            )
-        } else {
-            return None;
-        };
-        Some(json!({
-            "code": code,
-            bound: last,
-            "note": "Integers must be within the safe integer range.",
-            "origin": "int",
-            "inclusive": true,
-            "path": [name],
-            "message": format!("{words}{last}"),
-        }))
-    });
+    let issues = ["limit", "offset"].into_iter();
+    let issues = issues.filter_map(|name| unsafe_int(name, call.arguments.get(name)?.as_f64()?));
     let issues: Vec<Value> = issues.collect();
     if issues.is_empty() {
         return Ok(asked);
     }
     Err(Stopped::Told(listed(&issues)))
+}
+
+/// What is wrong with a whole number that is not counted one by one.
+fn unsafe_int(name: &str, number: f64) -> Option<Value> {
+    let (code, bound, last, words) = if number > SAFE as f64 {
+        ("too_big", "maximum", SAFE, "Too big: expected int to be <=")
+    } else if number < -SAFE as f64 {
+        (
+            "too_small",
+            "minimum",
+            -SAFE,
+            "Too small: expected int to be >=",
+        )
+    } else {
+        return None;
+    };
+    Some(json!({
+        "code": code,
+        bound: last,
+        "note": "Integers must be within the safe integer range.",
+        "origin": "int",
+        "inclusive": true,
+        "path": [name],
+        "message": format!("{words}{last}"),
+    }))
 }
 
 /// `z.string().trim().min(1)`
@@ -291,6 +297,7 @@ mod tests {
             caller: None,
             acting: None,
             is_operators: true,
+            is_repeat: false,
             origin: String::new(),
             trace: None,
         }

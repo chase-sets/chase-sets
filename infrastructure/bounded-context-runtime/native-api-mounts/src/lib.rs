@@ -255,6 +255,13 @@ impl Params {
     }
 }
 
+/// For a handler that is asked in another way than by its path.
+impl FromIterator<(&'static str, String)> for Params {
+    fn from_iter<I: IntoIterator<Item = (&'static str, String)>>(named: I) -> Self {
+        Self(named.into_iter().collect())
+    }
+}
+
 impl Rule {
     /// The host lets no escape through that stands for no text.
     pub fn params(&self, path: &str) -> Params {

@@ -433,6 +433,66 @@ fn the_typescript_is_the_one_this_follows() {
             0xc826_982d_1ca2_9d51,
         ),
         (
+            ITEM_AGENTS,
+            "const write = {",
+            "\nfunction operator(",
+            0x82d4_e907_81fb_2472,
+        ),
+        (
+            ITEM_AGENTS,
+            "  function command<",
+            "\n  return {\n    toolHandlers",
+            0x0f2f_1c2f_ea8e_7d8e,
+        ),
+        (
+            ITEM_AGENTS,
+            "      \"catalog.create-item\": ",
+            "\n      \"catalog.detach-promotion-target-reference\": ",
+            0x6626_6afb_5e7e_6212,
+        ),
+        (
+            ITEM_AGENTS,
+            "      // Publication hints from the frozen contract",
+            "\n      \"catalog.preview-bulk-publish-catalog-items\": ",
+            0x90d6_9fd1_a224_adbc,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "const blueprintId = z.string()",
+            "\nconst query = ",
+            0x3f16_d2ac_23d9_eccc,
+        ),
+        (
+            BLUEPRINT_AGENTS,
+            "  function command<",
+            "\n  handlers[\"catalog.list-blueprints\"]",
+            0x81f3_099c_f14d_166b,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "const categoryId = z.string()",
+            "\nconst marketplaceFacts = ",
+            0x0564_50d2_a30f_71c3,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "const write = {",
+            "\nfunction operator(",
+            0x258e_28e8_f6ec_67ca,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "function categoryMetadata(",
+            "\n}\n",
+            0xd1fc_1431_4452_9d40,
+        ),
+        (
+            CATEGORY_AGENTS,
+            "  function command<",
+            "\n      \"catalog.list-categories\": ",
+            0x5c26_532c_82ed_cc43,
+        ),
+        (
             CONTENT_AGENTS,
             "const container = z.strictObject(",
             "\nconst replace = ",
@@ -2631,7 +2691,6 @@ fn the_typescript_is_the_one_this_follows() {
     assert!(changed.is_empty(), "{changed:#?}");
 }
 
-/// What an operator writes of a record goes through the check of a set's key, which `keys.rs` is.
 /// What an agent is told, in the words it is told now.
 #[test]
 fn an_agent_is_refused_in_the_same_words() {
@@ -2648,6 +2707,7 @@ fn an_agent_is_refused_in_the_same_words() {
     }
 }
 
+/// What an operator writes of a record goes through the check of a set's key, which `keys.rs` is.
 #[test]
 fn an_operator_gives_a_set_a_key_that_is_free() {
     let mounted = "referenceDataRoutes(withOperatorReferenceRecords(services.referenceData), ";

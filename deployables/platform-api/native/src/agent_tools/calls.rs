@@ -30,6 +30,7 @@ use std::{collections::HashMap, sync::Arc};
 pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
     &chase_sets_catalog_api::agents::TOOLS,
+    &chase_sets_catalog_api::agents::changes::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
     &chase_sets_identity_api::agents::changes::TOOLS,
@@ -800,10 +801,11 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 6] = [
+        const COMPARED: [&str; 7] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-catalog.ts"),
+            include_str!("../../../__tests__/native-parity/agent-catalog-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity-changes.ts"),
             include_str!("../../../__tests__/native-parity/agent-kept-keys.ts"),
