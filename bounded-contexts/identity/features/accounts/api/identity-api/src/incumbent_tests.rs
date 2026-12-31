@@ -2025,7 +2025,7 @@ fn every_change_is_made_and_looked_up_in_one_place() {
         .collect();
     known.sort_unstable();
     looked_up.sort_unstable();
-    assert_eq!(looked_up, known);
+    assert_eq!(looked_up[..], known);
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
