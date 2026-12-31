@@ -224,7 +224,7 @@ const PLACE: [Field; 10] = [
 ];
 
 /// An address, with what a provider said of it.
-fn place(value: &Value) -> bool {
+pub fn place(value: &Value) -> bool {
     let mut fields = PLACE.to_vec();
     fields.push(("verification", false, |value| {
         value.is_null() || verified(value)
