@@ -8,14 +8,14 @@ use crate::{
     checkout_sessions::{Authority, Line, authority},
     counted, digest,
     holds::{self, CANCELLED, CREATE, Keeping, NOT_ACTIVE, RELEASE, TOO_MANY},
-    mutations::{self, Making, Step, Stop, Work, event},
+    mutations::{self, Attempt, Making, Step, Stop, Work, event},
     refused, stock, text as column,
 };
 use chase_sets_api_mounts::{
-    Answer, Call, Caller, Failed, coerce,
+    Answer, Call, Caller, Commits, Failed, coerce,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, now};
+use chase_sets_event_store::{Pool, Trace, now};
 use chase_sets_inventory_order_reservation_runner::stock::whole;
 use chase_sets_projection_runner::{
     js,
@@ -564,23 +564,57 @@ pub async fn release(
         Ok(asked) => asked,
         Err(refused) => return Ok(refused),
     };
-    let Some(own) = own(dbs[0], checkout, &caller, id, &body).await? else {
-        return Ok(missing(NOT_FOUND));
+    let asking = Asking {
+        dbs,
+        checkout,
+        caller: &caller,
+        trace: call.trace,
+        commits: &call.commits,
     };
-    let making = Making::new(dbs, &caller, call.trace, Some(&attempt), &call.commits, 0);
-    let mut making = making.for_seller(&own.listed.seller);
-    let done = async {
-        loop {
-            let mut work = making.begin().await?;
-            let done = give_back(&mut work, &own, id).await;
-            if let Some(done) = making.finish(work, done).await? {
-                return Ok::<_, Stop>(done);
+    asking.release(&attempt, &body, id).await
+}
+
+/// Who asks, and what a hold is let go in.
+pub struct Asking<'a> {
+    pub dbs: [&'a Pool; 2],
+    pub checkout: &'a Pool,
+    pub caller: &'a Caller,
+    pub trace: Option<Trace>,
+    pub commits: &'a Commits,
+}
+
+impl Asking<'_> {
+    pub async fn release(
+        self,
+        attempt: &Attempt,
+        body: &Value,
+        id: &str,
+    ) -> Result<Answer, Failed> {
+        let Self {
+            dbs,
+            checkout,
+            caller,
+            trace,
+            commits,
+        } = self;
+        let Some(own) = own(dbs[0], checkout, caller, id, body).await? else {
+            return Ok(missing(NOT_FOUND));
+        };
+        let making = Making::new(dbs, caller, trace, Some(attempt), commits, 0);
+        let mut making = making.for_seller(&own.listed.seller);
+        let done = async {
+            loop {
+                let mut work = making.begin().await?;
+                let done = give_back(&mut work, &own, id).await;
+                if let Some(done) = making.finish(work, done).await? {
+                    return Ok::<_, Stop>(done);
+                }
             }
+        };
+        match done.await {
+            Ok(result) => Ok(Answer::ok(result)),
+            Err(stop) => declined(stop, NOT_RELEASED, NOT_RELEASED_TEXT),
         }
-    };
-    match done.await {
-        Ok(result) => Ok(Answer::ok(result)),
-        Err(stop) => declined(stop, NOT_RELEASED, NOT_RELEASED_TEXT),
     }
 }
 

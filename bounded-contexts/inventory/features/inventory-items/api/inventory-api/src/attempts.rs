@@ -62,7 +62,7 @@ pub async fn single(db: &Pool, caller: &Caller, id: &str) -> Answer {
     uncached(answer, "private, no-store")
 }
 
-async fn known(db: &Pool, caller: &Caller, id: &str) -> Result<Option<Value>, Failed> {
+pub async fn known(db: &Pool, caller: &Caller, id: &str) -> Result<Option<Value>, Failed> {
     if !is_attempt(id) {
         return Ok(None);
     }
