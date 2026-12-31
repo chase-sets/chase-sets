@@ -214,10 +214,11 @@ Without either it leaves every report to the TypeScript API.
    now. Otherwise it is 400 `provider_webhook_signature_invalid` with the reason, and nothing is looked at.
 2. Stripe sends a report again until it is answered with 200. What will never be taken in is 200 with `ignored`:
    another kind of event, or a capture of a payment that was canceled here. What cannot be done now is 400
-   `provider_webhook_handler_failure`, for a payment nobody knows yet and a failing database alike. No answer and no
+   `provider_webhook_handler_failure`, for a payment nobody knows yet and a failing database alike, and for JSON that
+   cannot be held here, such as half a character. That is logged as `payment_webhook_unreadable_json`. No answer and no
    log has Stripe's words, a card's or a customer's name there.
 3. Money that is added to a balance has a stream of its own, and what is reported of it is recorded there and in no
-   payment. JSON that cannot be held here, such as half a character, is left to the TypeScript API.
+   payment.
    1. It is known by the id Stripe keeps with it, or by Stripe's name for the payment on its page. Where only Stripe
       knows, it is asked for the payment intent (item 8).
    2. A capture is recorded whatever was reported before it, unless all of its money went back already. After a

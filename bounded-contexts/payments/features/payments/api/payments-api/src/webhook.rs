@@ -5,7 +5,7 @@
 //! will never be done with 200. A delivery is kept in an inbox in the transaction of what it changes, so it changes
 //! that once, however often and at however many hosts it comes.
 //!
-//! JSON that this host cannot hold is left to the TypeScript API, and nothing of it is stored here.
+//! JSON that this host cannot hold is such a thing that cannot be done now: nobody knows what it says.
 
 mod asides;
 mod course;
@@ -74,6 +74,8 @@ pub(crate) enum Trouble {
     Early(&'static str),
     /// No payment here is what it is about (`PaymentWebhookTargetUnknown`). It may only be too early for that.
     Unknown,
+    /// It is JSON that cannot be held here.
+    Unreadable,
     Refused(&'static str),
     /// Refused as well, in words that name what it is about.
     Rule(String),
@@ -90,6 +92,7 @@ impl Trouble {
     fn why(&self) -> Cow<'_, str> {
         match self {
             Self::Unknown => "Payment webhook target was not found.".into(),
+            Self::Unreadable => "its JSON cannot be held".into(),
             Self::Never(why) | Self::Early(why) | Self::Refused(why) => (*why).into(),
             Self::Provider(why) => format!("Stripe: {why}").into(),
             Self::Rule(why) | Self::Other(why) => why.into(),
@@ -100,6 +103,7 @@ impl Trouble {
     fn cause(&self) -> &'static str {
         match self {
             Self::Early(_) | Self::Unknown => "payment_webhook_target_not_ready",
+            Self::Unreadable => "payment_webhook_unreadable_json",
             Self::Never(_) | Self::Refused(_) | Self::Rule(_) => "PaymentsDomainError",
             Self::Provider(_) => "ProviderAdapterError",
             Self::Other(_) => "Error",
@@ -250,8 +254,7 @@ impl Ear<'_> {
             Ok(event) => event,
             Err(Refused::Signature(why)) => return refused(Class::Signature(why), None, None),
             Err(Refused::Malformed) => return refused(Class::Schema, None, None),
-            // The TypeScript can hold it.
-            Err(Refused::Unreadable) => return Answer::relayed(),
+            Err(Refused::Unreadable) => return failed(&Trouble::Unreadable, None, None),
         };
         let delivery = match self.read(&raw).await {
             Ok(Read::Whole(delivery)) => *delivery,
