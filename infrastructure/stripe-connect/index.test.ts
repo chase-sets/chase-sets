@@ -2338,6 +2338,8 @@ describe("one payout account per seller", () => {
     options: Readonly<{
       pages?: readonly unknown[];
       closed?: readonly string[];
+      /** What an account says about its owner when it is read by itself. By default what the list says. */
+      owner?: Record<string, string> | null;
       create?: () => Response;
       list?: (page: number, signal: AbortSignal | null | undefined) => Promise<void>;
     }> = {},
@@ -2360,9 +2362,11 @@ describe("one payout account per seller", () => {
         return Response.json(options.pages?.[queries.length - 1] ?? listPage([]));
       }
       const id = url.pathname.split("/").at(-1)!;
+      const listed = (options.pages ?? []).flatMap((page) => (page as { data?: readonly Listed[] }).data ?? []);
       return Response.json({
         id,
         requirements: {},
+        metadata: options.owner === undefined ? listed.find((entry) => entry.id === id)?.metadata : options.owner,
         [api === "v1" ? "deleted" : "closed"]: options.closed?.includes(id),
       });
     }) as typeof fetch;
@@ -2473,6 +2477,17 @@ describe("one payout account per seller", () => {
     expect(fake.queries).toHaveLength(2);
     expect(fake.created()).toBe(false);
   });
+
+  it.each([["another owner", { chase_sets_account_id: newSeller }] as const, ["no owner", null] as const])(
+    "refuses a listed account that names %s when it is read by itself",
+    async (_case, owner) => {
+      const fake = stripe("v2", { pages: [listPage([ownedBy("acct_own", oldSeller)])], owner });
+
+      await expect(fake.ensure(oldSeller)).rejects.toMatchObject({ code: "provider_account_owner_mismatch" });
+      // Nothing is created, and the account's payout schedule stays as it is.
+      expect(fake.requests).toEqual(["GET /v1/accounts", "GET /v2/core/accounts/acct_own"]);
+    },
+  );
 
   it("creates nothing when Stripe can't be asked", async () => {
     const fake = stripe("v2");
