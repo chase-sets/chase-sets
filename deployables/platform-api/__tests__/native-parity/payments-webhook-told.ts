@@ -62,6 +62,8 @@ export async function creations(bench: Bench) {
       ["succeeded", succeeded, "taken", none],
       ["refused", refused, "taken", asks],
       ["canceled", canceled, "taken", none],
+      ["succeeded with another amount", (n: number) => succeeded(n, { amount_received: 1 }), "never", none],
+      ["canceled with another amount", (n: number) => canceled(n, { amount: 1 }), "never", none],
       ["a session", own, "ignored", none],
     ] as const)
       await case_(`${branch}: ${name}`, outcome, (n) => report(n), asked(branch), replies);
@@ -72,6 +74,19 @@ export async function creations(bench: Bench) {
     ["not paid after all", session("async_payment_failed"), "ignored"],
     ["expired", (n: number) => session("expired")(n, { status: "expired", payment_status: "unpaid" }), "ignored"],
     ["an intent", succeeded, "ignored"],
+    ["completed with all of it", (n: number) => own(n, { amount_total: 1_550, currency: "USD" }), "taken"],
+    ["completed with another amount", (n: number) => own(n, { amount_total: 1, currency: "usd" }), "never"],
+    ["completed in another currency", (n: number) => own(n, { amount_total: 1_550, currency: "eur" }), "never"],
+    [
+      "completed with another amount and not paid",
+      (n: number) => own(n, { amount_total: 1, currency: "usd", payment_status: "unpaid" }),
+      "taken",
+    ],
+    [
+      "expired with another amount",
+      (n: number) => session("expired")(n, { status: "expired", payment_status: "unpaid", amount_total: 1 }),
+      "ignored",
+    ],
   ] as const)
     await case_(`a session: ${name}`, outcome, (n) => report(n), asked("checkout-session"));
   await case_("by balance: an intent", "ignored", (n) => succeeded(n), asked("balance"));
@@ -120,6 +135,13 @@ export async function creations(bench: Bench) {
     "ignored",
     (n) => succeeded(n),
     attached({ processorPaymentReference: "pi_else" }),
+  );
+  // Only a payment intent that is over ends its payment here. What a session leaves is found out by the reconciliation.
+  await case_(
+    "attached to a session that expired with another amount",
+    "ignored",
+    (n) => session("expired")(n, { status: "expired", payment_status: "unpaid", amount_total: 1, currency: "eur" }),
+    (n) => attached({ processorPaymentKind: "checkout-session", processorPaymentReference: namesOf(n).session })(n),
   );
   await case_(
     "attached to a session",

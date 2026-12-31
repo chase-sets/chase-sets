@@ -75,10 +75,21 @@ pub struct Event {
     pub method: Option<Method>,
     pub liability: Option<Liability>,
     pub returned: Option<Returned>,
+    /// The money it names, for a payment that was captured or cancelled. None if it names none, or for a
+    /// session that expired.
+    pub money: Option<Money>,
     pub charge: Option<String>,
     pub refund: Option<Refund>,
     pub dispute: Option<Dispute>,
     pub suspicion: Option<Suspicion>,
+}
+
+/// `reportedMoney`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Money {
+    /// In minor units. None if it is no amount of money.
+    pub cents: Option<i64>,
+    pub is_usd: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,6 +162,17 @@ fn is_usd(object: &Value) -> Result<bool, Error> {
         Value::String(currency) => Ok(currency.to_lowercase() == "usd"),
         _ => Err(Error::Unreadable),
     }
+}
+
+/// What a report says of the money in `field`. None if it names no number there.
+fn money(object: &Value, field: &str) -> Result<Option<Money>, Error> {
+    if !object[field].is_number() {
+        return Ok(None);
+    }
+    Ok(Some(Money {
+        cents: amount(&object[field]).map(|cents| cents.round() as i64),
+        is_usd: is_usd(object)?,
+    }))
 }
 
 /// `closedCode`: `^[a-z][a-z0-9_]{0,127}$`
@@ -244,6 +266,7 @@ fn bare(happened: Happened, reference: &str, status: &str) -> Event {
         method: None,
         liability: None,
         returned: None,
+        money: None,
         charge: None,
         refund: None,
         dispute: None,
@@ -366,10 +389,13 @@ fn of_payment(object: &Value, told: &str) -> Result<Option<Event>, Error> {
         failure_message: message.clone(),
         ..event
     };
-    let captured = || Event {
-        consent: consent.clone(),
-        consent_text: consent_text.clone(),
-        ..plain(Captured, id)
+    let captured = || {
+        Ok::<_, Error>(Event {
+            money: money(object, "amount_total")?,
+            consent: consent.clone(),
+            consent_text: consent_text.clone(),
+            ..plain(Captured, id)
+        })
     };
     let is_setup = object["mode"] == "setup";
     // A Checkout Session names the setup intent it made, and a setup intent is one.
@@ -391,7 +417,7 @@ fn of_payment(object: &Value, told: &str) -> Result<Option<Event>, Error> {
             of_session(MethodSaved)?
         }
         "checkout.session.completed" if paid.as_deref() != Some("paid") => plain(Authorized, id),
-        "checkout.session.completed" | "checkout.session.async_payment_succeeded" => captured(),
+        "checkout.session.completed" | "checkout.session.async_payment_succeeded" => captured()?,
         "checkout.session.async_payment_failed" if is_setup => failed(of_session(MethodNotSaved)?),
         "checkout.session.expired" if is_setup => Event {
             // Its payment status is always the same, which would hide that it expired.
@@ -406,10 +432,15 @@ fn of_payment(object: &Value, told: &str) -> Result<Option<Event>, Error> {
         "payment_intent.processing" | "payment_intent.amount_capturable_updated" => {
             plain(Authorized, id)
         }
-        "payment_intent.succeeded" if consent.is_none() => plain(Captured, id),
-        "payment_intent.succeeded" => captured(),
+        "payment_intent.succeeded" => Event {
+            money: money(object, "amount_received")?,
+            consent_text: consent_text.clone().filter(|_| consent.is_some()),
+            consent: consent.clone(),
+            ..plain(Captured, id)
+        },
         "payment_intent.canceled" => Event {
             kind: Kind::Intent,
+            money: money(object, "amount")?,
             failure_message: Some("Payment intent was canceled by Stripe.".to_owned()),
             ..plain(Cancelled, id)
         },

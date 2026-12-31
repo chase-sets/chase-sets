@@ -112,7 +112,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async processWebhook(params, context) {",
             "\n    },\n",
-            0xd7a2_4728_fde5_be27,
+            0xe08b_61fc_785e_1c83,
         ),
         (
             RUNTIME,
@@ -545,13 +545,13 @@ fn the_typescript_is_the_one_this_follows() {
             FUNDING_RUNTIME,
             "function disputeCommand(",
             "\n}\n",
-            0x771e_424e_0337_3bef,
+            0x3a1b_942f_e8a1_585a,
         ),
         (
             FUNDING_RUNTIME,
             "    async processWebhook(",
             "\n    },\n",
-            0x7198_0383_3758_9f4a,
+            0x72c7_5ab9_d0ce_6946,
         ),
         (
             FUNDING,
@@ -1134,7 +1134,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             ".post(\"/payment-methods/setup-sessions/:processorSetupReference/reconcile\"",
             "\n    })\n",
-            0x0fd2_267f_1003_1103,
+            0x73d0_c7d7_136b_827d,
         ),
         (
             ROUTES,
@@ -1693,7 +1693,6 @@ fn a_caller_reads_the_same_words() {
     said("payment.not.found.2", payments::NOT_FOUND);
     said("saved.payment.method.not.found", changes::NOT_FOUND);
     said("saved.payment.method.not.found.2", changes::NOT_FOUND);
-    said("request.failed", setups::FAILED);
     assert!(RECOVERY.contains(keeping::CONSENT));
     let words = WORDS.replace('\r', "");
     for (key, told) in [

@@ -436,6 +436,41 @@ export async function course(bench: Bench) {
     await begins(bench, n, known(n));
     await hears(bench, name, n, report(n), outcome, replies(n));
   };
+  // Money that was paid or not taken has to be what was asked for, unless nothing is said of it.
+  const money = [
+    ["succeeded with all of it", succeeded, { amount_received: 1_550 }, "taken"],
+    ["succeeded with a part", succeeded, { amount_received: 1 }, "never"],
+    ["succeeded with nothing", succeeded, { amount_received: 0 }, "never"],
+    ["succeeded in another currency", succeeded, { amount_received: 1_550, currency: "eur" }, "never"],
+    ["succeeded in no currency", succeeded, { amount_received: 1_550, currency: null }, "never"],
+    ["succeeded without an amount, in another currency", succeeded, { currency: "eur" }, "taken"],
+    ["canceled with another amount", canceled, { amount: 1 }, "never"],
+    ["canceled with no money", canceled, { amount: 0 }, "taken"],
+    ["canceled in another currency", canceled, { currency: "eur" }, "never"],
+    ["canceled without an amount", canceled, { amount: null, currency: "eur" }, "taken"],
+    ["processing with another amount", processing, { amount: 1 }, "taken"],
+  ] as const satisfies readonly (readonly [string, typeof succeeded, Row, Outcome])[];
+  for (const [name, report, change, outcome] of money) await case_(name, outcome, (n) => report(n, change));
+  const less = {
+    succeeded: (n: number) => succeeded(n, { amount_received: 1 }),
+    canceled: (n: number) => canceled(n, { amount: 1 }),
+  } as const;
+  for (const [standing, page, kind, outcome] of [
+    ["captured", { captured_at: then, status: "captured" }, "succeeded", "taken"],
+    ["captured", { captured_at: then, status: "captured" }, "canceled", "never"],
+    ["captured", {}, "succeeded", "never"],
+    ["cancelled", { status: "cancelled" }, "succeeded", "never"],
+    ["cancelled", { status: "cancelled" }, "canceled", "taken"],
+    ["cancelled", {}, "canceled", "never"],
+    ["failed", { status: "failed" }, "succeeded", "never"],
+    ["failed", { status: "failed" }, "canceled", "never"],
+  ] as const satisfies readonly (readonly [string, Row, keyof typeof less, Outcome])[])
+    await case_(
+      `${kind} with another amount when ${standing}${Object.keys(page).length > 0 ? "" : ", and its page is behind"}`,
+      outcome,
+      less[kind],
+      (n) => ({ events: [factsOf(n).created(), ...standings(n)[standing]!], page }),
+    );
   const none = { metadata: {} };
   await case_("by its name at Stripe", "taken", (n) => succeeded(n, none));
   await case_("by its name at Stripe, with no metadata", "taken", (n) => succeeded(n, { metadata: null }));

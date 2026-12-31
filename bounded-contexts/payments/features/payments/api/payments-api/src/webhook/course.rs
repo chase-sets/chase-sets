@@ -42,7 +42,7 @@ const NO_INTENT: Trouble =
 /// What is read of a payment that was recorded only once Stripe had made it.
 const PAGE: &str = "\
 SELECT buyer_account_id, captured_at IS NOT NULL, processor_payment_kind, processor_payment_reference,
-  processor_name = 'stripe'
+  processor_name = 'stripe', status = 'cancelled'
 FROM payments_payment_pages
 WHERE payment_id = $1";
 
@@ -203,8 +203,11 @@ impl Delivery {
             outcome,
             status: event.status.clone(),
             payment_id: event.payment.clone(),
-            amount: None,
-            currency: None,
+            amount: event.money.and_then(|money| money.cents),
+            currency: event
+                .money
+                .filter(|money| money.is_usd)
+                .map(|_| "usd".to_owned()),
             failure_code: event.failure_code.clone(),
             failure_message: event.failure_message.clone(),
             redirect_url: None,
@@ -352,22 +355,24 @@ impl Work<'_> {
         self.lock(&format!("payment:{id}")).await?;
         let mut held = held(self.db, &id).await?;
         let is_recorded_first = held.as_ref().is_some_and(|it| it.payment.branch.is_some());
-        let (buyer, was_captured, mut made) = match held.as_ref().filter(|_| is_recorded_first) {
-            Some(Held { payment, .. }) => {
-                let buyer = payment.buyer().to_owned();
-                (buyer, payment.captured(), Made::of(payment))
-            }
-            None => {
-                let rows = self.db.query(PAGE, &[(&id, Type::TEXT)]).await?;
-                let row = rows.first().ok_or(Trouble::Unknown)?;
-                let made = Made {
-                    is_stripes: column(row, 4)?,
-                    reference: column(row, 3)?,
-                    kind: column(row, 2)?,
-                };
-                (column(row, 0)?, column(row, 1)?, made)
-            }
-        };
+        let (buyer, was_captured, was_cancelled, mut made) =
+            match held.as_ref().filter(|_| is_recorded_first) {
+                Some(Held { payment, .. }) => {
+                    let buyer = payment.buyer().to_owned();
+                    let was_cancelled = payment.status == Status::Cancelled;
+                    (buyer, payment.captured(), was_cancelled, Made::of(payment))
+                }
+                None => {
+                    let rows = self.db.query(PAGE, &[(&id, Type::TEXT)]).await?;
+                    let row = rows.first().ok_or(Trouble::Unknown)?;
+                    let made = Made {
+                        is_stripes: column(row, 4)?,
+                        reference: column(row, 3)?,
+                        kind: column(row, 2)?,
+                    };
+                    (column(row, 0)?, column(row, 1)?, column(row, 5)?, made)
+                }
+            };
         if held.as_ref().is_some_and(|held| !held.takes(event)) {
             return Ok(IGNORED);
         }
@@ -391,6 +396,14 @@ impl Work<'_> {
             if has_nothing {
                 return Err(Trouble::Never(CAPTURE));
             }
+        }
+        let is_news = match event.happened {
+            Happened::Captured => !was_captured,
+            Happened::Cancelled => !was_cancelled,
+            _ => false,
+        };
+        if is_news {
+            self.is_of_its_money(&held.payment)?;
         }
         if is_recorded_first && held.payment.status == Status::ProviderPending {
             // Money moved on a payment that is not yet known to be made, so this has to come again.
@@ -422,6 +435,18 @@ impl Work<'_> {
             self.store(held, borne).await?;
         }
         Ok(DONE)
+    }
+
+    /// Refuses a payment that was captured or cancelled for other money than was asked for, which the reconciliation
+    /// reports.
+    fn is_of_its_money(&self, payment: &Payment) -> Result<(), Trouble> {
+        let event = &self.delivery.event;
+        let seen = outcome(event.happened).filter(|_| event.money.is_some());
+        if !seen.is_some_and(|seen| payment.other_money(&self.delivery.seen(seen))) {
+            return Ok(());
+        }
+        let is_capture = event.happened == Happened::Captured;
+        Err(Trouble::Never(if is_capture { CAPTURE } else { CANCEL }))
     }
 
     /// What becomes of it where the payment has a page and no history, which no payment has: no command begins one.

@@ -39,7 +39,8 @@ fn decide(
     reference: &str,
     at: &str,
 ) -> Result<Option<Value>, Trouble> {
-    let terms = (object, dispute.amount, dispute.fee);
+    let amount = dispute.amount.filter(|_| dispute.is_usd);
+    let terms = (object, amount, dispute.fee);
     let (Some(object), Some(amount), Some(fee)) = terms else {
         return Err(Trouble::Refused("funding_dispute_evidence_incomplete"));
     };

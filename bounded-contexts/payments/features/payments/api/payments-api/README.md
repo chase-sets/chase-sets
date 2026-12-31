@@ -73,8 +73,7 @@ host has a key for it, [what asks Stripe](#what-asks-stripe).
    the request came to. Stripe is not told of it, because the account stays on our page.
 7. What came of a setup is asked by its name at Stripe or by ours. One of another account is `null`, like one
    that saved nothing. The method is saved with what its owner agreed to, in one transaction with what is told
-   of it. Every failure is 400 `validation_failed`. The TypeScript puts the failure's own words there. Here
-   they are only logged.
+   of it. What fails without a rule of its own is 500, and why is only logged.
 8. A refresh asks Stripe for every method that is not removed, up to eight at once. The TypeScript asks for all
    of them at once. Each is stored in a transaction that reads it again, so one that was removed meanwhile stays
    removed. When Stripe does not answer for one, the others are stored and the request is 500.
@@ -151,6 +150,9 @@ Without either it leaves every report to the TypeScript API.
    version that was read.
 7. A payment that was recorded before Stripe was asked for it learns from the first report what Stripe made, if the
    report names the payment and is of the kind that was asked for. After that only reports of the same reference count.
+   A capture or a cancellation of another amount or currency than was asked for is not recorded. That is 200 with
+   `ignored`, and the reconciliation reports it. A session that expired ends no payment here; the reconciliation
+   finds that out too.
 8. Refunds, disputes, reviews and warnings of a fraud name a payment intent alone, also for a payment that is known by its
    Checkout Session.
    1. When none but Stripe can tell whose the intent is, it is asked. A refund of ours always names its payment.
