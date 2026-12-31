@@ -592,8 +592,9 @@ pub async fn replace(
     Ok(id)
 }
 
-/// `createPolicyDocument`. One in force is made as [`replace`] makes one instead of none. One out of force is made as `createPolicyDocumentOutOfForce` does it: it goes by the ids that others
-/// have taken since, one at a time, so that there is never a gap.
+/// `createPolicyDocument`. One in force is made as [`replace`] makes one instead of none. One out of force is made as
+/// `createPolicyDocumentOutOfForce` does it: it goes by the ids that others have taken since, one at a time, so that
+/// there is never a gap.
 async fn create(
     db: &Pool,
     policy: Definition,

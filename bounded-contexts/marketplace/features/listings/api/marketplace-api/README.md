@@ -408,7 +408,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
    the last one while the database fails. One that is not in the form every command stores, such as with
    its rules out of order, is 500 here, where the TypeScript API puts it in order, and one such document
    is 500 for the operators' list of them all. So is a policy of a
-   seller's metrics with a number stored as text, which the TypeScript API takes for the number.
+   seller's metrics with a number stored as text, which the TypeScript API takes for the number. A draft
+   can be checked beside an evidence policy with its rules out of order: they are put in order for that.
 5. A batch of which one target's events cannot be read is ambiguous for that target, whoever stored them.
 6. Target prices are asked for as JSON of at most 512,000 characters. One nested deeper than the reader
    goes, or with half a surrogate pair, is 400 like any other the TypeScript route refuses.
@@ -443,8 +444,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     `conflict`.
 14. A review that is stored and then cannot be shown is told as stored, and the log says that it is not shown.
 15. Limits out of their range are 400 `listing_gate_policy_invalid`. So is what the rules of every policy refuse,
-    such as a limit that is no number, two documents at one time or an id nobody has. When another writer was
-    first it is 500.
+    such as a limit that is no number, two documents at one time or an id nobody has. So is a change that
+    another writer was before.
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.
