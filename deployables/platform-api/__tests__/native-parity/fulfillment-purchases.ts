@@ -365,7 +365,8 @@ export async function answered(bench: Bench) {
   ])[]) {
     await sells(bench, `says ${name}`, record);
     const ask = await reviews(bench, name, of(`says ${name}`), 1);
-    for (const side of sides) bench.carriers![side].says(typeof script === "function" ? script(side, `says ${name}`) : script);
+    for (const side of sides)
+      bench.carriers![side].says(typeof script === "function" ? script(side, `says ${name}`) : script);
     await confirms(bench, name, ask, states, acts);
     says(bench);
     await again(bench, name, ask, states);
