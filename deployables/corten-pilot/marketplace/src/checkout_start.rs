@@ -416,7 +416,8 @@ async fn draw(
     let here = if who == Who::Visitor { without_guest_entry(uri) } else { here(uri) };
     let sign_in = sign_in_back_to(&here).map_or_else(|| "/sign-in".to_owned(), |u| u.to_string());
     let register = format!("/register?returnTo={}", segment(&here));
-    let screen = StartScreen { who, source, cart, cart_count, entry_key: new_entry_key(), here, sign_in, register, said, refusal };
+    let screen =
+        StartScreen { who, source, cart, cart_count, entry_key: new_entry_key(), here, sign_in, register, said, refusal };
     let head = html! { <meta name="robots" content="noindex"> };
     let page = html! {
         <Layout req={req} viewer={viewer} title={t.start_secure_checkout()} head={head}>
