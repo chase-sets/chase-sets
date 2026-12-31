@@ -3,7 +3,8 @@ import { seedPublicPresence } from "./public-presence-fixtures";
 
 export const publicPresence: Subject = {
   context: "public-presence",
-  others: [],
+  // Whose policies the help pages tell.
+  others: ["commercial-terms", "settlement"],
   grants: {
     "public-presence": [
       `SELECT ON public_presence_waitlist_signups, public_presence_promo_bar_messages, platform_policy_documents,
@@ -15,6 +16,8 @@ export const publicPresence: Subject = {
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
+    "commercial-terms": ["SELECT ON platform_policy_documents"],
+    settlement: ["SELECT ON platform_policy_documents"],
   },
   seed: seedPublicPresence,
 };

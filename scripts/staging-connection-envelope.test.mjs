@@ -656,6 +656,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("job:channels.outbound-operations.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-checks.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-labels.lane-1", true)).toBe(3);
+    // Channels, control and Marketplace.
+    expect(nativeDispatchPassSessions("job:channels.ebay-listing-photos.lane-1", true)).toBe(3);
     // Channels and control.
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-stock.lane-1", true)).toBe(2);
     expect(nativeDispatchPassSessions("channels.ebay-listing-comparison", true)).toBe(2);

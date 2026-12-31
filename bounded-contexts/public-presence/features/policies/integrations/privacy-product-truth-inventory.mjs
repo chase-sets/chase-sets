@@ -2136,7 +2136,7 @@ for (const evidence of pilotEvidence) registerAnchor(namedAnchors, evidence, isP
 for (const evidence of derivedEvidence)
   if (!pilotEvidence.has(evidence)) registerAnchor(namedAnchors, evidence, isPrivacyProductTruthCandidateModule);
 for (const evidence of policyCitationAnchors)
-  registerAnchor(policyAnchors, evidence, (file) => /^[\w./-]+\.(?:ts|md)$/.test(file));
+  registerAnchor(policyAnchors, evidence, (file) => /^[\w./-]+\.(?:ts|tsx|md|rs)$/.test(file));
 
 export function readCitedSourceSlice(repoRoot, ref, readText = readTrackedText) {
   const anchor = namedAnchors.get(ref) ?? policyAnchors.get(ref);
