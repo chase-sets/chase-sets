@@ -44,6 +44,8 @@ const FUNDING_RUNTIME: &str = include_str!("../../../../wallet-funding/api/runti
 const FUNDING_REFUNDS: &str = include_str!("../../../../wallet-funding/domain/refund-operation.ts");
 const FUNDING: &str = include_str!("../../../../wallet-funding/domain/domain.ts");
 const FUNDING_QUERIES: &str = include_str!("../../../../wallet-funding/read-model/queries.ts");
+const FUNDING_AUTHORITY: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/prepaid-refund-authority.ts");
 const FUNDING_LIMITS: &str = include_str!("../../../../wallet-funding/api/limits-policy.ts");
 const FUNDING_ACCOUNTS: &str =
     include_str!("../../../../../../identity/features/accounts/api/wallet-funding-eligibility.ts");
@@ -1287,6 +1289,126 @@ fn the_typescript_is_the_one_this_follows() {
             0xfbce_6b5d_51e6_3602,
         ),
         (
+            FUNDING_ROUTES,
+            "function strictId<",
+            "export function createWalletFundingRoutes(",
+            0xe8c9_13c1_c97a_601a,
+        ),
+        (
+            FUNDING_ROUTES,
+            "  app.post(\"/wallet-fundings\",",
+            "\n}\n",
+            0x45cb_49d9_7f86_bd1e,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "function walletFundingAggregate(",
+            "\n}\n",
+            0x7aa0_c7f4_f54b_1c12,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "function requireSameFunding(",
+            "\n}\n",
+            0x340d_e308_9229_f1ce,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function requireFundingOpen(",
+            "\n  }\n",
+            0x3016_bce8_62b6_e0d5,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function eligible(",
+            "\n  }\n",
+            0x0ba0_87b0_d69e_8d80,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function currentPayment(",
+            "\n  }\n",
+            0x008d_d118_ba0d_c0c3,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function startedPayment(",
+            "\n  }\n",
+            0xc2a0_8d85_c689_3cf5,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function settle(",
+            "\n  }\n",
+            0xbdff_d862_c2de_35a7,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function askOutsideSettlement(",
+            "\n  }\n",
+            0x9c3e_9bb6_8389_fb3d,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function finishObservedRefund(",
+            "\n  }\n",
+            0x8fea_2d09_e3fa_f620,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function executeRefund(",
+            "\n  }\n",
+            0x2d18_7990_9b39_156b,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async check(",
+            "\n    },\n",
+            0x1238_d6b4_a6e7_cb9c,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async create(",
+            "\n    },\n",
+            0x934b_6cac_54ad_941e,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async refund(",
+            "\n    },\n",
+            0x013f_c861_86cc_25c1,
+        ),
+        (
+            FUNDING,
+            "  if (command.type === \"Quote\") {",
+            "\n  if (command.type === \"FailUnsubmitted\"",
+            0x1d89_8c5b_0d8f_6031,
+        ),
+        (
+            FUNDING,
+            "  if (command.type === \"RequestRefund\") {",
+            "\n  if (command.type",
+            0x062e_928a_f580_25b2,
+        ),
+        (
+            FUNDING_AUTHORITY,
+            "export function createPrepaidRefundAuthority(",
+            "\n}\n",
+            0xe3a8_dfdb_fae5_4f65,
+        ),
+        (
+            STRIPE,
+            "      if (input.purpose === \"wallet-funding\") {\n        const body",
+            "\n      }\n",
+            0x8679_c02b_0f62_0d3a,
+        ),
+        (
+            STRIPE,
+            "    async retrieveWalletFundingConfirmation(",
+            "\n    },\n",
+            0xe84d_fa43_ed87_05d0,
+        ),
+        (
             TERMS_ACCEPTANCE,
             "export async function resolvePaymentsTermsAcceptanceStatus(",
             "\n}\n",
@@ -1461,7 +1583,10 @@ const BASE: &str = "/api/marketplace";
 
 /// The changes of these routes that are made here, and what the payment provider reports. Every other one is of a
 /// payment, a refund or a balance.
-const CHANGES: [&str; 7] = [
+const CHANGES: [&str; 10] = [
+    "POST /api/marketplace/account/wallet-fundings",
+    "POST /api/marketplace/account/wallet-fundings/{fundingId}/check",
+    "POST /api/marketplace/account/wallet-fundings/{fundingId}/refunds",
     "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
     "POST /api/marketplace/account/payment-methods/{instrumentId}/remove",
     "POST /api/marketplace/account/payment-methods/reconcile",
@@ -1472,19 +1597,26 @@ const CHANGES: [&str; 7] = [
 ];
 
 #[test]
-fn the_changes_here_are_those_of_saved_methods_and_of_refunds_set_aside() {
+fn the_changes_here_are_those_of_money_added_saved_methods_and_refunds_set_aside() {
     let rules = CONTEXT.mount.rules.iter();
     let changes = rules.filter(|rule| rule.method != Method::GET);
     let changes: Vec<String> = changes
         .map(|rule| format!("{} {}", rule.method, rule.path))
         .collect();
     assert_eq!(changes, CHANGES);
-    // All but the first of them have the provider asked. Its reports have a setting of their own.
+    // All but the choice of a method have the provider asked. Its reports have a setting of their own.
     let asking = routes::ASKING_STRIPE.iter();
     let asking: Vec<String> = asking
         .map(|(method, path)| format!("{method} {path}"))
         .collect();
-    assert_eq!(asking, CHANGES[1..6]);
+    assert_eq!(asking[..5], CHANGES[4..9]);
+    assert_eq!(asking[5..], CHANGES[..3]);
+    assert_eq!(
+        FUNDING_ROUTES
+            .matches("app.post(\"/wallet-fundings")
+            .count(),
+        3
+    );
     let offered = part(
         ROUTES,
         "export function createAccountPaymentRoutes(",

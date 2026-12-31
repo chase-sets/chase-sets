@@ -1,35 +1,39 @@
 # Payments API
 
-Thirteen reads of what an account pays and five changes of its saved methods, under `/api/marketplace/account`,
+Thirteen reads of what an account pays, five changes of its saved methods and three of
+[the money it adds by card](#money-added-by-card), under `/api/marketplace/account`,
 [a refund that was set aside](#a-refund-that-was-set-aside) and what [Stripe reports](#what-stripe-reports) of
 payments, for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `payments`. Both use the same tables and events, so
 requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` with `payments:writes` leaves the changes and the
-reports to the TypeScript API. One read and five of the changes [ask Stripe](#what-asks-stripe), and only on a host
+reports to the TypeScript API. One read and eight of the changes [ask Stripe](#what-asks-stripe), and only on a host
 that has a key for it.
 
-| Route | Handler |
-| --- | --- |
-| `GET /account/order-inputs` | `orders.rs` |
-| `GET /account/checkout/status` | `checkout.rs` |
-| `GET /account/checkout/preview-status` | `checkout.rs` |
-| `GET /account/checkout/recovery` | `checkout.rs` |
-| `GET /account/checkout/saved-instruments` | `methods.rs` |
-| `GET /account/checkout/payment-start/{sessionId}` | `payments.rs` |
-| `GET /account/marketplace-checkout-fee-policy` | `fees.rs` |
-| `GET /account/payment-methods` | `methods.rs` |
-| `GET /account/payments/{id}` | `payments.rs` |
-| `GET /account/payments/{id}/timeline` | `payments.rs` |
-| `GET /account/wallet-fundings` | `funding.rs` |
-| `GET /account/wallet-fundings/availability` | `availability.rs` |
-| `GET /account/wallet-fundings/{fundingId}` | `funding.rs` |
-| `POST /account/payment-methods/{instrumentId}/default` | `chosen.rs` |
-| `POST /account/payment-methods/{instrumentId}/remove` | `removed.rs` |
-| `POST /account/payment-methods/reconcile` | `refreshed.rs` |
-| `POST /account/payment-methods/setup-sessions` | `setups.rs` |
-| `POST /account/payment-methods/setup-sessions/{processorSetupReference}/reconcile` | `setups.rs` |
-| `POST /admin/refunds/{refundId}/resume` | `resumed.rs` |
-| `POST /api/payments/provider/webhooks` | `webhook.rs` |
+| Route                                                                              | Handler           |
+| ---------------------------------------------------------------------------------- | ----------------- |
+| `GET /account/order-inputs`                                                        | `orders.rs`       |
+| `GET /account/checkout/status`                                                     | `checkout.rs`     |
+| `GET /account/checkout/preview-status`                                             | `checkout.rs`     |
+| `GET /account/checkout/recovery`                                                   | `checkout.rs`     |
+| `GET /account/checkout/saved-instruments`                                          | `methods.rs`      |
+| `GET /account/checkout/payment-start/{sessionId}`                                  | `payments.rs`     |
+| `GET /account/marketplace-checkout-fee-policy`                                     | `fees.rs`         |
+| `GET /account/payment-methods`                                                     | `methods.rs`      |
+| `GET /account/payments/{id}`                                                       | `payments.rs`     |
+| `GET /account/payments/{id}/timeline`                                              | `payments.rs`     |
+| `GET /account/wallet-fundings`                                                     | `funding.rs`      |
+| `GET /account/wallet-fundings/availability`                                        | `availability.rs` |
+| `GET /account/wallet-fundings/{fundingId}`                                         | `funding.rs`      |
+| `POST /account/wallet-fundings`                                                    | `funding/till.rs` |
+| `POST /account/wallet-fundings/{fundingId}/check`                                  | `funding/till.rs` |
+| `POST /account/wallet-fundings/{fundingId}/refunds`                                | `funding/till.rs` |
+| `POST /account/payment-methods/{instrumentId}/default`                             | `chosen.rs`       |
+| `POST /account/payment-methods/{instrumentId}/remove`                              | `removed.rs`      |
+| `POST /account/payment-methods/reconcile`                                          | `refreshed.rs`    |
+| `POST /account/payment-methods/setup-sessions`                                     | `setups.rs`       |
+| `POST /account/payment-methods/setup-sessions/{processorSetupReference}/reconcile` | `setups.rs`       |
+| `POST /admin/refunds/{refundId}/resume`                                            | `resumed.rs`      |
+| `POST /api/payments/provider/webhooks`                                             | `webhook.rs`      |
 
 The host relays the rest: every other write, [some of what Stripe reports](#what-stripe-reports) and, unless the host
 has a key for it, [what asks Stripe](#what-asks-stripe).
@@ -45,7 +49,9 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
    can use, without what the page that manages them shows besides.
 5. Changing the saved methods needs `orders.manage`, also for an agent. To choose or remove one, or to set
    another up, the body names the account the caller was shown, and another one is 409 `account_changed`.
-6. To put a refund back in line an operator needs `support.remedies.retry`.
+6. To add money, to ask how that stands and to have some of it paid back needs `orders.manage`. An agent is
+   403 `funding_agent_forbidden`, whatever it may do besides.
+7. To put a refund back in line an operator needs `support.remedies.retry`.
 
 ## Changes of saved methods
 
@@ -78,9 +84,39 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
    makes there after that proof. If one begins between that look and a request to Stripe, the request is not
    sent and the answer is 400.
 10. `payments.checkout-affordances-published` carries all of the account's methods. Where they are more
-   than one event holds, there are several, and each has as many as fit of those that can still be used.
-   Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
-   same time into both.
+    than one event holds, there are several, and each has as many as fit of those that can still be used.
+    Each `occurred_at` is when it was stored, a moment after its `publishedAt`. The TypeScript writes the
+    same time into both.
+
+## Money added by card
+
+A card payment that adds money to the balance of an account is a stream of its own, `payments.wallet-funding-<id>`.
+Every step here is decided from its events and appended at the version that was read, up to six times. The worker's
+[reconciliation](../../../wallet-funding/api/wallet-funding-reconciliation-runner/README.md) makes the same decisions.
+
+1. `POST /account/wallet-fundings` without a `quoteFingerprint` only quotes: the fee, what the card is charged and an
+   id. Nothing is stored. With the fingerprint and the id it starts that payment. A quote whose fee has changed is 409
+   with the new one.
+2. An id whose payment was started answers with that payment, before the limits or the account are looked at. It has to
+   be for the same account, amount, currency, card and quote, or it is 400 `funding_identity_conflict`.
+3. The amount counts against the limit of 30 days from the moment it is reserved. All of an account take turns for
+   that, so requests at once stay within the limit together. It no longer counts once it is sure that no payment came
+   of it.
+4. Only the request that recorded first that it would asks Stripe to create the payment, under the key
+   `payments:wallet-funding:<id>:create`. When Stripe does not confirm it, the answer is 201 with the outcome
+   `reconciliation-required`, and the reconciliation finds out. Nothing here asks Stripe to create it again.
+5. While a proof of Stripe's test mode is under way, or when nobody can say whether one is, Stripe is not asked, and
+   the answer is the same `reconciliation-required`.
+6. `POST …/check` asks Stripe how the payment stands and records it. It has what the card form goes on with only while
+   the account may still pay. When Stripe does not answer, the state is `unknown`.
+7. `POST …/refunds` has part or all of a payment paid back. The caller names each refund, and the same name again never
+   asks for more. Settlement first sets the money aside in the account's wallet. Then the refund is claimed, and only
+   the request that claimed it asks Stripe, under the key that was recorded with the claim. Then Settlement takes the money, or
+   frees it when Stripe refused.
+8. An answer of Stripe's that leaves it open whether a refund was made stays open here. Stripe is then asked for its
+   refunds, and never again to make this one. 202 tells how the refund stands, and 409 that it was refused.
+9. No database connection is held while Stripe is asked. A rule that is not met is 400 with its code. Whatever else
+   fails is 500 `funding_request_failed` or `refund_request_failed`, and why is only logged, without Stripe's words.
 
 ## A refund that was set aside
 
@@ -103,11 +139,11 @@ with. Nothing is sent from here. It is due at once for whoever sends refunds, an
 
 ## What asks Stripe
 
-`GET /account/payments/{id}?readProcessorStatus=1`, a refund that is put back in line and every change of saved methods
-but the choice of one are answered here only with a secret key for the platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay
-with the TypeScript API, and the same read without the question is native either way. With a key for Stripe's test
-mode a setup also needs `PLATFORM_CONTROL_DATABASE_URL`, where proofs are registered. Without it a setup stays with
-the TypeScript API. The [host's README](../../../../../../deployables/platform-api/native/README.md)
+`GET /account/payments/{id}?readProcessorStatus=1`, the three changes of money added by card, a refund that is put back
+in line and every change of saved methods but the choice of one are answered here only with a secret key for the
+platform's account, `NATIVE_STRIPE_SECRET_KEY`. Without one they stay with the TypeScript API, and the same read without
+the question is native either way. With a key for Stripe's test mode a setup and a payment that adds money also need
+`PLATFORM_CONTROL_DATABASE_URL`, where proofs are registered. Without it those two stay with the TypeScript API. The [host's README](../../../../../../deployables/platform-api/native/README.md)
 says which keys it takes. Of the read:
 
 1. Stripe is asked for a payment its buyer may still have to do something for: one that Checkout confirmed
@@ -160,14 +196,13 @@ Without either it leaves every report to the TypeScript API.
 9. A payment that failed can still be paid, unless another payment for one of its orders may collect, wallet credit
    was used for it, or some of the money went back already.
 10. A dispute, a review and who bears a charge are stored once for each time Stripe tells something else of them. A
-   warning of a fraud is stored once.
+    warning of a fraud is stored once.
 11. A saved method is kept with what its buyer agreed to, and others are told of all the account's methods in the
     same transaction. For an agent whose grant was revoked it is stored as removed. Stripe is then asked to detach it,
     once that is on record and under one key for good. When that fails, the reconciliation of payments does it.
 12. A refund that was paid out is recorded with its request and with its payment in one transaction. It counts only
     when Stripe gave back what was asked for: all of it, or all but the part that goes back to a balance. Whatever
-    else names a request of ours is `ignored`. A total that does not add up yet, and a request that is not here yet, are
-    400.
+    else names a request of ours is `ignored`. A total that does not add up yet, and a request that is not here yet, are 400.
 13. A refund that Stripe took and then did not make stays reserved and is set aside for an operator, with a record in
     `payments_reconciliation_runs`. While it is not known what Stripe made of the request, the report is 400.
 14. When Stripe warns of a fraud and the charge is not in dispute, all that is left of the payment is given back. That
@@ -249,6 +284,11 @@ For the other changes of saved methods it needs, besides what the choice needs:
    `payments_provider_operations` and `payments_work_claims`.
 3. `SELECT` on `payments_revoked_agent_grants`, and on `evidence_window` in the platform's own database.
 
+For money added by card it needs, besides what the choice of a method needs, `INSERT` and `UPDATE` on
+`payments_wallet_funding_creation_reservations`, `SELECT` on `evidence_window` in the platform's own database, and in
+Settlement `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams` and `USAGE` on the
+sequence `event_store_events_global_position_seq`.
+
 In Commercial Terms it needs `SELECT` on `platform_policy_documents`, in Settlement on
 `settlement_wallet_pages`, `settlement_wallet_spend_holds` and `event_store_events`, and in Identity on
 `identity_accounts` and `event_store_events`.
@@ -307,3 +347,5 @@ each stores as well. A host dies or loses a right while it stores one, and Strip
 are asked for many times at once, wait for each other and are cut short, and Stripe is asked for each no more than once.
 `native-payments-resume-parity.test.ts` does it for refunds that were set aside. It also changes what is on record while
 Stripe is asked, and compares what is stored of the refund, its operation, its claim and the decision.
+`native-payments-funding-parity.test.ts` does it for money added by card, and compares the wallets at Settlement as well.
+A host dies at each step of a payment and of a refund, and neither is asked of Stripe twice.

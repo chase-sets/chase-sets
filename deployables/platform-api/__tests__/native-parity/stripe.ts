@@ -17,6 +17,8 @@ export type Reply = Readonly<{
   status?: number;
   /** Text goes as it is, anything else as JSON. */
   body?: unknown;
+  /** What it says besides, such as the name it gives the request. */
+  headers?: Readonly<Record<string, string>>;
   /** Milliseconds until it is said. */
   after?: number;
   /** The connection ends halfway through the body, or before anything is said. */
@@ -45,13 +47,14 @@ async function standIn() {
   const asked: Asked[] = [];
   let next: Reply[] = [];
   let always: Always | undefined;
-  const say = (response: ServerResponse, { status = 200, body = "", ends }: Reply) => {
+  const say = (response: ServerResponse, { status = 200, body = "", headers = {}, ends }: Reply) => {
     if (ends === "unsaid") return response.destroy();
     const text = typeof body === "string" ? body : JSON.stringify(body);
     const more = ends === "early" ? 10 : 0;
     response.writeHead(status, {
       "content-type": "application/json",
       "content-length": String(Buffer.byteLength(text) + more),
+      ...headers,
     });
     if (more === 0) return response.end(text);
     return response.write(text, () => response.destroy());
