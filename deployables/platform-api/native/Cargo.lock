@@ -1494,6 +1494,7 @@ dependencies = [
 name = "chase-sets-public-presence-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chase-sets-api-mounts",
  "chase-sets-commercial-terms-public-fee-windows",
  "chase-sets-event-store",
@@ -1505,8 +1506,11 @@ dependencies = [
  "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-payout-policy-windows",
  "http",
+ "opentelemetry",
+ "ring",
  "serde_json",
  "sha2 0.11.3",
+ "tracing",
 ]
 
 [[package]]
