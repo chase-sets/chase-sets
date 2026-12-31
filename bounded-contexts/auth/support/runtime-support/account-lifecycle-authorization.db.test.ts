@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import {
@@ -62,7 +63,7 @@ const { upstream, verifyRegistration, verifyAuthentication } = vi.hoisted(() => 
     enablePasswordCredential: vi.fn(async () => ({ ok: true })),
     enableSmsCode: vi.fn(async () => ({ ok: true })),
     registerPasskeyCredential: vi.fn(async () => ({ ok: true })),
-    verifyInvitationAcceptanceToken: vi.fn(),
+    readInvitationAcceptanceAuthority: vi.fn(),
     acceptInvitationForUser: vi.fn(),
     claimGuestAccount: vi.fn(),
     linkSocialLogin: vi.fn(async () => ({ ok: true })),
@@ -139,12 +140,19 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
     });
     upstream.acceptInvitationForUser.mockResolvedValue({ membershipId: MEMBERSHIP });
     upstream.claimGuestAccount.mockResolvedValue({ membershipId: MEMBERSHIP });
-    upstream.verifyInvitationAcceptanceToken.mockResolvedValue({
-      invitationId: "inv_synthetic_lifecycle",
+    upstream.readInvitationAcceptanceAuthority.mockResolvedValue({
       accountId: ACCOUNT,
       email: EMAIL,
       roleKey: "owner",
-      expiresAt: future(),
+      accepted: true,
+      tokenExpired: false,
+      user: {
+        userId: USER,
+        emailVerified: true,
+        authMethods: ["password"],
+        passwordCredentialId: "crd_synthetic_password",
+        passkeyCredentialIds: [],
+      },
     });
     verifyRegistration.mockResolvedValue({
       verified: true,
@@ -618,6 +626,20 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
       buildTransportEvent(type, {}, { streamId: `identity.user-${USER}` }),
     );
   }
+  /** Somebody who already has a password accepts an invitation, as one new attempt. */
+  async function acceptInvitation(app: Hono<AuthApiEnv>, invitationId: string, password: string) {
+    await upsertPasswordCredential(pool, {
+      credentialId: "crd_synthetic_password",
+      userId: USER,
+      secretHash: await services.auth.hashPassword(password),
+    });
+    const attemptId = randomUUID();
+    const init = fromNewAddress({ attemptId, invitationId, token: "synthetic-invite", password });
+    return app.request("/invitations/accept", {
+      ...init,
+      headers: { ...init.headers, "Idempotency-Key": attemptId },
+    });
+  }
   async function prepareSignIns() {
     await buildAuthIdentityUserProjectionHandlers(pool)["identity.user.contact-method-added"]!(
       buildTransportEvent(
@@ -707,10 +729,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
           fromNewAddress({ selectionToken: await selectionToken(), accountId }),
         );
       case "invitation":
-        return app.request(
-          "/invitations/accept",
-          fromNewAddress({ invitationId: "inv_synthetic_user_status", token: id, password: PASSWORD }),
-        );
+        return acceptInvitation(app, "ivt_synthetic_user_status", PASSWORD);
       case "guest claim":
         await insertGuestCheckoutClaimToken(pool, {
           tokenId: id,
@@ -791,6 +810,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
   }
   function boot() {
     return createAuthServices(pool, {
+      pendingRegistrationLocks: pool,
       registrationAdmission: { mode: "open", disposableEmailMode: "enforce", disposableEmailDomains: [] },
       adminGoogleWorkspaceSso: { allowedHostedDomains: ["chasesets.com"] },
       socialLoginProviders: [
@@ -944,14 +964,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
   async function overrideRequest(journey: "invitation" | "guest claim" | "admin social") {
     const app = buildApp(services);
     if (journey === "invitation") {
-      return app.request(
-        "/invitations/accept",
-        post({
-          invitationId: "inv_synthetic_lifecycle",
-          token: "synthetic-invite",
-          password: "Synthetic-Password-123!",
-        }),
-      );
+      return acceptInvitation(app, "ivt_synthetic_lifecycle", PASSWORD);
     }
     if (journey === "guest claim") {
       const continuation = services.auth.issueOpaqueToken("claim");

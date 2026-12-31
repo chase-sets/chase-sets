@@ -4,10 +4,10 @@ use super::{
     Proposed,
     matching::{fact, sorted_unique},
 };
-use chase_sets_catalog_bulk_review_jobs_runner::promotion::{
-    Refusal, alike,
-    approval::{joined, member},
-    list, text,
+use chase_sets_catalog_api::decisions::{Unread, joined, member};
+use chase_sets_catalog_bulk_review_jobs_runner::{
+    candidate::FAILED,
+    promotion::{alike, list, text},
 };
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
@@ -101,14 +101,14 @@ impl Candidate {
 
     fn keep_members(
         &mut self,
-        kept: impl FnOnce(Vec<Value>) -> Result<Vec<Value>, Refusal>,
+        kept: impl FnOnce(Vec<Value>) -> Result<Vec<Value>, Unread>,
         reason: Option<String>,
     ) -> Result<(), String> {
         let snapshot = self.snapshot.as_mut();
         let snapshot = snapshot.ok_or("Catalog Merge Candidate must be created first.")?;
         let snapshot = Arc::make_mut(snapshot);
         let held = list(snapshot, "membership").to_vec();
-        snapshot["membership"] = kept(held).map_err(|refusal| refusal.words)?.into();
+        snapshot["membership"] = kept(held).map_err(words)?.into();
         self.become_("stale", reason);
         Ok(())
     }
@@ -226,6 +226,11 @@ fn untimed(snapshot: &Value) -> Value {
     untimed
 }
 
+/// Why a member is none.
+fn words(Unread(words): Unread) -> String {
+    words.unwrap_or_else(|| FAILED.into())
+}
+
 fn status_of(snapshot: &Value) -> &'static str {
     let mut conflicts = list(snapshot, "conflicts").iter();
     match conflicts.any(|conflict| conflict["severity"] == "blocking") {
@@ -243,8 +248,8 @@ fn normalized(snapshot: &Value) -> Result<Value, String> {
     if { runs }.any(|run| run.to_lowercase() == "legacy") {
         return Err("Catalog sync run ID cannot use the retired legacy marker.".into());
     }
-    let members: Result<Vec<Value>, Refusal> = members(&snapshot).iter().map(member).collect();
-    snapshot["membership"] = members.map_err(|refusal| refusal.words)?.into();
+    let members: Result<Vec<Value>, Unread> = members(&snapshot).iter().map(member).collect();
+    snapshot["membership"] = members.map_err(words)?.into();
     for list in ["conflicts", "warnings"] {
         for of in snapshot[list].as_array_mut().into_iter().flatten() {
             let ids = of["observationIds"].as_array().into_iter().flatten();
