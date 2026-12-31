@@ -165,13 +165,7 @@ export async function openBench(
   shared: Readonly<Record<string, string>> = {},
 ): Promise<Bench> {
   const { context, control, mount = context, prefix = context, others, projections, grants, seed } = subject;
-  const {
-    native: owned = control ?? mount,
-    hasStreams = false,
-    asksStripe = false,
-    carrier,
-    sellsLive,
-  } = subject;
+  const { native: owned = control ?? mount, hasStreams = false, asksStripe = false, carrier, sellsLive } = subject;
   const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
