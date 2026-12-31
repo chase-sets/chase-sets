@@ -1,9 +1,11 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { parseCheckoutOrderingSourceType } from "@chase-sets/checkout-order-source";
-import { normalizeShippingOption } from "../domain/common";
+import { conflictResponse } from "@chase-sets/http/responses";
+import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
+import { normalizeShippingOption, OrderingDomainError } from "../domain/common";
 import type { OrderingApiEnv } from "../../../api";
-import type { OrderingOrderServices } from "./runtime";
+import type { CheckoutOrderLineSnapshot, OrderingOrderServices } from "./runtime";
 import type { OrderingOrderReviewOutcome } from "../integrations/reputation/reputation-queries";
 import type { OrderCleanupAuthorityReport } from "./cleanup-authority";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
@@ -79,8 +81,43 @@ function requireCheckoutAccess(c: { get(key: "actor"): OrderingApiEnv["Variables
   return { actor, response: null };
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("ordering.features.orders.api.route.request.failed");
+/**
+ * What a caller is told when Ordering, or a context it asked, refused on purpose. Any other error is
+ * thrown on: the API's error handler logs it and answers 500, which gives away none of its text and does
+ * not claim that nothing was saved.
+ */
+function refusalOf(error: unknown): Readonly<{ code: string; message: string }> {
+  if (error instanceof OrderingDomainError && !isUnhandledVariant(error)) {
+    return { code: error.code, message: error.message };
+  }
+  const { status, body } = (error ?? {}) as Readonly<{
+    status?: unknown;
+    body?: Readonly<{ error?: Readonly<{ code?: unknown; message?: unknown }> }> | null;
+  }>;
+  const refused = body?.error;
+  // A 408 is an answer nobody waited for, not a refusal.
+  if (refused && typeof status === "number" && status >= 400 && status < 500 && status !== 408) {
+    return {
+      code: typeof refused.code === "string" ? refused.code : "validation_failed",
+      message:
+        typeof refused.message === "string" && refused.message.trim()
+          ? refused.message
+          : t("ordering.features.orders.api.route.request.failed"),
+    };
+  }
+  // The error handler would answer a conflict with the event store's own words.
+  if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") {
+    throw new Error("Ordering's events changed during a request.", { cause: error });
+  }
+  throw error;
+}
+
+/** A cancellation is one transaction, so when another change of the order was saved first, nothing of it was. */
+function cancellationRefusedResponse(c: { json: (body: unknown, status?: number) => Response }, error: unknown) {
+  if ((error as { code?: unknown } | null)?.code === "concurrency_conflict") {
+    return c.json(conflictResponse(t("ordering.features.orders.api.route.changed.meanwhile")), 409);
+  }
+  return c.json({ error: refusalOf(error) }, 400);
 }
 
 async function readOrderReviewOutcome(
@@ -94,10 +131,6 @@ async function readOrderReviewOutcome(
   } catch {
     return { status: "unavailable", opportunity: null };
   }
-}
-
-function errorCode(error: unknown) {
-  return errorMessage(error).startsWith("Sign in is required") ? "account_sign_in_required" : "validation_failed";
 }
 
 /** The event store takes no order whose lines do not fit in its event; the buyer is told what to do about it. */
@@ -189,6 +222,47 @@ function parseCheckoutBody(body: unknown): Record<string, unknown> | null {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
+function parseCheckoutLines(value: unknown): CheckoutOrderLineSnapshot[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((line: Record<string, unknown>) => ({
+    listingId: line.listingId === null || line.listingId === undefined ? null : String(line.listingId),
+    cartLineId: line.cartLineId === null || line.cartLineId === undefined ? null : String(line.cartLineId),
+    catalogItemId: String(line.catalogItemId ?? ""),
+    productId: String(line.productId ?? ""),
+    itemTitle: String(line.itemTitle ?? ""),
+    itemSubtitle: line.itemSubtitle === null || line.itemSubtitle === undefined ? null : String(line.itemSubtitle),
+    selectedOptions: Array.isArray(line.selectedOptions) ? line.selectedOptions : [],
+    productSummary:
+      line.productSummary === null || line.productSummary === undefined ? null : String(line.productSummary),
+    quantity: Number(line.quantity ?? 0),
+    fulfillmentMode: line.fulfillmentMode === "locked-listing" ? "locked-listing" : "optimize",
+    lockedListingId:
+      line.lockedListingId === null || line.lockedListingId === undefined ? null : String(line.lockedListingId),
+    sellerPreferenceId:
+      line.sellerPreferenceId === null || line.sellerPreferenceId === undefined
+        ? null
+        : String(line.sellerPreferenceId),
+  }));
+}
+
+/** Reads the fields of a checkout request. One that cannot be read is the caller's fault, not a failure here. */
+function readCheckoutRequest<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof OrderingDomainError) throw error;
+    throw new OrderingDomainError(t("ordering.features.orders.api.route.checkout.body.unreadable"));
+  }
+}
+
+function parseSourceType(value: unknown) {
+  try {
+    return parseCheckoutOrderingSourceType(value);
+  } catch (error) {
+    throw new OrderingDomainError((error as Error).message);
+  }
+}
+
 function checkoutBodyInvalidResponse(c: { json: (body: unknown, status?: number) => Response }) {
   return c.json(
     {
@@ -276,46 +350,25 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
     }
 
     try {
-      const result = await services.previewCheckoutFulfillment({
-        buyerAccountId: access.actor.accountId as AccountId,
-        checkoutSessionId: String(body.checkoutSessionId ?? ""),
-        sourceType: parseCheckoutOrderingSourceType(body.sourceType),
-        shippingOption: normalizeShippingOption(String(body.shippingOption ?? "standard")),
-        shippingAddress:
-          body.shippingAddress && typeof body.shippingAddress === "object"
-            ? parseShippingAddress(body.shippingAddress)
-            : null,
-        optimizationGoal: body.optimizationGoal === "fewest-shipments" ? "fewest-shipments" : "lowest-total",
-        authenticityCheckOptIn: Boolean(parseAuthenticityCheckOptIn(body.authenticityCheckOptIn)?.selected),
-        lines: Array.isArray(body.lines)
-          ? body.lines.map((line: Record<string, unknown>) => ({
-              listingId: line.listingId === null || line.listingId === undefined ? null : String(line.listingId),
-              cartLineId: line.cartLineId === null || line.cartLineId === undefined ? null : String(line.cartLineId),
-              catalogItemId: String(line.catalogItemId ?? ""),
-              productId: String(line.productId ?? ""),
-              itemTitle: String(line.itemTitle ?? ""),
-              itemSubtitle:
-                line.itemSubtitle === null || line.itemSubtitle === undefined ? null : String(line.itemSubtitle),
-              selectedOptions: Array.isArray(line.selectedOptions) ? line.selectedOptions : [],
-              productSummary:
-                line.productSummary === null || line.productSummary === undefined ? null : String(line.productSummary),
-              quantity: Number(line.quantity ?? 0),
-              fulfillmentMode: line.fulfillmentMode === "locked-listing" ? "locked-listing" : "optimize",
-              lockedListingId:
-                line.lockedListingId === null || line.lockedListingId === undefined
-                  ? null
-                  : String(line.lockedListingId),
-              sellerPreferenceId:
-                line.sellerPreferenceId === null || line.sellerPreferenceId === undefined
-                  ? null
-                  : String(line.sellerPreferenceId),
-            }))
-          : [],
-      });
+      const result = await services.previewCheckoutFulfillment(
+        readCheckoutRequest(() => ({
+          buyerAccountId: access.actor.accountId as AccountId,
+          checkoutSessionId: String(body.checkoutSessionId ?? ""),
+          sourceType: parseSourceType(body.sourceType),
+          shippingOption: normalizeShippingOption(String(body.shippingOption ?? "standard")),
+          shippingAddress:
+            body.shippingAddress && typeof body.shippingAddress === "object"
+              ? parseShippingAddress(body.shippingAddress)
+              : null,
+          optimizationGoal: body.optimizationGoal === "fewest-shipments" ? "fewest-shipments" : "lowest-total",
+          authenticityCheckOptIn: Boolean(parseAuthenticityCheckOptIn(body.authenticityCheckOptIn)?.selected),
+          lines: parseCheckoutLines(body.lines),
+        })),
+      );
 
       return c.json(result);
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return c.json({ error: refusalOf(error) }, 400);
     }
   });
 
@@ -349,10 +402,10 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
 
     try {
       const result = await services.createOrdersFromCheckout(
-        {
+        readCheckoutRequest(() => ({
           buyerAccountId: access.actor.accountId as AccountId,
           checkoutSessionId: String(body.checkoutSessionId ?? ""),
-          sourceType: parseCheckoutOrderingSourceType(body.sourceType),
+          sourceType: parseSourceType(body.sourceType),
           shippingOption: normalizeShippingOption(String(body.shippingOption ?? "standard")),
           shippingAddress: parseShippingAddress(body.shippingAddress),
           optimizationGoal: body.optimizationGoal === "fewest-shipments" ? "fewest-shipments" : "lowest-total",
@@ -363,33 +416,8 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
             !access.actor.permissions.includes("orders.manage") &&
             access.actor.permissions.includes("guest-checkout.manage"),
           authenticityCheckOptIn: parseAuthenticityCheckOptIn(body.authenticityCheckOptIn),
-          lines: Array.isArray(body.lines)
-            ? body.lines.map((line: Record<string, unknown>) => ({
-                listingId: line.listingId === null || line.listingId === undefined ? null : String(line.listingId),
-                cartLineId: line.cartLineId === null || line.cartLineId === undefined ? null : String(line.cartLineId),
-                catalogItemId: String(line.catalogItemId ?? ""),
-                productId: String(line.productId ?? ""),
-                itemTitle: String(line.itemTitle ?? ""),
-                itemSubtitle:
-                  line.itemSubtitle === null || line.itemSubtitle === undefined ? null : String(line.itemSubtitle),
-                selectedOptions: Array.isArray(line.selectedOptions) ? line.selectedOptions : [],
-                productSummary:
-                  line.productSummary === null || line.productSummary === undefined
-                    ? null
-                    : String(line.productSummary),
-                quantity: Number(line.quantity ?? 0),
-                fulfillmentMode: line.fulfillmentMode === "locked-listing" ? "locked-listing" : "optimize",
-                lockedListingId:
-                  line.lockedListingId === null || line.lockedListingId === undefined
-                    ? null
-                    : String(line.lockedListingId),
-                sellerPreferenceId:
-                  line.sellerPreferenceId === null || line.sellerPreferenceId === undefined
-                    ? null
-                    : String(line.sellerPreferenceId),
-              }))
-            : [],
-        },
+          lines: parseCheckoutLines(body.lines),
+        })),
         context,
       );
 
@@ -398,7 +426,7 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       return (
         staleAuthenticityFeeQuoteResponse(c, error) ??
         cartTooLargeResponse(c, error) ??
-        c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400)
+        c.json({ error: refusalOf(error) }, 400)
       );
     }
   });
@@ -414,11 +442,11 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       const orderIds = await services.findCheckoutOrderIds({
         buyerAccountId: access.actor.accountId as AccountId,
         checkoutSessionId: c.req.query("checkoutSessionId") ?? "",
-        sourceType: parseCheckoutOrderingSourceType(c.req.query("sourceType")),
+        sourceType: parseSourceType(c.req.query("sourceType")),
       });
       return c.json({ orderIds: [...orderIds] });
     } catch (error) {
-      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+      return c.json({ error: refusalOf(error) }, 400);
     }
   });
 
@@ -600,7 +628,7 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       );
       return c.json({ id: result.orderId, version: result.version, status: "cancelled" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return cancellationRefusedResponse(c, error);
     }
   });
 
@@ -700,7 +728,7 @@ export function createAccountSaleOrderRoutes(services: OrderingOrderServices) {
       );
       return c.json({ id: result.orderId, version: result.version, status: "cancelled" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return cancellationRefusedResponse(c, error);
     }
   });
 

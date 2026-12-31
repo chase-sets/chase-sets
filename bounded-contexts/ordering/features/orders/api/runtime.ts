@@ -2610,6 +2610,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       if (params.customerAccountIsGuest && (await planHasAccountScopedPurchaseLimits(deps.db, plan, ownHoldIds))) {
         throw new OrderingDomainError(
           "Sign in is required to confirm checkout for listings with daily or customer purchase limits.",
+          "account_sign_in_required",
         );
       }
       const taxAdjustedPlan = await applyTaxToPlan(

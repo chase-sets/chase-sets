@@ -643,7 +643,7 @@ describeDb("a checkout's own holds on Postgres", () => {
       await projected(own);
       await expect(
         runtime(ownedBy(own)).createOrdersFromCheckout({ ...checkout(), customerAccountIsGuest: true }, context),
-      ).rejects.toThrow("Sign in is required to confirm checkout");
+      ).rejects.toMatchObject({ name: "OrderingDomainError", code: "account_sign_in_required" });
       expect(await reservationRequests()).toEqual([]);
       expect(await claimed()).toEqual([]);
     });
