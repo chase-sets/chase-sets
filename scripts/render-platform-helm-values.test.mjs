@@ -1068,8 +1068,9 @@ describe("render platform Helm values", () => {
       "pricing.evaluated-decision-recovery",
       "durable-jobs.retention",
       "work-signals.cleanup",
+      "job:catalog.authoring-bulk-jobs.lane-1",
     ]);
-    expect(new Set(doksProductionNativeJobs).size).toBe(30);
+    expect(new Set(doksProductionNativeJobs).size).toBe(31);
     // Staging's own lane keeps its place, after the ten that production took first.
     expect(doksStagingNativeJobs).toEqual([
       ...doksProductionNativeJobs.slice(0, 10),
@@ -1088,7 +1089,6 @@ describe("render platform Helm values", () => {
       "job:pricing.recommendation-jobs.lane-1",
       "job:pricing.repricing-evaluation-jobs.lane-1",
       "job:pricing.bulk-reprice-jobs.lane-1",
-      "job:catalog.authoring-bulk-jobs.lane-1",
       "marketplace.unlisted-stock-work",
       "channels-drift-reconciliation",
       "job:inventory.import-batch-jobs.lane-1",
