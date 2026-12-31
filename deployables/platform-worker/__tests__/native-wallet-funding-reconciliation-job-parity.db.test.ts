@@ -29,8 +29,7 @@ import {
   type PaymentsServices,
 } from "@chase-sets/payments/server";
 import {
-  createEvidenceWindowCorrelation,
-  createPostgresEvidenceWindowRegistration,
+  createNullEvidenceWindowCorrelation,
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -169,8 +168,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO wallet_reconciliation_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO wallet_reconciliation_target_writer`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO wallet_reconciliation_lease_writer;
-        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO wallet_reconciliation_lease_writer;
-        GRANT SELECT ON evidence_window TO wallet_reconciliation_lease_writer`);
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO wallet_reconciliation_lease_writer`);
   await wallets.query(`GRANT SELECT,INSERT ON event_store_events TO wallet_reconciliation_settlement_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO wallet_reconciliation_settlement_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO wallet_reconciliation_settlement_writer`);
@@ -311,7 +309,7 @@ function side(
   settlementDb: PgTransactionalPool,
   apiBaseUrl: string,
 ): Side {
-  const evidenceWindowCorrelation = createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(control));
+  const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
   const processorGateway = {
     ...createPaymentProcessorGateway(
       {
@@ -1205,25 +1203,6 @@ it.skipIf(!config)(
         await parity();
         console.info("g: two workers");
 
-        // While an evidence window is open neither job cancels a payment. Refunds go on.
-        const windowId = "a".repeat(32);
-        const windows = [control, otherControl].map((c) => createPostgresEvidenceWindowRegistration(c));
-        for (const window of windows) await window.open({ windowId, retentionSeconds: 3600 });
-        await funds("windowed", 25, sent);
-        await funds("windowed_refund", 1, reserved);
-        await funds("windowed_unsent", 25);
-        const cancels: Script = {
-          "GET pi_windowed": [stands("windowed", "requires_action")],
-          "POST pi_windowed/cancel": [stands("windowed", "canceled")],
-        };
-        stripe.says({ ...cancels, "REFUND wfr_windowed_refund": [refunded("windowed_refund", "failed")] });
-        await again("h-open");
-        for (const window of windows) await window.close({ windowId, expectedVersion: 1 });
-        stripe.says(cancels);
-        await again("h-closed");
-        await forget();
-        console.info("h: evidence window");
-
         // Money of another currency or amount is not counted. Whose the payment says it is does not matter, nor
         // does the amount of one nobody paid.
         await funds("other", 1, sent);
@@ -1406,8 +1385,6 @@ const RECEIPTS: string[] = [
   "g-lost-meanwhile=lease lost | REFUND wfr_taken, LIST pi_taken | taken+refund:submitting taken+refund:success-awaiting-commit taken+refunded",
   "g-second-takes-over=ran 1 0 0 taken=refund-provider-outcome-unknown operatorAttentionAmount:3.00 refusedCreationsAmount:4.00",
   "g-next=ran 1 1 1 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 |  | taken+refund:committed wallet+prepaid-refund-committed.v1:taken",
-  "h-open=ran 3 2 2 windowed=evidence-window-open operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 3 1 windowed:funding-reconciliation-required | GET pi_windowed, REFUND wfr_windowed_refund | windowed_refund+refund:submitting windowed_refund+refund:failure-awaiting-release windowed_refund+refund:released windowed_unsent+failed wallet+prepaid-refund-released.v1:windowed_refund",
-  "h-closed=ran 1 1 1 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 1 0 | GET pi_windowed, POST pi_windowed/cancel | windowed+failed",
   "i-mismatched=ran 5 3 3 euros=funding-provider-amount-mismatch short=funding-provider-amount-mismatch operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 5 2 euros:funding-provider-amount-mismatch short:funding-provider-amount-mismatch | GET pi_other, GET ch_other, GET pi_euros, GET ch_euros, GET pi_short, GET ch_short, GET pi_late_short, POST pi_late_short/cancel, FIND wfp_anonymous, GET ch_anonymous | other+captured late_short+failed anonymous+created anonymous+captured",
   "i-matched=ran 2 2 2 operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 2 0 | GET pi_euros, GET ch_euros, GET pi_short, GET ch_short | euros+captured short+captured",
   "j-strange=ran 2 1 0 strange=record-refused operatorAttentionAmount:3.00 refusedCreationsAmount:4.00 | 2 1 strange:funding-reconciliation-required | GET pi_after | ",

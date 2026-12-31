@@ -309,9 +309,6 @@ impl Item<'_, '_> {
         if !late || !self.funding.open() {
             return Ok(());
         }
-        if self.steps.evidence_window_open().await? {
-            return Err(Fault::Failed("evidence-window-open".into()));
-        }
         let cancelled = self.stripe.cancel(&payment.reference).await;
         let cancelled = cancelled.map_err(unread)?;
         let ended = match cancelled.outcome {

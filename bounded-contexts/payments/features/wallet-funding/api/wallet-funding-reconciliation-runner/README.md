@@ -21,7 +21,7 @@ either does not start.
   reported in every pass until a person looks.
 - **A payment that can still be paid is cancelled** a day after its quote, or at once while
   Settlement holds no added funds. It is left alone when its capture or cancellation was
-  recorded while Stripe was asked how it stands, and while an evidence window is open.
+  recorded while Stripe was asked how it stands.
 - **A payment Stripe does not have ends its funding** only a day after somebody first set out to
   create it. Until then it is `funding-provider-outcome-unknown`.
 - Once nothing can come of a funding, its amount stops counting against its account's limit.
@@ -55,8 +55,7 @@ either does not start.
 - One reason is logged for each funding, the first thing about it that is still open: one of the
   codes above, the refund's own exception, or `funding-intent-missing`,
   `refund-provider-outcome-unknown`, `refund-failure-contradicted`, `stripe-unreachable`,
-  `stripe-refused-<status>`, `stripe-unreadable`, `evidence-window-open`, `time-spent`,
-  `record-refused` for facts that do not fit together, and `record-unavailable` for a database
+  `stripe-refused-<status>`, `stripe-unreadable`, `time-spent`, `record-refused` for facts that do not fit together, and `record-unavailable` for a database
   that did not take the record. The log takes four words, so it says `unknown-live-refund` for
   `create-rejected-unknown-live-refund` and `success-after-failure-unverified` for
   `refund-success-after-failure-unverified`. What is on record keeps its whole name.
@@ -94,8 +93,6 @@ database. Stripe is never asked to do something again because its answer did not
 
 ## Differences from TypeScript
 
-- An evidence window is looked for before a payment is cancelled. TypeScript looks only before a
-  pass starts.
 - One reason is logged for each funding, where TypeScript counts all of them.
 - Nothing is asked of Stripe about a refund after 30 seconds of a pass.
 - The proof that a refund was not made is read in the pass Stripe refused it in only when there is
@@ -119,8 +116,8 @@ The host binds Payments, Settlement and the control plane. The Payments role nee
 - SELECT and INSERT on `event_store_events`, with USAGE on its position sequence
 - SELECT, INSERT and UPDATE on `event_store_streams`
 
-The Settlement role needs the same on Settlement's event store. The control role needs SELECT on
-`evidence_window` besides what every scheduled job needs.
+The Settlement role needs the same on Settlement's event store. The control role needs what every
+scheduled job needs.
 
 Before the cutover, look for fundings the job would report with a `funding-provider-` code, and for
 refunds that already wait for a person: listing the job settles neither. Confirm also that the worker's

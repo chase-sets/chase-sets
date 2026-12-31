@@ -979,7 +979,6 @@ mod sql {
             "refund-failure-contradicted",
             "refund-provider-outcome-unknown",
             "refund-success-after-failure-unverified",
-            "evidence-window-open",
             "time-spent",
         ]);
         for note in notes {

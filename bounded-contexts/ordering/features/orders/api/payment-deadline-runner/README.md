@@ -15,7 +15,7 @@ Every other order stays for as long as it takes, and the worker's log names it w
 - `capture-not-received`: Payments has a captured payment that Ordering has not heard of yet.
 - `capture-not-recorded`: Stripe collected a payment that Payments cannot record.
 - `payment-open`: Stripe is still handling a payment, such as a bank transfer, and nothing can
-  end it, or an evidence window is open, in which none is ended.
+  end it.
 - `processor-unreachable`: Stripe does not answer, or answers that it is busy, that it is not
   available, or something nobody can read.
 - `payment-unverified`: another payment was begun for it while its payments were looked into.
@@ -92,7 +92,7 @@ codes above read as the incumbent's. It covers payments that settled, failed, ar
 cancelled or rejected, do not match, were never finished, are unknown to Stripe or to Ordering, or
 that failed here and were collected there; payments that Stripe ends, cannot end, or collects
 while it is asked to end them; orders with two payments and a payment for two orders; a Stripe that
-refuses, hangs up, answers nonsense or takes too long; an open evidence window; the 15 minutes an
+refuses, hangs up, answers nonsense or takes too long; the 15 minutes an
 open payment is left alone; webhooks that arrive, and orders that are paid for or cancelled, during
 a call; purchase limits; more orders than a pass takes or has the time for; passes that are killed
 before and after each database, or lose their lease; two workers at once; and handover in both
@@ -112,8 +112,7 @@ The host binds Ordering, Payments and the control plane. The Ordering role needs
 
 The Payments role needs SELECT on `payments_payment_pages` and `payments_payment_orders`, SELECT
 and UPDATE on `payments_payment_creation_reservations`, and the same on the event store as the
-Ordering role. The control role needs SELECT on `evidence_window` besides what every scheduled job
-needs.
+Ordering role. The control role needs what every scheduled job needs.
 
 `payments.reconciliation` stays in TypeScript meanwhile, and each of the two finds what the other
 recorded. Before the cutover, look for overdue orders whose payment Stripe

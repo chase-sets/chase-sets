@@ -48,7 +48,6 @@ const NOT_REPEATED: Reason = reason("creation-not-repeatable", GIVE_UP);
 const UNCLEAR: Reason = reason("creation-unclear", GIVE_UP);
 const UNCERTAIN: Reason = reason("creation-uncertain", GIVE_UP);
 const BLOCKED: Reason = reason("creation-refused", GIVE_UP);
-const WINDOW: Reason = reason("evidence-window-open", GIVE_UP);
 const CREDIT: Reason = reason("credit-unclear", GIVE_UP);
 
 /// Room for a clock at Stripe that differs from this one, and for a last request at the end
@@ -270,9 +269,6 @@ async fn send(
     let (request, until) = reach
         .on(async |handler: &mut Handler<'_>| permit(handler, work).await)
         .await?;
-    if reach.steps.evidence_window_open().await? {
-        return Err(Fault::Left(WINDOW));
-    }
     let key = payment.key();
     if clock() >= until {
         return Err(Fault::Left(NOT_REPEATED));
