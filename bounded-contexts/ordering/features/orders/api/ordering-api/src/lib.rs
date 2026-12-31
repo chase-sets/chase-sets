@@ -33,7 +33,11 @@ const USUAL: f64 = 50.0;
 
 /// The number a caller gave, as `JSON.stringify` writes it back.
 fn echoed(given: Option<&str>, usual: f64) -> Value {
-    let number = given.map_or(usual, coerce::number_of);
+    number(given.map_or(usual, coerce::number_of))
+}
+
+/// One JavaScript has, as `JSON.stringify` writes it.
+fn number(number: f64) -> Value {
     rows::whole(number.abs()).map_or(Value::from(number), |whole| {
         Value::from(if number < 0.0 { -whole } else { whole })
     })

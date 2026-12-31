@@ -1295,6 +1295,7 @@ async fn host() -> Result<(), ()> {
     let google_shopping = config.google_shopping.take();
     let merchant = config.merchant.take();
     let ebay = config.ebay.take();
+    let listing_photos = config.listing_photos.take();
     let catalog_providers = config.catalog_providers.take();
     let catalog_reviews = config.catalog_reviews.take();
     let ses = config.ses.take();
@@ -1590,6 +1591,9 @@ async fn host() -> Result<(), ()> {
         if allowed.is_some_and(|on| !(asked.enable)(on)) {
             return Err(());
         }
+    }
+    if listing_photos.is_some_and(|studio| !jobs::bring_photos(studio, None)) {
+        return Err(());
     }
     if catalog_providers.is_some_and(|settings| {
         !chase_sets_catalog_provider_scope_refresh_runner::postgres::keep(settings)

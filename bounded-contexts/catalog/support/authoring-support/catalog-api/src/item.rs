@@ -12,6 +12,7 @@ use crate::{
 use chase_sets_catalog_admin_item_runner::history::FieldValue;
 use chase_sets_catalog_authoring_jobs_runner::item::State;
 use chase_sets_catalog_product_selection::Selected;
+use chase_sets_owner_writes::predicate;
 use chase_sets_projection_runner::js;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -496,6 +497,8 @@ pub enum Command {
     SetField(String, Value),
     /// With the Fields that an item in use has to have a value for.
     ClearField(String, Option<Vec<String>>),
+    AddCategory(String),
+    TakeCategory(String),
     SetTags(Vec<String>),
     SetImages(Vec<String>),
     SetFallback(Fallback),
@@ -511,6 +514,17 @@ pub enum Command {
 }
 
 impl Command {
+    /// What others may have decided on that this changes: `ownerPredicates` of
+    /// `createCatalogAuthoringPersistence`.
+    pub fn closes(&self, item: &str) -> Option<String> {
+        match self {
+            Self::AddCategory(category) | Self::TakeCategory(category) => {
+                Some(predicate("repricing-catalog-category", &[item, category]))
+            }
+            _ => None,
+        }
+    }
+
     /// `decideCatalogItem`. None when there is nothing to change.
     pub fn decide(self, now: Option<&Item>) -> Result<Option<Event>, Refused> {
         if let Self::Create(id, about) = self {
@@ -545,6 +559,20 @@ impl Command {
             Self::ClearField(id, required) => {
                 now.can_lose(&id, required.as_deref())?;
                 (FIELD_CLEARED, json!({ "fieldId": id }))
+            }
+            Self::AddCategory(id) => {
+                must(
+                    !now.category_ids.contains(&id),
+                    "Item already belongs to that category.",
+                )?;
+                (CATEGORY_ASSIGNED, json!({ "categoryId": id }))
+            }
+            Self::TakeCategory(id) => {
+                must(
+                    now.category_ids.contains(&id),
+                    "Item does not belong to that category.",
+                )?;
+                (CATEGORY_REMOVED, json!({ "categoryId": id }))
             }
             Self::SetTags(tags) => {
                 let tags = tags.iter().map(|tag| js::trim(tag).to_owned());
@@ -698,6 +726,8 @@ mod tests {
         vec![
             Command::SetField("fld_1".into(), json!(1)),
             Command::ClearField("fld_1".into(), None),
+            Command::AddCategory("ctg_1".into()),
+            Command::TakeCategory("ctg_1".into()),
             Command::SetTags(vec![]),
             Command::SetImages(vec![]),
             fallback(json!({})),
@@ -866,6 +896,40 @@ mod tests {
             life.refuses(clear(None)),
             "The item does not contain that field value."
         );
+    }
+
+    #[test]
+    fn an_item_is_put_in_a_category_once_and_taken_out_once() {
+        let (add, take) = (
+            |id: &str| Command::AddCategory(id.into()),
+            |id: &str| Command::TakeCategory(id.into()),
+        );
+        let mut life = drafted();
+        for id in ["ctg_b", "ctg_a"] {
+            assert_eq!(life.does(add(id)), json!({ "categoryId": id }));
+        }
+        assert_eq!(
+            life.refuses(add("ctg_a")),
+            "Item already belongs to that category."
+        );
+        life.does(take("ctg_b"));
+        assert_eq!(life.told()["categoryIds"], json!(["ctg_a"]));
+        assert_eq!(
+            life.refuses(take("ctg_b")),
+            "Item does not belong to that category."
+        );
+    }
+
+    #[test]
+    fn what_an_item_is_in_may_have_been_decided_on() {
+        let key = r#"predicate:["repricing-catalog-category","cat_1","ctg_a"]"#;
+        for command in [
+            Command::AddCategory("ctg_a".into()),
+            Command::TakeCategory("ctg_a".into()),
+        ] {
+            assert_eq!(command.closes("cat_1").as_deref(), Some(key));
+        }
+        assert_eq!(Command::Archive.closes("cat_1"), None);
     }
 
     #[test]

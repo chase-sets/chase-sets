@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, initializeConfigurationConsumer } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
 import { composeTypeScriptApi } from "./hosts";
+
+/** Marketplace, whose requests rest on what an item is in. */
+export const requests = { storeId: "marketplace", incarnation: "parity" } as const;
 
 export const dimension = {
   /** Ordered and in use, with Options that name others. */
@@ -800,6 +803,8 @@ export async function seedCatalog(urls: ContextUrls): Promise<Fixture> {
       providerIntegrationProfiles: Readonly<{ seedProfileVersions: () => Promise<readonly unknown[]> }>;
     }>;
     await providerIntegrationProfiles.seedProfileVersions();
+    await initializeConfigurationConsumer(api.pools.catalog, { ...requests, storeId: "catalog" });
+    await initializeConfigurationConsumer(api.pools.marketplace, requests);
     await api.sync("catalog");
     return { callers, secrets: [...tokens, words] };
   } finally {

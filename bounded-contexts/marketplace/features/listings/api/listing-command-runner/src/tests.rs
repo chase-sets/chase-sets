@@ -347,7 +347,11 @@ fn a_price_is_refused_in_the_incumbents_words_and_order() {
             refused(price::WITHDRAWN),
         ),
         // A dollar's fee does not fit, whatever became of the listing.
-        (vec![created(&[]), withdrawn], "0.50", refused(price::TERMS)),
+        (
+            vec![created(&[]), withdrawn],
+            "0.50",
+            refused(price::BELOW_FEE),
+        ),
         (vec![created(&[])], "1e+21", refused(price::TERMS)),
         (
             vec![created(&[("feeLocks", Value::Null)])],
@@ -447,9 +451,9 @@ fn a_price_is_quoted_at_the_terms_in_force() {
     assert_eq!(quote(&known, "20.00"), Ok(lock(3, "20.00", "sch_1")));
     let refused = Err(Decision::refused(price::TERMS));
     // A dollar's fee does not fit.
-    for amount in ["0.50", "a lot"] {
-        assert_eq!(quote(&known, amount), refused, "{amount}");
-    }
+    let below = Err(Decision::refused(price::BELOW_FEE));
+    assert_eq!(quote(&known, "0.50"), below);
+    assert_eq!(quote(&known, "a lot"), refused);
     let account = known.account.clone().unwrap();
     let changed = |account: Account| Terms {
         account: Some(account),
@@ -485,6 +489,7 @@ fn a_price_is_quoted_at_the_terms_in_force() {
     let batched = |terms: &Terms, amount: &str| price::quoted(terms, amount, AT);
     assert_eq!(batched(&nobody, "20.00"), refused.map(|_| ()));
     assert_eq!(batched(&known, "20.00"), Ok(()));
+    assert_eq!(batched(&known, "0.50"), below.map(|_| ()));
 }
 
 /// What the job asks for of an item it never listed.
@@ -678,6 +683,8 @@ fn a_creation_is_refused_in_the_incumbents_words_and_order() {
         ..supply()
     };
     assert_eq!(listed(&asked, &known, &evidence), refused(create::CAP));
+    asked.cap = 2_147_483_648;
+    assert_eq!(listed(&asked, &known, &evidence), refused(create::OVER));
     asked.cap = 3;
     assert_eq!(listed(&asked, &known, &evidence), refused(create::CONTROL));
     known.card = Value::Null;
@@ -763,7 +770,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "function ensurePositiveInteger(",
             "function normalizePercentageBps(",
-            0x3435_c68a_35e3_f1a0,
+            0xec64_77ee_c67f_165c,
         ),
         (
             DOMAIN_TS,
@@ -817,7 +824,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x925f_dabe_04dc_81d9,
+            0x4525_29e3_c03f_5e88,
         ),
         (
             DOMAIN_TS,
@@ -841,7 +848,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "function classifyListingFailure(",
             end,
-            0x1e96_754d_8769_96ed,
+            0x65cd_f402_a461_4b2c,
         ),
         (
             RUNTIME_TS,

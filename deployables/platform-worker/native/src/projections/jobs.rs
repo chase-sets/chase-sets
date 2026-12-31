@@ -10,6 +10,7 @@ use chase_sets_catalog_bulk_review_jobs_runner::{
     postgres as catalog_reviews, promotion::rollout as promotion_stops,
 };
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
+use chase_sets_catalog_recompute_jobs_runner::postgres as catalog_recomputes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_drift_runner::postgres as channel_drift;
 use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
@@ -17,6 +18,7 @@ use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletion
 use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
 use chase_sets_channels_ebay_listing_comparison_runner::postgres as ebay_comparison;
 use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
+use chase_sets_channels_ebay_listing_photos_runner::postgres as ebay_photos;
 use chase_sets_channels_ebay_listing_stock_runner::postgres as ebay_stock;
 use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
@@ -30,9 +32,11 @@ use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddi
 use chase_sets_discovery_google_shopping_sync_runner::postgres::{
     self as google_shopping, lanes as google_lanes,
 };
+use chase_sets_fulfillment_carrier_event_retry_runner::postgres as carrier_events;
 use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
 use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
 use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
+use chase_sets_inventory_checkout_hold_expiry_runner::postgres as checkout_holds;
 use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -159,6 +163,7 @@ jobs! {
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
     "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, FURTHER;
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
+    "fulfillment.carrier-event-retry" => carrier_events::run_carrier_event_retry, CarrierEventRetry;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "discovery.search-embedding-enrichment" => search_embeddings::run_enrichment, Enrichment;
@@ -179,10 +184,14 @@ jobs! {
     "job:channels.ebay-listing-checks.lane-1" => ebay_listings::run_listing_checks, ListingChecks, FURTHER;
     "job:channels.ebay-listing-labels.lane-1" => ebay_labels::run_listing_labels, ListingLabels, FURTHER;
     "job:channels.ebay-listing-stock.lane-1" => ebay_stock::run_listing_stock, ListingStock;
+    "job:channels.ebay-listing-photos.lane-1" => ebay_photos::run_listing_photos, ListingPhotos, FURTHER;
     "channels.ebay-listing-comparison" => ebay_comparison::run_listing_comparison, ListingComparison;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
+    "inventory.checkout-hold-expiry" => checkout_holds::run_checkout_hold_expiry, CheckoutHoldExpiry, FURTHER;
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
+    "catalog.product-measure-sweep" => catalog_recomputes::run_product_measure_sweep, ProductMeasureSweep;
+    "catalog.display-identity-recompute" => catalog_recomputes::run_display_identity_recompute, DisplayIdentityRecompute;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
     "job:catalog.source-observation-bulk-jobs.lane-1" => catalog_reviews::run_bulk_reviews, BulkReviews, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
@@ -325,6 +334,7 @@ pub const SELLING: &[&str] = &[
     "job:channels.ebay-listing-checks.lane-1",
     "job:channels.ebay-listing-labels.lane-1",
     "job:channels.ebay-listing-stock.lane-1",
+    "job:channels.ebay-listing-photos.lane-1",
     "channels.ebay-listing-comparison",
 ];
 /// `sandbox` or `production`, or `off` for a worker without an application.
@@ -357,6 +367,30 @@ pub const ON_REQUEST: [OnRequest; 2] = [
         enable: ebay_stock::enable,
     },
 ];
+
+/// The one that brings the photos of sellers' eBay listings. The worker says with it whether
+/// sellers may ask for that (`BRINGS_PHOTOS`: `on` or `off`) and, only while they may, where
+/// the photos of listings are made and kept (`PHOTOS` and, for another address than the
+/// region's own at AWS, `PHOTOS_ENDPOINT`), before its first pass.
+pub const PHOTOGRAPHING: &str = "job:channels.ebay-listing-photos.lane-1";
+pub const BRINGS_PHOTOS: &str = "NATIVE_EBAY_LISTING_PHOTOS";
+/// As `PICTURES`.
+pub const PHOTOS: [&str; 8] = [
+    "NATIVE_LISTING_PICTURE_MAKER",
+    "NATIVE_LISTING_PICTURE_LIBRARY",
+    "NATIVE_LISTING_PICTURE_PUBLIC_URL",
+    "NATIVE_LISTING_PICTURE_BUCKET",
+    "NATIVE_LISTING_PICTURE_REGION",
+    "NATIVE_LISTING_PICTURE_ACCESS_KEY_ID",
+    "NATIVE_LISTING_PICTURE_SECRET_ACCESS_KEY",
+    "NATIVE_LISTING_PICTURE_PATH_STYLE",
+];
+pub const PHOTOS_ENDPOINT: &str = "NATIVE_LISTING_PICTURE_ENDPOINT";
+pub use ebay_photos::{
+    BucketSettings as PhotoBucket, Studio as PhotoStudio, StudioSettings as PhotoSettings,
+    enable as bring_photos,
+};
+
 /// The job that asks the providers of Catalog's cards. The worker gives it, before its
 /// first pass, what an operator set about asking them, each setting by its own name.
 pub const LISTING: &str = "catalog.provider-scope-refresh";

@@ -80,7 +80,7 @@ The admin module should make that boundary visible:
 
 ## Lifecycle Consistency
 
-Activation, rollback, deprecation, retirement, and draft/test saves can return `409 profile_lifecycle_job_conflict` when active provider jobs make the change unsafe. The response includes `blockingJobs` with job ID, job kind, action, status, provider key, and profile version when known. UI flows should keep the operator in context, show the blocking jobs, and offer links to job progress instead of retrying automatically.
+Activation, rollback, deprecation, retirement, and draft/test saves can return `409 profile_lifecycle_job_conflict` when active provider jobs make the change unsafe. The response has `blockingJobCount`, which counts every such job whoever started it, and `blockingJobs` with job ID, job kind, action, status, provider key, and profile version when known. `blockingJobs` lists at most ten jobs and only the caller's own, so it can be empty while the count is not. UI flows should keep the operator in context, show the blocking jobs, and offer links to job progress instead of retrying automatically.
 
 ## Diagnostics And Redaction
 
