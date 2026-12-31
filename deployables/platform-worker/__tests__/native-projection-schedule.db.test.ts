@@ -1322,9 +1322,9 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       )
     )[0];
   const stored = (context: string, projection: string) =>
-    rowsOf<{ key: string; at: string; marker: string | null }>(
+    rowsOf<{ key: string; owner: string; at: string; marker: string | null }>(
       pools[context]!,
-      "SELECT c.checkpoint_key AS key, c.last_global_position AS at, m.last_global_position AS marker FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers m ON m.projection_kind = 'subscription' AND m.projection_key = c.checkpoint_key WHERE c.projection_name = $1 ORDER BY c.subscription_version, c.checkpoint_key",
+      "SELECT c.checkpoint_key AS key, c.lease_owner_id AS owner, c.last_global_position AS at, m.last_global_position AS marker FROM event_subscription_checkpoints c LEFT JOIN event_projection_recovery_markers m ON m.projection_kind = 'subscription' AND m.projection_key = c.checkpoint_key WHERE c.projection_name = $1 ORDER BY c.subscription_version, c.checkpoint_key",
       [projection],
     );
   const applied = (context: string, keys: readonly string[]) =>
@@ -1349,6 +1349,21 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       }
       return older;
     });
+  /** Ends the workers of earlier tests: one that leaves a group to TypeScript would do the tested pass. */
+  const alone = async () => {
+    for (const worker of pods.filter((each) => each.running())) expect(await worker.signal("SIGTERM")).toBe(0);
+  };
+  /** That a host which had not passed before wrote each of these: an owner names one start of one host. */
+  const writtenByNewHost = (
+    rows: readonly { owner: string }[],
+    group: string,
+    before: readonly { owner: string }[],
+  ) => {
+    for (const { owner } of rows) {
+      expect(owner.startsWith("native-" + group + "-"), owner).toBe(true);
+      expect(before.map((row) => row.owner)).not.toContain(owner);
+    }
+  };
   const withAccounts = () => ({
     ...bindings.checkout,
     ...bindings.marketplace,
@@ -1356,6 +1371,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   });
 
   step("a raised version and an added source start from the first event, and only lost rows are rebuilt", async () => {
+    await alone();
     const more = withAccounts();
     const generations = async () => ({
       waitlist: await generation(groups.waitlist.context, groups.waitlist.projection),
@@ -1369,9 +1385,11 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       expect(Object.values(before).map((row) => row?.state)).toEqual(["active", "active", "active"]);
       const rows = { waitlist: await content("waitlist"), "user-preferences": await content("user-preferences") };
       const ends = { waitlist: await checkpoint("waitlist"), "user-preferences": await checkpoint("user-preferences") };
-      const [source, ...others] = (await stored("checkout", accounts.projection)).filter(
-        (row) => row.key === accounts.added,
-      );
+      const earlier = [
+        ...(await stored(groups.waitlist.context, projection)),
+        ...(await stored("checkout", accounts.projection)),
+      ];
+      const [source, ...others] = earlier.filter((row) => row.key === accounts.added);
       expect([Number(source!.at) > 0, others.length]).toEqual([true, 0]);
 
       // As a release that raises the version finds them: every row is there under the version before.
@@ -1413,8 +1431,11 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       );
       const kept = await stored(groups.waitlist.context, projection);
       expect(kept.map((row) => row.key)).toContain(older);
-      for (const row of [...kept, ...(await stored("checkout", accounts.projection))])
-        expect(row.marker, scheduler + " " + row.key).toBe(row.at);
+      const ofAccounts = await stored("checkout", accounts.projection);
+      const own = (rows: typeof kept, key: string) => rows.filter((row) => row.key === key);
+      writtenByNewHost(own(kept, raised), "waitlist", earlier);
+      writtenByNewHost(own(ofAccounts, accounts.added), "seller-accounts", earlier);
+      for (const row of [...kept, ...ofAccounts]) expect(row.marker, scheduler + " " + row.key).toBe(row.at);
       for (const each of ["waitlist", "seller-accounts"])
         expect(await worker.lines("discovery-" + each + "-host.pass_unconfirmed"), scheduler).toEqual([]);
       expect(await worker.signal("SIGTERM")).toBe(0);
@@ -1443,6 +1464,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
   });
 
   step("every source of a group starts from the first event when a release raises them all", async () => {
+    await alone();
     const more = withAccounts();
     const sources = [accounts.added, accounts.projection + ":marketplace:v2"];
     const put = async (
@@ -1503,6 +1525,7 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     expect(shown.map((rows) => rows.length)).toEqual([1, 1]);
     for (const [i, scheduler] of (["native", "off"] as const).entries()) {
       const before = await generation("checkout", accounts.projection);
+      const earlier = await stored("checkout", accounts.projection);
       const older = await outdate("checkout", sources, 80 + i);
       const worker = await pod("several-" + scheduler, scheduler, more);
       await bothLevel();
@@ -1516,6 +1539,11 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
       const kept = await stored("checkout", accounts.projection);
       expect(kept.map((row) => row.key)).toEqual(expect.arrayContaining([...sources, ...older]));
       for (const row of kept) expect(row.marker, scheduler + " " + row.key).toBe(row.at);
+      writtenByNewHost(
+        kept.filter((row) => sources.includes(row.key)),
+        "seller-accounts",
+        earlier,
+      );
       expect(await worker.lines("discovery-seller-accounts-host.pass_unconfirmed"), scheduler).toEqual([]);
       expect(await worker.signal("SIGTERM")).toBe(0);
     }
