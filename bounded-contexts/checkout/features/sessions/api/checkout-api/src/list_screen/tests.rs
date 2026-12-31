@@ -38,13 +38,13 @@ fn seller(status: &str) -> Viewer<'static> {
     }
 }
 
-fn screen(lines: &[Row], review: Review, viewer: Viewer<'_>) -> Value {
+fn screen(lines: &[Row], review: Reviewed, viewer: Viewer<'_>) -> Value {
     derive(lines, review, viewer).unwrap()["screen"].clone()
 }
 
-fn found(offers: Value, products: Value, stock: Value) -> Review {
+fn found(offers: Value, products: Value, stock: Value) -> Reviewed {
     let all = |list: Value| list.as_array().unwrap().clone();
-    Review {
+    Reviewed {
         offers: all(offers),
         products: all(products),
         stock: all(stock).into_iter().map(row).collect(),

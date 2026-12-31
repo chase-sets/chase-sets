@@ -70,6 +70,8 @@ const SELLER_EMAIL: &str =
 const READINESS_COMMIT: &str = include_str!("../../../../payout-readiness/api/readiness-commit.ts");
 const READINESS_RUNTIME: &str = include_str!("../../../../payout-readiness/api/runtime.ts");
 const READINESS_DOMAIN: &str = include_str!("../../../../payout-readiness/domain/domain.ts");
+const RISK: &str = include_str!("../../../../seller-checkout-risk/read-model/queries.ts");
+const RISK_POLICY: &str = include_str!("../../../../seller-checkout-risk/domain/policy.ts");
 const PAYOUT: &str = include_str!("../../../domain/domain.ts");
 const PROVIDER_ERRORS: &str = include_str!("../../../../../support/runtime-support/operations.ts");
 const STRIPE: &str = include_str!("../../../../../../../infrastructure/stripe-connect/index.ts");
@@ -135,6 +137,13 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (RISK, "const absent:", "", 0xb681_8c68_0405_c309),
+        (
+            RISK_POLICY,
+            "export function evaluateSellerCheckoutRisk(",
+            "",
+            0xda25_715b_bc45_86dc,
+        ),
         (
             SEED,
             "function createSeedContext(): EventStoreContext {",

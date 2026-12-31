@@ -28,7 +28,7 @@ import {
   type SignInEvidence,
 } from "../auth-support/store";
 import { verifyPasskeyRegistration } from "../auth-support/webauthn";
-import { isEmailVerified, startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable } from "../runtime-support/user-availability";
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
 import {
@@ -546,7 +546,6 @@ export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServi
       ? await applyFirstProof(services, identityMutations, {
           userId,
           contact: { type: "email", value: services.identity.normalizeEmail(record.email) },
-          verified: isEmailVerified(existingUser, record.email),
           actor: c.var.actor,
           context: getBootstrapContext(c),
         })

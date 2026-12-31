@@ -54,14 +54,17 @@ leaves an empty database as the step would, its rows included. The export fails 
 `look` says for every database which migrations it lacks, which of those need TypeScript there, and which rows of its
 ledger the file does not have. It goes on after a database that cannot be read.
 
-1. The server refuses every write of its sessions. It takes no advisory lock, and waits at most 5 seconds for a statement.
+1. The server refuses every write of its sessions. It takes no advisory lock, and waits at most 5 seconds for a
+   connection, and the server ends a statement after 5. All databases together have 20 seconds, so one whose server
+   falls silent after the connection can use them up; the last line then says how many were asked.
 2. `chase-sets-platform-api schema-look before|after <file>` runs it in the bootstrap Job where
    `CHASE_SETS_NATIVE_SCHEMA_LOOK` is `true`: once before the TypeScript bootstrap begins, once when it is done. The image
    has the file at `/usr/local/share/chase-sets/schema.json`, and the bootstrap first compares it with its own modules.
 3. Problems are: a database that cannot be read, a migration that needs TypeScript, one that is missing after the
    bootstrap, and a file or program that is missing or of another release. None of them stops the bootstrap.
 4. The Job is kept after its success until the next release, or for an hour. The deployment repeats the lines of the look
-   from its log, with a warning when there is a problem or a look did not finish.
+   from its log, with a warning when there is a problem or a look did not finish. Where it is switched off
+   the bootstrap says so, and there is no warning.
 
 ## What is different from the TypeScript
 

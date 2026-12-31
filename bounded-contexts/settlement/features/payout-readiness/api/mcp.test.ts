@@ -164,6 +164,43 @@ describe("settlement payout readiness MCP handlers", () => {
     expect(fakeServices.createHostedPayoutSetupLink).not.toHaveBeenCalled();
   });
 
+  it("gets another link for a repeat, under a provider key of its own, and leaves the contact email alone", async () => {
+    const fakeServices = services();
+    const tool =
+      createSettlementPayoutReadinessMcpHandlers(fakeServices).toolHandlers[
+        "settlement.create-payout-onboarding-link"
+      ]!;
+    const request = mcpRequest({
+      accountId: "acc_1",
+      returnUrl: "https://app.test/account/payouts/setup/return",
+      refreshUrl: "https://app.test/account/payouts/setup/refresh",
+      contactEmail: "seller@example.test",
+      idempotencyKey: "idem_link_1",
+    });
+
+    await tool(request);
+    await expect(tool.repeat?.(request)).resolves.toMatchObject({
+      id: "acct_1",
+      url: "https://connect.stripe.test/setup/acct_1",
+    });
+    await tool.repeat?.(request);
+
+    const [first, second, third] = vi
+      .mocked(fakeServices.createHostedPayoutSetupLink)
+      .mock.calls.map(([params]) => params);
+    expect(new Set([first, second, third].map((params) => params?.idempotencyKey)).size).toBe(3);
+    expect(second).toMatchObject({
+      accountId: "acc_1",
+      returnUrl: "https://app.test/account/payouts/setup/return",
+      refreshUrl: "https://app.test/account/payouts/setup/refresh",
+      contactEmail: undefined,
+      idempotencyKey: expect.stringMatching(/^idem_link_1:/),
+    });
+    await expect(
+      tool.repeat?.(mcpRequest(request.arguments, { ...actor, permissions: ["payouts.view"] })),
+    ).rejects.toThrow("Missing required permission");
+  });
+
   it("rejects non-HTTPS hosted link return targets", async () => {
     const fakeServices = services();
     const handlers = createSettlementPayoutReadinessMcpHandlers(fakeServices);

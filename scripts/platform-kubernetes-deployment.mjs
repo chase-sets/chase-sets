@@ -2902,6 +2902,7 @@ export async function tellNativeSchemaLook(options = {}) {
     .filter((line) => line.startsWith(nativeSchemaLookMark))
     .map((line) => line.slice(0, nativeSchemaLookMaxLineLength));
   for (const line of lines.slice(0, nativeSchemaLookMaxLines)) say(line);
+  if (lines.includes(`${nativeSchemaLookMark}off.`)) return;
   const problems = lines.filter((line) => / problem: /.test(line));
   const unfinished = ["before", "after"].filter(
     (moment) => !lines.some((line) => line.startsWith(`${nativeSchemaLookMark}${moment} done: `)),

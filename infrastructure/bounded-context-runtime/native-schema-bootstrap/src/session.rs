@@ -2,7 +2,10 @@
 
 use chase_sets_managed_postgres::{ConnectionError, ManagedClient, PeerLoss, connect_noticing};
 use std::{fmt, time::Duration};
-use tokio::{task::JoinHandle, time::sleep};
+use tokio::{
+    task::JoinHandle,
+    time::{sleep, timeout},
+};
 use tokio_postgres::{SimpleQueryMessage, SimpleQueryRow};
 
 /// The session that holds the lock is silent for as long as the schemas take, so a server that vanished has
@@ -96,8 +99,9 @@ pub(crate) fn literal(value: &str) -> String {
 impl Session {
     /// One try, and nothing it sends can change the database: the server refuses each write.
     pub(crate) async fn read_only(url: &str, patience: Duration) -> Result<Self, Unopened> {
-        let (client, driver) = connect_noticing(url, PEER_LOSS)
+        let (client, driver) = timeout(patience, connect_noticing(url, PEER_LOSS))
             .await
+            .unwrap_or(Err(ConnectionError::ConnectionFailed))
             .map_err(Unopened::Connection)?;
         let driver = tokio::spawn(async move {
             let _ = driver.await;

@@ -449,13 +449,13 @@ fn the_typescript_is_the_one_this_follows() {
             FIRST_PROOF,
             "export async function applyFirstProof(",
             "\n}\n",
-            0xaf68_7240_3ceb_12b5,
+            0x7715_2baf_6c61_90b9,
         ),
         (
             FIRST_PROOF,
             "async function isUnconfirmed(",
             "\n}\n",
-            0xed00_9a69_8123_4f6e,
+            0x3e34_2ac6_b3ec_55de,
         ),
         (
             FIRST_PROOF,
@@ -504,7 +504,7 @@ fn the_typescript_is_the_one_this_follows() {
             PHONES,
             "  app.post(\"/phone-code/consume\",",
             "\n  });\n",
-            0xbbe4_02d6_effd_ce33,
+            0xe8fd_af22_398c_a4af,
         ),
         (
             PHONES,
@@ -516,7 +516,7 @@ fn the_typescript_is_the_one_this_follows() {
             LINKS,
             "  app.post(\"/magic-link/consume\",",
             "\n  });\n",
-            0xbbea_bb98_f260_4be6,
+            0x6284_aaf3_a11a_fb46,
         ),
         (
             STORE,
@@ -636,7 +636,7 @@ fn the_typescript_is_the_one_this_follows() {
             SOCIAL,
             "const SOCIAL_LOGIN_SIGN_IN_FALLBACK_PATH = ",
             "",
-            0xb633_2ea7_53e0_beef,
+            0x1472_7eb6_4466_d1c1,
         ),
         (
             PROVIDERS,
@@ -1051,7 +1051,7 @@ fn the_typescript_is_the_one_this_follows() {
             GUESTS,
             "export function registerGuestCheckoutRoutes(",
             "\n}\n",
-            0x1bbc_5b92_a762_0991,
+            0x6789_3d8b_4724_7dd3,
         ),
         (
             GUESTS,
@@ -1413,7 +1413,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  });\n",
             0xb020_5be8_609e_f432,
         ),
-        (JOURNEY, "type JourneyInput = ", "", 0x3509_ad68_09c1_357e),
+        (JOURNEY, "type JourneyInput = ", "", 0x2525_8091_44fd_71c9),
         (
             ATTEMPT,
             "export const ATTEMPT_MAX_EVENTS = ",

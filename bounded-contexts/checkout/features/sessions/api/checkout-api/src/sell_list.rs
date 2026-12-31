@@ -193,8 +193,12 @@ fn readiness(mut row: Row) -> Result<Row, Failed> {
 
 /// The addresses an account can ship from, its usual one first.
 pub async fn ship_from_addresses(db: &Pool, account: &str) -> Result<Answer, Failed> {
-    let items = all(db, ADDRESSES, &[Bind::Text(account)]).await?;
+    let items = addresses(db, account).await?;
     Ok(Answer::ok(json!({ "items": items })))
+}
+
+pub(crate) async fn addresses(db: &Pool, account: &str) -> Result<Vec<Row>, Failed> {
+    all(db, ADDRESSES, &[Bind::Text(account)]).await
 }
 
 #[cfg(test)]

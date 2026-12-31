@@ -26,12 +26,15 @@ import {
 } from "../../../support/auth-support/identity-projection";
 import {
   insertAccountSelectionToken,
+  insertChallenge,
   insertGuestCheckoutClaimToken,
   upsertPasskeyCredential,
 } from "../../../support/auth-support/store";
 import { resolveActorFromRequest } from "../../../support/runtime-support/runtime";
 import { createAuthServices, type AuthServices } from "../../../support/runtime-support/services";
 
+const { verifyAuthenticationResponse } = vi.hoisted(() => ({ verifyAuthenticationResponse: vi.fn() }));
+vi.mock("@simplewebauthn/server", () => ({ verifyAuthenticationResponse, verifyRegistrationResponse: vi.fn() }));
 vi.mock("../../invitation-acceptance/api/rollout", () => ({
   invitationAttemptRollout: { active: true, requireAttempt: false },
 }));
@@ -623,6 +626,140 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
       expect((await post("/password", { newPassword: CHOSEN }, linked.session!)).status).toBe(200);
       expect(await enabled(userId)).toContain("password");
       expect((await passwordSignIn(CHOSEN)).status).toBe(200);
+    });
+  });
+
+  describe("contact methods that an operator confirmed", () => {
+    const email = (userId: string) => `${userId}-primary-email`;
+    const phone = "ctm_earlier_phone";
+    async function confirm(userId: string, contactMethodId: string, performedByUserId = "usr_operator") {
+      const context = createIdentityBootstrapContext();
+      await identity.users.commandHandler({
+        streamId: `identity.user-${userId}`,
+        command: { type: "VerifyContactMethod", contactMethodId, verifiedAt: new Date().toISOString() },
+        context: { ...context, audit: { ...context.audit, performedByUserId: performedByUserId as never } },
+      });
+      await sync();
+    }
+    /** Somebody registered earlier, and an operator confirmed both their email and their phone. */
+    async function confirmedEarlier() {
+      const earlier = await registeredEarlier();
+      await confirm(earlier.userId, email(earlier.userId));
+      await confirm(earlier.userId, phone);
+      return earlier;
+    }
+    async function ownerSocial() {
+      provider = { providerSubject: "owner-subject", email: EMAIL, emailVerified: true };
+      const answer = await social();
+      const firstProof = answer.location === "/account/check-details?returnTo=%2Faccount%2Fpurchases";
+      return { ...answer, status: 200, body: { ...answer.body, firstProof } as AnswerBody };
+    }
+    async function passkeySignIn(userId: string) {
+      await insertChallenge(pools.auth, {
+        challengeId: `cmd_passkey_${(address += 1)}`,
+        purpose: "passkey-sign-in",
+        email: EMAIL,
+        userId,
+        challengeValue: "challenge",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const credentialID = "earlier-handle";
+      verifyAuthenticationResponse.mockResolvedValue({
+        verified: true,
+        authenticationInfo: {
+          credentialID,
+          newCounter: 1,
+          credentialDeviceType: "singleDevice",
+          credentialBackedUp: false,
+        },
+      });
+      const webauthnResponse = JSON.stringify({
+        id: credentialID,
+        rawId: credentialID,
+        type: "public-key",
+        response: { clientDataJSON: "e30", authenticatorData: "data", signature: "signature" },
+        clientExtensionResults: {},
+      });
+      return post("/passkeys/sign-in", {
+        challengeId: `cmd_passkey_${address}`,
+        challenge: "challenge",
+        webauthnResponse,
+      });
+    }
+
+    it.each([
+      ["an emailed link", () => link(EMAIL), "needs-confirmation"],
+      ["a phone code", () => phoneCode(PHONE), "needs-confirmation"],
+      ["a provider that says the address is verified", ownerSocial, "needs-confirmation"],
+      ["an invitation", async () => (await invited(false))(CHOSEN), "active"],
+      ["an invitation as one attempt", async () => (await invited(true))(CHOSEN), "active"],
+    ])("leave the first proof to the person: %s", async (_label, prove, password) => {
+      const earlier = await confirmedEarlier();
+      const proven = await prove();
+      await expectOwned(earlier, { ...proven, body: { ...proven.body, userId: earlier.userId } }, password);
+      expect((await link(EMAIL)).body).not.toHaveProperty("firstProof");
+      expect(await actor(proven.session!)).toMatchObject({ userId: earlier.userId });
+    });
+
+    it("leave it to the person when only another one was confirmed", async () => {
+      const earlier = await registeredEarlier();
+      await confirm(earlier.userId, phone);
+      await expectOwned(earlier, await link(EMAIL));
+    });
+
+    it("leave it to the person when the operator is that person", async () => {
+      const earlier = await registeredEarlier();
+      await confirm(earlier.userId, email(earlier.userId), earlier.userId);
+      await expectOwned(earlier, await link(EMAIL));
+    });
+
+    it("leave it to the person after a passkey sign-in, which proves none, and the passkey then ends", async () => {
+      const earlier = await confirmedEarlier();
+      const before = await passkeySignIn(earlier.userId);
+      expect(before).toMatchObject({ status: 200, session: expect.any(String) });
+      await expectOwned({ ...earlier, sessions: [...earlier.sessions, before.session!] }, await link(EMAIL));
+      expect(await passkeySignIn(earlier.userId)).toMatchObject({ status: 401, session: null });
+    });
+
+    it("end nothing when the person proves one where they are signed in, then or later", async () => {
+      const earlier = await confirmedEarlier();
+      expect((await link(EMAIL, earlier.sessions[0])).body).not.toHaveProperty("firstProof");
+      expect((await link(EMAIL)).body).not.toHaveProperty("firstProof");
+      expect((await phoneCode(PHONE)).body).not.toHaveProperty("firstProof");
+      for (const session of earlier.sessions) expect(await actor(session)).toMatchObject({ userId: earlier.userId });
+      expect((await passwordSignIn(EARLIER)).status).toBe(200);
+    });
+
+    it("do not sign in after a first proof of another one until they are confirmed again", async () => {
+      const earlier = await confirmedEarlier();
+      const proven = await link(EMAIL);
+      await expectOwned(earlier, proven);
+      expect(await phoneCode(PHONE)).toMatchObject({ status: 403, session: null });
+      await confirm(earlier.userId, phone);
+      expect(await phoneCode(PHONE)).toMatchObject({ status: 200, session: expect.any(String) });
+      expect(await actor(proven.session!)).toMatchObject({ userId: earlier.userId });
+    });
+
+    it("change nothing for a person who proved one before proofs were recorded", async () => {
+      const earlier = await registeredEarlier();
+      await confirm(earlier.userId, email(earlier.userId), createIdentityBootstrapContext().audit.performedByUserId);
+      await confirm(earlier.userId, phone);
+      for (const proven of [await link(EMAIL), await phoneCode(PHONE), await ownerSocial()]) {
+        expect(proven.session).not.toBeNull();
+        expect(proven.body?.firstProof ?? false).toBe(false);
+      }
+      for (const session of earlier.sessions) expect(await actor(session)).toMatchObject({ userId: earlier.userId });
+      expect((await passwordSignIn(EARLIER)).status).toBe(200);
+    });
+
+    it("change nothing for a person who registered with a phone code", async () => {
+      const registered = await phoneCode(PHONE);
+      await confirm(
+        registered.body.userId,
+        (await identity.users.getUserState(registered.body.userId))!.contactMethods[0]!.contactMethodId,
+      );
+      expect((await phoneCode(PHONE)).body).not.toHaveProperty("firstProof");
+      expect(await actor(registered.session!)).toMatchObject({ userId: registered.body.userId });
     });
   });
 

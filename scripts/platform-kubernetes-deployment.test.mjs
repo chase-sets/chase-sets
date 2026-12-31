@@ -2304,6 +2304,7 @@ describe("platform Kubernetes deployment", () => {
     const missing = `${warning}the log of proof-chase-sets-platform-platform-bootstrap has no finished look`;
     expect(await told({ stdout: done("before") })).toEqual([done("before"), `${missing} after the bootstrap.`]);
     expect(await told({ code: 1, stderr: "not found" })).toEqual([`${missing} before and after the bootstrap.`]);
+    expect(await told({ stdout: `one\n${mark} off.\ntwo\n` })).toEqual([`${mark} off.`]);
   });
 
   it("deploys with Helm and waits for every runtime deployment", async () => {

@@ -1,6 +1,7 @@
 # Catalog promotions API
 
-The routes of the Catalog that decide what a promotion decides, and the one that tells what may run, for the
+The routes of the Catalog that decide what a promotion decides, and those that tell what may run and what a
+provider's kept lists have, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). They are a crate and a
 mount of their own, because they use the rules of
 [the lane that promotes](../../../features/source-observations/api/bulk-review-jobs-runner/README.md),
@@ -18,8 +19,9 @@ them.
 | `POST /api/catalog/source-observations/reapply` | `reapply.rs` |
 | `POST /api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/activate` | `activation.rs` |
 | `GET /api/catalog/source-observations/integration-control-plane/rollout-evidence` | `evidence.rs` |
+| `GET /api/catalog/source-observations/integration-options` | `options.rs` |
 
-The last needs `catalog.view`, and each other one `catalog.manage`.
+The last two need `catalog.view`, and each other one `catalog.manage`.
 
 **References of an item.** An operator takes references from an item, so that another item can have them. A
 reference may be one the item has, one that imports count as the item's, or both. Whatever a promotion would look at to find the
@@ -46,7 +48,8 @@ and kept in the job, so that a version activated later does not change what the 
 provider's records. Before an operator's version replaces the one in force, it has to read every fixture of its
 profile as the cases say (`activation/cases.rs`). A copy has no cases of its own, and is held to those of the
 newest version with the same provider and profile key that has any. `activation/fixtures.ndjson` holds the cases and their fixtures, as
-`providers/native-activation-fixtures.test.ts` writes them, and that test fails when they change. The versions are
+`providers/native-activation-fixtures.test.ts` writes them, and that test fails when they change. Addresses at
+TCGplayer have another host there, `provider.example`. The versions are
 stored by `profiles.rs` of the crate of the Catalog's other routes, in one transaction.
 
 **What may run.** An operator checks a deployment by the controls its settings lead to, and by what each unit of
@@ -57,6 +60,18 @@ It tells of the process that answers, as its settings were when it began, and `p
 this host needs all 25 settings that `EVIDENCE_SETTINGS` lists, each as the TypeScript API has it: one that is missing is
 told as one that nobody set. With a setting that means nothing, the TypeScript API does not start, and this host leaves
 the route to it.
+
+**What a provider has.** An operator who chooses what to import picks from lists: a provider's languages, series, sets
+or cards. The TypeScript API asks the provider for a list and keeps it in `catalog_provider_option_query_cache`. This
+host tells a list that is kept and still fresh, and with `cacheOnly=true` also an older one, or 503
+`catalog_provider_option_query_unavailable` where there is none. It never asks a provider and keeps nothing itself. The
+whole request goes to the TypeScript API where a list is missing or too old, is wanted anew (`forceRefresh=true`), or
+where a setting stops the lists of the provider or of one of its units. So it does where a version in force has no
+unit of its own, because only the TypeScript works one out from the profile.
+
+A list is found by a hash of the provider, the version, its unit, the kind of list, the language and the parent. Of a
+version in force only that and the names of its lists are read, so one that is damaged elsewhere does not keep the
+others from being told.
 
 ## Database access
 
@@ -71,7 +86,7 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. The log
 4. `SELECT` on `catalog_blueprints`, `catalog_categories`, `catalog_fields`, `catalog_display_templates`,
    `catalog_reference_types`, `catalog_reference_records`, `catalog_reference_record_aliases`,
    `catalog_scope_records`, `catalog_items`, `catalog_item_aliases`, `catalog_external_catalog_item_references`
-   and `catalog_external_product_references`.
+   and `catalog_external_product_references`, and on `catalog_provider_option_query_cache`.
 5. `SELECT, INSERT` on `catalog_source_observation_bulk_review_jobs`,
    `catalog_source_observation_bulk_review_job_events` and `catalog_source_observation_bulk_review_work_units`.
 6. The same on `catalog_source_observation_integration_durable_jobs`, `catalog_source_observation_integration_job_events`
@@ -127,8 +142,8 @@ send window, and a version is put in force here only where none stops that. The 
 `admission.rs` lists, which must be the ones the TypeScript API has. Where one of them stops a route, that route
 stays with the TypeScript API, which tells what is stopped.
 
-What may run is told without waiting for a write that the caller names, because no write changes it. The TypeScript API
-waits there as for any read.
+What may run and what a provider has are told without waiting for a write that the caller names, because no event
+changes them. The TypeScript API waits there as for any read.
 
 These answers differ from the TypeScript API's, which is 500 to each but the last:
 
@@ -140,6 +155,8 @@ These answers differ from the TypeScript API's, which is 500 to each but the las
 4. A version without a contract, or with one that cannot be read, is 400 `profile_activation_blocked`.
 5. A contract is read in full before the cases are tried. One is refused as well where only the expressions that
    find duplicates or fill a promotion's commands cannot be read, or what to do with a null.
+
+Where a case checks a field that is read from an address at TCGplayer, the refusal names `provider.example` here.
 
 Only the folders of the fixtures that the repository has can be read here. A version that names another one is told
 that its fixtures cannot be read.
