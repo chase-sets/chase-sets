@@ -11,6 +11,8 @@ import {
 import { listWorkspacePackages } from "./lib/repo.mjs";
 import {
   DB_TEST_SCRIPT_SELECTOR,
+  dbWorkspacePartitions,
+  joinDbPartitions,
   DEFAULT_TEST_COMMAND_TIMEOUT_MS,
   loadTestEnvironment,
   parseRunWorkspacesArgs,
@@ -733,13 +735,30 @@ describe("DB duration scheduling", () => {
     expect(api.summary.eligibleCount + other.summary.eligibleCount).toBe(whole.summary.eligibleCount);
     expect(api.result).toBeUndefined();
     expect(other.result).toBeUndefined();
-    const shards = [];
-    for (const shard of ["1/3", "2/3", "3/3"]) shards.push(await run("other", `--shard=${shard}`));
-    expect(shards.every((shard) => shard.result === undefined)).toBe(true);
-    expect(shards.flatMap(calls).sort()).toEqual(calls(other));
-    const names = shards.flatMap((shard) => shard.summary.tasks.map((task) => task.workspace));
-    expect(new Set(names).size).toBe(names.length);
-    if (!scope.length) expect(shards.every((shard) => shard.summary.eligibleCount > 0)).toBe(true);
+    for (const [group, total, unsharded] of [
+      ["api", 2, api],
+      ["other", 3, other],
+    ]) {
+      const shards = [];
+      for (let index = 1; index <= total; index++) shards.push(await run(group, `--shard=${index}/${total}`));
+      expect(shards.every((shard) => shard.result === undefined)).toBe(true);
+      expect(shards.flatMap(calls).sort()).toEqual(calls(unsharded));
+      // Two partitions of one workspace never share a shard, so they never run at once on one database.
+      for (const shard of shards) {
+        const names = shard.summary.tasks.map((task) => task.workspace);
+        expect(new Set(names).size).toBe(names.length);
+      }
+      if (!scope.length) expect(shards.every((shard) => shard.summary.eligibleCount > 0)).toBe(true);
+      const partitions = dbWorkspacePartitions(workspaces);
+      expect(
+        joinDbPartitions(
+          shards.flatMap((shard) => shard.summary.tasks),
+          partitions,
+        )
+          .map((task) => task.workspace)
+          .sort(),
+      ).toEqual(unsharded.summary.tasks.map((task) => task.workspace).sort());
+    }
   });
 
   it("balances measured DB work independently of unknown suites, then runs the unknown suites first", async () => {
@@ -770,6 +789,91 @@ describe("DB duration scheduling", () => {
         ).toEqual(index < extra.length ? [927] : []);
       }
     }
+  });
+
+  it("runs an independent workspace's partitions as separate tasks with their own estimate, script and outcome", async () => {
+    const api = workspace(
+      "@chase-sets/app-platform-api",
+      { "test:db": "all", "test:db:2": "two", "test:db:1": "one" },
+      "db",
+    );
+    const results = [];
+    for (const shard of ["1/2", "2/2"]) {
+      results.push(
+        await captureDbRun({
+          workspaces: [api],
+          registry: durationRegistry([durationEntry(api.name, "test:db", 9)]),
+          argv: ["--db-workspace-group=api", `--shard=${shard}`],
+          run: async (args) => {
+            if (args[3] === "test:db:2") throw new Error("second partition failed");
+          },
+        }),
+      );
+    }
+    expect(results.map(({ invocations }) => invocations.map((args) => args[3]))).toEqual([
+      ["test:db:1"],
+      ["test:db:2"],
+    ]);
+    expect(
+      results.map(({ summary }) =>
+        summary.tasks.map((task) => [task.script, task.estimatedDurationSeconds, task.outcome]),
+      ),
+    ).toEqual([[["test:db:1", 5, "passed"]], [["test:db:2", 5, "failed"]]]);
+    expect(results[0].result).toBeUndefined();
+    expect(results[1].result).toBeInstanceOf(Error);
+  });
+
+  it("places the halves of Catalog and Channels on different shards, and keeps every other workspace whole", async () => {
+    const workspaces = listWorkspacePackages();
+    const registry = readJson("scripts/workspace-test-duration-hints-v1.json");
+    expect([...dbWorkspacePartitions(workspaces).keys()].sort()).toEqual([
+      "@chase-sets/app-platform-api",
+      "@chase-sets/catalog",
+      "@chase-sets/channels",
+    ]);
+    for (const scope of [[], ["--workspace-list=@chase-sets/catalog,@chase-sets/channels"]]) {
+      const owners = new Map();
+      for (const shard of ["1/3", "2/3", "3/3"]) {
+        const { summary } = await captureDbRun({
+          workspaces,
+          registry,
+          argv: ["--concurrency=3", "--db-workspace-group=other", `--shard=${shard}`, ...scope],
+        });
+        for (const task of summary.tasks) {
+          owners.set(task.workspace, [...(owners.get(task.workspace) ?? []), [shard, task.script]]);
+        }
+      }
+      for (const [name, placed] of owners) {
+        const split = name === "@chase-sets/catalog" || name === "@chase-sets/channels";
+        expect(placed.map(([, script]) => script).sort(), name).toEqual(
+          split ? ["test:db:1", "test:db:2"] : ["test:db"],
+        );
+        expect(new Set(placed.map(([shard]) => shard)).size, name).toBe(placed.length);
+      }
+    }
+  });
+
+  it("joins only complete partitions, and refuses a repeated one", () => {
+    const partitions = new Map([["@chase-sets/catalog", ["test:db:1", "test:db:2"]]]);
+    const part = (script, actualDurationMs, workspace = "@chase-sets/catalog") => ({
+      workspace,
+      script,
+      actualDurationMs,
+      outcome: "passed",
+    });
+    const whole = part("test:db", 7, "@chase-sets/inventory");
+    expect(joinDbPartitions([part("test:db:2", 2), whole, part("test:db:1", 1)], partitions)).toEqual([
+      part("test:db", 3),
+      whole,
+    ]);
+    for (const partial of [
+      [part("test:db:1", 1)],
+      [part("test:db:1", 1), part("test:db:3", 1)],
+      [part("test:db", 1), part("test:db:1", 1)],
+    ]) {
+      expect(joinDbPartitions([whole, ...partial], partitions)).toEqual([whole]);
+    }
+    expect(() => joinDbPartitions([part("test:db:1", 1), part("test:db:1", 1)], partitions)).toThrow("Duplicate");
   });
 
   it("keeps a new workspace's ordered DB scripts and failures together on one shard", async () => {
@@ -1660,7 +1764,6 @@ describe("closed duration scheduling contracts", () => {
       ["test", "--exclude-test-profile=db", "--shard=1/2", "--shard=2/2"],
       ["build", "--shard=1/2"],
       [DB_TEST_SCRIPT_SELECTOR, "--shard=1/2"],
-      [DB_TEST_SCRIPT_SELECTOR, "--db-workspace-group=api", "--shard=1/2"],
       [DB_TEST_SCRIPT_SELECTOR, "--db-workspace-group=other", "--test-profile=db", "--shard=1/2"],
       ["test", "--shard=1/2"],
     ];

@@ -1,6 +1,6 @@
 //! Who changes wallets and what waits for them.
 
-use crate::wallet;
+use crate::{memberships, wallet};
 use chase_sets_api_mounts::{Call, Caller, Failed};
 use chase_sets_event_store::{Pool, Trace};
 use chase_sets_policy_documents::Maker;
@@ -11,6 +11,8 @@ use serde_json::{Map, Value, json};
 pub struct Operator {
     /// Each statement has a connection for itself alone.
     pub db: Pool,
+    /// Knows which accounts are theirs.
+    identity: Pool,
     pub user: String,
     /// The account they are signed in to.
     pub account: String,
@@ -44,15 +46,21 @@ fn context(caller: &Caller, trace: Option<&Trace>) -> Value {
 }
 
 impl Operator {
-    pub fn of(call: &Call, db: Pool) -> Result<Self, Failed> {
+    pub fn of(call: &Call, db: Pool, identity: Pool) -> Result<Self, Failed> {
         let caller = call.signed_in()?;
         Ok(Self {
             db,
+            identity,
             user: caller.user_id.clone(),
             account: caller.account_id.clone(),
             maker: Maker::new(caller, call.trace.clone(), call.commits.clone()),
             context: context(caller, call.trace.as_ref()),
         })
+    }
+
+    /// Every account they belong to, or none while that cannot be told.
+    pub async fn accounts(&self) -> Option<Vec<String>> {
+        memberships::of(&self.identity, &self.user, Some(&self.account)).await
     }
 
     /// A wallet as its own stream has it, with the version of its last event.
