@@ -76,6 +76,7 @@ const CHANGES: &[&str] = &[
     "POST /api/marketplace/listing-evidence-policy/drafts",
     "POST /api/marketplace/listing-gate-policy",
     "POST /api/marketplace/listings/{id}/report",
+    "POST /api/marketplace/policies/offer-payment-consent/activate",
     "POST /api/marketplace/reviews",
     "POST /api/marketplace/reviews/{id}/reply",
     "POST /api/marketplace/reviews/{id}/report",
