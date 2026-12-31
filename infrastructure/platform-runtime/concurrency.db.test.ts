@@ -1696,13 +1696,11 @@ describe("platform runtime Postgres concurrency guards", () => {
         key: "complete_checkout:buyer:key_1",
         requestHash: "hash_a",
         createdAt,
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
       }),
       store.reserve({
         key: "complete_checkout:buyer:key_1",
         requestHash: "hash_a",
         createdAt,
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
       }),
     ]);
 
