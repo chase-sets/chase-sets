@@ -814,7 +814,7 @@ impl<'a> Control<'a> {
             (&status.last_error, Type::TEXT),
         ];
         self.pooled
-            .with(STEP_LIMIT, async |db| {
+            .with(TICK_LIMIT, async |db| {
                 db.alone(db.client.execute_typed(sql, &params)).await
             })
             .await
@@ -878,7 +878,8 @@ impl<'a> Control<'a> {
     }
 }
 
-/// The leases of the host's own jobs, which `run_worker_lease_session` takes and renews. The
+/// The leases of the host's own jobs, which `run_worker_lease_session` takes and renews. Many
+/// may be renewed at once beside the admission's, so a renewal has the shorter limit. The
 /// trait is not imported: its methods are named as those of `Leases`.
 impl chase_sets_platform_runtime::WorkerLeaseStore for Control<'_> {
     type Error = Failure;
@@ -927,7 +928,7 @@ impl chase_sets_platform_runtime::WorkerLeaseStore for Control<'_> {
             (&ttl, Type::TEXT),
         ];
         self.pooled
-            .with(STEP_LIMIT, async |db| {
+            .with(TICK_LIMIT, async |db| {
                 db.alone(db.client.execute_typed(statement, &params)).await
             })
             .await

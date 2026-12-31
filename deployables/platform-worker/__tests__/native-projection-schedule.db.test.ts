@@ -1649,7 +1649,11 @@ describe.skipIf(!config)("two workers, one of them with its native host's own sc
     expect((await jobTimes()).map((row) => row.began)).toEqual(before.map((row) => row.began));
     const host = await dying.host();
     await dying.signal("SIGKILL");
-    await until("its host to end", 120_000, async () => !(await alive(host)));
+    // Its host ends with the container, so here it goes on: it gives both their turn and leaves it unused.
+    await until("the host to give the jobs' leases back", 60_000, async () => (await jobLeases()).length === 0);
+    await sleep(3_000);
+    expect(await alive(host)).toBe(true);
+    expect(await jobLeases()).toEqual([]);
     expect((await jobTimes()).map((row) => row.began)).toEqual(before.map((row) => row.began));
     await pace("waitlist", 0);
 
