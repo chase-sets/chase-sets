@@ -96,6 +96,13 @@ struct Dispute {
     at: Option<i64>,
     /// The bank only asks about the payment, and has taken nothing.
     is_inquiry: bool,
+    /// The bank asked under this name at some time, whatever became of it.
+    began_as_inquiry: bool,
+}
+
+/// `isDisputeInquiry`: a dispute told of in these words is a question of the bank's so far.
+pub fn is_inquiry(message: &str) -> bool {
+    message.starts_with("warning_")
 }
 
 pub const DISPUTE_OPEN: &str =
@@ -299,6 +306,7 @@ impl Payment {
             Some(Parsed::Unknown) => return Err(Stop::Time),
             None | Some(Parsed::NaN) => None,
         };
+        let is_inquiry = message.is_some_and(is_inquiry);
         let reported = Dispute {
             id: match optional(data, "providerDisputeId")? {
                 Some(id) => id.to_owned(),
@@ -311,13 +319,15 @@ impl Payment {
             },
             cents: optional(data, "amount")?.and_then(cents),
             at,
-            is_inquiry: message.is_some_and(|message| message.starts_with("warning_")),
+            is_inquiry,
+            began_as_inquiry: is_inquiry,
         };
         let known = self.disputes.iter_mut().find(|of| of.id == reported.id);
         let Some(known) = known else {
             self.disputes.push(reported);
             return Ok(());
         };
+        let began_as_inquiry = known.began_as_inquiry || is_inquiry;
         let is_older = match (reported.at, known.at) {
             (Some(at), Some(known_at)) if at == known_at => {
                 known.verdict.is_some() && reported.verdict.is_none()
@@ -328,6 +338,7 @@ impl Payment {
         if !is_older {
             *known = reported;
         }
+        known.began_as_inquiry = began_as_inquiry;
         Ok(())
     }
 
@@ -479,6 +490,14 @@ impl Payment {
     /// What the processor has given back of it, in cents.
     pub fn returned_by_processor(&self) -> i64 {
         self.refunded - self.credit_refunded
+    }
+
+    /// `disputeTookNothingAfterFullRefund`, for a processor that says it withdrew nothing: the
+    /// dispute began as an inquiry, and all of the payment is refunded or on its way to be.
+    pub fn was_refunded_before(&self, dispute: &str) -> bool {
+        let asked = |of: &Dispute| of.id == dispute && of.began_as_inquiry;
+        let on_the_way: i64 = self.requests.iter().map(|request| request.cents).sum();
+        self.disputes.iter().any(asked) && self.refunded + on_the_way >= self.amount
     }
 
     /// What has not been given back of it, in cents, whatever open requests hold.

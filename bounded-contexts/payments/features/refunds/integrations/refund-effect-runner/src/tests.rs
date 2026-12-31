@@ -372,6 +372,42 @@ fn while_the_bank_only_asks_a_refund_returns_all_of_it_or_waits() {
 }
 
 #[test]
+fn a_dispute_after_a_full_refund_is_known_by_how_it_began() {
+    const ASKS: &str = "warning_needs_response";
+    let asks = |minute| inquired("dp_1", Some("created"), ASKS, minute);
+    let refunded = |amount: &str| {
+        let returned = json!({
+            "refundId": "rfd_0", "amount": amount, "refundedAmount": amount, "orderIds": ["ord_1"],
+        });
+        fact(payment::REFUNDED, returned)
+    };
+    let wanted = |amount: &str| {
+        let asked = json!({
+            "refundId": "rfd_1", "amount": amount, "orderIds": ["ord_1"], "requestedAt": AT,
+        });
+        fact(payment::REFUND_REQUESTED, asked)
+    };
+    let dispute = |minute| disputed("dp_1", Some("created"), minute);
+    let told = [
+        (vec![asks(1), refunded("30.00")], true),
+        (vec![asks(1), wanted("30.00")], true),
+        (vec![asks(1), refunded("20.00"), wanted("10.00")], true),
+        (vec![asks(1), refunded("20.00"), wanted("9.99")], false),
+        (vec![asks(1)], false),
+        (vec![refunded("30.00")], false),
+        (vec![dispute(1), refunded("30.00")], false),
+        // It stays one that began as a question, also when that is told of late.
+        (vec![asks(1), dispute(2), refunded("30.00")], true),
+        (vec![dispute(2), asks(1), refunded("30.00")], true),
+    ];
+    for (at, (history, was)) in told.into_iter().enumerate() {
+        let payment = paid(created(), history);
+        assert_eq!(payment.was_refunded_before("dp_1"), was, "{at}");
+        assert!(!payment.was_refunded_before("dp_2"));
+    }
+}
+
+#[test]
 fn what_the_bank_did_not_give_back_is_left_of_a_payment() {
     let part = |id: &str, state: &str, amount: Value| {
         let mut told = disputed(id, Some(state), 1);

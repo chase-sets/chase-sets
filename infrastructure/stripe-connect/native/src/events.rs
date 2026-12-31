@@ -105,6 +105,8 @@ pub struct Dispute {
     pub status: Option<String>,
     pub reason: Option<String>,
     pub fee: Option<i64>,
+    /// Whether money was withdrawn for it. None when Stripe does not say.
+    pub withdrew: Option<bool>,
     /// Until when evidence counts, as Stripe says it.
     pub due_by: Value,
 }
@@ -203,6 +205,12 @@ fn fee(transactions: &Value) -> Result<Option<i64>, Error> {
     }
     // A sum below zero is no amount of money (`centsToMoneyAmount`).
     (sum >= 0).then_some(Some(sum)).ok_or(Error::Unreadable)
+}
+
+/// Whether one of the dispute's transactions moved money, or does not say that it moved none.
+fn withdrew(transactions: &Value) -> Option<bool> {
+    let mut all = transactions.as_array()?.iter();
+    Some(all.any(|of| of["amount"].as_f64() != Some(0.0)))
 }
 
 /// What an event tells before Stripe is asked for the rest. None for what nobody takes in. An error
@@ -444,6 +452,7 @@ fn of_payment(object: &Value, told: &str) -> Result<Option<Event>, Error> {
                     status: standing.map(str::to_owned),
                     reason: reason(object)?,
                     fee: fee(&object["balance_transactions"])?,
+                    withdrew: withdrew(&object["balance_transactions"]),
                     due_by: object["evidence_details"]["due_by"].clone(),
                 }),
                 ..plain(Disputed, charged(object, id)?)

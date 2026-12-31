@@ -142,6 +142,7 @@ mod tests {
             status: None,
             reason: None,
             fee: Some(1500),
+            withdrew: Some(true),
             due_by: Value::Null,
         }
     }

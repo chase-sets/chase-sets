@@ -112,7 +112,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async processWebhook(params, context) {",
             "\n    },\n",
-            0xd7a2_4728_fde5_be27,
+            0x0704_f59b_f968_5e49,
         ),
         (
             RUNTIME,
@@ -466,7 +466,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"RecordPaymentDispute\": {",
             "\n    case \"",
-            0x18f5_c56d_fb91_59aa,
+            0xc628_8dd0_8332_d34d,
         ),
         (
             DOMAIN,
