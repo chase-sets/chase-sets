@@ -2385,7 +2385,9 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 payment["status"] = json!(if full { "refunded" } else { "partially-refunded" });
                 payment["refunded_amount"] = json!(if full { "638.83" } else { "20.00" });
                 payment["refunded_at"] = json!("2026-11-01T17:00:00.000Z");
-                events.push(("payment-refunded", "2026-11-01T17:00:00.000Z"));
+                // Reported when it was made and again when it changed, in one minute.
+                events.push(("payment-refunded", "2026-11-01T17:00:04.000Z"));
+                events.push(("payment-refunded", "2026-11-01T17:00:09.000Z"));
             }
             payment["provider_events"] = events
                 .into_iter()
