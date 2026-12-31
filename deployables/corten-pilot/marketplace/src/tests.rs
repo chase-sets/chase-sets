@@ -1738,9 +1738,10 @@ const CHECKOUT_SESSIONS: &str = "/api/marketplace/account/checkout-sessions/";
 /// started with other details.
 ///
 /// Pay now with a card the page took (a `confirmationTokenId`): `chk_3ds`'s issuer asks for 3-D
-/// Secure, `chk_declined`'s card is declined, and `chk_startlost`'s Payments cannot tell whether
-/// it started (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a
-/// session's payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
+/// Secure, `chk_declined`'s card is declined, `chk_notsent`'s payment is refused without a reason
+/// (`payment_creation_rejected`), and `chk_startlost`'s Payments cannot tell whether it started
+/// (`payment_start_ambiguous`), though it recorded `pay_1`. Payments' record of a session's
+/// payment (`payment-start`) names `pay_1` for `chk_startlost`, `chk_lostpay` once its
 /// Pay now went and `chk_ordered_paid`; `chk_ordered_unsure` cannot tell; any other has none.
 ///
 /// `chk_cart_2x1` was started from a cart of two and one (`cart_version`): once the cart holds
@@ -2021,6 +2022,9 @@ fn checkout_sessions(
             json!({ "payment_id": "pay_1", "payment_authentication_url": "https://hooks.stripe.com/3d_secure_2/authenticate/pay_1" }),
         ),
         "confirm" if id == "chk_declined" => refusal(StatusCode::BAD_REQUEST, "payment_declined", "Your card was declined."),
+        "confirm" if id == "chk_notsent" => {
+            refusal(StatusCode::CONFLICT, "payment_creation_rejected", "Payment creation was rejected.")
+        }
         "confirm" if id == "chk_startlost" => refusal(StatusCode::CONFLICT, "payment_start_ambiguous", "Payment is in progress."),
         // Confirm made the order, but Payments could not see it yet (Checkout's 409 with the
         // metadata of the writes it made, `paymentStartPendingFromMissingOrder`).
@@ -21360,7 +21364,7 @@ fn policy_preview(terms: &Value) -> Value {
 /// `bop_ended` stopped, for the addresses that open them; `bop_far` is active over it and `off_far`,
 /// which no list reaches. The lists are read with `off_open` at version 3, except `offers_dark`'s,
 /// which fail (503). A new policy's create answers its draft at 1 and its preview (`policy_preview`),
-/// unless the adjustment is -25% (`stale_preview`); `bop_new1` reads as that draft at 2, over
+/// unless the adjustment is -25% (`stale_preview`) or -24% (more offers than fit); `bop_new1` reads as that draft at 2, over
 /// `off_open` at -2% capped at 18.00. Authorize makes it active at 3, and Pause on `bop_live`
 /// answers it paused at 4. Stop on `bop_lost` and `bop_dark` has no answer (502): `bop_lost`'s
 /// attempt is found committed at 9, where the policy reads stopped, and `bop_dark`'s is not found.
@@ -21432,6 +21436,9 @@ fn offer_policies(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 "CreateBuyerOfferPolicy" => Json(offer_policy(id, "draft", 1, None, None)).into_response(),
                 "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2500 => {
                     refusal(StatusCode::CONFLICT, "stale_preview", "The preview is stale.")
+                }
+                "PreviewBuyerOfferPolicy" if sent["terms"]["adjustmentBps"] == -2400 => {
+                    refusal(StatusCode::BAD_REQUEST, "validation_failed", "Too many offers.")
                 }
                 "PreviewBuyerOfferPolicy" => {
                     Json(offer_policy(id, "draft", 2, None, Some(policy_preview(&sent["terms"])))).into_response()
@@ -21603,6 +21610,11 @@ async fn a_refused_or_stale_preview_keeps_what_was_sent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("The offer or its Market Price changed while you were looking."), "{html}");
     assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="25""#), "{html}");
+    // More offers than fit one policy: said so, and the choice kept to be made smaller.
+    let (status, _, html) = pilot.send(post(here, "trader", &preview("24"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("too many offers for one automatic price, so nothing was changed."), "{html}");
+    assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="24""#), "{html}");
     // More than 25% below is refused before the API.
     let before = policy_commands(&pilot, "bop_new2").len();
     let (status, _, html) = pilot.send(post(here, "trader", &preview("30"), false)).await;
@@ -26379,6 +26391,15 @@ async fn pay_now_with_a_new_card_goes_to_the_issuers_check_or_says_it_was_declin
     let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_declined", "payer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Your card was declined."), "{html}");
+
+    // Payments refused to make the payment and gave no reason a buyer can use: the page says what
+    // that means for them, and takes a card again.
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_notsent", "payer", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let words = text(&html);
+    assert!(words.contains("Your payment didn’t go through and nothing was charged."), "{html}");
+    assert!(!words.contains("Payment creation was rejected"), "{html}");
+    assert!(html.contains("card-entry-part"), "{html}");
 }
 
 #[tokio::test]

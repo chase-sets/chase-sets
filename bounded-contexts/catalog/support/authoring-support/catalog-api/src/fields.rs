@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 pub const ALL: &str = "/api/catalog/fields";
 pub const PREVIEW: &str = "/api/catalog/fields/bulk-lifecycle/preview";
+pub const CONFIRM: &str = "/api/catalog/fields/bulk-lifecycle/confirm";
 pub const ONE: &str = "/api/catalog/fields/{id}";
 pub const ACTIVATE: &str = "/api/catalog/fields/{id}/activate";
 pub const DEPRECATE: &str = "/api/catalog/fields/{id}/deprecate";

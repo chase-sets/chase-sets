@@ -1,0 +1,53 @@
+[package]
+name = "chase-sets-catalog-recompute-jobs-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+    "chase-sets-catalog-admin-item-runner/native-postgres",
+    "chase-sets-catalog-item-runner/native-postgres",
+    "chase-sets-catalog-measure-resolution-runner/native-postgres",
+    "chase-sets-projection-runner/native-postgres",
+    "dep:chase-sets-catalog-blueprint-runner",
+    "dep:chase-sets-catalog-dimension-runner",
+    "dep:chase-sets-catalog-alias-runner",
+    "dep:chase-sets-catalog-display-template-runner",
+    "dep:chase-sets-catalog-field-runner",
+    "dep:tokio-postgres",
+]
+
+[dependencies]
+# Whose rows a job reads: each knows its group, checkpoint and revision.
+chase-sets-catalog-blueprint-runner = { path = "../../../features/blueprints/read-model/blueprint-runner", optional = true }
+chase-sets-catalog-dimension-runner = { path = "../../../features/dimensions/read-model/dimension-runner", optional = true }
+chase-sets-catalog-alias-runner = { path = "../../../features/alias-equivalence/read-model/alias-runner", optional = true }
+chase-sets-catalog-display-template-runner = { path = "../../../features/display-templates/read-model/display-template-runner", optional = true }
+chase-sets-catalog-field-runner = { path = "../../../features/fields/read-model/field-runner", optional = true }
+# An item's display identity and pages, and `localeCompare`.
+chase-sets-catalog-admin-item-runner = { path = "../../../features/catalog-items/read-model/admin-catalog-item-runner" }
+# Beside its rows, language codes.
+chase-sets-catalog-item-runner = { path = "../../../features/catalog-items/read-model/catalog-item-runner" }
+# The measures of an item and their publication.
+chase-sets-catalog-measure-resolution-runner = { path = "../../../features/product-measures/read-model/measure-resolution-runner" }
+chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# JSON.stringify writes an object's members in the order they were read.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.11"
+tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "catalog_recompute_jobs_runner_parity"
+required-features = ["native-postgres"]
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

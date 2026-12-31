@@ -2,6 +2,7 @@
 //! defers, promotes or brings up to date together, the Catalog Merge Candidates of a scope that
 //! they defer, and those of a scope that they promote to Items. See the README for what differs
 //! from the incumbent.
+pub use chase_sets_catalog_api::decisions::Unread;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
@@ -23,17 +24,6 @@ pub const UNBOUND: &str = "Catalog provider-send window stopped (stale-binding).
 pub struct Event {
     pub kind: String,
     pub payload: Value,
-}
-
-/// Why a stored stream cannot be followed, in the words of the incumbent's own
-/// check. None for a shape or an event that no Catalog command writes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unread(pub Option<String>);
-
-impl From<&str> for Unread {
-    fn from(words: &str) -> Self {
-        Self(Some(words.to_owned()))
-    }
 }
 
 /// What a review does with the one record of its unit.

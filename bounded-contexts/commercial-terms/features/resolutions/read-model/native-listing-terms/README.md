@@ -12,8 +12,9 @@ What a sale of some amount costs a seller, for the contexts of the
 An account whose row Commercial Terms does not have yet is looked for in the events Identity has of it, where the
 context hands over Identity's database. Without that database such an account has no terms.
 
-What keeps an amount from being quoted is a `Stop::Refused` with the words of the TypeScript, which name the account.
-A context that tells callers less must not pass them on.
+An amount its own fee would exceed is `Unquoted::Fee`. Anything else that keeps an amount from being quoted is a
+`Stop::Refused` with the words of the TypeScript, which name the account. A context that tells callers less must not
+pass them on.
 
 The login for Commercial Terms needs `SELECT` on `commercial_terms_account_pages` and `platform_policy_documents`.
 The one for Identity needs `SELECT` on `event_store_events`.
