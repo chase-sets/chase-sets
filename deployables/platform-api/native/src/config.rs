@@ -330,6 +330,7 @@ impl Config {
             ),
             (cannot_search, Method::GET, SEARCH, wrong),
             (cannot_search, Method::POST, agent_commerce::SEARCH, wrong),
+            (cannot_search, Method::POST, agent_commerce::TALK, wrong),
         ];
         let handed_back = handed_back
             .into_iter()
@@ -853,7 +854,7 @@ mod tests {
             let expected = if is_native {
                 vec![]
             } else {
-                vec![agent_commerce::SEARCH]
+                vec![agent_commerce::SEARCH, agent_commerce::TALK]
             };
             assert_eq!(told, expected);
         }
@@ -1049,8 +1050,10 @@ mod tests {
         let ages = agent_commerce::CHANGES
             .last()
             .map(|last| (AGENT_COMMERCE, last.name));
-        let places = crate::agent_tools::SETTINGS.map(|name| (AGENT_TOOLS, name));
-        for (mount, name) in places.into_iter().chain(ages) {
+        let places = crate::agent_tools::SETTINGS
+            .into_iter()
+            .flat_map(|name| [AGENT_TOOLS, AGENT_COMMERCE].map(|mount| (mount, name)));
+        for (mount, name) in places.chain(ages) {
             for (told, is_good) in [("3", true), ("0", false), ("-1", false), ("many", false)] {
                 let vars = [&NATIVE[..], &[(CONTEXTS, mount), OPEN, (name, told)]].concat();
                 let var = |name: &str| {

@@ -67,7 +67,7 @@ const bare = (
     ...(meta === undefined ? {} : { meta: { "idempotency-key": meta } }),
     ...more,
   };
-  const platform = from === null ? {} : { "ucp-agent": `profile="${from}"` };
+  const platform: Record<string, string> = from === null ? {} : { "ucp-agent": `profile="${from}"` };
   return call(acts[act], given, { ...bench.fixture.callers[by].headers, ...platform, ...headers });
 };
 /** As it should be asked: with a key, and signed where it has to be. */

@@ -1,5 +1,5 @@
-//! What an agent that shops asks at `/ucp/v1`, and at `/ucp/mcp` as tools. Its platform has to be one this business can talk to, which is
-//! settled before the context that knows the answer is asked.
+//! What an agent that shops asks at `/ucp/v1`, and at `/ucp/mcp` as tools. Its platform has to be one this
+//! business can talk to, which is settled before the context that knows the answer is asked.
 //! README.md says what stays with the TypeScript API.
 
 #[cfg(test)]
@@ -57,8 +57,8 @@ const CHECKOUT: &str = "/ucp/v1/checkout-sessions/{id}";
 const COMPLETED: &str = "/ucp/v1/checkout-sessions/{id}/complete";
 const CANCELLED: &str = "/ucp/v1/checkout-sessions/{id}/cancel";
 const ORDER: &str = "/ucp/v1/orders/{id}";
-/// Every operation as a tool.
-const TALK: &str = "/ucp/mcp";
+/// Every operation as a tool, the search too.
+pub const TALK: &str = "/ucp/mcp";
 
 const SEARCH_CATALOG: &str = "search_catalog";
 const LOOK_UP: &str = "lookup_catalog";

@@ -94,7 +94,7 @@ route, knows which agent asks and has Ordering's part of the answer
 5. Photos, refunds and support cases of its orders are not read. The TypeScript reads them on the way, so a checkout
    whose order has photos nobody can read is an error there and is told here.
 
-An agent begins, changes, completes and cancels a checkout at `/ucp/v1/checkout-sessions` (`agents/changes.rs`). The host has
+An agent begins, changes, completes and cancels a checkout at `/ucp/v1/checkout-sessions` and `/ucp/mcp` (`agents/changes.rs`). The host has
 settled who asks, that their platform signed it, and that its key was not used
 ([How agents that shop change a checkout](../../../../../../deployables/platform-api/native/README.md#how-agents-that-shop-change-a-checkout)).
 
@@ -107,6 +107,9 @@ settled who asks, that their platform signed it, and that its key was not used
 4. A cancel lets go of the holds and then ends the checkout, as its buyer's own does. A checkout that is over or cancelled
    can still be cancelled.
 5. A failure on the way is no refusal. The host is told, because something may have been stored.
+6. The four are tools of `/ucp/mcp` too. There what a checkout is of is in `checkout` of the arguments, beside `id` alone. A
+   checkout that is begun without a key is refused.
+
 An agent also reads and changes a cart at `/mcp`. The four tools and the address of the cart are in `agents/tools.rs`,
 after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they are sure
 ([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).

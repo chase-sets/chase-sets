@@ -244,7 +244,7 @@ a context taken out takes its exceptions with it.
 13. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
     `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
     names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
-    turned off and there is no key, or a number that cannot be read. The TypeScript API without a key only
+    turned off and there is no key, or a number that cannot be read, and so do an agent's search and `/ucp/mcp`. The TypeScript API without a key only
     compares words.
 14. `CHASE_SETS_MARKETPLACE_ORIGIN`, `UCP_OAUTH_*_TTL_MS` and `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_*`: the TypeScript API's
     settings of the same names, for `agent-authorizations`. Its
@@ -256,8 +256,8 @@ a context taken out takes its exceptions with it.
    below). It needs the databases of `discovery`, `ordering`, `checkout`, `commercial-terms`,
    `inventory` and `marketplace` and `PLATFORM_CONTROL_DATABASE_URL`, and reads the settings of points 9 and 10, those of Discovery's search,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `CHASE_SETS_CHECKOUT_CLOSED`, which is
-   required, `DEPLOYMENT_ENVIRONMENT`, `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`, `AGENT_GRANT_WRITE_RATE_LIMIT_*` and
-   `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS`. A window that is no positive number stops the start. All are the TypeScript API's settings
+   required, `DEPLOYMENT_ENVIRONMENT`, `TAX_PROVIDER_BACKED_QUOTES_REQUIRED`, `AGENT_GRANT_WRITE_RATE_LIMIT_*`,
+   `MCP_MAX_CONCURRENT_*` and `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS`. A window or a number of calls that is not positive stops the start. All are the TypeScript API's settings
    of the same names.
 17. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
@@ -350,7 +350,8 @@ The other tools and resources and the rules for `Origin` have to be written befo
 ## What agents that shop read
 
 The mount `agent-commerce` (`src/agent_commerce.rs`) answers what an agent asks of the shop. What it changes is in the
-next section. No environment names it, so the TypeScript API goes on answering all of `/ucp/v1`.
+next section, and `/ucp/mcp` in the one after it. No environment names it, so the TypeScript API goes on answering all of
+`/ucp/v1` and `/ucp/mcp`.
 
 | Request                         | Answer                                                         |
 | ------------------------------- | -------------------------------------------------------------- |
@@ -383,8 +384,7 @@ next section. No environment names it, so the TypeScript API goes on answering a
    The next is 429 with `Retry-After`. An address that is not to be asked is 400, and what is no profile 422. None
    of that is kept. Up to 1,000 profiles are kept at once. One past that is used for its request only. Whenever one
    is kept, up to 100 that are past their time go.
-4. **What stays there.** All of `/ucp/mcp`.
-   `GET /ucp/v1` without `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`. `POST /ucp/v1/catalog/search` while `VOYAGE_API_KEY` is
+4. **What stays there.** `GET /ucp/v1` without `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`. `POST /ucp/v1/catalog/search` while `VOYAGE_API_KEY` is
    missing and searches by meaning are on. Every request of a page: one with an `Origin` header, and a `POST`
    with `Sec-Fetch-Site`. A body of more than 64 KiB, one that does not say how long it is, and one that does
    not read as JSON here. A caller at a host with characters that no name has.
@@ -398,7 +398,7 @@ next section. No environment names it, so the TypeScript API goes on answering a
 Before an environment names it, this host needs `UCP_BUSINESS_SIGNING_PUBLIC_JWKS`, the two addresses of
 pictures, `CHASE_SETS_CHECKOUT_CLOSED`, the databases of Discovery, Checkout, Ordering, Commercial Terms, Inventory, Marketplace
 and Identity, and the grants below. If `CHASE_SETS_RATE_LIMIT_UCP_PROFILE_FETCH_IP_*`,
-`AGENT_GRANT_WRITE_RATE_LIMIT_*` or `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS` are set, both hosts need the same. The
+`AGENT_GRANT_WRITE_RATE_LIMIT_*`, `MCP_MAX_CONCURRENT_*` or `UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS` are set, both hosts need the same. The
 three `POST` routes of the catalog only read, but `agent-commerce:writes` leaves them to the TypeScript API, as it does every route that is no `GET`.
 
 `native-agent-commerce-parity.test.ts`, `native-agent-checkouts-parity.test.ts` and
@@ -443,6 +443,36 @@ It is counted and logged as the TypeScript API does it: `chase_sets_ucp_signed_w
 What differs: keys on P-256, P-384 and Ed25519 and usual RSA keys are read here. A request signed with any other key, and a
 signature or a key in base64 that is not written as it should be, goes to the TypeScript API, and so does a body
 that does not read as JSON here. All of that happens before anything is stored.
+
+## What agents that shop use as tools
+
+`src/agent_commerce/talk.rs` answers `POST /ucp/mcp`, after `createUcpMcpRoutes` of
+`infrastructure/platform-runtime/ucp.ts`, under the same mount. The nine requests of the two sections above are tools
+there, and three widgets show what they tell. `tools/list`, `resources/list`, `resources/read`, `tools/call`, `initialize`
+and `server/discover` are answered.
+
+1. **Which tools and widgets there are** is in `src/agent_commerce/tools.json`, made from the TypeScript:
+   `pnpm exec vitest run __tests__/native-shop-tools.test.ts -u` in `deployables/platform-api` writes it. A widget that was
+   not built is left out, and no tool names it. The versions of the protocol are in `src/agent_commerce/protocol.rs`.
+2. **Whose agent it is.** Its platform is named in `UCP-Agent` or in `meta.ucp-agent.profile` of the arguments, and if in
+   both, by the same address. An agent may use every tool without naming one. The key is in `Idempotency-Key` or in
+   `meta.idempotency-key`, with the same rule.
+3. **What is signed.** Only `complete_checkout` and `cancel_checkout` have to be. They pass points 2 to 5 of
+   [How agents that shop change a checkout](#how-agents-that-shop-change-a-checkout), and what is compared under a key is
+   the tool and its arguments. `create_checkout` and `update_checkout` are not signed, and their answers are not kept. The
+   key names the attempt of a checkout that is begun, so the same key finds the same checkout.
+4. **How many run at once.** A call takes a place among those of [point 11](#configuration), counted together with
+   `/mcp` and with the TypeScript API. One that finds none is told `tool_call_limited`, and `ucp.mcp.tool_call.limited` is
+   logged. The place is taken after the key and given back at the end.
+5. **What is told.** A refusal by a tool is an answer with 200 in the form of the protocol. A request that is no call, a
+   version nobody speaks and headers that say something else are errors of JSON-RPC with 400.
+6. **What stays there.** The whole route while the searches of [point 13](#configuration) do, since one address answers
+   them all. A page's request, as above. A body of more than 64 KiB, one that does not say how long it is, and one that does
+   not read as JSON here. An `id` that is no text and no usual number. Everything while this host sees no `build` directory
+   of `deployables/agent-apps`. A signature by a key that is not read here.
+
+`native-agent-shop-tools-parity.test.ts` and `native-agent-shop-checkouts-parity.test.ts` compare both hosts.
+
 ## Before the TypeScript API goes
 
 Besides the routes that are left to it, this host needs first:
@@ -479,7 +509,7 @@ What the host's login needs whichever context it answers. A context's own README
 6. With `realtime`, in the databases of Catalog, Discovery, Marketplace, Platform Operations and Pricing, as far
    as the host has their addresses, `SELECT` on `realtime_projection_outbox`, `realtime_projection_outbox_retention`,
    `realtime_projection_outbox_topics` and `realtime_projection_topic_heads`.
-7. With `agent-commerce`, in the platform's own database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+7. With `agent-commerce`, in the platform's own database what point 5 says of streams, and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
    `platform_ucp_agent_profiles`, and in Discovery's what its README lists for reads and for a search. In Ordering's
    `SELECT` on `ordering_order_pages`, `ordering_order_line_pages`, `ordering_account_pages`,
    `ordering_payment_deadline_inputs`, `ordering_fulfillment_cancellation_inputs` and
