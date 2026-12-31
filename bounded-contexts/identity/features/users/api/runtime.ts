@@ -48,16 +48,14 @@ export function createUserRuntime(deps: IdentityRuntimeDeps): UserServices {
     decide: decideUser,
   });
 
-  const getUserState = async (userId: string) => {
-    const aggregate = await repository.load(`identity.user-${userId}`);
-    return aggregate.state.id ? aggregate.state : null;
-  };
-
   return {
     commandHandler,
     listUsers: (params) => listUsers(deps.db, params),
     getUser: (userId) => getUser(deps.db, userId),
-    getUserState,
+    getUserState: async (userId) => {
+      const aggregate = await repository.load(`identity.user-${userId}`);
+      return aggregate.state.id ? aggregate.state : null;
+    },
     enableOwnAuthMethod: (params) =>
       enableAuthMethodUnlessSwitchedOff(
         deps.eventStore,
@@ -67,7 +65,7 @@ export function createUserRuntime(deps: IdentityRuntimeDeps): UserServices {
     switchOffAuthMethod: async (params) =>
       switchOffAuthMethod(
         deps.eventStore,
-        { commandHandler, getUserState },
+        { commandHandler, load: async (userId) => (await repository.load(`identity.user-${userId}`)).state },
         {
           ...params,
           keepLast:

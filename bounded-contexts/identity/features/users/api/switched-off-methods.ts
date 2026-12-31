@@ -93,7 +93,7 @@ function workingAuthMethods(user: UserState, switchedOff: ReadonlyMap<AuthMethod
  */
 export async function switchOffAuthMethod(
   eventStore: Pick<EventStore, "readStream">,
-  users: Pick<UserServices, "commandHandler" | "getUserState">,
+  users: Pick<UserServices, "commandHandler"> & Readonly<{ load: (userId: string) => Promise<UserState> }>,
   params: Readonly<{
     userId: string;
     authMethod: AuthMethodKey;
@@ -109,9 +109,8 @@ export async function switchOffAuthMethod(
     // What the person switched off themselves they can undo, so somebody else's switch-off is recorded on top.
     const recorded = switchedOffBy !== undefined && (switchedOffBy !== params.userId || by === params.userId);
     if (params.keepLast && !recorded) {
-      const user = await users.getUserState(params.userId);
-      const others = user && workingAuthMethods(user, switchedOff).filter((method) => method !== params.authMethod);
-      if (others?.length === 0) return "last-method" as const;
+      const working = workingAuthMethods(await users.load(params.userId), switchedOff);
+      if (history.length > 0 && working.every((method) => method === params.authMethod)) return "last-method" as const;
     }
     try {
       return await users.commandHandler({
