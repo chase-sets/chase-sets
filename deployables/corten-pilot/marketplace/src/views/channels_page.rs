@@ -27,7 +27,10 @@ use platform::{
     },
 };
 
-use super::Fold;
+use super::{
+    Fold,
+    account_frame::{AskFirst, ConfirmDialog},
+};
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetup, EbaySetupList,
@@ -38,7 +41,7 @@ use crate::{
     channels::{
         AutomaticSalesForm, CONNECTOR_EXTENSION_IDS, ChannelsScreen, ConnectForm, ConnectionForm, ConnectionScreen, IngestForm,
         ListPlace, ManualSaid, ManualSyncForm, OrderAnswerForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
-        PublicationScreen, STATUSES, SalesPanel, SalesRefusal, actions,
+        PublicationScreen, STATUSES, SalesPanel, SalesRefusal, UnpairForm, actions,
     },
     clock::Clock,
     ebay::{
@@ -412,8 +415,9 @@ pub struct ExtensionPairingId;
 /// connection is active and nothing working is paired, Pair this browser's extension.
 /// How pairing works is behind a disclosure. The action posts and works without a script; with
 /// one, Channels' answer replaces this panel and the page asks this browser's extension to finish
-/// (`ExtensionPairingWaiting`). Nothing is offered when the pairing could not be read, as asking
-/// again replaces a pairing.
+/// (`ExtensionPairingWaiting`). While it is paired, also on a paused connection, Move to another
+/// browser asks once and ends the pairing (`UnpairQuestion`), and the panel then offers Pair.
+/// Nothing is offered when the pairing could not be read, as asking again replaces a pairing.
 #[component(css = ChannelsPage)]
 pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel) -> impl Patch {
     let action = url::ChannelExtensionPairing { id: &panel.id }.href();
@@ -458,10 +462,14 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
                     }
                     Some(pairing) => {
                         <p>{p.extension_pairing_explain()}</p>
+                        <p class={Muted}>{p.extension_pairing_idle()}</p>
                         if pairing.state == PairingState::Expired {
                             <p class={Muted}>{p.extension_pairing_expired()}</p>
                         }
                     }
+                }
+                if let Some((pairing_id, revision)) = panel.unpairs() {
+                    <UnpairQuestion p={p} id={&panel.id} pairing_id={pairing_id} revision={revision} />
                 }
                 if waiting {
                     <ExtensionPairingWaiting p={p} panel={panel} />
@@ -479,10 +487,37 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
                     <div class={FoldBody}>
                         <p>{p.extension_pairing_how_browser()}</p>
                         <p>{p.extension_pairing_how_time()}</p>
+                        <p>{p.extension_pairing_how_move()}</p>
+                        <p>{p.extension_pairing_how_upload()}</p>
+                        <p>{p.extension_pairing_how_tracking()}</p>
                     </div>
                 </Fold>
             </div>
         </section>
+    }
+}
+
+/// Move to another browser: the button, and the question it opens, which says what waits until
+/// another browser is paired. Its form names the pairing shown, so a page drawn before another
+/// browser paired ends nothing.
+#[component(css = ChannelsPage)]
+fn UnpairQuestion<'a>(p: Pilot, id: &'a str, pairing_id: &'a str, revision: u64) -> impl Render {
+    let f = UnpairForm::FIELDS;
+    let revision = revision.to_string();
+    html! {
+        <div class={Row}><AskFirst id="extension-unpair" label={p.extension_pairing_move()} /></div>
+        <ConfirmDialog
+            p={p}
+            id="extension-unpair"
+            title={p.extension_pairing_unpair_title()}
+            text={p.extension_pairing_unpair_about()}
+            action={url::ChannelExtensionUnpairing { id }.href()}
+            confirm={p.extension_pairing_unpair()}
+            held={false}
+        >
+            <input type="hidden" name={f.pairing_id} value={pairing_id}>
+            <input type="hidden" name={f.revision} value={&revision}>
+        </ConfirmDialog>
     }
 }
 

@@ -13251,7 +13251,11 @@ async fn a_cancellation_the_api_refuses_is_the_order_with_what_it_said() {
 async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
     let pilot = Pilot::new().await;
     for (order, buyer, seller) in [
-        ("inquiry", "Your order goes on as usual. Any refund from us waits", "You can still ship."),
+        (
+            "inquiry",
+            "Your order goes on as usual. Any refund from us waits",
+            "You can still ship. The bank’s question doesn’t take any money",
+        ),
         ("open", "Your bank decides how the dispute ends.", "don’t ship it yet."),
         ("won", "Your bank closed it without returning the money.", "you can now."),
         ("lost", "returned the disputed amount.", "don’t ship it."),
@@ -35908,7 +35912,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_ext_raced"
         | "conn_ext_orphaned"
         | "conn_ext_orphan_kept" => Some("active"),
-        "conn_paused" | "conn_ext_orphan_paused" => Some("paused"),
+        "conn_paused" | "conn_ext_orphan_paused" | "conn_ext_paired_paused" => Some("paused"),
         _ => None,
     };
     let connection = |id: &str, status: &str| {
@@ -36160,8 +36164,8 @@ const RACED_PAIRING: &str = "/api/channels/connections/conn_ext_raced/connector-
 /// The code a pairing request answers, which the page must never show.
 const PAIRING_CODE: &str = "pairing-code-secret-sentinel-0123456789abc";
 
-/// A connection's extension pairing, as Channels answers it: conn_ext_paired is paired and last
-/// checked in, conn_ext_waiting waits for the extension, conn_ext_expired's request ran out,
+/// A connection's extension pairing, as Channels answers it: conn_ext_paired (and
+/// conn_ext_paired_paused, a paused connection) is paired and last checked in, conn_ext_waiting waits for the extension, conn_ext_expired's request ran out,
 /// conn_ext_down cannot be read or asked (503), and conn_ext_refused is refused a request (403,
 /// as Channels answers a connection that is no longer active). conn_ext_raced reads unpaired, then
 /// paired once asked, as if the extension paired in between, and Channels refuses the request with
@@ -36184,7 +36188,7 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
     let refused = |status: StatusCode, code: &str| (status, Json(json!({ "error": code }))).into_response();
     match (method, rest, id) {
         (_, _, "conn_ext_down") => refused(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
-        ("GET", "", "conn_ext_paired") => {
+        ("GET", "", "conn_ext_paired" | "conn_ext_paired_paused") => {
             detail("paired", Some("2026-12-21T14:00:00.000Z"), Some("2026-12-21T15:30:00.000Z"), Some(true))
         }
         ("GET", "", "conn_ext_orphaned" | "conn_ext_orphan_paused" | "conn_ext_orphan_kept") => {
@@ -36195,6 +36199,12 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
         ("GET", "", "conn_ext_odd") => detail("suspended", None, None, None),
         ("GET", "", "conn_ext_raced") if asked => detail("paired", Some("2026-12-21T14:00:00.000Z"), None, None),
         ("GET", "", _) => detail("unpaired", None, None, None),
+        // Channels ends exactly the pairing named; `pair_0` is one that another browser's has replaced.
+        ("POST", "/unpair", "conn_ext_refused") => refused(StatusCode::FORBIDDEN, "authorization-refused"),
+        ("POST", "/unpair", _) if body == r#"{"pairingId":"pair_1","revision":1}"# => {
+            Json(json!({ "state": "unpaired" })).into_response()
+        }
+        ("POST", "/unpair", _) if body.contains("pair_0") => refused(StatusCode::CONFLICT, "conflict"),
         ("POST", "/code", "conn_ext_refused") => refused(StatusCode::FORBIDDEN, "authorization-refused"),
         ("POST", "/code", "conn_ext_raced" | "conn_ext_orphan_kept") => refused(StatusCode::CONFLICT, "conflict"),
         ("POST", "/code", _) if body == r#"{"keepPaired":true}"# => {
@@ -38079,6 +38089,79 @@ async fn extension_pairing_by_someone_who_left_the_account_says_sync_stopped_and
         assert!(!text(&html).contains(ORPHANED), "{session}: {html}");
     }
     assert_eq!(pairing_requests(&pilot).len(), 4);
+}
+
+#[tokio::test]
+async fn moving_the_extension_asks_once_and_unpairs_exactly_the_pairing_shown() {
+    let pilot = Pilot::new().await;
+    let unpairing = |id: &str| format!("/account/channels/{id}/extension-unpairing");
+    let asked = |pilot: &Pilot| -> Vec<(String, String)> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        let unpairs = calls.iter().filter(|c| c.method == Method::POST && c.path.ends_with("/connector-pairing/unpair"));
+        unpairs.map(|c| (c.path.clone(), c.body.clone())).collect()
+    };
+    // Paired, also while paused: a button that opens a question, which says what waits and names the pairing.
+    for id in ["conn_ext_paired", "conn_ext_paired_paused"] {
+        let (_, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        let words = text(&html);
+        for expected in [
+            "Your extension is paired.",
+            "Move to another browser",
+            "Unpair the extension?",
+            "listing changes wait and new TCGplayer orders aren&#39;t read, so an item that sells there could also sell here.",
+            "Your stock, prices, matches and settings stay as they are.",
+            "To finish the move, open this page in the other browser and pair it there.",
+            "that upload may still finish, so we don&#39;t send it again until we&#39;ve read your TCGplayer listings.",
+        ] {
+            assert!(words.contains(expected), "{id}: {expected}: {words}");
+        }
+        assert!(tag_of(&html, "Move to another browser").contains(r#"command="show-modal" commandfor="extension-unpair""#));
+        assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, unpairing(id))), "{html}");
+        assert!(html.contains(r#"name="pairingId" value="pair_1""#) && html.contains(r#"name="revision" value="1""#), "{html}");
+    }
+    // Nothing to move while nothing working is paired, or when that isn't known.
+    for id in ["conn_active", "conn_ext_waiting", "conn_ext_expired", "conn_ext_orphaned", "conn_ext_down"] {
+        let (_, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
+        assert!(!html.contains(&unpairing(id)) && !html.contains("Move to another browser"), "{id}: {html}");
+    }
+    let (_, _, html) = pilot.send(get("/account/channels/conn_active", Some("channeler"))).await;
+    assert!(text(&html).contains("Until a browser is paired, automatic listing changes wait"), "{html}");
+    assert!(asked(&pilot).is_empty(), "drawing the page ends nothing");
+
+    // Confirmed: Channels ends that pairing, and the page returns to the panel.
+    let form = "pairingId=pair_1&revision=1";
+    let (status, headers, _) = pilot.send(post(&unpairing("conn_ext_paired"), "channeler", form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_ext_paired#extension-pairing");
+    assert_eq!(
+        asked(&pilot),
+        [(
+            "/api/channels/connections/conn_ext_paired/connector-pairing/unpair".to_owned(),
+            r#"{"pairingId":"pair_1","revision":1}"#.to_owned()
+        )]
+    );
+
+    // A page drawn before another browser paired ends nothing and shows the pairing there is now.
+    let stale = "pairingId=pair_0&revision=1";
+    let (status, _, html) = pilot.send(post(&unpairing("conn_ext_paired"), "channeler", stale, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let words = text(&html);
+    assert!(words.contains("The pairing changed after you opened this page, so nothing was unpaired."), "{words}");
+    assert!(words.contains("Your extension is paired."), "{words}");
+    // Refused or failed: the page says so.
+    for (id, answer) in [("conn_ext_refused", StatusCode::UNPROCESSABLE_ENTITY), ("conn_ext_down", StatusCode::BAD_GATEWAY)] {
+        let (status, _, html) = pilot.send(post(&unpairing(id), "channeler", form, false)).await;
+        assert_eq!(status, answer, "{id}: {html}");
+        assert!(text(&html).contains("unpair the extension. Try again."), "{id}: {html}");
+    }
+
+    // Unpairing needs channels.manage, before Channels is asked.
+    let sent = asked(&pilot).len();
+    for session in ["channel_reader", "channel_stock"] {
+        let (status, _, _) = pilot.send(post(&unpairing("conn_ext_paired"), session, form, false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    assert_eq!(asked(&pilot).len(), sent);
 }
 
 const EBAY_SCREEN: &str = "/account/channels/ebay";
