@@ -57,6 +57,9 @@ has a key for it, [what asks Stripe](#what-asks-stripe).
 7. To put a refund back in line an operator needs `support.remedies.retry`.
 8. To start a payment needs `orders.manage`, or `guest-checkout.manage` for a guest, whose method is never saved. An
    account can start 10 in 10 minutes and an address 20, counted by each host for itself. More are 429 `rate_limited`.
+9. While checkout is [closed](#settings), whoever may start a payment, and does not ask too often, is told 503
+   `checkout_closed`. That comes before the request is read, anything is stored or Stripe is asked. A payment that is
+   there can still be read, and what Stripe reports of it is taken in.
 
 ## Starting a payment
 
@@ -280,8 +283,10 @@ runs `reconciliation.rs` of this crate, with the feature `native-postgres`.
 3. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`, `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND`,
    `CATALOG_ASSET_PUBLIC_BASE_URL`, `CHASE_SETS_RUNTIME_PROFILE` and `DEPLOYMENT_ENVIRONMENT`: as for
    [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings).
-4. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: `true` where the proxy in front says which site a browser asked for.
-5. `SETTLEMENT_PREPAID_BALANCE_ENABLED`, `NODE_ENV`, `PRODUCTION_WALLET_FUNDING_APPROVED`,
+4. `CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may start a payment yet, as the TypeScript API reads it. Required, and
+   whatever is not `0`, `false`, `no` or `off` closes.
+5. `CHASE_SETS_TRUST_FORWARDED_HEADERS`: `true` where the proxy in front says which site a browser asked for.
+6. `SETTLEMENT_PREPAID_BALANCE_ENABLED`, `NODE_ENV`, `PRODUCTION_WALLET_FUNDING_APPROVED`,
    `PRODUCTION_WALLET_FUNDING_REFERENCE` and `PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST`: whether money can
    be added by card at all, as the TypeScript API is told it. Nobody can while the first is not `true`; unlike this
    host, the TypeScript API takes no spaces around it. No host in production is given the last three yet, and

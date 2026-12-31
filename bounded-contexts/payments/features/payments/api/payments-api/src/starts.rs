@@ -43,6 +43,7 @@ const REJECTED: Rule = (
 const NO_CREDIT: &str =
     "Platform credit must cover the order balance before it can be used as the payment method.";
 
+const NOT_OPEN: &str = "Checkout is closed until public launch.";
 pub(crate) const TOO_MANY: &str = "Too many requests. Please retry after the rate-limit window.";
 const WINDOW_MS: i64 = 10 * 60 * 1000;
 
@@ -169,6 +170,17 @@ impl Halt {
             Self::Left => Answer::relayed(),
         })
     }
+}
+
+/// Nobody pays by mistake: whatever does not say that checkout is open closes it.
+pub(crate) fn is_closed(setting: Option<&str>) -> bool {
+    let said = setting.map(str::to_lowercase);
+    !matches!(said.as_deref(), Some("0" | "false" | "no" | "off"))
+}
+
+pub(crate) fn not_open() -> Answer {
+    let status = StatusCode::SERVICE_UNAVAILABLE;
+    Answer::error(status, "checkout_closed", NOT_OPEN)
 }
 
 /// Too many requests of one kind.

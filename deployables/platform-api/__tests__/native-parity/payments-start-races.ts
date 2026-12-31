@@ -1,10 +1,12 @@
 import { atOnce, type Bench } from "./bench";
+import { refusal, type CallerName } from "./callers";
 import type { Caught } from "./collections-failures";
-import { readable, type Answer, type Ask } from "./compare";
+import { Comparison, readable, type Answer, type Ask } from "./compare";
 import { sides } from "./databases";
 import { under } from "./environment";
+import { startTypeScriptApi } from "./hosts";
 import { codeOf } from "./payments-funding";
-import { align, dies, gaps, leaves } from "./payments-saved";
+import { align, dies, gaps, leaves, stored } from "./payments-saved";
 import {
   ambiguous,
   both,
@@ -184,6 +186,60 @@ export async function races(bench: Bench) {
   compare.note("a declined one", end >= 0 && end < create ? null : `was ended at ${end}, and followed at ${create}`);
   is("the payments after a declined one", await paymentsOf(of[0]!), 1);
   await gaps(bench);
+}
+
+/** Nobody starts a payment before launch, whoever asks and whatever for. Those that are there are read as ever. */
+export async function closed(bench: Bench) {
+  const { databases, fixture, at } = bench;
+  const stripe = stripeOf(bench);
+  await ready(bench);
+  const first = await paying(bench);
+  await does(bench, "a payment before checkout is closed", 201, first.ask, { says: makes(), times: 1 });
+  const asks = [
+    ["the same payment", first.ask],
+    ["another payment", (await paying(bench)).ask],
+    ["a payment with a new card", (await paying(bench, newCard())).ask],
+    ["another try", (await paying(bench, {}, { path: recovers })).ask],
+  ] as const;
+  const before = await stored(bench);
+  stripe.answers([], makes());
+
+  const urls = [databases.urls.typescript, stripe.urls.typescript] as const;
+  const api = await startTypeScriptApi(urls[0], false, false, undefined, false, true, undefined, undefined, urls[1]);
+  try {
+    await under(bench, { CHASE_SETS_CHECKOUT_CLOSED: "true" }, async () => {
+      const { port } = bench.native();
+      const compare = new Comparison(() => ({
+        typescript: { front: api.port, back: api.port },
+        native: { front: port, back: port },
+      }));
+      const refuses = async (name: string, ask: Ask) => {
+        const is = codeOf((await compare.same(name, 503, ask)).native);
+        compare.note(name, is === "checkout_closed" ? null : `is refused for ${is}`);
+      };
+      for (const path of [starts, recovers]) {
+        for (const [name, caller] of Object.entries(fixture.callers)) {
+          const right = refusal(caller, ["orders.manage", "guest-checkout.manage"]) ?? 503;
+          const ask = at(path, name as CallerName, { method: "POST", body: {} });
+          await compare.same(`${path} by ${name}`, right, ask);
+        }
+        for (const body of ["", "{", "null"])
+          await refuses(`${path} with ${body || "no body"}`, at(path, "owner", { method: "POST", body }));
+      }
+      for (const [name, ask] of asks) await refuses(name, ask);
+      await compare.same("the payments there are", 200, at("/account/checkout/saved-instruments", "owner"));
+      compare.settle();
+      const log = bench.native().log();
+      for (const said of ["checkout_closed_refusal", `/api/marketplace${starts}`, `/api/marketplace${recovers}`])
+        bench.compare.note("the refusals that are logged", log.includes(said) ? null : `do not say ${said}`);
+    });
+  } finally {
+    await api.close();
+  }
+  bench.compare.note("what is asked while it is closed", stripe.difference(0));
+  bench.compare.note("what is asked while it is closed", (await stored(bench)) === before ? null : "was stored");
+  await same(bench, "what is asked while it is closed");
+  await does(bench, "a payment once it is open", 201, asks[1][1], { says: makes(), times: 1 });
 }
 
 /** What the native host cannot do here is left to the TypeScript API before anything is stored. */

@@ -695,7 +695,7 @@ const nativeApiContextSettings = {
     "VOYAGE_API_KEY",
   ],
   ordering: ["TAX_PROVIDER_BACKED_QUOTES_REQUIRED", ...listingPhotoSettings],
-  payments: ["STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
+  payments: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY", ...listingPhotoSettings],
 };
 
 // Settlement's and Payments' setting for Prepaid Balance. Only staging gives it to the TypeScript API

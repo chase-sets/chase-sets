@@ -71,6 +71,8 @@ const CONSENTS: &str =
 const TERMS_OF_SERVICE: &str = include_str!(
     "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
 );
+const CHECKOUT_CLOSED: &str =
+    include_str!("../../../../../../checkout/support/request-support/checkout-closed.ts");
 const REASONS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/payments.ts");
@@ -1429,6 +1431,18 @@ fn the_typescript_is_the_one_this_follows() {
 #[test]
 fn what_starts_a_payment_is_the_typescript_this_follows() {
     let pins = [
+        (
+            CHECKOUT_CLOSED,
+            "const accountPrefix",
+            "",
+            0x0f92_242e_ace5_3531,
+        ),
+        (
+            ROUTES,
+            "export function preflightPaymentStart(",
+            "\n}\n",
+            0xc022_48b0_962e_8ceb,
+        ),
         (
             ROUTES,
             "const paymentCreationAccountRateLimiter",

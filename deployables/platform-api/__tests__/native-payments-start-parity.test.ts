@@ -18,6 +18,7 @@ describeParity(
     "orders that have a payment": async () => (await again()).earlier,
     "declined payments that are ended": async () => (await again()).closing,
     "orders that are tried again": async () => (await again()).recoveries,
+    "payments while checkout is closed": async () => (await races()).closed,
     "what is left to the other host": async () => (await races()).handedBack,
     // From here on the native side is asked for more than the other.
     "steps that are cut short": async () => (await races()).interruptions,

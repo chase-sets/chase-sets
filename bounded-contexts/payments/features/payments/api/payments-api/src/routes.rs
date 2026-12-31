@@ -92,6 +92,8 @@ pub const WEBHOOK: &str = "/api/payments/provider/webhooks";
 const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
 
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
+/// Whether nobody may check out yet.
+const CLOSED: &str = "CHASE_SETS_CHECKOUT_CLOSED";
 const TERMS: &str = "commercial-terms";
 const SETTLEMENT: &str = "settlement";
 const IDENTITY: &str = "identity";
@@ -255,6 +257,10 @@ pub static CONTEXT: Context = Context {
             name: PUBLISHABLE_KEY,
             is_needed: true,
         },
+        Setting {
+            name: CLOSED,
+            is_needed: true,
+        },
         optional(PHOTO_BASE),
         optional(PHOTO_STORAGE),
         optional(ENVIRONMENT),
@@ -293,6 +299,8 @@ struct Routes {
     declines: Limit,
     /// How often payments may be started for one account, and from one address.
     starts: [(&'static str, Limiter); 2],
+    /// Nobody may start one yet.
+    is_closed: bool,
 }
 
 impl Routes {
@@ -313,6 +321,7 @@ impl Routes {
                 let limit = usual.configured(key, |name| hosted.setting(name));
                 (surface, Limiter::new(surface, limit))
             }),
+            is_closed: starts::is_closed(hosted.setting(CLOSED)),
         }
     }
 }
@@ -339,7 +348,7 @@ impl Answers for Routes {
                 RESUME => resumed::resume(db, stripe()?, call).await,
                 CHECK | REFUNDS => self.fund(rule, call, acting).await,
                 FUNDINGS if rule.method == Method::POST => self.fund(rule, call, acting).await,
-                PAYMENTS | RECOVER => self.start(rule, call).await,
+                PAYMENTS | RECOVER => self.start(rule, call, acting).await,
                 WEBHOOK => self.hear(call).await,
                 _ => self.handle(rule, call).await,
             }
@@ -398,7 +407,12 @@ impl Routes {
     }
 
     /// Somebody pays for their orders. Stripe is asked for the payment only once it is stored.
-    async fn start(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn start(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<&Acting>,
+    ) -> Result<Answer, Failed> {
         changes_only_databases();
         let caller = call.signed_in()?;
         let is_guest = caller.may(GUEST);
@@ -407,6 +421,17 @@ impl Routes {
             if let Some(seconds) = limiter.limited_as_made(&key) {
                 return Ok(starts::limited(surface, starts::TOO_MANY, seconds));
             }
+        }
+        // `createCheckoutClosedMiddleware`: before anything is looked at, stored or asked of Stripe.
+        if self.is_closed {
+            tracing::info!(
+                r#type = "checkout_closed_refusal",
+                route = rule.path,
+                method = %rule.method,
+                actorKind = acting.map_or("", |acting| acting.role_key.as_str()),
+                "checkout_closed_refusal"
+            );
+            return Ok(starts::not_open());
         }
         let starter = Starter {
             db: &self.payments,
@@ -526,6 +551,10 @@ mod tests {
         query: &str,
         body: &'static str,
     ) -> Result<Answer, Failed> {
+        send(told(settings), rule, path, query, body).await
+    }
+
+    fn told(settings: HashMap<&'static str, String>) -> Arc<dyn Answers> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -538,6 +567,16 @@ mod tests {
             settings,
             Arc::new(Limits::new(pool)),
         );
+        (CONTEXT.answers)(&hosted)
+    }
+
+    async fn send(
+        answers: Arc<dyn Answers>,
+        rule: &'static Rule,
+        path: &str,
+        query: &str,
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
         let caller = Caller {
             tenant_id: "tnt_1".into(),
             user_id: "usr_1".into(),
@@ -553,7 +592,7 @@ mod tests {
             trace: None,
             commits: Commits::default(),
         };
-        (CONTEXT.answers)(&hosted).answer(rule, call).await
+        answers.answer(rule, call).await
     }
 
     const FUNDED: &str = "wfp_01H00000000000000000000001";
@@ -579,6 +618,44 @@ mod tests {
             told.unwrap().body.to_string(),
             r#"{"available":false,"reason":"funding_prepaid_balance_off"}"#
         );
+    }
+
+    #[tokio::test]
+    async fn no_payment_is_started_unless_checkout_is_said_to_be_open() {
+        for (said, is_open) in [
+            (None, false),
+            (Some("true"), false),
+            (Some("perhaps"), false),
+            (Some("false"), true),
+            (Some("OFF"), true),
+        ] {
+            let settings: HashMap<_, _> = said
+                .map(|said| (CLOSED, said.to_owned()))
+                .into_iter()
+                .collect();
+            for path in [PAYMENTS, RECOVER] {
+                // Not even what is no request is looked at.
+                let told = with(settings.clone(), rule(path), path, "", "{").await;
+                assert_eq!(told == Ok(starts::not_open()), !is_open, "{path} {said:?}");
+            }
+        }
+        let told = starts::not_open();
+        assert_eq!(told.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            told.body.to_string(),
+            r#"{"error":{"code":"checkout_closed","message":"Checkout is closed until public launch."}}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn who_asks_too_often_is_told_so_while_checkout_is_closed() {
+        let answers = told(HashMap::new());
+        let ask = || send(answers.clone(), rule(PAYMENTS), PAYMENTS, "", "");
+        for _ in 0..10 {
+            assert_eq!(ask().await, Ok(starts::not_open()));
+        }
+        let status = ask().await.map(|told| told.status);
+        assert_eq!(status, Ok(StatusCode::TOO_MANY_REQUESTS));
     }
 
     fn rule(path: &str) -> &'static Rule {
