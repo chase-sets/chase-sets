@@ -534,7 +534,7 @@ After the handoff, check each group as above, and then check in staging only:
 
 Each is handed back by removing it alone from the list, except `review-orders,review-ships,review-support`: they go together, because a worker refuses to start with only some of them. If the host cannot verify a credential, also hand back the groups of this step that name that context in the table, as target or as source.
 
-The seventh step is three groups: `inventory-supply`, `measure-publish` and `repricing-signal`. Staging lists all three, and production only `measure-publish`. It needs no binding beyond those above. Each opens at most four sessions, so the widest pass stays at eight.
+The seventh step is three groups: `inventory-supply`, `measure-publish` and `repricing-signal`. Staging and production list all three. It needs no binding beyond those above. Each opens at most four sessions, so the widest pass stays at eight.
 
 | Target | Group | Sources beyond the target | What it does |
 | --- | --- | --- | --- |
@@ -556,7 +556,7 @@ After the handoff, check each group as above. In production, wait for the next c
 
 Each is handed back by removing it alone from the list. Hand all three back on the conditions named above for a step, or if a listing pauses or returns twice for one change of stock.
 
-The eighth step is six groups, and only staging lists them. It needs no binding beyond those above. `order-webhook` opens the most sessions of them, six, so the widest pass stays at eight.
+The eighth step is six groups. Staging lists all six, and production all but `magic-link-email`. It needs no binding beyond those above. `order-webhook` opens the most sessions of them, six, so the widest pass stays at eight.
 
 | Target | Group | Sources beyond the target | What it does |
 | --- | --- | --- | --- |
@@ -582,6 +582,10 @@ After the handoff, check each group as above, and then check in staging only:
 3. Set the Card Variant of one published card and confirm that an order placed after that names the printing.
 
 Do not close an account or give an agent client a callback address only to test this. Each of the six is handed back by removing it alone from the list, but `listing-stock` goes first, or along, when `inventory-supply` does. Hand all six back on the conditions named above for a step, or if one fact raises a listing, queues an update or sends an email twice.
+
+Production took `inventory-supply` and `repricing-signal` of the step before and five of this one together. Their read-only production censuses were clean on 2026-12-31. On that day each was at an active generation with no blocked stream, no unfinished rebuild and no fact past its checkpoint. Production held no listing paused as `inventory-capacity`, no listing that follows its stock, no repricing policy, no agent client and no `identity.account.closed` fact, so a rebuild would have changed nothing. `marketplace_listing_created_item_idx` was valid, and `terms-account` was caught up. `account-closure` had handled no fact there and `listing-stock` six, so watch the first ones that come. Hand the seven back on the conditions named above for a step in production, or if one fact pauses, returns or raises a listing twice.
+
+`magic-link-email` waits for the check in staging: nobody had asked for a sign-in link there between its handoff and 2026-12-31, so the host had not sent one yet.
 
 The ninth step is ten groups that follow money and sold quantities, and only staging lists them. It needs no binding beyond those above. `hold-release` opens the most sessions of them, five, so the widest pass stays at eight.
 
