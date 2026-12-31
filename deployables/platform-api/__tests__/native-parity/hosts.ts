@@ -17,6 +17,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtime";
 import { resolvePlatformInternalAuthSecret } from "@chase-sets/platform-runtime/http";
@@ -37,6 +38,7 @@ import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
 import { keys } from "./stripe";
 import { embeddingWaitMs, voyageKey, type Voyage } from "./voyage";
+import { emailWebhooks, startSns, twilioToken } from "./webhook-providers";
 
 /** The name both hosts are called by. */
 export const publicHost = "api.test";
@@ -182,6 +184,8 @@ export function composeTypeScriptApi(
       ...(logins.workspaces ? { adminGoogleWorkspaceSso: { allowedHostedDomains: logins.workspaces } } : {}),
       registrationAdmission,
       pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
+      emailWebhookGateway: emailWebhooks,
+      mobileMessageWebhookGateway: createTwilioMessagingWebhookGateway({ authToken: twilioToken }),
       offerLifecycleAdmission: createOfferLifecycleAdmission({
         open: process.env.CHASE_SETS_OFFER_LIFECYCLE_OPEN === "true",
         ...(urls.control ? { db: pools.control } : {}),
@@ -354,6 +358,7 @@ export async function nativeHosts(
   const ca = join(dir, "digitalocean-managed-postgres-ca.pem");
   await copyFile(certificates.caA, ca);
   const collector = await startCollector();
+  const sns = contexts === "notification-webhooks" ? await startSns() : undefined;
   const standIn = await startCompanies();
   const addresses = databases.nativeUrls(proxy.port, ca);
   const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
@@ -393,6 +398,9 @@ export async function nativeHosts(
         ...(["auth", "realtime"].some((context) => contexts.split(",").includes(context))
           ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" }
           : {}),
+        MOBILE_MESSAGING_PROVIDER: "twilio",
+        TWILIO_AUTH_TOKEN: twilioToken,
+        ...(sns ? { SNS_STAND_IN_ORIGIN: sns.url } : {}),
         UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
         DISCOVERY_QUERY_EMBEDDING_STAND_IN: voyage.address,
         DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS: String(embeddingWaitMs),

@@ -1,13 +1,14 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::consent;
+use crate::{CHANGED, consent};
 
 const COMMANDS: &str = include_str!("../../commands.ts");
 const CONSENT: &str = include_str!("../../consent-activation-authority.ts");
 const DEFINITION: &str = include_str!("../../define-policy.ts");
 const DOCUMENTS: &str = include_str!("../../domain.ts");
 const POLICIES: &str = include_str!("../../queries.ts");
+const REPLACEMENT: &str = include_str!("../../replacement.ts");
 const RESOLVER: &str = include_str!("../../resolver.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const STREAMS: &str = include_str!("../../policy-document-stream.ts");
@@ -69,21 +70,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             RUNTIME,
-            "  async function assertNoActiveOverlap(",
-            "\n  }\n",
-            0xe334_79d3_a6c6_ff7e,
-        ),
-        (
-            RUNTIME,
             "    async createPolicyDocument(",
             "\n    },\n",
-            0xf4f5_93c2_b51b_557b,
+            0xf876_bf99_b8c7_8155,
         ),
         (
             RUNTIME,
             "    async revisePolicyDocument(",
             "\n    },\n",
-            0x81be_2674_52e5_4393,
+            0x59c0_fcf4_4707_7651,
         ),
         (
             DEFINITION,
@@ -199,6 +194,60 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    },\n",
             0x8466_2f11_61c2_3cf5,
         ),
+        (
+            REPLACEMENT,
+            "export async function replacePolicyDocument<Value>(",
+            FUNCTION,
+            0xd06e_f563_7771_117f,
+        ),
+        (
+            REPLACEMENT,
+            "export async function revisePolicyDocumentInForce<Value>(",
+            FUNCTION,
+            0xb32a_a1e5_89ed_fcd7,
+        ),
+        (
+            REPLACEMENT,
+            "export async function createPolicyDocumentOutOfForce<Value>(",
+            FUNCTION,
+            0xa705_bbba_0c3a_89c7,
+        ),
+        (
+            REPLACEMENT,
+            "function unseenDocumentIds(",
+            FUNCTION,
+            0x24b0_498e_794c_8dfc,
+        ),
+        (
+            REPLACEMENT,
+            "function assertNoOverlap(",
+            FUNCTION,
+            0x5a7e_a808_096e_8388,
+        ),
+        (
+            REPLACEMENT,
+            "async function appendTogether(",
+            FUNCTION,
+            0x3bb2_228b_296d_207c,
+        ),
+        (
+            REPLACEMENT,
+            "async function readPolicyDocuments(",
+            FUNCTION,
+            0x49cf_53f9_fad7_629a,
+        ),
+        (
+            REPLACEMENT,
+            "function overlaps(",
+            FUNCTION,
+            0xd812_a37e_cec2_a7f5,
+        ),
+        (
+            REPLACEMENT,
+            "function deriveDocumentId(",
+            FUNCTION,
+            0x8f3f_bb6b_8ad5_114c,
+        ),
         (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
     ];
     let moved: Vec<String> = pins
@@ -218,4 +267,10 @@ fn a_consent_is_kept_in_the_same_stream() {
         consent::STREAMS
     );
     assert_eq!(CONSENT.matches(&line).count(), 1);
+}
+
+#[test]
+fn a_policy_that_moved_is_refused_in_the_same_words() {
+    let said = format!("export const POLICY_CHANGED_MESSAGE =\n  \"{CHANGED}\";\n");
+    assert!(REPLACEMENT.replace('\r', "").contains(&said));
 }

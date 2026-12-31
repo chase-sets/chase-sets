@@ -17,8 +17,8 @@ pub enum Asked {
         cascade_budgets: Vec<u64>,
         status: Value,
     },
-    /// Every group has been named.
-    Start { poll: Duration },
+    /// Every group has been named. `beside`: a small one may have its turn beside another.
+    Start { poll: Duration, beside: bool },
 }
 
 /// None: not a line this build knows.
@@ -28,6 +28,11 @@ pub fn asked(line: &str) -> Option<Asked> {
         let poll = start.get("pollMs")?.as_u64().filter(|ms| *ms > 0)?;
         return Some(Asked::Start {
             poll: Duration::from_millis(poll),
+            beside: match start.get("turns")?.as_str()? {
+                "one" => false,
+                "small" => true,
+                _ => return None,
+            },
         });
     }
     let budgets = line.get("cascadeBudgets")?.as_array()?;
@@ -60,7 +65,11 @@ pub fn scheduled(
         member.cascade_budget = *budget;
     }
     let template = Template::new(&group, status)?;
-    Some(Scheduled { group, template })
+    Some(Scheduled {
+        group,
+        template,
+        share: None,
+    })
 }
 
 /// One line for the worker. `names`: the groups', by index.
@@ -96,13 +105,10 @@ pub fn told(event: &Event, names: &[String]) -> String {
     line.to_string() + "\n"
 }
 
-/// The group whose pass or recovery step begins, or that the one under way has ended. It
-/// says which group a host was at that ended without another word.
-pub fn turn(group: Option<&str>) -> String {
-    let line = match group {
-        Some(group) => json!({ "event": "turn", "group": group }),
-        None => json!({ "event": "turn" }),
-    };
+/// The group whose pass or recovery step begins, or has ended. It says which groups a host
+/// was at that ended without another word.
+pub fn turn(group: &str, over: bool) -> String {
+    let line = json!({ "event": "turn", "group": group, "over": over });
     line.to_string() + "\n"
 }
 

@@ -2,6 +2,9 @@
 //! schedule. One that has had its turn is the last to arrive when it asks again, so nobody
 //! gets a second turn while another waits for its first. Which of its groups asks is the
 //! schedule's choice: it lends time to one that has work before others that have none.
+//!
+//! Two groups of the schedule may have their turns at the same time when it says so and they
+//! hold no database in common. Everything else has the host to itself.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -12,6 +15,31 @@ use tokio::time::{Instant, timeout_at};
 /// is next asks a moment later. Whoever came after it waits for that, but no longer than
 /// this: a read can take long, or fail.
 const COMING_LIMIT: Duration = Duration::from_secs(2);
+/// The most sessions two passes open together. One alone may open as many, so the second
+/// turn adds none to what a worker needs at most.
+const SESSIONS: usize = 8;
+
+/// What a pass needs that another beside it must leave to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Share {
+    /// Every database whose rows it writes, or reads beyond its sources' events. The order
+    /// in which groups come to one of these is that of their turns.
+    pub holds: Vec<&'static str>,
+    /// How many sessions it opens.
+    pub sessions: usize,
+}
+
+impl Share {
+    /// Whether both may run at the same time.
+    pub fn beside(&self, other: &Share) -> bool {
+        self.apart(other) && self.sessions + other.sessions <= SESSIONS
+    }
+
+    /// Whether they hold no database in common.
+    pub fn apart(&self, other: &Share) -> bool {
+        !self.holds.iter().any(|held| other.holds.contains(held))
+    }
+}
 
 #[derive(Default)]
 pub struct Places {
@@ -29,7 +57,12 @@ struct State {
     coming: BTreeMap<String, u64>,
     /// Who waits now, by place and then by arrival, and whether the schedule asked for it.
     waiting: BTreeMap<(u64, u64), bool>,
-    running: bool,
+    /// What the schedule's groups need that may run beside another now.
+    shares: BTreeMap<String, Share>,
+    /// Who runs, by arrival: one, or two that share.
+    running: BTreeMap<u64, Option<Share>>,
+    /// Those that run let another in beside them.
+    open: bool,
 }
 
 impl State {
@@ -45,6 +78,16 @@ impl State {
         let place = self.arrive();
         self.kept.insert(asker.to_owned(), place);
         place
+    }
+
+    /// Whether one that needs this may run now.
+    fn fits(&self, share: Option<&Share>) -> bool {
+        let mut running = self.running.values();
+        match (running.next(), running.next(), share) {
+            (None, ..) => true,
+            (Some(Some(other)), None, Some(share)) => self.open && share.beside(other),
+            _ => false,
+        }
     }
 }
 
@@ -73,26 +116,44 @@ impl Places {
         place
     }
 
+    /// What the group needs beside another, if it may run beside one until its turn is
+    /// `over`. Only the schedule says so: a job, or a pass that the worker asks for, may be
+    /// long and use any database.
+    pub fn share(&self, group: &str, share: Option<&Share>) {
+        let shares = &mut self.state.borrow_mut().shares;
+        match share {
+            Some(share) => shares.insert(group.to_owned(), share.clone()),
+            None => shares.remove(group),
+        };
+    }
+
+    /// Whether others may come in beside those that run. It ends with the last of them.
+    pub(crate) fn open(&self, open: bool) {
+        self.state.borrow_mut().open = open;
+        self.changed.notify_waiters();
+    }
+
     /// The schedule's turn of the group ended. `waits`: somebody else had the group or the
     /// host, so it is still waiting for its first pass or step.
     pub fn over(&self, group: &str, waits: bool) {
         let mut state = self.state.borrow_mut();
         state.coming.remove(group);
+        state.shares.remove(group);
         if !waits {
             state.kept.remove(group);
         }
         self.changed.notify_waiters();
     }
 
-    /// Waits until nobody else runs and nobody is before `asker`. Another may run once what
-    /// this returns is dropped.
+    /// Waits until nobody is before `asker` and nobody else runs, or only one that it may run
+    /// beside. Another may run once what this returns is dropped.
     pub(crate) async fn turn(&self, asker: &str) -> Turn<'_> {
         let waiter = self.join(asker);
         let mut until = None;
         loop {
             // Before looking, so that no change after it is missed.
             let changed = self.changed.notified();
-            match self.next(waiter.at) {
+            match self.next(&waiter) {
                 Next::Go => break,
                 Next::Behind => {
                     until = None;
@@ -106,11 +167,17 @@ impl Places {
                 }
             }
         }
-        self.state.borrow_mut().running = true;
+        let mut state = self.state.borrow_mut();
+        let beside = !state.running.is_empty();
+        if !beside {
+            state.open = false;
+        }
+        state.running.insert(waiter.at.1, waiter.share.clone());
         Turn {
             places: self,
             asker: asker.to_owned(),
-            place: waiter.at.0,
+            at: waiter.at,
+            beside,
         }
     }
 
@@ -119,16 +186,21 @@ impl Places {
         let scheduled = state.coming.remove(asker).is_some();
         let at = (state.place(asker), state.arrive());
         state.waiting.insert(at, scheduled);
+        let share = state.shares.get(asker).cloned();
         self.changed.notify_waiters();
-        Waiter { places: self, at }
+        Waiter {
+            places: self,
+            at,
+            share,
+        }
     }
 
-    fn next(&self, at: (u64, u64)) -> Next {
-        let state = self.state.borrow();
-        if state.running || state.waiting.keys().next() != Some(&at) {
+    fn next(&self, waiter: &Waiter<'_>) -> Next {
+        let (at, state) = (waiter.at, self.state.borrow());
+        if state.waiting.keys().next() != Some(&at) || !state.fits(waiter.share.as_ref()) {
             return Next::Behind;
         }
-        // The schedule asks for one group at a time, so while one waits no other will ask.
+        // The schedule asks for the groups in their order, so while one waits no earlier will.
         let asks = state.waiting.values().any(|scheduled| *scheduled);
         if !asks && state.coming.values().any(|place| *place < at.0) {
             return Next::HeldBack;
@@ -141,6 +213,7 @@ impl Places {
 struct Waiter<'a> {
     places: &'a Places,
     at: (u64, u64),
+    share: Option<Share>,
 }
 
 impl Drop for Waiter<'_> {
@@ -153,14 +226,16 @@ impl Drop for Waiter<'_> {
 pub(crate) struct Turn<'a> {
     places: &'a Places,
     asker: String,
-    place: u64,
+    at: (u64, u64),
+    /// Another was running already.
+    pub(crate) beside: bool,
 }
 
 impl Turn<'_> {
     /// It was admitted: the next time it asks, it is the last to arrive.
     pub(crate) fn served(&self) {
         let kept = &mut self.places.state.borrow_mut().kept;
-        if kept.get(&self.asker) == Some(&self.place) {
+        if kept.get(&self.asker) == Some(&self.at.0) {
             kept.remove(&self.asker);
         }
     }
@@ -168,7 +243,7 @@ impl Turn<'_> {
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        self.places.state.borrow_mut().running = false;
+        self.places.state.borrow_mut().running.remove(&self.at.1);
         self.places.changed.notify_waiters();
     }
 }
