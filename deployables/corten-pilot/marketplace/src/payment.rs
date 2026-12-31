@@ -148,6 +148,8 @@ pub struct PaymentScreen {
     pub orders: Vec<PaymentOrder>,
     /// When the first of the orders is cancelled unpaid, while the payment waits for the buyer.
     pub deadline: Option<String>,
+    /// When the payment's dispute opened.
+    pub dispute_opened_at: Option<String>,
     pub support_details: bool,
     pub defaults: Option<Defaults>,
     /// A guest checkout's payment (`isGuestCheckoutPayment`).
@@ -350,6 +352,21 @@ async fn deadline(config: &Shared, headers: &HeaderMap, payment: &AccountPayment
     }
 }
 
+/// When the payment's dispute opened. Only its orders keep that, each of them the same time: the
+/// payment's own `disputed_at` moves with every report. None also when the read is slow or fails.
+async fn dispute_opened_at(config: &Shared, headers: &HeaderMap, payment: &AccountPayment) -> Option<String> {
+    payment.disputed_at.as_ref()?;
+    let caller = config.platform.caller(headers, config.proto, None);
+    let order = tokio::time::timeout(DEADLINE_WAIT, caller.order(Side::Buyer, payment.order_ids.first()?)).await;
+    match order.ok()? {
+        Ok(order) => order.payment_dispute_opened_at,
+        Err(error) => {
+            tracing::warn!("when a payment's dispute opened could not be read: {error}");
+            None
+        }
+    }
+}
+
 /// What the page needs, read after `receipt`: the screen, or the page to answer instead.
 #[allow(clippy::too_many_arguments)]
 async fn read(
@@ -375,7 +392,11 @@ async fn read(
         Err(error) => return Err(Box::new(read_failed(req, Some(viewer), error, None))),
     };
     let caller = config.platform.caller(headers, config.proto, None);
-    let (orders, deadline) = tokio::join!(caller.payment_orders(&payment.order_ids), deadline(config, headers, &payment));
+    let (orders, deadline, dispute_opened_at) = tokio::join!(
+        caller.payment_orders(&payment.order_ids),
+        deadline(config, headers, &payment),
+        dispute_opened_at(config, headers, &payment),
+    );
     let orders = match orders {
         Ok(orders) => orders,
         Err(error) if guest && refused_access(&error) => return Err(Box::new(expired(req, Some(viewer)))),
@@ -403,6 +424,7 @@ async fn read(
         payment,
         orders,
         deadline,
+        dispute_opened_at,
         watch,
     })
 }

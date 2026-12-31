@@ -2377,7 +2377,9 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             })));
         }
         // Paid, then the money went back or the buyer's bank opened a dispute.
-        "pay_refunded" | "pay_part_refunded" | "pay_disputed" => {
+        // `pay_dispute_won`'s and `pay_dispute_lost`'s have ended. Payments names the dispute's last
+        // report, so only their first order knows when it opened.
+        "pay_refunded" | "pay_part_refunded" | "pay_disputed" | "pay_dispute_won" | "pay_dispute_lost" => {
             payment["processor_client_secret"] = json!(null);
             payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
             let mut events = vec![
@@ -2385,15 +2387,24 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 ("payment-fraud-review-opened", "2026-10-28T17:04:30.000Z"),
                 ("payment-captured", "2026-10-28T17:05:00.000Z"),
             ];
-            if id == "pay_disputed" {
+            if let Some(ended) = id.strip_prefix("pay_disput") {
                 payment["status"] = json!("disputed");
                 payment["disputed_at"] = json!("2026-11-02T17:00:00.000Z");
+                payment["dispute_state"] = json!("open");
+                if let Some(ended) = ended.strip_prefix("e_") {
+                    payment["dispute_state"] = json!(ended);
+                    payment["disputed_at"] = json!("2026-11-20T17:00:00.000Z");
+                    payment["dispute_ended_at"] = json!("2026-11-20T17:00:00.000Z");
+                    payment["order_ids"] = json!([format!("ord_dispute_{ended}"), "ord_pay"]);
+                }
             } else {
                 let full = id == "pay_refunded";
                 payment["status"] = json!(if full { "refunded" } else { "partially-refunded" });
                 payment["refunded_amount"] = json!(if full { "638.83" } else { "20.00" });
                 payment["refunded_at"] = json!("2026-11-01T17:00:00.000Z");
-                events.push(("payment-refunded", "2026-11-01T17:00:00.000Z"));
+                // Reported when it was made and again when it changed, in one minute.
+                events.push(("payment-refunded", "2026-11-01T17:00:04.000Z"));
+                events.push(("payment-refunded", "2026-11-01T17:00:09.000Z"));
             }
             payment["provider_events"] = events
                 .into_iter()
@@ -12399,15 +12410,19 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         let offset: u64 = query.get("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
         let session = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).unwrap_or_default();
         let none = session.contains("chase_sets_session=first_sale");
+        let disputed = |mut card: Value, state: &str| {
+            card["payment_dispute_state"] = state.into();
+            card
+        };
         let items = match side {
             _ if none => Vec::new(),
             "buyer" => vec![
                 order("ord_open", "pending-payment", Some("payment-pending")),
                 order("ord_paying", "pending-payment", Some("payment-unresolved")),
-                order("ord_packed", "cancelled", Some("already-cancelled")),
+                disputed(order("ord_packed", "cancelled", Some("already-cancelled")), "open"),
             ],
             _ if offset > 0 => Vec::new(),
-            _ => vec![order("ord_sold", "ready-for-fulfillment", Some("fulfillment-started"))],
+            _ => vec![disputed(order("ord_sold", "ready-for-fulfillment", Some("fulfillment-started")), "lost")],
         };
         let total = match side {
             _ if none => 0,
@@ -12480,6 +12495,21 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_unread" => return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         "ord_free" | "ord_free_pair" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_held" => order(rest, "pending-reservation", None),
+        // `ord_dispute_<state>` is paid and its payment disputed; `..._done` is cancelled too.
+        _ if rest.starts_with("ord_dispute_") => {
+            let state = rest.trim_start_matches("ord_dispute_").trim_end_matches("_done");
+            let mut disputed = if rest.ends_with("_done") {
+                order(rest, "cancelled", Some("already-cancelled"))
+            } else {
+                order(rest, "ready-for-fulfillment", None)
+            };
+            disputed["payment_dispute_state"] = state.into();
+            disputed["payment_dispute_opened_at"] = "2026-11-02T17:00:00.000Z".into();
+            if matches!(state, "won" | "lost") {
+                disputed["payment_dispute_ended_at"] = "2026-11-20T17:00:00.000Z".into();
+            }
+            disputed
+        }
         "ord_paid" => {
             let mut paid = order(rest, "ready-for-fulfillment", None);
             paid["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
@@ -13170,6 +13200,52 @@ async fn a_cancellation_the_api_refuses_is_the_order_with_what_it_said() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     let (status, _, _) = pilot.send(get("/account/purchases/ord_gone", Some("shopper"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_disputed_order_says_how_the_dispute_stands_to_each_side() {
+    let pilot = Pilot::new().await;
+    for (order, buyer, seller) in [
+        ("inquiry", "Your order goes on as usual. Any refund from us waits", "You can still ship."),
+        ("open", "Your bank decides how the dispute ends.", "don’t ship it yet."),
+        ("won", "Your bank closed it without returning the money.", "you can now."),
+        ("lost", "returned the disputed amount.", "don’t ship it."),
+        ("inquiry_done", "Any refund from us waits", "Any refund to the buyer waits until the bank has closed"),
+        ("open_done", "Any refund from us waits until then.", "Any refund to the buyer waits until the bank has decided."),
+        ("won_done", "Your bank closed it without returning the money.", "without returning the money to the buyer."),
+        ("lost_done", "returned the disputed amount.", "The bank returned the money to the buyer. "),
+    ] {
+        let day = if order.starts_with('w') || order.starts_with('l') { "Ended Nov 20, 2026." } else { "Opened Nov 2, 2026." };
+        for (side, session, words) in [("purchases", "shopper", buyer), ("sales", "merchant", seller)] {
+            let (status, _, html) = pilot.send(get(&format!("/account/{side}/ord_dispute_{order}"), Some(session))).await;
+            assert_eq!(status, StatusCode::OK, "{side} {order}: {html}");
+            let page = text(&html);
+            assert_eq!(page.matches(words).count(), 1, "{side} {order}: {page}");
+            assert!(page.contains(day), "{side} {order}: {page}");
+            // Nothing is left to ship on a cancelled sale, so it says nothing about shipping it.
+            assert!(!order.ends_with("_done") || !page.contains("haven’t shipped this order"), "{side} {order}: {page}");
+            // Money the bank gave back is not on its way to the seller.
+            let lost = side == "sales" && order == "lost";
+            assert_eq!(page.contains("You don’t get this amount"), lost, "{side} {order}: {page}");
+            assert!(!lost || !page.contains("This went to your balance as pending"), "{side} {order}: {page}");
+        }
+        // While the money may not come back, the page doesn't open with packing the order.
+        let (_, _, html) = pilot.send(get(&format!("/account/sales/ord_dispute_{order}"), Some("merchant"))).await;
+        let now = html.split_once(r#"id="order-now""#).unwrap().1.split_once("</h2>").unwrap().0;
+        assert_eq!(
+            now.contains("This payment is disputed") || now.contains("The dispute was lost"),
+            matches!(order, "open" | "lost"),
+            "{order}: {now}"
+        );
+    }
+    let (_, _, html) = pilot.send(get("/account/sales/ord_new", Some("merchant"))).await;
+    // Only the sentence on when the money can be paid out names one.
+    assert_eq!(text(&html).matches("dispute").count(), 1, "{html}");
+    // The lists name the ones that need a look.
+    for (list, session, badge) in [("purchases", "shopper", "Payment disputed"), ("sales", "merchant", "Dispute lost")] {
+        let (_, _, html) = pilot.send(get(&format!("/account/{list}"), Some(session))).await;
+        assert_eq!(text(&html).matches(badge).count(), 1, "{list}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -26733,6 +26809,18 @@ async fn a_payment_refunded_or_disputed_after_it_was_paid_says_so() {
             None,
             "Payment disputed",
         ),
+        (
+            "pay_dispute_won",
+            "The dispute has ended Your bank closed it without returning the money.",
+            None,
+            "The dispute has ended Nov 20, 2026",
+        ),
+        (
+            "pay_dispute_lost",
+            "Your bank returned the money It decided the dispute for you and returned the disputed amount.",
+            None,
+            "The dispute has ended Nov 20, 2026",
+        ),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/payments/{id}"), Some("payer"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
@@ -26749,6 +26837,10 @@ async fn a_payment_refunded_or_disputed_after_it_was_paid_says_so() {
             history.find(step).unwrap()
         });
         assert!(at.is_sorted(), "{id}: {history}");
+        // A dispute opened once, however often the provider reported it.
+        if id.starts_with("pay_disput") {
+            assert_eq!(history.matches("Payment disputed Nov 2, 2026").count(), 1, "{id}: {history}");
+        }
         assert!(!page.contains("fraud"), "a fraud review is not the buyer's to read: {id}: {page}");
     }
 }
