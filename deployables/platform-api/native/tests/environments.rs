@@ -61,6 +61,8 @@ const IN_PREVIEWS: &[&str] = &[
     // These two only ask, with a body: they store nothing.
     "POST /api/marketplace/account/cart/readiness",
     "POST /api/marketplace/guest/cart/readiness",
+    "POST /api/marketplace/account/purchases/checkout",
+    "POST /api/marketplace/account/purchases/checkout/preview",
     "POST /api/marketplace/account/purchases/{id}/cancel",
     "POST /api/marketplace/account/sales/{id}/cancel",
     "POST /api/marketplace/admin/postage-policies",

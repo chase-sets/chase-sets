@@ -318,11 +318,9 @@ fn address(sent: &Value) -> Result<Value, Stop> {
     for name in ["company", "line2", "phone", "email"] {
         kept.insert(name.into(), trimmed(&sent[name]).into());
     }
-    let lines = kept.values().filter_map(Value::as_str);
+    let mut lines = kept.values().filter_map(Value::as_str);
     let words = "Each line of the shipping address must be 1024 characters or fewer.";
-    lines
-        .map(|line| readable(line, words))
-        .collect::<Result<(), _>>()?;
+    lines.try_for_each(|line| readable(line, words))?;
     kept.insert("verification".into(), Value::Null);
     Ok(kept.into())
 }

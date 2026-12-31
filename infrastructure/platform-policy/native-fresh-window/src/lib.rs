@@ -133,3 +133,85 @@ where
         upcoming,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        convert::Infallible,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    /// Active documents in query order, each named by its value.
+    struct Documents(&'static [(&'static str, &'static str, Option<&'static str>)]);
+
+    impl OrderedActiveDocuments for Documents {
+        type Raw = &'static str;
+        type Error = Infallible;
+
+        async fn read_active(&self) -> Result<Vec<ActivePolicyRow<&'static str>>, Infallible> {
+            let row =
+                |&(value, from, until): &(&'static str, &str, Option<&str>)| ActivePolicyRow {
+                    value,
+                    effective_from: from.into(),
+                    effective_until: until.map(str::to_owned),
+                };
+            Ok(self.0.iter().map(row).collect())
+        }
+    }
+
+    fn resolved(documents: &Documents, at: &str) -> (&'static str, Vec<&'static str>) {
+        let decode = |value| Ok::<_, Infallible>(value);
+        let window = pin!(resolve_fresh_window(documents, at, || "default", decode));
+        let Poll::Ready(Ok(window)) = window.poll(&mut Context::from_waker(Waker::noop())) else {
+            panic!("no window at {at}");
+        };
+        let upcoming = window.upcoming.iter().map(|next| next.value);
+        (window.current.value, upcoming.collect())
+    }
+
+    #[test]
+    fn a_document_holds_from_its_first_instant_until_its_last() {
+        const ONE_AFTER_ANOTHER: Documents = Documents(&[
+            (
+                "second",
+                "2026-08-01T00:00:00Z",
+                Some("2026-09-01T00:00:00Z"),
+            ),
+            (
+                "first",
+                "2026-07-01T00:00:00Z",
+                Some("2026-08-01T00:00:00Z"),
+            ),
+        ]);
+        for (at, current, upcoming) in [
+            (
+                "2026-06-30T23:59:59.999Z",
+                "default",
+                &["second", "first"][..],
+            ),
+            ("2026-07-01T00:00:00Z", "first", &["second"]),
+            ("2026-07-31T23:59:59.999Z", "first", &["second"]),
+            ("2026-08-01T00:00:00Z", "second", &[]),
+            ("2026-08-31T23:59:59.999Z", "second", &[]),
+            ("2026-09-01T00:00:00Z", "default", &[]),
+        ] {
+            let window = resolved(&ONE_AFTER_ANOTHER, at);
+            assert_eq!(window, (current, upcoming.to_vec()), "{at}");
+        }
+    }
+
+    #[test]
+    fn the_first_of_two_that_hold_is_the_one_in_force() {
+        const BOTH: Documents = Documents(&[
+            ("newer", "2026-07-02T00:00:00Z", None),
+            ("older", "2026-07-01T00:00:00Z", None),
+        ]);
+        assert_eq!(
+            resolved(&BOTH, "2026-07-01T12:00:00Z"),
+            ("older", vec!["newer"])
+        );
+        assert_eq!(resolved(&BOTH, "2026-07-02T00:00:00Z"), ("newer", vec![]));
+    }
+}
