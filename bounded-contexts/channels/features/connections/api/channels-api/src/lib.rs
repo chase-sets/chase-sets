@@ -6,6 +6,7 @@ mod attention;
 mod closing;
 mod configuration;
 mod connections;
+pub mod connector;
 mod coverage;
 mod cursor;
 mod differences;

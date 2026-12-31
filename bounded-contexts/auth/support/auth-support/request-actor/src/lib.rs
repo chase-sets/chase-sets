@@ -4,6 +4,7 @@
 mod credentials;
 #[cfg(test)]
 mod incumbent_tests;
+pub mod oauth;
 mod permissions;
 mod session;
 
@@ -250,8 +251,7 @@ impl Actors {
 
     /// `isActiveMember`: whether a User may act for this account now.
     pub async fn is_member(&self, user_id: &str, account_id: &str) -> Result<bool, Unresolved> {
-        let mut db = self.auth.session().await?;
-        Ok(membership(&mut db, user_id, account_id).await?.is_some())
+        is_member(&mut self.auth.session().await?, user_id, account_id).await
     }
 
     async fn described(&self, found: Option<Found>) -> Result<Option<Described>, Unresolved> {
@@ -458,6 +458,15 @@ async fn member(db: &mut Session, token: &str, of: Of) -> Result<Option<Found>, 
     }))
 }
 
+/// `isActiveMember`, on a connection to Auth's database that its caller has.
+pub async fn is_member(
+    auth: &mut Session,
+    user_id: &str,
+    account_id: &str,
+) -> Result<bool, Unresolved> {
+    Ok(membership(auth, user_id, account_id).await?.is_some())
+}
+
 /// `getActingAuthMembershipForUserAccount`: none for a User whose status is not active. A User
 /// who has no row yet still acts.
 async fn membership(
@@ -527,7 +536,7 @@ async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Found>, 
 }
 
 /// `hashSecret`: a token is kept as the hex of its SHA-256.
-fn hashed(token: &str) -> String {
+pub fn hashed(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))

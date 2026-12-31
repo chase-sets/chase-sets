@@ -13,6 +13,7 @@ use chase_sets_api_mounts::{
     Acting, Answer, Call, Caller, Failed, origin,
     rows::{self, Bind},
 };
+use chase_sets_auth_request_actor::oauth::ENDED;
 use chase_sets_event_store::{Pool, create_id};
 use chase_sets_projection_runner::{js, time};
 use http::{HeaderName, HeaderValue, StatusCode, header};
@@ -40,9 +41,6 @@ pub const KEEP_CODE: &str = "INSERT INTO identity_ucp_oauth_authorization_codes 
          code_id, code_hash, client_id, platform_profile_url, redirect_uri, user_id, account_id, scopes,
          state, code_challenge, code_challenge_method, expires_at
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12::timestamptz)";
-pub const ENDED: &str = "SELECT 1 FROM auth_first_contact_proofs
-     WHERE user_id = $1 AND ended_earlier AND ($2::timestamptz IS NULL OR proven_at >= $2::timestamptz)";
-
 const MINUTE_MS: i64 = 60 * 1000;
 /// How long a person has to decide.
 const DECIDING_MS: i64 = 10 * MINUTE_MS;

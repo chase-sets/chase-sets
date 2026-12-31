@@ -161,6 +161,13 @@ impl Ownership {
         if !segments.split('/').all(is_plain) {
             return None;
         }
+        // What a context relays of `HEAD` alone it answers when it is a `GET`.
+        let is_head_relayed = |one: &&Relayed| {
+            one.method == *method && *method == Method::HEAD && matches(one.path, path)
+        };
+        if self.relayed.iter().any(|one| is_head_relayed(&one)) {
+            return None;
+        }
         let method = if method == Method::HEAD {
             &Method::GET
         } else {
@@ -511,13 +518,15 @@ mod tests {
                 asked,
             } in *relayed
             {
-                let mut same = rules.iter().filter(|rule| rule.method == *method);
+                let is_head = *method == Method::HEAD;
+                let of = if is_head { &Method::GET } else { method };
+                let mut same = rules.iter().filter(|rule| rule.method == *of);
                 assert!(
                     same.clone().any(|rule| matches(rule.path, path)),
                     "{method} {path}"
                 );
                 assert!(
-                    asked.is_some() || same.all(|rule| rule.path != *path),
+                    is_head || asked.is_some() || same.all(|rule| rule.path != *path),
                     "{method} {path}"
                 );
                 if let Some(Asked::Header(name) | Asked::NoHeader(name)) = asked {
