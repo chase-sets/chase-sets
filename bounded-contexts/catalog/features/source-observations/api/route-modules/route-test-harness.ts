@@ -52,6 +52,11 @@ export function rolloutDenied(
   return new CatalogIntegrationRolloutControlError(decision);
 }
 
+/** What a test that names no jobs under way gets. */
+const noBlockingJobs: Partial<SourceObservationRouteServices> = {
+  listProfileLifecycleBlockingJobs: async () => ({ count: 0, jobs: [] }),
+};
+
 export function buildApp(
   services: SourceObservationRouteServices,
   profileVersions?: CatalogProviderIntegrationProfileVersionStore,
@@ -71,7 +76,7 @@ export function buildApp(
   app.route(
     "/source-observations",
     sourceObservationRoutes(
-      { listProfileLifecycleBlockingJobs: async () => ({ count: 0, jobs: [] }), ...services },
+      { ...noBlockingJobs, ...services },
       profileVersions,
       readCountSpend,
       listRefreshSchedules,
