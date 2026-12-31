@@ -107,7 +107,7 @@ const HELD: &str = "SELECT \
         GROUP BY entry.order_id, entry.payment_id, entry.currency_code) AS held), \
     (SELECT COALESCE(SUM(amount - prepaid_amount), 0)::text FROM settlement_wallet_spend_holds WHERE account_id = $1 AND status = 'active')";
 
-const POLICY: &str = "SELECT value FROM platform_policy_documents \
+const POLICY: &str = "SELECT value, document_id FROM platform_policy_documents \
     WHERE policy_key = $1 AND status = 'active' AND effective_from <= $2::timestamptz AND (effective_until IS NULL OR $2::timestamptz < effective_until) \
     ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1";
 
@@ -200,8 +200,33 @@ pub async fn all(
     }))
 }
 
-/// `GET /payouts/quick-amounts`
-pub async fn quick_amounts(db: &mut Session, account: &str) -> Result<Value, Stop> {
+/// What an account may be paid out of. Amounts are in cents.
+pub struct Funds {
+    pub wallet: Value,
+    /// Without what is on hold, and below zero for one that owes.
+    pub available: i64,
+    /// What is on hold for open support requests.
+    pub on_hold: i64,
+}
+
+impl Funds {
+    fn cents(&self, name: &str) -> Result<i64, DbError> {
+        money::stored(self.wallet[name].as_str().unwrap_or_default())
+    }
+
+    /// What was earned and is not to be paid out yet.
+    pub fn pending(&self) -> Result<i64, DbError> {
+        self.cents("pending_balance_amount")
+    }
+
+    pub fn is_negative(&self) -> Result<bool, DbError> {
+        Ok(self.wallet["negative_balance_status"] != "in-good-standing"
+            || self.cents("available_balance_amount")? < 0)
+    }
+}
+
+/// `loadPayoutQuickAmountContext`
+pub async fn funds(db: &mut Session, account: &str) -> Result<Funds, Stop> {
     let wallet = wallet::read(db, account).await?;
     let currency = wallet["currency_code"].as_str().unwrap_or_default();
     if !js::trim(currency).eq_ignore_ascii_case("usd") {
@@ -209,20 +234,41 @@ pub async fn quick_amounts(db: &mut Session, account: &str) -> Result<Value, Sto
     }
     let rows = db.query(HELD, &[(&account, Type::TEXT)]).await?;
     let held = rows.first().ok_or(DbError::Column)?;
+    let on_hold = money::stored(column(held, 0)?)?;
     let mut available = money::stored(wallet["available_balance_amount"].as_str().unwrap_or(""))?;
-    for hold in [column(held, 0)?, column(held, 1)?] {
-        available = money::less(available, money::stored(hold)?)?;
+    for hold in [on_hold, money::stored(column(held, 1)?)?] {
+        available = money::less(available, hold)?;
     }
+    Ok(Funds {
+        wallet,
+        available,
+        on_hold,
+    })
+}
 
-    let policy = Policy::Bounds;
+/// A policy as it is at a time, with the document that says so. One that nobody set is as it was at launch.
+pub async fn policy(
+    db: &mut Session,
+    policy: Policy,
+    at: &str,
+) -> Result<(Value, Option<String>), Stop> {
     let key = policy.key();
-    let active = one(db, POLICY, &[(&key, Type::TEXT), (&now(), Type::TEXT)]).await?;
-    let bounds = match active {
-        Some(value) => policy
-            .decode(value)
-            .map_err(|_| Failed(format!("the active {key} policy cannot be read")))?,
-        None => policy.launch(),
+    let rows = db
+        .query(POLICY, &[(&key, Type::TEXT), (&at, Type::TEXT)])
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok((policy.launch(), None));
     };
+    let value = policy
+        .decode(column(row, 0)?)
+        .map_err(|_| Failed(format!("the active {key} policy cannot be read")))?;
+    Ok((value, Some(column(row, 1)?)))
+}
+
+/// `GET /payouts/quick-amounts`
+pub async fn quick_amounts(db: &mut Session, account: &str) -> Result<Value, Stop> {
+    let available = funds(db, account).await?.available;
+    let (bounds, _) = policy(db, Policy::Bounds, &now()).await?;
     let most = money::stored(bounds["maximumAmount"].as_str().unwrap_or_default())?;
     Ok(json!({
         "currency_code": "usd",
@@ -443,29 +489,30 @@ pub enum View {
     },
 }
 
-type Reason = (&'static str, &'static str);
+/// The code of what is in the way of a payout, and what its seller is told.
+pub type Reason = (&'static str, &'static str);
 
-const SETUP: Reason = (
+pub const SETUP: Reason = (
     "payout-setup-incomplete",
     "Finish payout setup before you request a payout.",
 );
-const REFRESH: Reason = (
+pub const REFRESH: Reason = (
     "payout-setup-refresh-required",
     "Check your payout setup again before you request a payout.",
 );
-const REQUIREMENTS: Reason = (
+pub const REQUIREMENTS: Reason = (
     "provider-requirements-open",
     "Finish the payout details Stripe asks for before you request a payout.",
 );
-const NO_BALANCE: Reason = (
+pub const NO_BALANCE: Reason = (
     "no-available-wallet-balance",
     "Your available balance is zero.",
 );
-const NEGATIVE: Reason = (
+pub const NEGATIVE: Reason = (
     "negative-balance-active",
     "Your balance is below zero. You can request a payout once it is above zero again.",
 );
-const PAUSED: Reason = (
+pub const PAUSED: Reason = (
     "recent-payout-failure",
     "A payout failed recently. You can't request another for a week after one fails.",
 );
