@@ -19,7 +19,7 @@ const movedItem = {
 const movedOffer = {
   sku: "itm01A",
   offerId: "900",
-  listing: { listingId: "123", listingStatus: "ACTIVE" },
+  listing: { listingId: "123", listingStatus: "ACTIVE", soldQuantity: 0 },
   status: "PUBLISHED",
   pricingSummary: { price: { currency: "USD", value: "28.0" } },
   format: "FIXED_PRICE",
@@ -314,15 +314,22 @@ describe("a quantity the Inventory API leaves out", () => {
     expect(describeOne(lot, search())).toMatchObject({ supported: false, blockers: ["lot"] });
   });
 
-  it("is not taken from the search for one graded card that eBay already counts as sold", async () => {
-    const listing = { listingId: "123", listingStatus: "ACTIVE", soldQuantity: 1 };
-    const sold = describeOne(await observe(bare, { listing }), search());
-    expect(sold).toMatchObject({ quantity: null, supported: false, unknownQuantity: { search: "sold before" } });
-    const raw = search({ condition: rawKey, certificate: null, graded: "none" });
-    expect(describeOne(await observe({ ...bare, condition: "USED_VERY_GOOD" }, { listing }), raw)).toMatchObject({
-      quantity: 1,
-      supported: true,
-    });
+  it("is taken from the search for a graded card only when eBay counts no sale of it", async () => {
+    for (const [soldQuantity, why] of [
+      [1, "sold before"],
+      [undefined, "sold unknown"],
+      [null, "sold unknown"],
+      ["0", "sold unknown"],
+    ] as const) {
+      const listing = { listingId: "123", listingStatus: "ACTIVE", soldQuantity };
+      const sold = describeOne(await observe(bare, { listing }), search());
+      expect(sold).toMatchObject({ quantity: null, supported: false, unknownQuantity: { search: why } });
+      const raw = search({ condition: rawKey, certificate: null, graded: "none" });
+      expect(describeOne(await observe({ ...bare, condition: "USED_VERY_GOOD" }, { listing }), raw)).toMatchObject({
+        quantity: 1,
+        supported: true,
+      });
+    }
   });
 
   it("is not the same as one that is there and can't be read", async () => {

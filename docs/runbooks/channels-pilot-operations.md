@@ -553,9 +553,9 @@ A listing made elsewhere and moved can come back from the Inventory API without 
   takes the item's, and the smaller one when both are there, as eBay does. eBay documents that a move
   copies the quantity to both, but on 2026-12-31 one of three moved listings came back without a usable
   one. When both are absent, the check takes the listing search's number for the same listing number and
-  custom label, only when it is exactly 1, the listing is active and, for a graded card, eBay counts no
-  sale of it yet. The first change after the seller lets Chase Sets manage it then sets the quantity in
-  both places. In every other case the listing stays on eBay unmanaged, the stored result has the reason
+  custom label, only when it is exactly 1, the listing is active and, for a graded card, eBay says
+  that none has sold (`soldQuantity` 0; the log has `sold unknown` when eBay leaves it out). The first
+  change after the seller lets Chase Sets manage it then sets the quantity in both places. In every other case the listing stays on eBay unmanaged, the stored result has the reason
   `quantity-missing` (both absent) or `quantity` (there, but unreadable), and the page doesn't send the
   seller to Seller Hub, which already showed 1 for that listing.
 - **Condition, grader, grade and certificate number.** Where the item lacks them, the check takes them

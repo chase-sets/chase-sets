@@ -30,7 +30,7 @@ export type EbayUnknownQuantity = Readonly<{
   /** Other quantities the item has, which Chase Sets does not read. */
   beside: readonly ("availabilityDistributions" | "allocationByFormat")[];
   /** Why the listing search's number did not take its place; "read" when only the offer's own state is in the way. */
-  search?: "not read" | "no such item" | "absent" | "not one" | "sold before" | "read";
+  search?: "not read" | "no such item" | "absent" | "not one" | "sold before" | "sold unknown" | "read";
 }>;
 
 // The facts whose absence is worth a line in the log; the others are the listing as the seller made it.
@@ -111,8 +111,9 @@ function counted(offer: EbayOffer, item: EbayLegacyItem | null, searched: boolea
   if (!item) return unused("no such item");
   if (item.quantity === null) return unused("absent");
   if (item.quantity !== 1) return unused("not one");
-  // A certificate names one card. Once eBay counts a sale of it, a search that still shows it may be behind.
-  if (offer.sold && (item.certificate || offer.certificate)) return unused("sold before");
+  // A certificate names one card. Unless eBay counts no sale of it, a search that still shows it may be behind.
+  if (offer.sold !== 0 && (item.certificate || offer.certificate))
+    return unused(offer.sold ? "sold before" : "sold unknown");
   const blockers = offer.blockers ?? [];
   if (!blockers.includes("quantity-missing") || blockers.some((name) => name === "ended" || name === "inactive"))
     return unused("read");
