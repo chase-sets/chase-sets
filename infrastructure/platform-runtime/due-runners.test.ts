@@ -1,5 +1,6 @@
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDueScheduledRunnersRead } from "./control-plane";
 import { createWorkerRunnerLoop, type WorkerRunner, type WorkerRunnerLoop } from "./worker";
 
 /** A runner that asks for a while, then waits for its turn elsewhere until it is given one. */
@@ -159,6 +160,25 @@ describe("a loop that is told which runners are due", () => {
     expect(events).toEqual(["a asks", "b asks"]);
     await vi.advanceTimersByTimeAsync(60_000);
     expect([hangs.runs(), other.runs()]).toEqual([1, 1]);
+  });
+
+  it("gives up a read that does not answer, and begins no second one beside it", async () => {
+    let answer!: (result: { rows: { name: string }[] }) => void;
+    const query = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    const read = createDueScheduledRunnersRead({ query } as never, "worker-a", [
+      { name: "a", leaseName: "native-job:a" },
+    ]);
+    const first = expect(read()).rejects.toThrow("not read in time");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await first;
+    const second = read();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(query).toHaveBeenCalledOnce();
+    answer({ rows: [{ name: "a" }] });
+    await expect(second).resolves.toEqual(["a"]);
+    void read();
+    expect(query).toHaveBeenCalledTimes(2);
+    answer({ rows: [] });
   });
 
   it("starts no more than it has slots for", async () => {
