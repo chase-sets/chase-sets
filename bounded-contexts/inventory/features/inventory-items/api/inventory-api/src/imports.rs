@@ -7,6 +7,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
+use chase_sets_inventory_import_batch_jobs_runner::adapters::PROFILES;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -20,11 +21,6 @@ pub const HELD: &str = "tcgplayer_listing_review";
 
 pub const NOT_FOUND: &str = "Import batch not found.";
 pub const PAGE_REFUSED: &str = "Import row page is invalid.";
-
-/// `inventoryImportSourceProfiles`, as it is answered.
-pub static SOURCES: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("import_sources.json")).expect("the profiles are JSON")
-});
 
 /// A batch Inventory made of a connector's own export. It is never applied.
 const IS_SHADOW: &str = "EXISTS (SELECT 1 FROM inventory_import_connector_shadows AS shadow_marker \
@@ -73,6 +69,14 @@ static BATCH: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+/// One batch, as a change needs it.
+pub static HEAD: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {} FROM inventory_import_batches WHERE batch_id = $1 AND account_id = $2",
+        *BATCH
+    )
+});
+
 static BATCHES: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT {} FROM inventory_import_batches WHERE {IS_LISTED} \
@@ -88,7 +92,7 @@ static COUNT: LazyLock<String> = LazyLock::new(|| {
 /// One batch, with `UNPRICED_COUNT_SQL`. Only the profiles without `nativePassthrough` read a file
 /// of another marketplace.
 static ONE: LazyLock<String> = LazyLock::new(|| {
-    let profiles = SOURCES.as_array().into_iter().flatten();
+    let profiles = PROFILES.as_array().into_iter().flatten();
     let marketplaces = profiles.filter(|profile| profile["nativePassthrough"] != true);
     let marketplaces = marketplaces.filter_map(|profile| profile["sourceKey"].as_str());
     let marketplaces: Vec<String> = marketplaces.map(|key| format!("'{key}'")).collect();
@@ -111,7 +115,7 @@ static ONE: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// A purchase dated before `EARLIEST_ACQUISITION_AT` is told without its date.
-const BATCH_ROWS: &str = "SELECT row_id, batch_id, row_number, status, raw_row, external_reference, row_fingerprint, \
+pub const BATCH_ROWS: &str = "SELECT row_id, batch_id, row_number, status, raw_row, external_reference, row_fingerprint, \
         quantity_mode, quantity_delta, set_quantity, source_price_amount::text AS source_price_amount, \
         resolution_status, catalog_item_id, product_id, selected_options, storage_location_id, total_quantity, \
         CASE WHEN acquisition_occurred_at >= '1900-01-01T00:00:00Z'::timestamptz THEN acquisition_occurred_at END \
@@ -158,8 +162,8 @@ pub async fn list(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fai
 
 /// `GET /import-batches/sources`
 pub fn sources() -> Answer {
-    let count = SOURCES.as_array().map_or(0, Vec::len);
-    Answer::ok(json!({ "items": *SOURCES, "total": count, "count": count }))
+    let count = PROFILES.as_array().map_or(0, Vec::len);
+    Answer::ok(json!({ "items": *PROFILES, "total": count, "count": count }))
 }
 
 /// `GET /import-batches/jobs/{jobId}`
@@ -190,17 +194,33 @@ pub async fn single(db: &Pool, account: &str, id: &str, query: &Query) -> Result
         let status = StatusCode::BAD_REQUEST;
         return Ok(Answer::error(status, "invalid_page", PAGE_REFUSED));
     };
+    let batch = read(db, [id, account], [limit, offset], true).await?;
+    let batch = batch.map(|batch| Answer::ok(Value::Object(batch)));
+    Ok(batch.unwrap_or_else(|| not_found(NOT_FOUND)))
+}
+
+/// A batch with every row it has, none of them by its card's name.
+pub async fn whole(db: &Pool, account: &str, id: &str) -> Result<Option<Row>, Failed> {
+    read(db, [id, account], [i64::MAX, 0], false).await
+}
+
+/// `getImportBatch`
+async fn read(
+    db: &Pool,
+    [id, account]: [&str; 2],
+    [limit, offset]: [i64; 2],
+    is_named: bool,
+) -> Result<Option<Row>, Failed> {
     let of = [Bind::Text(id), Bind::Text(account)];
     let Some(mut batch) = rows::all(db, &ONE, &of).await?.pop() else {
-        return Ok(not_found(NOT_FOUND));
+        return Ok(None);
     };
     let page = [Bind::Text(id), Bind::Whole(limit), Bind::Whole(offset)];
     let found = rows::all(db, BATCH_ROWS, &page).await?;
     let is_shadow = !batch["connector_shadow"].is_null();
     let from_list = batch["source_key"] == "saved-list";
-    let ids = found
-        .iter()
-        .filter_map(|row| row["catalog_item_id"].as_str());
+    let ids = found.iter().filter(|_| is_named);
+    let ids = ids.filter_map(|row| row["catalog_item_id"].as_str());
     let cards = match distinct(ids.filter(|id| !id.is_empty())) {
         ids if ids.is_empty() => HashMap::new(),
         ids => {
@@ -214,22 +234,28 @@ pub async fn single(db: &Pool, account: &str, id: &str, query: &Query) -> Result
         named(normal(row), card, needs_seller)
     });
     let rows = rows.collect::<Result<Vec<_>, _>>()?;
-    let count = |column| counted(Some(&batch), column);
-    // What is ready to commit: `importBatchCommitReadiness`.
-    let ready = (count("accepted_count")? - count("committed_count")?).max(0);
-    let ready = if is_shadow { 0 } else { ready };
-    let may_commit = ["uploaded", "ready-to-commit", "partial"].contains(&text(&batch, "status")?);
+    let (ready, can_commit) = ready(&batch)?;
     let [held, unpriced] = ["held_count", "unpriced_count"].map(|name| batch.shift_remove(name));
     for (name, value) in [
         ("held_count", held.unwrap_or_default()),
         ("unpriced_count", unpriced.unwrap_or_default()),
-        ("can_commit", (may_commit && ready > 0).into()),
+        ("can_commit", can_commit.into()),
         ("commit_ready_count", ready.into()),
         ("rows", json!(rows)),
     ] {
         batch.insert(name.into(), value);
     }
-    Ok(Answer::ok(Value::Object(batch)))
+    Ok(Some(batch))
+}
+
+/// `importBatchCommitReadiness`: how many rows can be put into stock, and whether they can be now.
+pub fn ready(batch: &Row) -> Result<(i64, bool), Failed> {
+    let count = |column| counted(Some(batch), column);
+    let ready = (count("accepted_count")? - count("committed_count")?).max(0);
+    let is_shadow = !batch["connector_shadow"].is_null();
+    let ready = if is_shadow { 0 } else { ready };
+    let is_open = ["uploaded", "ready-to-commit", "partial"].contains(&text(batch, "status")?);
+    Ok((ready, is_open && ready > 0))
 }
 
 /// `importRowNeedsSeller`
@@ -244,7 +270,7 @@ fn needs_seller(row: &Row, from_list: bool) -> bool {
 }
 
 /// `normalizeRow`: a stored value that is not of its kind is told as none.
-fn normal(mut row: Row) -> Row {
+pub fn normal(mut row: Row) -> Row {
     if !row["raw_row"].is_object() {
         row.insert("raw_row".into(), json!({}));
     }

@@ -60,6 +60,11 @@ impl Attempt {
     }
 }
 
+/// `withInventoryMutationAttempt`: the attempt a caller names, if that is a name of one.
+pub fn attempt(named: Option<String>) -> Option<Attempt> {
+    named.filter(|name| attempts::is_attempt(name)).map(Attempt)
+}
+
 /// `inventoryMutationBoundary`: the body of a change and the name of the attempt, once neither says
 /// anything that is not known. One answer stands for everything that is not.
 pub async fn asked(
@@ -82,8 +87,8 @@ pub async fn asked(
     })?;
     let body = coerce::parse(&body).ok_or_else(refused)?;
     let is_accepted = closed(&body, known).is_some_and(is_accepted);
-    let named = named.filter(|name| is_accepted && attempts::is_attempt(name));
-    Ok((Attempt(named.ok_or_else(refused)?), body))
+    let named = attempt(named).filter(|_| is_accepted);
+    Ok((named.ok_or_else(refused)?, body))
 }
 
 /// `closedRequest`: an object that has no other fields.
