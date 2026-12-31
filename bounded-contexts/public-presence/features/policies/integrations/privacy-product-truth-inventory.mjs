@@ -2132,18 +2132,6 @@ function registerAnchor(anchors, evidence, isAllowedFile) {
     throw new Error(`Invalid or duplicate named evidence: ${ref}`);
   anchors.set(ref, { file, token, before, after });
 }
-function anchorTokenPositions(content, token) {
-  const positions = [];
-  let from = 0;
-  while (true) {
-    const position = content.indexOf(token, from);
-    if (position < 0) break;
-    positions.push(position);
-    from = position + token.length;
-  }
-  const lineStartPositions = positions.filter((position) => position === 0 || content[position - 1] === "\n");
-  return lineStartPositions.length > 0 ? lineStartPositions : positions;
-}
 for (const evidence of pilotEvidence) registerAnchor(namedAnchors, evidence, isPilotEvidenceFile);
 for (const evidence of derivedEvidence)
   if (!pilotEvidence.has(evidence)) registerAnchor(namedAnchors, evidence, isPrivacyProductTruthCandidateModule);
@@ -2164,10 +2152,9 @@ export function readCitedSourceSlice(repoRoot, ref, readText = readTrackedText) 
   const lines = content.split("\n");
   let start, end;
   if (anchor) {
-    const positions = anchorTokenPositions(content, anchor.token);
-    const position = positions[0];
-    if (position === undefined) return { ref, error: "missing token" };
-    if (positions.length !== 1) return { ref, error: "ambiguous token" };
+    const position = content.indexOf(anchor.token);
+    if (position < 0) return { ref, error: "missing token" };
+    if (position !== content.lastIndexOf(anchor.token)) return { ref, error: "ambiguous token" };
     const line = content.slice(0, position).split("\n").length;
     start = line - anchor.before;
     end = line + anchor.after;

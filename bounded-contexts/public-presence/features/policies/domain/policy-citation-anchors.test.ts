@@ -59,20 +59,13 @@ describe("policy citation anchors", () => {
   });
 
   it("refuses a name whose token is gone or occurs twice", () => {
-    for (const { ref, token, after = 0 } of policyCitationAnchors) {
-      expect(
-        readCitedSourceSlice(repoRoot, ref, (root, file) => read(root, file).replaceAll(token, "")).error,
-        ref,
-      ).toBe("missing token");
-      expect(
-        readCitedSourceSlice(repoRoot, ref, (root, file) => {
-          const source = read(root, file);
-          const position = source.indexOf(token);
-          const prefix = position > 0 && source[position - 1] !== "\n" ? "x" : "";
-          return `${source}\n${prefix}${token}${"\n".repeat(after + 1)}`;
-        }).error,
-        ref,
-      ).toBe("ambiguous token");
+    for (const { ref, token } of policyCitationAnchors) {
+      expect(readCitedSourceSlice(repoRoot, ref, (root, file) => read(root, file).replace(token, "")).error, ref).toBe(
+        "missing token",
+      );
+      expect(readCitedSourceSlice(repoRoot, ref, (root, file) => `${read(root, file)}\n${token}`).error, ref).toBe(
+        "ambiguous token",
+      );
     }
   });
 
