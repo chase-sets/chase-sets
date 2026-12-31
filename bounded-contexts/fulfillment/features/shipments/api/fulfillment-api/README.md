@@ -86,7 +86,7 @@ A test names every route that is relayed, and fails when the TypeScript gains on
    the packing slips.
 2. A buyer is not told what belongs to the seller. The place a parcel starts from, the label, the
    postage and its cost, errors and refunds of the label are null. Conflicts, corrected addresses and
-   work on labels are empty. Of the carrier's messages a buyer reads the scans: status, detail and time.
+   work on labels are empty, and `payment_hold`, whether a dispute holds the order, is null. Of the carrier's messages a buyer reads the scans: status, detail and time.
 3. Of the plan, a buyer is not told the postage policy, which products lack a measure, or why it cannot
    be a letter.
 4. Both sides read the address a parcel goes to. No address, and nothing else of a shipment, is logged.
@@ -126,10 +126,13 @@ A test compares the columns kept from a buyer with those the TypeScript names.
    After that it is told as a failure on our side, and may be sent again with its key.
 7. A shipment is not sent while Stripe reviews its payment. That is looked at after the receipt, so a request that
    was carried out is told again during a later review. A shipment without its page is neither sent nor cancelled.
-8. A seller cancels only a shipment that is being packed or needs a label, and only after its order was
-   cancelled. That is looked at after the receipt too. What points 7 and 8 refuse leaves no receipt, so the same
+8. While a dispute of the payment holds the order, and once it was lost, the shipment is neither packed nor sent
+   nor marked as delivered: 409 `payment_disputed`. That is looked at after the receipt and before point 7. It ends
+   once the parcel has left or the shipment was cancelled. The other changes stay possible.
+9. A seller cancels only a shipment that is being packed or needs a label, and only after its order was
+   cancelled. That is looked at after the receipt too. What points 7 to 9 refuse leaves no receipt, so the same
    key may be tried again.
-9. While an order group holds a shipment, it is not started, packed, held up or cancelled. The caller is asked
+10. While an order group holds a shipment, it is not started, packed, held up or cancelled. The caller is asked
    to try again, and no receipt is stored.
 
 What other contexts do about a change follows from its event alone, so it does not depend on which host
@@ -161,6 +164,9 @@ stored it.
 10. A label is voided with the account it was bought with. One of another account or mode is refused.
 11. What the seller pays for a shipment's label is not decided here. Its purchase and its void read and change no
     balance.
+12. While a dispute of the payment holds the order, and once it was lost, no label is bought for it: 409
+    `payment_disputed`. That is looked at before the operation is stored. A repeat of an earlier purchase is still told
+    what became of it, and a label may still be voided.
 
 ## What a seller picks
 
@@ -321,7 +327,7 @@ In Fulfillment's it needs `SELECT` on:
 
 1. `fulfillment_shipment_pages`, `fulfillment_shipment_line_pages`,
    `fulfillment_shipment_exception_pages`, `fulfillment_shipment_conflict_pages`,
-   `fulfillment_order_source_lines` and `fulfillment_account_pages`.
+   `fulfillment_order_source_lines`, `fulfillment_payment_dispute_holds` and `fulfillment_account_pages`.
 2. `fulfillment_label_address_override_audit_pages`, `fulfillment_postage_label_operations`,
    `fulfillment_postage_provider_events` and `fulfillment_shipment_tenant_resolutions`.
 3. `fulfillment_return_shipment_operator_pages`, `fulfillment_unidentified_return_package_pages` and

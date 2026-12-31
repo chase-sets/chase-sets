@@ -277,7 +277,10 @@ const follows = {
   ],
   settlement: [["marketplace-settlement-negative-balance-projection", 1]],
   pricing: [["marketplace-managed-offer-reaction", 1]],
-  payments: [["marketplace.buyer-payment-instrument-projection", 1]],
+  payments: [
+    ["marketplace.buyer-payment-instrument-projection", 1],
+    ["marketplace-seller-metrics-payment-dispute-source-projection", 1],
+  ],
   marketplace: [
     ["marketplace-managed-offer-projection", 1],
     ["marketplace-offer-projection", 1],
@@ -474,6 +477,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["marketplace_seller_metrics_order_sources", "order_id"],
     ["marketplace_seller_metrics_shipment_sources", "shipment_id"],
     ["marketplace_seller_metrics_support_request_sources", "support_request_id"],
+    ["marketplace_seller_metrics_payment_disputes", "order_id, provider_dispute_id"],
     ["marketplace_unlisted_stock_reviews", "account_id"],
     ["marketplace_unlisted_stock_review_items", "account_id, inventory_item_id"],
     ["platform_policy_documents", "document_id"],

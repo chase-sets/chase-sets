@@ -535,6 +535,7 @@ export async function unfinished(bench: Bench) {
     "refused-before-buying",
     "provider-not-purchased",
     "provider-refund-rejected",
+    "payment-disputed",
     null,
   ];
   for (const what of ["purchase", "void"] as const) {
@@ -600,6 +601,60 @@ export async function unfinished(bench: Bench) {
     for (const side of sides) await after(bench, side, gone, end);
     await again(bench, `a ${what} the shipment no longer takes`, 400, other);
   }
+}
+
+/** Orders whose buyer's bank disputed the payment. No label is bought for one, and one it has may be given back. */
+export async function disputed(bench: Bench) {
+  const { compare, databases } = bench;
+  const dispute = async (n: number, state: "inquiry" | "open" | "won" | "lost") => {
+    for (const side of sides)
+      await insert(databases.on(side, context), "fulfillment_payment_dispute_holds", {
+        provider_dispute_id: `parity-label-${n}`,
+        payment_id: id("pay", n),
+        order_ids: `{${id("ord", n)}}`,
+        state,
+        amount: "12.00",
+        disputed_at: state === "inquiry" ? null : ago(day),
+        reported_at: ago(day),
+        ended_at: state === "won" || state === "lost" ? ago(0) : null,
+      });
+  };
+  const ends = (n: number) =>
+    everywhere(
+      bench,
+      "UPDATE fulfillment_payment_dispute_holds SET state = 'won', ended_at = now() WHERE provider_dispute_id = $1",
+      [`parity-label-${n}`],
+    );
+  for (const state of ["open", "lost"] as const) {
+    const n = await ready(bench);
+    await dispute(n, state);
+    const request = buy(bench, n);
+    for (const door of doors) {
+      const { native } = await compare.same(`a label for an order that is ${state}`, 409, request, { door });
+      compare.note(state, native.text.includes('"payment_disputed"') ? null : native.text);
+    }
+    askedFor(bench, `a label for an order that is ${state}`, []);
+    // What is wrong with the request itself is told first.
+    await compare.same(`a bad size for an order that is ${state}`, 400, buy(bench, n, size("wide")));
+    await ends(n);
+    await compare.same(`a label for an order that was ${state} and won`, 200, request);
+    askedFor(bench, `a label for an order that was ${state} and won`, all);
+  }
+  const asked = await ready(bench);
+  await dispute(asked, "inquiry");
+  const early = buy(bench, asked);
+  await compare.same("a label for an order the bank asks about", 200, early);
+  askedFor(bench, "a label for an order the bank asks about", all);
+  await everywhere(
+    bench,
+    "UPDATE fulfillment_payment_dispute_holds SET state = 'open', disputed_at = now() WHERE provider_dispute_id = $1",
+    [`parity-label-${asked}`],
+  );
+  await again(bench, "a label that was bought before the dispute", 200, early);
+  const kept = await sold(bench);
+  await dispute(kept, "open");
+  await compare.same("a label that is given back during a dispute", 200, giveBack(bench, kept));
+  looked(bench);
 }
 
 /** Something else that happens to a shipment. */
