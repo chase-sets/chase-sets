@@ -136,7 +136,7 @@ pub async fn read(
 }
 
 /// Commits what a check found after `loaded` events of its stream.
-pub(crate) async fn commit(
+pub async fn commit(
     handler: &mut Handler<'_>,
     context: &Context,
     stream: &str,
@@ -152,7 +152,7 @@ pub(crate) async fn commit(
 
 /// Records on the listing's own stream that Chase Sets manages this eBay offer, or that
 /// the offer ended (`recordEbayLink`). It is refused where the stream says so already.
-pub(crate) async fn record(
+pub async fn record(
     handler: &mut Handler<'_>,
     context: &Context,
     link: &Link,
