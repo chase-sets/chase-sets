@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it, vi } from "vitest";
-import { loadObservabilityConfig, startObservability } from "./index";
+import { createLogger, loadObservabilityConfig, startObservability } from "./index";
 
 it("delivers the lines already logged before shutdown is over, and keeps the first configuration", async () => {
   vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -17,8 +17,9 @@ it("delivers the lines already logged before shutdown is over, and keeps the fir
       }
       // Slower than the traces and metrics, so that only waiting for the lines delivers them in time.
       setTimeout(() => {
-        const records = JSON.parse(Buffer.concat(chunks).toString("utf8")).resourceLogs[0].scopeLogs[0]
-          .logRecords as { body: { stringValue: string } }[];
+        const records = JSON.parse(Buffer.concat(chunks).toString("utf8")).resourceLogs[0].scopeLogs[0].logRecords as {
+          body: { stringValue: string };
+        }[];
         delivered.push(...records.map((record) => JSON.parse(record.body.stringValue).message as string));
         response.end();
       }, 200);
@@ -46,15 +47,19 @@ it("delivers the lines already logged before shutdown is over, and keeps the fir
     const refusals = warn.mock.calls
       .map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
       .filter((entry) => entry.type === "observability.already_started");
-    expect(refusals).toEqual([expect.objectContaining({ service: "shutdown-drain-test", differs: ["serviceName", "otlpHeaders"] })]);
+    expect(refusals).toEqual([
+      expect.objectContaining({ service: "shutdown-drain-test", differs: ["serviceName", "otlpHeaders"] }),
+    ]);
     expect(JSON.stringify(refusals)).not.toContain("writer");
 
     for (const line of lines) {
       runtime.logger.info(line);
     }
+    createLogger(config).info("from another logger");
     await runtime.shutdown();
 
     expect(delivered.filter((message) => message.startsWith("line "))).toEqual(lines);
+    expect(delivered).toContain("from another logger");
   } finally {
     vi.restoreAllMocks();
     const closed = once(server, "close");

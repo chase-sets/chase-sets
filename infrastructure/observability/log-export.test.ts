@@ -48,7 +48,9 @@ describe("the export of log lines", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((_url: string, init: { body: string; signal: AbortSignal }) => {
-        const records = JSON.parse(init.body).resourceLogs[0].scopeLogs[0].logRecords as { body: { stringValue: string } }[];
+        const records = JSON.parse(init.body).resourceLogs[0].scopeLogs[0].logRecords as {
+          body: { stringValue: string };
+        }[];
         requests.push({ messages: records.map((record) => JSON.parse(record.body.stringValue).message as string) });
         return answer(init.signal);
       }),
