@@ -172,7 +172,7 @@ const disputedOrders: readonly Row[] = [
   order(36, { status: "cancelled" }),
   // Lost without a time, and lost twice.
   ...[37, 38].map((n) => unsent(n)),
-  ...["d", "D"].map((one) => unsent(39, { order_id: `ord_${one}` })),
+  ...["d", "D"].map((one) => unsent(39, { order_id: `ord_${one}`, display_reference: `ORD-L39${one}` })),
 ];
 const disputes: readonly Row[] = [
   dispute(30, "lost", 2 * day),
