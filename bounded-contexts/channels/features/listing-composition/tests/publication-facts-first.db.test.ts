@@ -441,7 +441,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     expect(await asked("tcgplayer")).toMatchObject({ quantity: 7 });
     expect(await asked("connection", "again")).toMatchObject({ quantity: 7 });
     expect(await asked("other-connection", "other")).toMatchObject({ quantity: 9 });
-    expect((await stoppedStreams()).map((row) => row.stream_id)).toEqual([
+    expect((await stoppedStreams()).map((row) => row.stream_id).sort()).toEqual([
       "catalog.item-card-new",
       "marketplace.listing-again",
       "marketplace.listing-new",
