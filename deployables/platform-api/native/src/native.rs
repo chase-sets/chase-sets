@@ -578,6 +578,7 @@ mod tests {
             ("collections", None),
             ("identity", Some("identity")),
             ("platform-operations", Some("platform-operations")),
+            ("pricing", None),
         ];
         assert_eq!(announced, BTreeMap::from(expected));
     }
