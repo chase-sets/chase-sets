@@ -19,6 +19,7 @@ import type { DeploymentEnvironment } from "@chase-sets/platform-runtime/config-
 import { createProtectionCoverageRuntime } from "../../features/protection-coverage/api/protection-coverage-runtime";
 import { createSupportHoldLifecycleRuntime } from "../../features/wallets/integrations/support-hold-lifecycle/support-hold-lifecycle-runtime";
 import { createPayoutRuntime } from "../../features/payouts/api/runtime";
+import { createPayoutReadinessCommit } from "../../features/payout-readiness/api/readiness-commit";
 import { createPayoutReadinessRuntime } from "../../features/payout-readiness/api/runtime";
 import { createLiabilityReconciliationRuntime } from "../../features/liability-reconciliation/api/runtime";
 import { createAccountLinkageRuntime } from "../../features/wallets/api/account-linkage-runtime";
@@ -169,7 +170,12 @@ export function createSettlementServices(
     db,
     moneyMovementGateway,
     operationsRecorder,
-    notificationOutbox,
+    commit: createPayoutReadinessCommit({
+      pool,
+      eventStore,
+      notificationOutboxOn: (transaction) =>
+        ports.notificationOutbox ?? createPostgresNotificationOutbox({ db: transaction }),
+    }),
     payoutDestinationFrictionPolicy: ports.payoutDestinationFrictionPolicy,
   });
   const payouts = createPayoutRuntime({
