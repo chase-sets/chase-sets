@@ -69,16 +69,6 @@ export function parseStrictTypedUlid<Prefix extends string>(value: string, prefi
   return value as TypedUlid<Prefix>;
 }
 
-/** When a typed ULID was made, in milliseconds since 1970. Null for an id that is not a canonical ULID. */
-export function typedUlidTime(value: string): number | null {
-  const separator = value.indexOf("_");
-  try {
-    return decodeTime(parseStrictTypedUlid(value, value.slice(0, separator)).slice(separator + 1));
-  } catch {
-    return null;
-  }
-}
-
 export type EventId = TypedUlid<"evt">;
 
 export type TenantId = TypedUlid<"tnt">;
@@ -167,6 +157,16 @@ export type CheckoutSessionId = TypedUlid<"chk">;
 export type ApiKeyId = TypedUlid<"key">;
 
 export type ShippingAddressId = TypedUlid<"adr">;
+
+/** When a typed ULID was made, in milliseconds since 1970. Null for an id that is not a canonical ULID. */
+export function typedUlidTime(value: string): number | null {
+  const separator = value.indexOf("_");
+  try {
+    return decodeTime(parseStrictTypedUlid(value, value.slice(0, separator)).slice(separator + 1));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Reads any Listing id Marketplace can hold. Many are not ULIDs: the Create Listing page makes one from its form's
