@@ -14,7 +14,7 @@ import { module as catalogModule } from "../../../index";
 import type { CatalogAuthoringEnv } from "../../../support/authoring-support/api";
 import { createScopeSyncBatchMcpHandlers } from "../../scope-sync-batches/api/mcp";
 import { integrationJobRoutes } from "../../source-observations/api/route-modules/integration-job-routes";
-import type { CatalogSyncScope } from "../../source-observations/api/catalog-sync-scope-planner";
+import { parseCatalogSyncScope } from "../../source-observations/api/route-modules/route-helpers";
 import type { CatalogSyncRun } from "../../source-observations/api/runtime";
 import type { ScopeSyncBatchPreview } from "../../scope-sync-batches/domain/batch";
 import type { ScopeSyncBatchSnapshot } from "../../scope-sync-batches/read-model/store";
@@ -114,7 +114,7 @@ describeDb("durable Scope Sync set-name requests", () => {
       await next();
     });
     admin.route("/", integrationJobRoutes(services.sourceObservations));
-    const scope = (scopeRecordId = magic): CatalogSyncScope => ({
+    const scope = (scopeRecordId = magic) => ({
       productDomain: "magic",
       reference: { kind: "product-line", scopeRecordId },
       providerParticipation: { requiredUnitKeys: [magicUnit] },
@@ -258,7 +258,8 @@ describeDb("durable Scope Sync set-name requests", () => {
       }
     });
     await h.pair();
-    const preview = h.services.sourceObservations.previewCatalogSyncScope({ scope: h.scope(), context });
+    const scope = parseCatalogSyncScope(h.scope());
+    const preview = h.services.sourceObservations.previewCatalogSyncScope({ scope, context });
     await expect(preview).resolves.toMatchObject({
       status: "ready",
       units: [
