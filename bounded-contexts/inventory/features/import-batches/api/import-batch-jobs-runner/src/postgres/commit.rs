@@ -7,14 +7,14 @@ use super::{
     cutover::SHADOW,
     execute, failed, now_ms, progress, query,
     records::{Stored, held_links},
-    stock::{self, Unclear},
+    stock,
 };
 use crate::{
-    commit::{Adjustment, Draft, NewItem, Origin, Received, Refused, made},
+    commit::{Adjustment, Draft, EVIDENCE, NewItem, Origin, Received, Refused, made},
     gate::{Gate, skus},
     input::{Asked, Input, Terms},
     matching::Records,
-    plan::{self, ABOVE, Entry, MOST, Plan, Setting, Short, Target, insufficient, short},
+    plan::{self, ABOVE, Entry, MOST, Plan, Setting, Short, Target, Unclear, insufficient, short},
     selection::{product, read_choices},
     snapshot::Mode,
 };
@@ -53,9 +53,7 @@ const EXPORT: &str = "import_commit_refused_connector_shadow";
 pub(crate) fn words(code: Option<&str>) -> &'static str {
     match code {
         Some(NO_CONTEXT) => "Import commit context is unavailable.",
-        Some(EXPORT) => {
-            "This import was checked automatically from your TCGplayer listings to show how they match the Catalog. It is never applied."
-        }
+        Some(EXPORT) => EVIDENCE,
         _ => "Import row commit failed; reconciliation is required.",
     }
 }
@@ -583,7 +581,7 @@ impl<'a> Row<'a> {
         if self.scope.begin(handler, &step).await?.is_some() {
             return Ok(());
         }
-        let records = self.records(handler);
+        let mut records = self.records(handler);
         if records.archived(item.location).await? != Some(false) {
             return Err(Refused.into());
         }

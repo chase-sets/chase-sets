@@ -276,7 +276,6 @@ describe("platform worker config", () => {
     expect(config.runtimeProfile).toBe("public");
     expect(config.paymentProcessor).toEqual({ kind: "fake" });
     expect(config.moneyMovement).toEqual({ kind: "fake" });
-    expect(config.stripeEffectiveMode).toBe("unconfigured");
     expect(config.mobileMessaging).toEqual({ kind: "noop" });
     expect(config.postage).toEqual({ kind: "sandbox" });
     expect(config.googleMerchant).toEqual({ syncEnabled: false, dryRun: true });
@@ -311,7 +310,6 @@ describe("platform worker config", () => {
 
     expect(config.paymentProcessor).toEqual({ kind: "fake" });
     expect(config.moneyMovement).toMatchObject({ kind: "stripe" });
-    expect(config.stripeEffectiveMode).toBe("test");
   });
 
   it("loads optional Voyage enrichment config without requiring a live key", () => {

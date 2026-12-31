@@ -4996,11 +4996,11 @@
     "tables": [],
     "subscriptions": [
       {
-        "key": "marketplace-channel-sale-quantity-reaction:inventory:v1",
+        "key": "marketplace-channel-sale-quantity-reaction:inventory:v2",
         "name": "marketplace.channel-sale-quantity-reaction",
         "kind": "reaction",
         "source": "inventory",
-        "version": 1
+        "version": 2
       }
     ]
   },

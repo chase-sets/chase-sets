@@ -457,7 +457,7 @@ No group fact gains money, and the survivor is never repriced. Formation stays d
 
 ### Evidence-window release cannot reach a group member
 
-`sourceReleaseActions.cancelOrder` in `bounded-contexts/ordering/features/orders/api/runtime.ts` cancels with `reason: "evidence-window-release"`. It exists only for release-verification checkouts: the platform API admitted a governed source only when the effective and observed modes were `test`, and has since stopped admitting any. Release cancels only Orders that read `live`. A captured Order reads `captured-remedy-required`, which becomes `unknown`, so an eligible paid, awaiting-package anchor is never cancelled by this producer.
+The staging evidence-window release cancelled its own release-verification checkouts with `reason: "evidence-window-release"`, and only while they read `live`, so it could never cancel an eligible paid, awaiting-package anchor. That release has since been removed, and Ordering refuses every checkout that names a window.
 
 Decision: a checkout carrying an evidence-window source is formation-ineligible, like the guest, claimed-account handoff, UCP and accepted-offer entrypoints (#7200 owns the check). Grouped Orders are therefore unreachable by this producer. `evidence-window-release` is neither added to R nor mapped to another reason.
 
