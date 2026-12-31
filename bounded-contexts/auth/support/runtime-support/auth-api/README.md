@@ -219,7 +219,9 @@ sends them:
    "Asking for a link or a code" says who may, and item 4 of "Using a code" how. They are signed in with it at once, for
    their own account, and nobody has shown that the address is theirs. An address that somebody has is 409: a passkey
    proves nothing about them. Without an address it is 400.
-6. A passkey has one owner. One that is stored already is 500, as in the TypeScript.
+6. A passkey has one owner. One that is stored already is 500, as in the TypeScript, and somebody new stays registered
+   without a way to sign in.
+7. Which check refused is logged as `auth.passkey.refused`, for making one and for signing in, by its name alone.
 
 The TypeScript takes more than this, which no page of ours asks for and no browser sends without that. Here each of these
 is `passkey_challenge_expired`:
@@ -229,6 +231,8 @@ is `passkey_challenge_expired`:
 3. An answer that says who made the passkey: any format but `none` and `packed`, or `packed` with a certificate. One
    that the passkey itself signed is taken, if it names the kind of its own key.
 4. An answer whose `id` is not the one that the passkey was made with.
+5. What could not be kept or used later: a point that is not on the curve, an RSA key that `ring` does not take, an
+   `id` of over 1,023 bytes, a count of over 2,147,483,647, and a `label` with a zero character.
 
 ## Setting and changing a password
 
