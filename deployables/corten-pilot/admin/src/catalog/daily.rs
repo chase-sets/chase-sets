@@ -605,6 +605,71 @@ impl UnitState {
     }
 }
 
+/// The TCGplayer cards of a mapped set that its last sync put on no Catalog Item, for a game whose
+/// card sources do not know TCGplayer's product ids.
+#[derive(Clone, Debug, Serialize, ToJson)]
+pub struct CardMatches {
+    pub job_id: String,
+    pub display_name: String,
+    pub list: CardList,
+}
+
+/// What the viewer can be told of a sync's cards. The API tells an import job only to whoever
+/// started it.
+#[derive(Clone, Debug, PartialEq, Serialize, ToJson)]
+pub enum CardList {
+    Read { listed: u64, unmatched: Vec<UnmatchedCard> },
+    NotShown,
+    Unread,
+}
+
+/// A card the last sync matched to no Item (`unlinkedProducts`), with the API's reason.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UnmatchedCard {
+    pub product_id: u64,
+    pub label: String,
+    pub code: String,
+}
+
+impl CardMatches {
+    /// The unmatched cards by their reason, the reason with the most cards first.
+    pub fn reasons(unmatched: &[UnmatchedCard]) -> Vec<(&str, Vec<&UnmatchedCard>)> {
+        let mut reasons: BTreeMap<&str, Vec<&UnmatchedCard>> = BTreeMap::new();
+        for card in unmatched {
+            reasons.entry(&card.code).or_default().push(card);
+        }
+        let mut reasons: Vec<_> = reasons.into_iter().collect();
+        reasons.sort_by_key(|(_, cards)| std::cmp::Reverse(cards.len()));
+        reasons
+    }
+}
+
+/// The units that ask the operator extension for a set's cards.
+const CARD_UNITS: [&str; 2] =
+    ["tcgplayer:yugioh:single-card:source-observation-import", "tcgplayer:one-piece:single-card:source-observation-import"];
+
+/// `SourceObservationIntegrationJob`, the part that says which cards were not matched. Only an
+/// answered card request has the list: a set name refresh of the same unit has none.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CardJob {
+    result: Option<CardJobResult>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CardJobResult {
+    outcomes: Vec<CardJobOutcome>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct CardJobOutcome {
+    observed: u64,
+    unlinked_products: Option<Vec<UnmatchedCard>>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct UnitStates {
@@ -1438,6 +1503,8 @@ pub struct DailyScreen {
     pub run: Option<SyncRun>,
     /// The scope's durable sync state, per provider unit; empty when there is none or it fails.
     pub units: Vec<UnitState>,
+    /// The cards the scope's last TCGplayer sync matched to no Catalog Item.
+    pub cards: Vec<CardMatches>,
     /// The provider's populated source options; none when that read fails, and the bar draws the
     /// surface's skeleton.
     pub options: Option<SourceOptions>,
@@ -1516,7 +1583,18 @@ pub(crate) async fn workspace(caller: &Caller<'_>, context: &str, manage: bool) 
     let (read, run) = tokio::join!(read_with(caller, &location), sync_run(caller, context));
     let read = read.inspect_err(|error| tracing::warn!("a scope's daily surface could not be read: {error}")).ok()?;
     let units = unit_states(caller, &read).await;
-    Some(DailyScreen { read, manage, run, units, options: None, aliases: None, evidence: None, preflight: PreflightPart::Live })
+    let cards = card_matches(caller, &units).await;
+    Some(DailyScreen {
+        read,
+        manage,
+        run,
+        units,
+        cards,
+        options: None,
+        aliases: None,
+        evidence: None,
+        preflight: PreflightPart::Live,
+    })
 }
 
 /// The Catalog sync run the address's `jobId` names (admin-web's `selectedCatalogSyncRun`): none
@@ -1589,6 +1667,34 @@ async fn unit_states(caller: &Caller<'_>, read: &DailyRead) -> Vec<UnitState> {
         }
     }
 }
+
+/// The cards each settled card unit's last job matched to no Catalog Item: none for a unit whose
+/// last job asked for no cards. A list that does not read is said, and the page still draws.
+async fn card_matches(caller: &Caller<'_>, units: &[UnitState]) -> Vec<CardMatches> {
+    let mut found = Vec::new();
+    for unit in units.iter().filter(|unit| unit.state == "settled" && CARD_UNITS.contains(&unit.unit_key.as_str())) {
+        let Some(id) = &unit.last_job_id else { continue };
+        let rest = format!("/integration-jobs/{}", segment(id));
+        let list = match caller.read_at::<CardJob>(Kind::SourceObservations, &rest).await {
+            Ok(job) => {
+                let Some((listed, unmatched)) = job.result.and_then(|result| {
+                    result.outcomes.into_iter().find_map(|outcome| Some((outcome.observed, outcome.unlinked_products?)))
+                }) else {
+                    continue;
+                };
+                CardList::Read { listed, unmatched }
+            }
+            Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => CardList::NotShown,
+            Err(error) => {
+                tracing::warn!("a sync's unmatched cards could not be read: {error}");
+                CardList::Unread
+            }
+        };
+        found.push(CardMatches { job_id: id.clone(), display_name: unit.display_name.clone(), list });
+    }
+    found
+}
+
 /// The alias review's query for the provider and profile version the surface names (admin-web's
 /// `selectedScopeAliasReview`).
 fn alias_query(provider_key: Option<&str>, profile_version: Option<&str>) -> String {
@@ -1665,12 +1771,18 @@ async fn render(
         Ok(read) => read,
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
-    let (units, aliases) = tokio::join!(unit_states(&caller, &read), alias_review(&caller, &read.read_model.route_context));
+    let states = async {
+        let units = unit_states(&caller, &read).await;
+        let cards = card_matches(&caller, &units).await;
+        (units, cards)
+    };
+    let ((units, cards), aliases) = tokio::join!(states, alias_review(&caller, &read.read_model.route_context));
     let mut screen = DailyScreen {
         read,
         manage: manages(viewer),
         run,
         units,
+        cards,
         options,
         aliases,
         evidence: None,
