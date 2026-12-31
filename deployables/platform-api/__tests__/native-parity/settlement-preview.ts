@@ -1,6 +1,7 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import type { PlatformApiContextName } from "../../src/config";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import { sides, type Side } from "./databases";
@@ -27,9 +28,9 @@ const asked = (amount: unknown): Row => ({ amount });
 const ten = asked("10.00");
 /** The words of a refusal at Stripe, which nobody is told and nobody logs. */
 export const words = "parity-stripe-words";
-export const refusal = (status: number): Reply => ({
+export const refusal = (status: number, code = "parity"): Reply => ({
   status,
-  body: { error: { code: "parity", message: `${words} ${reference}`, type: "invalid_request_error" } },
+  body: { error: { code, message: `${words} ${reference}`, type: "invalid_request_error" } },
 });
 
 const on = ({ databases }: Bench, side: Side) => databases.on(side, "settlement");
@@ -65,13 +66,18 @@ async function has(bench: Bench, wallet: Row = {}, readiness: Row = {}) {
 }
 
 /** Stores events at the end of a stream, on both sides. */
-export async function tell(bench: Bench, streamId: string, events: readonly (readonly [string, JsonObject])[]) {
+export async function tell(
+  bench: Bench,
+  streamId: string,
+  events: readonly (readonly [string, JsonObject])[],
+  of: PlatformApiContextName = "settlement",
+) {
   const context = {
     tenantId: "tnt_identity",
     audit: { performedByUserId: id("usr", 9), forAccountId: account },
   } as unknown as EventStoreContext;
   for (const side of sides) {
-    const db = on(bench, side);
+    const db = bench.databases.on(side, of);
     const { rows } = await db.query<{ version: number }>(
       "SELECT count(*)::int AS version FROM event_store_events WHERE stream_id = $1",
       [streamId],

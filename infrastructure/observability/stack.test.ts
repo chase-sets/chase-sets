@@ -937,6 +937,15 @@ describe("observability stack contracts", () => {
     expect(catalogAlerts).not.toContain("- uid: catalog-control-plane-blockers");
   });
 
+  it("raises no option query alert when a lookup of stored options finds none", () => {
+    const { groups } = parse(readStackFile("grafana/provisioning/alerting/catalog-integration-alerts.yml"));
+    const expression = (uid: string) =>
+      groups[0].rules.find((rule: { uid: string }) => rule.uid === uid).data[0].model.expr;
+
+    expect(expression("catalog-option-query-failures")).toContain('{result="failure",cache_only="false"}');
+    expect(expression("catalog-option-query-degraded")).toContain('{degraded="true",cache_status!="error"}');
+  });
+
   it("asks both hosts of the API wherever a panel names the API", () => {
     const folder = "grafana/dashboards";
     let named = 0;

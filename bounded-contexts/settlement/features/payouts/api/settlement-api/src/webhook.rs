@@ -5,25 +5,23 @@
 //! and what will never be done with 200.
 
 use crate::{
+    NAME,
     account::Account,
     reported::{Books, Report, Trouble},
     signals::Signal,
 };
-use chase_sets_api_mounts::{Answer, coerce};
-use chase_sets_event_store::{DbError, Param, Pool, Type, now};
-use chase_sets_projection_runner::{
-    js,
-    time::{self, Parsed},
+use chase_sets_api_mounts::{
+    Answer, coerce,
+    reports::{Class, Ingested, Unclear, named, now_in_seconds, occurred_at},
 };
+use chase_sets_event_store::{DbError, Param, Pool, Type, now};
+use chase_sets_projection_runner::js;
 use chase_sets_settlement_payout_check_runner::records::PROVIDER;
 use chase_sets_stripe::{
     accounts::AccountsApi,
     webhooks::{Refused, Secrets},
 };
-use http::StatusCode;
-use opentelemetry::{KeyValue, global, metrics::Counter};
 use serde_json::{Value, json};
-use std::sync::OnceLock;
 
 /// `hasProcessedProviderWebhookEvent`
 const PROCESSED: &str =
@@ -36,55 +34,6 @@ const RECORD: &str = "INSERT INTO settlement_money_movement_webhook_events \
 
 /// The whole number JavaScript still tells from the next one.
 const SAFE: f64 = 9_007_199_254_740_991.0;
-
-/// `ProviderWebhookFailureClass`
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Class {
-    /// With why, for whoever sent it.
-    Signature(&'static str),
-    Unknown,
-    Schema,
-    Failure,
-    /// It was taken in before.
-    Repeated,
-}
-
-impl Class {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Signature(_) => "signature-invalid",
-            Self::Unknown => "unknown-event",
-            Self::Schema => "schema-mismatch",
-            Self::Failure => "handler-failure",
-            Self::Repeated => "inbox-conflict",
-        }
-    }
-
-    /// `providerWebhookFailureResponse`
-    fn answer(self) -> Answer {
-        let (code, message) = match self {
-            Self::Signature(why) => ("provider_webhook_signature_invalid", why),
-            Self::Failure => (
-                "provider_webhook_handler_failure",
-                "Provider webhook handler failed.",
-            ),
-            _ => {
-                return Answer::ok(json!({
-                    "received": true,
-                    "ignored": true,
-                    "failure_class": self.name(),
-                }));
-            }
-        };
-        let error = json!({
-            "code": code,
-            "message": message,
-            "failure_class": self.name(),
-            "retryable": true,
-        });
-        Answer::new(StatusCode::BAD_REQUEST, json!({ "error": error }))
-    }
-}
 
 /// What a delivery is about.
 #[derive(Debug, PartialEq, Eq)]
@@ -112,43 +61,9 @@ enum Unread {
     Unclear,
 }
 
-/// `value?.trim() || null` of what may be no text.
-fn named(value: &Value) -> Option<&str> {
-    value.as_str().map(js::trim).filter(|name| !name.is_empty())
-}
-
-/// `stripeEventOccurredAt`
-fn occurred_at(created: &Value) -> Result<String, Unread> {
-    let seconds = |seconds: f64| {
-        let ms = seconds * 1_000.0;
-        if !ms.is_finite() {
-            return Ok(now());
-        }
-        let ms = ms.trunc();
-        let is_a_time = ms.abs() <= 8.64e15;
-        let at = is_a_time.then(|| time::iso(ms as i64)).flatten();
-        at.ok_or(Unread::Unclear)
-    };
-    match created {
-        Value::Number(created) => seconds(created.as_f64().ok_or(Unread::Unclear)?),
-        Value::String(created) => {
-            let digits = js::trim(created);
-            if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                return seconds(digits.parse().map_err(|_| Unread::Unclear)?);
-            }
-            // V8 reads no time without a digit, and a day alone as its start in UTC.
-            if !created.bytes().any(|byte| byte.is_ascii_digit()) {
-                return Ok(now());
-            }
-            let is_a_day = created.len() == 10 && !created.contains(char::is_whitespace);
-            let start = is_a_day.then(|| format!("{created}T00:00:00Z"));
-            match time::parse(start.as_deref().unwrap_or(created)) {
-                Parsed::Ms(ms) => time::iso(ms).ok_or(Unread::Unclear),
-                Parsed::NaN => Ok(now()),
-                Parsed::Unknown => Err(Unread::Unclear),
-            }
-        }
-        _ => Ok(now()),
+impl From<Unclear> for Unread {
+    fn from(_: Unclear) -> Self {
+        Self::Unclear
     }
 }
 
@@ -264,79 +179,6 @@ impl Event {
     }
 }
 
-/// How a delivery ended, for the count and the log: `recordProviderWebhookIngestion`. No word of Stripe's is in it
-/// but the name of the event and its kind.
-fn count(class: Option<Class>, id: Option<&str>, kind: Option<&str>) {
-    static INGESTED: OnceLock<Counter<u64>> = OnceLock::new();
-    let is_failure = matches!(class, Some(Class::Signature(_) | Class::Failure));
-    let status = if is_failure { 400 } else { 200 };
-    let outcome = match class {
-        None => "processed",
-        Some(_) if is_failure => "failed",
-        Some(_) => "ignored",
-    };
-    let class = class.map_or("none", Class::name);
-    let ingested = INGESTED.get_or_init(|| {
-        global::meter("@chase-sets/observability")
-            .u64_counter("chase_sets_stripe_webhook_ingestion_total")
-            .build()
-    });
-    ingested.add(
-        1,
-        &[
-            KeyValue::new("endpoint", "settlement"),
-            KeyValue::new("failure_class", class),
-            KeyValue::new("outcome", outcome),
-            KeyValue::new("status_code", status),
-            KeyValue::new("retryable", if is_failure { "true" } else { "false" }),
-            KeyValue::new("event_kind", label(kind)),
-            KeyValue::new("invariant_code", "none"),
-        ],
-    );
-    macro_rules! log {
-        ($level:ident, $words:literal) => {
-            tracing::$level!(
-                r#type = "provider.webhook.ingestion",
-                endpoint = "settlement",
-                failure_class = class,
-                outcome,
-                status_code = status,
-                retryable = is_failure,
-                provider_event_id = id,
-                event_kind = kind,
-                $words
-            )
-        };
-    }
-    match outcome {
-        "failed" => log!(error, "Provider webhook ingestion failed."),
-        "ignored" => log!(warn, "Provider webhook ingestion classified."),
-        _ => log!(info, "Provider webhook ingestion completed."),
-    }
-}
-
-/// `boundedMetricLabel`
-fn label(kind: Option<&str>) -> String {
-    let kind = kind.map(js::trim).unwrap_or_default();
-    let mut label = String::new();
-    let mut is_replaced = false;
-    for char in kind.chars() {
-        if char.is_ascii_alphanumeric() || "_.-".contains(char) {
-            label.push(char);
-            is_replaced = false;
-        } else if !is_replaced {
-            label.push('_');
-            is_replaced = true;
-        }
-    }
-    label.truncate(80);
-    if label.is_empty() {
-        "none".into()
-    } else {
-        label
-    }
-}
-
 fn received(is_ignored: bool) -> Answer {
     Answer::ok(json!({ "received": true, "ignored": is_ignored }))
 }
@@ -344,15 +186,11 @@ fn received(is_ignored: bool) -> Answer {
 impl Books<'_> {
     /// Takes in one delivery, and what to answer it with.
     pub async fn hear(&self, secrets: &Secrets, body: &[u8], signature: Option<&str>) -> Answer {
-        let seconds = |at: &str| match time::parse(at) {
-            Parsed::Ms(ms) => ms.div_euclid(1_000),
-            Parsed::NaN | Parsed::Unknown => 0,
-        };
         let refused = |class: Class, id: Option<&str>, kind: Option<&str>| {
-            count(Some(class), id, kind);
+            Ingested::classed(NAME, class, id, kind).record();
             class.answer()
         };
-        let stripe_s = match secrets.event(body, signature, seconds(&now())) {
+        let stripe_s = match secrets.event(body, signature, now_in_seconds()) {
             Ok(event) => event,
             Err(Refused::Signature(why)) => return refused(Class::Signature(why), None, None),
             Err(Refused::Malformed) => return refused(Class::Schema, None, None),
@@ -365,7 +203,7 @@ impl Books<'_> {
             Ok(event) => event,
             Err(Unread::Nameless) => {
                 Signal::MoneyWebhookIgnored.record(None, None);
-                count(Some(Class::Unknown), None, None);
+                Ingested::classed(NAME, Class::Unknown, None, None).record();
                 return received(true);
             }
             Err(Unread::Class(class)) => {
@@ -388,7 +226,13 @@ impl Books<'_> {
         let (kind, _) = event.names();
         let class = match self.take_in(&event, account.as_ref()).await {
             Ok(Some(is_ignored)) => {
-                count(None, Some(&event.id), Some(kind));
+                Ingested {
+                    endpoint: NAME,
+                    id: Some(&event.id),
+                    kind: Some(kind),
+                    ..Ingested::default()
+                }
+                .record();
                 return received(is_ignored);
             }
             Ok(None) => Class::Repeated,
@@ -545,61 +389,5 @@ mod tests {
         ] {
             assert_eq!(named(event.clone(), api), told, "{event}");
         }
-    }
-
-    #[test]
-    fn an_event_has_a_time_in_seconds_or_in_words() {
-        for (created, told) in [
-            (json!(1.0005), "1970-01-01T00:00:01.000Z"),
-            (json!(" 12 "), "1970-01-01T00:00:12.000Z"),
-            (json!("2026-01-02T03:04:05Z"), "2026-01-02T03:04:05.000Z"),
-            (json!("2026-01-02"), "2026-01-02T00:00:00.000Z"),
-        ] {
-            assert_eq!(occurred_at(&created), Ok(told.into()));
-        }
-        for created in [json!(1e300), json!("2026-02-30"), json!("2 Jan 2026")] {
-            assert_eq!(occurred_at(&created), Err(Unread::Unclear));
-        }
-        for created in [json!(null), json!(true), json!(""), json!("soon")] {
-            assert!(*occurred_at(&created).unwrap() >= now()[..10]);
-        }
-    }
-
-    #[test]
-    fn stripe_sends_again_what_could_not_be_done() {
-        let told = |class: Class| {
-            let answer = class.answer();
-            (answer.status.as_u16(), answer.body.clone())
-        };
-        for class in [Class::Unknown, Class::Schema, Class::Repeated] {
-            let ignored =
-                json!({ "received": true, "ignored": true, "failure_class": class.name() });
-            assert_eq!(told(class), (200, ignored));
-        }
-        let error = json!({ "error": {
-            "code": "provider_webhook_signature_invalid",
-            "message": "Why.",
-            "failure_class": "signature-invalid",
-            "retryable": true,
-        } });
-        assert_eq!(told(Class::Signature("Why.")), (400, error));
-        assert_eq!(told(Class::Failure).0, 400);
-    }
-
-    #[test]
-    fn a_label_is_short_and_plain() {
-        for (kind, told) in [
-            (None, "none"),
-            (Some(" "), "none"),
-            (Some("payout.paid"), "payout.paid"),
-            (
-                Some("v2.core.account[requirements].updated"),
-                "v2.core.account_requirements_.updated",
-            ),
-            (Some("é é"), "_"),
-        ] {
-            assert_eq!(label(kind), told);
-        }
-        assert_eq!(label(Some(&"a".repeat(99))).len(), 80);
     }
 }

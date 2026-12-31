@@ -44,8 +44,8 @@ jobs:
         run: node ./scripts/native-release-hosts.mjs plan .
 
   compile:
-    # A release accepts an artifact only when the job with this name succeeded.
-    name: Compile ${{ matrix.host }}
+    # A release accepts an artifact only when the job with this name succeeded, and waits for one that still runs.
+    name: Compile ${{ matrix.host }} ${{ matrix.digest }}
     needs: plan
     if: needs.plan.outputs.missing != '[]'
     runs-on: ubuntu-latest

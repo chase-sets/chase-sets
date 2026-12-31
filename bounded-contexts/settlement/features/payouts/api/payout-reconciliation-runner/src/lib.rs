@@ -57,7 +57,7 @@ pub const ANOTHER_COMPLETION: Refused = Refused {
     code: "another-payout",
     why: "This completion names another provider payout.",
 };
-pub(crate) const CONTRADICTED: Refused = Refused {
+pub const CONTRADICTED: Refused = Refused {
     code: "refusal-contradicted",
     why: "A provider refusal cannot close a payout that was sent or has a provider payout on record.",
 };
@@ -437,20 +437,46 @@ impl Month {
         Ok(())
     }
 
-    /// `planPayoutMonthFailure`: a failed payout no longer counts. `baseline` is the
-    /// month's payouts that did not fail, in order, for a month that has no facts yet.
-    pub fn release(mut self, payout: &Payout, mut baseline: Vec<String>, at: &str) -> Vec<Event> {
-        let mut events = Vec::new();
-        if !self.initialized {
-            baseline.dedup();
-            let data = json!({
-                "accountId": payout.account,
-                "activePayoutIds": baseline,
-                "recordedAt": at,
-            });
-            events.push((BASELINE, data));
-            self.active = baseline;
+    /// What a month that has no facts yet begins with: `baseline`, its payouts that did not
+    /// fail, in order.
+    fn begin(&mut self, account: &str, mut baseline: Vec<String>, at: &str) -> Option<Event> {
+        if self.initialized {
+            return None;
         }
+        baseline.dedup();
+        let data = json!({
+            "accountId": account,
+            "activePayoutIds": baseline,
+            "recordedAt": at,
+        });
+        self.active = baseline;
+        self.initialized = true;
+        Some((BASELINE, data))
+    }
+
+    /// `planPayoutMonthRequest`: one more payout counts. Whether it is the only one, and
+    /// what is recorded. `baseline` is as `begin` takes it.
+    pub fn count(
+        mut self,
+        account: &str,
+        payout: &str,
+        baseline: Vec<String>,
+        at: &str,
+    ) -> (bool, Vec<Event>) {
+        let mut events: Vec<_> = self.begin(account, baseline, at).into_iter().collect();
+        let is_first = self.active.is_empty();
+        if !self.active.iter().any(|own| own == payout) {
+            let data = json!({ "accountId": account, "payoutId": payout, "requestedAt": at });
+            events.push((COUNTED, data));
+        }
+        (is_first, events)
+    }
+
+    /// `planPayoutMonthFailure`: a failed payout no longer counts. `baseline` is as `begin`
+    /// takes it.
+    pub fn release(mut self, payout: &Payout, baseline: Vec<String>, at: &str) -> Vec<Event> {
+        let begun = self.begin(&payout.account, baseline, at);
+        let mut events: Vec<_> = begun.into_iter().collect();
         if self.active.contains(&payout.id) {
             let data = json!({
                 "accountId": payout.account,

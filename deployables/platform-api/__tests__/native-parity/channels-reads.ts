@@ -498,6 +498,7 @@ export async function callers(bench: Bench) {
     ["GET", drift("nobody"), 404],
     ["GET", differences("nobody"), 404],
     ["GET", log("nobody"), 404],
+    ["GET", `${one("nobody")}/manual-sync`, 404],
     ["GET", publications, 200],
     ["GET", publication("nobody"), 404],
   ]);
