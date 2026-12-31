@@ -1,0 +1,289 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import {
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
+  createPostgresEventStore,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import type { PlatformApiContextName } from "../src/config";
+import { apiContextRegistry } from "../src/context-registry";
+import { accounts, id, insert, seedCallers, type Caller } from "./native-parity/callers";
+import { patience, publicHost, startTypeScriptApi, type TypeScriptApi } from "./native-parity/hosts";
+import { contextOf, event } from "./native-parity/inventory-stock";
+import { measure, origin } from "./native-parity/ordering-checkout-fixtures";
+import { ago, day, hour } from "./native-parity/times";
+
+const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
+if (!adminDatabaseUrl && process.env.CI) {
+  throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
+}
+const describeDb = adminDatabaseUrl ? describe : describe.skip;
+
+/** The most cards an order takes. */
+const CARDS = 250;
+const contexts = apiContextRegistry.map(({ contextName }) => contextName);
+/** Whose workers a checkout waits for. */
+const following = [
+  "inventory",
+  "ordering",
+  "checkout",
+  "payments",
+] as const satisfies readonly PlatformApiContextName[];
+
+type Row = Readonly<Record<string, unknown>>;
+type Told = Readonly<{ status: number; text: string; body: Row }>;
+
+const card = (n: number) => id("cat", 10_000 + n);
+const product = (n: number) => `${card(n)}::near-mint`;
+const listing = (n: number) => id("lst", 10_000 + n);
+const item = (n: number) => id("inv", 10_000 + n);
+const seller = (n: number) => id("acc", 10_000 + n);
+/** As long as the names of real cards are. */
+const names = {
+  title: "Blastoise ex, Stellar Crown Special Illustration Rare",
+  subtitle: "Pokemon, 2024, English, card 200 of 165",
+};
+const selectedOptions = ["condition", "finish", "language"].map((name) => ({
+  dimensionId: `dim_${name.padEnd(26, "0")}`,
+  optionId: `opt_${name.padEnd(26, "0")}`,
+}));
+const home = {
+  name: "Marlow Tidewell",
+  line1: "12 Lantern St",
+  line2: "Unit 4",
+  city: "Springfield",
+  state: "IL",
+  postalCode: "62701",
+  country: "US",
+  email: "marlow@example.test",
+};
+
+describeDb("a cart of as many cards as an order takes", () => {
+  let urls: Readonly<Record<PlatformApiContextName, string>>;
+  let pools: Readonly<Record<PlatformApiContextName, PgTransactionalPool>>;
+
+  beforeAll(async () => {
+    urls = createMultiContextTestDatabaseUrls(adminDatabaseUrl!, contexts, "large_cart");
+    await ensureMultiContextTestDatabases(adminDatabaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+    // The databases have more to do at once here than a buyer's page may wait for.
+    Object.assign(patience, { timeoutMs: 30_000 });
+  }, 300_000);
+
+  afterAll(async () => {
+    if (pools) await closeMultiContextTestPools(pools);
+  });
+
+  async function seed(sellers: number): Promise<Caller> {
+    await resetMultiContextTestSchemas(pools);
+    for (const { contextName, module } of apiContextRegistry)
+      await bootstrapContextDatabase(module as Parameters<typeof bootstrapContextDatabase>[0], pools[contextName]);
+    const { callers } = await seedCallers(pools.auth, pools.identity);
+    const buyer = accounts.stranger;
+    await insert(pools.ordering, "ordering_account_pages", {
+      account_id: buyer,
+      display_name: "Buyer",
+      status: "active",
+    });
+    for (let n = 0; n < sellers; n += 1) {
+      const known = { account_id: seller(n), display_name: `Seller ${n}` };
+      await insert(pools.checkout, "checkout_seller_accounts", { ...known, slug: `s${n}` });
+      await insert(pools.ordering, "ordering_account_pages", { ...known, status: "active" });
+      await insert(pools.inventory, "inventory_storage_locations", {
+        storage_location_id: id("loc", 10_000 + n),
+        account_id: seller(n),
+        name: "A shelf",
+        ship_from_code: "AUS",
+      });
+    }
+    const stock = createPostgresEventStore({ pool: pools.inventory });
+    for (let n = 0; n < CARDS; n += 1) await seedCard(n, seller(n % sellers), id("loc", 10_000 + (n % sellers)), stock);
+    return callers.stranger;
+  }
+
+  async function seedCard(
+    n: number,
+    by: string,
+    shelf: string,
+    stock: ReturnType<typeof createPostgresEventStore>,
+  ): Promise<void> {
+    const known = { seller_account_id: by, catalog_catalog_item_id: card(n), product_id: product(n) };
+    const offered = {
+      ...known,
+      listing_id: listing(n),
+      price_amount: "2.00",
+      price_currency_code: "USD",
+      listing_stream_version: 3,
+      product_measure_snapshot: { catalogItemId: card(n), productId: product(n), ...measure },
+      status: "active",
+      updated_at: ago(hour),
+    };
+    await insert(pools.checkout, "checkout_catalog_items", {
+      catalog_item_id: card(n),
+      ...names,
+      status: "active",
+      updated_at: ago(day),
+    });
+    await insert(pools.checkout, "checkout_marketplace_seller_options", { ...offered, listing_quantity_cap: 5 });
+    await insert(pools.ordering, "ordering_market_listing_inputs", {
+      ...offered,
+      inventory_item_id: item(n),
+      item_title: names.title,
+      item_subtitle: names.subtitle,
+      selected_options: selectedOptions,
+      product_summary: "Near Mint, Holofoil, English",
+      ship_from_code: "AUS",
+      ship_from_address: origin,
+      marketplace_sales_fee_unit_amount: "0.10",
+      seller_net_unit_amount: "1.90",
+      terms_schedule_id: "sch_1",
+      terms_agreement_id: null,
+      terms_resolved_at: "2026-11-01T00:00:00.000Z",
+      quantity_cap: 5,
+    });
+    await insert(pools.ordering, "ordering_inventory_item_inputs", {
+      ...known,
+      item_id: item(n),
+      total_quantity: 5,
+      last_stream_version: 1,
+      updated_at: ago(day),
+    });
+    await stock.appendToStream({
+      streamId: `inventory.item-${item(n)}`,
+      expectedVersion: "no_stream",
+      context: contextOf(by),
+      events: [
+        event("inventory.item.created", {
+          itemId: item(n),
+          accountId: by,
+          catalogItemId: card(n),
+          productId: product(n),
+          selectedOptions,
+          gradedCard: null,
+          storageLocationId: shelf,
+          totalQuantity: 5,
+          acquisitionCostAmount: null,
+          acquisitionCostCurrencyCode: null,
+        }),
+      ],
+    });
+    await insert(pools.checkout, "checkout_cart_line_pages", {
+      buyer_account_id: accounts.stranger,
+      line_id: id("cli", 10_000 + n),
+      catalog_catalog_item_id: card(n),
+      product_id: product(n),
+      item_title: names.title,
+      item_subtitle: names.subtitle,
+      product_summary: "Near Mint, Holofoil, English",
+      quantity: 1,
+      selected_options: selectedOptions,
+      created_at: ago(day + n * 1_000),
+      updated_at: ago(hour + n * 1_000),
+    });
+  }
+
+  /** Asks while the workers run, as they do. */
+  async function working<T>(api: TypeScriptApi, task: () => Promise<T>): Promise<T> {
+    let isOver = false;
+    const worker = (async () => {
+      while (!isOver) {
+        for (const context of following) await api.sync(context);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    })();
+    worker.catch(() => undefined);
+    try {
+      return await task();
+    } finally {
+      isOver = true;
+      await worker;
+    }
+  }
+
+  const events = async (context: PlatformApiContextName) =>
+    (
+      await pools[context].query<{ type: string; bytes: number; payload: Row }>(
+        `SELECT event_type AS type, octet_length(payload::text) AS bytes, payload
+         FROM event_store_events ORDER BY global_position`,
+      )
+    ).rows;
+
+  it.each([1, 25, CARDS])(
+    "is started, priced, confirmed and paid, bought from %i sellers",
+    async (sellers) => {
+      const buyer = await seed(sellers);
+      const api = await startTypeScriptApi(urls, false, false);
+      try {
+        const post = async (path: string, body: unknown): Promise<Told> => {
+          const answer = await fetch(`http://127.0.0.1:${api.port}${path}`, {
+            method: "POST",
+            headers: { ...buyer.headers, host: publicHost, "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          const text = await answer.text();
+          return { status: answer.status, text, body: JSON.parse(text) as Row };
+        };
+        await working(api, async () => {
+          const judged = await post("/api/marketplace/account/cart/readiness", {});
+          expect(judged.status, judged.text.slice(0, 2_000)).toBe(200);
+          const { snapshotId, sourceRevision } = judged.body.readiness as Row;
+
+          const started = await post("/api/marketplace/account/checkout-sessions", {
+            source: {
+              type: "cart",
+              readinessSnapshotId: snapshotId,
+              readinessSourceRevision: sourceRevision,
+              readinessDecisions: {},
+            },
+          });
+          expect(started.status, started.text.slice(0, 2_000)).toBe(201);
+          const confirmation = `/api/marketplace/account/checkout-sessions/${String(started.body.session_id)}/confirm`;
+          const confirmed = {
+            shippingAddress: home,
+            acknowledgedMaterialChanges: true,
+            paymentMethodCategory: "card",
+            marketplaceCheckoutFeeQuoteFingerprint: "x",
+          };
+          // The first names a fee nobody told the buyer. Its answer has the right one.
+          const priced = await post(confirmation, confirmed);
+          expect(priced.status, priced.text.slice(0, 2_000)).toBe(409);
+          const fee = priced.body.marketplace_checkout_fee as Row | undefined;
+          expect(fee, priced.text.slice(0, 2_000)).toBeDefined();
+          const paid = await post(confirmation, {
+            ...confirmed,
+            marketplaceCheckoutFeeQuoteFingerprint: fee!.quote_fingerprint,
+          });
+          expect(paid.status, paid.text.slice(0, 2_000)).toBe(200);
+          expect(paid.body).toMatchObject({ status: "confirmed", payment_id: expect.stringMatching(/^pay_/) });
+          expect(paid.body.order_ids).toHaveLength(sellers);
+        });
+        for (const context of following) await api.sync(context);
+      } finally {
+        await api.close();
+      }
+
+      const checkout = await events("checkout");
+      const started = checkout.find(({ type }) => type === "checkout.session.started")!;
+      expect(started.bytes).toBeGreaterThan(EVENT_STORE_MAX_PAYLOAD_BYTES);
+      expect(started.payload.lines).toHaveLength(CARDS);
+      expect(checkout.map(({ type }) => type)).toContain("checkout.session.payment-started");
+      const orders = (await events("ordering")).filter(({ type }) => type === "ordering.order.created");
+      expect(orders).toHaveLength(sellers);
+      expect(orders.flatMap(({ payload }) => payload.lines as readonly Row[])).toHaveLength(CARDS);
+      const stopped = await Promise.all(
+        following.map((context) =>
+          pools[context].query("SELECT projection_key, stream_id FROM event_projection_blocked_streams"),
+        ),
+      );
+      expect(stopped.flatMap(({ rows }) => rows)).toEqual([]);
+    },
+    300_000,
+  );
+});

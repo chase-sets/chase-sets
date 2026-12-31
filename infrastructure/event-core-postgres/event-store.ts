@@ -104,6 +104,7 @@ export const EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES = 1024 * 1024;
  * native event store reads its copy against it.
  */
 const LARGE_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "checkout.session.started",
   "checkout.session.fulfillment-preview-recorded",
   "checkout.session.reservations-recorded",
   "ordering.order.created",
