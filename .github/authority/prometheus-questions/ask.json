@@ -1,5 +1,5 @@
 {
-  "name:Ask Prometheus for the API's series": {
+  "name:Ask the list of questions": {
     "PROMETHEUS_QUERY_TOKEN": "release-evidence"
   }
 }
