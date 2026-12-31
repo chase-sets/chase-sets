@@ -218,7 +218,12 @@ const cases: Readonly<Record<string, Case>> = {
       "fixtures.coveredFlows": ["normal"],
       "executableMappingContract.fixtures.coveredFlows": ["normal", "partial"],
       "executableMappingContract.duplicatePrevention.mergeCandidateEvidence": [
-        { uses: ["merge-identity"], owner: "pricing-signal", redaction: "secret", selector: { kind: "path", path: "x" } },
+        {
+          uses: ["merge-identity"],
+          owner: "pricing-signal",
+          redaction: "secret",
+          selector: { kind: "path", path: "x" },
+        },
       ],
     },
   },
