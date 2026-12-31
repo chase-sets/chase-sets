@@ -1,3 +1,4 @@
+import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
 import { resolveMarketplacePageOrigin } from "@chase-sets/platform-runtime/http";
 import {
@@ -215,13 +216,19 @@ export function createPaymentMcpHandlers(
     const scopedActor = ensureMcpActorAccount(actor, readRequiredString(args, "accountId"));
     requirePermission(scopedActor, PAYMENT_METHOD_SETUP_PERMISSION);
     // Idempotent provider-state reconcile: safe to poll until the buyer finishes the hosted hop.
-    const instrument = await services.reconcileSavedCheckoutSetupSession(
-      {
-        accountId: scopedActor.accountId as AccountId,
-        setupReference: readRequiredString(args, "setupReferenceId"),
-      },
-      createActorEventStoreContext(scopedActor),
-    );
+    const setupReference = readRequiredString(args, "setupReferenceId");
+    const instrument = await services
+      .reconcileSavedCheckoutSetupSession(
+        { accountId: scopedActor.accountId as AccountId, setupReference },
+        createActorEventStoreContext(scopedActor),
+      )
+      .catch((error: unknown) => {
+        if (!(error instanceof ProviderAdapterError)) throw error;
+        throw new Error(
+          "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.",
+          { cause: error },
+        );
+      });
 
     if (!instrument) {
       return {

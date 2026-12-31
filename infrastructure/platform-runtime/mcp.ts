@@ -55,6 +55,8 @@ import {
 } from "./idempotency";
 import { agentGrantIdFromActor, type AgentGrantRateLimiter } from "./agent-guardrails";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "./http";
+import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
+import { stringifyAgentAnswer } from "./agent-answers";
 import { isInternalFailure, loggableFailure } from "./internal-failure";
 import { createMcpHttpOriginPolicyMiddleware, type McpHttpOriginPolicyOptions } from "./mcp-http";
 import { mcpWidgetResourceContent, type McpWidgetResourceProvider } from "./mcp-widget-resources";
@@ -1519,12 +1521,29 @@ async function callTool(
   }
 }
 
-/** What the caller reads and what the audit keeps. An internal failure is logged and told in general words. */
+/** A provider's own words can name its ids, so they are for the log only, and there without a client secret. */
+function loggableProviderFailure({ name, category, providerStatus, providerCode, message }: ProviderAdapterError) {
+  return JSON.parse(stringifyAgentAnswer({ name, category, providerStatus, providerCode, message })) as unknown;
+}
+
+/**
+ * What the caller reads and what the audit keeps. An internal failure and a provider's are logged and told in general
+ * words. A tool with better words for a provider's failure throws them with that failure as the `cause`.
+ */
 function describeMcpFailure(
   subject: string,
   error: unknown,
   unknownReason = String(error),
 ): Readonly<{ answer: string; reason: string }> {
+  const providerFailure = error instanceof Error && error.cause instanceof ProviderAdapterError ? error.cause : error;
+  if (providerFailure instanceof ProviderAdapterError) {
+    console.error(`MCP ${subject} failed at a provider:`, loggableProviderFailure(providerFailure));
+    const answer =
+      providerFailure === error
+        ? "An outside provider couldn't complete this request. Try again later."
+        : (error as Error).message;
+    return { answer, reason: "provider-error" };
+  }
   if (isInternalFailure(error)) {
     console.error(`MCP ${subject} failed:`, loggableFailure(error));
     return { answer: internalErrorResponse().error.message, reason: "internal-error" };

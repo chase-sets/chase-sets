@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { ResolvedActor } from "@chase-sets/auth-context";
+import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import { module as paymentsModule } from "@chase-sets/payments";
 import type { McpIdempotencyStore } from "@chase-sets/platform-runtime/mcp";
 import { createUcpEnvelope, UCP_VERSION } from "@chase-sets/platform-runtime/ucp";
@@ -50,11 +51,16 @@ const toldToAgents = {
 };
 
 /** The API host with a payment that waits for its buyer. Answers are what the caller reads over the wire. */
-function host(actor: ResolvedActor, idempotencyStore?: McpIdempotencyStore) {
+function host(
+  actor: ResolvedActor,
+  idempotencyStore?: McpIdempotencyStore,
+  answers: Readonly<Record<string, () => Promise<unknown>>> = {},
+) {
   const services = {
     payments: {
       getAccountPayment: async () => payment,
       getPaymentMoneyTimeline: async () => null,
+      ...answers,
     },
   };
   const router = new Hono();
@@ -161,6 +167,47 @@ describe("answers to agents", () => {
     expect(answer).toContain(paymentId);
     expect(store.reserve).toHaveBeenCalledOnce();
     expect(answer).not.toMatch(/stripe\.com|_secret_/);
+  });
+
+  it("tells an agent of a payment provider's failure in our own words and keeps the provider's for the log", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const fail = async () => {
+        throw new ProviderAdapterError(
+          "configuration",
+          `No such checkout.session: 'cs_live_synthetic' for ${clientSecret}`,
+          404,
+          false,
+          "resource_missing",
+        );
+      };
+      const { rpc } = host(agent, undefined, { reconcileSavedCheckoutSetupSession: fail, getAccountPayment: fail });
+      const accountId = "acc_buyer";
+      const confirmed = await rpc("tools/call", {
+        name: "payments.confirm-payment-method-setup",
+        arguments: { accountId, setupReferenceId: "scs_1" },
+      });
+      const read = await rpc("tools/call", { name: "payments.get-payment", arguments: { accountId, paymentId } });
+      const resource = await rpc("resources/read", { uri: `chase-sets://payments/acc_buyer/payments/${paymentId}` });
+
+      expect(confirmed).toContain(
+        "The payment provider couldn't confirm the card setup. Nothing was charged. Try again in a moment, or start the card setup again.",
+      );
+      for (const answer of [read, resource]) {
+        expect(answer).toContain("An outside provider couldn't complete this request. Try again later.");
+      }
+      expect(confirmed + read + resource).not.toMatch(/No such|cs_live|resource_missing/);
+      expect(logged).toHaveBeenCalledTimes(3);
+      for (const [, failure] of logged.mock.calls) {
+        expect(failure).toMatchObject({
+          providerStatus: 404,
+          providerCode: "resource_missing",
+          message: "No such checkout.session: 'cs_live_synthetic' for [removed]",
+        });
+      }
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("answers at /ucp without a client secret", async () => {
