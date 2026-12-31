@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
 import type { PlatformControlPlane } from "./control-plane";
 import {
   createWorkerRunnerLoop,
@@ -277,7 +278,7 @@ describe("worker observer holder lifecycle adapter", () => {
   describe("log level of a holder's lifecycle", () => {
     const at = (second: number) => new Date(Date.UTC(2026, 8, 30, 17, 0, second)).toISOString();
     type Step = Partial<Record<"outcome" | "disposition" | "reason" | "leaseIntervalId", string>> &
-      Readonly<{ phase: WorkerHolderLifecycleEvent["phase"]; processed?: number }>;
+      Readonly<{ phase: WorkerHolderLifecycleEvent["phase"]; processed?: number; elapsedMs?: number }>;
     const observe = (steps: readonly Step[]) => {
       const lines: string[] = [];
       const timestamps: unknown[] = [];
@@ -333,6 +334,19 @@ describe("worker observer holder lifecycle adapter", () => {
       ]);
     });
 
+    it.each([
+      [4_999, "debug"],
+      [5_000, "info"],
+    ])("of a pass that found nothing in %i ms is %s", (took, level) => {
+      // The lease was taken long before this pass began.
+      const [start, ...rest] = pass("success", 0).map((step, index) => ({
+        ...step,
+        elapsedMs: 60_000 + (index < 2 ? 0 : took),
+      }));
+      const lines = observe([acquired, start!, ...rest]).lines;
+      expect(lines).toEqual([`${level} acquired`, ...passLines(level)]);
+    });
+
     it.each(["error", "cancelled", "lease-lost"])("is info for a pass that ended with %s", (outcome) => {
       expect(observe([acquired, ...pass(outcome, undefined, "release-pending")]).lines).toEqual([
         "info acquired",
@@ -371,6 +385,50 @@ describe("worker observer holder lifecycle adapter", () => {
         "info released",
       ]);
     });
+  });
+
+  it("logs the real loop's waiting pass at info level and its idle pass at debug level", async () => {
+    const logger = collectingLogger();
+    const idle = vi.fn(async () => ({ processed: 0, lastGlobalPosition: "0" as never }));
+    const waiting = vi.fn(async () => {
+      throw createProjectionDependencyWaitError("synthetic facts have not applied evt_1 yet.", "evt_1");
+    });
+    const loop = createWorkerRunnerLoop({
+      workerId: "synthetic-worker",
+      controlPlane: syntheticControlPlane(),
+      runners: [
+        { name: "synthetic.idle", kind: "projection-group", runOnce: idle },
+        { name: "synthetic.waiting", kind: "projection-group", runOnce: waiting },
+      ],
+      maxConcurrentRunners: 2,
+      leaseTtlMs: 60_000,
+      leaseRenewIntervalMs: 60_000,
+      pollIntervalMs: 5,
+      observer: createWorkerObserver(logger, "synthetic-worker"),
+      onError: () => undefined,
+    });
+    loop.start();
+    try {
+      await vi.waitFor(() => expect(idle.mock.calls.length).toBeGreaterThanOrEqual(2));
+      await vi.waitFor(() => expect(waiting).toHaveBeenCalled());
+    } finally {
+      await loop.stop();
+    }
+    const phases = (log: typeof logger.info, runnerName: string) =>
+      log.mock.calls
+        .map(([, fields]) => fields as Record<string, unknown>)
+        .filter((fields) => fields.type === "worker.runner.holder_lifecycle" && fields.runnerName === runnerName)
+        .map((fields) => fields.phase);
+    expect(phases(logger.info, "synthetic.waiting").slice(0, 5)).toEqual([
+      "acquired",
+      "pass-start",
+      "run-start",
+      "run-end",
+      "pass-end",
+    ]);
+    expect(phases(logger.debug, "synthetic.waiting")).toEqual([]);
+    expect(phases(logger.debug, "synthetic.idle")).toContain("pass-end");
+    expect(phases(logger.info, "synthetic.idle")).toEqual([]);
   });
 
   it("isolates a throwing logger while the real worker loop keeps running", async () => {

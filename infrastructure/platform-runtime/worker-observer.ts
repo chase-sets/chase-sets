@@ -33,8 +33,8 @@ export function createWorkerObserver(
       runnerGroup,
       ...lifecycle,
     });
-  // What each held lease has not logged yet: a pass that finds nothing to do is logged at debug level only.
-  const intervals = new Map<string, { waiting: LifecycleFields[]; told: boolean }>();
+  // What each held lease has not logged yet: a short pass that finds nothing to do is logged at debug level only.
+  const intervals = new Map<string, LeaseInterval>();
 
   return {
     projectionStatusObserved: observeProjectionStatus,
@@ -65,15 +65,17 @@ export function createWorkerObserver(
       if (!lifecycle || !isIdentity(workerKind) || (runnerGroup !== undefined && !isIdentity(runnerGroup))) {
         return;
       }
-      if (event.phase === "acquired") intervals.set(event.leaseIntervalId, { waiting: [], told: false });
+      if (event.phase === "acquired")
+        intervals.set(event.leaseIntervalId, { waiting: [], told: false, passStartedMs: 0 });
       const interval = intervals.get(event.leaseIntervalId);
       if (!interval) {
         logLifecycle("info", lifecycle);
         return;
       }
       if (["lost", "released", "release-failed"].includes(event.phase)) intervals.delete(event.leaseIntervalId);
+      if (event.phase === "pass-start") interval.passStartedMs = event.elapsedMs;
       interval.waiting.push(lifecycle);
-      const level = lifecycleLevel(event, interval.told);
+      const level = lifecycleLevel(event, interval);
       if (level) {
         interval.told ||= level === "info";
         for (const waiting of interval.waiting.splice(0)) logLifecycle(level, waiting);
@@ -117,16 +119,24 @@ export function observeProjectionPasses(
 }
 
 type LifecycleFields = Readonly<Record<string, unknown>>;
+type LeaseInterval = { waiting: LifecycleFields[]; told: boolean; passStartedMs: number };
+
+/** A pass that takes this long is logged, also when it finds nothing to do. */
+const LONG_PASS_MS = 5_000;
 
 /** The level for what a lease has not logged up to this event, or nothing while its pass can still go either way. */
-function lifecycleLevel(event: WorkerHolderLifecycleEvent, told: boolean): "debug" | "info" | undefined {
+function lifecycleLevel(event: WorkerHolderLifecycleEvent, interval: LeaseInterval): "debug" | "info" | undefined {
   switch (event.phase) {
     case "run-end":
       return event.outcome === "success" ? undefined : "info";
     case "pass-end":
-      return event.outcome === "success" && event.processed === 0 ? "debug" : "info";
+      return event.outcome === "success" &&
+        event.processed === 0 &&
+        event.elapsedMs - interval.passStartedMs < LONG_PASS_MS
+        ? "debug"
+        : "info";
     case "released":
-      return told ? "info" : "debug";
+      return interval.told ? "info" : "debug";
     case "lost":
     case "release-failed":
       return "info";
