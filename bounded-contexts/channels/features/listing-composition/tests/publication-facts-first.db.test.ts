@@ -209,8 +209,8 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await onSale("one");
     await list("two", { published: false });
     await settle();
-    const pass = workerPass();
-    await pass();
+    const passes = workerPasses();
+    await passes();
 
     // The import never pauses, and the group that writes Catalog's facts never gets to it.
     await importCard("before");
@@ -223,7 +223,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     const waits: (string | null)[] = [];
     for (let index = 0; index < 4; index += 1) {
       await importCard(`during-${index}`);
-      waits.push(await pass());
+      waits.push(await passes());
     }
 
     expect(await queued("two")).toEqual({ kind: "publish", quantity: 10 });
@@ -236,12 +236,12 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await saveSettings();
     await settle();
     await list("new");
-    const pass = workerPass();
+    const passes = workerPasses();
     // Catalog's events of the card come before anybody is known to list it.
     await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
     await importCard("after");
     await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
-    expect(await pass()).not.toBeNull();
+    expect(await passes()).not.toBeNull();
 
     await drain(facts);
     await drain(reaction);
@@ -257,7 +257,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
     await pools.channels.query("DELETE FROM event_subscription_applications WHERE stream_id='catalog.item-card-new'");
     await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
-    expect(await workerPass()()).not.toBeNull();
+    expect(await workerPasses()()).not.toBeNull();
 
     await drain(facts);
     await drain(reaction);
@@ -303,7 +303,7 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     });
     await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
 
-    expect(await workerPass()()).toBeNull();
+    expect(await workerPasses()()).toBeNull();
     expect(await wanted("again")).toMatchObject({ price: { amountMinor: 2_000 } });
     expect(await wanted("one")).toMatchObject({ price: { amountMinor: 2_500 } });
 
@@ -318,13 +318,12 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await drain(reaction.filter((runner) => runner.sourceContextName === "catalog"));
     await drain(facts.filter((runner) => runner.sourceContextName !== "catalog"));
 
-    // As when the wait of one source no longer holds the others.
     await append("inventory", "inventory.item-item-one", "inventory.item.adjusted", {
       itemId: "item-one",
       quantityDelta: -1,
     });
     await drain(facts.filter((runner) => runner.sourceContextName === "inventory"));
-    await drain(reaction.filter((runner) => ["inventory", "channels"].includes(runner.sourceContextName)));
+    expect(await workerPasses()()).not.toBeNull();
     expect(await composed("new")).toEqual([]);
     expect(await queued("new")).toBeNull();
     expect(await queued("one")).toMatchObject({ quantity: 9 });
@@ -473,14 +472,13 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     await retry(facts, "catalog", "catalog.item-card-new");
     await retry(reaction, "marketplace", "marketplace.listing-new");
   }
-  /**
-   * Every other source of the group goes on, as it will once a wait or a stopped stream of one source no longer holds
-   * the others. The worker of today stops at the first of them, so this runs the sources themselves.
-   */
+  /** The worker goes on with the other sources, and past a stopped stream. */
   async function goOnWithoutTheCreation() {
     const stopped = (await stoppedStreams()).length > 0;
     await drain(facts.filter((runner) => stopped || runner.sourceContextName !== "catalog"));
-    await drain(reaction.filter((runner) => stopped || ["inventory", "channels"].includes(runner.sourceContextName)));
+    const wait = await workerPasses()();
+    if (stopped) expect(wait).toBeNull();
+    else expect(wait).not.toBeNull();
   }
   async function connectTcgplayer(connectionId: string, quantity: number, priceAmountMinor: number) {
     await connect(connectionId, "account", "tcgplayer");
@@ -576,8 +574,8 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
       );
   }
 
-  /** One pass of the reaction as the worker runs it. Answers what it waits for, or null. */
-  function workerPass(): () => Promise<string | null> {
+  /** Passes of the reaction as the worker runs it, until nothing else is left. Answers what it waits for, or null. */
+  function workerPasses(): () => Promise<string | null> {
     const groups = (channelsModule.projectionGroups ?? []).filter((group) => group.projectionName === REACTION);
     const [group] = resolveModuleProjectionGroups(
       [
@@ -599,7 +597,8 @@ describeDb("the desired-state reaction and the groups that write its facts", () 
     const worker = createProjectionGroupWorkerRunner(group!);
     return async () => {
       try {
-        await worker.runOnce();
+        // A pass that applied another source's changes does not say that it met a wait.
+        while ((await worker.runOnce()).processed > 0);
         return null;
       } catch (error) {
         const held = projectionDependencyWaitEventId(error);
