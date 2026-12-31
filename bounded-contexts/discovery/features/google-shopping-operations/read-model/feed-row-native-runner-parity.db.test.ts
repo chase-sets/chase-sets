@@ -638,6 +638,33 @@ it.skipIf(!config)(
         expect(await probe({ retry: "catalog.item-none" })).toBe("already resolved");
         expect(await feedRows(native)).toEqual(await feedRows(inc));
         console.info("f: a builder throw quarantines the same stream with the same deferral");
+
+        // A card that nobody sells writes nothing, also between the facts of one that has
+        // listings, which keep every reason and time in the sync requests.
+        const kinds = ["field-value-set", "field-value-set", "image-fallback-set", "published"];
+        await item("item_new", "created", { itemId: "item_new" });
+        for (const kind of kinds) await item("item_new", kind);
+        for (const kind of kinds) await item("item_a", kind);
+        for (const kind of kinds) await item("item_new", kind);
+        expect(await probe({ checkpoint: head, processed: 13 })).toBe("matched");
+        await ts();
+        await parity();
+
+        // A cascade that an earlier pass began is ended, also where the card has no
+        // listing left and other facts of the card follow in the page.
+        const begun = await item("item_new", "metadata-revised");
+        await item("item_new", "field-value-set");
+        for (const db of [native, inc])
+          await db.query(
+            "INSERT INTO event_projection_cascade_progress(projection_key,event_id,cascade_ordinal,cursor_id,completed,updated_at) VALUES ($1,$2,0,'gone',false,now())",
+            [key, begun.eventId],
+          );
+        expect(await probe({ checkpoint: head, processed: 2 })).toBe("matched");
+        await ts();
+        await parity();
+        expect(await cursors(native)).toEqual([]);
+        expect(await cursors(inc)).toEqual([]);
+        console.info("g: cards with and without listings in one page, and a cascade that an earlier pass began");
       });
     } finally {
       await closeMultiContextTestPools(pools);
