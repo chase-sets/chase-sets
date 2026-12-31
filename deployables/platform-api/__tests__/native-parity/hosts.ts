@@ -15,7 +15,7 @@ import type { RealtimeStreamLimiter } from "@chase-sets/platform-runtime/realtim
 import { createRuntimeLifecycleRegistry } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
-import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
+import { closePlatformApiPools, createPlatformApiRuntimePools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
 
@@ -70,12 +70,13 @@ export type Admission = NonNullable<
 
 /** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
 export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: Admission) {
-  const pools = createPlatformApiPools({
+  const runtimePools = createPlatformApiRuntimePools({
     runtimeProfile: "public",
     sharedDatabaseUrl: null,
     contextDatabaseUrls: urls,
     port: 6182,
   });
+  const { pendingRegistrationLocks, pendingRegistrationLockRefusal: _, ...pools } = runtimePools;
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
   const processorGateway = createFakePaymentProcessorGateway();
   const delivery = { baseUrl: photos, allowLocal: false };
@@ -93,6 +94,7 @@ export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: 
       searchEmbeddingConfig,
       socialLoginProviders: [createGoogleSocialLoginProvider(google)],
       registrationAdmission,
+      pendingRegistrationLocks: pendingRegistrationLocks ?? undefined,
     },
   });
   // As the worker does, a tail without an event for the group is saved at once. What only the native
@@ -109,7 +111,7 @@ export function composeTypeScriptApi(urls: ContextUrls, registrationAdmission?: 
   // Who watched a job has left a listener on a connection of the pools.
   const close = async () => {
     await runtimeLifecycle.stopAll();
-    await closePlatformApiPools(pools);
+    await closePlatformApiPools(runtimePools);
   };
   return { pools, runtime, sync, close };
 }
