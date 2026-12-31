@@ -502,6 +502,38 @@ export async function transitionPostageOperation(
   return result.rows[0] ?? null;
 }
 
+/**
+ * Closes an operation whose request failed before it asked the carrier. While the row is reserved nobody has asked,
+ * whoever holds its claim, and that holder can't go on once it is closed. An invoking row is closed only under the
+ * claim of the request that knows it never asked. Null when neither fits: then someone else may be asking.
+ */
+export async function closeUnaskedPostageOperation(
+  db: PgQueryable,
+  input: Readonly<{
+    operation: PostageOperationAuthority;
+    claim: ClaimedPostageOperation | null;
+    closedReason: string;
+    completedAt: string;
+  }>,
+) {
+  const result = await db.query<PostageOperationAuthority>(
+    `UPDATE fulfillment_postage_label_operations
+     SET status = 'failed-safe', provider_invoked = false, closed_reason = $3, completed_at = $4, updated_at = $4
+     WHERE operation_id = $1 AND tenant_id = $2
+       AND (status = 'reserved' OR (status = 'invoking' AND claim_token = $5 AND lifecycle_generation = $6))
+     RETURNING ${operationColumns}`,
+    [
+      input.operation.operation_id,
+      input.operation.tenant_id,
+      input.closedReason,
+      input.completedAt,
+      input.claim?.claim_token ?? null,
+      input.claim?.lifecycle_generation ?? null,
+    ],
+  );
+  return result.rows[0] ?? null;
+}
+
 export async function recordPostageVoidOperationTerminal(
   db: PgQueryable,
   input: Readonly<{

@@ -387,19 +387,23 @@ describeDb("A shipment whose payment is disputed", () => {
       return real(...args);
     }) as never);
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let answer = "";
     try {
-      await expect(
-        services.purchaseUspsLabel({ ...seller, ...parcel, mutationAttemptId: randomUUID() }, context),
-      ).rejects.toThrow("was closed before it reached the carrier");
-      expect(logged).toHaveBeenCalledOnce();
+      await services
+        .purchaseUspsLabel({ ...seller, ...parcel, mutationAttemptId: randomUUID() }, context)
+        .catch((error: Error) => (answer = error.message));
     } finally {
       spy.mockRestore();
       logged.mockRestore();
     }
     expect(looks).toBe(2);
+    // The scheduled reconciliation finds nothing to buy later.
+    for (const locator of await services.listStalePostageOperationLocators({ staleBefore: "2999-01-01T00:00:00.000Z" }))
+      await services.reconcilePostageOperationLocator(locator);
+    expect(purchaseUspsLabel).not.toHaveBeenCalled();
+    expect(answer).toContain("was closed before it reached the carrier");
     const rows = await pool.query("SELECT status, closed_reason FROM fulfillment_postage_label_operations");
     expect(rows.rows).toEqual([{ status: "failed-safe", closed_reason: "failed-before-carrier" }]);
-    expect(purchaseUspsLabel).not.toHaveBeenCalled();
   });
 
   it("is not held by an inquiry, by another order's dispute, or after it shipped", async () => {
