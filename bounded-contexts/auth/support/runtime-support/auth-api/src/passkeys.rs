@@ -2,7 +2,7 @@
 
 use crate::{
     changes::{Ended, late},
-    providers::Providers,
+    providers::{self, Providers},
 };
 use chase_sets_api_mounts::{
     Failed,
@@ -40,6 +40,19 @@ const LINKS: &str = "SELECT social_login_links AS links, \
         (SELECT proven_at FROM auth_first_contact_proofs \
             WHERE user_id = $1 AND ended_earlier) AS proven \
     FROM auth_identity_users WHERE user_id = $1";
+
+/// Whether a login with another company lets them in no more, since they have proved an address or a number.
+pub async fn is_ended(
+    db: &Pool,
+    user: &str,
+    provider: &str,
+    subject: &str,
+) -> Result<bool, Failed> {
+    let rows = rows::all(db, LINKS, &[Bind::Text(user)]).await?;
+    let row = rows.first();
+    let of = row.and_then(|row| Some((&row["links"], row["proven"].as_str()?)));
+    Ok(of.is_some_and(|(links, proven)| providers::is_ended(links, provider, subject, proven)))
+}
 
 /// `listOwnPasskeys`: with how they can sign in without any one of them. The one passkey that is
 /// their only way in cannot be removed.

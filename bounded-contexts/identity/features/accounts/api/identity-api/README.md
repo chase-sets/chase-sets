@@ -328,7 +328,10 @@ Auth keeps of it.
    the links stored since the last time, in one transaction. Whoever does the same waits up to 2 seconds. To know
    which links there are it waits for those who are storing events, and lets everybody go on before it stores
    anything. These events are in no answer of Auth, as in the TypeScript.
-5. A login is named by a hash in all of it. What the company calls it is in no failure and in none of these events.
+   Whoever links a login to themselves has that, the claim of the login and that such logins let them in stored in one
+   transaction. What is so already is not stored again. Where the login is somebody else's, or in dispute, nothing is
+   stored and Auth is told which.
+5. A login is named by a hash in all of it, but for the one event that says what a person linked. What the company calls it is in no failure and in no other event.
 6. The hash of a link to an invitation is one event. It is stored while the invitation is pending and lasts, and only
    where the link ends no later than the invitation. Whether what somebody was sent is that of the last link is read
    from the invitation's own stream, and nothing is stored for it.

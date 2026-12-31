@@ -50,6 +50,14 @@ impl Providers {
     }
 }
 
+/// `isEndedSocialLogin`, of the logins linked to somebody who has proved an address or a number: whether this one is
+/// from before that, and lets them in no more.
+pub fn is_ended(links: &Value, provider: &str, subject: &str, proven: &str) -> bool {
+    let login = json!({ "providerName": provider, "providerSubject": subject });
+    let links = links.as_array().map_or(&[][..], Vec::as_slice);
+    !is_after(links, &login, proven)
+}
+
 /// Whether a login was linked after a moment, by the first link to it. Both times are written as
 /// `toISOString` writes them, whose order is that of their texts. A login without such a time counts
 /// as one from before.
@@ -146,6 +154,21 @@ mod tests {
                 links.as_array().unwrap().len()
             );
         }
+    }
+
+    #[test]
+    fn a_login_nobody_linked_since_is_ended() {
+        let proven = "2026-12-02T00:00:00.500Z";
+        let link = |at: &str| json!([{ "providerName": "google", "providerSubject": "1", "linkedAt": at }]);
+        let ended = |links: Value| is_ended(&links, "google", "1", proven);
+        assert!(!ended(link("2026-12-02T00:00:00.501Z")));
+        for links in [link(proven), json!([]), json!(null), json!({})] {
+            assert!(ended(links));
+        }
+        let later = link("2026-12-03T00:00:00.000Z");
+        assert!(
+            is_ended(&later, "facebook", "1", proven) && is_ended(&later, "google", "2", proven)
+        );
     }
 
     #[test]

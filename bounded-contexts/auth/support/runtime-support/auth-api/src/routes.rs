@@ -8,7 +8,8 @@ use crate::{
     admission,
     attempts::{Attempts, Surface, Try},
     changes::{self, Changes, Command, Ended, Refused},
-    choosing, claiming, current,
+    choosing, claiming, companies, current,
+    destinations::Site,
     guests::{self, Guests},
     invitations::{self, Invitations},
     links::Links,
@@ -25,6 +26,7 @@ use crate::{
     secrets::Passwords,
     sessions,
     sites::{self, Sites},
+    social::{self, Social},
     starting::{self, Lifetimes},
 };
 use chase_sets_api_mounts::{
@@ -76,6 +78,13 @@ pub const INVITED: &str = "/api/auth/invitations/acceptance-link/request";
 pub const ACCEPT: &str = "/api/auth/invitations/accept";
 pub const ACCEPTED: &str = "/api/auth/invitations/acceptance-status";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
+/// The two of the admin site, the one that starts there and the one that its next pages have.
+pub const COMPANY_STAFF: &str = "/api/auth/admin/social/google/start";
+pub const COMPANY_PILOT: &str = "/api/auth/admin/pilot/social/google/start";
+pub const COMPANY: &str = "/api/auth/social/{provider}/start";
+pub const COMPANY_BACK: &str = "/api/auth/social/{provider}/callback";
+/// Whose `GET` stores something.
+pub const COMPANIES: [&str; 4] = [COMPANY_STAFF, COMPANY_PILOT, COMPANY, COMPANY_BACK];
 pub const REGISTER: &str = "/api/auth/register";
 pub const CONSENT: &str = "/api/auth/registration-consent";
 
@@ -143,6 +152,20 @@ const fn open(path: &'static str, waits: Waits) -> Rule {
     }
 }
 
+/// For a browser on its way to another company or back from it. Whoever is somebody may link a login to themselves.
+const fn company(path: &'static str) -> Rule {
+    Rule {
+        method: Method::GET,
+        path,
+        access: Access::Optional,
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: None,
+        },
+        waits: Waits::All,
+    }
+}
+
 /// For somebody who has yet to show who they are, or whom their own sign-in lets in no more. Whoever is somebody
 /// already is named by the event.
 const fn proof(path: &'static str) -> Rule {
@@ -202,7 +225,12 @@ pub const SETTINGS: &[Setting] = &[
     optional(admission::MODE),
     optional(admission::SCREEN),
     optional(admission::MORE_DOMAINS),
+    optional(starting::COMPANY_LIFETIME),
     optional(starting::GUEST_LIFETIME),
+    companies::SECRETS[0],
+    companies::SECRETS[1],
+    companies::SECRETS[2],
+    optional(social::WORKSPACES),
     // Without it no guest could become somebody, so the host does not start.
     Setting {
         name: guests::SECRET,
@@ -410,6 +438,10 @@ pub static CONTEXT: Context = Context {
             open(CURRENT_STAFF, WHO),
             open(PROVIDERS, Waits::All),
             open(CONSENT, Waits::All),
+            company(COMPANY_STAFF),
+            company(COMPANY_PILOT),
+            company(COMPANY),
+            company(COMPANY_BACK),
         ],
         relayed: &[],
         projections: PROJECTIONS,
@@ -435,6 +467,7 @@ struct Routes {
     invitations: Invitations,
     accepting: Accepting,
     guests: Guests,
+    social: Social,
     sites: Sites,
 }
 
@@ -460,6 +493,7 @@ impl Routes {
             invitations: Invitations::new(hosted),
             accepting: Accepting::new(hosted),
             guests: Guests::new(hosted),
+            social: Social::new(hosted),
             sites: Sites::of(hosted),
         }
     }
@@ -468,6 +502,11 @@ impl Routes {
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
+    }
+
+    /// What a browser comes back from another company with is kept, and then used up.
+    fn stores(&self, rule: &Rule) -> bool {
+        COMPANIES.contains(&rule.path)
     }
 
     fn answer_acting(
@@ -496,6 +535,9 @@ impl Routes {
                 return told.map(unkept);
             }
             SIGN_OUT => return self.sign_out(call, acting).await,
+            COMPANY_STAFF | COMPANY_PILOT | COMPANY | COMPANY_BACK => {
+                return answered(self.with_company(rule.path, call, acting).await);
+            }
             EXIT => return guests::exit(&self.db, &call).await,
             START | CONTACT | CLAIM | CLAIM_LINK | CLAIM_BY_TOKEN | CLAIM_BY_LINK
             | CLAIM_BY_PASSKEY => {
@@ -829,6 +871,42 @@ impl Routes {
                 claiming::by_passkey(&changes, lifetimes, identity, &guest, sent).await
             }
         }
+    }
+
+    /// Of a sign-in with the login of another company.
+    async fn with_company(
+        &self,
+        path: &str,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Ended> {
+        let context = match &call.caller {
+            Some(caller) => changes::context(caller, call.trace.clone()),
+            None => changes::nobody(call.trace.clone()),
+        };
+        let site = self.sites.public(&call);
+        let with = social::With {
+            reached: self.reached(&call, acting.as_ref()),
+            caller: call.caller.as_ref(),
+            since: acting.as_ref().and_then(|it| it.signed_in_at.as_deref()),
+            site: &site,
+            query: call.query.raw(),
+        };
+        let lifetimes = self.password.lifetimes;
+        let (provider, from) = match path {
+            COMPANY_STAFF => ("google", Some(Site::Web)),
+            COMPANY_PILOT => ("google", Some(Site::Pilot)),
+            _ => (call.params.get("provider"), None),
+        };
+        if path == COMPANY_BACK {
+            let changes = self.changes(&call, context);
+            return self
+                .social
+                .finish(&changes, lifetimes, with, provider)
+                .await;
+        }
+        let started = self.social.start(&self.db, lifetimes, with, provider, from);
+        Ok(started.await?)
     }
 
     /// Only a sign-in of their own shows that whoever has the number or the address set them up.

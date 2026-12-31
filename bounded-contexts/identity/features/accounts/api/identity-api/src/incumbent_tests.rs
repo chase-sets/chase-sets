@@ -396,6 +396,30 @@ fn the_typescript_is_the_one_this_follows() {
             0xe11d_40b3_ff38_c348,
         ),
         (
+            API,
+            "  app.post(\"/internal/auth/users/:id/social-login-link\", async (c) => {",
+            "\n  });\n",
+            0xe586_376a_a706_bd4f,
+        ),
+        (
+            OWNERSHIP,
+            "export function parseSocialLoginLinkBody(",
+            "\n}\n",
+            0x3526_b682_2116_a77b,
+        ),
+        (
+            OWNERSHIP,
+            "export async function linkSocialLogin(",
+            "\n}\n",
+            0xf592_2f0b_4688_c3bd,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"LinkSocialLogin\": {\n      requireCreatedUser",
+            "\n    }\n",
+            0x8701_2acf_c8e2_eaeb,
+        ),
+        (
             OWNERSHIP,
             "const SOCIAL_LOGIN_LINKED = ",
             "\nconst SIGNAL_USER_ID_LIMIT",

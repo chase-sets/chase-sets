@@ -14,6 +14,14 @@ pub fn response(answer: Answer) -> Response {
 
 /// The same, with what `body` makes of the text.
 pub fn response_of(answer: Answer, body: impl FnOnce(String) -> Body) -> Response {
+    if answer.is_empty() {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = answer.status;
+        for (name, value) in answer.headers {
+            response.headers_mut().append(name, value);
+        }
+        return response;
+    }
     let text = js::stringify(&answer.body);
     drop(answer.body);
     let mut response = Response::new(body(text));

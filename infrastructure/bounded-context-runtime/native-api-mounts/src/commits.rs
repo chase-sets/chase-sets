@@ -50,6 +50,13 @@ impl Commits {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = all;
     }
 
+    /// How far one context has to be read to have read of all this.
+    pub fn position(&self, context: &str) -> Option<i64> {
+        let commits = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let of = commits.iter().filter(|commit| commit.context == context);
+        of.map(|commit| commit.position).max()
+    }
+
     /// The answer's headers. None for a request that stored nothing. They go on an error answer
     /// too, since what it committed first has happened.
     pub fn headers(&self) -> Vec<(&'static str, String)> {
@@ -137,6 +144,17 @@ mod tests {
     #[test]
     fn a_request_that_stored_nothing_says_nothing() {
         assert!(Commits::default().headers().is_empty());
+    }
+
+    #[test]
+    fn a_context_is_read_as_far_as_its_last_event() {
+        let commits = Commits::default();
+        assert_eq!(commits.position("a"), None);
+        for (context, position) in [("a", 7), ("b", 9), ("a", 8)] {
+            commits.record(context, &[stored(position, format!("evt_{position}"))]);
+        }
+        let read = ["a", "b", "c"].map(|context| commits.position(context));
+        assert_eq!(read, [Some(8), Some(9), None]);
     }
 
     /// The expected receipt is `encodeCommitReceipt`'s for the same sources.

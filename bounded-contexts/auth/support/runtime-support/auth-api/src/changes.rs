@@ -8,7 +8,10 @@
 //! stored together with that, and the grants are closed after it.
 
 use crate::{NAME, choosing, starting};
-use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
+use chase_sets_api_mounts::{
+    Answer, Caller, Commits, Failed,
+    rows::{self, Bind},
+};
 use chase_sets_auth_request_actor::OwnSession;
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, Trace, Type,
@@ -261,6 +264,12 @@ pub struct Evidence<'a> {
 }
 
 impl Evidence<'_> {
+    /// `isEndedByFirstProof`, before anything is stored elsewhere. Whoever stores a sign-in asks again.
+    pub async fn has_ended(self, db: &Pool) -> Result<bool, Failed> {
+        let of = [Bind::Text(self.user), Bind::Maybe(self.since)];
+        Ok(!rows::all(db, PROVEN_SINCE, &of).await?.is_empty())
+    }
+
     /// `requireStandingEvidence`, in the transaction that writes what rests on it.
     pub async fn stands(self, session: &mut Session) -> Result<(), Ended> {
         hold_all(session, self.user).await?;

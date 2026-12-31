@@ -8,7 +8,7 @@
 /// What Auth asks for before it ends what an agent may do for somebody: `delegationTransaction`.
 pub use crate::closing::{begin, close, delegation, drive};
 use crate::{
-    accepting,
+    NAME, accepting,
     commands::{Commands, Ended, Told, refused},
     guests, logins,
     owners::{self, Invitation, Owner, PROVABLE, User, event},
@@ -17,7 +17,7 @@ use crate::{
 };
 pub use crate::{
     accepting::{Attempt, Authority, Person, fingerprint},
-    logins::Owner as LoginOwner,
+    logins::{IN_DISPUTE, Login, Owner as LoginOwner},
     owners::Contact,
     registering::{Named, Registered},
     registration_consent::{Agreed, Keys},
@@ -97,6 +97,29 @@ impl<'a> ForAuth<'a> {
         let Commands { db, context, .. } = &self.commands;
         let owner = logins::owner(db, context, provider, subject).await;
         owner.map_err(undone)
+    }
+
+    /// `linkSocialLogin` of the caller: that a login with another company is theirs. An answer says that it is somebody
+    /// else's, or in dispute, or that there is no such person.
+    pub async fn link_login(
+        &self,
+        user: &str,
+        login: Login<'_>,
+    ) -> Result<Result<(), Answer>, Failed> {
+        let Commands {
+            db,
+            context,
+            commits,
+            ..
+        } = &self.commands;
+        match logins::link_to(db, context, user, login).await {
+            Ok(stored) => {
+                commits.record(NAME, &stored);
+                Ok(Ok(()))
+            }
+            Err(Ended::Told(answer)) => Ok(Err(answer)),
+            Err(Ended::Failed(failed)) => Err(failed),
+        }
     }
 
     /// `issueInvitationAcceptanceTokenForAuth`: that a link holds what has this `hash`, until then, in milliseconds.

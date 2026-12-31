@@ -202,8 +202,6 @@ pub async fn wait(
 /// one and has an answer of its own where that is behind. It waits as long as `waitForProjectionFreshness` where nobody
 /// says otherwise. A checkpoint that cannot be read is behind.
 pub async fn has_caught_up(db: &Pool, headers: &HeaderMap, of: &Subscription) -> bool {
-    const TIMEOUT: Duration = Duration::from_millis(2_500);
-    const POLL: Duration = Duration::from_millis(75);
     let receipt = crate::text_of(headers, READ_AFTER_WRITE);
     let sources = receipt.and_then(|text| sources(&text, now_ms()));
     let mut wanted = sources.unwrap_or_default();
@@ -211,13 +209,34 @@ pub async fn has_caught_up(db: &Pool, headers: &HeaderMap, of: &Subscription) ->
     if wanted.is_empty() {
         return true;
     }
+    let has_read = |statuses: &Statuses| {
+        let status = statuses.of(of.checkpoint);
+        wanted.iter().all(|one| status.has_reached(&one.position))
+    };
+    in_time(db, &[of.checkpoint], has_read).await
+}
+
+/// The same of all these checkpoints, each of which has to reach one position: for a page that comes next and
+/// reads what was just stored.
+pub async fn have_reached(db: &Pool, checkpoints: &[&str], position: i64) -> bool {
+    let position = position.to_string();
+    let have_read = |statuses: &Statuses| {
+        let mut each = checkpoints.iter();
+        each.all(|one| statuses.of(one).has_reached(&position))
+    };
+    in_time(db, checkpoints, have_read).await
+}
+
+/// `waitForProjectionFreshness` where nobody says how long.
+async fn in_time(db: &Pool, checkpoints: &[&str], is_so: impl Fn(&Statuses) -> bool) -> bool {
+    const TIMEOUT: Duration = Duration::from_millis(2_500);
+    const POLL: Duration = Duration::from_millis(75);
     let started = Instant::now();
     loop {
-        let Ok(statuses) = read(db, &[of.checkpoint]).await else {
+        let Ok(statuses) = read(db, checkpoints).await else {
             return false;
         };
-        let status = statuses.of(of.checkpoint);
-        if wanted.iter().all(|one| status.has_reached(&one.position)) {
+        if is_so(&statuses) {
             return true;
         }
         let left = TIMEOUT.saturating_sub(started.elapsed());

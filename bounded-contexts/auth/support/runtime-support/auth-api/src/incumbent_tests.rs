@@ -4,9 +4,9 @@
 
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, attempts, changes, choosing, claiming,
-    guests, invitations, links, passkey_making, passkey_removal, passkey_sign_in, passkeys,
-    password_change, passwords, phone_codes, providers, reached, registering, requests, routes,
-    sessions, starting, strength,
+    companies, guests, invitations, links, passkey_making, passkey_removal, passkey_sign_in,
+    passkeys, password_change, passwords, phone_codes, providers, reached, registering, requests,
+    routes, sessions, social, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -95,6 +95,10 @@ const REGISTRATION: &str = include_str!("../../../api-support/register-routes.ts
 const CONSENT: &str = include_str!("../../../api-support/registration-consent-routes.ts");
 const SESSION_API: &str = include_str!("../../../api-support/session-routes.ts");
 const SOCIAL: &str = include_str!("../../../api-support/social-login-routes.ts");
+const SOCIAL_CAUGHT_UP: &str = include_str!("../../social-sign-in-projection-freshness.ts");
+const REDIRECTS: &str = include_str!("../../../auth-support/http.ts");
+const COOKIE_NAMES: &str = include_str!("../../../request-support/cookies.ts");
+const COOKIES: &str = include_str!("../../../../../../contracts/http/cookies.ts");
 const GATES: &str = include_str!("../../../api-support/registration-gates.ts");
 const NO_PHONE: &str = include_str!("../../../api-support/phone-code-errors.ts");
 const INTENTS: &str = include_str!(
@@ -608,6 +612,96 @@ fn the_typescript_is_the_one_this_follows() {
             "export function currentAuthSessionIdOf(",
             "\n}\n",
             0xb290_6b68_ee04_a128,
+        ),
+        (
+            SOCIAL,
+            "const SOCIAL_LOGIN_SIGN_IN_FALLBACK_PATH = ",
+            "",
+            0xebe7_2e14_c782_8719,
+        ),
+        (
+            PROVIDERS,
+            "function requireText(",
+            "",
+            0x968f_8131_d915_488d,
+        ),
+        (
+            CONFIG,
+            "  const adminGoogleWorkspaceSsoDomains = ",
+            ";\n",
+            0xbcf0_d086_480e_1593,
+        ),
+        (
+            CONFIG,
+            "  if (adminGoogleWorkspaceSsoDomains.length > 0 && ",
+            "\n  }\n",
+            0xc260_dc01_abd0_78ce,
+        ),
+        (
+            CONFIG,
+            "    socialLoginStateTtlMs: getBoundedDurationEnv(",
+            "\n    }),\n",
+            0xbb1e_5068_5bed_310d,
+        ),
+        (
+            SETTINGS,
+            "export function getOptionalCsvEnv(",
+            "\n}\n",
+            0xcf34_b54e_97ae_90d6,
+        ),
+        (
+            STORE,
+            "export async function insertSocialLoginState(",
+            "\n}\n",
+            0xc1e0_9eea_1d9b_57e8,
+        ),
+        (
+            STORE,
+            "export async function consumeSocialLoginState(",
+            "\n}\n",
+            0x8a2b_168b_7f1b_dd76,
+        ),
+        (
+            STORE,
+            "export async function isEndedByFirstProof(",
+            "\n}\n",
+            0xc5e5_d178_c6c2_5466,
+        ),
+        (
+            STORE,
+            "export async function readSignInClock(",
+            "\n}\n",
+            0x2ebe_06da_aad4_7113,
+        ),
+        (
+            STORE,
+            "export function evidenceOf(",
+            "\n}\n",
+            0x1425_7e91_2e1c_a867,
+        ),
+        (
+            SOCIAL_CAUGHT_UP,
+            "export const SOCIAL_SIGN_IN_PROJECTIONS = ",
+            "",
+            0xa98b_ddb0_9bb2_80d0,
+        ),
+        (
+            REDIRECTS,
+            "export function createRedirectResponse(",
+            "\n}\n",
+            0x6544_7f02_971c_1f3e,
+        ),
+        (
+            REDIRECTS,
+            "function maxAgeSecondsFromExpiry(",
+            "\n}\n",
+            0xdc7d_0bb3_b335_6d2f,
+        ),
+        (
+            COOKIES,
+            "export function serializeCookie(",
+            "\n}\n",
+            0x296f_9ac2_7661_1d83,
         ),
         (
             SOCIAL,
@@ -1676,14 +1770,6 @@ fn the_typescript_is_the_one_this_follows() {
 
 const BASE: &str = "/api/auth";
 
-/// Between services, or a step of a sign-in that writes, sets a cookie or takes a secret.
-const LEFT: [&str; 4] = [
-    "/api/auth/admin/pilot/social/google/start",
-    "/api/auth/admin/social/google/start",
-    "/api/auth/social/{provider}/callback",
-    "/api/auth/social/{provider}/start",
-];
-
 /// A write that has not been moved.
 const LEFT_WRITES: [&str; 1] = ["/api/auth/staging-persona-sign-in"];
 
@@ -1785,7 +1871,7 @@ fn rules(method: Method) -> impl Iterator<Item = &'static chase_sets_api_mounts:
 #[test]
 fn every_route_is_here_or_left_on_purpose() {
     for (method, verb, left) in [
-        (Method::GET, "get", &LEFT[..]),
+        (Method::GET, "get", &[][..]),
         (Method::POST, "post", &LEFT_WRITES[..]),
     ] {
         for path in left {
@@ -1920,6 +2006,8 @@ fn only_these_tables_are_read() {
         "identity_account_selection_tokens",
         // Two of Identity's own, for the grants of agents.
         "identity_agent_grant_revocation_work",
+        // A reason, and no table.
+        "identity_conflict",
         "identity_linked_platform_authorizations",
         "identity_auth_challenges",
         "identity_guest_checkout_claim_tokens",
@@ -1931,6 +2019,7 @@ fn only_these_tables_are_read() {
         "identity_phone_code_tokens",
         "identity_session_tokens",
         "identity_sessions",
+        "identity_social_login_states",
         "identity_ucp_oauth_authorization_codes",
     ];
     assert_eq!(names, BTreeSet::from(read));
@@ -2033,9 +2122,25 @@ fn the_providers_are_those_the_host_knows() {
     let made = made.skip(1);
     let made: Vec<&str> = made.map(|rest| rest.split('"').next().unwrap()).collect();
     assert_eq!(made, providers::KNOWN.map(|(name, _)| name));
-    for (name, setting) in providers::KNOWN {
-        let read = format!("  const {name}SocialLoginClientId = getOptionalEnv(\"{setting}\");");
-        assert_eq!(CONFIG.matches(&read).count(), 1, "{name}");
+    for ((name, setting), secret) in providers::KNOWN.iter().zip(companies::SECRETS) {
+        for (of, setting) in [("Id", setting), ("Secret", &secret.name)] {
+            let read =
+                format!("  const {name}SocialLoginClient{of} = getOptionalEnv(\"{setting}\");");
+            assert_eq!(CONFIG.matches(&read).count(), 1, "{name}");
+        }
+        assert!(!secret.is_needed);
+    }
+    // Only a test names a stand-in for them.
+    assert_eq!(companies::SECRETS[2].name, companies::STAND_IN);
+    assert!(!CONFIG.contains(companies::STAND_IN) && !HOST.contains(companies::STAND_IN));
+    let set = format!("getOptionalCsvEnv(\"{}\")", social::WORKSPACES);
+    assert_eq!(CONFIG.matches(&set).count(), 1);
+    for (is, name) in [
+        ("SESSION", social::SESSION),
+        ("ACCOUNT_SELECTION", social::SELECTION),
+    ] {
+        let named = format!("AUTH_{is}_COOKIE_NAME = \"{name}\"");
+        assert_eq!(COOKIE_NAMES.matches(&named).count(), 1);
     }
 }
 
@@ -2303,6 +2408,22 @@ fn a_caller_reads_the_same_words() {
             "support.apiSupport.socialLoginRoutes.user.unavailable",
             passwords::UNAVAILABLE,
         ),
+        (
+            "support.apiSupport.socialLoginRoutes.provider.not.configured",
+            social::NOT_SET_UP,
+        ),
+        (
+            "support.apiSupport.socialLoginRoutes.admin.workspace.not.configured",
+            social::NO_WORKSPACE,
+        ),
+        (
+            "support.apiSupport.socialLoginRoutes.unsupported.provider",
+            social::UNSUPPORTED,
+        ),
+        (
+            "support.apiSupport.socialLoginRoutes.unsupported.admin.provider",
+            social::ONLY_GOOGLE,
+        ),
         ("support.apiSupport.support.signInEnded", starting::OVER),
         (
             "support.apiSupport.accountSelectionRoutes.account.selection.is.invalid.or.has",
@@ -2425,8 +2546,10 @@ fn nobody_reads_what_is_personal_without_being_known() {
         let is_open = open.iter().any(|(path, is_prefix)| {
             *path == rule.path || (*is_prefix && rule.path.starts_with(path))
         });
-        // Whoever shows who they are may be somebody already, and is then named by what is stored.
-        let access = match (is_open, rule.method == Method::POST) {
+        // Whoever shows who they are may be somebody already, and is then named by what is stored. So may a browser
+        // that another company sends back.
+        let shows = rule.method == Method::POST || routes::COMPANIES.contains(&rule.path);
+        let access = match (is_open, shows) {
             (true, false) => Access::Open,
             (true, true) => Access::Optional,
             (false, _) => Access::SignedIn,
@@ -2460,7 +2583,8 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::CLAIM_BY_LINK,
             routes::CLAIM_BY_PASSKEY,
         ];
-        assert_eq!(is_open, is_public.contains(&rule.path), "{}", rule.path);
+        let is_public = is_public.contains(&rule.path) || routes::COMPANIES.contains(&rule.path);
+        assert_eq!(is_open, is_public, "{}", rule.path);
     }
 }
 

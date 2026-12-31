@@ -1,10 +1,10 @@
 //! The pages of the admin site somebody can sign in for with the company's own login, and whom each is open to:
-//! `support/social-login-support/admin-destination.ts` and `legacy-admin-destination.ts`. Here a page is only read
-//! back from where the TypeScript kept it, and is checked as if somebody else had written it.
+//! `support/social-login-support/admin-destination.ts` and `legacy-admin-destination.ts`. A page that is read back
+//! from where it was kept is checked as if somebody else had written it.
 
 use chase_sets_api_mounts::coerce;
 use chase_sets_auth_request_actor::role_permissions;
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::Url;
 
 /// `PATH_VALIDATION_ORIGIN`. Nothing is ever asked of it.
@@ -51,7 +51,7 @@ const POLICIES: &[(&str, &[&str])] = &[
 
 /// The site a page is of. The last is the sign-in that the two others will replace.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Site {
+pub enum Site {
     Web,
     Pilot,
     Legacy,
@@ -223,6 +223,35 @@ pub struct Destination {
 }
 
 impl Destination {
+    /// `resolveAdminSocialDestination` and `resolveLegacyAdminSocialDestination`: the page somebody asks for, or the
+    /// start of the site where there is no such page.
+    pub fn asked(hint: Option<&str>, site: Site) -> Self {
+        let hinted = hint.and_then(|hint| Some((hint, within(hint)?)));
+        let (return_to, policy) = match (hinted, site) {
+            (hinted, Site::Legacy) => (hinted.map(|(hint, _)| hint.to_owned()), "legacy"),
+            (Some((hint, url)), site) => match known(hint, &url, site) {
+                Some((policy, page)) => (Some(page), policy),
+                None => (None, "root"),
+            },
+            (None, _) => (None, "root"),
+        };
+        Self {
+            return_to: return_to.unwrap_or_else(|| "/".into()),
+            site,
+            policy,
+        }
+    }
+
+    /// As it is kept until somebody comes back.
+    pub fn kept(&self) -> Value {
+        let surface = match self.site {
+            Site::Web => "web",
+            Site::Pilot => "pilot",
+            Site::Legacy => "legacy",
+        };
+        json!({ "returnTo": self.return_to, "policy": self.policy, "surface": surface })
+    }
+
     /// `readAdminSocialDestination`: none unless it says of the page what would be said of it now.
     pub fn read(kept: &Value) -> Option<Self> {
         let return_to = kept["returnTo"].as_str()?;
@@ -248,6 +277,10 @@ impl Destination {
     /// Whether the sign-in counts as one made for the admin site.
     pub fn is_workspace(&self) -> bool {
         self.site != Site::Legacy
+    }
+
+    pub fn is_pilot(&self) -> bool {
+        self.site == Site::Pilot
     }
 
     /// `canReachAdminSocialDestination`
@@ -283,7 +316,7 @@ fn of(
 }
 
 /// `getSafeSameSitePath`: the address of a path of this site.
-fn within(path: &str) -> Option<Url> {
+pub fn within(path: &str) -> Option<Url> {
     let is_plain = !path.contains(|it: char| it == '\\' || it.is_ascii_control());
     if !is_plain || !path.starts_with('/') || path.starts_with("//") {
         return None;
@@ -296,26 +329,33 @@ fn within(path: &str) -> Option<Url> {
 /// The policy that `resolveAdminSocialDestination` finds for a page, if it would lead there. What it does not
 /// know it leads to the start of the site, whose policy is `root`.
 fn found(return_to: &str, url: &Url, site: Site) -> Option<&'static str> {
-    let start = || (return_to == "/").then_some("root");
+    match known(return_to, url, site) {
+        Some((policy, page)) => (page == return_to).then_some(policy),
+        None => (return_to == "/").then_some("root"),
+    }
+}
+
+/// The policy of a page that there is, and its address as it is kept.
+fn known(return_to: &str, url: &Url, site: Site) -> Option<(&'static str, String)> {
     let path = url.path();
     let page = path.strip_suffix('/').unwrap_or(path);
     let is_split = has_escape(path, |byte| matches!(byte, b'/' | b'\\'));
     if is_split || (site == Site::Pilot && !is_landing(return_to, path, page)) {
-        return start();
+        return None;
     }
     let mut pages = PAGES.iter();
-    let known = pages
-        .find(|(pattern, _, only)| only.is_none_or(|only| only == site) && fits(pattern, page));
-    let Some((_, policy, _)) = known else {
-        return start();
-    };
+    let (_, policy, _) = pages
+        .find(|(pattern, _, only)| only.is_none_or(|only| only == site) && fits(pattern, page))?;
     let written = |mark: char, part: Option<&str>| match part {
         Some(part) if !part.is_empty() => format!("{mark}{part}"),
         _ => String::new(),
     };
     let [query, fragment] = [written('?', url.query()), written('#', url.fragment())];
-    let is_as_written = site == Site::Pilot || format!("{path}{query}{fragment}") == return_to;
-    is_as_written.then_some(policy)
+    let page = match site {
+        Site::Pilot => return_to.to_owned(),
+        _ => format!("{path}{query}{fragment}"),
+    };
+    Some((policy, page))
 }
 
 /// `isPilotLandingHint`
@@ -400,6 +440,45 @@ mod tests {
                 assert!(read(page, "insights", site).is_none(), "{site} {page}");
             }
         }
+    }
+
+    #[test]
+    fn a_page_that_is_asked_for_is_kept_as_it_is_read_back() {
+        let kept = |hint: Option<&str>, site: Site| {
+            let kept = Destination::asked(hint, site).kept();
+            let read = Destination::read(&kept).unwrap_or_else(|| panic!("{hint:?}"));
+            assert_eq!(read.kept(), kept, "{hint:?}");
+            ["returnTo", "policy", "surface"].map(|name| kept[name].as_str().unwrap().to_owned())
+        };
+        for (hint, site, told) in [
+            (
+                "/access/users/usr_1?a=b",
+                Web,
+                ["/access/users/usr_1?a=b", "security", "web"],
+            ),
+            // The new pages are kept as they were asked for, and the others as a browser would write them.
+            (
+                "/access/./users#x",
+                Web,
+                ["/access/users#x", "security", "web"],
+            ),
+            ("/access/./users", Pilot, ["/", "root", "pilot"]),
+            ("/access/users#x", Pilot, ["/", "root", "pilot"]),
+            ("/access/users?", Web, ["/access/users", "security", "web"]),
+            (
+                "/access/users?",
+                Pilot,
+                ["/access/users?", "security", "pilot"],
+            ),
+            ("/catalog/jobs/job_1/live", Pilot, ["/", "root", "pilot"]),
+            ("/nowhere", Web, ["/", "root", "web"]),
+            ("//elsewhere.test/access", Pilot, ["/", "root", "pilot"]),
+            ("/nowhere", Site::Legacy, ["/nowhere", "legacy", "legacy"]),
+            ("//elsewhere.test", Site::Legacy, ["/", "legacy", "legacy"]),
+        ] {
+            assert_eq!(kept(Some(hint), site), told, "{hint}");
+        }
+        assert_eq!(kept(None, Web), ["/", "root", "web"]);
     }
 
     #[test]

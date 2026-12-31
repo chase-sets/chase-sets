@@ -18,6 +18,7 @@ getrandom = "0.4"
 http = "1"
 icu_normalizer = "2"
 icu_properties = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 ring = "0.17"
 scrypt = { version = "0.12", default-features = false }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }

@@ -39,21 +39,22 @@ const IS_ACTIVE: &str =
     "SELECT 1 FROM auth_identity_accounts WHERE account_id = $1 AND status = 'active'";
 /// `insertAccountSelectionToken`
 const KEEP_CHOICE: &str = "INSERT INTO identity_account_selection_tokens \
-        (token_id, user_id, authentication_method, token_hash, expires_at, created_at) \
-    VALUES ($1, $2, $3, $4, $5::text::timestamptz, clock_timestamp())";
+        (token_id, user_id, authentication_method, token_hash, expires_at, admin_destination, created_at) \
+    VALUES ($1, $2, $3, $4, $5::text::timestamptz, $6::text::jsonb, clock_timestamp())";
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
 /// How long a sign-in lasts, and how long somebody may take to choose an account, to use a passkey, a code or
-/// a link, or to check out as a guest, in milliseconds.
+/// a link, to come back from another company, or to check out as a guest, in milliseconds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Lifetimes {
     session: i64,
     choice: i64,
     challenge: i64,
     link: i64,
+    company: i64,
     guest: i64,
 }
 
@@ -61,6 +62,7 @@ pub const SESSION_LIFETIME: &str = "AUTH_SESSION_TTL_MS";
 pub const CHOICE_LIFETIME: &str = "AUTH_ACCOUNT_SELECTION_TTL_MS";
 pub const CHALLENGE_LIFETIME: &str = "AUTH_CHALLENGE_TTL_MS";
 pub const LINK_LIFETIME: &str = "AUTH_MAGIC_LINK_TTL_MS";
+pub const COMPANY_LIFETIME: &str = "AUTH_SOCIAL_LOGIN_STATE_TTL_MS";
 pub const GUEST_LIFETIME: &str = "AUTH_GUEST_CHECKOUT_TTL_MS";
 
 impl Lifetimes {
@@ -80,6 +82,7 @@ impl Lifetimes {
             choice: bounded(CHOICE_LIFETIME, 10 * MINUTE, MINUTE, HOUR),
             challenge: bounded(CHALLENGE_LIFETIME, 10 * MINUTE, MINUTE, 30 * MINUTE),
             link: bounded(LINK_LIFETIME, 15 * MINUTE, 5 * MINUTE, HOUR),
+            company: bounded(COMPANY_LIFETIME, 10 * MINUTE, MINUTE, HOUR),
             guest: bounded(GUEST_LIFETIME, DAY, HOUR, 30 * DAY),
         }
     }
@@ -90,6 +93,11 @@ impl Lifetimes {
 
     pub fn link_ends(self) -> Result<String, Failed> {
         after(self.link)
+    }
+
+    /// Of what somebody comes back with from another company.
+    pub fn company_ends(self) -> Result<String, Failed> {
+        after(self.company)
     }
 
     /// Of the token of a guest at checkout.
@@ -342,11 +350,9 @@ impl Changes<'_> {
         let Proven {
             evidence, method, ..
         } = proven;
-        if proven.destination.is_some() {
-            return Err(Failed("a page was signed in for without an account".into()).into());
-        }
         let token = secrets::opaque("acct");
         let expires_at = after(lifetimes.choice)?;
+        let page = proven.destination.map(|page| page.kept().to_string());
         let mut session = self.db.session().await?;
         session.begin().await?;
         let done = async {
@@ -357,6 +363,7 @@ impl Changes<'_> {
                 (&method as _, Type::TEXT),
                 (&secrets::hashed(&token) as _, Type::TEXT),
                 (&expires_at as _, Type::TEXT),
+                (&page as _, Type::TEXT),
             ];
             session.execute(KEEP_CHOICE, &kept).await?;
             Ok::<_, Ended>(())
@@ -411,6 +418,7 @@ mod tests {
             choice: 600_000,
             challenge: 600_000,
             link: 900_000,
+            company: 600_000,
             guest: DAY,
         };
         let set = |session: Option<&'static str>, choice: Option<&'static str>| {

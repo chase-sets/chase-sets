@@ -8,14 +8,17 @@
 use crate::{
     attempts::MOST,
     changes::{self, KEEP},
-    commands::Ended,
+    commands::{Ended, Told, refused},
+    owners::{Kind, Owner as Holder, User, event},
+    user_commands::{self, ENABLED, UNMADE},
 };
-use chase_sets_api_mounts::Failed;
+use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, Stored, Type, append_all, column,
     read_stream, read_to_head,
 };
 use chase_sets_projection_runner::{event_store::APPEND_LOCK, js};
+use http::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -29,6 +32,13 @@ const HORIZON: &str = "identity.social-login-ownership-catch-up";
 const USER: &str = "identity.user-";
 /// `parseSocialLoginResolveBody`: as JavaScript counts them.
 const LONGEST: usize = 512;
+/// `parseSocialLoginLinkBody`
+const LONGEST_EMAIL: usize = 320;
+/// How somebody signs in with any of them.
+const WAY: &str = "social-login";
+/// What Auth is told of a login that lets in somebody else, or nobody.
+pub const TAKEN: &str = "social_login_already_linked";
+pub const IN_DISPUTE: &str = "social_login_repair_required";
 const PAGE: i64 = 500;
 
 /// `hasLinkHistoryPastHorizon`: holds nothing. A link that is not committed is seen by nobody else either.
@@ -169,23 +179,18 @@ pub async fn owner(
     provider: &str,
     subject: &str,
 ) -> Result<Owner, Ended> {
-    let subject = js::trim(subject);
-    if subject.is_empty() || subject.encode_utf16().count() > LONGEST {
-        return Err(Failed("a login without a usable id".into()).into());
-    }
+    let subject = usable(subject)?;
     let mut session = db.session().await?;
     let behind = [(&HORIZON as _, Type::TEXT), (&LINKED as _, Type::TEXT)];
     let behind = session.query(IS_BEHIND, &behind).await?;
     if column(behind.first().ok_or(DbError::Column)?, 0)? {
         changes::begin(&mut session).await?;
-        match catch_up(&mut session, context).await {
-            Ok(()) => session.commit().await?,
-            Err(ended) => {
-                // A connection that cannot roll back is closed, which does.
-                let _ = session.rollback().await;
-                return Err(ended);
-            }
-        }
+        let done = async {
+            changes::hold_text(&mut session, HORIZON).await?;
+            catch_up(&mut session, context, true).await
+        };
+        let done = done.await;
+        finish(&mut session, done).await?;
     }
     let key = key(provider, subject);
     let history = read_stream(&mut session, &stream(&key), 2).await?;
@@ -193,10 +198,140 @@ pub async fn owner(
     Ok(claim.owner)
 }
 
-/// `catchUpSocialLoginOwnership`: what every link since the horizon says of the logins, and the new horizon.
-/// Whoever does the same waits. Nothing is stored where there is no link.
-async fn catch_up(session: &mut Session, context: &Context) -> Result<(), Ended> {
-    changes::hold_text(session, HORIZON).await?;
+/// What a company calls somebody, or a failure where Identity would not take it.
+fn usable(subject: &str) -> Result<&str, Failed> {
+    let subject = js::trim(subject);
+    let is_usable = !subject.is_empty() && subject.encode_utf16().count() <= LONGEST;
+    is_usable
+        .then_some(subject)
+        .ok_or_else(|| Failed("a login without a usable id".into()))
+}
+
+async fn finish<T>(session: &mut Session, done: Result<T, Ended>) -> Result<T, Ended> {
+    match done {
+        Ok(done) => {
+            session.commit().await?;
+            Ok(done)
+        }
+        Err(ended) => {
+            // A connection that cannot roll back is closed, which does.
+            let _ = session.rollback().await;
+            Err(ended)
+        }
+    }
+}
+
+/// A login with another company, as a person links it to themselves.
+#[derive(Clone, Copy)]
+pub struct Login<'a> {
+    pub provider: &'a str,
+    pub subject: &'a str,
+    pub email: &'a str,
+    /// When Auth accepted what the link rests on, as `toISOString` writes it.
+    pub at: &'a str,
+}
+
+/// `linkSocialLogin`: that a login is this person's, together with the claim that says so. What is so already is
+/// not stored again. Somebody else's login, and one in dispute, are refused and nothing is stored.
+pub async fn link_to(
+    db: &Pool,
+    context: &Context,
+    user: &str,
+    login: Login<'_>,
+) -> Result<Vec<Stored>, Ended> {
+    let subject = usable(login.subject)?;
+    let email = js::trim(login.email);
+    if email.is_empty() || email.encode_utf16().count() > LONGEST_EMAIL {
+        return Err(Failed("a login without a usable address".into()).into());
+    }
+    let key = key(login.provider, subject);
+    let mut session = db.session().await?;
+    changes::begin(&mut session).await?;
+    let done = async {
+        let claims = format!("identity:social-login-ownership:{key}");
+        for scope in [HORIZON, claims.as_str()] {
+            changes::hold_text(&mut session, scope).await?;
+        }
+        catch_up(&mut session, context, false).await?;
+        let stream = stream(&key);
+        let history = read_to_head(&mut session, &stream, MOST).await?;
+        let events = history.iter().map(|recorded| &recorded.event);
+        let claim = Claim::told(events, &key, login.provider).ok_or_else(unread)?;
+        match &claim.owner {
+            Owner::Disputed => return Err(conflict(IN_DISPUTE)),
+            Owner::User(owner) if owner != user => return Err(conflict(TAKEN)),
+            Owner::User(_) | Owner::Nobody => {}
+        }
+
+        let theirs = Kind::User.stream(user);
+        let history = read_to_head(&mut session, &theirs, MOST).await?;
+        let events = history.iter().map(|recorded| &recorded.event);
+        let holder = Holder::of(Kind::User, user, events)?;
+        let person = User::of(&holder).ok_or_else(unread)?;
+        if !person.is_made {
+            return Err(refused(UNMADE));
+        }
+        let added = added(person, login, subject);
+        let claimed = [event(
+            CLAIMED,
+            json!({ "userId": user, "providerName": login.provider, "linkKey": key }),
+        )];
+        let mut appends = Vec::new();
+        if claim.owner == Owner::Nobody {
+            appends.push(Append {
+                stream: &stream,
+                expected: Expected::Version(claim.version),
+                context,
+                events: &claimed,
+            });
+        }
+        if !added.is_empty() {
+            appends.push(Append {
+                stream: &theirs,
+                expected: Expected::Version(history.len() as i64),
+                context,
+                events: &added,
+            });
+        }
+        match appends.is_empty() {
+            true => Ok(vec![]),
+            false => {
+                let stored = append_all(&mut session, &appends).await?;
+                Ok(stored.into_iter().flatten().collect())
+            }
+        }
+    };
+    let done = done.await;
+    finish(&mut session, done).await
+}
+
+/// What a person has not said of themselves yet: that such logins let them in, and that this one is theirs.
+fn added(person: &User, login: Login<'_>, subject: &str) -> Vec<NewEvent> {
+    let is_theirs = [login.provider.to_owned(), subject.to_owned()];
+    if person.logins.contains(&is_theirs) {
+        return vec![];
+    }
+    let enabled = || event(ENABLED, json!({ "authMethod": WAY }));
+    let mut added: Vec<NewEvent> = Vec::from_iter((!person.ways.contains(WAY)).then(enabled));
+    let linked = json!({
+        "providerName": login.provider,
+        "providerSubject": subject,
+        "email": user_commands::email(login.email),
+        "linkedAt": login.at,
+    });
+    added.push(event(LINKED, linked));
+    added
+}
+
+/// Auth has words of its own for each.
+fn conflict(code: &str) -> Ended {
+    Answer::refused(StatusCode::CONFLICT, code, None).into()
+}
+
+/// `catchUpSocialLoginOwnership`: what every link since the horizon says of the logins, and the new horizon. Whoever
+/// calls it holds the horizon. Nothing is stored where there is no link. Where nothing new is said of any login the
+/// horizon stays, unless it is to move whatever the links say.
+async fn catch_up(session: &mut Session, context: &Context, moves: bool) -> Result<(), Ended> {
     session.batch(KEEP).await?;
     let recorded = read_to_head(session, HORIZON, MOST).await?;
     let version = recorded.len() as i64;
@@ -248,6 +383,9 @@ async fn catch_up(session: &mut Session, context: &Context) -> Result<(), Ended>
         if let Some(event) = claim.event(key, linked) {
             changed.push((stream, claim.version, event));
         }
+    }
+    if changed.is_empty() && !moves {
+        return Ok(());
     }
     let disputed = changed.iter().filter(|(_, _, it)| it.kind == DISPUTED);
     let disputed = disputed.count();
@@ -310,6 +448,32 @@ mod tests {
 
     fn told(history: &[Stored]) -> Option<Claim> {
         Claim::told(history, KEY, "google")
+    }
+
+    #[test]
+    fn a_login_is_added_to_a_person_once() {
+        let login = Login {
+            provider: "google",
+            subject: "1",
+            email: " A@Example.test ",
+            at: "2026-01-02T03:04:05.678Z",
+        };
+        let mut person = User::default();
+        let kinds = |person: &User| {
+            let added = added(person, login, "1");
+            added.iter().map(|it| it.kind.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(&person), [ENABLED, LINKED]);
+        let linked = &added(&person, login, "1")[1].payload;
+        let is = json!({ "providerName": "google", "providerSubject": "1", "email": "a@example.test",
+            "linkedAt": "2026-01-02T03:04:05.678Z" });
+        assert_eq!(*linked, is);
+        person.ways.insert(WAY.into());
+        assert_eq!(kinds(&person), [LINKED]);
+        person.logins.insert(["facebook", "1"].map(String::from));
+        assert_eq!(kinds(&person), [LINKED]);
+        person.logins.insert(["google", "1"].map(String::from));
+        assert!(kinds(&person).is_empty());
     }
 
     #[test]

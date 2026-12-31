@@ -27,7 +27,7 @@ pub use feed::{Feed, Next, Readers, Steps};
 pub use file::{File, Rest};
 pub use freshness::{
     Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, has_caught_up,
-    wait,
+    have_reached, wait,
 };
 pub use handled::{HandledEventWaits, lists_handled_events};
 pub use limits::{Limit, Limiter, Limits};
@@ -412,16 +412,17 @@ fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     Some(values.map(latin1).collect::<Vec<_>>().join(", "))
 }
 
-/// A JSON answer, a file, or a stream.
+/// A JSON answer, a file, a stream, or no more than headers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
-    /// Null beside a file or a stream.
+    /// Null beside a file or a stream, and where there is no body.
     pub body: Value,
     file: Option<file::Attached>,
     feed: Option<feed::Attached>,
     is_relayed: bool,
+    is_empty: bool,
 }
 
 impl Answer {
@@ -433,6 +434,7 @@ impl Answer {
             file: None,
             feed: None,
             is_relayed: false,
+            is_empty: false,
         }
     }
 
@@ -447,6 +449,18 @@ impl Answer {
 
     pub fn is_relayed(&self) -> bool {
         self.is_relayed
+    }
+
+    /// Without a body, and without a type of one.
+    pub fn empty(status: StatusCode) -> Self {
+        Self {
+            is_empty: true,
+            ..Self::new(status, Value::Null)
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.is_empty
     }
 
     pub fn file(file: File) -> Self {
@@ -537,6 +551,11 @@ pub trait Answers: Send + Sync {
     /// Answers a call the host has let through `rule`. A write runs to its end even when its
     /// caller has gone.
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering;
+
+    /// Whether a `GET` stores something. The host runs such a one once and to its end, as it runs a write.
+    fn stores(&self, _rule: &Rule) -> bool {
+        false
+    }
 
     /// What the host calls. `acting` is there exactly when the call has a caller. A context whose
     /// routes tell callers apart by their role takes this one instead.

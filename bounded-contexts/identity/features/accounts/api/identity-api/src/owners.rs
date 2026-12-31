@@ -344,6 +344,8 @@ pub struct User {
     pub password: Option<String>,
     /// Auth's ids of their passkeys, also of those that are gone.
     pub passkeys: BTreeSet<String>,
+    /// The logins with other companies: which company, and what it calls them.
+    pub logins: BTreeSet<[String; 2]>,
     display_name: String,
     given_name: String,
     family_name: String,
@@ -412,6 +414,10 @@ impl User {
             "password-credential-attached" => self.password = Some(text(payload, "credentialId")),
             "passkey-registered" => {
                 self.passkeys.insert(text(payload, "credentialId"));
+            }
+            "social-login-linked" => {
+                let login = ["providerName", "providerSubject"];
+                self.logins.insert(login.map(|name| text(payload, name)));
             }
             "suspended" => self.is_suspended = true,
             "reactivated" => self.is_suspended = false,

@@ -71,7 +71,8 @@ pub struct Shown<'a> {
 pub struct Known {
     pub id: String,
     pub status: String,
-    /// Whether they have shown what they were looked up by to be theirs.
+    /// Whether that is how they are reached, and whether they have shown it to be theirs.
+    pub is_reached: bool,
     pub is_verified: bool,
     has_codes: bool,
 }
@@ -95,6 +96,7 @@ impl Known {
         Some(Self {
             id: text("user_id")?,
             status: text("status")?,
+            is_reached: own.is_some(),
             is_verified: own
                 .and_then(|own| own["verifiedAt"].as_str())
                 .is_some_and(|at| !at.is_empty()),
@@ -109,7 +111,7 @@ pub async fn known(db: &Pool, contact: (Sort, &str)) -> Result<Option<Known>, Fa
 }
 
 /// The same of this person where one is named, however they are reached by now.
-async fn find(
+pub async fn find(
     db: &Pool,
     user: Option<&str>,
     contact: (Sort, &str),

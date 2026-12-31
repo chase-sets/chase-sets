@@ -61,6 +61,10 @@ that in some state of the data stores something. It holds for `GET` and `HEAD` o
 the handler has stored anything. The host does the same by itself with a read that needs more memory
 than one answer may have. What the request itself shows belongs in `Mount::relayed`.
 
+The host may begin a `GET` twice, and stops it when its caller leaves. A `GET` that stores something, such as the
+address another company sends a browser back to, says so in `Answers::stores`. The host then runs it once and to
+its end, as it runs a write. `Answer::empty` is an answer of headers alone, for a redirect.
+
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
 calls with the caller's membership, role and own session, or the grant an agent acts under. For every
 other context it is `answer`.

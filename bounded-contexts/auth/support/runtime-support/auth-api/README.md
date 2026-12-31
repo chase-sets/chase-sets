@@ -4,7 +4,7 @@ Where a person is signed in and with what: the list of sign-ins, one of them, th
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
 code to sign in with, uses either and registers with it, chooses the account, sets or changes their password, and adds,
-registers with or removes a passkey. How somebody checks out as a guest and makes that account theirs. What an
+registers with or removes a passkey. How somebody signs in with the login of another company. How somebody checks out as a guest and makes that account theirs. What an
 invitation to an account is told as before it is accepted, how its link is sent, and how it is accepted. And how a sign-in ends or
 goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -43,6 +43,10 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/guest-checkout/claim-with-passkey` | `claiming.rs`, `passkey_making.rs` |
 | `POST /api/auth/guest-checkout/claim-with-continuation` | `claiming.rs`, `reached.rs`, `first_proof.rs` |
 | `POST /api/auth/guest-checkout/exit` | `guests.rs` |
+| `GET /api/auth/social/{provider}/start` | `social.rs`, `companies.rs` |
+| `GET /api/auth/admin/social/google/start` | `social.rs`, `companies.rs`, `destinations.rs` |
+| `GET /api/auth/admin/pilot/social/google/start` | `social.rs`, `companies.rs`, `destinations.rs` |
+| `GET /api/auth/social/{provider}/callback` | `social.rs`, `companies.rs`, `reached.rs`, `first_proof.rs` |
 | `GET /api/auth/session` | `current.rs` |
 | `GET /api/auth/admin/session` | `current.rs` |
 | `GET /api/auth/passkeys` | `passkeys.rs` |
@@ -54,8 +58,8 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way.
-2. The `GET` steps of a social sign-in, which store or use up a one-time state.
+1. Every other write: `POST /api/auth/staging-persona-sign-in`.
+2. The steps of a sign-in with a company whose id this host has and whose secret it does not. See "Settings".
 3. `GET /api/auth/registration-consent` where the host has no key to sign with. See "Settings".
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
@@ -84,7 +88,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
 9. Leaving ends the checkout whose cookie comes along, for anybody who is known, and does not say whether there
    was one.
-10. Anybody may sign in, register, ask for a link or a code, and choose an account. Whoever is signed in already is the
+10. Anybody may sign in, register, ask for a link or a code, go to another company to sign in there, and choose an
+    account. Whoever is signed in already is the
     one the events name.
 11. Whoever is signed in with a session of their own may set, change and confirm their own password and add and remove
     their own passkeys, whatever their role. A guest and an agent are 403 `session_required`.
@@ -98,7 +103,7 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 
 ## Secrets and personal data
 
-1. The crate names twenty-two tables of Auth and two of Identity, and names each column. A test fails when its code
+1. The crate names twenty-three tables of Auth and two of Identity, and names each column. A test fails when its code
    names another one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
@@ -113,6 +118,9 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    and an e-mail address can stand. It looks at the company's name and id and when the login was linked, and
    answers the name alone. Before a passkey is removed the company's id for the person goes to Identity's code, which
    keeps its hash.
+   Whoever signs in with a company's login is told of to Identity by the company's id and the address it gave, which
+   Identity stores. What the browser brings back, what the company gives for it and our secret there are in no answer,
+   failure or log. A company that fails is told of by its status alone.
 3. Names and e-mail addresses are in the answers and nowhere else. No failure holds a value, and the
    host logs the route of a request without its query, so not what staff searched for. The parity spec
    looks in the logs and in what the host exports for the tokens, names and addresses of its fixture, and
@@ -376,6 +384,37 @@ Two things differ from the TypeScript:
 4. A link can hold the details of a registration that is finished when it is used. Nothing makes one, and a test looks at
    that. The TypeScript could finish it. Here the answer is 503, and the link can still be used there.
 
+## Signing in with another company
+
+1. The first step keeps the hash of a new state, with what somebody came for and where they go after it, and sends the
+   browser to Google or Facebook. The second uses the state up, whatever comes of it, and asks the company who it was:
+   one request for a token and one for the profile. Neither is sent again or anywhere else than to the company's own
+   address, and each may take 10 seconds. The TypeScript waits longer and follows where it is sent on to.
+2. Both steps are a `GET` that stores something, so the host runs each once and to its end. They are not among the writes
+   that `auth:writes` leaves to the TypeScript API.
+3. Every answer to a browser is 302. Whoever is not signed in goes back to the page they came from, with the reason in
+   `socialLoginError`. Only a company we do not know or have not set up, and an admin site without a workspace, are 404 at
+   the first step.
+4. Identity alone says whose a login is. One that two people linked lets in nobody: `provider_link_repair_required`.
+5. An address counts as proved where the company says so, which Facebook never does. Then the same follows as from a link:
+   items 5 to 7 of "Using a code". A login nobody has is linked to whoever has that address, or registers somebody new
+   where "Asking for a link or a code" lets them in. With an address that is not proved somebody signs in some other way
+   first and links the login then.
+6. Whoever is signed in links a login to themselves, whatever its address, and to nobody else. That rests on their
+   sign-in: where a first proof has ended what was there before it, they are told to sign in again. So is somebody whose
+   login was linked before that proof.
+7. For the admin site the workspace has to be one of ours, the address has to be proved and to belong to somebody there,
+   and they need a role that opens the page they came for. Nobody is registered. An answer for the new admin pages says so
+   in `x-auth-admin-pilot-workspace`, which permits nothing, and no cache keeps it.
+8. After a change in Identity the answer waits up to 2.5 seconds until Auth has read of it, and is the same where it takes
+   longer.
+9. The cookies are `Secure` where the site is reached by HTTPS, as the browser knows it. The TypeScript goes by the address
+   its own process was asked at.
+10. Letters beyond ASCII in the address of a page are escaped. The TypeScript sends some of them as they are and fails
+   for the others.
+11. Where the address changed while the login was linked, the answer is `provider_failed`. The TypeScript says that the
+   login belongs to somebody else.
+
 ## Invitations
 
 1. An invitation is `accepted`, `revoked`, `expired`, `pending` or `unavailable`. The first three are told by what
@@ -534,19 +573,31 @@ For the changes it needs:
    `contact_name`, `revoked_at` and `updated_at`. To make the account theirs, `SELECT` and `INSERT` on
    `identity_guest_checkout_claim_tokens`, and `UPDATE` of its `consumed_at`.
 
+13. To sign in with another company, `INSERT` on `identity_social_login_states`, `UPDATE` of its `consumed_at`, and
+   `SELECT` on `state_hash`, `provider_name`, `journey`, `return_to`, `admin_destination`, `expires_at`, `consumed_at`
+   and `created_at`.
+
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
 that it needs nothing in their databases.
 
 ## Settings
 
 `GOOGLE_SOCIAL_LOGIN_CLIENT_ID` and `FACEBOOK_SOCIAL_LOGIN_CLIENT_ID`, the TypeScript API's of the same
-names. A company's logins are taken where its id is set. The ids are public. The secret beside each stays
-with the TypeScript API, which needs both and does not start in production with one of them. Elsewhere
-an id without its secret counts here and not there. Without its id here, a company is missing from the
+names. A company's logins are taken where its id is set. The ids are public. `GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET` and
+`FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET` are the secrets beside them, which the TypeScript API needs too: it does not start
+in production with one of the two. Elsewhere an id without its secret counts here and not there. Nothing renders the
+secrets for this host yet. While it has an id alone, it leaves the steps of that company's sign-in to that API. Without its id here, a company is missing from the
 answer and from `otherWays`, and a passkey is called the only way in, and stays, although a login of that company is linked. So before
-the context is named, both go to `nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs`.
+the context is named, both ids go to `nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs`.
 Also see that the environment has both the id and the secret of a company, or neither.
 
+`ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS` names the workspaces at Google whose people the admin site is for, with a comma
+between each, as there. Without it nobody signs in for that site with Google.
+
+`NATIVE_SOCIAL_LOGIN_BASE_URL` is for tests alone: where a stand-in for the companies answers. It may only be on the same
+machine. With another address no company is asked at all.
+
+`AUTH_SOCIAL_LOGIN_STATE_TTL_MS` says how long somebody may be away at a company: 10 minutes where it is not set.
 `AUTH_SESSION_TTL_MS`, `AUTH_ACCOUNT_SELECTION_TTL_MS`, `AUTH_CHALLENGE_TTL_MS`, `AUTH_MAGIC_LINK_TTL_MS` and
 `AUTH_GUEST_CHECKOUT_TTL_MS` say how long a sign-in, a choice, a code or what a passkey is to sign, a link, and the token
 of a guest last: 14 days, 10 minutes, 10 minutes, 15 minutes and a day where they are not set. The TypeScript API does not start with a time below or above what it allows.
