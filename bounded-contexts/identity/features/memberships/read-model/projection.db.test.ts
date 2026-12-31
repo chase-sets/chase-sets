@@ -10,9 +10,8 @@ import {
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { ROLE_KEYS } from "../../../support/runtime-support/common";
-import { identityUserSchemaSql } from "../../users/read-model/schema";
 import { buildMembershipProjectionHandlers } from "./projection";
-import { isOnlyPlatformAdmin } from "./queries";
+import { isPlatformAdminUser } from "./queries";
 import { identityMembershipSchemaSql } from "./schema";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -93,28 +92,21 @@ describeDb("membership projection rebuild", () => {
     }
   }
 
-  it("tells the only platform admin from one of several", async () => {
-    await pool.query(identityUserSchemaSql);
-    const add = (userId: string, roleKey: string, status = "active", userStatus = "active") =>
+  it("knows a platform admin by an active membership in any account", async () => {
+    const add = (membershipId: string, userId: string, roleKey: string, status = "active") =>
       pool.query(
-        `WITH person AS (
-           INSERT INTO identity_users (user_id, display_name, given_name, family_name, primary_email, status)
-           VALUES ($1, '', '', '', '', $4)
-         )
-         INSERT INTO identity_memberships (membership_id, user_id, account_id, role_key, role_permissions, status)
-         VALUES ('mbr_' || $1, $1, 'acc_synthetic', $2, '[]'::jsonb, $3)`,
-        [userId, roleKey, status, userStatus],
+        `INSERT INTO identity_memberships (membership_id, user_id, account_id, role_key, role_permissions, status)
+         VALUES ($1, $2, 'acc_synthetic', $3, '[]'::jsonb, $4)`,
+        [membershipId, userId, roleKey, status],
       );
-    await add("usr_admin", "platform-admin");
-    await add("usr_owner", "owner");
-    await add("usr_former", "platform-admin", "revoked");
-    await add("usr_suspended", "platform-admin", "active", "suspended");
-    expect(await isOnlyPlatformAdmin(pool, "usr_admin")).toBe(true);
-    expect(await isOnlyPlatformAdmin(pool, "usr_owner")).toBe(false);
-    await add("usr_second", "platform-admin");
-    expect(await isOnlyPlatformAdmin(pool, "usr_admin")).toBe(false);
+    await add("mbr_1", "usr_admin", "owner");
+    await add("mbr_2", "usr_admin", "platform-admin");
+    await add("mbr_3", "usr_owner", "owner");
+    await add("mbr_4", "usr_former", "platform-admin", "revoked");
+    expect(await isPlatformAdminUser(pool, "usr_admin")).toBe(true);
+    expect(await isPlatformAdminUser(pool, "usr_owner")).toBe(false);
+    expect(await isPlatformAdminUser(pool, "usr_former")).toBe(false);
   });
-
   it("writes role_permissions equal to the canonical table for every role on grant", async () => {
     await replay(history.filter((event) => event.type === "identity.membership.granted"));
     expectCanonical(await membershipRows());

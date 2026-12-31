@@ -19,9 +19,8 @@ export function switchedOffAuthMethods(history: readonly StoredEvent[]) {
     const method = event.payload.authMethod as AuthMethodKey;
     if (event.eventType === "identity.user.auth-method-enabled") switchedOff.delete(method);
     if (event.eventType !== "identity.user.auth-method-disabled") continue;
-    const by = event.performedByUserId;
-    if (method === "passkey" && by === IDENTITY_BOOTSTRAP_USER_ID) continue;
-    switchedOff.set(method, by);
+    if (isLastPasskeyRemoval(event)) continue;
+    switchedOff.set(method, event.performedByUserId);
   }
   return switchedOff;
 }
@@ -69,14 +68,30 @@ export async function enableAuthMethodUnlessSwitchedOff(
 const isOvertaken = (error: unknown) =>
   error instanceof Error && "code" in error && error.code === "concurrency_conflict";
 
+/** No passkey is left: the system records that, whoever removed the last one. */
+const isLastPasskeyRemoval = (event: StoredEvent) =>
+  event.eventType === "identity.user.auth-method-disabled" &&
+  event.payload.authMethod === "passkey" &&
+  event.performedByUserId === IDENTITY_BOOTSTRAP_USER_ID;
+
+/** The User keeps the ids of removed passkeys, so only one registered since the last removal counts. */
+const hasPasskey = (history: readonly StoredEvent[]) =>
+  history
+    .slice(history.findLastIndex(isLastPasskeyRemoval) + 1)
+    .some((event) => event.eventType === "identity.user.passkey-registered");
+
 /** The ways a User can sign in as far as Identity knows, which is not whether a host offers them. */
-function workingAuthMethods(user: UserState, switchedOff: ReadonlyMap<AuthMethodKey, UserId>) {
+function workingAuthMethods(
+  user: UserState,
+  history: readonly StoredEvent[],
+  switchedOff: ReadonlyMap<AuthMethodKey, UserId>,
+) {
   const recorded = (method: AuthMethodKey) => user.authMethods.includes(method);
   const proven = (type: "email" | "phone") =>
     user.contactMethods.some((contact) => contact.type === type && contact.verifiedAt !== null);
   const works: Record<AuthMethodKey, boolean> = {
     password: recorded("password") && user.passwordCredentialId !== null,
-    passkey: recorded("passkey") && user.passkeyCredentialIds.length > 0,
+    passkey: recorded("passkey") && hasPasskey(history),
     "social-login": user.socialLoginLinks.length > 0,
     "sms-code": recorded("sms-code") && proven("phone"),
     // Works for everybody who confirmed an address, without being recorded as enabled.
@@ -109,7 +124,7 @@ export async function switchOffAuthMethod(
     // What the person switched off themselves they can undo, so somebody else's switch-off is recorded on top.
     const recorded = switchedOffBy !== undefined && (switchedOffBy !== params.userId || by === params.userId);
     if (params.keepLast && !recorded) {
-      const working = workingAuthMethods(await users.load(params.userId), switchedOff);
+      const working = workingAuthMethods(await users.load(params.userId), history, switchedOff);
       if (history.length > 0 && working.every((method) => method === params.authMethod)) return "last-method" as const;
     }
     try {

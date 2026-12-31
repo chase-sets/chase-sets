@@ -15,7 +15,7 @@ import {
 } from "../domain/domain";
 import { getUser, getUserByEmail, getUserByPhone, listUsers } from "../read-model/queries";
 import { buildUserProjectionHandlers } from "../read-model/projection";
-import { isOnlyPlatformAdmin } from "../../memberships/read-model/queries";
+import { isPlatformAdminUser } from "../../memberships/read-model/queries";
 import { enableAuthMethodUnlessSwitchedOff, switchOffAuthMethod } from "./switched-off-methods";
 
 export type UserServices = Readonly<{
@@ -29,7 +29,7 @@ export type UserServices = Readonly<{
   ) => Promise<Awaited<ReturnType<CommandHandler<UserCommand, UserState, UserEvent>>> | null>;
   /**
    * "last-method", and nothing changed, when no other way to sign in is left for
-   * somebody who switches off their own, or for the only platform admin.
+   * somebody who switches off their own, or for a platform admin.
    */
   switchOffAuthMethod: (
     params: Readonly<{ userId: string; authMethod: AuthMethodKey; context: EventStoreContext }>,
@@ -70,7 +70,7 @@ export function createUserRuntime(deps: IdentityRuntimeDeps): UserServices {
           ...params,
           keepLast:
             params.context.audit.performedByUserId === params.userId ||
-            (await isOnlyPlatformAdmin(deps.db, params.userId)),
+            (await isPlatformAdminUser(deps.db, params.userId)),
         },
       ),
     getUserByEmail: (email) => getUserByEmail(deps.db, email),

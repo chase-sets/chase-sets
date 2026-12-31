@@ -16,18 +16,19 @@ const system = createIdentityBootstrapContext();
 
 async function setUp() {
   const eventStore = createInMemoryEventStore();
-  let platformAdmins = ["usr_operator", "usr_colleague"];
-  const db = { query: async () => ({ rows: platformAdmins.map((user_id) => ({ user_id })) }) };
+  const platformAdmins = new Set(["usr_operator", "usr_colleague"]);
+  const db = {
+    query: async (_text: string, [userId]: readonly string[]) => ({ rows: platformAdmins.has(userId!) ? [{}] : [] }),
+  };
   const users = createUserRuntime({ eventStore, db } as never);
   const switchOff = (authMethod: AuthMethodKey, performer: string) =>
     users.switchOffAuthMethod({ userId: USER, authMethod, context: by(performer) });
-  const onlyAdmin = (userId: string) => (platformAdmins = [userId]);
   const send = (command: UserCommand, context = system) =>
     users.commandHandler({ streamId: `identity.user-${USER}`, command, context });
   await send({ type: "CreateUser", userId: USER as never, displayName: "Person", primaryEmail: "person@example.test" });
   const off = async () => [...(await readSwitchedOffAuthMethods(eventStore, USER)).keys()];
   const enabled = async () => (await users.getUserState(USER))!.authMethods;
-  return { eventStore, users, send, off, enabled, switchOff, onlyAdmin };
+  return { eventStore, users, send, off, enabled, switchOff, platformAdmins };
 }
 
 describe("sign-in methods that somebody switched off", () => {
@@ -54,23 +55,59 @@ describe("sign-in methods that somebody switched off", () => {
     ]);
   });
 
-  it("keeps the last way to sign in for the person themselves and for the only platform admin", async () => {
-    const { send, off, switchOff, onlyAdmin } = await setUp();
+  it("keeps the last way to sign in for the person themselves and for a platform admin", async () => {
+    const { send, off, switchOff, platformAdmins } = await setUp();
     await send({ type: "EnableAuthMethod", authMethod: "password" });
     await send({ type: "AttachPasswordCredential", credentialId: "crd_password" });
     // Enabled in admin, but the person never added one.
     await send({ type: "EnableAuthMethod", authMethod: "passkey" });
     expect(await switchOff("password", USER)).toBe("last-method");
-    onlyAdmin(USER);
+    platformAdmins.add(USER);
     expect(await switchOff("password", "usr_operator")).toBe("last-method");
     expect(await off()).toEqual([]);
 
     await send({ type: "RegisterPasskeyCredential", credentialId: "crd_passkey" });
     expect(await switchOff("password", USER)).not.toBe("last-method");
     expect(await switchOff("passkey", USER)).toBe("last-method");
-    onlyAdmin("usr_operator");
+    platformAdmins.delete(USER);
     expect(await switchOff("passkey", "usr_operator")).not.toBe("last-method");
     expect(await off()).toEqual(["password", "passkey"]);
+  });
+
+  it("does not let two platform admins switch each other off one after the other", async () => {
+    const { users, platformAdmins } = await setUp();
+    const [a, b] = ["usr_admin_a", "usr_admin_b"] as const;
+    for (const userId of [a, b]) {
+      platformAdmins.add(userId);
+      const send = (command: UserCommand) =>
+        users.commandHandler({ streamId: `identity.user-${userId}`, command, context: system });
+      await send({
+        type: "CreateUser",
+        userId: userId as never,
+        displayName: userId,
+        primaryEmail: `${userId}@x.test`,
+      });
+      await send({ type: "EnableAuthMethod", authMethod: "password" });
+      await send({ type: "AttachPasswordCredential", credentialId: `crd_${userId}` });
+    }
+    const switchOff = (userId: string, performer: string) =>
+      users.switchOffAuthMethod({ userId, authMethod: "password", context: by(performer) });
+    expect(await switchOff(b, a)).toBe("last-method");
+    expect(await switchOff(a, b)).toBe("last-method");
+    for (const userId of [a, b]) expect((await users.getUserState(userId))!.authMethods).toEqual(["password"]);
+  });
+
+  it("does not count a passkey that was removed before passkeys were enabled again", async () => {
+    const { send, switchOff } = await setUp();
+    await send({ type: "EnableAuthMethod", authMethod: "password" });
+    await send({ type: "AttachPasswordCredential", credentialId: "crd_password" });
+    await send({ type: "EnableAuthMethod", authMethod: "passkey" });
+    await send({ type: "RegisterPasskeyCredential", credentialId: "crd_removed" });
+    await send({ type: "DisableAuthMethod", authMethod: "passkey" });
+    await send({ type: "EnableAuthMethod", authMethod: "passkey" }, by("usr_operator"));
+    expect(await switchOff("password", USER)).toBe("last-method");
+    await send({ type: "RegisterPasskeyCredential", credentialId: "crd_new" });
+    expect(await switchOff("password", USER)).not.toBe("last-method");
   });
 
   it("counts an email link only for a confirmed address, and only while it is on", async () => {
