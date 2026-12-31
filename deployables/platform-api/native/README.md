@@ -104,7 +104,8 @@ only a write that has to wait may take some of those. A small answer therefore d
 7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
    A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
    sale earnings do for the labels they ask for. A row counts once it is there, so a statement that makes
-   one large row of many holds it for a moment without room.
+   one large row of many holds it for a moment without room. What a context keeps from one request to the next is
+   not counted either: Discovery keeps up to 200 filter counts and what 1,000 searches mean.
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. A chunk of a file takes 4 MiB while it is made, so up to four are made
@@ -210,8 +211,16 @@ misspelled hand-back cannot pass for one.
 11. `agent-tools` in `PLATFORM_API_NATIVE_CONTEXTS`: a mount of this host itself, without a database or a setting of
    its own ("What agents find" below). It finds the built widgets in the `build` directory of
    `deployables/agent-apps`, from where the process is started, as the TypeScript API does.
-12. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+12. `VOYAGE_API_KEY`, a secret, with `VOYAGE_EMBEDDING_MODEL`, `DISCOVERY_SEARCH_EMBEDDINGS`,
+    `DISCOVERY_SEARCH_RESCUE` and `DISCOVERY_QUERY_EMBEDDING_*`: the TypeScript API's settings of the same
+    names. `GET /api/marketplace/items` stays with the TypeScript API while searches by meaning are not
+    turned off and there is no key, or a number that cannot be read. The TypeScript API without a key only
+    compares words.
+13. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
+
+A route of an enabled context that point 7 or 12 leaves to the TypeScript API is named in a warning at the
+start, `platform-api.native.handed-back`, with the reason. No log line holds the value of a setting.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
 stream holds two. When told to stop it closes its port, and requests already accepted have 30 seconds.
