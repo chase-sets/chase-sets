@@ -11,6 +11,8 @@ struct Part<'a> {
     name: String,
     /// The name of its file, also when that says nothing. None for a field.
     file: Option<String>,
+    /// What its header says it is, where it has one.
+    kind: Option<&'a [u8]>,
     bytes: &'a [u8],
 }
 
@@ -25,9 +27,19 @@ pub enum Entry<'a> {
 pub struct File<'a> {
     pub name: &'a str,
     pub bytes: &'a [u8],
+    kind: Option<&'a [u8]>,
 }
 
 impl<'a> File<'a> {
+    /// `File.type`: what the form says it is, in lower case. `Blob` takes a type for none that has a
+    /// letter outside of ASCII.
+    pub fn kind(self) -> String {
+        let kind = self.kind.unwrap_or(b"text/plain");
+        let is_kept = kind.iter().all(|byte| matches!(byte, b' '..=b'~'));
+        let kind = if is_kept { kind } else { b"" };
+        String::from_utf8_lossy(kind).to_ascii_lowercase()
+    }
+
     /// `File.text`, which has a mark for each byte that is none of a text.
     pub fn text(self) -> Cow<'a, str> {
         String::from_utf8_lossy(marked(self.bytes))
@@ -47,19 +59,32 @@ fn marked(bytes: &[u8]) -> &[u8] {
 impl<'a> Form<'a> {
     /// None where the content type is not a form's, or the body is not one.
     pub fn read(content_type: &str, body: &'a [u8]) -> Option<Self> {
+        Self::read_within(content_type, body, usize::MAX)?
+    }
+
+    /// The same of a form that says no more than `most` bytes beside its files. The inner None is for one that says
+    /// more: all of that is copied, however large the room for the body itself is.
+    pub fn read_within(content_type: &str, body: &'a [u8], most: usize) -> Option<Option<Self>> {
         let of = Media::of_header(content_type)?;
         (of.essence == "multipart/form-data").then_some(())?;
         let boundary = format!("--{}", of.parameter("boundary")?);
-        parts(boundary.as_bytes(), body).map(Self)
+        let parts = parts(boundary.as_bytes(), body, most)?;
+        Some(parts.map(Self))
     }
 
     /// `FormData.get`: the first of the name.
     pub fn get(&self, name: &str) -> Option<Entry<'_>> {
-        let part = self.0.iter().find(|part| part.name == name)?;
-        Some(match &part.file {
+        self.all(name).next()
+    }
+
+    /// `FormData.getAll`
+    pub fn all(&self, name: &str) -> impl Iterator<Item = Entry<'_>> {
+        let named = self.0.iter().filter(move |part| part.name == name);
+        named.map(|part| match &part.file {
             Some(name) => Entry::File(File {
                 name,
                 bytes: part.bytes,
+                kind: part.kind,
             }),
             None => Entry::Field(String::from_utf8_lossy(part.bytes)),
         })
@@ -234,33 +259,54 @@ fn find(within: &[u8], sought: &[u8]) -> Option<usize> {
     None
 }
 
-/// `multipartFormDataParser`. What comes before the first boundary and after the last is let go.
-fn parts<'a>(boundary: &[u8], body: &'a [u8]) -> Option<Vec<Part<'a>>> {
+/// `multipartFormDataParser`. What comes before the first boundary and after the last is let go. The inner None is for
+/// headers and fields of more than `most` bytes, and none of what is over that was copied.
+fn parts<'a>(boundary: &[u8], body: &'a [u8], most: usize) -> Option<Option<Vec<Part<'a>>>> {
     let mut read = Cursor {
         of: body,
         at: find(body, boundary)?,
     };
-    let mut parts = Vec::new();
+    let (mut parts, mut left) = (Vec::new(), most);
     loop {
         read.skip(boundary)?;
         if read.rest().starts_with(b"--") {
-            return Some(parts);
+            return Some(Some(parts));
         }
         read.end_line()?;
-        let (name, file) = headers(&mut read)?;
+        // An empty line ends the headers, whatever they say.
+        let said = find(read.rest(), b"\r\n\r\n").unwrap_or(read.rest().len());
+        let Some(after) = left.checked_sub(said) else {
+            return Some(None);
+        };
+        left = after;
+        let (name, file, kind) = headers(&mut read)?;
         read.end_line()?;
         // The text of the boundary ends a part wherever it is, and a line and two dashes come before it.
         let length = find(read.rest(), &boundary[2..])?.saturating_sub(4);
         let bytes = &read.rest()[..length];
         read.at += length;
         read.end_line()?;
-        parts.push(Part { name, file, bytes });
+        if file.is_none() {
+            let Some(after) = left.checked_sub(length) else {
+                return Some(None);
+            };
+            left = after;
+        }
+        parts.push(Part {
+            name,
+            file,
+            kind,
+            bytes,
+        });
     }
 }
 
-/// `parseMultipartFormDataHeaders`: the name of a part, and that of its file.
-fn headers(read: &mut Cursor<'_>) -> Option<(String, Option<String>)> {
-    let mut named = None;
+/// The name of a part, that of its file, and what it says it is.
+type Said<'a> = (String, Option<String>, Option<&'a [u8]>);
+
+/// `parseMultipartFormDataHeaders`
+fn headers<'a>(read: &mut Cursor<'a>) -> Option<Said<'a>> {
+    let (mut named, mut kind) = (None, None);
     while !read.rest().starts_with(b"\r\n") {
         let name = read.take(|byte| is_within_line(byte) && byte != b':');
         let name = String::from_utf8_lossy(name);
@@ -275,10 +321,14 @@ fn headers(read: &mut Cursor<'_>) -> Option<(String, Option<String>)> {
             if name.eq_ignore_ascii_case("content-transfer-encoding") && value == b"base64" {
                 return None;
             }
+            if name.eq_ignore_ascii_case("content-type") {
+                kind = Some(value);
+            }
         }
         read.end_line()?;
     }
-    named
+    let (name, file) = named?;
+    Some((name, file, kind))
 }
 
 fn disposition(read: &mut Cursor<'_>) -> Option<(String, Option<String>)> {
@@ -398,6 +448,33 @@ mod tests {
         assert_eq!(file.whole_text(), None);
     }
 
+    /// As Node 24.22 answers `File.type` for each.
+    #[test]
+    fn a_file_is_what_its_part_says_it_is() {
+        let named = "Content-Disposition: form-data; name=a; filename=b";
+        for (said, kind) in [
+            (
+                "\r\nContent-Type: IMAGE/JPEG; q=\"A\"",
+                "image/jpeg; q=\"a\"",
+            ),
+            ("\r\ncontent-type:  image/png \t", "image/png"),
+            ("\r\nContent-Type: a\r\nContent-Type: b", "b"),
+            ("\r\nContent-Type: image/\u{e9}", ""),
+            ("\r\nContent-Type: a\tb", ""),
+            ("\r\nContent-Type:", ""),
+            ("", "text/plain"),
+        ] {
+            let body = part(&format!("{named}{said}"), "1");
+            let form = form(&body).unwrap();
+            let mut all = form.all("a");
+            let Some(Entry::File(file)) = all.next() else {
+                panic!("{said:?}");
+            };
+            assert_eq!(file.kind(), kind, "{said:?}");
+            assert_eq!(all.next(), None);
+        }
+    }
+
     #[test]
     fn a_file_has_the_name_its_part_says_best() {
         for (said, name) in [
@@ -454,6 +531,24 @@ mod tests {
         ] {
             assert!(form(&body).is_none(), "{body:?}");
         }
+    }
+
+    #[test]
+    fn a_form_says_no_more_beside_its_files_than_it_may() {
+        let field = "Content-Disposition: form-data; name=a";
+        let file = format!("{field}; filename=b");
+        let is_within = |body: &str, most: usize| {
+            Form::read_within(TYPE, body.as_bytes(), most).map(|form| form.is_some())
+        };
+        for (headers, most) in [(field, field.len() + 3), (&*file, file.len())] {
+            let one = part(headers, "123");
+            assert_eq!(is_within(&one, most), Some(true), "{headers}");
+            assert_eq!(is_within(&one, most - 1), Some(false), "{headers}");
+        }
+        let many = format!("--x-1\r\n{file}\r\n\r\n\r\n").repeat(3) + "--x-1--";
+        assert_eq!(is_within(&many, 3 * file.len()), Some(true));
+        assert_eq!(is_within(&many, 3 * file.len() - 1), Some(false));
+        assert_eq!(is_within("--x-1\r\nno header", 100), None);
     }
 
     #[test]

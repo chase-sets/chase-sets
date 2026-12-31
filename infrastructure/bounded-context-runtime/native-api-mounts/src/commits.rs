@@ -1,9 +1,10 @@
 //! What a write tells its caller about the events it stored, so that a later read can wait for
 //! them. `writeConsistencyHeaders` in api-mounts.ts, and the encodings of contracts/http.
 
-use crate::coerce;
+use crate::{Answer, coerce};
 use chase_sets_event_store::Stored;
 use chase_sets_projection_runner::js;
+use http::{HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -99,6 +100,22 @@ impl Commits {
     }
 }
 
+impl Answer {
+    /// Names events that an earlier request stored, for a `GET` that tells what became of it: a read after this one
+    /// can then wait for them. The host itself names nothing on the answer of a `GET`.
+    pub fn telling(mut self, context: &'static str, earlier: &[Stored]) -> Self {
+        let commits = Commits::default();
+        commits.record(context, earlier);
+        for (name, value) in commits.headers() {
+            // Percent-escapes, digits and ids: always a header's text.
+            if let Ok(value) = HeaderValue::try_from(value) {
+                self.headers.push((HeaderName::from_static(name), value));
+            }
+        }
+        self
+    }
+}
+
 /// `encodeCommitReceipt`: while it is too long, the sources with the most events leave their ids
 /// out and are waited for by position alone.
 fn receipt(mut sources: BTreeMap<&str, (i64, Vec<&str>)>) -> String {
@@ -155,6 +172,20 @@ mod tests {
     #[test]
     fn a_request_that_stored_nothing_says_nothing() {
         assert!(Commits::default().headers().is_empty());
+    }
+
+    #[test]
+    fn an_answer_names_what_an_earlier_request_stored() {
+        let earlier = stored(7, "evt_1".into());
+        let commits = Commits::default();
+        commits.record("a", std::slice::from_ref(&earlier));
+        let answer = Answer::ok(Value::Null).telling("a", &[earlier]);
+        let told = answer.headers.iter();
+        let told: Vec<(&str, String)> = told
+            .map(|(name, value)| (name.as_str(), value.to_str().unwrap().to_owned()))
+            .collect();
+        assert_eq!(told, commits.headers());
+        assert!(Answer::ok(Value::Null).telling("a", &[]).headers.is_empty());
     }
 
     #[test]

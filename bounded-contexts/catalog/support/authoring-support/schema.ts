@@ -110,6 +110,7 @@ export const catalogAuthoringSchemaMigrations = [
     dataStep: async (db: BcSchemaMigrationClient) => {
       await db.query("DELETE FROM catalog_operator_session_grants");
     },
+    emptyDatabaseStatements: ["DELETE FROM catalog_operator_session_grants"],
     statements: [
       "SET LOCAL lock_timeout = '5s';",
       "DROP TABLE IF EXISTS catalog_tcgplayer_operator_session_outcomes",

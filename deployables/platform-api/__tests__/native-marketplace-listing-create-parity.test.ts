@@ -1,6 +1,7 @@
 import { describeParity } from "./native-parity/spec";
 
 const creations = () => import("./native-parity/marketplace-listing-create");
+const attempts = () => import("./native-parity/marketplace-attempts");
 
 /** New listings of what a seller has in stock, on databases of their own. */
 describeParity(
@@ -19,6 +20,7 @@ describeParity(
     "requests that rest on a listing": async () => (await creations()).createDecidedOn,
     "listings that broke off": async () => (await creations()).createBroken,
     "listings behind another": async () => (await creations()).createHeldUp,
+    "what became of them": async () => (await attempts()).became(["listing.create"]),
     "everything stored": async () => (await creations()).createStored,
     "many at once": async () => (await creations()).createRaces,
   },
