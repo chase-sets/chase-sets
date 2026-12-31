@@ -114,6 +114,9 @@ export type StripeStandIns = Readonly<{
   close: () => Promise<void>;
 }>;
 
+/** Without its length, which would be the first difference of all. */
+const unmeasured = (request: string) => request.replace(/content-length: \d+/u, "content-length");
+
 /** Stands in for Stripe on this machine, for each side alone, and keeps every request to the byte. */
 export async function startStripe(): Promise<StripeStandIns> {
   const [typescript, native] = await Promise.all(sides.map(standIn));
@@ -149,7 +152,7 @@ export async function startStripe(): Promise<StripeStandIns> {
         twins ? twins.difference(request, other[n]!) !== null : request !== other[n],
       );
       if (at < 0) return null;
-      const what = twins ? ` (${twins.difference(one[at]!, other[at]!)})` : "";
+      const what = twins ? ` (${twins.difference(unmeasured(one[at]!), unmeasured(other[at]!))})` : "";
       return `asked Stripe${what} ${one[at]} and ${other[at]}`;
     },
     close: async () => {

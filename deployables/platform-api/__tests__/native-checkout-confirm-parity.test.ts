@@ -17,8 +17,10 @@ describeParity(
     "too many payments": async () => (await confirms()).starts,
     "what is logged": async () => (await confirms()).kept,
   },
-  // One buyer starts more payments here than Payments lets anybody start in ten minutes.
+  // One buyer starts more payments here than Payments lets anybody start in ten minutes. And Payments is told the site
+  // a buyer is on, as it is where a proxy stands in front.
   {
+    CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
     CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_ACCOUNT_MAX: "5000",
     CHASE_SETS_RATE_LIMIT_PAYMENTS_PAYMENT_CREATE_IP_MAX: "5000",
   },

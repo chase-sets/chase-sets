@@ -308,11 +308,7 @@ export async function stock(bench: Bench) {
   stripeOf(bench).answers([], makes());
   const [first, late] = [await open(bench, "cheaper", "owner", 21), await open(bench, "cheaper", "owner", 21)];
   await refused(bench, "all there is", 409, required, confirm(bench, first));
-  const ask = confirm(bench, late);
-  const { typescript } = await working(bench, () => bench.compare.same("what is held for another", 409, ask));
-  const isRight = /"(?:checkout_reservation_unavailable|payment_quote_required)"/u.test(typescript.text);
-  bench.compare.note("what is held for another", isRight ? null : typescript.text.slice(0, 300));
-  await same(bench, "what is held for another");
+  await refused(bench, "what is held for another", 400, "validation_failed", confirm(bench, late));
 }
 
 /** An Offer goes to Marketplace, and nothing is held, ordered or paid. */
@@ -372,6 +368,29 @@ export async function crowds(bench: Bench) {
   expected(bench, "the payments of a crowd", payments(bench).length, 1);
   const started = `${ofSession(opened)} AND event_type = 'checkout.session.payment-started'`;
   expected(bench, "the payments the checkout knows", await count(bench, started), 1);
+
+  // Two checkouts want more than there is of one Listing, so one of them gets it.
+  const rivals = [await open(bench, "dearer", "owner", 21), await open(bench, "dearer", "stranger", 21)] as const;
+  const known = await kindsOf(bench, "ordering", "ordering.order.created");
+  const wants = [confirm(bench, rivals[0]), confirm(bench, rivals[1], usual, "stranger")];
+  await working(bench, () =>
+    atOnce(
+      bench,
+      "the last of a Listing",
+      [400, 409, 503],
+      wants.flatMap((want) => times(() => want)),
+    ),
+  );
+  const last = await working(bench, async () => {
+    const told: string[] = [];
+    for (const want of wants) {
+      const { status, text } = await compare.alone("the last of a Listing, again", "native", want);
+      told.push(`${status} ${text.includes(`"${required}"`)}`);
+    }
+    return told.sort();
+  });
+  expected(bench, "who has the last of a Listing", last.join(), "400 false,409 true");
+  expected(bench, "its orders", (await kindsOf(bench, "ordering", "ordering.order.created")) - known, 1);
 }
 
 /** Ordering lets go of orders it began to make for whoever stopped a minute ago. */
@@ -388,7 +407,9 @@ export async function failures(bench: Bench) {
   await ready(bench);
   says(bench);
   stripeOf(bench).answers([], makes());
-  const early = await refused(bench, "before a host dies", 409, required, confirm(bench, await open(bench)));
+  // The crowds were at the native side alone, so what is stored is not compared any more.
+  const first = confirm(bench, await open(bench));
+  const early = await working(bench, () => compare.same("before a host dies", 409, first));
   const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early) };
   const steps: readonly (readonly [string, (typeof writes)[number], string, boolean])[] = [
     ["before the stock is held", "inventory", "inventory.hold.placed", false],
