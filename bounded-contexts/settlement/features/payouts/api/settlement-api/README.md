@@ -439,6 +439,13 @@ Without either it leaves every report to the TypeScript API, which may know the 
 Payouts that go somewhere else than the seller's own events say are stored in one transaction with a notice to the
 seller, by email where there is an address and on the site. Whoever sees it first sends it: a report or a preview.
 
+## What Checkout asks
+
+Whether anything is held against the seller of a Sell List, for an account or the name of a guest's list:
+`for_checkout.rs`. Nothing that is known of an account holds a sale up yet, so the answer is `clear` with the revision
+of what is known. Where that cannot be read it is `not-clear`, and the log says why. Checkout asks here even where the
+environment does not name `settlement`. It needs `SELECT` on `settlement_account_risk_sources`.
+
 ## Proof
 
 `deployables/platform-api/__tests__/native-settlement-parity.test.ts` sends the same requests to

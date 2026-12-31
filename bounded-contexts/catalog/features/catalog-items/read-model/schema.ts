@@ -237,6 +237,7 @@ export const catalogCatalogItemSchemaMigrations: readonly BcSchemaMigration[] = 
     statements: [
       "SET lock_timeout = '5s';",
       `ALTER TABLE catalog_item_display_identities
+  DROP CONSTRAINT IF EXISTS catalog_item_display_identities_resolution_status_check,
   ADD CONSTRAINT catalog_item_display_identities_resolution_status_check
   CHECK (resolution_status IN ('resolved', 'degraded')) NOT VALID`,
       `ALTER TABLE catalog_item_display_identities

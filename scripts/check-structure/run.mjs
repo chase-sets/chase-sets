@@ -68,6 +68,7 @@ import {
 } from "../lib/repo.mjs";
 import { defaultSkippedDirectories } from "../lib/files.mjs";
 import { checkDbDurationBaseline } from "./db-duration-baseline.mjs";
+import { staleCargoLocks, trackedCargoFiles } from "./cargo-locks.mjs";
 import {
   enumerateMarketplaceAttemptCallers,
   readTrackedMarketplaceCallerSources,
@@ -4107,6 +4108,7 @@ export async function runStructureCheck(options = {}) {
   const doksIngressChartVersionResult = await validateDoksIngressChartVersion({ repoRoot });
   violations.push(...doksIngressChartVersionResult.violations);
   violations.push(...checkDbDurationBaseline({ repoRoot }).map(({ file, message }) => `${file}: ${message}`));
+  violations.push(...staleCargoLocks(trackedCargoFiles(repoRoot)));
   violations.push(
     ...unpartitionedMarketplaceOfferCallers(
       enumerateMarketplaceAttemptCallers(readTrackedMarketplaceCallerSources(repoRoot)),

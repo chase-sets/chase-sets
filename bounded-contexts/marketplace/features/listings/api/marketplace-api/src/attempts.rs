@@ -110,6 +110,20 @@ pub static OFFER_PAYMENT: Kind = Kind {
     invalid: NO_TARGET,
 };
 
+/// Those whose name has a stream of its own.
+pub static KINDS: [&Kind; 10] = [
+    &OFFER_ACCEPT,
+    &OFFER_SUBMIT,
+    &OFFER_PRICE,
+    &OFFER_DECLINE,
+    &OFFER_POLICY,
+    &OFFER_PAYMENT,
+    &SUBMIT,
+    &REPLY,
+    &REPORT,
+    &LISTING_REPORT,
+];
+
 /// Where an offer can stand: `offerPriceAttemptResultSchema`.
 const STATUSES: [&str; 5] = ["draft", "submitted", "paused", "withdrawn", "accepted"];
 
@@ -285,6 +299,26 @@ pub fn request(kind: &Kind, data: &Value) -> Value {
     }
 }
 
+/// `marketplaceMutationRecoveryResultSchema` of a change nothing is known of.
+pub fn unknown(
+    kind: &str,
+    of: &str,
+    fingerprint: &str,
+    account: &str,
+    target: &str,
+    request: &str,
+) -> Value {
+    json!({
+        "schemaVersion": 1,
+        "mutationKind": kind,
+        "attemptKeyFingerprint": fingerprint,
+        "actorBinding": { "accountId": account },
+        "target": { "kind": of, "id": target },
+        "canonicalRequestHash": request,
+        "ownerStatus": "not-observed",
+    })
+}
+
 fn is_plain(text: &str, more: &[u8]) -> bool {
     let is_known = |one: u8| one.is_ascii_alphanumeric() || more.contains(&one);
     text.bytes().all(is_known)
@@ -322,6 +356,14 @@ impl Kind {
             || [&LISTING_REPORT, &OFFER_ACCEPT].contains(&self)
     }
 
+    /// Whether a change of this kind can have this name.
+    pub fn takes(&self, name: &str) -> bool {
+        match *self == OFFER_ACCEPT {
+            true => is_acceptance_name(name),
+            false => is_name(name),
+        }
+    }
+
     /// Refuses an id nothing it is about can have.
     pub fn check(&self, target: &str) -> Result<(), Stop> {
         match is_id(target) {
@@ -352,13 +394,7 @@ impl Attempt {
         hash: Option<&str>,
         asked: &Value,
     ) -> Result<Self, Stop> {
-        let is_accepting = *kind == OFFER_ACCEPT;
-        let is_known = if is_accepting {
-            is_acceptance_name(id)
-        } else {
-            is_name(id)
-        };
-        if !is_known {
+        if !kind.takes(id) {
             return Err(Stop::Attempt(Trouble::Unnamed));
         }
         let request = hashed(&request(kind, asked));
@@ -367,18 +403,33 @@ impl Attempt {
         }
         kind.check(target)?;
         Ok(Self {
+            batch: ["acceptanceBatchId", "acceptanceBatchSize"].map(|name| asked[name].clone()),
+            ..Self::sent(kind, account, target, id, request)
+        })
+    }
+
+    /// One that was sent before, of which only the hash of what it asked for is said. Its name and what it is
+    /// about are ones an attempt can have.
+    pub fn sent(
+        kind: &'static Kind,
+        account: &str,
+        target: &str,
+        id: &str,
+        request: String,
+    ) -> Self {
+        Self {
             kind,
             account: account.to_owned(),
             target: target.to_owned(),
             // The name of an acceptance is one for all accounts and offers.
-            fingerprint: match is_accepting {
+            fingerprint: match *kind == OFFER_ACCEPT {
                 true => sha256(id),
                 false => fingerprint(account, kind.name, kind.of, target, id),
             },
             request,
             as_sent: None,
-            batch: ["acceptanceBatchId", "acceptanceBatchSize"].map(|name| asked[name].clone()),
-        })
+            batch: [Value::Null, Value::Null],
+        }
     }
 
     /// Of a request whose names were sent with something around them.
@@ -402,7 +453,7 @@ impl Attempt {
     }
 
     /// `marketplaceAttemptStream`
-    fn stream(&self) -> String {
+    pub fn stream(&self) -> String {
         let of = match *self.kind == OFFER_ACCEPT {
             true => "offer-acceptance-attempt",
             false => "offer-attempt",
@@ -412,15 +463,15 @@ impl Attempt {
 
     /// What is stored of it before anything is known to have come of it.
     pub fn recovery(&self) -> Value {
-        json!({
-            "schemaVersion": 1,
-            "mutationKind": self.kind.name,
-            "attemptKeyFingerprint": self.fingerprint,
-            "actorBinding": { "accountId": self.account },
-            "target": { "kind": self.kind.of, "id": self.target },
-            "canonicalRequestHash": self.request,
-            "ownerStatus": "not-observed",
-        })
+        let Kind { name, of, .. } = self.kind;
+        unknown(
+            name,
+            of,
+            &self.fingerprint,
+            &self.account,
+            &self.target,
+            &self.request,
+        )
     }
 
     fn completed(&self, done: &Done) -> Value {
@@ -453,7 +504,7 @@ impl Attempt {
     }
 
     /// What the one event of its stream says.
-    fn first(&self, history: &[Stored]) -> Result<Done, Trouble> {
+    pub fn first(&self, history: &[Stored]) -> Result<Done, Trouble> {
         let read = || {
             let [event] = history else { return None };
             let stored = &event.payload;
@@ -497,7 +548,7 @@ impl Attempt {
 
     /// Whether the events of the change itself say the same: `validateReviewReportOutcome`. Of an offer, of
     /// a policy and of how a buyer pays they are not asked.
-    async fn is_proved(&self, session: &mut Session, done: &Done) -> Result<bool, Stop> {
+    pub async fn is_proved(&self, session: &mut Session, done: &Done) -> Result<bool, Stop> {
         if [&REPORT, &LISTING_REPORT].contains(&self.kind) {
             let told = reports::stored(session, self).await;
             return match told {
