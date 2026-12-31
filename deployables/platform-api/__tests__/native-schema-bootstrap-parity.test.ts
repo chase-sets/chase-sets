@@ -536,7 +536,7 @@ describe.skipIf(!config)("the native schema bootstrap beside the TypeScript one"
           tableLockMs: 20_000,
           retryMs: 30_000,
           heard: (output) => {
-            if (ended || !output.includes("finished platform-control")) return;
+            if (ended || !output.includes("has the lock")) return;
             ended = true;
             void admin.query(
               `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted
