@@ -270,7 +270,11 @@ pub fn PaymentStartHeld<'a>(
                 <p>{words}</p>
                 // Without the payment's page, each purchase below has its own link.
                 if let Some(id) = payment {
-                    <p><a class={outline()} href={url::BuyerPayment { id, place: Default::default() }}>{p.order_go_to_payment()}</a></p>
+                    <p>
+                        <a class={outline()} href={url::BuyerPayment { id, place: Default::default() }}>
+                            {p.order_go_to_payment()}
+                        </a>
+                    </p>
                 }
             </div>
             <Purchases t={t} p={p} screen={screen} />
