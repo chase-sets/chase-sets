@@ -108,7 +108,8 @@ sets. An English name is asked for as step 5 says.
    its attempt. The next turn waits for the rest of the pause, asks nobody and ends, and the one after
    goes on. A turn that waited does not fail the set for having recorded no card.
 5. The worker keeps how often and how long it waited between the turns, in memory. One that takes the
-   job over begins to count anew, so it may ask up to four times more.
+   job over begins to count anew, so it may ask up to four times more. A job that is cancelled in such
+   a pause and asked for once more goes on counting.
 
 An import that names no set means every set of its series, or of its language, but for those that are
 listed without an id. Each turn asks TCGdex
