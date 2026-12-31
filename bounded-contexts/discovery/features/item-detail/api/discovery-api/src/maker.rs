@@ -7,6 +7,16 @@ use chase_sets_event_store::{
 };
 use serde_json::{Map, Value, json};
 
+/// Who an event is stored for, and by whom.
+pub fn context(caller: &Caller, trace: Option<Trace>) -> Context {
+    Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace,
+    }
+}
+
 pub struct Maker {
     context: Context,
     commits: Commits,
@@ -14,12 +24,7 @@ pub struct Maker {
 
 impl Maker {
     pub fn new(caller: &Caller, trace: Option<Trace>, commits: Commits) -> Self {
-        let context = Context {
-            tenant_id: caller.tenant_id.clone(),
-            performed_by_user_id: caller.user_id.clone(),
-            for_account_id: caller.account_id.clone(),
-            trace,
-        };
+        let context = context(caller, trace);
         Self { context, commits }
     }
 

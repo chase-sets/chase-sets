@@ -137,6 +137,7 @@ const LISTING_CHECKS = "job:channels.ebay-listing-checks.lane-1";
 const LISTING_LABELS = "job:channels.ebay-listing-labels.lane-1";
 const LISTING_STOCK = "job:channels.ebay-listing-stock.lane-1";
 const SETUP_CHECKS = "channels.ebay-seller-setup-reconciliation";
+const COMPARISON = "channels.ebay-listing-comparison";
 // These find their work in Channels' own tables, which know of no parked job.
 const QUESTIONS = new Map<string, string>([
   [OUTBOUND, outboundWorkWaitingSql],
@@ -153,6 +154,7 @@ const EBAY_JOBS = [
   LISTING_CHECKS,
   LISTING_LABELS,
   LISTING_STOCK,
+  COMPARISON,
 ] as const;
 /** The jobs that work with the listings a seller has only as far as sellers may ask for it. */
 const ON_REQUEST = [

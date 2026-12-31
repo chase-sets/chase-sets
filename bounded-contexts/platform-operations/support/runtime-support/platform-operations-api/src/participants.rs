@@ -6,7 +6,8 @@
 
 use crate::{
     NAME,
-    saying::{MOST, Maker, Stop, id_of},
+    decisions::{self, Ask, Reply},
+    saying::{MOST, Maker, Stop, TRY_AGAIN, UNSETTLED, id_of},
     steps::{
         self, ACCEPTED, By, CANCELLED, CLOSED, DECLINED, DISPUTED, ESCALATED, EVIDENCE, OPENED,
         RESPONSE,
@@ -17,11 +18,14 @@ use chase_sets_event_store::{
     Append, Expected, NewEvent, Pool, Recorded, Session, StoreError, Stored, append, read_to_head,
 };
 use chase_sets_projection_runner::js;
-use chase_sets_support_request_page_runner::{deadlines::Case, value::is};
+use chase_sets_support_request_page_runner::{
+    deadlines::{Basis, Case, cents},
+    value::{is, same},
+};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 const RECEIPT: &str = "support.support-request.participant-attempt-recorded";
 const OUTCOME: &str = "platform-operations.csat-outcome-fact.v1";
@@ -48,6 +52,8 @@ pub const ACTIONS: [[&str; 3]; 9] = [
 /// What a party does here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Act {
+    Respond,
+    Accept,
     Decline,
     Escalate,
     Cancel,
@@ -58,6 +64,8 @@ pub enum Act {
 impl Act {
     const fn action(self) -> [&'static str; 3] {
         ACTIONS[match self {
+            Self::Respond => 2,
+            Self::Accept => 3,
             Self::Decline => 4,
             Self::Escalate => 5,
             Self::Cancel => 6,
@@ -83,11 +91,17 @@ const NO_ATTEMPT: Refusal = bad("invalid-participant-attempt");
 const NO_BODY: Refusal = bad("invalid-participant-body");
 const NO_TARGET: Refusal = bad("invalid-participant-target");
 const NO_TEXT: Refusal = bad("invalid-participant-text");
+const NO_AMOUNT: Refusal = bad("invalid-participant-amount");
+const NO_CURRENCY: Refusal = bad("invalid-participant-currency");
+const NO_LIST: Refusal = bad("invalid-participant-list");
+const NO_REFERENCE: Refusal = bad("invalid-participant-reference");
+const NO_ROLE: Refusal = bad("invalid-participant-role");
 const UNKNOWN_FIELD: Refusal = bad("unknown-participant-field");
 const OTHER_HASH: Refusal = bad("participant-hash-mismatch");
 const NOT_YOURS: Refusal = Refusal(StatusCode::FORBIDDEN, "support-request-unavailable");
 const NOT_OPENER: Refusal = Refusal(StatusCode::FORBIDDEN, "participant-cancel-refused");
 const NOT_SELLER: Refusal = Refusal(StatusCode::FORBIDDEN, "participant-dispute-refused");
+const OTHER_ROLE: Refusal = Refusal(StatusCode::FORBIDDEN, "participant-role-mismatch");
 const REUSED: Refusal = Refusal(StatusCode::CONFLICT, "participant-attempt-conflict");
 const NOTHING: Refusal = Refusal(StatusCode::CONFLICT, "participant-command-not-recorded");
 const OVERTAKEN: Refusal = Refusal(StatusCode::CONFLICT, "participant-concurrency-unknown");
@@ -100,13 +114,19 @@ const FAILED: Refusal = Refusal(
 );
 
 #[cfg(test)]
-pub const REFUSALS: [Refusal; 15] = [
+pub const REFUSALS: [Refusal; 21] = [
     NO_ATTEMPT,
     NO_BODY,
     NO_TARGET,
     NO_TEXT,
+    NO_AMOUNT,
+    NO_CURRENCY,
+    NO_LIST,
+    NO_REFERENCE,
+    NO_ROLE,
     UNKNOWN_FIELD,
     OTHER_HASH,
+    OTHER_ROLE,
     NOT_YOURS,
     NOT_OPENER,
     NOT_SELLER,
@@ -139,7 +159,9 @@ impl Refusal {
 enum Halt {
     Refused(Refusal),
     /// The case does not allow it, in the words of the domain.
-    Domain(&'static str),
+    Domain(Cow<'static, str>),
+    /// What was paid for the order is not known yet.
+    Unsettled,
 }
 
 impl From<Refusal> for Halt {
@@ -157,7 +179,9 @@ impl From<Failed> for Halt {
 impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
         match stop {
-            Stop::Refused(message) => Self::Domain(message),
+            Stop::Refused(message) => Self::Domain(message.into()),
+            Stop::Told(message) => Self::Domain(message.into()),
+            Stop::Unsettled => Self::Unsettled,
             _ => Self::Refused(FAILED),
         }
     }
@@ -223,41 +247,133 @@ fn text(value: Option<&Value>, most: usize) -> Result<&str, Refusal> {
     }
 }
 
+/// `optionalText`
+fn text_or_none(value: Option<&Value>, most: usize) -> Result<Option<&str>, Refusal> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(said)) if said.is_empty() => Ok(None),
+        said => text(said, most).map(Some),
+    }
+}
+
+/// `ids`
+fn ids(value: Option<&Value>) -> Result<Option<Vec<String>>, Refusal> {
+    let list = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(list)) if list.len() <= 100 => list,
+        _ => return Err(NO_LIST),
+    };
+    let is_twice =
+        |(at, one): (usize, &Value)| list[..at].iter().any(|other| same(Some(other), Some(one)));
+    if list.iter().enumerate().any(is_twice) {
+        return Err(NO_LIST);
+    }
+    let ids = list.iter().map(|one| {
+        let id = text(Some(one), 256)?;
+        let is_id = is_word(id, 1..=128);
+        is_id.then(|| id.to_owned()).ok_or(NO_REFERENCE)
+    });
+    ids.collect::<Result<_, _>>().map(Some)
+}
+
+/// What an answer says, and who says to be answering.
+fn reply(body: &Map<String, Value>) -> Result<(Reply, Option<String>), Halt> {
+    let amount = text_or_none(body.get("refundAmount"), 20)?;
+    let amount = amount.map(|amount| {
+        let cents = cents(amount).ok_or(NO_AMOUNT)?;
+        Ok::<_, Refusal>(decisions::money(cents))
+    });
+    let amount = amount.transpose()?;
+    let currency = text_or_none(body.get("refundCurrencyCode"), 3)?;
+    let is_code = |code: &str| code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase());
+    if !currency.is_none_or(is_code) {
+        return Err(NO_CURRENCY.into());
+    }
+    let role = text_or_none(body.get("submittedByRole"), 10)?;
+    let kind = decisions::response(text(body.get("responseType"), 80)?)?;
+    let summary = text(body.get("summary"), 4000)?.to_owned();
+    let offered = text_or_none(body.get("offerResolutionType"), 80)?;
+    let resolution = offered.map(decisions::resolution).transpose()?;
+    let lines = ids(body.get("affectedLineIds"))?;
+    if !role.is_none_or(|role| ["buyer", "seller"].contains(&role)) {
+        return Err(NO_ROLE.into());
+    }
+    let currency = currency.map(str::to_owned);
+    let reply = Reply {
+        kind,
+        summary,
+        resolution,
+        refund: Ask {
+            amount,
+            lines,
+            currency,
+        },
+    };
+    Ok((reply, role.map(str::to_owned)))
+}
+
 /// What a party asks for, as the hash of it was made: `canonicalParticipantRequest`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Wish {
     act: Act,
-    /// The offer, where one is declined.
+    /// The offer, where one is accepted or declined.
     offer: String,
     /// The reason, or what is said to an offer.
     words: Option<String>,
+    /// The answer of a seller, and what they say they are to the request.
+    reply: Option<(Reply, Option<String>)>,
 }
 
 impl Wish {
-    fn of(act: Act, offer: &str, body: &Value) -> Result<Self, Refusal> {
+    fn of(act: Act, offer: &str, body: &Value) -> Result<Self, Halt> {
         let known: &[&str] = match act {
+            Act::Respond => &[
+                "submittedByRole",
+                "responseType",
+                "summary",
+                "offerResolutionType",
+                "refundAmount",
+                "affectedLineIds",
+                "refundCurrencyCode",
+            ],
             Act::Decline => &["summary"],
-            Act::Close => &[],
+            Act::Accept | Act::Close => &[],
             _ => &["reason"],
         };
         let body = closed(body, known)?;
         let offer = match act {
-            Act::Decline => text(Some(&offer.into()), 128)?.to_owned(),
+            Act::Accept | Act::Decline => text(Some(&offer.into()), 128)?.to_owned(),
             _ => String::new(),
         };
-        let words = match (act, body.get("summary")) {
-            (Act::Close, _) | (Act::Decline, None | Some(Value::Null)) => None,
-            (Act::Decline, Some(Value::String(said))) if said.is_empty() => None,
-            (Act::Decline, said) => Some(text(said, 4000)?.to_owned()),
-            _ => Some(text(body.get("reason"), 4000)?.to_owned()),
+        let words = match act {
+            Act::Respond | Act::Accept | Act::Close => None,
+            Act::Decline => text_or_none(body.get("summary"), 4000)?,
+            _ => Some(text(body.get("reason"), 4000)?),
         };
-        Ok(Self { act, offer, words })
+        let words = words.map(str::to_owned);
+        let reply = (act == Act::Respond).then(|| reply(body)).transpose()?;
+        Ok(Self {
+            act,
+            offer,
+            words,
+            reply,
+        })
     }
 
     fn canonical(&self) -> String {
-        let payload = match self.act {
-            Act::Decline => json!({ "offerId": self.offer, "summary": self.words }),
-            Act::Close => json!({}),
+        let payload = match (self.act, &self.reply) {
+            (_, Some((reply, role))) => json!({
+                "submittedByRole": role,
+                "responseType": reply.kind,
+                "summary": reply.summary,
+                "offerResolutionType": reply.resolution,
+                "refundAmount": reply.refund.amount,
+                "affectedLineIds": reply.refund.lines,
+                "refundCurrencyCode": reply.refund.currency,
+            }),
+            (Act::Accept, _) => json!({ "offerId": self.offer }),
+            (Act::Decline, _) => json!({ "offerId": self.offer, "summary": self.words }),
+            (Act::Close, _) => json!({}),
             _ => json!({ "reason": self.words }),
         };
         js::stringify(&json!({ "version": 1, "actionKind": self.act.name(), "payload": payload }))
@@ -456,18 +572,10 @@ fn is_of(
         let its = steps::attempt(&one.event.metadata);
         is_by(one) && its.is_some_and(|its| js::identity(its) == attempt)
     };
-    let of = |kind: &str| facts.iter().find(|one| one.event.kind == kind);
-    let part = |kind: &str, part: &str, name: &str| {
-        of(kind).map(|one| one.event.payload[part][name].clone())
-    };
-    let result = json!({
-        "id": id,
-        "version": event.version,
-        "status": status,
-        "evidenceId": part(EVIDENCE, "evidence", "evidenceId"),
-        "responseId": part(RESPONSE, "response", "responseId"),
-        "offerId": part(RESPONSE, "offer", "offerId"),
-    });
+    let facts_told = facts
+        .iter()
+        .map(|one| (&*one.event.kind, &one.event.payload));
+    let result = result(id, event.version, status, facts_told.clone());
     let payload = &primary.event.payload;
     let by = match action {
         "open-support-request" => {
@@ -489,14 +597,31 @@ fn is_of(
         && is_by(recorded)
         && receipt["firstVersion"].as_f64() == Some(first.event.version as f64)
         && facts.iter().all(is_part)
-        && text("factsHash")
-            == facts_hash(
-                facts
-                    .iter()
-                    .map(|one| (&*one.event.kind, &one.event.payload)),
-            )
+        && text("factsHash") == facts_hash(facts_told)
         && js::identity(&result) == js::identity(&receipt["result"])
         && is(by, account)
+}
+
+/// What the caller is told of these events, and the receipt says.
+fn result<'a>(
+    id: &str,
+    version: i64,
+    status: &str,
+    facts: impl Iterator<Item = (&'a str, &'a Value)> + Clone,
+) -> Value {
+    let part = |kind: &str, part: &str, name: &str| {
+        let mut facts = facts.clone();
+        let its = facts.find(|(its, _)| *its == kind);
+        its.map(|(_, payload)| payload[part][name].clone())
+    };
+    json!({
+        "id": id,
+        "version": version,
+        "status": status,
+        "evidenceId": part(EVIDENCE, "evidence", "evidenceId"),
+        "responseId": part(RESPONSE, "response", "responseId"),
+        "offerId": part(RESPONSE, "offer", "offerId"),
+    })
 }
 
 /// `factsHash`
@@ -542,14 +667,17 @@ pub async fn act(
     maker: &Maker,
 ) -> Answer {
     let is_object = body.as_object().is_some_and(|b| !b.contains_key("offerId"));
-    if act == Act::Decline && !is_object {
+    if [Act::Accept, Act::Decline].contains(&act) && !is_object {
         return NO_BODY.answer();
     }
     match done(db, act, [id, offer], attempt, body, maker).await {
         Ok(told) => Answer::ok(told),
         Err(Halt::Refused(refusal)) => refusal.answer(),
         Err(Halt::Domain(message)) => {
-            Answer::error(StatusCode::BAD_REQUEST, "validation_failed", message)
+            Answer::error(StatusCode::BAD_REQUEST, "validation_failed", &message)
+        }
+        Err(Halt::Unsettled) => {
+            Answer::error(StatusCode::SERVICE_UNAVAILABLE, UNSETTLED, TRY_AGAIN)
         }
     }
 }
@@ -577,17 +705,24 @@ async fn done(
     if let Some(done) = history.made(act, attempt, id, maker)? {
         return Ok(told(done, maker));
     }
-    let fact = decide(&history, &wish, account, &maker.at)?.ok_or(NOTHING)?;
+    let role = history.role(account)?;
+    let basis = match &wish.reply {
+        Some((reply, own)) => {
+            if own.as_deref().is_some_and(|own| own != role) {
+                return Err(OTHER_ROLE.into());
+            }
+            let order = history.case.order.and_then(Value::as_str);
+            let order = order.ok_or(FAILED)?;
+            decisions::basis(&mut session, order, offers(reply)).await?
+        }
+        None => None,
+    };
+    let facts = decide(&history, &wish, account, basis.as_ref(), &maker.at)?;
+    if facts.is_empty() {
+        return Err(NOTHING.into());
+    }
     let version = events.len() as i64;
-    let result = json!({
-        "id": id,
-        "version": version + 2,
-        "status": act.action()[2],
-        "evidenceId": null,
-        "responseId": null,
-        "offerId": null,
-    });
-    let events = recorded(id, version, attempt, fact, act, &result, maker);
+    let (events, result) = recorded(id, version, attempt, facts, act, maker);
     let stream = stream(id);
     let appending = Append {
         stream: &stream,
@@ -610,17 +745,32 @@ async fn done(
     }
 }
 
-/// What the wish makes of the case, if anything.
+/// What an answer offers, which a party may leave to be told by its type.
+fn offers(reply: &Reply) -> Option<&'static str> {
+    reply.resolution.or_else(|| decisions::offered(reply.kind))
+}
+
+/// What the wish makes of the case, if anything. `basis` is there for an answer that refunds something, where the
+/// order's own events tell it.
 fn decide(
     history: &History<'_>,
     wish: &Wish,
     account: &str,
+    basis: Option<&Basis>,
     now: &str,
-) -> Result<Option<NewEvent>, Halt> {
+) -> Result<Vec<NewEvent>, Halt> {
     let case = &history.case;
     let role = history.role(account)?;
     let by = By { account, role };
+    if let Some((reply, _)) = &wish.reply {
+        let reply = Reply {
+            resolution: offers(reply),
+            ..reply.clone()
+        };
+        return Ok(decisions::respond(case, &reply, by, basis, now)?);
+    }
     let decided = match wish.act {
+        Act::Accept => return Ok(decisions::accept(case, &wish.offer, by, now)?),
         Act::Decline => steps::decline(case, &wish.offer, wish.words.as_deref(), by, now),
         Act::Escalate => steps::escalate(case, wish.said(), Some(by), now),
         Act::Cancel if !is(case.opener, account) => return Err(NOT_OPENER.into()),
@@ -628,42 +778,50 @@ fn decide(
         Act::Close => steps::close(case, now),
         Act::Dispute if role != "seller" => return Err(NOT_SELLER.into()),
         Act::Dispute => steps::dispute(case, wish.said(), by, now),
+        Act::Respond => return Err(FAILED.into()),
     };
-    Ok(decided?)
+    Ok(decided?.into_iter().collect())
 }
 
-/// The event of an attempt and its receipt.
+/// The events of an attempt with its receipt after them, and what its caller is told.
 fn recorded(
     id: &str,
     version: i64,
     attempt: &Attempt,
-    fact: NewEvent,
+    facts: Vec<NewEvent>,
     act: Act,
-    result: &Value,
     maker: &Maker,
-) -> [NewEvent; 2] {
+) -> (Vec<NewEvent>, Value) {
+    let [name, _, status] = act.action();
+    let told = facts.iter().map(|fact| (fact.kind, &fact.payload));
+    let after = version + facts.len() as i64 + 1;
+    let result = result(id, after, status, told.clone());
     let receipt = json!({
         "tenantId": maker.context.tenant_id,
         "accountId": maker.context.for_account_id,
         "targetId": id,
         "attemptId": attempt.id,
         "requestHash": attempt.hash,
-        "actionKind": act.name(),
+        "actionKind": name,
         "firstVersion": version + 1,
-        "factsHash": facts_hash([(fact.kind, &fact.payload)].into_iter()),
+        "factsHash": facts_hash(told),
         "result": result,
     });
     let own = json!({
         "attemptId": attempt.id,
         "requestHash": attempt.hash,
-        "actionKind": act.name(),
+        "actionKind": name,
         "targetId": id,
     });
-    let fact = NewEvent {
-        metadata: json!({ "participantAttempt": own }),
-        ..fact
-    };
-    [fact, crate::saying::event(RECEIPT, receipt)]
+    let mut events: Vec<NewEvent> = facts
+        .into_iter()
+        .map(|fact| NewEvent {
+            metadata: json!({ "participantAttempt": own }),
+            ..fact
+        })
+        .collect();
+    events.push(crate::saying::event(RECEIPT, receipt));
+    (events, result)
 }
 
 #[cfg(test)]
@@ -741,17 +899,10 @@ mod tests {
         let version = events.len() as i64;
         let made = {
             let history = History::of(&events, "sup_1").unwrap();
-            let fact = decide(&history, &wish, account, NOW).unwrap().unwrap();
-            let result = json!({
-                "id": "sup_1",
-                "version": version + 2,
-                "status": act.action()[2],
-                "evidenceId": null,
-                "responseId": null,
-                "offerId": null,
-            });
-            recorded("sup_1", version, &attempt, fact, act, &result, &maker)
+            let facts = decide(&history, &wish, account, None, NOW).unwrap();
+            recorded("sup_1", version, &attempt, facts, act, &maker).0
         };
+        let made = made.into_iter();
         events.extend(made.map(|event| stored(event.kind, event.payload, event.metadata, account)));
         numbered(events)
     }
@@ -842,17 +993,144 @@ mod tests {
                 UNKNOWN_FIELD,
             ),
         ] {
-            assert_eq!(Wish::of(act, offer, &body), Err(refusal), "{act:?} {body}");
+            assert_eq!(
+                Wish::of(act, offer, &body),
+                Err(refusal.into()),
+                "{act:?} {body}"
+            );
         }
         // The space around a text counts, and a dragon is two units.
         let long = |text: String| Wish::of(Act::Cancel, "", &json!({ "reason": text }));
         assert!(long("\u{1f409}".repeat(2000)).is_ok());
-        assert_eq!(long(format!("{} ", "a".repeat(4000))), Err(NO_TEXT));
+        assert_eq!(long(format!("{} ", "a".repeat(4000))), Err(NO_TEXT.into()));
         assert!(Wish::of(Act::Decline, &"a".repeat(128), &json!({})).is_ok());
         assert_eq!(
             Wish::of(Act::Decline, &"a".repeat(129), &json!({})),
-            Err(NO_TEXT)
+            Err(NO_TEXT.into())
         );
+    }
+
+    #[test]
+    fn an_answer_and_a_yes_have_the_hash_their_page_gave_them() {
+        for (act, body, hash) in [
+            (
+                Act::Respond,
+                json!({
+                    "responseType": " offer-partial-refund",
+                    "summary": " Carte ab\u{ee}m\u{e9}e \u{1f409}\n",
+                    "refundAmount": "05.5",
+                    "refundCurrencyCode": "USD",
+                    "offerResolutionType": "",
+                    "affectedLineIds": ["oli_1 ", "oli-2"],
+                }),
+                "25b799be27cf607fcbb61677e8aafbfadc54a5358702ca62679d7b99f5385373",
+            ),
+            (
+                Act::Respond,
+                json!({
+                    "submittedByRole": "seller",
+                    "responseType": "request-support-review",
+                    "summary": "a",
+                    "offerResolutionType": "no-action",
+                }),
+                "2fe9684f59dd30f8d61a8fc40364f28df3e4697b3fdd815680a9b6c031b5c97e",
+            ),
+            (
+                Act::Accept,
+                json!({}),
+                "41f46ac63d078a3c2322ca008adb7c7fa8ae840b56ddafd5a85be997b219f004",
+            ),
+        ] {
+            let wish = Wish::of(act, "sof_1", &body).unwrap();
+            assert_eq!(digest(&wish.canonical()), hash, "{act:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_cannot_be_read_is_refused_with_the_first_reason() {
+        let good = json!({ "responseType": "issue-refund", "summary": "a" });
+        for (name, value, halt) in [
+            ("orderId", json!("ord_1"), UNKNOWN_FIELD.into()),
+            ("refundAmount", json!(5), NO_TEXT.into()),
+            ("refundAmount", json!("5,00"), NO_AMOUNT.into()),
+            ("refundAmount", json!("0".repeat(21)), NO_TEXT.into()),
+            ("refundCurrencyCode", json!("usd"), NO_CURRENCY.into()),
+            ("refundCurrencyCode", json!("US"), NO_CURRENCY.into()),
+            ("refundCurrencyCode", json!("USDT"), NO_TEXT.into()),
+            ("responseType", json!(null), NO_TEXT.into()),
+            (
+                "responseType",
+                json!("refund"),
+                Halt::Domain(decisions::NO_RESPONSE_TYPE.into()),
+            ),
+            ("summary", json!(" "), NO_TEXT.into()),
+            (
+                "offerResolutionType",
+                json!("refund"),
+                Halt::Domain(decisions::NO_RESOLUTION_TYPE.into()),
+            ),
+            ("affectedLineIds", json!("oli_1"), NO_LIST.into()),
+            ("affectedLineIds", json!(["a", "a"]), NO_LIST.into()),
+            ("affectedLineIds", json!([7, 7.0]), NO_LIST.into()),
+            ("affectedLineIds", json!([7]), NO_TEXT.into()),
+            ("affectedLineIds", json!([[], []]), NO_TEXT.into()),
+            ("affectedLineIds", json!(["a.b"]), NO_REFERENCE.into()),
+            ("submittedByRole", json!("support"), NO_ROLE.into()),
+            ("submittedByRole", json!("the seller of it"), NO_TEXT.into()),
+        ] {
+            let mut body = good.clone();
+            body[name] = value;
+            assert_eq!(Wish::of(Act::Respond, "", &body), Err(halt), "{name}");
+        }
+        let many: Vec<String> = (0..101).map(|n| format!("oli_{n}")).collect();
+        for (lines, is_read) in [(&many[..100], true), (&many[..], false)] {
+            let mut body = good.clone();
+            body["affectedLineIds"] = json!(lines);
+            assert_eq!(Wish::of(Act::Respond, "", &body).is_ok(), is_read);
+        }
+        let more = json!({ "offerId": "sof_1" });
+        let tried = Wish::of(Act::Accept, "sof_1", &more);
+        assert_eq!(tried, Err(UNKNOWN_FIELD.into()));
+    }
+
+    /// An answer names its response and its offer, and the end of a request comes with what ended it.
+    #[test]
+    fn an_offer_and_its_acceptance_are_told_again_as_they_were() {
+        let body = json!({
+            "responseType": "offer-partial-refund",
+            "summary": "a",
+            "refundAmount": "5",
+        });
+        let mut first = first();
+        first.event.payload["orderTotalAmount"] = json!("40.00");
+        let offered = after(vec![first], Act::Respond, "acc_seller", body);
+        let offer = offered[1].event.payload["offer"]["offerId"].clone();
+        let result = &offered[2].event.payload["result"];
+        assert_eq!(result["offerId"], offer);
+        assert_eq!(result["version"], 3);
+        let response = &offered[1].event.payload["response"]["responseId"];
+        assert_eq!(&result["responseId"], response);
+        let history = History::of(&offered, "sup_1").unwrap();
+        let wish = Wish::of(Act::Accept, offer.as_str().unwrap(), &json!({})).unwrap();
+        let attempt = Attempt {
+            id: KEY.into(),
+            hash: digest(&wish.canonical()),
+        };
+        let facts = decide(&history, &wish, "acc_buyer", None, NOW).unwrap();
+        let maker = maker("acc_buyer");
+        let (made, told) = recorded("sup_1", 3, &attempt, facts, Act::Accept, &maker);
+        assert_eq!((made.len(), &told["version"]), (3, &json!(6)));
+        assert_eq!(told["offerId"], Value::Null);
+        let made = made.into_iter();
+        let made = made.map(|event| stored(event.kind, event.payload, event.metadata, "acc_buyer"));
+        let all = numbered(offered.iter().cloned().chain(made).collect());
+        let history = History::of(&all, "sup_1").unwrap();
+        assert_eq!(history.case.status, "resolved");
+        assert_eq!(history.done.len(), 2);
+        // One of the two events alone is none of it.
+        let mut half = all.clone();
+        half.remove(5);
+        assert!(History::of(&numbered(half), "sup_1").is_none());
     }
 
     #[test]
@@ -890,8 +1168,9 @@ mod tests {
                 act,
                 offer: "sof_1".into(),
                 words: None,
+                reply: None,
             });
-            decide(&history, &wish, account, NOW)
+            decide(&history, &wish, account, None, NOW)
         };
         for (act, account, halt) in [
             (Act::Cancel, "acc_seller", NOT_OPENER),
@@ -903,17 +1182,20 @@ mod tests {
         }
         assert_eq!(
             tried(Act::Close, "acc_buyer"),
-            Err(Halt::Domain(steps::NOT_RESOLVED))
+            Err(Halt::Domain(steps::NOT_RESOLVED.into()))
         );
         assert_eq!(
             tried(Act::Decline, "acc_buyer"),
-            Err(Halt::Domain(steps::NO_OFFER))
+            Err(Halt::Domain(steps::NO_OFFER.into()))
         );
-        assert!(tried(Act::Cancel, "acc_buyer").unwrap().is_some());
+        assert!(!tried(Act::Cancel, "acc_buyer").unwrap().is_empty());
         let events = after(events.clone(), Act::Escalate, "acc_buyer", reason());
         let history = History::of(&events, "sup_1").unwrap();
         let again = Wish::of(Act::Escalate, "", &reason()).unwrap();
-        assert_eq!(decide(&history, &again, "acc_seller", NOW), Ok(None));
+        assert_eq!(
+            decide(&history, &again, "acc_seller", None, NOW),
+            Ok(vec![])
+        );
     }
 
     /// Anything that was changed after it was stored, or left out, ends every step of the case.

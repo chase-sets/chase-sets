@@ -36,8 +36,8 @@ export const everywhere = async ({ databases }: Bench, sql: string, values: read
 /** Looks at what the native side says of a refusal. */
 export async function refused(bench: Bench, name: string, ask: Ask, message: string, door: "front" | "back" = "front") {
   const { native } = await bench.compare.same(name, 400, ask, { door });
-  const { error } = native.json<{ error: Line }>();
-  bench.compare.note(name, error.message === message ? null : `is refused with ${String(error.message)}`);
+  const { error } = native.json<{ error?: Line }>();
+  bench.compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
 }
 
 const orderPath = (caller: CallerName) => (caller === "stranger" ? sale : purchase);
