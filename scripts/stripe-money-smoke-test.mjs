@@ -145,7 +145,7 @@ async function resolveRegistrationConsentSubmission(authBaseUrl, fetchImpl) {
     statusFailureMessage("registration consent resolution", resolution, "200"),
   );
 
-  return { resolution: resolution.body, affirmed: resolution.body?.requirements?.length > 0 };
+  return { resolution: resolution.body, affirmed: false };
 }
 
 async function registerSellerAccount(params, fetchImpl) {
