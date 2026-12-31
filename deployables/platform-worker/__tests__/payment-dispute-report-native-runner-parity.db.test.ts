@@ -425,7 +425,7 @@ it.skipIf(!config)(
       const states = async () =>
         (
           await native.query<{ id: string; state: string }>(
-            'SELECT provider_dispute_id AS id,state FROM fulfillment_payment_dispute_holds ORDER BY 1 COLLATE "C"',
+            'SELECT provider_dispute_id AS id,state FROM fulfillment_payment_dispute_holds ORDER BY provider_dispute_id COLLATE "C"',
           )
         ).rows
           .map(({ id, state }) => id + " " + state)

@@ -117,6 +117,22 @@ function schemaPool(raw: PgTransactionalPool, schema: Schema): PgTransactionalPo
   };
 }
 
+/** Runs the work while a session of its own holds what `busy` took, as another worker would. */
+async function holding<T>(pool: PgTransactionalPool, work: (busy: PgQueryable) => Promise<T>) {
+  const busy = await pool.connect();
+  try {
+    await busy.query("BEGIN");
+    const told = await work(busy);
+    await busy.query("COMMIT");
+    return told;
+  } catch (error) {
+    await busy.query("ROLLBACK");
+    throw error;
+  } finally {
+    busy.release();
+  }
+}
+
 async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
@@ -801,7 +817,7 @@ it.skipIf(!config)(
         };
         await loses("begun", "left", "reopened");
         await prepare();
-        const asking = await withPgTransaction(paid, async (busy) => {
+        const asking = await holding(paid, async (busy) => {
           await busy.query("LOCK TABLE event_store_events");
           const asking = start();
           await waits();
@@ -822,7 +838,7 @@ it.skipIf(!config)(
         await loses("killed");
         await limits("killed");
         await prepare();
-        await withPgTransaction(orders, async (busy) => {
+        await holding(orders, async (busy) => {
           await busy.query(streamOf("killed") + " FOR UPDATE");
           const cancelling = start();
           await waits();
@@ -836,7 +852,7 @@ it.skipIf(!config)(
         // A worker that lost its lease cancels nothing more.
         await loses("stolen");
         await prepare();
-        const { losing } = await withPgTransaction(orders, async (busy) => {
+        const { losing } = await holding(orders, async (busy) => {
           await busy.query(streamOf("stolen") + " FOR UPDATE");
           const losing = start();
           await waits();
@@ -857,7 +873,7 @@ it.skipIf(!config)(
         // Somebody will not let go of an order. The others have their turn, and the pass does not count.
         await loses("locked", "unlocked");
         await prepare();
-        await withPgTransaction(orders, async (busy) => {
+        await holding(orders, async (busy) => {
           await busy.query(streamOf("locked") + " FOR UPDATE");
           await alone("e-locked");
         });
