@@ -1,7 +1,8 @@
 # Checkout API
 
-What is in a cart, how it is changed and whether it can be bought, what goes into a Sell List and out of it,
-three choices a buyer makes for a checkout, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
+What is in a cart, how it is changed, whether it can be bought and what it costs delivered, how a checkout
+begins, is changed and is cancelled, what goes into a Sell List and out of it, and thirteen reads of what an
+account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
 write the same tables, so requests may be split between them. Nothing here asks the payment provider.
@@ -10,6 +11,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | --- | --- |
 | `GET /account/cart` | `cart.rs` |
 | `POST /account/cart/readiness` | `cart.rs`, `readiness.rs` |
+| `GET /account/cart/delivered-quote` | `cart.rs`, `delivered_quote.rs` |
 | `GET /guest/cart` | `cart.rs` |
 | `POST /guest/cart/readiness` | `cart.rs`, `readiness.rs` |
 | `POST /account/cart`, `/bulk`, `/commands` | `cart_commands.rs`, `cart_attempt.rs` |
@@ -23,9 +25,12 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/sell-list/confirmations/{confirmationId}` | `list_confirmation.rs` |
 | `GET /account/checkout-payment-summaries/{paymentId}` | `payments.rs` |
 | `GET /account/checkout-sessions/{sessionId}` | `sessions.rs`, `session_state.rs` |
+| `POST /account/checkout-sessions` | `session_entry.rs`, `session_start.rs` |
 | `POST /account/checkout-sessions/{sessionId}/shipping-option` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/authenticity-check-opt-in` | `session_change.rs` |
 | `POST /account/checkout-sessions/{sessionId}/optimization-goal` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/fulfillment-preview` | `session_preview.rs` |
+| `POST /account/checkout-sessions/{sessionId}/cancel` | `session_cancel.rs` |
 | `GET /account/checkout-sessions/{sessionId}/payment-confirmation` | `payments.rs` |
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
 | `GET /account/command-attempts/{attemptId}` | `attempts.rs` |
@@ -36,15 +41,17 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-how a checkout begins, where it is sent, what it comes to, its confirmation and its end, what a cart costs delivered, and the review of a Sell List with its terms, how it
-is confirmed and how a guest's becomes that of an account.
+where a checkout is sent and its confirmation, and the review of a Sell List with its terms, how it is
+confirmed and how a guest's becomes that of an account.
 
 ## Who may read what
 
 1. The routes under `/account` need a session. A guest, who has `guest-checkout.manage`, reads its cart,
    what its payment came to, what confirms it and its payment methods, and looks up only the command that
    opened its own Checkout Session. It changes no cart of an account, but for the lines it takes into the
-   cart of the account its own session is of.
+   cart of the account its own session is of. It is not told what a cart costs delivered. It begins and
+   cancels a checkout of its own like anybody else, except one that makes an Offer, which needs an account.
+   An agent makes one only with `offers.manage`.
 2. Everything is of the session's account. Another account's payment or session is not found. An Offer
    is shown only beside a Listing of the account that can sell what it asks for.
 3. The routes under `/guest` are open to everyone. Whose list it is, is what the caller says in
@@ -101,6 +108,21 @@ is confirmed and how a guest's becomes that of an account.
     something else was stored meanwhile it is 400 `concurrency_conflict`, and nobody decides again for the buyer.
     A checkout that was ordered or cancelled takes no choice, and one of an accepted Offer neither another
     shipping option than `standard` nor the authenticity check.
+12. A checkout begins with a cart, with one card that is bought at once or with an Offer. It is stored in one
+    transaction with what became of its attempt. The key of the attempt is in the body or in one of three
+    headers. Only a cart may do without, as the judgement it names says which cart it is. Asked again, to
+    either host, it is the same checkout, whatever became of it since. The same key with other details is 409
+    `checkout_attempt_conflict`, and opens nothing.
+13. A cart is judged again before its checkout begins, and must still be what the buyer was shown. What its
+    order would come to is asked of Ordering afterwards, for the first address the buyer has saved. Where that
+    fails the checkout stays, and its page asks again. Only of a cart that is too large the buyer hears at
+    once. A card that is bought at once is asked about first, and without an answer nothing is stored.
+14. `fulfillment-preview` asks Ordering again, for the address and the shipping option the body names or
+    those the checkout has, and keeps the answer in one event. A preview the caller sends is never read.
+15. A cancelled checkout lets go of what is kept of sellers' stock first, one hold at a time under an attempt
+    of its own, and is stored as cancelled after that. Where it is not known whether a hold is gone, it is
+    400 and still open, and to cancel again goes on from there. A checkout that is cancelled already is told as
+    it is. One that has an order, a payment or an Offer is 409 `checkout_session_not_cancellable`.
 
 ## Settings
 
@@ -108,12 +130,19 @@ is confirmed and how a guest's becomes that of an account.
 key and the webhook secrets stay with the TypeScript API.
 
 `CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
-whatever is not `0`, `false`, `no` or `off` closes. Then the three choices are 503 `checkout_closed` for whoever
-is signed in, before their body is read, and the refusal is logged with its route and the caller's role.
+whatever is not `0`, `false`, `no` or `off` closes. Then whatever begins or changes a checkout is 503
+`checkout_closed` for whoever is signed in, before their body is read, and the refusal is logged with its route
+and the caller's role. A cart is still told, without what it costs delivered.
+
+`TAX_PROVIDER_BACKED_QUOTES_REQUIRED` and `DEPLOYMENT_ENVIRONMENT`: what
+[Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#settings) reads for a preview.
+Neither has to be there.
 
 ## Database access
 
-The host reads `DATABASE_URL_CHECKOUT`, besides what every context needs. Its login needs `SELECT` on:
+The host needs `DATABASE_URL_CHECKOUT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_COMMERCIAL_TERMS`,
+`DATABASE_URL_INVENTORY` and `DATABASE_URL_MARKETPLACE` to start, besides what every context needs. In Checkout
+its login needs `SELECT` on:
 
 1. `checkout_sell_list_line_pages`, `checkout_sell_list_confirmation_pages`,
    `checkout_sell_payout_readiness_pages` and `checkout_ship_from_addresses`.
@@ -132,6 +161,16 @@ To make changes it needs besides:
 1. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
 2. `INSERT` on `event_store_events`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
 3. `DELETE` on `checkout_sell_list_line_pages`.
+
+Three things are worked out by the code of other contexts, over the databases of those contexts and with the
+access their READMEs list, even where the environment does not name them:
+
+1. A preview, by [Ordering](../../../../../ordering/features/orders/api/ordering-api/README.md#what-checkout-asks).
+2. What paying by card costs, by
+   [Payments](../../../../../payments/features/payments/api/payments-api/README.md), from Commercial Terms.
+3. The release of a hold, by
+   [Inventory](../../../../../inventory/features/inventory-items/api/inventory-api/README.md). It writes to
+   Inventory and settles in Marketplace.
 
 ## What it refuses and what it keeps
 
@@ -181,6 +220,10 @@ To make changes it needs besides:
     as the host's README says. It may then be counted by both. One that finds no connection is told to come
     again only where its handler fails with that: taking over a guest's cart is 500 `cart_merge_failed` then, and
     a cart that could not be looked up may be told as closed.
+17. Beginning a checkout, its preview and its cancellation answer 500 where a database does not answer. Of
+    another context's the TypeScript route says 400. Where a hold may or may not be gone, both say 400.
+18. What a cart costs delivered is asked for 3 seconds. After that the cart is told with `quote-timeout`. No
+    refusal of Ordering or Payments fails the read: the answer says what is missing.
 
 ## Proof
 
