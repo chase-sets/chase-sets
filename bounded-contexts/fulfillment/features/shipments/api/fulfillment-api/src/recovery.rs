@@ -198,7 +198,7 @@ fn folded(events: &[Row]) -> Result<Shipment, Said> {
 }
 
 /// `fulfillmentMutationKeyDigest` of a shipment's change.
-fn digest(tenant: &str, seller: &str, key: &str) -> String {
+pub(crate) fn digest(tenant: &str, seller: &str, key: &str) -> String {
     hex(format!(
         "shipment-mutation-key/v1\n{tenant}\n{seller}\n{key}"
     ))
@@ -217,7 +217,11 @@ pub(crate) fn attempt_stream(tenant: &str, seller: &str, key: &str) -> String {
 }
 
 /// `readFulfillmentMutationAttempt`: what the attempt with this key came to, if it was finished.
-fn receipt<'a>(events: &'a [Row], tenant: &str, shipment: &str) -> Result<Option<&'a Value>, Said> {
+pub(crate) fn receipt<'a>(
+    events: &'a [Row],
+    tenant: &str,
+    shipment: &str,
+) -> Result<Option<&'a Value>, Said> {
     let Some(first) = events.first() else {
         return Ok(None);
     };

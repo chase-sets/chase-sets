@@ -8,7 +8,7 @@ use crate::{
     owners, preference_changes, preferences, registering, registration_consent, reports,
     user_commands, users,
 };
-use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
+use chase_sets_api_mounts::{Access, PLATFORM_ADMIN, Waits};
 use http::Method;
 use serde_json::Value;
 
@@ -111,6 +111,11 @@ const PREFERENCE_DOMAIN: &str = include_str!("../../../../preferences/domain/dom
 const PREFERENCE_QUERIES: &str = include_str!("../../../../preferences/read-model/queries.ts");
 const PREFERENCE_SCHEMA: &str = include_str!("../../../../preferences/read-model/schema.ts");
 const ADDRESS_ROUTES: &str = include_str!("../../../../shipping-addresses/api/route.ts");
+const ADDRESS_CHECK: &str =
+    include_str!("../../../../shipping-addresses/api/address-verification.ts");
+const ADDRESS_ERRORS: &str = include_str!("../../../../shipping-addresses/domain/errors.ts");
+const EASYPOST: &str =
+    include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
 const ADDRESS_QUERIES: &str = include_str!("../../../../shipping-addresses/read-model/queries.ts");
 const ADDRESS_SCHEMA: &str = include_str!("../../../../shipping-addresses/read-model/schema.ts");
 const USER_ROUTES: &str = include_str!("../../../../users/api/route.ts");
@@ -1478,6 +1483,78 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ADDRESS_ROUTES,
+            "type AddressBody =",
+            "function canAccessAccount(",
+            0xd44b_454b_6594_d4ef,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.post(\"/\",",
+            "\n  });\n",
+            0x5604_4aa4_685b_b1db,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.put(\"/:shippingAddressId\",",
+            "\n  });\n",
+            0xe872_d31b_6707_c284,
+        ),
+        (
+            ADDRESS_CHECK,
+            "export type AddressVerificationDecision =",
+            "",
+            0x90dc_1502_7545_058b,
+        ),
+        (
+            ADDRESS_ERRORS,
+            "export const SHIPPING_ADDRESS_REQUIRED_MESSAGES =",
+            "",
+            0xbdc3_505b_7073_1abe,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function normalizeOptionalText(",
+            "function activeAddresses(",
+            0xb122_0e0a_cf99_376c,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function requireAccount(",
+            "function newestActiveFallback(",
+            0x85e2_cad2_f254_473e,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "    case \"AddShippingAddress\": {\n",
+            "    case \"SetDefaultShippingAddress\": {\n",
+            0xcce2_360e_53f3_27f1,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"shipping-address-book\": {\n",
+            "\n    }\n",
+            0xf2d9_a7fa_71d4_6bd7,
+        ),
+        (
+            EASYPOST,
+            "function normalizeAddress(",
+            "\n}\n",
+            0x4b52_db99_4064_82b7,
+        ),
+        (
+            EASYPOST,
+            "function postageAddressFromEasyPost(",
+            "/** EasyPost's names, in lower case,",
+            0x364a_dc0c_d85c_eb7b,
+        ),
+        (
+            EASYPOST,
+            "    async verifyAddress(request) {",
+            "\n    },\n",
+            0xad92_1eab_62b5_39c6,
+        ),
+        (
+            ADDRESS_ROUTES,
             "function accountIdParam(",
             "\n}\n",
             0x691e_a137_2182_d940,
@@ -2198,11 +2275,10 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
-/// Between services, whose key a secret is, or what a provider is asked for.
-const LEFT: [&str; 22] = [
+/// Between services, or whose key a secret is.
+const LEFT: [&str; 20] = [
     "GET /api/identity/internal/auth/registration-consent",
     "GET /api/identity/internal/auth/users/{id}/contact-proof",
-    "POST /api/identity/accounts/{accountId}/shipping-addresses",
     "POST /api/identity/api-keys/resolve",
     "POST /api/identity/internal/auth/guest-accounts",
     "POST /api/identity/internal/auth/guest-accounts/{id}/claim",
@@ -2221,7 +2297,6 @@ const LEFT: [&str; 22] = [
     "POST /api/identity/internal/auth/users/{id}/phone-verification",
     "POST /api/identity/internal/auth/users/{id}/sms-code",
     "POST /api/identity/internal/auth/users/{id}/social-login-link",
-    "PUT /api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}",
 ];
 
 /// The function that registers the routes of each part, and the file that has it.
@@ -2311,16 +2386,8 @@ fn every_route_is_here_or_left_on_purpose() {
 /// Every change is made here, with a key or without. What came of one with a key is looked up where it was made.
 #[test]
 fn every_change_is_made_and_looked_up_in_one_place() {
-    let mut looked_up = Vec::new();
-    for relayed in CONTEXT.mount.relayed {
-        let Some(Asked::Query("action", action)) = relayed.asked else {
-            panic!("{relayed:?}");
-        };
-        let path = "/api/identity/account-management/attempts";
-        assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
-        looked_up.push(action);
-    }
-    looked_up.extend(Action::ALL.map(Action::name));
+    assert!(CONTEXT.mount.relayed.is_empty());
+    let mut looked_up = Action::ALL.map(Action::name);
     let fields = part(
         ATTEMPT_CONTRACT,
         "export const actionFields = {\n",
@@ -2336,7 +2403,7 @@ fn every_change_is_made_and_looked_up_in_one_place() {
         .collect();
     known.sort_unstable();
     looked_up.sort_unstable();
-    assert_eq!(looked_up, known);
+    assert_eq!(looked_up[..], known);
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -2588,6 +2655,10 @@ fn a_caller_reads_the_same_words() {
             preference_changes::INVALID,
         ),
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),
+        (
+            "shippingAddresses.api.route.address.standardization.suggested",
+            addresses::SUGGESTED,
+        ),
         ("users.api.route.forbidden", FORBIDDEN),
         ("users.api.route.user.not.found", users::NOT_FOUND),
         (
