@@ -2690,7 +2690,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    publishListing: async (",
             "\n    },\n",
-            0xbdb7_e51a_e288_5cda,
+            0x4664_d6a4_ee85_a521,
         ),
         (
             DOMAIN,
