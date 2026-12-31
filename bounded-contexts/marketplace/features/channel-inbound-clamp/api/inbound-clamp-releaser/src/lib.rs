@@ -226,13 +226,6 @@ impl Attempt {
     }
 }
 
-/// The hash of the evidence requirements a listing has on record.
-fn required(history: &[Fact]) -> Option<&str> {
-    let records = |event: &&Fact| [CREATED, REFRESHED].contains(&event.kind.as_str());
-    let recorded = history.iter().rfind(records)?;
-    recorded.payload["evidenceRequirements"]["requirementHash"].as_str()
-}
-
 /// The version a complete stream is at.
 fn last(history: &[Fact]) -> i64 {
     history.last().map_or(0, |event| event.version)

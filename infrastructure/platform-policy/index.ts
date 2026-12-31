@@ -51,6 +51,7 @@ export {
   CONSENT_ACTIVATION_AUTHORITY_EVENT_TYPES,
   CONSENT_ACTIVATION_AUTHORITY_STREAM_PREFIX,
   ConsentActivationAuthorityError,
+  ConsentActivationHistoryError,
   decideConsentActivationAuthority,
   decodeConsentActivationAuthorityEvent,
   decodeConsentActivationAuthoritySnapshot,
