@@ -485,7 +485,10 @@ mod tests {
         assert_eq!(told["shipment_id"], "shp_1");
         for shipments in [BOUGHT, ONE_BOUGHT, SOLD, ONE_SOLD] {
             for column in SELLER_ONLY {
-                assert!(shipments.contains(&format!("page.{column},")), "{column}");
+                // A hold is no column of the page, and is worked out.
+                let is_read = shipments.contains(&format!("page.{column},"))
+                    || shipments.contains(&format!("END AS {column}"));
+                assert!(is_read, "{column}");
             }
         }
     }
