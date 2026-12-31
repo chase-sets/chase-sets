@@ -487,11 +487,9 @@ export async function dropped(bench: Bench) {
     await drops(bench, name, true);
   }
   for (const side of sides) {
-    const { rows } = await bench.databases
-      .on(side, "settlement")
-      .query<{
-        count: string;
-      }>("SELECT count(*)::text AS count FROM event_store_events WHERE stream_id = $1 AND event_type = $2", [wallet, released]);
+    const { rows } = await bench.databases.on(side, "settlement").query<{
+      count: string;
+    }>("SELECT count(*)::text AS count FROM event_store_events WHERE stream_id = $1 AND event_type = $2", [wallet, released]);
     // One was returned before, and one belongs to a purchase that nobody drops.
     const is = rows[0]!.count;
     bench.compare.note(`what was returned on ${side}`, is === String(withHold.length - 1) ? null : `is ${is}`);
@@ -575,7 +573,14 @@ export async function works({ databases }: Bench, name: string, order: string, k
   for (const side of on) await insert(databases.on(side, context), operations, row);
 }
 /** The purchase of an order that shares a package, whose label is bought for the package's first order. */
-export async function fence(bench: Bench, name: string, order: string, lead: string, leadIs: Data | null, change: Data = {}) {
+export async function fence(
+  bench: Bench,
+  name: string,
+  order: string,
+  lead: string,
+  leadIs: Data | null,
+  change: Data = {},
+) {
   const batch = `package of ${name}`;
   if (leadIs)
     await works(bench, `lead of ${name}`, lead, keyOf(batch, recordOf(lead)), {

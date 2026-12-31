@@ -129,10 +129,12 @@ async function told(bench: Bench, name: string, state: string, blocked: string |
 /** The basis of `market`, as an order that has it tells. */
 async function basisOf(bench: Bench) {
   const name = "whose basis is known";
-  const { rows } = await bench.databases.on("native", context).query(
-    `SELECT 1 FROM fulfillment_channel_fulfillment_record_tenant_resolutions WHERE channel_fulfillment_record_id = $1`,
-    [recordOf(name)],
-  );
+  const { rows } = await bench.databases
+    .on("native", context)
+    .query(
+      `SELECT 1 FROM fulfillment_channel_fulfillment_record_tenant_resolutions WHERE channel_fulfillment_record_id = $1`,
+      [recordOf(name)],
+    );
   if (rows.length === 0) await order(bench, name);
   return (await told(bench, name, "marketplace")).basis!;
 }
@@ -151,7 +153,10 @@ export async function shown(bench: Bench) {
     ["without a second line", { ...short, country: "US" }],
     ["with no second line", { ...market, line2: null }],
     ["with an empty second line", { ...market, line2: "" }],
-    ["with other spellings", { ...market, name: `  \uff21da\t ${addressWords}  `, city: "Sa\u0303o Paulo", state: "tx" }],
+    [
+      "with other spellings",
+      { ...market, name: `  \uff21da\t ${addressWords}  `, city: "Sa\u0303o Paulo", state: "tx" },
+    ],
     ["abroad", abroad],
   ] as const) {
     await order(bench, name, { record: { shipTo } });
@@ -307,8 +312,7 @@ export async function standing(bench: Bench) {
     const payload = { channelFulfillmentRecordId: recordOf(name), revision: 1, attempt: attemptOf(name) };
     const events = kinds.map((kind) => [`fulfillment.channel-ship-to-correction.${kind}`, payload] as const);
     const stream = `fulfillment.channel-ship-to-correction-${recordOf(name)}`;
-    for (const side of sides)
-      await seedStreams(databases.on(side, context), [{ stream, events, tenant, account }]);
+    for (const side of sides) await seedStreams(databases.on(side, context), [{ stream, events, tenant, account }]);
     await told(bench, name, state);
   }
 }
@@ -437,7 +441,13 @@ export async function corrected(bench: Bench) {
       original_received_at: ago(hour),
     });
   for (const revision of [0, 1])
-    await changes(bench, `${foreign}, ${revision}`, saying(foreign, `mine ${revision}`, revision, basis, fixed), 409, stale);
+    await changes(
+      bench,
+      `${foreign}, ${revision}`,
+      saying(foreign, `mine ${revision}`, revision, basis, fixed),
+      409,
+      stale,
+    );
 }
 
 /** What is no request, which parts of an address no label prints, and who may ask. */
@@ -644,9 +654,9 @@ export async function crowds(bench: Bench) {
     await told(bench, many, "corrected");
     const { rows } = await databases
       .on("native", context)
-      .query<{ events: string }>("SELECT count(*)::text AS events FROM event_store_events WHERE stream_id = $1", [
-        `fulfillment.channel-ship-to-correction-${recordOf(many)}`,
-      ]);
+      .query<{
+        events: string;
+      }>("SELECT count(*)::text AS events FROM event_store_events WHERE stream_id = $1", [`fulfillment.channel-ship-to-correction-${recordOf(many)}`]);
     compare.note(many, rows[0]?.events === "1" ? null : `has ${rows[0]?.events} events`);
   }
 }
@@ -666,9 +676,9 @@ export async function stored({ compare, databases, hosts, fixture }: Bench) {
   for (const side of sides) {
     const { rows } = await databases
       .on(side, context)
-      .query<{ row: string }>(
-        "SELECT to_jsonb(row)::text AS row FROM event_store_events row WHERE event_type LIKE 'fulfillment.channel-ship-to-correction.%'",
-      );
+      .query<{
+        row: string;
+      }>("SELECT to_jsonb(row)::text AS row FROM event_store_events row WHERE event_type LIKE 'fulfillment.channel-ship-to-correction.%'");
     compare.note(`the changes of ${side}`, rows.length > 0 ? null : "none");
     for (const word of words)
       compare.note(`the changes of ${side}`, rows.some(({ row }) => row.includes(word)) ? `hold ${word}` : null);
