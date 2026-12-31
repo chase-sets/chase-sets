@@ -1567,8 +1567,7 @@ pub fn EbayMatchesPage<'a>(
             if let Some(words) = screen
                 .and_then(|m| m.deferred.as_deref().zip(m.deferred_at.as_deref()))
                 .map(|(reason, at)| deferred_words(t, clock, reason, Some(at)))
-                .or_else(|| screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, clock, reason, None)))
-            {
+                .or_else(|| screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, clock, reason, None))) {
                 <p class={Callout::INFO} role="status">{words}</p>
             }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
@@ -1607,55 +1606,59 @@ pub fn EbayMatchesPage<'a>(
                 }
                 if screen.can_review {
                     if screen.deferred.is_none() {
-                    <form class={Section} method="post" action={&model} data-patch>
-                        <input type="hidden" name={f.intent} value="review">
-                        <input type="hidden" name={f.proof} value={&screen.proof}>
-                        if screen.unknown > 0 {
-                            <h2 class={PartTitle {}}>{t.ebay_matches_unidentified()}</h2>
-                            <p class={Muted}>{t.ebay_matches_unidentified_hold()}</p>
-                            for row in screen.rows.iter().filter(|r| r.status == "unknown") {
-                                <div class={Card}>
+                        <form class={Section} method="post" action={&model} data-patch>
+                            <input type="hidden" name={f.intent} value="review">
+                            <input type="hidden" name={f.proof} value={&screen.proof}>
+                            if screen.unknown > 0 {
+                                <h2 class={PartTitle {}}>{t.ebay_matches_unidentified()}</h2>
+                                <p class={Muted}>{t.ebay_matches_unidentified_hold()}</p>
+                                for row in screen.rows.iter().filter(|r| r.status == "unknown") {
+                                    <div class={Card}>
+                                        <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                        <OfferFacts t={t} row={row} />
+                                    </div>
+                                }
+                                for row in screen.legacy.iter().flat_map(|l| &l.rows).filter(|r| r.identity == "unknown") {
+                                    <div class={Card}>
+                                        <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
+                                        <LegacyFacts t={t} row={row} />
+                                        <AddSlab p={p} id={id} row={row} adding={adding} />
+                                    </div>
+                                }
+                                <label class={Row}>
+                                    <input type="checkbox" name={f.confirm_unknown} value="yes">
+                                    <span class={Strong}>{t.ebay_matches_not_ours()}</span>
+                                </label>
+                            }
+                            if screen.needs_review > 0 {
+                                <h2 class={PartTitle {}}>{t.ebay_matches_review()}</h2>
+                                <p class={Muted}>{t.ebay_matches_choose()}</p>
+                            }
+                            for row in screen.rows.iter().filter(|r| r.leave_key.is_some()) {
+                                <label class={Card}>
                                     <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                     <OfferFacts t={t} row={row} />
-                                </div>
-                            }
-                            for row in screen.legacy.iter().flat_map(|l| &l.rows).filter(|r| r.identity == "unknown") {
-                                <div class={Card}>
-                                    <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
-                                    <LegacyFacts t={t} row={row} />
-                                    <AddSlab p={p} id={id} row={row} adding={adding} />
-                                </div>
-                            }
-                            <label class={Row}>
-                                <input type="checkbox" name={f.confirm_unknown} value="yes">
-                                <span class={Strong}>{t.ebay_matches_not_ours()}</span>
-                            </label>
-                        }
-                        if screen.needs_review > 0 {
-                            <h2 class={PartTitle {}}>{t.ebay_matches_review()}</h2>
-                            <p class={Muted}>{t.ebay_matches_choose()}</p>
-                        }
-                        for row in screen.rows.iter().filter(|r| r.leave_key.is_some()) {
-                            <label class={Card}>
-                                <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
-                                <OfferFacts t={t} row={row} />
-                                <select name={f.choices}>
-                                    <option value="">{t.ebay_matches_later()}</option>
-                                    <option value={row.leave_key.as_deref().unwrap_or_default()}>{t.ebay_matches_skip()}</option>
-                                    for choice in &row.choices {
-                                        <option value={&choice.key}>
-                                            {&choice.title}
-                                            if let Some(subtitle) = &choice.subtitle { " · " {subtitle} }
-                                            " · " {t.ebay_matches_quantity(choice.quantity)}
-                                            if let Some(price) = offer_price(t, choice.price_usd.as_deref()) { " · " {price} }
+                                    <select name={f.choices}>
+                                        <option value="">{t.ebay_matches_later()}</option>
+                                        <option value={row.leave_key.as_deref().unwrap_or_default()}>
+                                            {t.ebay_matches_skip()}
                                         </option>
-                                    }
-                                </select>
-                            </label>
-                        }
-                        <p class={Muted}>{t.ebay_matches_review_hold()}</p>
-                        <p class={Row}><button type="submit" class={primary()}>{t.ebay_matches_confirm()}</button></p>
-                    </form>
+                                        for choice in &row.choices {
+                                            <option value={&choice.key}>
+                                                {&choice.title}
+                                                if let Some(subtitle) = &choice.subtitle { " · " {subtitle} }
+                                                " · " {t.ebay_matches_quantity(choice.quantity)}
+                                                if let Some(price) = offer_price(t, choice.price_usd.as_deref()) {
+                                                    " · " {price}
+                                                }
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                            }
+                            <p class={Muted}>{t.ebay_matches_review_hold()}</p>
+                            <p class={Row}><button type="submit" class={primary()}>{t.ebay_matches_confirm()}</button></p>
+                        </form>
                     }
                 }
                 if screen.pending > 0 && (screen.deferred.is_none() || screen.management_available) {
