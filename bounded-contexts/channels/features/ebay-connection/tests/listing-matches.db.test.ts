@@ -19,6 +19,9 @@ import { fixture, context, owner, signal } from "./db-support";
 import { choice, grant, setupRead } from "./setup-fixtures";
 import { listingSearchUrl, migrateUrl, type EbayPost } from "../api/legacy-discovery";
 import { EbayAnswerRefused } from "../api/provider-answers";
+import { createEbayPublicationRuntime } from "../../ebay-publication/api/runtime";
+import { fakeEbay } from "../../ebay-publication/tests/fake-ebay";
+import { createChannelProviderRegistry } from "../../publication-port/api/registry";
 
 const f = fixture("listing_matches");
 const censusPage = (listings: unknown[]) => ({
@@ -966,5 +969,113 @@ describe("committed existing offer links", () => {
     expect(await short.listingMatches(target, scanCommand)).toMatchObject({ deferred: "seller-daily" });
     expect(provider).toHaveBeenCalledTimes(4);
     expect(await reservations()).toHaveLength(3);
+  });
+});
+
+describe("a moved listing whose quantity only the listing search knows", () => {
+  const listingId = "moved-1";
+  const sku = "seller-hub-1";
+
+  it.each([
+    ["nothing sold", "never", [1]],
+    ["it sold while the check read it, and the search did not say so yet", "during-check", [0]],
+    ["it sold after the check", "after-check", [0]],
+    ["it sold just before the change arrived", "during-change", [1, 0]],
+  ] as const)("is told to eBay by the first change when %s", async (_, sale, sent) => {
+    const { db, r, connectionId, target } = await sellerWithStock();
+    // The offer never says how many are left, also after a change.
+    const ebay = fakeEbay({ quantity: 1, sku, listingId, extra: { availableQuantity: undefined } });
+    let managing = false;
+    const jobs = createEbayListingMatches({
+      db,
+      censusLimits: unlimited,
+      eventStore: r.eventStore,
+      ebayConnection: r.service,
+      read: async (url: string) =>
+        url.includes("/inventory_item")
+          ? {
+              total: 1,
+              inventoryItems: [{ sku, product: { epid: "567", title: "Dragonite" }, condition: "LIKE_NEW" }],
+            }
+          : {
+              total: 1,
+              offers: [
+                {
+                  sku,
+                  offerId: "900",
+                  listing: { listingId, listingStatus: "ACTIVE", soldQuantity: ebay.offer.sold },
+                  status: "PUBLISHED",
+                  pricingSummary: { price: { currency: "USD", value: "15.00" } },
+                  format: "FIXED_PRICE",
+                  marketplaceId: "EBAY_US",
+                  merchantLocationKey: "warehouse-1",
+                },
+              ],
+            },
+      post: async () => {
+        // The search comes after the offers were read.
+        if (managing && sale === "during-check") ebay.sell();
+        return censusPage([legacyReference(listingId)]);
+      },
+    });
+    const run = async (value: unknown) => {
+      await jobs.listingMatches(target, { context: context(), value });
+      expect(await jobs.processListingCheck()).toBe(1);
+      const screen = await jobs.listingMatches(target);
+      if (!("rows" in screen)) throw new Error("expected a screen, not " + JSON.stringify(screen));
+      return screen;
+    };
+    const linked = await run({ intent: "scan" });
+    expect(linked).toMatchObject({ linked: 1, rows: [{ status: "linked", quantity: 1 }] });
+    managing = true;
+    expect(await run({ intent: "manage", proof: linked.proof, choices: [] })).toMatchObject({
+      rows: [{ status: "managed", quantity: 1 }],
+    });
+
+    const channelListingId = deriveChannelListingId(connectionId, "listing-a");
+    const projection = buildChannelListingStateProjectionHandlers(db);
+    for (const event of await readCompleteStream(r.eventStore, {
+      streamId: "channels.channel-listing-" + channelListingId,
+    }))
+      await projection[event.eventType]?.(toTransportEvent(event));
+    // Chase Sets still counts the copy: no order was read yet.
+    const { descriptors } = createEbayPublicationRuntime({
+      db,
+      ebayConnection: r.service,
+      listingComposition: {
+        resolveChannelPublishableQuantity: (async () => ({ kind: "resolved", publishableQuantity: 1 })) as never,
+      },
+      outboundSync: { clearOutboundOperationLane: vi.fn(), enqueueReconciliationRepair: vi.fn() },
+      transport: ebay.transport,
+    });
+    const publication = createChannelProviderRegistry(descriptors).get({
+      providerKey: "ebay",
+      environment: "sandbox",
+    })?.publication;
+    if (!publication || !("updatePriceQuantity" in publication)) throw new Error("eBay publication is missing");
+    if (sale === "after-check") ebay.sell();
+    if (sale === "during-change") ebay.sellBeforeChanges(1);
+    expect(
+      await publication.updatePriceQuantity({
+        operationId: "operation",
+        connectionId,
+        channelListingId,
+        listingRevision: 1,
+        quantity: 1,
+        price: { amountMinor: 1500, currency: "USD" },
+      }),
+    ).toMatchObject({ kind: "succeeded" });
+    expect(ebay.changes()).toEqual(
+      sent.map((quantity) => ({
+        requests: [
+          {
+            sku,
+            shipToLocationAvailability: { quantity },
+            offers: [{ offerId: "900", availableQuantity: quantity }],
+          },
+        ],
+      })),
+    );
+    expect(ebay.offer.quantity).toBe(sent.at(-1));
   });
 });
