@@ -47,6 +47,7 @@ import {
 } from "../bounded-context-runtime/subscription-store";
 import {
   bootstrapPlatformControlPlane,
+  createDueScheduledRunnersRead,
   createPostgresEvidenceWindowRegistration,
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
@@ -858,6 +859,25 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(stolen?.ownerId).toBe("worker_c");
     expect(BigInt(stolen?.fencingToken ?? "0")).toBeGreaterThan(BigInt(firstLease.fencingToken));
     await expect(controlPlane.renewLease(firstLease, 30_000)).resolves.toBe(false);
+  });
+
+  it("reads which scheduled runners are due, the latest first, without those another worker holds", async () => {
+    await pools.platform.query(
+      `INSERT INTO platform_scheduled_runners (runner_name, interval_ms, next_run_at, updated_at)
+       SELECT name, 60000, now() + make_interval(secs => seconds), now()
+       FROM (VALUES ('late', -5), ('later', -600), ('held', -900), ('mine', -30), ('lapsed', -20), ('rests', 30))
+         AS rows (name, seconds)`,
+    );
+    await pools.platform.query(
+      `INSERT INTO platform_control_leases (lease_name, owner_id, fencing_token, expires_at, acquired_at, renewed_at)
+       SELECT 'native-job:' || name, owner, 1, now() + make_interval(secs => seconds), now(), now()
+       FROM (VALUES ('held', 'worker-b', 30), ('mine', 'worker-a', 30), ('lapsed', 'worker-b', -1))
+         AS rows (name, owner, seconds)`,
+    );
+    const names = ["late", "rests", "held", "never-ran", "mine", "lapsed", "later"];
+    const runners = names.map((name) => ({ name, leaseName: `native-job:${name}` }));
+    const read = createDueScheduledRunnersRead(pools.platform, "worker-a", runners);
+    await expect(read()).resolves.toEqual(["never-ran", "later", "mine", "lapsed", "late"]);
   });
 
   it("keeps the scheduled group lease fenced while every operation runner contends", async () => {

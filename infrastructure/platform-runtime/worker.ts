@@ -336,6 +336,9 @@ function isRetryableProjectionOperationError(error: unknown): boolean {
 
 export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./worker-jobs";
 
+/** How long a loop that is told which runners are due waits for one of them before it starts the next. */
+const DUE_RUNNER_START_LIMIT_MS = 5_000;
+
 type WorkerRunnerLoopOptions = Readonly<{
   workerId: string;
   controlPlane: PlatformControlPlane;
@@ -373,6 +376,14 @@ type WorkerRunnerLoopOptions = Readonly<{
    * sharing its slot. Turns are counted, so a loop with no work still polls.
    */
   skipIdleWaitAfterWork?: boolean;
+  /**
+   * Reads which runners are due, in the order in which they are to start. Then only those
+   * are started, one after another: the next one once the run before it has ended or is only
+   * `waiting`. So many can wait at the same time, and still no more than one of them uses a
+   * pooled connection to get there, unless one has not got there within some seconds. While it
+   * cannot be read, every runner is started and finds out by itself.
+   */
+  dueRunners?: () => Promise<readonly string[]>;
   observer?: WorkerRuntimeObserver;
   onError?: (error: unknown, runner: WorkerRunner) => void;
 }>;
@@ -1411,7 +1422,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     timer.unref?.();
   };
 
-  const startRunner = (runner: WorkerRunner, slotPool: "reserved" | "shared") => {
+  /** `started`: the run has ended or is only waiting. */
+  const startRunner = (runner: WorkerRunner, slotPool: "reserved" | "shared", started?: () => void) => {
     const runAbortController = new AbortController();
     let completedResult: ProjectorRunResult | undefined;
     let leaseAcquired = false;
@@ -1441,6 +1453,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           statusPublishState,
           notifyHolderLifecycle,
           () => leaseYieldRequested(runner.name),
+          started,
         );
       })
       .then((outcome) => {
@@ -1544,7 +1557,8 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
           turnsWithoutIdleWait -= 1;
           queueImmediateSchedule();
         }
-      });
+      })
+      .finally(started);
     active.add(promise);
     activeAbortControllers.set(promise, runAbortController);
     activeRunnerNames.add(runner.name);
@@ -1620,8 +1634,47 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
     priorityRefreshTimer.unref?.();
   };
 
+  const dueCandidates = new Map(options.runners.map((runner) => [runner.name, runner]));
+  let startingDue = false;
+  let readDueAgain = false;
+  const startDueRunners = async (dueRunners: () => Promise<readonly string[]>): Promise<void> => {
+    if (startingDue) {
+      readDueAgain = true;
+      return;
+    }
+    startingDue = true;
+    if (timer) clearTimeout(timer);
+    const due = await dueRunners().catch(() => [...dueCandidates.keys()]);
+    for (const name of due) {
+      if (stopped || activeSharedSlotCount >= sharedRunnerSlots) break;
+      const runner = dueCandidates.get(name);
+      const eligibleAt = failedRunnerBackoffs.get(name)?.eligibleAt ?? 0;
+      if (!runner || activeRunnerNames.has(name) || eligibleAt > Date.now()) continue;
+      // One that hangs, on a lock say, keeps its slot but not the others from starting.
+      await new Promise<void>((next) => {
+        const limit = setTimeout(next, DUE_RUNNER_START_LIMIT_MS);
+        limit.unref?.();
+        startRunner(runner, "shared", () => {
+          clearTimeout(limit);
+          next();
+        });
+      });
+    }
+    startingDue = false;
+    if (stopped) return;
+    scheduleTimer();
+    if (readDueAgain) {
+      readDueAgain = false;
+      queueImmediateSchedule();
+    }
+  };
+
   const schedule = () => {
     if (stopped) {
+      return;
+    }
+    if (options.dueRunners) {
+      void startDueRunners(options.dueRunners);
       return;
     }
 
@@ -1952,6 +2005,7 @@ async function runLeasedRunner(
   statusPublishState?: WorkerStatusPublishState,
   notifyHolderLifecycle?: (runner: WorkerRunner, event: WorkerHolderLifecycleEvent) => void,
   leaseYieldRequested?: () => boolean,
+  waiting?: () => void,
 ): Promise<LeasedRunnerOutcome> {
   if (runSignal?.aborted) {
     return { leaseAcquired: true };
@@ -2012,6 +2066,7 @@ async function runLeasedRunner(
       idleInTransactionSessionTimeoutMs:
         options.projectionTransactionIdleTimeoutMs ?? DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
       throwIfLeaseLost,
+      ...(waiting ? { waiting } : {}),
     };
     notifyHolderLifecycle?.(runner, holderLifecycleEvent(heldLease, { phase: "run-start", passSeq }));
     try {

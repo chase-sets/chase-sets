@@ -6,7 +6,7 @@ import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, refusal, type CallerName } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
-import { readable, send, type Answer, type Ask } from "./compare";
+import { readable, send, type Answer, type Answers, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 import { managingAgent, platformAgent } from "./identity-fixtures";
@@ -58,27 +58,34 @@ const written = (text: string) =>
 const told = ({ text }: Answer) =>
   readable(text).replace(afterWrite, () => JSON.stringify({ ...written(text), observedAtMs: 0 }));
 
-/** What proves an event that says when it was made. Whether it is right shows when the other host answers from it. */
+/**
+ * What proves an event that says when it was made or what a program signs in with. Whether it is right shows when the
+ * other host answers from it.
+ */
 const proof = ({ status, json }: Answer) => {
   if (status !== 200) return null;
   const { receipt } = json<{
     receipt?: Readonly<{ category: string; events: readonly Readonly<{ digest: string }>[] }>;
   }>();
-  const isDated = ["shipping-address-book", "consent"].includes(receipt?.category ?? "");
-  return isDated ? (receipt!.events[0]?.digest ?? null) : null;
+  const isOwn = ["shipping-address-book", "consent", "api-key"].includes(receipt?.category ?? "");
+  return isOwn ? receipt!.events.map(({ digest }) => digest) : null;
 };
 
 /** Asks both sides, and notes what the native one says of it when that is not `expected`. */
-export async function same(
+export const same = async (...asked: Parameters<typeof both>) => (await both(...asked)).native.json<Told>();
+
+/** The same, for what each side said. */
+export async function both(
   bench: Bench,
   name: string,
   status: number,
   ask: Ask | ((side: Side) => Ask),
   expected: Partial<Told> = {},
   door: "front" | "back" = "front",
-) {
+): Promise<Answers> {
   const { compare } = bench;
-  const { native } = await compare.same(name, status, ask, { door, told, hashOf: proof });
+  const answers = await compare.same(name, status, ask, { door, told, hashOf: proof });
+  const { native } = answers;
   const is = native.json<Told>();
   for (const [field, value] of Object.entries(expected)) {
     const found = is[field as keyof Told];
@@ -88,7 +95,7 @@ export async function same(
     const late = Math.abs(Date.now() - written(native.text).observedAtMs);
     compare.note(name, late < 30_000 ? null : `was observed ${late} ms away`);
   }
-  return is;
+  return answers;
 }
 
 export const refusedFor = (code: string) => ({ outcome: "not-recorded", code });
@@ -300,10 +307,13 @@ export async function callers(bench: Bench) {
   compare.note("somebody whom nobody made", refusal(fixture.callers.recovery, "security.manage") && "may not try");
 }
 
-/** Breaks what a change stored, on both sides, while `during` runs: its receipt, or the name before which that is. */
+/**
+ * Breaks what a change stored, on both sides, while `during` runs: its receipt, the name before which that is, or the
+ * event that so many were stored after.
+ */
 export async function broken(
   { databases }: Bench,
-  what: "receipt" | "name",
+  what: "receipt" | "name" | number,
   column: "payload" | "event_type" | "performed_by_user_id" | "tenant_id",
   value: string,
   during: () => Promise<void>,
@@ -314,7 +324,7 @@ export async function broken(
     const db = databases.on(side, "identity");
     const { rows } = await db.query<{ event_id: string; was: string }>(
       `SELECT event_id, ${column}::text AS was FROM event_store_events ORDER BY global_position DESC LIMIT 1 OFFSET $1`,
-      [what === "receipt" ? 1 : 0],
+      [typeof what === "number" ? what : what === "receipt" ? 1 : 0],
     );
     const { event_id, was } = rows[0]!;
     await db.query(`UPDATE event_store_events SET ${column} = ${value} WHERE event_id = $1`, [event_id]);
