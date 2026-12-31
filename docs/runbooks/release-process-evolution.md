@@ -67,7 +67,7 @@ The release still needs a successful `PR Required` check. Recovery refuses a mis
 - Registry cleanup can hold the group for longer than 90 minutes. A recovery queued behind it may still be cancelled, so check it after the cleanup ends.
 - If the dispatch job is cancelled or loses its runner, it dispatches nothing. Re-run it, unless a newer merge has already taken over.
 - Cancel a run that stays `queued` and cannot start. Otherwise each later release waits 90 minutes for it.
-- `discovery-suggestion-image-publish.yml` and `platform-production-cluster-addons.yml` join the group with one job only, and the dispatcher does not wait for them. Run them when no release is active or waiting, and check afterwards that the job was not cancelled.
+- `platform-production-cluster-addons.yml` joins the group with one job only, and the dispatcher does not wait for it. Run it when no release is active or waiting, and check afterwards that the job was not cancelled.
 
 - Keep `main` production-ready. Every push starts automatic selection without a quiet period. Only the current tip is admitted. Coalesce waiting candidates, but let an admitted commit finish while newer merges arrive. Dispatch only that exact commit while it remains on main's lineage. Platform Deploy verifies provenance and `PR Required`, checks cumulative changes since production and serializes promotion. An unverifiable lineage stops dispatch.
 - Keep direct pushes disabled for normal work. Emergency release bypass must be explicit and audited.

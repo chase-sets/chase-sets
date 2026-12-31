@@ -1,6 +1,9 @@
 //! `prepareProductAssetSource` with `sharpImageProcessor`, both of
 //! `seeding/product-asset-normalization.ts`.
-use crate::vips::{Api, Asked, Input, Output, Pixels};
+use crate::{
+    listing,
+    vips::{Api, Asked, Input, Output, Pixels},
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -29,6 +32,23 @@ const EFFORT: i32 = 2;
 const LARGEST: u64 = 32 << 20;
 const LINE: u64 = 1 << 20;
 
+/// What the first line asks for.
+enum Request {
+    Catalog(Wanted),
+    /// A photo of a seller's listing, of no more pixels than these.
+    Listing(i64),
+}
+
+impl Request {
+    fn read(line: &[u8]) -> Option<Self> {
+        let told: Value = serde_json::from_slice(line).ok()?;
+        match &told["listing"] {
+            Value::Null => Wanted::read(&told).map(Self::Catalog),
+            most => most.as_i64().filter(|most| *most > 0).map(Self::Listing),
+        }
+    }
+}
+
 struct Wanted {
     encoded: bool,
     corner: Option<f64>,
@@ -36,8 +56,7 @@ struct Wanted {
 }
 
 impl Wanted {
-    fn read(line: &[u8]) -> Option<Self> {
-        let told: Value = serde_json::from_slice(line).ok()?;
+    fn read(told: &Value) -> Option<Self> {
         let held = told["held"].as_array()?.iter();
         Some(Self {
             encoded: told["encoded"].as_bool()?,
@@ -54,22 +73,29 @@ impl Wanted {
 
 /// What there is to say, and the bytes after it.
 #[derive(Debug, PartialEq)]
-struct Told(Value, Vec<Vec<u8>>);
+pub struct Told(pub Value, pub Vec<Vec<u8>>);
 
 pub fn serve(library: &str, input: impl Read, mut output: impl Write) -> io::Result<()> {
     let refused = || io::Error::from(io::ErrorKind::InvalidInput);
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
     (&mut input).take(LINE).read_until(b'\n', &mut line)?;
-    let wanted = Wanted::read(&line).ok_or_else(refused)?;
+    let request = Request::read(&line).ok_or_else(refused)?;
     let mut body = Vec::new();
     input.take(LARGEST + 1).read_to_end(&mut body)?;
     if body.len() as u64 > LARGEST {
         return Err(refused());
     }
     let api = Api::open(library).map_err(io::Error::other)?;
-    let Told(line, bodies) = made(&api, &wanted, &body)
-        .unwrap_or_else(|words| Told(json!({ "error": words }), Vec::new()));
+    let refused = |words| Told(json!({ "error": words }), Vec::new());
+    let Told(line, bodies) = match request {
+        Request::Catalog(wanted) => made(&api, &wanted, &body).unwrap_or_else(refused),
+        Request::Listing(most_pixels) => {
+            let api = api.of_at_most(most_pixels);
+            let photo = listing::made(&api, &body).map_err(io::Error::other)?;
+            photo.unwrap_or_else(refused)
+        }
+    };
     serde_json::to_writer(&mut output, &line)?;
     output.write_all(b"\n")?;
     for body in &bodies {
@@ -212,7 +238,7 @@ fn hypot(a: f64, b: f64) -> f64 {
     sum.sqrt() * most
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     told(Sha256::new().chain_update(bytes))
 }
 
@@ -239,7 +265,10 @@ mod tests {
 
     #[test]
     fn a_request_says_what_is_wanted_of_its_picture() {
-        let read = |line: &str| Wanted::read(line.as_bytes());
+        let read = |line: &str| match Request::read(line.as_bytes()) {
+            Some(Request::Catalog(wanted)) => Some(wanted),
+            _ => None,
+        };
         let wanted = read(r#"{"encoded":false,"corner":0.05,"held":["ab"]}"#).unwrap();
         assert_eq!((wanted.encoded, wanted.corner), (false, Some(0.05)));
         assert_eq!(wanted.held, ["ab"]);
@@ -256,6 +285,18 @@ mod tests {
             r#"{"encoded":true,"corner":1,"held":[1]}"#,
         ] {
             assert!(read(line).is_none(), "{line}");
+        }
+        let listing = |line: &str| match Request::read(line.as_bytes()) {
+            Some(Request::Listing(most)) => Some(most),
+            _ => None,
+        };
+        assert_eq!(listing(r#"{"listing":25000000}"#), Some(25_000_000));
+        for line in [
+            r#"{"listing":0}"#,
+            r#"{"listing":"1"}"#,
+            r#"{"listing":true}"#,
+        ] {
+            assert_eq!(listing(line), None, "{line}");
         }
     }
 

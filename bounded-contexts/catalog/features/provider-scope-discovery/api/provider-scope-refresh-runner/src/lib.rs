@@ -5,6 +5,7 @@
 #![cfg_attr(not(feature = "native-postgres"), allow(dead_code))]
 use serde_json::Value;
 
+pub mod cadence;
 #[cfg(feature = "native-postgres")]
 pub mod http;
 mod mapping;

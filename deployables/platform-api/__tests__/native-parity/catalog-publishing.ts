@@ -114,7 +114,7 @@ export async function publishing(bench: Bench) {
     title: { defaultLocale: "en", values: { en: "Abroad", ja: "\u6d77\u5916" } },
   });
   const assigned = at(`/items/${abroad}/categories/${category.active}`, "platform admin", { method: "POST" });
-  await compare.same("Abroad: a category", 201, assigned, { relayed: true });
+  await compare.same("Abroad: a category", 201, assigned);
   unread = await drafted("Unread", { referenceId: referenceRecord.active, typeKey: "set", key: "base" });
   await bench.sync();
   await meddle(outdated, "display_identity_hash = 'another', title = 'Another'");

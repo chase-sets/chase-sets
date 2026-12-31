@@ -279,8 +279,9 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
     cannot be read is `history_incomplete`. A change of a review that another writer came before is 409
     `conflict`.
 14. A review that is stored and then cannot be shown is told as stored, and the log says that it is not shown.
-15. Limits out of their range are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set,
-    such as a limit that is no number, two documents at one time or an id nobody has, is 500.
+15. Limits out of their range are 400 `listing_gate_policy_invalid`. So is what the rules of every policy refuse,
+    such as a limit that is no number, two documents at one time or an id nobody has. When another writer was
+    first it is 500.
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.
@@ -288,14 +289,15 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
 18. When a seller leaves or comes back is a date, or a date and a time in ISO form, in UTC unless it has an
     offset. The other forms JavaScript reads, such as `Jun 1 2050`, are 400 `listing_command_rejected`.
 19. An event no command writes among those of a setting is 500, and a stream with a gap, or that cannot be
-    read, 409 `history_incomplete`. A setting sent again names the last event it stored.
+    read, 409 `history_incomplete`. A setting sent again names the last event it stored. One that another
+    change of the same setting came before is 409 `listing_changed`, and nothing of it is stored.
 20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. An item named with
     half a surrogate pair is 400 `invalid-request`.
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
     A claim by an id nothing can be stored under is 400 `listing_request_id_invalid`.
 22. What a price would leave a seller is 400 `listing_command_rejected` for a price that is none or nothing,
-    and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for
+    400 `listing_price_below_fee` where the fee would be more than the price, and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for
     such a price. An item no item is named like is 400 `listing_request_id_invalid`, and one the account does
     not have 400 `inventory_item_not_found`.
 

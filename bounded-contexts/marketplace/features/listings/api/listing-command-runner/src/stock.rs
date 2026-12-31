@@ -56,7 +56,7 @@ impl From<Decision> for Outcome {
             Decision::Refused(words) => words,
         };
         match words.as_str() {
-            price::TERMS => Self::Failed("sales-fee"),
+            price::TERMS | price::BELOW_FEE => Self::Failed("sales-fee"),
             engine::UNPRICED | engine::UNMEASURED => Self::Failed("precondition"),
             price::NOT_FOUND => Self::Refused("listing-not-found"),
             create::NO_ITEM => Self::Refused("inventory-item-not-found"),

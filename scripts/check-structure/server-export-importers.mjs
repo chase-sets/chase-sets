@@ -46,6 +46,7 @@ export const testOnlyServerExports = new Map([
       "scopeSyncBatchPreviewProbeRows",
       "scopeSyncBatchPreviewProbeSupportSafeText",
       "scrydexOnePieceCardFixture",
+      "seedCatalogProviderIntegrationProfileVersions",
       "serializeObservationPackManifest",
       "sourceObservationLinkExternalKey",
       "summarizeScopeSyncBatchPreviewProbeInbox",
