@@ -588,7 +588,7 @@ export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK",
 export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", value: "native" }];
 // That schedule may pass a group with little to do beside a long pass over other databases. The two open no more
 // sessions than the widest group does alone, so the connection envelope stays.
-export const doksStagingWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
+export const doksWorkerNativeTurnsEnv = [{ name: "WORKER_NATIVE_TURNS", value: "small" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -598,7 +598,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   ...doksWorkerNativeIdleCheckEnv,
   ...doksWorkerNativeSchedulerEnv,
-  ...doksStagingWorkerNativeTurnsEnv,
+  ...doksWorkerNativeTurnsEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -1054,6 +1054,7 @@ export function buildPlatformHelmValues(options = {}) {
             { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
             ...doksWorkerNativeIdleCheckEnv,
             ...doksWorkerNativeSchedulerEnv,
+            ...doksWorkerNativeTurnsEnv,
           ]
         : []),
     ];
