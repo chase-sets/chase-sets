@@ -34,10 +34,10 @@ const again = {
   marketed: 49,
 } as const;
 /** The seller's places of the same names, each with the version its last event has. */
-const places = { open: 41, putAway: 43, renamed: 44, ofAnother: 45, unread: 47 } as const;
+export const places = { open: 41, putAway: 43, renamed: 44, ofAnother: 45, unread: 47 } as const;
 
-const stream = (connection: number) => `channels.connection-${named(connection)}`;
-const change = (
+export const stream = (connection: number) => `channels.connection-${named(connection)}`;
+export const change = (
   { at }: Bench,
   connection: number | string,
   what: string,
@@ -52,10 +52,10 @@ const versionOn = async ({ databases }: Bench, side: Side, connection: number) =
   }>("SELECT current_version AS version FROM event_store_streams WHERE stream_id = $1", [stream(connection)]);
   return Number(rows[0]?.version ?? 0);
 };
-const version = (bench: Bench, connection: number) => versionOn(bench, "native", connection);
+export const version = (bench: Bench, connection: number) => versionOn(bench, "native", connection);
 
 type Event = readonly [kind: string, payload: JsonObject];
-const tell = (pool: PgTransactionalPool, streamId: string, events: readonly Event[]) =>
+export const tell = (pool: PgTransactionalPool, streamId: string, events: readonly Event[]) =>
   createPostgresEventStore({ pool }).appendToStream({
     streamId,
     expectedVersion: "no_stream",
@@ -185,9 +185,9 @@ export const inForce = (bench: Bench, key: string, value: unknown) =>
   );
 export const withdrawn = (bench: Bench, key: string) =>
   everywhere(bench, `DELETE FROM ${policies} WHERE document_id = $1`, [key]);
-const imports = "channels.tcgplayer-staged-import";
+export const imports = "channels.tcgplayer-staged-import";
 /** For longer than the TypeScript API keeps a policy it has read. */
-const forgotten = () => new Promise((resolve) => setTimeout(resolve, 1_100));
+export const forgotten = () => new Promise((resolve) => setTimeout(resolve, 1_100));
 
 /** A connection sells again once what it rests on is as it was. */
 export async function resumes(bench: Bench) {
@@ -245,6 +245,18 @@ export async function resumes(bench: Bench) {
   ]);
 }
 
+const closing = "channel_tcgplayer_seller_binding_accounts";
+/** The account closes, on both sides, and is open again. */
+export const closes = (bench: Bench, account: string) =>
+  everywhere(
+    bench,
+    `INSERT INTO ${closing} (account_id, closed_at) VALUES ($1, now())
+      ON CONFLICT (account_id) DO UPDATE SET closed_at = now()`,
+    [account],
+  );
+export const reopens = (bench: Bench, account: string) =>
+  everywhere(bench, `UPDATE ${closing} SET closed_at = NULL WHERE account_id = $1`, [account]);
+
 /** A seller connects a channel, which each side gives a name of its own. */
 export async function connects(bench: Bench) {
   const { compare, at } = bench;
@@ -291,18 +303,12 @@ export async function connects(bench: Bench) {
     for (const door of doors)
       await compare.same(`a connection with ${name}, ${door}`, status, connect(bench, body), { door });
   }
-  const closing = "channel_tcgplayer_seller_binding_accounts";
-  await everywhere(
-    bench,
-    `INSERT INTO ${closing} (account_id, closed_at) VALUES ($1, now())
-      ON CONFLICT (account_id) DO UPDATE SET closed_at = now()`,
-    [accounts.stranger],
-  );
+  await closes(bench, accounts.stranger);
   for (const door of doors)
     await compare.same(`a connection of an account that closed, ${door}`, 409, connect(bench, undefined, "stranger"), {
       door,
     });
-  await everywhere(bench, `UPDATE ${closing} SET closed_at = NULL WHERE account_id = $1`, [accounts.stranger]);
+  await reopens(bench, accounts.stranger);
   await everyCaller(bench, "channels.manage", [
     ["POST", all, 400],
     ["POST", all, 409, { body: { providerKey: "card-market" } }],
@@ -311,7 +317,7 @@ export async function connects(bench: Bench) {
 
 const identities = "event_configuration_store_identity";
 /** Marketplace puts listings on sale by these connections from now on, and is asked before one changes. */
-async function granted({ databases }: Bench, ...to: readonly number[]) {
+export async function granted({ databases }: Bench, ...to: readonly number[]) {
   type Identity = Readonly<{ store_id: string; incarnation: string }>;
   for (const side of sides) {
     const [pool, marketplace] = [databases.on(side, context), databases.on(side, "marketplace")];

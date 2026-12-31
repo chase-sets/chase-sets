@@ -916,6 +916,12 @@ export type BcSchemaMigration = Readonly<{
    * nor `statements` may use `CONCURRENTLY`.
    */
   readonly dataStep?: (db: BcSchemaMigrationClient) => Promise<void>;
+  /**
+   * What leaves an empty database, one without any event or applied migration, as `dataStep` would: the
+   * same schema and the same rows. A bootstrap that cannot run TypeScript applies these there, and refuses
+   * the migration in any other database. Every migration with a `dataStep` names them, if only as none.
+   */
+  readonly emptyDatabaseStatements?: readonly string[];
 }>;
 
 /**

@@ -49,6 +49,7 @@ mod photos;
 mod policy_changes;
 mod previews;
 mod public;
+mod recovery;
 mod reports;
 mod reviews;
 mod routes;

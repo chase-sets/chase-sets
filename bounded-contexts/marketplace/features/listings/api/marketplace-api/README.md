@@ -1,7 +1,7 @@
 # Marketplace API
 
-Thirty-six reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, eight changes of offers, two of
+Thirty-seven reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
+the reviews both write, of how a seller does, of the policies of listings and of what became of a change, eight changes of offers, two of
 what a buyer lets be done with them, twelve of listings, five of reviews, six of what a seller sets for the
 account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
 those policies, one of the text buyers consent to, and three questions of what a listing would come to, under `/api/marketplace`, for the
@@ -91,6 +91,7 @@ offer becomes takes its place in that of Ordering.
 | `POST /account/unlisted-stock/confirm` | `unlisted_changes.rs` |
 | `POST /guest/listing-draft-intents` | `drafts.rs` |
 | `POST /account/listing-draft-intents/{id}/claim` | `drafts.rs` |
+| `GET /mutation-attempts/{attemptId}` | `recovery.rs`, `attempts.rs` |
 | `GET /listing-gate-policy` | `gate.rs` |
 | `GET /listing-gate-policy/{id}` | `gate.rs` |
 | `POST /listing-gate-policy` | `gate.rs` |
@@ -109,10 +110,9 @@ name the context's changes and reads among them:
 
 1. A listing's photo as a JPEG, which comes from the file store.
 2. What waits at the seller's desk, which asks other contexts.
-3. What became of an attempt, which is read as the writes wrote it, and goes with them.
-4. A new listing that comes as a form, as one with photos does.
-5. A photo that is added to a listing or put in the place of another, and what several photos show, named at once.
-6. A listing's target price, and that it goes on sale on a channel.
+3. A new listing that comes as a form, as one with photos does.
+4. A photo that is added to a listing or put in the place of another, and what several photos show, named at once.
+5. A listing's target price, and that it goes on sale on a channel.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -182,6 +182,9 @@ A route the TypeScript gains fails that test until it is added here or there.
     callers say how their account's offers are paid.
 21. A listing is made with `listings.manage`, of the session account's own stock. Another account's item is not
     found, and neither is another account's listing whose id is asked for.
+22. What became of a change is told to whoever may send one of its kind, and of the session account's own changes
+    alone. What another account sent under the name is told as if nobody had, and how another account pays is not found.
+    The question names the kind, what the change is of and the hash of what was asked for. It stores nothing.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -577,6 +580,12 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 39. A batch is named by a text of 1 to 512 characters without space around it or control characters, and has 1 to 100
     offers. An acceptance under another one is 400 `validation_failed`, unless that offer was accepted so before, and
     so is one of a listing with a photo whose time of capture cannot be read. Neither is stored or takes a place.
+40. What became of a change is `committed`, with what it changed and its version, `not-observed`, `conflict` for another
+    request under the same name, or `ambiguous` where its history cannot be read, a database that fails among it. A
+    listing's, an offer's, a policy's or a setting's name that is of another request is told as `not-observed`. A
+    kind, a name, a target or a hash that is none is 400 `invalid_attempt`. A change that is `committed` is told with
+    the headers of its commit, as its own answer had them. Where the history under the name of an accepted offer
+    cannot be read, it is `ambiguous` for whoever asks.
 
 ## Proof
 

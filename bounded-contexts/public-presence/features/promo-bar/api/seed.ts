@@ -142,6 +142,8 @@ export const promoBarLegacySeedMigrations: readonly BcSchemaMigration[] = [
       await db.query("SET LOCAL lock_timeout = '5s'");
       await deactivateUnchangedLegacyPromoBarMessages(db);
     },
+    // The schema has no announcement of its own; the seeds that make some run after it.
+    emptyDatabaseStatements: [],
   },
 ];
 
