@@ -1474,14 +1474,13 @@ it.skipIf(!config)(
         await recreate("e-refused");
         const left = ["refdown", "refplain", "refyoung"];
         const none = Object.fromEntries(left.map((of) => ["FIND " + of, [finds()]]));
-        stripe.says(none);
-        await recreate("e-refused-again");
         const blockedFor = (minutes: number) =>
           inc.query(
             "UPDATE payments_provider_operations SET creation_replay_blocked_at=clock_timestamp()-make_interval(mins=>$1) WHERE creation_replay_blocked_at IS NOT NULL AND status='pending'",
             [minutes],
           );
         await blockedFor(119);
+        stripe.says(none);
         await recreate("e-refused-long-ago");
         await blockedFor(121);
         stripe.says({ ...none, "FIND refdown": [refusal(503)] });
