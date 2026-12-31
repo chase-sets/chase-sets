@@ -8,8 +8,13 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { isGoogleShoppingMarketplaceIndexingEnabled } from "../bounded-contexts/discovery/features/google-shopping-operations/api/feed-row-projection.ts";
+import { aliasSearchContributionEnabled } from "../bounded-contexts/discovery/features/search/domain/alias-rollout.ts";
+import { discoverySearchEmbeddingEnrichmentEnabled } from "../bounded-contexts/discovery/features/search/domain/embedding-rollout.ts";
+import { createSettlementPrepaidBalanceSwitch } from "../bounded-contexts/settlement/features/wallets/api/prepaid-balance-switch.ts";
 import { getPlatformWorkerContextsForRuntimeProfile, loadConfig } from "../deployables/platform-worker/src/config.ts";
 import { loadCatalogProviderSendWindowEnabled } from "../infrastructure/platform-runtime/config-schema.ts";
+import { createEventStoreWakeNotificationConfigForSourceContext } from "../infrastructure/platform-runtime/source-context-wake-registry.ts";
 import { repoRoot } from "./lib/repo.mjs";
 import {
   buildPlatformHelmPreviewValues,
@@ -82,18 +87,15 @@ const nodeOnly = {
 const elsewhere = [
   /^ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS$/,
   /^CATALOG_INTEGRATION_/,
-  /^CHASE_SETS_(CHECKOUT_CLOSED|MARKETPLACE_INDEXING|PUBLIC_INDEXING)$/,
+  /^CHASE_SETS_(CHECKOUT_CLOSED|PUBLIC_INDEXING)$/,
   /^EBAY_ACCOUNT_DELETION_/,
   /^(FACEBOOK|GOOGLE)_SOCIAL_LOGIN_/,
   /^MALLOC_ARENA_MAX$/,
   /^OBSERVABILITY_ENABLED$/,
   /^OTEL_/,
-  /^PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED$/,
-  /^PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS$/,
   /^PLATFORM_WORK_SIGNAL_SCALER_DATABASE_URL$/,
   /^REALTIME_/,
   /^SCRYDEX_/,
-  /^SETTLEMENT_PREPAID_BALANCE_ENABLED$/,
 ];
 
 const worker = (values) => values.components["platform-worker"];
@@ -150,8 +152,21 @@ function email({ provider, ses, localCapture }) {
   return { ...rest, from, configurationSet };
 }
 
+/** What parts of the product read themselves, asked while the process has these variables and no others. */
+function decisions(config) {
+  const isAnnounced = (sourceContextName) =>
+    createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled;
+  return {
+    announced: getPlatformWorkerContextsForRuntimeProfile("public").filter(isAnnounced).sort(byBytes),
+    searchesAliases: aliasSearchContributionEnabled(),
+    isIndexed: isGoogleShoppingMarketplaceIndexingEnabled(),
+    keepsAddedFunds: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
+    embeds: discoverySearchEmbeddingEnrichmentEnabled() && config.discoverySearchEmbeddings.apiKey !== null,
+  };
+}
+
 /** The settings as the native reader names them, by group. */
-function named(config, env) {
+function named(config, env, { embeds, ...decisions }) {
   const { control: directControl, ...direct } = config.discoveryCategoryHostUrls;
   const { enabled: areTaken, pushDispatchEnabled: arePushed, ...wakes } = config.projectionWakeScheduler;
   const { enabled: isOn, listenerDatabaseUrls, ...relay } = config.projectionWakeRelay;
@@ -175,6 +190,7 @@ function named(config, env) {
     asksCatalogProvidersInWindows: loadCatalogProviderSendWindowEnabled(env),
     rechecksChannelListings: config.channelListingRecheckEnabled,
     hasChannelKeyring: config.channelCredentialKeyring !== null,
+    decisions,
     databases: {
       control: config.controlDatabaseUrl,
       shared: config.sharedDatabaseUrl,
@@ -263,6 +279,7 @@ function named(config, env) {
       backoffAtMost: embeddings.retryBackoffMaxMs,
       rollout: embeddings.rolloutValue,
       rescue: embeddings.rescueValue,
+      embeds,
     },
     googleMerchant: {
       isOn: merchant.syncEnabled,
@@ -424,6 +441,38 @@ const written = {
     DISCOVERY_SEARCH_EMBEDDINGS: "b",
     DISCOVERY_SEARCH_RESCUE: "c",
   },
+  "Voyage, switched off": { ...dev, VOYAGE_API_KEY: "a", DISCOVERY_SEARCH_EMBEDDINGS: " Kill " },
+  "Voyage without a key": { ...dev, DISCOVERY_SEARCH_EMBEDDINGS: "on" },
+  ...Object.fromEntries(
+    ["disabled", "OFF", " false ", "0", "kill", "no", "on", " "].map((text) => [
+      `searching by other names: "${text}"`,
+      { ...dev, DISCOVERY_ALIAS_SEARCH: text },
+    ]),
+  ),
+  ...Object.fromEntries(
+    ["0", "FALSE", " no ", "off", "disabled", " "].map((text) => [
+      `listed by search engines: "${text}"`,
+      { ...dev, CHASE_SETS_MARKETPLACE_INDEXING: text },
+    ]),
+  ),
+  ...Object.fromEntries(
+    ["TRUE", " true", "1", "yes"].map((text) => [
+      `added funds are kept: "${text}"`,
+      { ...dev, SETTLEMENT_PREPAID_BALANCE_ENABLED: text },
+    ]),
+  ),
+  ...Object.fromEntries(
+    ["*", " * ", "catalog, ordering,,catalog", "*,catalog", "auth,search", ",", " "].map((text) => [
+      `contexts that announce: "${text}"`,
+      { ...dev, PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: text },
+    ]),
+  ),
+  ...Object.fromEntries(
+    [" ON ", "0", "enabled", " "].map((text) => [
+      `announcing at all: "${text}"`,
+      { ...dev, PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: text },
+    ]),
+  ),
 };
 
 Object.assign(written, {
@@ -587,7 +636,7 @@ function generated(names) {
   const numbers = names.filter((name) => NUMBER.test(name));
   const flags = names.filter((name) => FLAG.test(name) && name !== "CATALOG_PROVIDER_SEND_WINDOW_ENABLED");
   const all = (value) => ({ ...dev, ...Object.fromEntries(numbers.map((name, i) => [name, value(i)])) });
-  const defaults = run(dev).config;
+  const defaults = flat(run(dev));
   return {
     "numbers of their own": all((i) => String(2_001 + i)),
     ...Object.fromEntries(
@@ -599,7 +648,7 @@ function generated(names) {
     ...Object.fromEntries(
       flags.flatMap((name) => {
         const env = name === "GOOGLE_MERCHANT_SYNC_ENABLED" ? { ...dev, ...merchant } : dev;
-        const other = isDeepStrictEqual(flat(run({ ...env, [name]: "yes" })), flat({ config: defaults, env: dev }));
+        const other = isDeepStrictEqual(flat(run({ ...env, [name]: "yes" })), defaults);
         return [
           [`${name} the other way`, { ...env, [name]: other ? "Off" : "yes" }],
           [`${name} with no answer`, { ...env, [name]: "maybe" }],
@@ -625,7 +674,8 @@ function run(env) {
     },
   });
   try {
-    return { config: loadConfig(), env, asked };
+    const config = loadConfig();
+    return { config, decisions: decisions(config), env, asked };
   } catch (error) {
     return { refusal: error.message, env, asked };
   } finally {
@@ -634,10 +684,10 @@ function run(env) {
 }
 
 /** Every setting under one name, without those that say nothing. */
-function flat({ config, env }) {
+function flat({ config, decisions, env }) {
   if (!config) return {};
   return Object.fromEntries(
-    Object.entries(named(config, env)).flatMap(([group, value]) =>
+    Object.entries(named(config, env, decisions)).flatMap(([group, value]) =>
       value !== null && typeof value === "object" && !Array.isArray(value)
         ? Object.entries(value).flatMap(([name, value]) => (value == null ? [] : [[`${group}.${name}`, value]]))
         : value == null

@@ -75,12 +75,14 @@
     "CHANNEL_LISTING_RECHECK_ENABLED",
     "CHASE_SETS_DEPLOYMENT_INSTANCE",
     "CHASE_SETS_IMPLEMENTATION_SHA",
+    "CHASE_SETS_MARKETPLACE_INDEXING",
     "CHASE_SETS_RUNTIME_PROFILE",
     "CUSTOMER_FEEDBACK_ATTENTION_DIGEST_INTERVAL_MS",
     "CUSTOMER_FEEDBACK_ATTENTION_TEAM_RECIPIENT_USER_IDS",
     "DATABASE_URL",
     "DATABASE_URL_{CONTEXT}",
     "DEPLOYMENT_ENVIRONMENT",
+    "DISCOVERY_ALIAS_SEARCH",
     "DISCOVERY_SEARCH_EMBEDDINGS",
     "DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS",
     "DISCOVERY_SEARCH_RESCUE",
@@ -132,6 +134,8 @@
     "PAYOUT_RECONCILIATION_INTERVAL_MS",
     "PLATFORM_API_URL",
     "PLATFORM_CONTROL_DATABASE_URL",
+    "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED",
+    "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS",
     "PLATFORM_WORK_SIGNAL_DATABASE_URL",
     "PORT",
     "REVIEW_OPPORTUNITY_REMINDER_SWEEP_INTERVAL_MS",
@@ -146,6 +150,7 @@
     "SES_FROM_EMAIL",
     "SES_SOURCE_ARN",
     "SETTLEMENT_ACCOUNT_LINKAGE_CLOSER_INTERVAL_MS",
+    "SETTLEMENT_PREPAID_BALANCE_ENABLED",
     "SPEND_HOLD_SWEEP_INTERVAL_MS",
     "STRIPE_API_BASE_URL",
     "STRIPE_CONNECT_ACCOUNTS_API",
@@ -218,6 +223,22 @@
     "asksCatalogProvidersInWindows": false,
     "rechecksChannelListings": false,
     "hasChannelKeyring": false,
+    "decisions.announced": [
+      "catalog",
+      "checkout",
+      "commercial-terms",
+      "identity",
+      "inventory",
+      "marketplace",
+      "ordering",
+      "payments",
+      "platform-operations",
+      "public-presence",
+      "settlement"
+    ],
+    "decisions.searchesAliases": true,
+    "decisions.isIndexed": true,
+    "decisions.keepsAddedFunds": false,
     "databases.control": "postgres://localhost/all",
     "databases.shared": "postgres://localhost/all",
     "pace.poll": 1000,
@@ -290,6 +311,7 @@
     "voyage.attempts": 4,
     "voyage.backoff": 500,
     "voyage.backoffAtMost": 10000,
+    "voyage.embeds": false,
     "googleMerchant.isOn": false,
     "googleMerchant.isDry": true
   },
@@ -862,10 +884,295 @@
       },
       "changes": {
         "voyage.apiKey": "a",
+        "voyage.embeds": true,
         "voyage.model": "voyage-5",
         "voyage.rescue": "c",
         "voyage.rollout": "b"
       }
+    },
+    {
+      "name": "Voyage, switched off",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "VOYAGE_API_KEY": "a",
+        "DISCOVERY_SEARCH_EMBEDDINGS": " Kill "
+      },
+      "changes": {
+        "voyage.apiKey": "a",
+        "voyage.rollout": "Kill"
+      }
+    },
+    {
+      "name": "Voyage without a key",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_SEARCH_EMBEDDINGS": "on"
+      },
+      "changes": {
+        "voyage.rollout": "on"
+      }
+    },
+    {
+      "name": "searching by other names: \"disabled\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "disabled"
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \"OFF\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "OFF"
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \" false \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": " false "
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \"0\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "0"
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \"kill\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "kill"
+      },
+      "changes": {
+        "decisions.searchesAliases": false
+      }
+    },
+    {
+      "name": "searching by other names: \"no\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "no"
+      },
+      "changes": {}
+    },
+    {
+      "name": "searching by other names: \"on\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": "on"
+      },
+      "changes": {}
+    },
+    {
+      "name": "searching by other names: \" \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "DISCOVERY_ALIAS_SEARCH": " "
+      },
+      "changes": {}
+    },
+    {
+      "name": "listed by search engines: \"0\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "0"
+      },
+      "changes": {
+        "decisions.isIndexed": false
+      }
+    },
+    {
+      "name": "listed by search engines: \"FALSE\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "FALSE"
+      },
+      "changes": {
+        "decisions.isIndexed": false
+      }
+    },
+    {
+      "name": "listed by search engines: \" no \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": " no "
+      },
+      "changes": {
+        "decisions.isIndexed": false
+      }
+    },
+    {
+      "name": "listed by search engines: \"off\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "off"
+      },
+      "changes": {
+        "decisions.isIndexed": false
+      }
+    },
+    {
+      "name": "listed by search engines: \"disabled\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "disabled"
+      },
+      "changes": {}
+    },
+    {
+      "name": "listed by search engines: \" \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "CHASE_SETS_MARKETPLACE_INDEXING": " "
+      },
+      "changes": {}
+    },
+    {
+      "name": "added funds are kept: \"TRUE\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "TRUE"
+      },
+      "changes": {}
+    },
+    {
+      "name": "added funds are kept: \" true\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": " true"
+      },
+      "changes": {}
+    },
+    {
+      "name": "added funds are kept: \"1\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "1"
+      },
+      "changes": {}
+    },
+    {
+      "name": "added funds are kept: \"yes\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "yes"
+      },
+      "changes": {}
+    },
+    {
+      "name": "contexts that announce: \"*\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*"
+      },
+      "changes": {}
+    },
+    {
+      "name": "contexts that announce: \" * \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": " * "
+      },
+      "changes": {}
+    },
+    {
+      "name": "contexts that announce: \"catalog, ordering,,catalog\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "catalog, ordering,,catalog"
+      },
+      "changes": {
+        "decisions.announced": ["catalog", "ordering"]
+      }
+    },
+    {
+      "name": "contexts that announce: \"*,catalog\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*,catalog"
+      },
+      "changes": {
+        "decisions.announced": ["catalog"]
+      }
+    },
+    {
+      "name": "contexts that announce: \"auth,search\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "auth,search"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "contexts that announce: \",\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": ","
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "contexts that announce: \" \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": " "
+      },
+      "changes": {}
+    },
+    {
+      "name": "announcing at all: \" ON \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": " ON "
+      },
+      "changes": {}
+    },
+    {
+      "name": "announcing at all: \"0\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "0"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "announcing at all: \"enabled\"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "enabled"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "announcing at all: \" \"",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": " "
+      },
+      "changes": {}
     },
     {
       "name": "Stripe for tests",
@@ -1749,6 +2056,7 @@
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
         "DATABASE_POOL_IDLE_TIMEOUT_MS": "5000",
@@ -1787,6 +2095,8 @@
         "NODE_ENV": "production",
         "NOTIFICATION_EMAIL_PROVIDER": "noop",
         "PLATFORM_CONTROL_DATABASE_URL": "postgres://production/PLATFORM_CONTROL_DATABASE_URL",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "true",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "public-presence",
         "PLATFORM_WORK_SIGNAL_DATABASE_URL": "postgres://production/PLATFORM_WORK_SIGNAL_DATABASE_URL",
         "PORT": "8080",
         "PRICING_RECOMMENDATION_JOB_LANE_COUNT": "1",
@@ -1929,6 +2239,8 @@
         "databases.listeners.public-presence": "postgres://production/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
         "databases.shared": null,
         "databases.signals": "postgres://production/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "decisions.announced": ["public-presence"],
+        "decisions.isIndexed": false,
         "deployment": "production",
         "ebay.clientId": "production EBAY_APPLICATION_CLIENT_ID",
         "ebay.clientSecret": "production EBAY_APPLICATION_CLIENT_SECRET",
@@ -1958,6 +2270,7 @@
         "stripe.payouts.apiBase": "https://api.stripe.com",
         "stripe.payouts.secretKey": "sk_live_a",
         "voyage.apiKey": "production VOYAGE_API_KEY",
+        "voyage.embeds": true,
         "voyage.rescue": "enabled",
         "voyage.rollout": "enabled"
       }
@@ -1981,6 +2294,7 @@
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
         "DATABASE_POOL_IDLE_TIMEOUT_MS": "5000",
@@ -2019,6 +2333,8 @@
         "NODE_ENV": "production",
         "NOTIFICATION_EMAIL_PROVIDER": "noop",
         "PLATFORM_CONTROL_DATABASE_URL": "postgres://staging/PLATFORM_CONTROL_DATABASE_URL",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "false",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*",
         "PLATFORM_WORK_SIGNAL_DATABASE_URL": "postgres://staging/PLATFORM_WORK_SIGNAL_DATABASE_URL",
         "PORT": "8080",
         "PRICING_RECOMMENDATION_JOB_LANE_COUNT": "1",
@@ -2070,6 +2386,7 @@
         "EBAY_APPLICATION_CLIENT_SECRET": "staging EBAY_APPLICATION_CLIENT_SECRET",
         "EBAY_OAUTH_RUNAME": "staging EBAY_OAUTH_RUNAME",
         "EBAY_LISTING_PHOTOS_ENABLED": "true",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "true",
         "WORKER_DISCOVERY_CATEGORY_HOST": "native",
         "BOOTSTRAP_DATABASE_URL_CATALOG": "postgres://staging/BOOTSTRAP_DATABASE_URL_CATALOG",
         "BOOTSTRAP_DATABASE_URL_DISCOVERY": "postgres://staging/BOOTSTRAP_DATABASE_URL_DISCOVERY",
@@ -2159,6 +2476,9 @@
         "databases.listeners.public-presence": "postgres://staging/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
         "databases.shared": null,
         "databases.signals": "postgres://staging/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "decisions.announced": [],
+        "decisions.isIndexed": false,
+        "decisions.keepsAddedFunds": true,
         "deployment": "staging",
         "ebay.clientId": "staging EBAY_APPLICATION_CLIENT_ID",
         "ebay.clientSecret": "staging EBAY_APPLICATION_CLIENT_SECRET",
@@ -2180,6 +2500,7 @@
         "stripe.payouts.secretKey": "sk_test_a",
         "turns": "small",
         "voyage.apiKey": "staging VOYAGE_API_KEY",
+        "voyage.embeds": true,
         "voyage.rescue": "enabled",
         "voyage.rollout": "enabled",
         "wakes.atOnce": 3,
@@ -2205,6 +2526,7 @@
         "CATALOG_AUTHORING_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS": "1",
         "CHANNELS_OUTBOUND_OPERATION_LANE_COUNT": "1",
         "CATALOG_PROVIDER_SEND_WINDOW_ENABLED": "false",
+        "CHASE_SETS_MARKETPLACE_INDEXING": "false",
         "CHASE_SETS_RUNTIME_PROFILE": "public",
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS": "10000",
         "DATABASE_POOL_IDLE_TIMEOUT_MS": "5000",
@@ -2243,6 +2565,8 @@
         "NODE_ENV": "production",
         "NOTIFICATION_EMAIL_PROVIDER": "noop",
         "PLATFORM_CONTROL_DATABASE_URL": "postgres://preview/PLATFORM_CONTROL_DATABASE_URL",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "false",
+        "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS": "*",
         "PLATFORM_WORK_SIGNAL_DATABASE_URL": "postgres://preview/PLATFORM_WORK_SIGNAL_DATABASE_URL",
         "PORT": "8080",
         "PRICING_RECOMMENDATION_JOB_LANE_COUNT": "1",
@@ -2341,6 +2665,8 @@
         "databases.listeners.public-presence": "postgres://preview/WORKER_LISTENER_DATABASE_URL_PUBLIC_PRESENCE",
         "databases.shared": null,
         "databases.signals": "postgres://preview/PLATFORM_WORK_SIGNAL_DATABASE_URL",
+        "decisions.announced": [],
+        "decisions.isIndexed": false,
         "deployment": "preview",
         "hasChannelKeyring": true,
         "listingPhotos.publicBase": "http://localhost:8080/marketplace-listing-photos",
@@ -2355,6 +2681,7 @@
         "stripe.payouts.apiBase": "https://api.stripe.com",
         "stripe.payouts.secretKey": "sk_test_a",
         "voyage.apiKey": "preview VOYAGE_API_KEY",
+        "voyage.embeds": true,
         "voyage.rescue": "enabled",
         "voyage.rollout": "enabled"
       }
@@ -3616,6 +3943,42 @@
         "GOOGLE_MERCHANT_CREDENTIAL_SECRET_NAME": "GOOGLE_KEY"
       },
       "refusal": "GOOGLE_MERCHANT_SYNC_ENABLED must be a boolean value: 1, true, yes, on, 0, false, no, off."
+    },
+    {
+      "name": "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "Off"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED": "maybe"
+      },
+      "changes": {
+        "decisions.announced": []
+      }
+    },
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED the other way",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "Off"
+      },
+      "changes": {}
+    },
+    {
+      "name": "SETTLEMENT_PREPAID_BALANCE_ENABLED with no answer",
+      "env": {
+        "DATABASE_URL": "postgres://localhost/all",
+        "SETTLEMENT_PREPAID_BALANCE_ENABLED": "maybe"
+      },
+      "changes": {}
     },
     {
       "name": "TAX_PROVIDER_BACKED_QUOTES_REQUIRED the other way",

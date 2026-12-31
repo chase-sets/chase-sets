@@ -9,7 +9,7 @@ What holds a secret has no `Debug`.
 
 ## Kept in step
 
-`cases.json` holds 137 environments with what the TypeScript worker makes of each: its settings, or the words of its
+`cases.json` holds 172 environments with what the TypeScript worker makes of each: its settings, or the words of its
 refusal. Among them are the rendered variables of production, staging and preview, with made-up secrets and one group
 and one job in place of the long lists.
 
