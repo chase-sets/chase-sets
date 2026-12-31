@@ -4,9 +4,9 @@
 
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
-    list_confirmation, list_lines, offer_match, payments, readiness, routes, sell_list,
-    session_cancel, session_change, session_preview, session_start, session_state, sessions,
-    support,
+    list_confirmation, list_lines, list_review, offer_match, payments, readiness, routes,
+    sell_list, session_cancel, session_change, session_preview, session_start, session_state,
+    sessions, support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -39,6 +39,9 @@ const LIST_DOMAIN: &str = include_str!("../../../../sell-list/domain/domain.ts")
 const LIST_SIGNALS: &str =
     include_str!("../../../../sell-list/api/sell-list-confirmation-observability.ts");
 const LIST_QUERIES: &str = include_str!("../../../../sell-list/read-model/queries.ts");
+const SCREEN: &str = include_str!("../../../../sell-list/read-model/screen-review.ts");
+const TERMS_SOURCE: &str =
+    include_str!("../../../../../../marketplace/features/offers/api/acceptance-terms-source.ts");
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
 const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
@@ -1194,6 +1197,72 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xe1c6_ec6e_dd24_d3e4,
         ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list/composite-review\", async (c) => {\n    const access",
+            "\n  });\n",
+            0x4543_bec2_18c6_c4f9,
+        ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list/composite-review\", async (c) => {\n    return",
+            "\n  });\n",
+            0xa84d_6a55_0a5a_79fd,
+        ),
+        (
+            LIST_RUNTIME,
+            "loadCompositeReview: async (",
+            "\n    },\n",
+            0xa1b1_c2b7_3aeb_a4bc,
+        ),
+        (
+            LIST_RUNTIME,
+            "loadGuestCompositeReview: async (",
+            "\n    },\n",
+            0xd42d_c9ef_7212_cfc1,
+        ),
+        (
+            LIST_QUERIES,
+            "export async function getCheckoutListingEvidenceCoverage(",
+            "\n}\n",
+            0x28cd_0015_6850_6b13,
+        ),
+        (
+            LIST_QUERIES,
+            "function mapRecord(",
+            "\nfunction mapSellOfferRow(",
+            0x48a6_2d31_5483_b03d,
+        ),
+        (
+            LIST_QUERIES,
+            "function mapInventoryItem(",
+            "\nfunction normalizePayoutReadinessStatus(",
+            0x0ce9_2e9e_a657_64e6,
+        ),
+        (
+            LIST_QUERIES,
+            "async function getSellOffer(",
+            "\n}\n",
+            0xf465_9a10_71e8_8a7f,
+        ),
+        (
+            LIST_QUERIES,
+            "export async function listCheckoutSellOfferMatches(",
+            "",
+            0x903c_08a7_71c6_74d5,
+        ),
+        (
+            SCREEN,
+            "export function storedPriceCents(",
+            "",
+            0xbf1a_0c1c_8c64_62ef,
+        ),
+        (
+            TERMS_SOURCE,
+            "export function createMarketplaceOfferAcceptanceTermsSource(",
+            "",
+            0x970d_613c_a59d_b89e,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1315,6 +1384,49 @@ fn a_read_asks_the_same_of_the_database() {
         let told = squeezed(told.split('`').nth(1).unwrap()).replace("${sellerAccountSql}", "$1");
         assert!(asked.contains(&told), "{from}");
     }
+    // The buyers who are away are left out by a statement of its own there.
+    let away = part(LIST_QUERIES, "function offersNotAwaySql(", "\n}\n");
+    let away = squeezed(away.split('`').nth(1).unwrap());
+    let offer = part(LIST_QUERIES, "async function getSellOffer(", "\n}\n");
+    let offer = offer.replace(
+        "${offersNotAwaySql(\"checkout_sell_offer_pages.buyer_account_id\")}",
+        &away.replace(
+            "${buyerAccountId}",
+            "checkout_sell_offer_pages.buyer_account_id",
+        ),
+    );
+    for (told, sql) in [
+        (offer, list_review::OFFER),
+        (
+            part(
+                LIST_QUERIES,
+                "export async function getCheckoutListingEvidenceCoverage(",
+                "\n}\n",
+            ),
+            list_review::EVIDENCE,
+        ),
+        (
+            part(
+                LIST_QUERIES,
+                "export async function listCheckoutSellListInventoryItems(",
+                "\n}\n",
+            ),
+            list_review::STOCK,
+        ),
+    ] {
+        assert_eq!(squeezed(sql), squeezed(told.split('`').nth(1).unwrap()));
+    }
+    let told = part(
+        LIST_QUERIES,
+        "export async function listCheckoutSellOfferMatches(",
+        "\n}\n",
+    );
+    let (_, told) = told
+        .split_once("buyerVisibleOfferPredicateSql(\"offer\", \"buyer\")}")
+        .unwrap();
+    let told = squeezed(told.split('`').next().unwrap());
+    let asked = squeezed(&offer_match::MATCHES);
+    assert!(asked.ends_with(&told), "{told}");
 }
 
 /// The words of a list that is written once, between two marks.
@@ -1473,13 +1585,8 @@ fn a_cart_and_a_list_are_told_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// These still answer from the TypeScript: what a review comes to is asked of more than
-/// Checkout's own tables.
-const NOT_HERE: [&str; 3] = [
-    "/api/marketplace/account/sell-list/composite-review",
-    "/api/marketplace/guest/sell-list/composite-review",
-    "/api/marketplace/guest/sell-list/offer-reviews",
-];
+/// This still answers from the TypeScript.
+const NOT_HERE: [&str; 1] = ["/api/marketplace/guest/sell-list/offer-reviews"];
 
 /// A review, a confirmation and taking a guest's list over are decided from more than the lines of a list.
 const NOT_CHANGED_HERE: [&str; 4] = [
@@ -1677,7 +1784,7 @@ fn a_read_waits_for_what_the_context_names() {
         }
         assert_eq!(on, owners, "{path}");
     }
-    assert_eq!(named, 6);
+    assert_eq!(named, 8);
 }
 
 #[test]
@@ -1763,6 +1870,16 @@ fn a_caller_reads_the_same_words() {
         (LIST_RUNTIME, list_change::ANOTHER_PRODUCT),
         (LIST_RUNTIME, list_change::NO_OFFER),
         (LIST_RUNTIME, list_change::OFFER_CHANGED),
+        (LIST_QUERIES, list_review::GONE),
+        (LIST_QUERIES, list_review::CHANGED),
+        (LIST_QUERIES, list_review::OTHER_PRICE),
+        (LIST_QUERIES, list_review::ACCEPTED),
+        (LIST_QUERIES, list_review::TOO_FEW),
+        (LIST_QUERIES, list_review::NOT_NOW),
+        (LIST_QUERIES, list_review::OTHER_LISTING),
+        (LIST_QUERIES, list_review::NO_LISTING),
+        (LIST_QUERIES, list_review::NO_MATCH),
+        (LIST_QUERIES, list_review::NO_STANDARD),
         (LIST_DOMAIN, list_lines::NOT_YOURS),
         (LIST_DOMAIN, list_lines::NO_LINE),
         (LIST_DOMAIN, list_lines::UNNAMED),
