@@ -62,6 +62,11 @@ impl Stripe {
             ("usage", "off_session"),
             ("allowed_payment_method_types[0]", "card"),
             ("allowed_payment_method_types[1]", "us_bank_account"),
+            // A bank account that is typed in would wait days for small deposits.
+            (
+                "payment_method_options[us_bank_account][verification_method]",
+                "instant",
+            ),
             ("metadata[account_id]", setup.account),
             ("metadata[setup_reference]", setup.consent),
             ("metadata[saved_payment_consent_id]", setup.consent),
