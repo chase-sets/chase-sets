@@ -934,7 +934,7 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with two of its own among them and nineteen after them.
+    // Staging lists production's groups in the same order, with two of its own among them and the others after them.
     const own = [
       "channel-catalog",
       "collision-case",
@@ -950,6 +950,8 @@ describe("render platform Helm values", () => {
       "sold-quantity",
       "quantity-claims",
       "desired-state",
+      "order-reserve",
+      "policy-pricing",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
