@@ -20,9 +20,15 @@ const SHOWN_BY: Partial<Record<NativeSharedGroupName, NativeSharedGroupName>> = 
 };
 
 /**
+ * What a changed stock or price goes through until it is queued for a sales channel. No read waits for it, but until
+ * then that channel goes on selling at the old one, so these come right after the groups that reads wait for.
+ */
+const SENT_TO_CHANNELS: readonly NativeSharedGroupName[] = ["channel-stock", "channel-listing", "desired-state"];
+
+/**
  * Orders the groups for their first turns after a start, when each needs a full pass and the host
  * runs one at a time: first those a critical read waits for, by the order of the critical routes,
- * then those that any other read waits for, then the rest. Within each the order is as listed,
+ * then those that any other read waits for, then `SENT_TO_CHANNELS`, then the rest. Otherwise the order is as listed,
  * with the reactions of `SHOWN_BY` before the group that shows what they did.
  * It only orders: every group is returned, also one that no declaration names.
  */
@@ -43,6 +49,7 @@ export function readsFirst(
       })),
     ),
   );
+  const sent = critical.size + 1;
   const rank = (name: NativeSharedGroupName) => {
     const binding = NATIVE_SHARED_GROUPS[name];
     const group = groups.find(
@@ -58,7 +65,7 @@ export function readsFirst(
     const waiting = reads.filter(({ contextName, dependencies }) =>
       dependencies.some((dependency) => waitsForIt(contextName, dependency)),
     );
-    return Math.min(critical.size + 1, ...waiting.map(({ rank }) => rank));
+    return Math.min(SENT_TO_CHANNELS.includes(name) ? sent : sent + 1, ...waiting.map(({ rank }) => rank));
   };
   const ranked = names.map((name, listed) => {
     let shown = name;
@@ -68,7 +75,9 @@ export function readsFirst(
       steps += 1;
     }
     const shownAt = names.indexOf(shown);
-    return { name, rank: rank(shown), place: shownAt < 0 ? listed : shownAt, steps };
+    const ranked = rank(shown);
+    const place = ranked === sent ? SENT_TO_CHANNELS.indexOf(shown) : shownAt < 0 ? listed : shownAt;
+    return { name, rank: ranked, place, steps };
   });
   return ranked.sort((a, b) => a.rank - b.rank || a.place - b.place || b.steps - a.steps).map(({ name }) => name);
 }

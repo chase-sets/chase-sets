@@ -12,7 +12,8 @@ export const runtimeValuesRelativePath = "infrastructure/helm/platform/runtime-v
 const generatedBy = "node ./scripts/render-platform-helm-values.mjs";
 const platformHelmChartName = "chase-sets-platform";
 const platformHelmReleaseName = "chase-sets-platform";
-const platformBootstrapCommand = "pnpm --filter @chase-sets/app-platform-api run bootstrap:production";
+// The worker is stopped while this runs, so it starts Node directly: `pnpm run` first checks the whole workspace.
+const platformBootstrapCommand = "node --enable-source-maps deployables/platform-api/dist/bootstrap.js";
 const bootstrapDatabaseSecretKeyPrefix = "BOOTSTRAP_";
 const bootstrapQuiesceTimeoutSeconds = 45;
 const bootstrapCommandTimeoutSeconds = 780;

@@ -4,7 +4,7 @@ use super::{PAGE, get};
 use crate::{
     candidate,
     promotion::{
-        Entry, Refusal,
+        Correction, Entry, Refusal,
         discovery::{MOST, SPENT},
         keys::{Key, Pair},
     },
@@ -42,6 +42,9 @@ const STREAM: &str = "SELECT stream_version, event_type,
                     THEN '{}'::jsonb
                 ELSE payload END,
             metadata->>'correctedByCandidateId',
+            ARRAY[metadata->>'rarityFromEnglishObservationId',
+                  metadata->>'rarityFromEnglishExternalKey',
+                  metadata->>'rarityFromEnglishRecordHash'],
             jsonb_typeof(metadata) IS DISTINCT FROM 'object'
                 AND jsonb_typeof(metadata) IS DISTINCT FROM 'null'
      FROM event_store_events
@@ -172,13 +175,19 @@ pub async fn stream<A: Asks>(db: &mut A, stream: &str) -> Result<Vec<Entry>, A::
                 return Err(refusal.into());
             }
             let payload: Value = get(row, 2)?;
-            if !payload.is_object() || get(row, 4)? {
+            if !payload.is_object() || get(row, 5)? {
                 return Err(Refusal::plain(candidate::FAILED).into());
             }
+            let candidate: Option<String> = get(row, 3)?;
+            let english: Vec<Option<String>> = get(row, 4)?;
+            let english: Option<Vec<String>> = english.into_iter().collect();
             history.push(Entry {
                 kind: get(row, 1)?,
                 payload,
-                corrects: get(row, 3)?,
+                corrects: candidate.map(|candidate| Correction {
+                    candidate,
+                    english: english.and_then(|english| english.try_into().ok()),
+                }),
             });
         }
         if (rows.len() as i64) < PAGE {

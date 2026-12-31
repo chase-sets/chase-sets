@@ -34,6 +34,31 @@ processors:
       - key: deployment.environment
         value: local
         action: upsert
+  # Nobody asks for these, and a pod's restart changes several of them, so each would only make every metric larger.
+  resource/metric_labels:
+    attributes:
+      - key: process.command
+        action: delete
+      - key: process.command_args
+        action: delete
+      - key: process.executable.name
+        action: delete
+      - key: process.executable.path
+        action: delete
+      - key: process.owner
+        action: delete
+      - key: process.pid
+        action: delete
+      - key: process.runtime.description
+        action: delete
+      - key: process.runtime.version
+        action: delete
+      - key: host.name
+        action: delete
+      - key: host.arch
+        action: delete
+      - key: k8s.pod.ip
+        action: delete
 
 exporters:
   prometheus:
@@ -57,7 +82,7 @@ service:
       exporters: [otlp/tempo]
     metrics:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, resource/metric_labels, batch]
       exporters: [prometheus]
     logs:
       receivers: [otlp]
