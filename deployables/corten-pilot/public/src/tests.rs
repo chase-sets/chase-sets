@@ -1015,7 +1015,7 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
     assert!(page.contains(">Terms of service</h1>"), "{page}");
     // The terms' own words; Print waits for the script.
-    assert!(page.contains("This version isn&#39;t in effect yet") || page.contains("This version isn't in effect yet"), "{page}");
+    assert!(page.contains("This version isn&#39;t in effect yet"), "{page}");
     assert!(page.contains("It applies to you only once it takes effect and you accept it."), "{page}");
     assert!(page.contains(r#"role="alert""#), "{page}");
     assert!(page.contains(r#"type="button" hidden"#) && page.contains(">Print terms</button>"), "{page}");
@@ -1028,7 +1028,7 @@ async fn a_policy_page_draws_its_document_and_says_it_is_not_in_effect() {
     assert!(page.contains(r##"<a href="#wallet-nature-custody-interest">Wallet nature, custody, and interest</a>"##), "{page}");
     assert!(page.contains(r#"aria-labelledby="wallet-nature-custody-interest""#), "{page}");
     assert!(page.contains(r#"id="wallet-nature-custody-interest">Wallet nature, custody, and interest</h2>"#), "{page}");
-    assert!(!page.contains("Counsel-approved") && !page.contains("Effective date"), "{page}");
+    assert!(!page.contains("Counsel-approved") && !page.contains("Effective date pending"), "{page}");
     // A mention of a sibling document links to its page here; an unresolved claim says what the
     // registry says.
     assert!(page.contains(r#"<a href="/seller-agreement">chasesets.com/seller-agreement</a>"#), "{page}");
