@@ -757,6 +757,13 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     return c.redirect(redirect.toString(), 302);
   });
 
+  // RFC 6749 section 5.1, for refusals and failures too.
+  app.use("/token", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+    c.header("Pragma", "no-cache");
+  });
+
   app.post("/token", async (c) => {
     const rateLimitResponse = await checkOAuthRateLimit(
       ucpOAuthTokenIpRateLimiter,

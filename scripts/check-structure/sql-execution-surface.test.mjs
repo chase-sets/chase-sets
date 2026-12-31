@@ -466,7 +466,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
     for (const [file, line, outcome] of expectations) {
       expect(callAt(result, file, line)?.outcome, `${file}:${line}`).toBe(outcome);
     }
-    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 984)?.outcome).toBe("not-sql");
+    expect(callAt(result, "bounded-contexts/auth/support/ucp-support/oauth.ts", 991)?.outcome).toBe("not-sql");
     expect(callAt(result, "bounded-contexts/customer-feedback/features/attention/api/route.ts", 64)?.outcome).toBe(
       "not-sql",
     );

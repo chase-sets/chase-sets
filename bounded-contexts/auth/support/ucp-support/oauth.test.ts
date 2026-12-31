@@ -3305,6 +3305,43 @@ it.each<Record<string, string>>([
   expect(rotate).not.toHaveBeenCalled();
 });
 
+it("keeps every token answer out of caches", async () => {
+  const f = await consentFixture();
+  const exchange = (app: Hono, body: Record<string, string>) =>
+    app.request("/ucp/oauth/token", { method: "POST", body: new URLSearchParams(body) });
+  const approved = await f.decide(await f.start());
+  const issued = await exchange(f.app, {
+    grant_type: "authorization_code",
+    code: new URL(approved.headers.get("location")!).searchParams.get("code")!,
+    code_verifier: "synthetic-verifier",
+  });
+  const { refresh_token } = (await issued.clone().json()) as { refresh_token: string };
+  const base = createOAuthOptions();
+  const appWith = (db: unknown) =>
+    new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes(createOAuthOptions({ auth: { ...base.auth, db } as typeof base.auth })),
+    );
+  const failing = {
+    query: async () => {
+      throw new Error("database unavailable");
+    },
+  };
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const answers = [
+    issued,
+    await exchange(f.app, { grant_type: "refresh_token", refresh_token }),
+    await exchange(f.app, { grant_type: "refresh_token", refresh_token: "unknown" }),
+    await exchange(f.app, { grant_type: "password" }),
+    await exchange(appWith(createAuthorizationCodeDb({ rateLimitAttempts: 301 })), { grant_type: "refresh_token" }),
+    await exchange(appWith(failing), { grant_type: "refresh_token" }),
+  ];
+  quiet.mockRestore();
+  expect(
+    answers.map(({ status, headers }) => [status, headers.get("Cache-Control"), headers.get("Pragma")]),
+  ).toEqual([200, 200, 400, 400, 429, 500].map((status) => [status, "no-store", "no-cache"]));
+});
+
 describe("reading many client documents at once", () => {
   function documents() {
     const pending: (() => void)[] = [];
