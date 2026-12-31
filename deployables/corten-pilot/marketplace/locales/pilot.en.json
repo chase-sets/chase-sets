@@ -3200,6 +3200,16 @@
     "help": "If this doesn’t change within an hour, contact support and give them this reference: {reference}",
     "again": "Add funds again"
   },
+  "bank_deposits": {
+    "title": "Confirm your bank account",
+    "text": "We haven’t taken your payment yet. Stripe has to know the bank account is yours first. Until then, you can’t pay another way.",
+    "step": "Confirm the deposit from Stripe",
+    "amounts": "Stripe is sending two small deposits to your bank account. When they show on your statement, enter their amounts on Stripe’s page.",
+    "code": "Stripe is sending one small deposit to your bank account. When it shows on your statement, enter the code from its description on Stripe’s page. The code starts with SM.",
+    "arrive": "Expected by {day}.",
+    "confirm": "Confirm on Stripe",
+    "waiting": "Waiting for you to confirm your bank account"
+  },
   "withdraw": {
     "link": "Withdraw to card",
     "refunds": "See refunds",

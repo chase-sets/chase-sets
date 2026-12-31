@@ -10268,6 +10268,23 @@ pub struct AccountPayment {
     pub dispute_state: Option<String>,
     pub dispute_ended_at: Option<String>,
     pub provider_events: Vec<ProviderEvent>,
+    /// What the provider waits for the buyer to do. Only a read that asked the provider has it.
+    pub buyer_action: Option<BuyerAction>,
+}
+
+/// What the provider waits for the buyer to do before it takes a payment (`BuyerPaymentAction`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct BuyerAction {
+    /// `confirm-bank-deposits`: the buyer typed a bank account in, and confirms it by the small
+    /// deposits the provider sent to it.
+    pub kind: String,
+    /// `amounts` (two deposits, told by their amounts) or `descriptor-code` (one, told by the code
+    /// in its description).
+    pub deposit_type: String,
+    pub arrives_at: Option<String>,
+    /// The provider's page that takes the answer.
+    pub url: String,
 }
 
 /// What the provider told Payments about a payment (`paymentsProviderEventSchema`).
