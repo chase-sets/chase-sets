@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-const HOUR: u64 = 60 * 60 * 1000;
+const HOUR: i64 = 60 * 60 * 1000;
 /// `invitationAcceptIdentifierRateLimiter` and `invitationAcceptIpRateLimiter`
 pub const MOST: [Limit; 2] = [
     Limit {
