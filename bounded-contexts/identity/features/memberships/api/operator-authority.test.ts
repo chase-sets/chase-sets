@@ -132,7 +132,7 @@ describe("Identity operator authority", () => {
 
     await expect(authority.forGrantCreator({ userId: "usr_op", membershipId: "mem_missing" })).resolves.toEqual({
       kind: "denied",
-      reason: "authority-unavailable",
+      reason: "no-membership",
     });
     await expect(authority(actor("mem_missing"))).resolves.toEqual({
       kind: "denied",

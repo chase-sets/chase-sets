@@ -5,6 +5,7 @@
 use crate::{
     NAME, cases,
     decisions::{self, Ask, Decisions, Reply, Verdict},
+    evidence::{self, Proof, Standing},
     queue,
     saying::{self, BEHIND, HOLDS_NULL, MOST, Maker, Stop, UNREADABLE},
     steps::{self, By},
@@ -214,6 +215,38 @@ async fn resolved(
     Ok(version)
 }
 
+/// `POST /support-requests/ops/{id}/evidence`, where it names no files.
+pub async fn prove(db: &Pool, id: &str, body: &Value, maker: &Maker) -> Result<Answer, Failed> {
+    one(id, "evidence-submitted", proven(db, id, body, maker).await)
+}
+
+async fn proven(db: &Pool, id: &str, body: &Value, maker: &Maker) -> Result<i64, Stop> {
+    let kind = match body.get("evidenceType") {
+        None | Some(Value::Null) => evidence::USUAL.to_owned(),
+        Some(_) => said(body, "evidenceType")?,
+    };
+    let summary = said(body, "summary")?;
+    let occurred_at = body.get("occurredAt").and_then(Value::as_str);
+    let mut session = db.session().await?;
+    page(&mut session, id).await?;
+    let proof = Proof {
+        kind: evidence::kind(&kind)?,
+        summary,
+        occurred_at: occurred_at.map(str::to_owned),
+    };
+    let history = history(&mut session, id).await?;
+    let mut standing = Standing::default();
+    for event in &history {
+        standing.follow(&event.kind, &event.payload);
+    }
+    let decide = |case: &Case<'_>| {
+        let left = evidence::submit(case, &standing, &proof, support(maker), &maker.at)?;
+        Ok(left.into_iter().collect())
+    };
+    let (version, _) = changed(&mut session, id, &history, maker, decide).await?;
+    Ok(version)
+}
+
 async fn stepped(
     db: &Pool,
     step: Step,
@@ -253,8 +286,19 @@ async fn change(
     decide: impl FnOnce(&Case<'_>) -> Decisions,
 ) -> Result<(i64, bool), Stop> {
     let history = history(session, id).await?;
+    changed(session, id, &history, maker, decide).await
+}
+
+/// The same for one whose history is there.
+async fn changed(
+    session: &mut Session,
+    id: &str,
+    history: &[Stored],
+    maker: &Maker,
+    decide: impl FnOnce(&Case<'_>) -> Decisions,
+) -> Result<(i64, bool), Stop> {
     let mut case = Case::new();
-    for event in &history {
+    for event in history {
         steps::follow(&mut case, &event.kind, &event.payload)?;
     }
     let version = history.len() as i64;

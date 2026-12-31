@@ -377,7 +377,7 @@ export async function writers(bench: Bench) {
   ]);
 }
 
-/** Asks what became of an attempt, which only the TypeScript API tells. */
+/** Asks what became of an attempt. */
 export const looks = ({ at: ask }: Bench, one: string, step: string, hash: string, key: string, caller: CallerName) =>
   ask(`${paths.cases}/${one}/participant-attempts/${key}?actionKind=${step}&requestHash=${hash}`, caller);
 const look = (bench: Bench, one: string, step: Step, key: string, caller: CallerName) =>
@@ -406,9 +406,7 @@ export async function across(bench: Bench) {
       const key = attempt();
       const ask = party(bench, one, step, { key });
       const became = async (when: string, outcome: string) => {
-        const { native } = await compare.same(`${name}: ${when}`, 200, look(bench, one, step, key, caller), {
-          relayed: true,
-        });
+        const { native } = await compare.same(`${name}: ${when}`, 200, look(bench, one, step, key, caller));
         expected(bench, `${name}: ${when}`, native, () => native.json<Line>().outcome, outcome);
       };
       await became("before it", "not-recorded");
@@ -699,6 +697,15 @@ export async function histories(bench: Bench) {
     for (const step of all)
       for (const door of doors)
         await refused(bench, `${step} of ${name}, ${door}`, 503, "history-invalid", party(bench, one, step), door);
+    const { native } = await compare.same(
+      `an attempt of ${name}`,
+      200,
+      look(bench, one, "escalate", attempt(), "owner"),
+    );
+    expected(bench, `an attempt of ${name}`, native, () => native.json<Line>(), {
+      outcome: "unknown",
+      reason: "history-invalid",
+    });
     // What no host wrote is not told to support as if they could mend it.
     if (name === "a history no host wrote")
       await each(bench, `support about ${name}`, 400, 500, staff(bench, one, "escalate", reason));

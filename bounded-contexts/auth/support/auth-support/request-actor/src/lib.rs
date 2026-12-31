@@ -54,6 +54,9 @@ pub struct Actor {
     pub membership_id: String,
     pub role_key: String,
     pub permissions: Vec<&'static str>,
+    /// What the role grants a member once their primary email is verified: `withheldPermissions`. An
+    /// agent or a guest is told of none.
+    pub withheld: Vec<&'static str>,
     /// The grant an agent acts under.
     pub agent_grant_id: Option<String>,
     /// When their Session's start was stored. None for who has no Session, or one that says it twice.
@@ -341,6 +344,7 @@ impl Actors {
             account_id: grant.account_id.clone(),
             membership_id: membership.id,
             role_key: membership.role,
+            withheld: Vec::new(),
             agent_grant_id: Some(grant.id.clone()),
             signed_in_at: None,
         };
@@ -422,6 +426,7 @@ async fn member(db: &mut Session, token: &str, of: Of) -> Result<Option<Found>, 
         account_id: live.account_id,
         membership_id: membership.id,
         permissions: permissions::of_member(&membership.role, user.as_ref()),
+        withheld: permissions::withheld(&membership.role, user.as_ref()),
         role_key: membership.role,
         agent_grant_id: None,
         signed_in_at: live.signed_in_at,
@@ -490,6 +495,7 @@ async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Found>, 
         membership_id: format!("guest:{id}"),
         role_key: "guest-buyer".to_owned(),
         permissions: vec!["guest-checkout.manage"],
+        withheld: Vec::new(),
         agent_grant_id: None,
         signed_in_at: None,
         agent_scopes: None,

@@ -16,7 +16,8 @@ An entry with `asked` counts only for some requests, so a rule can answer the re
 1. `Asked::Query`: the query gives a name a value.
 2. `Asked::Header`: a header is there.
 3. `Asked::NoHeader`: a header is not there, such as the `Idempotency-Key` a write is only served with.
-4. `Asked::Larger`: the body has more bytes than this, or does not say how many. It is for a file that this
+4. `Asked::Multipart`: the content type says that the body is a form with files.
+5. `Asked::Larger`: the body has more bytes than this, or does not say how many. It is for a file that this
    host has no room for, and the TypeScript API then gets it as it comes, without a turn or a copy.
 
 A header that is there and empty is there, as it is to Hono. The choice is made before the caller is
@@ -66,8 +67,9 @@ than one answer may have. What the request itself shows belongs in `Mount::relay
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
 calls with the caller's membership, role and own session, or the grant an agent acts under. For every
 other context it is `answer`.
-`Acting::is_platform_admin` says whether the caller is a platform administrator, and
-`Acting::signed_in_within` whether they signed in recently enough for a route that asks for that.
+`Acting::is_platform_admin` says whether the caller is a platform administrator,
+`Acting::signed_in_within` whether they signed in recently enough for a route that asks for that, and
+`withheld` what the role grants once the caller's email is verified.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's

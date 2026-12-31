@@ -137,6 +137,7 @@ fn a_created_fact_binds_every_member_and_the_stream_version() {
             "orderIds": ["ord_1", {"big": 12345678901234567890u64, "n": 1.0}],
             "amount": "12.50",
             "currencyCode": "USD",
+            "marketplaceCheckoutFeeAmount": "0.62",
             "processorClientSecret": null,
             "createdAt": AT,
         }),
@@ -156,8 +157,19 @@ fn a_created_fact_binds_every_member_and_the_stream_version() {
             None,
             Some(AT.into()),
             Some("7".into()),
+            Some("0.62".into()),
         ]
     );
+}
+
+/// A payment of before the fee was told, one without any, and one of nothing.
+#[test]
+fn a_fee_nobody_told_is_null_and_one_of_nothing_is_not() {
+    let fee = |data: Value| values(CREATED, data).unwrap().pop().unwrap();
+    assert_eq!(fee(json!({})), None);
+    assert_eq!(fee(json!({"marketplaceCheckoutFeeAmount": null})), None);
+    let none = json!({"marketplaceCheckoutFeeAmount": "0.00"});
+    assert_eq!(fee(none).as_deref(), Some("0.00"));
 }
 
 /// `JSON.stringify(orderIds)` keeps undefined as NULL and turns any other
