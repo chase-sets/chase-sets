@@ -34,7 +34,7 @@ export const DB_TEST_SCRIPT_SELECTOR = "test:db*";
 const API_WORKSPACE = "@chase-sets/app-platform-api";
 // Workspaces whose numbered test:db scripts each pass alone on an empty database, so a sharded run may put them on
 // different machines. Other workspaces keep their scripts together and in order.
-const independentDbPartitionWorkspaces = new Set([API_WORKSPACE]);
+const independentDbPartitionWorkspaces = new Set([API_WORKSPACE, "@chase-sets/catalog", "@chase-sets/channels"]);
 const dbPartitionScriptPattern = /^test:db:\d+$/;
 
 function isPlainObject(value) {

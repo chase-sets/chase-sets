@@ -823,6 +823,36 @@ describe("DB duration scheduling", () => {
     expect(results[1].result).toBeInstanceOf(Error);
   });
 
+  it("places the halves of Catalog and Channels on different shards, and keeps every other workspace whole", async () => {
+    const workspaces = listWorkspacePackages();
+    const registry = readJson("scripts/workspace-test-duration-hints-v1.json");
+    expect([...dbWorkspacePartitions(workspaces).keys()].sort()).toEqual([
+      "@chase-sets/app-platform-api",
+      "@chase-sets/catalog",
+      "@chase-sets/channels",
+    ]);
+    for (const scope of [[], ["--workspace-list=@chase-sets/catalog,@chase-sets/channels"]]) {
+      const owners = new Map();
+      for (const shard of ["1/3", "2/3", "3/3"]) {
+        const { summary } = await captureDbRun({
+          workspaces,
+          registry,
+          argv: ["--concurrency=3", "--db-workspace-group=other", `--shard=${shard}`, ...scope],
+        });
+        for (const task of summary.tasks) {
+          owners.set(task.workspace, [...(owners.get(task.workspace) ?? []), [shard, task.script]]);
+        }
+      }
+      for (const [name, placed] of owners) {
+        const split = name === "@chase-sets/catalog" || name === "@chase-sets/channels";
+        expect(placed.map(([, script]) => script).sort(), name).toEqual(
+          split ? ["test:db:1", "test:db:2"] : ["test:db"],
+        );
+        expect(new Set(placed.map(([shard]) => shard)).size, name).toBe(placed.length);
+      }
+    }
+  });
+
   it("joins only complete partitions, and refuses a repeated one", () => {
     const partitions = new Map([["@chase-sets/catalog", ["test:db:1", "test:db:2"]]]);
     const part = (script, actualDurationMs, workspace = "@chase-sets/catalog") => ({
