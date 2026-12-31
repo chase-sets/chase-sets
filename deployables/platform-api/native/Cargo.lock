@@ -1274,6 +1274,7 @@ dependencies = [
  "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-payout-policy-windows",
  "http",
+ "opentelemetry",
  "ring",
  "serde_json",
  "sha2 0.11.3",

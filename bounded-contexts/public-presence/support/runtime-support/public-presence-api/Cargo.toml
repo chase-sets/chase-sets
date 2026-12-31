@@ -17,6 +17,7 @@ chase-sets-public-policy-values = { path = "../../../features/help/api/native-po
 chase-sets-settlement-clearance-window = { path = "../../../../settlement/features/wallets/read-model/clearance-window-backend" }
 chase-sets-settlement-payout-policy-windows = { path = "../../../../settlement/features/payouts/read-model/native-payout-policy-windows" }
 http = "1"
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 ring = "0.17"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"

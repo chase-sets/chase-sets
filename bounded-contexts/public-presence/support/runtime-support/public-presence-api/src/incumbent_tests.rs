@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, admission, campaign, cohort, joining, message, promo, referral, routes, signup,
-    standing, waitlist, waves,
+    CONTEXT, addresses, admission, analytics, campaign, cohort, joining, message, promo, referral,
+    routes, signup, standing, waitlist, waves,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -23,6 +23,9 @@ const ERRORS: &str =
 const LISTS: &str =
     include_str!("../../../../../../infrastructure/event-core-postgres/list-query.ts");
 
+const METRICS: &str = include_str!("../../../../../../infrastructure/observability/index.ts");
+const HOST: &str = include_str!("../../../../../../deployables/platform-api/src/main.ts");
+
 macro_rules! feature {
     ($path:literal) => {
         include_str!(concat!("../../../../features/", $path))
@@ -31,6 +34,7 @@ macro_rules! feature {
 const ARTICLES: &str = feature!("help/api/public-policy-values.ts");
 const PUBLIC: &str = feature!("help/domain/public-policy-value-whitelist.mjs");
 const ANALYTICS: &str = feature!("waitlist/api/analytics.ts");
+const EVENTS: &str = feature!("waitlist/ui/analytics.ts");
 const RUNTIME: &str = feature!("waitlist/api/runtime.ts");
 const COMMON: &str = feature!("waitlist/domain/common.ts");
 const SIGNUP: &str = feature!("waitlist/domain/domain.ts");
@@ -574,6 +578,42 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0x320d_f092_d936_25b6,
         ),
+        (
+            ANALYTICS,
+            "export type WaitlistAnalyticsPayload =",
+            "}>;\n",
+            0x0328_d3b3_9949_9010,
+        ),
+        (
+            ANALYTICS,
+            "app.post(\"/analytics/waitlist\", async (c) => {",
+            ROUTE,
+            0x77bb_4064_07ad_8c1e,
+        ),
+        (
+            ANALYTICS,
+            "export function parseWaitlistAnalyticsPayload(",
+            "",
+            0x5eb7_6845_f951_31bc,
+        ),
+        (
+            METRICS,
+            "export function publicPresenceWaitlistAnalyticsAttributes(",
+            FUNCTION,
+            0xe144_a97a_bcc1_a318,
+        ),
+        (
+            METRICS,
+            "function boundedMetricLabel(",
+            FUNCTION,
+            0x52df_9c09_27c4_b53c,
+        ),
+        (
+            HOST,
+            "const waitlistAnalyticsRecorder = {",
+            "\n  };\n",
+            0x8018_9679_3b7d_9f0f,
+        ),
         (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
         (
             LISTS,
@@ -639,7 +679,7 @@ const PARTS: [(&str, &str, &str); 6] = [
 ];
 
 /// What is left to the TypeScript. The README says why.
-const LEFT: [&str; 1] = ["POST /api/public-presence/analytics/waitlist"];
+const LEFT: [&str; 0] = [];
 
 /// What a function registers below `base`, each with its method, and with its parameters as a rule writes
 /// them.
@@ -881,6 +921,45 @@ fn a_signup_is_refused_with_the_same_words() {
     }
 }
 
+/// What a visitor can have done, and how it is counted and logged.
+#[test]
+fn what_a_visitor_did_is_told_in_the_same_words() {
+    let events = part(EVENTS, "export const waitlistAnalyticsEventNames =", "];");
+    assert!(quoted(&events).eq(analytics::EVENTS));
+    let counted = part(
+        METRICS,
+        "export function publicPresenceWaitlistAnalyticsAttributes(",
+        FUNCTION,
+    );
+    let named = counted.split("event.").skip(1);
+    let named = named.map(|rest| rest.split(')').next().unwrap());
+    let labels = analytics::LABELS;
+    assert!(named.eq(["event"].into_iter().chain(labels.map(|(name, _)| name))));
+    let told = part(
+        EVENTS,
+        "export const waitlistAnalyticsLabels = {",
+        "} as const",
+    );
+    assert_eq!(told.matches(": [").count(), labels.len());
+    for (name, known) in labels {
+        let said = part(&told, &format!("  {name}: ["), "],\n");
+        assert!(quoted(&said).eq(known.iter().copied()), "{name}");
+    }
+    let told = part(HOST, "const waitlistAnalyticsRecorder = {", "\n  };\n");
+    for (source, words) in [
+        (ANALYTICS, analytics::REFUSED),
+        (ANALYTICS, analytics::OTHER),
+        (METRICS, analytics::COUNTED),
+        (&*told, analytics::LOGGED),
+        (&*told, analytics::SAID),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+    for name in analytics::SOURCES {
+        assert!(told.contains(&format!("{name}: event.{name},")), "{name}");
+    }
+}
+
 #[test]
 fn the_numbers_are_those_of_the_typescript() {
     let names = |list: &str| {
@@ -890,6 +969,10 @@ fn the_numbers_are_those_of_the_typescript() {
     assert_eq!(names("WAITLIST_GAMES"), campaign::GAMES);
     assert_eq!(names("WAITLIST_INVENTORY_SIZES"), campaign::SIZES);
     assert_eq!(given(COMMON, "WAITLIST_REFERRAL_GOAL ="), standing::GOAL);
+    let limit = "ANALYTICS_RATE_LIMIT_MAX =";
+    assert_eq!(given(ANALYTICS, limit), i64::from(addresses::DONE));
+    assert!(ANALYTICS.contains("ANALYTICS_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;"));
+    assert_eq!(addresses::WINDOW_MS, 10 * 60 * 1000);
     let bucket = given(COMMON, "export const WAITLIST_COUNTER_DISPLAY_BUCKET =");
     assert_eq!(bucket, waitlist::BUCKET);
     assert_eq!(given(RUNTIME, "WAITLIST_COUNTER_CACHE_TTL_MS ="), 60_000);

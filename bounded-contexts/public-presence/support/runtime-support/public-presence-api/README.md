@@ -1,8 +1,9 @@
 # Public Presence API
 
-Nine reads and nine changes: what visitors see of the waitlist, the promo bar and the policies the help
-pages cite, what the staff who look after the first two see, the messages they put up, who signs up, what a
-seller on the waitlist says they have, the waves that are let in, and the links creators bring others with.
+Nine reads, nine changes and what a visitor did: what visitors see of the waitlist, the promo bar and the
+policies the help pages cite, what the staff who look after the first two see, the messages they put up, who
+signs up, what a seller on the waitlist says they have, the waves that are let in, and the links creators bring
+others with.
 They are for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `public-presence`. Both read and write the
 same tables, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands single routes back, such
@@ -21,6 +22,7 @@ as `PUT /api/public-presence/admin/promo-bar-messages/{messageId}`.
 | `POST /admin/promo-bar-messages` | `public-presence.view` | `promo.rs`, with `message.rs` |
 | `PUT` and `DELETE /admin/promo-bar-messages/{messageId}` | `public-presence.view` | `promo.rs`, with `message.rs` |
 | `POST /admin/promo-bar-messages/{messageId}/activate` and `/deactivate` | `public-presence.view` | `promo.rs` |
+| `POST /analytics/waitlist` | nothing | `analytics.rs` |
 | `POST /waitlist` | nothing | `joining.rs`, with `signup.rs` |
 | `POST /waitlist/{signupId}/cohort-quality` | nothing | `cohort.rs`, with `signup.rs` |
 | `POST /admin/waitlist/waves/{waveNumber}/admit` | `public-presence.manage` | `admission.rs`, with `signup.rs` |
@@ -31,9 +33,7 @@ tells a `/cohort-quality`.
 
 ## What the host relays
 
-What a visitor did on the page.
-
-A test fails when the context has a route that is neither served nor in this list.
+Nothing. A test fails when the context has a route that is not served.
 
 ## Database access
 
@@ -188,6 +188,23 @@ Of `/referral-link/provision`:
 4. Everything else is 400 `referral_link_provisioning_failed` in the same words, a database that fails too. The log
    then has the kind of the failure as `public-presence.referral-link.failed`, and never whom the link is for. Only
    a body over 1 MiB is 413.
+
+Of `/analytics/waitlist`:
+
+1. What a visitor did is counted as `chase_sets_public_presence_waitlist_events_total` and logged as
+   `public_presence.waitlist.analytics_event`. Nothing is stored, and no database is asked. The answer is 204
+   without a body. Whoever sends it twice is counted twice.
+2. The event is one of 16. A label has up to 80 letters, digits, `_`, `.` and `-`, a `utm_` word up to 120 and a
+   `page_path` up to 160 characters. One part that is anything else refuses all of it: 400 with a line of plain text.
+   A `checked` that is no truth value counts as absent.
+3. A label is told as the pages say it, and any other as `other`: `waitlistAnalyticsLabels`, which a test compares.
+   The counter has the event and its labels, `none` where one is absent. Only the log has the `page_path`, the `utm_`
+   words and `checked`, and it leaves out what is absent where the TypeScript writes null.
+4. A body with half of a surrogate pair or a number no double holds is 400, wherever in it that stands, and one over
+   1 MiB is 413.
+5. An address may tell 300 in 10 minutes, counted before the body is read, and more is 429 `rate_limited`. Each host
+   counts for itself, and no policy changes the limit.
+6. Any method but `POST` is left to the TypeScript API, which answers 405.
 
 ## Proof
 

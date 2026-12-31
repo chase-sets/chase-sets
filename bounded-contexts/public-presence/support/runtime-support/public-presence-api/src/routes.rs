@@ -2,8 +2,10 @@
 
 use crate::{
     NAME,
-    addresses::Addresses,
-    admission, campaign, cohort, joining,
+    addresses::{self, Addresses},
+    admission,
+    analytics::Analytics,
+    campaign, cohort, joining,
     policy_values::{self, Commercial, Operations, Owners, Settlement},
     promo, referral,
     signup::Maker,
@@ -25,6 +27,7 @@ const JOIN: &str = "/api/public-presence/waitlist";
 const COUNT: &str = "/api/public-presence/waitlist/count";
 const STANDING: &str = "/api/public-presence/waitlist/{signupId}/referral-summary";
 const COHORT: &str = "/api/public-presence/waitlist/{signupId}/cohort-quality";
+const DID: &str = "/api/public-presence/analytics/waitlist";
 const PROMO_BAR: &str = "/api/public-presence/promo-bar-messages";
 const POLICIES: &str = "/api/public-presence/policy-values";
 const WAITLIST: &str = "/api/public-presence/admin/waitlist";
@@ -123,6 +126,8 @@ pub static CONTEXT: Context = Context {
                 Access::Permission("public-presence.manage"),
                 Waits::None,
             ),
+            // What a visitor did is counted, and nothing of it is stored.
+            open(Method::POST, DID, Waits::None),
             // It refuses for itself, since each of its answers says that nobody keeps it.
             of_staff(Method::POST, LINK, Access::Optional, Waits::None),
         ],
@@ -186,6 +191,9 @@ struct Routes {
     /// Who asks where a signup stands, and who tells what one sells.
     asking: Addresses,
     telling: Addresses,
+    /// Who tells what a visitor did.
+    doing: Addresses,
+    analytics: Analytics,
 }
 
 impl Routes {
@@ -200,8 +208,10 @@ impl Routes {
             count: Count::default(),
             limits: hosted.limits.clone(),
             joining: Limiter::new(JOINING.0, JOINING.1),
-            asking: Addresses::default(),
-            telling: Addresses::default(),
+            asking: Addresses::up_to(addresses::ASKED),
+            telling: Addresses::up_to(addresses::ASKED),
+            doing: Addresses::up_to(addresses::DONE),
+            analytics: Analytics::for_service(),
         }
     }
 }
@@ -263,6 +273,7 @@ impl Routes {
                 }
             }
             (_, COHORT) if self.telling.is_over(&call.address()) => return Ok(too_many()),
+            (_, DID) if self.doing.is_over(&call.address()) => return Ok(too_many()),
             // Whom or what a path names comes before what is said of it.
             (_, COHORT) if !standing::is_id(call.params.get("signupId")) => {
                 return Ok(cohort::refused(standing::NO_ID));
@@ -276,6 +287,9 @@ impl Routes {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
+        if rule.path == DID {
+            return Ok(self.analytics.told(&body));
+        }
         let body = match rule.path {
             // The first wave needs no report, so a request without a body is whole.
             ADMIT if js::trim(&String::from_utf8_lossy(&body)).is_empty() => json!({}),
@@ -382,6 +396,16 @@ mod tests {
             if rule.path == LINK {
                 // This one tells nobody why it failed.
                 assert_eq!(told.unwrap().status, StatusCode::FORBIDDEN);
+                continue;
+            }
+            if rule.path == DID {
+                // Nothing of what a visitor did is stored.
+                let mut told = told.unwrap();
+                assert_eq!(told.status, StatusCode::BAD_REQUEST);
+                assert_eq!(
+                    told.take_plain().as_deref(),
+                    Some(crate::analytics::REFUSED)
+                );
                 continue;
             }
             assert!(told.is_err(), "{path}");
