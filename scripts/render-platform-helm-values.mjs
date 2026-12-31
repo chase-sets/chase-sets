@@ -637,6 +637,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // The contexts the API's native host answers in staging and previews, each with the other contexts whose
 // databases it reads (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
 export const nativeApiContexts = {
+  channels: ["fulfillment", "inventory", "marketplace", "ordering", "settlement"],
   checkout: [],
   collections: ["catalog"],
   discovery: [],
@@ -649,7 +650,6 @@ export const nativeApiContexts = {
 // Those staging's host answers: the ones above, and these, which previews leave to the TypeScript API.
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
-  channels: ["fulfillment", "inventory", "ordering", "settlement"],
   fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
@@ -662,7 +662,6 @@ export const nativeApiStagingContexts = {
 // there before its entry here goes. So is the item search, which asks Voyage.
 export const nativeApiStagingExcept = [
   "GET /api/marketplace/items",
-  "channels:writes",
   "checkout:writes",
   "discovery:writes",
   "fulfillment:writes",

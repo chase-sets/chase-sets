@@ -1,11 +1,12 @@
 //! A Catalog Merge Candidate's stream as a promotion reads it, and the three decisions a promotion
 //! writes to it. `loadCandidateApplication` and `domain/catalog-merge-candidate.ts`.
-use super::{Entry, Refusal, alike, list, profile::small, text};
-use crate::candidate::{self, Actor, FAILED};
-use chase_sets_catalog_api::decisions::compare;
-use chase_sets_projection_runner::js;
+use super::{Entry, Refusal, alike, list, text};
+use crate::{
+    Unread,
+    candidate::{self, Actor, FAILED},
+};
+use chase_sets_catalog_api::decisions::joined;
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
 const EVENT: &str = "catalog.merge-candidate.";
 pub const PROMOTED: &str = "catalog.merge-candidate.promoted";
@@ -101,7 +102,8 @@ impl Candidate {
                 let before = list(snapshot, "membership").to_vec();
                 snapshot["membership"] = match change {
                     "superseded" => Vec::new(),
-                    "observation-added" => joined(before, said("member")?)?,
+                    "observation-added" => joined(before, said("member")?)
+                        .map_err(|Unread(words)| words.map_or_else(unread, Refusal::plain))?,
                     _ => {
                         let left = said("observationId")?;
                         let mut kept = before;
@@ -211,44 +213,6 @@ impl Candidate {
         self.version += 1;
         Ok(self)
     }
-}
-
-/// `normalizeObservationMembership` with one more.
-pub fn joined(mut all: Vec<Value>, more: Value) -> Result<Vec<Value>, Refusal> {
-    all.push(more);
-    let all: Result<Vec<Value>, Refusal> = all.iter().map(member).collect();
-    let mut all = all?;
-    let id = |of: &Value| text(of, "observationId").unwrap_or_default().to_owned();
-    let mut seen = HashSet::new();
-    if !all.iter().all(|one| seen.insert(id(one))) {
-        return Err("Catalog Merge Candidate observations must be unique.".into());
-    }
-    all.sort_by(|left, right| compare(&id(left), &id(right)));
-    Ok(all)
-}
-
-/// `normalizeObservationMember`
-pub fn member(of: &Value) -> Result<Value, Refusal> {
-    let said = |member: &str, name: &str| {
-        let said = text(of, member).ok_or(FAILED)?;
-        crate::required(said, &format!("{name} is required.")).map_err(Refusal::plain)
-    };
-    let source = |member: &str, name: &str| said(member, &format!("Source Observation {name}"));
-    let run = text(of, "syncRunId")
-        .map(js::trim)
-        .filter(|run| !run.is_empty());
-    Ok(json!({
-        "observationId": source("observationId", "ID")?,
-        "syncRunId": run,
-        "providerKey": small(source("providerKey", "provider key")?),
-        "externalKey": source("externalKey", "external key")?,
-        "sourceRecordHash": source("sourceRecordHash", "source record hash")?,
-        "sourceProfileKey": small(source("sourceProfileKey", "source profile key")?),
-        "sourceProfileVersion": source("sourceProfileVersion", "source profile version")?,
-        "sourceMappingFingerprint": source("sourceMappingFingerprint", "source mapping fingerprint")?,
-        "observedAt": source("observedAt", "observed timestamp")?,
-        "addedAt": said("addedAt", "Catalog Merge Candidate membership timestamp")?,
-    }))
 }
 
 /// `CatalogMergeCandidatePromotionApplication` of a plan that was carried out.
