@@ -1068,6 +1068,8 @@ export const checkoutEnglishTranslations = {
   "checkout.routes.sellCheckoutSession.confirmation.line.completed": "{itemTitle}: confirmed.",
   "checkout.routes.sellCheckoutSession.confirmation.line.partial":
     "{itemTitle}: part of the quantity is confirmed. The rest stays in your Sell List.",
+  "checkout.routes.sellCheckoutSession.handoff.interrupted":
+    "We couldn't finish this item. Check what happened to it before you try again.",
   "checkout.routes.sellCheckoutSession.handoff.not.attempted": "Not attempted.",
   "checkout.routes.checkoutSession.checkout.marketplace": "Checkout | Marketplace",
   "checkout.routes.checkoutSession.checkout.session.not.found": "Checkout session not found.",
