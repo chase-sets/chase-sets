@@ -539,7 +539,7 @@ async fn what_stripe_holds_of_a_payment_is_told_whole_or_not_at_all() {
         ok(json!({ "id": "cs_1", "object": "checkout.session", "payment_intent": intent }))
     };
     for intent in [json!("pi_1"), json!({ "id": "pi_1" })] {
-        let answers = [session(intent), page(&[own.clone()], false)];
+        let answers = [session(intent), page(std::slice::from_ref(&own), false)];
         let (told, requests) = asking(&answers, ask("cs_1")).await;
         assert_eq!(told.as_deref(), Ok(&expected[..1]));
         assert_eq!(parts(&requests[0]).0, "GET /v1/checkout/sessions/cs_1");
@@ -557,7 +557,7 @@ async fn what_stripe_holds_of_a_payment_is_told_whole_or_not_at_all() {
         refunded("re_1", json!({ "status": "failed", "amount": 0 })),
         refunded("re_1", json!({ "amount": 5.5 })),
     ] {
-        let told = asking(&[page(&[unread.clone()], false)], ask("pi_1"))
+        let told = asking(&[page(std::slice::from_ref(&unread), false)], ask("pi_1"))
             .await
             .0;
         assert_eq!(told, Err(Error::Unreadable), "{unread}");
