@@ -19,6 +19,7 @@ const ASPECT: usize = 65;
 const CERTIFICATE: usize = 30;
 
 /// Games by the categories Catalog files their single cards under, with eBay's name for each.
+/// A category that Catalog gives a name of its own goes by that name instead.
 const GAMES: [([&str; 2], &str); 5] = [
     (
         ["ctg_seed_singles", "ctg_seed_pokemon_tcg"],
@@ -54,6 +55,8 @@ pub struct Facts {
     pub storage: Option<String>,
     /// The eBay products Catalog knows for this exact card.
     pub products: Vec<String>,
+    /// The card's categories, each with the name Catalog gives its game on eBay.
+    pub games: Vec<(String, Option<String>)>,
 }
 
 /// What a seller's listings are judged by (`NewListingScope`).
@@ -85,7 +88,7 @@ pub struct New {
     pub sku: String,
     pub title: String,
     pub description: String,
-    pub game: &'static str,
+    pub game: String,
     pub card: String,
     pub number: Option<String>,
     pub condition: condition::Condition,
@@ -153,13 +156,7 @@ fn described(scope: &Scope, facts: &Facts) -> Option<New> {
     if price < LEAST || (graded.is_none() && options.is_empty()) {
         return None;
     }
-    let filed = |ids: &[&str]| {
-        listing
-            .categories
-            .iter()
-            .any(|id| ids.contains(&id.as_str()))
-    };
-    let (_, game) = GAMES.iter().find(|(ids, _)| filed(ids))?;
+    let game = game(&listing.categories, &facts.games)?.to_owned();
     let condition = condition::of(&options, graded.is_some())?;
     let mut pairs = setup.locations.iter();
     let pair = pairs.find(|pair| facts.storage.as_ref() == Some(&pair.storage))?;
@@ -204,6 +201,26 @@ fn described(scope: &Scope, facts: &Facts) -> Option<New> {
             policy("return")?,
         ],
     })
+}
+
+/// The one game a card's categories name. A card of none or of several is not listed
+/// (`resolveGame`).
+fn game<'a>(categories: &[String], named: &'a [(String, Option<String>)]) -> Option<&'a str> {
+    let mut games = HashSet::new();
+    for id in categories {
+        let given = named.iter().rfind(|(category, _)| category == id);
+        let given = given.and_then(|(_, name)| name.as_deref());
+        if let Some(name) = given.filter(|name| !name.is_empty()) {
+            games.insert(js::trim(name));
+        } else {
+            let known = GAMES.iter().filter(|(ids, _)| ids.contains(&id.as_str()));
+            games.extend(known.map(|(_, name)| *name));
+        }
+    }
+    let mut games = games.into_iter();
+    games
+        .next()
+        .filter(|name| !name.is_empty() && games.next().is_none())
 }
 
 /// Catalog names a card by its name and then its number, as in "Dragonite 4/62":
