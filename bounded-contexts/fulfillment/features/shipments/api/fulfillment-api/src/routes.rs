@@ -11,7 +11,7 @@ use crate::{
     operator, packages, pick_session,
     pick_sources::Sources,
     postage::{self, Postage},
-    preferences, recovery, returns,
+    preferences, recovery, return_labels, returns,
     setup::{self, Owner, acting_for},
     ship_to::{self, ShipTo},
     shipments::{self, Side},
@@ -54,6 +54,14 @@ const POSTAGE_VOID: &str = "/api/marketplace/account/sales/channel-postage/void"
 const POSTAGE_BATCH: &str = "/api/marketplace/account/sales/channel-postage/batch";
 const POSTAGE_DROP: &str = "/api/marketplace/account/sales/channel-postage/drop";
 const POSTAGE_DOCUMENTS: &str = "/api/marketplace/account/sales/channel-postage/documents";
+const RETURN_LABEL: &str = "/api/marketplace/account/sales/channel-postage/return-label";
+const RETURN_LABEL_FIND: &str = "/api/marketplace/account/sales/channel-postage/return-label/find";
+const RETURN_LABEL_REVIEW: &str =
+    "/api/marketplace/account/sales/channel-postage/return-label/review";
+const RETURN_LABEL_BUY: &str = "/api/marketplace/account/sales/channel-postage/return-label/buy";
+const RETURN_LABEL_CHECK: &str =
+    "/api/marketplace/account/sales/channel-postage/return-label/check";
+const RETURN_LABEL_VOID: &str = "/api/marketplace/account/sales/channel-postage/return-label/void";
 const SHIP_TO: &str = "/api/marketplace/account/sales/channel-postage/ship-to";
 const CORRECT_SHIP_TO: &str = "/api/marketplace/account/sales/channel-postage/ship-to/correct";
 const PACK_PACKAGE: &str =
@@ -219,6 +227,12 @@ pub static CONTEXT: Context = Context {
             post(POSTAGE_BATCH),
             post(POSTAGE_DROP),
             post(POSTAGE_DOCUMENTS),
+            post(RETURN_LABEL),
+            post(RETURN_LABEL_FIND),
+            post(RETURN_LABEL_REVIEW),
+            post(RETURN_LABEL_BUY),
+            post(RETURN_LABEL_CHECK),
+            post(RETURN_LABEL_VOID),
             post(SHIP_TO),
             post(CORRECT_SHIP_TO),
             post(PACK_PACKAGE),
@@ -362,7 +376,9 @@ impl Routes {
                 });
             }
             POSTAGE_READY | POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_VOID
-            | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS | SHIP_TO | CORRECT_SHIP_TO => {
+            | POSTAGE_BATCH | POSTAGE_DROP | POSTAGE_DOCUMENTS | RETURN_LABEL
+            | RETURN_LABEL_FIND | RETURN_LABEL_REVIEW | RETURN_LABEL_BUY | RETURN_LABEL_CHECK
+            | RETURN_LABEL_VOID | SHIP_TO | CORRECT_SHIP_TO => {
                 let answer = self.postage(rule, call, acting).await?;
                 return Ok(if answer.is_relayed() {
                     answer
@@ -484,7 +500,14 @@ impl Routes {
         let caller = call.caller.as_ref();
         let is_change = matches!(
             rule.path,
-            POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_VOID | POSTAGE_DROP | CORRECT_SHIP_TO
+            POSTAGE_BUY
+                | POSTAGE_CHECK
+                | POSTAGE_VOID
+                | POSTAGE_DROP
+                | CORRECT_SHIP_TO
+                | RETURN_LABEL_BUY
+                | RETURN_LABEL_CHECK
+                | RETURN_LABEL_VOID
         );
         let changes = || CHOOSES.refuse(caller).filter(|_| is_change);
         if let Some(refused) = PREFERS.refuse(caller).or_else(changes) {
@@ -508,7 +531,9 @@ impl Routes {
                 let ship_to = labels.map(|labels| ShipTo { sources, labels });
                 return ship_to::make(ship_to.as_ref(), call.body, is_change).await;
             }
-            POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_VOID => {
+            POSTAGE_PREVIEW | POSTAGE_BUY | POSTAGE_CHECK | POSTAGE_VOID | RETURN_LABEL
+            | RETURN_LABEL_FIND | RETURN_LABEL_REVIEW | RETURN_LABEL_BUY | RETURN_LABEL_CHECK
+            | RETURN_LABEL_VOID => {
                 let postage = labels.map(|labels| Postage::new(sources, labels));
                 let easypost = self.easypost.as_ref();
                 let is_live = self.is_live;
@@ -519,7 +544,18 @@ impl Routes {
                     POSTAGE_CHECK | POSTAGE_VOID => {
                         label_check::make(postage, call.body, rule.path == POSTAGE_VOID).await
                     }
-                    _ => label_review::make(postage, call.body).await,
+                    POSTAGE_PREVIEW => label_review::make(postage, call.body).await,
+                    path => {
+                        let step = match path {
+                            RETURN_LABEL => return_labels::Step::Read,
+                            RETURN_LABEL_FIND => return_labels::Step::Find,
+                            RETURN_LABEL_REVIEW => return_labels::Step::Review,
+                            RETURN_LABEL_BUY => return_labels::Step::Buy,
+                            RETURN_LABEL_CHECK => return_labels::Step::Check,
+                            _ => return_labels::Step::Void,
+                        };
+                        return_labels::make(postage, call.body, step).await
+                    }
                 };
             }
             _ => return Err(unhandled()),
@@ -850,6 +886,15 @@ mod tests {
             (POSTAGE_DOCUMENTS, "", "{}", true),
             (POSTAGE_DOCUMENTS, "not-a-key", "{}", false),
             (POSTAGE_DROP, "not-a-key", "{}", false),
+            (RETURN_LABEL, "", "{}", true),
+            (RETURN_LABEL, "not-a-key", odd, false),
+            (RETURN_LABEL_FIND, "", "{}", true),
+            (RETURN_LABEL_REVIEW, "", "{}", true),
+            (RETURN_LABEL_BUY, "", "{}", true),
+            (RETURN_LABEL_BUY, "not-a-key", odd, false),
+            (RETURN_LABEL_CHECK, "", "{}", true),
+            (RETURN_LABEL_VOID, "", "{}", true),
+            (RETURN_LABEL_VOID, "not-a-key", "{}", false),
             (SHIP_TO, "", "{}", true),
             (SHIP_TO, "not-a-key", odd, false),
             (CORRECT_SHIP_TO, "not-a-key", odd, true),

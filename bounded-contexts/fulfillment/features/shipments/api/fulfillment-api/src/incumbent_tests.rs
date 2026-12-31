@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, changes, command_center, intake, label_words,
     packing::{self, Command},
-    pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
-    review_words,
+    pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, return_words,
+    returns, review_words,
     routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
     ship_to, shipments,
 };
@@ -62,6 +62,11 @@ const PACKAGE_EVENTS: &str =
     include_str!("../../../../channel-fulfillment/integrations/package-events.ts");
 const CHANNEL_RUNTIME: &str = include_str!("../../../../channel-fulfillment/api/runtime.ts");
 const BATCHES: &str = include_str!("../../../../channel-fulfillment/api/postage.ts");
+const RETURN_LABELS: &str = include_str!("../../../../channel-fulfillment/api/return-label.ts");
+const RETURN_LABEL_RULES: &str =
+    include_str!("../../../../channel-fulfillment/domain/return-label.ts");
+const RETURN_LABEL_STORE: &str =
+    include_str!("../../../../channel-fulfillment/read-model/return-labels.ts");
 const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/postage-contract.ts");
 const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
 const PLANNED_WITH: &str = include_str!("../../../../channel-fulfillment/api/package-rules.ts");
@@ -156,6 +161,54 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            RETURN_LABELS,
+            "const key = (name: string)",
+            "",
+            0xf14a_36c8_a47e_e3d5,
+        ),
+        (
+            RETURN_LABEL_RULES,
+            "export const returnLabelKind",
+            "",
+            0x4c1e_7a9c_8dec_031e,
+        ),
+        (
+            RETURN_LABEL_STORE,
+            "export async function listReturnLabelPurchases(",
+            "\n}\n",
+            0xcd1b_ee89_3709_2a7f,
+        ),
+        (
+            RETURN_LABEL_STORE,
+            "export async function startReturnLabelVoid(",
+            "",
+            0xd983_390c_627d_bd3a,
+        ),
+        (
+            POSTAGE,
+            "function returnLabelOf(",
+            "\n}\n",
+            0xd903_c93b_9d7d_ace2,
+        ),
+        (
+            POSTAGE,
+            "const returnFailures",
+            "\n/** Reviews and buys",
+            0xa4a9_313e_44e4_ba41,
+        ),
+        (
+            POSTAGE,
+            "const returnLabels = postage?.returnLabels;",
+            "\n  return app;",
+            0x053c_127e_4696_717b,
+        ),
+        (
+            BATCHES,
+            "createReturnLabels({",
+            "\n    });",
+            0x485a_84e0_23b3_5824,
+        ),
         (
             ROUTES,
             "function readAddress(",
@@ -2431,12 +2484,6 @@ const BASE: &str = "/api/marketplace";
 const LEFT: [&str; 11] = [
     "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
     "POST /api/marketplace/account/sales/channel-postage/labels",
-    "POST /api/marketplace/account/sales/channel-postage/return-label",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/buy",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/check",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/find",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/review",
-    "POST /api/marketplace/account/sales/channel-postage/return-label/void",
     "POST /api/marketplace/operations/return-intake/evidence",
     "POST /api/marketplace/operations/return-intake/unidentified",
     "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
@@ -2690,6 +2737,11 @@ fn a_caller_reads_the_same_words() {
     }
     for (key, told) in label_words::all().into_iter().chain(review_words::all()) {
         let key = format!("fulfillment.features.channelFulfillment.postage.{key}");
+        let line = format!("\"{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    for (key, told) in return_words::all() {
+        let key = format!("fulfillment.features.channelFulfillment.returnLabel.{key}");
         let line = format!("\"{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }

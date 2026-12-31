@@ -33,6 +33,8 @@ mod pick_sources;
 mod postage;
 mod preferences;
 mod recovery;
+mod return_labels;
+mod return_words;
 mod returns;
 mod review_words;
 mod routes;

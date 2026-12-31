@@ -1,19 +1,18 @@
 # Fulfillment API
 
 Fifteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
-comes back to a facility, and of what an operator asks about a seller, and thirty-one changes: ten of a
-shipment, two of the lists a seller picks from, eight of a seller's label batches, two of where a channel's order
-ships, three of the packages of a batch, three of how a seller ships, what an operator lets a seller do, and two
-of what a facility took in, under
-`/api/marketplace`, for the
+comes back to a facility, and of what an operator asks about a seller, and thirty-seven changes: ten of a
+shipment, two of the lists a seller picks from, eight of a seller's label batches, six of the labels that bring
+an order back, two of where a channel's order ships, three of the packages of a batch, three of how a seller ships,
+what an operator lets a seller do, and two of what a facility took in, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all thirty-one changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all thirty-seven changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
-Six changes ask EasyPost: a shipment's label is bought or voided, and the labels of a batch are priced, bought,
-checked and voided. Nothing here sends a file, or buys a label for a return. Where the TypeScript API
+Ten changes ask EasyPost: a shipment's label is bought or voided, and the labels of a batch and those of a return
+are priced, bought, checked and voided. Nothing here sends a file. Where the TypeScript API
 writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
 
 | Route | Handler |
@@ -67,6 +66,12 @@ The other changes are these.
 | `POST /account/sales/channel-postage/drop` | Another label for an order is given up before it is bought | `postage.rs`, `channel_labels.rs` |
 | `POST /account/sales/channel-postage/ship-to` | Where a channel's order ships, and whether the seller may correct it. It may keep a correction longer | `ship_to.rs`, `pick_sources.rs` |
 | `POST /account/sales/channel-postage/ship-to/correct` | The address of such an order is corrected, or the marketplace's is used again | `ship_to.rs` |
+| `POST /account/sales/channel-postage/return-label` | An order's return labels, and whether another can be bought. It stores nothing | `return_labels.rs`, `return_words.rs` |
+| `POST` to `/find` below it | The seller's shipped orders with one number. It stores nothing | `return_labels.rs` |
+| `POST` to `/review` below it | What one return label costs from the buyer's address the seller typed. It stores nothing | `return_labels.rs` |
+| `POST` to `/buy` below it | The return label reviewed is bought | `return_labels.rs`, `label_sale.rs` |
+| `POST` to `/check` below it | It is found out what came of one nobody has the answer for | `return_labels.rs`, `label_check.rs` |
+| `POST` to `/void` below it | One that was bought goes back to the carrier | `return_labels.rs`, `label_void.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/pack` | A package with a label is packed: all of it, or its lines by `counts` | `packages.rs`, `package.rs` |
 | `POST` to `/ship` below `/account/sales/channel-postage/packages` | These packages left | `packages.rs`, `package.rs` |
 | `POST /account/sales/channel-postage/packages/{packageId}/write-back/{recordId}/retry` | A channel that refused what it was told of a parcel is told again | `packages.rs`, `package.rs` |
@@ -283,6 +288,32 @@ stored it.
 8. A label EasyPost refuses to refund stays bought and can be used. With `withoutRefund` its seller gives it up all
    the same, and pays for it. The label of a test account is always given up.
 9. When EasyPost does not answer, the void is stored, the package says so, and the reconciliation asks again.
+
+## How a label brings an order back
+
+1. A return label goes from the buyer to the place the order shipped from. It is a purchase of its own kind: no
+   read that ships an order, counts its labels or tells a channel of a parcel finds it. All six routes need
+   `fulfillment.view`, and `buy`, `check` and `void` need `fulfillment.manage` too.
+2. The buyer's address is the one the seller types. It goes to EasyPost with the review and with the purchase, and
+   is told back by the review alone. It is in no table, event, error or log: the purchase keeps the hash of all that
+   was asked of the carrier.
+3. An order has room for one when it was sent, was planned as one package, and every line shipped from places with the
+   same whole address. With a test account, where nothing ships, its test label is enough. Each label it has had must be
+   given back: a label that is being bought, is not known yet, or can be used keeps the next one out.
+4. The parcel is of the order's planned size and weight, and no smaller than USPS takes. It has no insurance and no
+   signature.
+5. The `digest` of a review names the order, the hash of what is asked of the carrier, the price, and the return labels
+   the order had. A confirmation with any of them changed is 409 `cannot_buy`, and nothing is stored.
+6. A purchase holds the place of the next return label after those the order had. Of all that are confirmed at once one
+   is bought. The others are recorded as closed, and are told as not bought.
+7. It is bought by the same steps as a label of a batch (points 6 to 9 there): the price is held first, one shipment is
+   made and named, `invoking` is stored, and only then is that shipment bought. The same `attempt` sent again
+   goes on with the same purchase. One that did not begin within 15 minutes is closed.
+8. `check` settles it as a label of a batch is settled, and pays it as whoever confirmed it. Without a label on its
+   shipment the same shipment is bought. One that never began is closed.
+9. `void` stores one void for each label, under the lock of its purchase, before EasyPost is asked. The purchase stays
+   as it is, and the void says how the label stands. A label the carrier does not refund can still be used.
+
 ## What the packing slips of a batch say
 
 1. `documents` tells one slip for each package, in the order of the batch, and which packages each sheet of
@@ -386,7 +417,7 @@ In Fulfillment's it needs `SELECT` on:
 2. `fulfillment_label_address_override_audit_pages`, `fulfillment_postage_label_operations`,
    `fulfillment_postage_provider_events` and `fulfillment_shipment_tenant_resolutions`.
 3. `fulfillment_return_shipment_operator_pages`, `fulfillment_unidentified_return_package_pages` and
-   `fulfillment_channel_fulfillment_record_tenant_resolutions`.
+   `fulfillment_channel_fulfillment_record_tenant_resolutions`, and `fulfillment_channel_package_pages`.
 4. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams` and
@@ -531,12 +562,20 @@ Of the others:
    anything is stored. The first 40 packages that are not bought are looked at for that. When such an order comes
    later in the batch, its package waits for the next request.
 17. Where the orders of a package cannot be read at the moment, the package waits. The TypeScript fails the request.
-18. A refusal of the carrier's that comes after the claim of its purchase lapsed is left to the reconciliation.
+18. A refusal of the carrier's that comes after the claim of its purchase lapsed is left to the reconciliation, for a
+   label of a batch and for one of a return.
 19. A label that was bought is tried to be stored for up to 20 seconds. After that the reconciliation finds it on its
    shipment.
 20. A check or a void that cannot be read is 400 `validation_failed`, and one of a batch that is not the seller's 404
    `not_found`. A label that cannot be voided is 409 `not_voidable`. A check of a package that would have to be bought
    now, and whose address only its channel has, is left to the TypeScript API before anything is stored.
+21. Whatever is asked of return labels and cannot be read is 400 `validation_failed`, and an address no label prints
+   400 `address_invalid` with its wrong parts in `invalid`. An order or a label that is not the seller's is 409
+   `selection_unavailable`, an order that has no room for one 409 `return_blocked` with how it stands in `returns`,
+   and a label that cannot be given back 409 `not_voidable`. Without a price it is 503 `rates_unavailable`. A review or
+   a confirmation that only JavaScript reads as JSON is left to the TypeScript API, because it may name such a part.
+22. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
+   are off. The TypeScript API does.
 
 A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
 host's README says. One that finds no connection is told what its handler makes of a database that fails.
