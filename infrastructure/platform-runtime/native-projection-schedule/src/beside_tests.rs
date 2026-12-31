@@ -170,6 +170,23 @@ async fn whoever_may_not_run_beside_another_waits_and_nobody_passes_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn jobs_that_wait_take_turns_with_the_groups_and_then_two_pass_together_again() {
+    let (plane, stop) = (Plane::new(), watch::Sender::new(false));
+    let host = Host::new(&plane, &stop);
+    tokio::join!(
+        host.pass("a", Some(("x", 3)), 0, 10),
+        host.pass("job:0", None, 1, 4),
+        host.pass("job:1", None, 1, 4),
+        host.pass("b", Some(("x", 3)), 2, 4),
+        host.pass("c", Some(("y", 3)), 2, 4),
+        host.pass("d", Some(("z", 3)), 2, 4),
+    );
+    let order = ["job:0", "b", "job:1", "c", "d"].map(|name| host.began(name));
+    // While the second job waits, nobody comes in beside b.
+    assert_eq!(order, [10, 14, 18, 22, 22]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn one_begins_beside_another_only_while_the_lease_outlasts_it() {
     for (renewal, asks, began) in [
         // Held until 90, so a pass of up to 75 s has the time until 15.

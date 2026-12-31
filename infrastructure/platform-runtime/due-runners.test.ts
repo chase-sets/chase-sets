@@ -148,6 +148,19 @@ describe("a loop that is told which runners are due", () => {
     expect(other.runs()).toBe(1);
   });
 
+  it("starts the others after a while when one hangs before it waits", async () => {
+    const hangs = createWaitingRunner("a", 60_000, events);
+    const other = createWaitingRunner("b", 1, events);
+    due = ["a", "b"];
+    start([hangs.runner, other.runner]);
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(events).toEqual(["a asks"]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(events).toEqual(["a asks", "b asks"]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([hangs.runs(), other.runs()]).toEqual([1, 1]);
+  });
+
   it("starts no more than it has slots for", async () => {
     const waiting = ["a", "b", "c"].map((name) => createWaitingRunner(name, 1, events));
     due = ["a", "b", "c"];

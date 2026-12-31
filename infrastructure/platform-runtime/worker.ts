@@ -335,6 +335,9 @@ function isRetryableProjectionOperationError(error: unknown): boolean {
 
 export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./worker-jobs";
 
+/** How long a loop that is told which runners are due waits for one of them before it starts the next. */
+const DUE_RUNNER_START_LIMIT_MS = 5_000;
+
 type WorkerRunnerLoopOptions = Readonly<{
   workerId: string;
   controlPlane: PlatformControlPlane;
@@ -376,8 +379,8 @@ type WorkerRunnerLoopOptions = Readonly<{
    * Reads which runners are due, in the order in which they are to start. Then only those
    * are started, one after another: the next one once the run before it has ended or is only
    * `waiting`. So many can wait at the same time, and still no more than one of them uses a
-   * pooled connection to get there. While it cannot be read, every runner is started and
-   * finds out by itself.
+   * pooled connection to get there, unless one has not got there within some seconds. While it
+   * cannot be read, every runner is started and finds out by itself.
    */
   dueRunners?: () => Promise<readonly string[]>;
   observer?: WorkerRuntimeObserver;
@@ -1624,7 +1627,15 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
       const runner = dueCandidates.get(name);
       const eligibleAt = failedRunnerBackoffs.get(name)?.eligibleAt ?? 0;
       if (!runner || activeRunnerNames.has(name) || eligibleAt > Date.now()) continue;
-      await new Promise<void>((started) => startRunner(runner, "shared", started));
+      // One that hangs, on a lock say, keeps its slot but not the others from starting.
+      await new Promise<void>((next) => {
+        const limit = setTimeout(next, DUE_RUNNER_START_LIMIT_MS);
+        limit.unref?.();
+        startRunner(runner, "shared", () => {
+          clearTimeout(limit);
+          next();
+        });
+      });
     }
     startingDue = false;
     if (stopped) return;

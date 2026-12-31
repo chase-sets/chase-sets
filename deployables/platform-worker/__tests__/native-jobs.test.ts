@@ -2958,8 +2958,9 @@ describe("platform-worker native job wiring", () => {
       "constturnTakingJobRunners=nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName));",
     );
     expect(flat).toContain(
-      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,turnTakingJobRunners,nativeSchedule?turnTakingJobRunners.length:1,undefined,undefined,nativeSchedule?createDueScheduledRunnersRead(pools.control,config.workerId,",
+      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,turnTakingJobRunners,nativeSchedule?turnTakingJobRunners.length:1,undefined,undefined,nativeSchedule?dueJobs:undefined,),",
     );
+    expect(flat).toContain("constreadDueJobs=createDueScheduledRunnersRead(pools.control,config.workerId,");
     expect(flat).toContain("dueRunners:group.dueRunners,");
     // One slot for the admission of the long ones, so a long pass holds back no short job.
     expect(flat).toContain(

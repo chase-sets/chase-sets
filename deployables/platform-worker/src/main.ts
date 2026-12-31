@@ -1002,10 +1002,32 @@ const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) =>
 }));
 nativeSchedule?.start();
 // Those that take turns with the projections. A host with a schedule gives them their turns, so
-// all that are due wait there together, the latest first. Were they to ask one after another,
-// each would wait only once the last had run, and the longer a turn takes to come the later
-// all of them would be.
+// all that are due wait there together, the one that has been due longest first. Were they to
+// ask one after another, each would wait only once the last had run, and the longer a turn
+// takes to come the later all of them would be.
 const turnTakingJobRunners = nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName));
+const readDueJobs = createDueScheduledRunnersRead(
+  pools.control,
+  config.workerId,
+  turnTakingJobRunners.map((runner) => ({ name: runner.name, leaseName: createWorkerRunnerLeaseName(runner) })),
+);
+let dueJobsUnread = false;
+const dueJobs = async () => {
+  try {
+    const due = await readDueJobs();
+    dueJobsUnread = false;
+    return due;
+  } catch (error) {
+    // Once for each time it begins to fail.
+    if (!dueJobsUnread)
+      logger.warn("Which native jobs are due could not be read; each asks by itself until it can.", {
+        type: "native-jobs.due_unread",
+        error,
+      });
+    dueJobsUnread = true;
+    throw error;
+  }
+};
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
@@ -1024,13 +1046,7 @@ const runnerGroups = [
     nativeSchedule ? turnTakingJobRunners.length : 1,
     undefined,
     undefined,
-    nativeSchedule
-      ? createDueScheduledRunnersRead(
-          pools.control,
-          config.workerId,
-          turnTakingJobRunners.map((runner) => ({ name: runner.name, leaseName: createWorkerRunnerLeaseName(runner) })),
-        )
-      : undefined,
+    nativeSchedule ? dueJobs : undefined,
   ),
   createRunnerGroup(
     APART_NATIVE_JOBS_RUNNER_GROUP,
@@ -1243,7 +1259,7 @@ const consumedEventTypes = listConsumedEventTypes(runtime.subscriptionRunners);
 // A native job runs on the host's own sessions. Of each of the two groups at most one job at a
 // time asks this worker's pools before it is sent to the host, briefly: for a control query or,
 // for a job that defines one, its pending query on its own database. The jobs that wait for
-// their turn ask nothing. So neither is counted.
+// their turn only have their leases renewed, as every idle one has. So neither is counted.
 const runnerCapacity = summarizeRunnerCapacity(
   config.pool.max,
   runnerGroupCapacityInputs(
