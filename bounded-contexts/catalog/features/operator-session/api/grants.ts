@@ -41,6 +41,7 @@ export type CatalogOperatorAuthority = Readonly<{
 }>;
 const invalid = () => new OperatorSessionRequestError("grant-invalid", 401);
 const authorityLost = () => new OperatorSessionRequestError("authority-lost", 403);
+const authorityUnavailable = () => new OperatorSessionRequestError("authority-unavailable", 503);
 function grantsCatalogManage(
   decision: OperatorAuthorityDecision,
 ): decision is Extract<OperatorAuthorityDecision, { kind: "granted" }> {
@@ -120,8 +121,10 @@ export function createOperatorSessionGrants(
           membershipId: grant.creator_membership_id,
         });
       } catch {
-        await revokeForLostAuthority(bound, grant.id, hash);
-        throw authorityLost();
+        throw authorityUnavailable();
+      }
+      if (decision.kind === "denied" && decision.reason === "authority-unavailable") {
+        throw authorityUnavailable();
       }
       if (!decision || !grantsCatalogManage(decision)) {
         await revokeForLostAuthority(bound, grant.id, hash);

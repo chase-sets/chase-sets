@@ -99,7 +99,7 @@ it("revokes the grant in a committed transaction when the creator authority is d
   expect(fake.state.renewals).toBe(0);
 });
 
-it.each(["absent", "throwing"] as const)("fails closed and revokes when the creator authority is %s", async (kind) => {
+it.each(["absent", "throwing"] as const)("leaves the grant active when the creator authority is %s", async (kind) => {
   const fake = pool(true);
   const catalogOperatorAuthority =
     kind === "absent"
@@ -113,10 +113,25 @@ it.each(["absent", "throwing"] as const)("fails closed and revokes when the crea
   const services = createOperatorSessionGrants(fake.value, catalogOperatorAuthority);
 
   await expect(services.authorizeObservationGrant(request())).rejects.toMatchObject({
-    code: "authority-lost",
-    status: 403,
+    code: "authority-unavailable",
+    status: 503,
   });
-  expect(fake.state.authorityRevocations).toBe(1);
+  expect(fake.state.authorityRevocations).toBe(0);
+  expect(fake.state.renewals).toBe(0);
+});
+
+it("leaves the grant active when Identity reports an unavailable authority", async () => {
+  const fake = pool(true);
+  const services = createOperatorSessionGrants(fake.value, {
+    forActor: vi.fn(),
+    forGrantCreator: vi.fn(async () => ({ kind: "denied" as const, reason: "authority-unavailable" as const })),
+  });
+
+  await expect(services.authorizeObservationGrant(request())).rejects.toMatchObject({
+    code: "authority-unavailable",
+    status: 503,
+  });
+  expect(fake.state.authorityRevocations).toBe(0);
   expect(fake.state.renewals).toBe(0);
 });
 
