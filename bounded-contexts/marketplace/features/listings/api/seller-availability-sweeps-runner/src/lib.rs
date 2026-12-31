@@ -14,12 +14,12 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-const DISABLED: &str = "marketplace.seller-listing-availability.disabled";
-const ENABLED: &str = "marketplace.seller-listing-availability.enabled";
-const OFFERS_DISABLED: &str = "marketplace.seller-listing-availability.offers-disabled";
-const OFFERS_ENABLED: &str = "marketplace.seller-listing-availability.offers-enabled";
-const WINDOW_SCHEDULED: &str = "marketplace.seller-listing-availability.away-window-scheduled";
-const WINDOW_CANCELLED: &str = "marketplace.seller-listing-availability.away-window-cancelled";
+pub const DISABLED: &str = "marketplace.seller-listing-availability.disabled";
+pub const ENABLED: &str = "marketplace.seller-listing-availability.enabled";
+pub const OFFERS_DISABLED: &str = "marketplace.seller-listing-availability.offers-disabled";
+pub const OFFERS_ENABLED: &str = "marketplace.seller-listing-availability.offers-enabled";
+pub const WINDOW_SCHEDULED: &str = "marketplace.seller-listing-availability.away-window-scheduled";
+pub const WINDOW_CANCELLED: &str = "marketplace.seller-listing-availability.away-window-cancelled";
 const COMMITMENT_CHECKED: &str = "marketplace.seller-listing-availability.commitment-checked";
 
 /// The most accounts one sweep reads, as the worker asks (`limit: 100`).
@@ -41,9 +41,9 @@ pub enum Side {
 }
 
 impl Side {
-    const BOTH: [Self; 2] = [Self::Listings, Self::Offers];
+    pub const BOTH: [Self; 2] = [Self::Listings, Self::Offers];
 
-    fn scope(self) -> &'static str {
+    pub fn scope(self) -> &'static str {
         match self {
             Self::Listings => "listings",
             Self::Offers => "offers",
@@ -167,40 +167,41 @@ pub fn start(history: &[Fact], command: &AwayStart) -> Result<Decided, Stop> {
 }
 
 /// The sides that are away and the pending window, after
-/// `evolveSellerListingAvailability` over a complete stream.
+/// `evolveSellerListingAvailability` over a complete stream. The platform API decides from it what a
+/// seller asks of their own.
 #[derive(Default)]
-struct State<'a> {
-    listings: Option<Away<'a>>,
-    offers: Option<Away<'a>>,
-    window: Option<Window<'a>>,
+pub struct State<'a> {
+    pub listings: Option<Away<'a>>,
+    pub offers: Option<Away<'a>>,
+    pub window: Option<Window<'a>>,
 }
 
 /// What a side was made unavailable with. A member its fact lacks is `None`,
 /// JavaScript's `undefined`, which is not `null`.
 #[derive(Clone, Copy)]
-struct Away<'a> {
-    reason: Option<&'a Value>,
-    on: Option<&'a Value>,
-    until: Option<&'a Value>,
+pub struct Away<'a> {
+    pub reason: Option<&'a Value>,
+    pub on: Option<&'a Value>,
+    pub until: Option<&'a Value>,
 }
 
-struct Window<'a> {
-    starts: Option<&'a Value>,
-    ends: Option<&'a Value>,
-    reason: Option<&'a Value>,
+pub struct Window<'a> {
+    pub starts: Option<&'a Value>,
+    pub ends: Option<&'a Value>,
+    pub reason: Option<&'a Value>,
     /// `scope ?? "listings"`.
-    scope: &'a str,
+    pub scope: &'a str,
 }
 
 impl<'a> State<'a> {
-    fn side(&self, side: Side) -> Option<Away<'a>> {
+    pub fn side(&self, side: Side) -> Option<Away<'a>> {
         match side {
             Side::Listings => self.listings,
             Side::Offers => self.offers,
         }
     }
 
-    fn of(history: &'a [Fact]) -> Result<Self, Stop> {
+    pub fn of(history: &'a [Fact]) -> Result<Self, Stop> {
         let mut state = Self::default();
         for event in history {
             let data = event.payload.as_object().ok_or(Stop::Refused)?;

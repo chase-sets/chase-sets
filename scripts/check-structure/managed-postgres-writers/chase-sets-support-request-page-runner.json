@@ -5,7 +5,7 @@
   "consumers": {
     "examples/support_request_deadline_sweep_runner_parity.rs": "b94d1e9874e1839f052df0deaa627fb94cf5d03b9f3f8b052ac03fed43ee7f51",
     "examples/support_request_page_runner_parity.rs": "c6613e490aa9207fabf9d901ce8c93ee9049e8a754deb76dee2ee93994ef7618",
-    "src/deadlines.rs": "ff311141e181990aca033d611599668256c2fbb19d60ffc694a06a1fca0e5114",
+    "src/deadlines.rs": "30d37f33551498a31a75ef1755aa715397cef8af6e1ce36bd1d29add1095a97e",
     "src/deadlines/tests.rs": "81bfee6d6b18fd1865079c9f868ac919df1a0aad6ecdb1022b43d0d65c72dd0d",
     "src/lib.rs": "d3d80dce4948205fcf59f1bf97af0264142bb5c1a75307bfb6c450c1f3275d52",
     "src/postgres.rs": "2a59286207d59b5527f2c8b7852799f650dc006040633d3b4a045c906653b720",

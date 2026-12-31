@@ -536,8 +536,8 @@ export const doksProductionNativeJobs = [
   "durable-jobs.retention",
   "work-signals.cleanup",
 ];
-// Staging also hands the host the lane that previews repricing policies and the dispatchers that send each context's
-// email.
+// Staging also hands the host the lane that previews repricing policies, the dispatchers that send each context's
+// email, the work that sellers and operators start, and the check of what sellers' channels show.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs.flatMap((job) =>
     job === "pricing.market-rollups-closer" ? [job, "job:pricing.repricing-dry-run-jobs.lane-1"] : job,
@@ -552,6 +552,12 @@ export const doksStagingNativeJobs = [
   "platform-operations.notification-dispatcher",
   "public-presence.notification-dispatcher",
   "settlement.notification-dispatcher",
+  "job:pricing.recommendation-jobs.lane-1",
+  "job:pricing.repricing-evaluation-jobs.lane-1",
+  "job:pricing.bulk-reprice-jobs.lane-1",
+  "job:catalog.authoring-bulk-jobs.lane-1",
+  "marketplace.unlisted-stock-work",
+  "channels-drift-reconciliation",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
@@ -671,7 +677,7 @@ export const nativeApiProductionExcept = ["collections:writes", "notifications:w
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
-  checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY"],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
     "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
