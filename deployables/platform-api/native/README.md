@@ -285,6 +285,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
 | `POST /mcp`: `tools/call` of `discovery.get-google-shopping-sync-job` and `discovery.list-google-shopping-feed-rows` | What the operators' routes for them tell |
 | `POST /mcp`: `tools/call` of `checkout.get-cart`, `checkout.add-cart-line`, `checkout.update-cart-line` and `checkout.remove-cart-line` | The account's cart, or the line that was changed |
 | `POST /mcp`: `tools/call` of `identity.get-account`, and for operators of the ten other tools of Identity that read | What Identity's routes for them tell |
+| `POST /mcp`: `tools/call` of the tools that [Marketplace](../../../bounded-contexts/marketplace/features/listings/api/marketplace-api/README.md#what-agents-read) reads for, and of `pricing.recommend-price` | An account's listings, offers, reviews and unlisted stock, the evidence policy for operators, and what to ask for a card |
+| `POST /mcp`: `resources/read` of a listing, an offer, a review, a reputation and the recommendations of a card | The same of one of them |
 | `POST /mcp`: `resources/read` of an item, of a cart, of an account and of the three widgets | The item, the cart, the account, or the page that shows an answer in a chat |
 
 1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
@@ -332,8 +334,9 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    twice, once in each server.
 
 The other tools and resources and the rules for `Origin` have to be written before the TypeScript API can go.
-`native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts` and
-`native-agent-identity-parity.test.ts` compare both hosts.
+`native-agent-tools-parity.test.ts`, `native-agent-calls-parity.test.ts`, `native-agent-carts-parity.test.ts`,
+`native-agent-identity-parity.test.ts`, `native-agent-marketplace-parity.test.ts` and
+`native-agent-pricing-parity.test.ts` compare both hosts.
 
 ## What agents that shop read
 

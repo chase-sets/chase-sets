@@ -30,6 +30,8 @@ pub const OFFERED: &[&Tools] = &[
     &agents::TOOLS,
     &chase_sets_checkout_api::agents::TOOLS,
     &chase_sets_identity_api::agents::TOOLS,
+    &chase_sets_marketplace_api::agents::TOOLS,
+    &chase_sets_pricing_api::agents::TOOLS,
 ];
 
 /// What is said of arguments that do not fit, before each thing that does not.
@@ -711,10 +713,12 @@ mod tests {
     #[tokio::test]
     async fn whatever_is_offered_can_be_finished_here() {
         /// What compares them with the TypeScript API.
-        const COMPARED: [&str; 3] = [
+        const COMPARED: [&str; 5] = [
             include_str!("../../../__tests__/native-parity/agent-calls.ts"),
             include_str!("../../../__tests__/native-parity/agent-carts.ts"),
             include_str!("../../../__tests__/native-parity/agent-identity.ts"),
+            include_str!("../../../__tests__/native-parity/agent-marketplace.ts"),
+            include_str!("../../../__tests__/native-parity/agent-pricing.ts"),
         ];
         let nowhere = std::path::Path::new("nowhere");
         let catalog = Catalog::new(nowhere, Some(&|_| true));
