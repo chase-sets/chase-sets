@@ -174,10 +174,10 @@ pub struct Config {
     pub jobs: Vec<Scheduled>,
     pub idle: Option<Idle>,
     pub schedule: Option<Scheduling>,
-    /// The account the jobs that ask Stripe use: present exactly with one of them.
+    /// The account the groups and jobs that ask Stripe use: present exactly with one of them.
     pub stripe: Option<Stripe>,
-    /// Whether Settlement holds added funds: present exactly with the job that settles
-    /// wallet fundings.
+    /// Whether Settlement holds added funds: present exactly with a job or the group that
+    /// works by it.
     pub prepaid_balance: Option<bool>,
     /// The account the jobs that ask EasyPost use: present exactly with one of them.
     pub easypost: Option<EasyPost>,
@@ -639,13 +639,14 @@ impl Config {
                 _ => return None,
             }
         }
-        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()));
+        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()))
+            || shared.iter().any(|s| shared::PAID.contains(&s.group.name));
         let stripe = match (get(jobs::STRIPE_KEY), get(jobs::STRIPE_BASE)) {
             (Some(key), base) if paid => Some(Stripe::new(&key, base.as_deref())?),
             (None, None) if !paid => None,
             _ => return None,
         };
-        let funding = jobs.iter().any(|j| j.job.name() == jobs::FUNDING)
+        let funding = jobs.iter().any(|j| jobs::FUNDED.contains(&j.job.name()))
             || shared.iter().any(|s| s.group.name == jobs::FUNDING_GROUP);
         let prepaid_balance = match get(jobs::PREPAID_BALANCE).as_deref() {
             Some("on") if funding => Some(true),
