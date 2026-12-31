@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { verifyPasskeyAuthentication } from "./webauthn";
 
@@ -7,6 +8,12 @@ const CHALLENGE = Buffer.from("challenge_value").toString("base64url");
 const CREDENTIAL_ID = Buffer.from("external_credential").toString("base64url");
 const PRESENT = 0x01;
 const VERIFIED = 0x04;
+
+/** The native API host checks passkeys as this version does (`auth-api/src/webauthn.rs` and `webauthn_new.rs`). */
+it("checks passkeys with the version of the library that the native host follows", () => {
+  const library = new URL("../../node_modules/@simplewebauthn/server/package.json", import.meta.url);
+  expect(JSON.parse(readFileSync(library, "utf8"))).toMatchObject({ version: "13.3.2" });
+});
 
 const keys = generateKeyPairSync("ec", { namedCurve: "P-256" });
 
