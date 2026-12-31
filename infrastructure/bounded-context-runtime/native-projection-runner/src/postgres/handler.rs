@@ -195,7 +195,7 @@ pub struct Handler<'a> {
     pub(super) deferred: bool,
 }
 
-fn rejection(error: tokio_postgres::Error) -> Error {
+pub(super) fn rejection(error: tokio_postgres::Error) -> Error {
     // Neither a bind error nor a lost acknowledgement is a confirmed rejection.
     match error.as_db_error() {
         Some(db)
@@ -396,6 +396,14 @@ impl<'a> Handler<'a> {
             set.map_err(|_| Error::Database)?;
         }
         Ok(())
+    }
+
+    /// The connection, for writes that the caller sends without waiting for each answer.
+    /// They share the time that is left now.
+    pub(super) async fn sending(&self) -> Result<&Client, Error> {
+        self.writes()?;
+        self.ready().await?;
+        self.db.client()
     }
 
     /// The open transaction's statements now have `timeout` by a statement of the
