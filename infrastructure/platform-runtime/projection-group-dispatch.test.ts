@@ -570,8 +570,8 @@ describe("multi-source group dispatch", () => {
       const pump = startProjectionDispatchPump({
         dispatch: f.dispatch,
         workSignalStore: {
-          recordCheckpointReady: async ({ checkpointKey, readyPosition }) => {
-            ready.push([checkpointKey, readyPosition]);
+          recordCheckpointReady: async (recorded: Readonly<{ checkpointKey: string; readyPosition: unknown }>) => {
+            ready.push([recorded.checkpointKey, recorded.readyPosition]);
           },
         } as unknown as Parameters<typeof startProjectionDispatchPump>[0]["workSignalStore"],
         pollIntervalMs: 1000,
