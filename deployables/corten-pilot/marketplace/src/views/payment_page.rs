@@ -20,7 +20,7 @@ use super::{
     stripe_paper::StripePaper,
 };
 use crate::{
-    api::{AccountPayment, PaymentOrder, Side},
+    api::{AccountPayment, BuyerAction, PaymentOrder, Side},
     app::url,
     clock::Clock,
     // `Defaults` by its name: payment_entry.js's `mount` takes its generated declaration.
@@ -68,7 +68,10 @@ fn some(amount: &str) -> bool {
 
 /// What the page is about, for its heading and the sentence under it. A payment that failed or was
 /// cancelled has no sentence here: its notice says why and what to do.
-fn heading(t: PaymentMsg, screen: &PaymentScreen) -> (&'static str, Option<&'static str>) {
+fn heading(t: PaymentMsg, p: Pilot, screen: &PaymentScreen) -> (&'static str, Option<&'static str>) {
+    if screen.deposits().is_some() {
+        return (p.bank_deposits_title(), Some(p.bank_deposits_text()));
+    }
     match screen.payment.status.as_str() {
         "pending-confirmation" if !screen.awaits_buyer() => (t.payment_in_progress(), Some(t.the_payment_is_being_updated_by())),
         "pending-confirmation" => (t.complete_your_payment(), Some(t.your_checkout_is_ready_confirm_payment())),
@@ -85,7 +88,7 @@ fn heading(t: PaymentMsg, screen: &PaymentScreen) -> (&'static str, Option<&'sta
 /// The payment's history: when it started, what the provider told Payments, how it settled, and any
 /// refund or dispute after that. The provider's own report of a step is that step, so it is not
 /// listed twice.
-fn history(clock: Clock, t: PaymentMsg, screen: &PaymentScreen) -> Vec<(&'static str, &'static str, Option<String>)> {
+fn history(clock: Clock, t: PaymentMsg, p: Pilot, screen: &PaymentScreen) -> Vec<(&'static str, &'static str, Option<String>)> {
     let payment = &screen.payment;
     let recorded = |at: &Option<String>, kind: &'static str| at.clone().map(|at| (kind, at));
     let settled = recorded(&payment.captured_at, "payment-captured")
@@ -117,6 +120,7 @@ fn history(clock: Clock, t: PaymentMsg, screen: &PaymentScreen) -> Vec<(&'static
     steps.extend(before.into_iter().filter_map(step));
     match settled {
         Some(settled) => steps.extend(step(settled)),
+        None if screen.deposits().is_some() => steps.push((p.bank_deposits_waiting(), "accent", None)),
         None if screen.awaits_buyer() => steps.push((t.ready_for_payment(), "accent", None)),
         None if after.is_empty() => steps.push((t.payment_in_progress(), "accent", None)),
         None => {}
@@ -160,7 +164,7 @@ pub fn PaymentPage<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Paymen
 #[component(css = PaymentPage)]
 pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a PaymentScreen) -> impl Patch {
     let payment = &screen.payment;
-    let (title, says) = heading(t, screen);
+    let (title, says) = heading(t, p, screen);
     let total = MoneyDisplay::from(money(t, &payment.amount, &payment.currency_code));
     let closed = matches!(payment.status.as_str(), "failed" | "cancelled");
     let watching = screen.watch.as_ref().map(crate::payment::Watching::route);
@@ -221,7 +225,9 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                             <p>{t.payment_deadline_description(&clock.moment(deadline))}</p>
                         </div>
                     }
-                    if screen.awaits_buyer() {
+                    if let Some(deposits) = screen.deposits() {
+                        <Deposits p={p} clock={clock} deposits={deposits} />
+                    } else if screen.awaits_buyer() {
                         <PaymentEntry
                             t={t}
                             entry={&Entry {
@@ -254,7 +260,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                     >
                         <h2 id="payment-timeline-title" class={PartTitle {}}>{t.event_timeline()}</h2>
                         <ol class={(Card, Timeline)}>
-                            for (says, tone, at) in history(clock, t, screen) {
+                            for (says, tone, at) in history(clock, t, p, screen) {
                                 <li class={Step} data-tone={tone}>
                                     <p class={Strong}>{says}</p>
                                     if let Some(at) = at {
@@ -347,6 +353,29 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
             if payment.status == "captured" && some(&payment.balance_credit_amount) && !some(&payment.processor_amount) {
                 <p class={Muted}>{t.this_purchase_was_covered_by_available()}</p>
             }
+        </section>
+    }
+}
+
+/// The small bank deposits the buyer confirms on the provider's page before the money is taken.
+#[component(css = PaymentPage)]
+fn Deposits<'a>(p: Pilot, clock: Clock, deposits: &'a BuyerAction) -> impl Render {
+    html! {
+        <section
+            class={(Section, Entry, Surface { elevation: Elevation::Elevated })}
+            aria-labelledby="bank-deposits-title"
+            data-surface-role="bank-deposits"
+        >
+            <h2 id="bank-deposits-title" class={PartTitle {}}>{p.bank_deposits_step()}</h2>
+            <div class={Body}>
+                <p>
+                    {if deposits.deposit_type == "descriptor-code" { p.bank_deposits_code() } else { p.bank_deposits_amounts() }}
+                </p>
+                if let Some(at) = &deposits.arrives_at {
+                    <p>{p.bank_deposits_arrive(clock.day(at))}</p>
+                }
+                <p><a class={(primary(), Wide)} href={&deposits.url}>{p.bank_deposits_confirm()}</a></p>
+            </div>
         </section>
     }
 }
