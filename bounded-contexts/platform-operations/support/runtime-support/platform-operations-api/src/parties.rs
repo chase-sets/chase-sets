@@ -223,12 +223,7 @@ pub async fn kinds(db: &Pool) -> Result<Answer, Failed> {
 
 /// `GET /support-requests/{id}`
 pub async fn detail(db: &Pool, id: &str, account: &str) -> Result<Answer, Failed> {
-    let sql = format!(
-        "{} WHERE support_request_id = $1 AND (buyer_account_id = $2 OR seller_account_id = $2)",
-        cases::select(", evidence, responses, offers")
-    );
-    let rows = rows::all(db, &sql, &[Bind::Text(id), Bind::Text(account)]).await?;
-    let Some(row) = rows.into_iter().next() else {
+    let Some(row) = cases::of_party(db, id, account).await? else {
         return Ok(not_found(NOT_FOUND));
     };
     let party = match is(row.get("buyer_account_id"), account) {
@@ -277,15 +272,17 @@ fn whole(row: &Row, party: Party, now: i64) -> Result<Row, Stop> {
 
 /// `projectSupportFlow`: what a party reads of the kind of its case, with the answers open to it.
 fn flow(flow: Row, party: Party, request: &Row) -> Row {
-    let answers = party == Party::Seller && request["escalated_at"].is_null();
-    let of = |key: &str| {
-        let value = match key {
-            "allowedResponses" if !answers => json!([]),
-            "allowedResolutions" => json!([]),
-            _ => flow[key].clone(),
-        };
-        (key.to_owned(), value)
-    };
+    let mut told = shown(&flow);
+    if party == Party::Buyer || !request["escalated_at"].is_null() {
+        told.insert("allowedResponses".into(), json!([]));
+    }
+    told.insert("allowedResolutions".into(), json!([]));
+    told
+}
+
+/// What anybody reads of the kind of a case. Support reads all of it.
+pub fn shown(flow: &Row) -> Row {
+    let of = |key: &str| (key.to_owned(), flow[key].clone());
     let told = [
         "flowType",
         "title",

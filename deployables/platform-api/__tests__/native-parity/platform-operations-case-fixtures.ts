@@ -82,6 +82,7 @@ const remedies: readonly (Row | null)[] = [
     [{ status: "action-required" }, [labels, effect("carrier-accepted", "failed-terminal")]],
     [{ status: "action-required" }, [effect("settlement-reconciliation", "failed-terminal"), labels]],
     [{ status: "action-required" }, [effect("coverage-reservation", "failed-retryable")]],
+    [{}, [labels, effect("operator-release", "pending")]],
   ].map(([change, effects], n) => ({
     ...terms(n % 3 ? "partial-refund" : "full-refund", ["seller-funded", "platform-funded", "split"][n % 3]!),
     coverageId: n % 3 ? id("cov", n) : null,

@@ -550,7 +550,11 @@ export async function relayed(bench: Bench) {
       at(`/items/${item.missing}/detach-promotion-target-references`, admin, post),
     ],
     ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
-    ["how a set is covered", 404, at("/provider-scope-mappings/coverage/nothing", admin)],
+    [
+      "a way of reading that is made from nothing",
+      400,
+      at("/source-observations/provider-profiles", admin, { method: "POST", body: "[]" }),
+    ],
     ["sets that are made", 400, at("/provider-scope-discovery/canonical-scope-record-proposals/create", admin, post)],
     ["the queue of what waits, without a session", 401, at("/attention-queue", "nobody")],
     ["a set that is changed", 404, at(`/scope-records/${scope.set}`, admin, { method: "PUT", body: {} })],
@@ -690,7 +694,8 @@ export async function whileHeld(
     for (const ask of asks) {
       answers.push(ask());
       for (;;) {
-        const { rows } = await client.query<{ waiting: number }>(
+        // The transaction above would go on seeing only the connections there were when it first looked.
+        const { rows } = await databases.on(side, "catalog").query<{ waiting: number }>(
           `SELECT count(*)::int AS waiting FROM pg_stat_activity
             WHERE datname = current_database() AND wait_event_type = 'Lock'`,
         );
