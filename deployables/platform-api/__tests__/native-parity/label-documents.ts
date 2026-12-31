@@ -65,6 +65,53 @@ function whole(pdf: Pdf, said: Said | undefined, deep = 0): unknown {
   return found === undefined || String(found) === "null" ? null : String(found);
 }
 
+/** Without a `q` at its start whose `Q` is its end: whatever is drawn as one is put back at its end anyway. */
+function unwrapped(words: readonly string[]): readonly string[] {
+  if (words[0] !== "q" || words.at(-1) !== "Q") return words;
+  let depth = 0;
+  for (const [at, word] of words.entries()) {
+    depth += { q: 1, Q: -1 }[word] ?? 0;
+    if (depth === 0 && at < words.length - 1) return words;
+  }
+  return unwrapped(words.slice(1, -1));
+}
+
+/** The rows of a PNG before they were prepared, of so many bytes each and so many for a point. */
+function unprepared(prepared: Uint8Array, length: number, each: number) {
+  const rows = new Uint8Array((prepared.length / (length + 1)) * length);
+  const byte = (at: number, isThere: boolean) => (isThere ? rows[at]! : 0);
+  for (let at = 0; at < rows.length; at += 1) {
+    const [x, y] = [at % length, Math.floor(at / length)];
+    const [left, up] = [byte(at - each, x >= each), byte(at - length, y > 0)];
+    const corner = byte(at - length - each, x >= each && y > 0);
+    const near = [left, up, corner].map((side) => Math.abs(left + up - corner - side));
+    const closest = [left, up, corner][near.indexOf(Math.min(...near))]!;
+    const guess = [0, left, up, (left + up) >> 1, closest][prepared[y * (length + 1)]!]!;
+    rows[at] = prepared[y * (length + 1) + 1 + x]! + guess;
+  }
+  return rows;
+}
+
+/** Three bytes for each point of an image, however its rows, its colors and their bits are written. */
+function shown(stored: Uint8Array, width: number, bits: number, color: string, isPrepared: boolean) {
+  const values = color === "/DeviceRGB" ? 3 : 1;
+  const length = Math.ceil((width * values * bits) / 8);
+  const rows = isPrepared ? unprepared(stored, length, Math.ceil((values * bits) / 8)) : stored;
+  const value = (row: number, at: number) => {
+    const byte = rows[row * length + Math.floor((at * bits) / 8)]!;
+    return (byte >> (8 - bits - ((at * bits) % 8))) & (2 ** bits - 1);
+  };
+  const palette = Buffer.from(/<([\da-f]*)>/iu.exec(color)?.[1] ?? "", "hex");
+  const points = Buffer.alloc((rows.length / length) * width * 3);
+  for (let at = 0; at < points.length; at += 1) {
+    const [point, ink] = [Math.floor(at / 3), at % 3];
+    const [x, row] = [point % width, Math.floor(point / width)];
+    const said = value(row, values === 3 ? x * 3 + ink : x);
+    points[at] = palette.length ? palette[said * 3 + ink]! : (said * 255) / (2 ** bits - 1);
+  }
+  return points;
+}
+
 /** What is drawn on each page of a sheet and where, however its writer said so. */
 export async function laid(sheet: Uint8Array): Promise<string> {
   const pdf = await PDFDocument.load(sheet);
@@ -79,17 +126,12 @@ export async function laid(sheet: Uint8Array): Promise<string> {
     );
     if (String(of("Filter")) === "/DCTDecode")
       return { width, height, color, bits, decode: numbers(of("Decode")), jpeg: hash(stream.getContents()) };
-    const points = decoded(stream);
-    // One of the two writes a gray image in three colors.
-    const colors =
-      color === "/DeviceGray"
-        ? Uint8Array.from({ length: points.length * 3 }, (_, n) => points[Math.floor(n / 3)]!)
-        : points;
+    // One of the two writes every image in three colors of eight bits, and the other many as they came.
+    const colors = shown(decoded(stream), Number(width), Number(bits), color!, of("DecodeParms") !== undefined);
     const mask = of("SMask");
     return {
       width,
       height,
-      bits,
       colors: hash(colors),
       mask: mask instanceof PDFRawStream ? hash(decoded(mask)) : null,
     };
@@ -131,7 +173,9 @@ export async function laid(sheet: Uint8Array): Promise<string> {
         isForm
           ? {
               corners,
-              says: hash(Buffer.from(latin(decoded(object)).split(/\s+/u).filter(Boolean).join(" "), "latin1")),
+              says: hash(
+                Buffer.from(unwrapped(latin(decoded(object)).split(/\s+/u).filter(Boolean)).join(" "), "latin1"),
+              ),
               with: whole(pdf, entry(object.dict, "Resources") as Said | undefined),
             }
           : { corners, ...(image(object) as object) },
@@ -176,12 +220,23 @@ export function written(change: (text: string) => string = (text) => text) {
   return Buffer.from(change(text), "latin1");
 }
 
-/** An image of 8 bits, in gray (0), colors (2) or either with what is seen through (4, 6). */
-export function png(kind: 0 | 2 | 4 | 6, width: number, height: number, point: (at: number) => number) {
-  const each = { 0: 1, 2: 3, 4: 2, 6: 4 }[kind];
-  const rows = Buffer.alloc((width * each + 1) * height);
-  for (let y = 0; y < height; y += 1)
-    for (let x = 0; x < width * each; x += 1) rows[y * (width * each + 1) + 1 + x] = point(y * width * each + x) & 0xff;
+/**
+ * An image in gray (0), colors (2), those of a palette (3), or either of the first with what is seen through (4, 6).
+ * `point` says its bytes. Its rows may be prepared in each of the five ways, which any bytes may be.
+ */
+export function png(
+  kind: 0 | 2 | 3 | 4 | 6,
+  width: number,
+  height: number,
+  point: (at: number) => number,
+  { bits = 8, isPrepared = false }: Readonly<{ bits?: 1 | 2 | 4 | 8; isPrepared?: boolean }> = {},
+) {
+  const length = Math.ceil((width * { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[kind] * bits) / 8);
+  const rows = Buffer.alloc((length + 1) * height);
+  for (let y = 0; y < height; y += 1) {
+    if (isPrepared) rows[y * (length + 1)] = y % 5;
+    for (let x = 0; x < length; x += 1) rows[y * (length + 1) + 1 + x] = point(y * length + x) & 0xff;
+  }
   const chunk = (name: string, said: Buffer) => {
     const named = Buffer.concat([Buffer.from(name, "latin1"), said]);
     const [length, check] = [Buffer.alloc(4), Buffer.alloc(4)];
@@ -192,9 +247,16 @@ export function png(kind: 0 | 2 | 4 | 6, width: number, height: number, point: (
   const head = Buffer.alloc(13);
   head.writeUInt32BE(width, 0);
   head.writeUInt32BE(height, 4);
-  head.set([8, kind, 0, 0, 0], 8);
+  head.set([bits, kind, 0, 0, 0], 8);
+  const palette = Buffer.from({ length: 3 * 2 ** bits }, (_, n) => (n * 37) & 0xff);
   const start = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  return Buffer.concat([start, chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([
+    start,
+    chunk("IHDR", head),
+    ...(kind === 3 ? [chunk("PLTE", palette)] : []),
+    chunk("IDAT", deflateSync(rows)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 /** A photo of 4 by 6 points of as many bytes as are wanted. No reader here looks into its points. */

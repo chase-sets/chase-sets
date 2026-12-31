@@ -379,11 +379,13 @@ stored it.
    that `documents` counts for that sheet. No label is left out: when one cannot be had, there is no sheet.
 2. A label is read only from the host that EasyPost keeps its files on, over HTTPS, without the key, and no redirect
    is followed. It has 15 seconds and at most 5 MiB, all of a sheet have 32 MiB and 250 pages, and four are read at once.
-3. A label may be a PDF, a PNG or a JPEG, by its first bytes. A JPEG goes into the sheet as it is. A PNG is decoded row
-   by row, and whole only when it is stored in passes. An image has at most 40 million points. One that is larger or
-   damaged is 503 `labels_unavailable`: a PNG has every chunk up to its end, each that carries the picture with a right
+3. A label may be a PDF, a PNG or a JPEG, by its first bytes. A JPEG goes into the sheet as it is, and so does
+   the packed picture of a PNG in gray, in colors or of a palette, for a PDF knows how a PNG prepares its rows. A PNG
+   of 16 bits, with something seen through or stored in passes is decoded, row by row but for the last, and packed
+   again. An image has at most 40 million points. One that is larger or damaged is 503 `labels_unavailable`: a PNG has every chunk up to its end, each that carries the picture with a right
    checksum, and unpacks to exactly its points; a JPEG has a frame, a scan and an end mark. A whole PNG that takes more
-   than three times its size and 256 KiB when it is packed for the sheet is left to the TypeScript API.
+   than three times its size and 256 KiB when it is packed again, or whose rows or palette are not what a PDF can
+   show, is left to the TypeScript API.
 4. What a PDF says is not believed. `label_sheets/document.rs` finds its objects where they stand, reads no table of
    where they should be and looks up no length. They stay the bytes they are, and what a page refers to is copied word
    by word. Limits hold for one document: 20,000 objects, 2 MiB in all its streams of objects, 4 MiB in pages made
@@ -686,8 +688,9 @@ Of the others:
    `selection_unavailable`, an order that has no room for one 409 `return_blocked` with how it stands in `returns`,
    and a label that cannot be given back 409 `not_voidable`. Without a price it is 503 `rates_unavailable`. A review or
    a confirmation that only JavaScript reads as JSON is left to the TypeScript API, because it may name such a part.
-24. A page of a label's PDF whose sides do not begin at 0 is drawn from where they begin. A PNG keeps its gray or its
-   palette's colors as they are, without the levels of another depth than eight bits.
+24. A page of a label's PDF whose sides do not begin at 0 is drawn from where they begin. A PNG that can go on
+   the sheet as it is packed does, where the TypeScript writes three colors of eight bits for each of its points. What
+   is printed is the same.
 25. A wallet that is not set up is a failure of this host's configuration, so a review never says that wallet payments
    are off. The TypeScript API does.
 

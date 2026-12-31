@@ -23,9 +23,12 @@ pub struct Header {
     pub width: u32,
     pub height: u32,
     pub is_in_passes: bool,
-    /// How many bits a point has.
-    bits: usize,
-    has_palette: bool,
+    kind: u8,
+    /// How many bits each value of a point has, and how many of those it has.
+    pub depth: u8,
+    pub values: u8,
+    /// Whether one of its colors is told to be clear.
+    has_clear: bool,
 }
 
 impl Header {
@@ -37,7 +40,7 @@ impl Header {
             (side > 0).then_some(side)
         };
         let [depth, kind, compression, filter, passes] = [8, 9, 10, 11, 12].map(|at| said[at]);
-        let (values, depths): (_, &[u8]) = match kind {
+        let (values, depths): (u8, &[u8]) = match kind {
             0 => (1, &[1, 2, 4, 8, 16]),
             2 => (3, &[8, 16]),
             3 => (1, &[1, 2, 4, 8]),
@@ -49,20 +52,37 @@ impl Header {
             width: side(0)?,
             height: side(4)?,
             is_in_passes: passes == 1,
-            bits: values * usize::from(depth),
-            has_palette: kind == 3,
+            kind,
+            depth,
+            values,
+            has_clear: false,
         };
         let is_known = depths.contains(&depth) && compression == 0 && filter == 0 && passes <= 1;
         (is_known && u64::from(header.width) * u64::from(header.height) <= MOST_POINTS)
             .then_some(header)
     }
 
-    /// What its picture unpacks to: a byte that names the filter and the points, for each row.
+    pub fn has_palette(&self) -> bool {
+        self.kind == 3
+    }
+
+    /// Whether a PDF shows its picture as it is packed, for a reader of those knows how a PNG prepares its rows.
+    pub fn is_shown_as_it_is(&self) -> bool {
+        [0, 2, 3].contains(&self.kind) && self.depth <= 8 && !self.is_in_passes && !self.has_clear
+    }
+
+    /// The length of a row of this many points, with the byte before them that names how they were prepared.
+    fn row(&self, width: usize) -> usize {
+        let bits = usize::from(self.values) * usize::from(self.depth);
+        1 + (width * bits).div_ceil(8)
+    }
+
+    /// What its picture unpacks to.
     fn unpacked(&self) -> usize {
         let (width, height) = (self.width as usize, self.height as usize);
         let rows = |width: usize, height: usize| match width {
             0 => 0,
-            _ => (1 + (width * self.bits).div_ceil(8)) * height,
+            _ => self.row(width) * height,
         };
         if !self.is_in_passes {
             return rows(width, height);
@@ -104,27 +124,68 @@ impl<'a> Chunk<'a> {
 
 const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-/// What a PNG says of itself, whether or not it is whole.
+/// What a PNG says of itself. Whether its picture is whole is not looked at.
 pub fn header(bytes: &[u8]) -> Option<Header> {
+    let mut header = None;
+    let mut has_clear = false;
     let mut at = SIGNATURE.len();
     loop {
         let chunk = Chunk::at(bytes, at)?;
-        if chunk.name == b"IHDR" {
-            return Header::read(chunk.said);
-        }
         at += chunk.whole.len();
+        match chunk.name {
+            b"IHDR" => header = Some(Header::read(chunk.said)?),
+            b"tRNS" => has_clear = true,
+            b"IEND" => break,
+            _ => {}
+        }
+    }
+    header.map(|header| Header {
+        has_clear,
+        ..header
+    })
+}
+
+/// A PNG that is whole.
+pub struct Png {
+    pub header: Header,
+    /// The chunks that carry its picture.
+    pub kept: Vec<u8>,
+    /// Three bytes for each color.
+    pub palette: Vec<u8>,
+    /// Whether every row says that it was prepared in one of the five ways there are. Not known of passes.
+    pub is_prepared: bool,
+}
+
+impl Png {
+    /// Its packed picture alone.
+    pub fn picture(self) -> Vec<u8> {
+        let mut kept = self.kept;
+        let (mut at, mut end) = (SIGNATURE.len(), 0);
+        while let Some((name, length)) =
+            Chunk::at(&kept, at).map(|chunk| (chunk.name == b"IDAT", chunk.said.len()))
+        {
+            let from = at + 8;
+            at = from + length + 4;
+            if name {
+                kept.copy_within(from..from + length, end);
+                end += length;
+            }
+        }
+        kept.truncate(end);
+        kept
     }
 }
 
-/// `wholePng`: the chunks that carry its picture. Everything else in a PNG is a note about it.
-pub fn png(bytes: &[u8]) -> Option<(Header, Vec<u8>)> {
+/// `wholePng`, which leaves out what is only a note about the picture.
+pub fn png(bytes: &[u8]) -> Option<Png> {
     if !bytes.starts_with(SIGNATURE) {
         return None;
     }
     let mut kept = Vec::with_capacity(bytes.len());
     kept.extend_from_slice(SIGNATURE);
     let mut picture: Option<(Header, Picture)> = None;
-    let mut has_palette = false;
+    let mut palette = None;
+    let mut has_clear = false;
     let mut at = SIGNATURE.len();
     loop {
         let chunk = Chunk::at(bytes, at)?;
@@ -146,18 +207,27 @@ pub fn png(bytes: &[u8]) -> Option<(Header, Vec<u8>)> {
         match (chunk.name, &mut picture) {
             (b"IHDR", None) => {
                 let header = Header::read(chunk.said)?;
-                let expected = header.unpacked();
-                picture = Some((header, Picture::new(expected)));
+                let picture_of = Picture::new(&header);
+                picture = Some((header, picture_of));
             }
             (b"IHDR", _) | (_, None) => return None,
-            (b"PLTE", _) => has_palette = true,
+            (b"PLTE", _) => palette = Some(chunk.said),
+            (b"tRNS", _) => has_clear = true,
             (b"IDAT", Some((_, picture))) => picture.take(chunk.said)?,
             (b"IEND", _) => break,
             _ => {}
         }
     }
     let (header, picture) = picture?;
-    (picture.is_whole && (has_palette || !header.has_palette)).then_some((header, kept))
+    (picture.is_whole && (palette.is_some() || !header.has_palette())).then(|| Png {
+        header: Header {
+            has_clear,
+            ..header
+        },
+        kept,
+        palette: palette.unwrap_or_default().to_vec(),
+        is_prepared: picture.is_prepared,
+    })
 }
 
 /// The packed points of a PNG as they are looked through, a piece at a time.
@@ -166,15 +236,22 @@ struct Picture {
     piece: Vec<u8>,
     expected: u64,
     is_whole: bool,
+    /// The length of a row, and how much of the picture is before the next one.
+    row: u64,
+    next: u64,
+    is_prepared: bool,
 }
 
 impl Picture {
-    fn new(expected: usize) -> Self {
+    fn new(header: &Header) -> Self {
         Self {
             stream: Decompress::new(true),
             piece: vec![0; PIECE],
-            expected: expected as u64,
+            expected: header.unpacked() as u64,
             is_whole: false,
+            row: header.row(header.width as usize) as u64,
+            next: 0,
+            is_prepared: true,
         }
     }
 
@@ -188,6 +265,11 @@ impl Picture {
                 .ok()?;
             if self.stream.total_out() > self.expected {
                 return None;
+            }
+            while self.next < self.stream.total_out() {
+                let at = usize::try_from(self.next - written).ok()?;
+                self.is_prepared &= self.piece[at] <= 4;
+                self.next += self.row;
             }
             if status == Status::StreamEnd {
                 self.is_whole = self.stream.total_out() == self.expected;

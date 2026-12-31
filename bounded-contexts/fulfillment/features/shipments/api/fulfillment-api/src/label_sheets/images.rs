@@ -1,6 +1,9 @@
 //! Labels that are images, as a PDF shows them.
 
-use super::{pdf::Missed, whole};
+use super::{
+    pdf::Missed,
+    whole::{self, Header, Png},
+};
 use flate2::{Compression, write::ZlibEncoder};
 use png::{BitDepth, ColorType, Decoder, Limits, Transformations};
 use std::{
@@ -11,17 +14,23 @@ use std::{
 pub struct Image<'a> {
     pub width: u32,
     pub height: u32,
-    pub color: &'static str,
-    pub filter: &'static str,
+    /// How many bits each value of a point has.
+    pub bits: u8,
+    pub color: Cow<'static, str>,
+    /// How it is packed, with what else a reader has to know of that.
+    pub filter: Cow<'static, str>,
     pub content: Cow<'a, [u8]>,
     /// How much of each point is seen, where not all of it is.
     pub alpha: Option<Vec<u8>>,
 }
 
+/// What looking through a PNG takes, with what a sheet says of an image and its page.
+const LOOKING: usize = 128 * 1024;
 /// What the decoder of a PNG and the two that pack it again take, whatever its size.
 const DECODING: usize = 2 * 1024 * 1024;
 /// How many bytes a point has at most, as it is stored and as it is read.
 const POINT: usize = 8;
+pub const FLATE: &str = "/FlateDecode";
 
 /// How large the points of a PNG may be when they are packed again, for a small one.
 const SPARE: usize = 256 * 1024;
@@ -32,10 +41,15 @@ fn most_packed(bytes: &[u8]) -> usize {
     3 * bytes.len() + SPARE
 }
 
-/// What a PNG takes: a copy to read from, a row at a time or all of it when it is stored in passes, and what
-/// is packed again, which is on the sheet as well before it is let go here.
+/// What a PNG takes. One that a PDF shows as it is packed is copied, and stands on the sheet as well before the
+/// copy is let go here. Any other is read from that copy, a row at a time or all of it when it is stored in
+/// passes, and what is packed again counts in the same way.
 pub fn png_cost(bytes: &[u8]) -> usize {
-    let held = whole::header(bytes).map_or(0, |header| {
+    let header = whole::header(bytes);
+    if header.as_ref().is_none_or(Header::is_shown_as_it_is) {
+        return LOOKING + 2 * bytes.len();
+    }
+    let held = header.map_or(0, |header| {
         let rows = if header.is_in_passes {
             header.height
         } else {
@@ -54,7 +68,15 @@ impl From<png::DecodingError> for Missed {
 
 /// Damaged is what is no whole PNG, one that moves, and one that is larger than any label.
 pub fn png(bytes: &[u8]) -> Result<Image<'static>, Missed> {
-    let (header, whole) = whole::png(bytes).ok_or(Missed::Damaged)?;
+    let png = whole::png(bytes).ok_or(Missed::Damaged)?;
+    if png.header.is_shown_as_it_is() {
+        return as_it_is(png);
+    }
+    let Png {
+        header,
+        kept: whole,
+        ..
+    } = png;
     let limits = Limits {
         bytes: (header.width as usize * 4 * POINT).max(DECODING),
     };
@@ -95,10 +117,53 @@ pub fn png(bytes: &[u8]) -> Result<Image<'static>, Missed> {
     Ok(Image {
         width: header.width,
         height: header.height,
-        color,
-        filter: "FlateDecode",
+        bits: 8,
+        color: color.into(),
+        filter: FLATE.into(),
         content: shown.points.finish()?.bytes.into(),
         alpha: (!shown.is_all_seen).then_some(alpha),
+    })
+}
+
+/// One whose picture is not packed again.
+fn as_it_is(png: Png) -> Result<Image<'static>, Missed> {
+    let Header {
+        width,
+        height,
+        depth,
+        values,
+        ..
+    } = png.header;
+    let color = if png.header.has_palette() {
+        let (colors, rest) = png.palette.as_chunks::<3>();
+        if !(1..=1 << depth).contains(&colors.len()) || !rest.is_empty() {
+            return Err(Missed::Unread);
+        }
+        let hex: String = png
+            .palette
+            .iter()
+            .map(|value| format!("{value:02x}"))
+            .collect();
+        format!("[/Indexed /DeviceRGB {} <{hex}>]", colors.len() - 1).into()
+    } else if values == 1 {
+        "/DeviceGray".into()
+    } else {
+        "/DeviceRGB".into()
+    };
+    if !png.is_prepared {
+        return Err(Missed::Unread);
+    }
+    let filter = format!(
+        "{FLATE} /DecodeParms << /Predictor 15 /Colors {values} /BitsPerComponent {depth} /Columns {width} >>"
+    );
+    Ok(Image {
+        width,
+        height,
+        bits: depth,
+        color,
+        filter: filter.into(),
+        content: png.picture().into(),
+        alpha: None,
     })
 }
 
@@ -169,8 +234,9 @@ pub fn jpeg(bytes: &[u8]) -> Result<Image<'_>, Missed> {
     Ok(Image {
         width: frame.width.into(),
         height: frame.height.into(),
-        color,
-        filter: "DCTDecode",
+        bits: 8,
+        color: color.into(),
+        filter: "/DCTDecode".into(),
         content: bytes.into(),
         alpha: None,
     })

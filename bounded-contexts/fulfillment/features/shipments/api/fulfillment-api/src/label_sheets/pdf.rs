@@ -214,21 +214,22 @@ impl Sheet {
         let Image {
             width,
             height,
+            bits,
             color,
             filter,
             content,
             alpha,
         } = image;
-        let about = |color: &str, filter: &str| {
+        let about = |bits: u8, color: &str, filter: &str| {
             format!(
-                "/Type /XObject /Subtype /Image /Width {width} /Height {height} /BitsPerComponent 8 \
-                 /ColorSpace {color} /Filter /{filter} "
+                "/Type /XObject /Subtype /Image /Width {width} /Height {height} /BitsPerComponent {bits} \
+                 /ColorSpace {color} /Filter {filter} "
             )
         };
-        let mut said = about(color, filter);
+        let mut said = about(bits, &color, &filter);
         if let Some(alpha) = alpha {
             let mask = self.number();
-            let about = about("/DeviceGray", "FlateDecode");
+            let about = about(8, "/DeviceGray", images::FLATE);
             self.stream(mask, about.as_bytes(), &alpha);
             said += &format!("/SMask {mask} 0 R ");
         }

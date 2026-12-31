@@ -369,9 +369,6 @@ fn image(kind: png::ColorType, depth: png::BitDepth, sides: [u32; 2], points: &[
     let mut encoder = png::Encoder::new(&mut file, sides[0], sides[1]);
     encoder.set_color(kind);
     encoder.set_depth(depth);
-    if kind == png::ColorType::Indexed {
-        encoder.set_palette(vec![0, 0, 0, 255, 255, 255]);
-    }
     let mut writer = encoder.write_header().unwrap();
     writer.write_image_data(points).unwrap();
     writer.finish().unwrap();
@@ -417,33 +414,72 @@ fn is_damaged(file: &[u8]) {
 }
 
 #[test]
+fn an_image_is_shown_as_it_was_packed() {
+    let palette = chunk(b"PLTE", &[1, 2, 3, 254, 255, 0]);
+    let none: &[u8] = &[];
+    // Two rows of five points, each behind the byte of the way it was prepared in.
+    for (shape, others, row, color, values) in [
+        ([1, 0, 0], none, 1, "/DeviceGray", 1),
+        ([4, 0, 0], none, 3, "/DeviceGray", 1),
+        ([8, 0, 0], none, 5, "/DeviceGray", 1),
+        ([8, 2, 0], none, 15, "/DeviceRGB", 3),
+        (
+            [2, 3, 0],
+            palette.as_slice(),
+            2,
+            "[/Indexed /DeviceRGB 1 <010203feff00>]",
+            1,
+        ),
+    ] {
+        let depth = shape[0];
+        let of = |way: u8| {
+            let rows = [vec![4], vec![7; row], vec![way], vec![9; row]].concat();
+            let points = packed(&rows);
+            let pieces = points.chunks(5).flat_map(|piece| chunk(b"IDAT", piece));
+            let file = png_of([5, 2], shape, &[others, &pieces.collect::<Vec<u8>>()]);
+            (points, file)
+        };
+        let (points, file) = of(1);
+        let shown = images::png(&file).unwrap();
+        assert_eq!((shown.width, shown.height, shown.bits), (5, 2, depth));
+        assert_eq!(shown.color, color);
+        assert_eq!(shown.content, points);
+        assert!(shown.alpha.is_none());
+        let said = text(&sheet_of(Size::Parcel, &[&file]).unwrap());
+        assert!(said.contains(&format!(
+            "/BitsPerComponent {depth} /ColorSpace {color} /Filter /FlateDecode /DecodeParms \
+             << /Predictor 15 /Colors {values} /BitsPerComponent {depth} /Columns 5 >>"
+        )));
+        // There is no sixth way.
+        assert_eq!(images::png(&of(5).1).err(), Some(Missed::Unread));
+    }
+    // More colors than its points can name, and one that is cut off.
+    let points = chunk(b"IDAT", &packed(&[0; 4]));
+    for colors in [&[0; 9][..], &[0; 5], &[]] {
+        let file = png_of([5, 2], [1, 3, 0], &[&chunk(b"PLTE", colors), &points]);
+        assert_eq!(images::png(&file).err(), Some(Missed::Unread));
+    }
+}
+
+#[test]
+fn a_color_that_is_clear_is_not_printed() {
+    let palette = chunk(b"PLTE", &[1, 2, 3, 4, 5, 6]);
+    let clear = chunk(b"tRNS", &[0]);
+    let points = chunk(b"IDAT", &packed(&[0, 0b0100_0000]));
+    let file = png_of([2, 1], [1, 3, 0], &[&palette, &clear, &points]);
+    let shown = images::png(&file).unwrap();
+    assert_eq!(
+        (&*shown.color, &*shown.filter),
+        ("/DeviceRGB", "/FlateDecode")
+    );
+    assert_eq!(unpacked(&shown.content), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(unpacked(&shown.alpha.unwrap()), [0, 255]);
+}
+
+#[test]
 fn an_image_is_drawn_with_what_is_seen_of_it() {
     use png::{BitDepth::*, ColorType::*};
     for (kind, depth, points, color, right, alpha) in [
-        (
-            Grayscale,
-            One,
-            vec![0b0100_0000, 0b1000_0000],
-            "/DeviceGray",
-            vec![0, 255, 255, 0],
-            None,
-        ),
-        (
-            Grayscale,
-            Eight,
-            vec![1, 2, 3, 4],
-            "/DeviceGray",
-            vec![1, 2, 3, 4],
-            None,
-        ),
-        (
-            Indexed,
-            Two,
-            vec![0b0001_0000, 0b0100_0000],
-            "/DeviceRGB",
-            vec![0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 0],
-            None,
-        ),
         (
             Rgb,
             Sixteen,
@@ -471,7 +507,8 @@ fn an_image_is_drawn_with_what_is_seen_of_it() {
     ] {
         let file = image(kind, depth, [2, 2], &points);
         let shown = images::png(&file).unwrap();
-        assert_eq!((shown.width, shown.height, shown.color), (2, 2, color));
+        assert_eq!((shown.width, shown.height), (2, 2));
+        assert_eq!(shown.color, color);
         assert_eq!(unpacked(&shown.content), right, "{kind:?} {depth:?}");
         assert_eq!(shown.alpha.as_deref().map(unpacked), alpha);
     }
@@ -525,12 +562,7 @@ fn a_png_that_is_cut_off_or_changed_is_damaged() {
     let gray = |chunks: &[&[u8]]| png_of([60, 90], [8, 0, 0], chunks);
     let whole = gray(&[&chunk(b"IDAT", &points)]);
     let shown = images::png(&whole).unwrap();
-    let right: Vec<u8> = rows()
-        .chunks(61)
-        .flat_map(|row| &row[1..])
-        .copied()
-        .collect();
-    assert_eq!(unpacked(&shown.content), right);
+    assert_eq!(unpacked(&shown.content), rows());
     for cut in 0..whole.len() {
         is_damaged(&whole[..cut]);
     }
@@ -590,26 +622,27 @@ fn a_png_says_what_it_is() {
 
 #[test]
 fn a_png_counts_for_what_is_kept_of_it() {
-    // A label of 4 by 6 inches at 300 to the inch costs little, for it is read by rows.
-    let label = png_of([1200, 1800], [8, 0, 0], &[]);
-    assert!(images::png_cost(&label) < 4 << 20);
+    // A label of 4 by 6 inches at 300 to the inch costs what it is, or little, for it is read by rows.
+    let label = |kind| png_of([1200, 1800], [8, kind, 0], &[]);
+    assert!(images::png_cost(&label(2)) < 1 << 18);
+    assert!(images::png_cost(&label(6)) < 4 << 20);
     // One that is stored in passes is held whole, wherever it says so.
     let passes = png_of([1200, 1800], [8, 0, 1], &[]);
     assert!(images::png_cost(&passes) > 1200 * 1800 * 8);
     let noted = [&passes[..8], &chunk(b"tEXt", b"first"), &passes[8..]].concat();
     assert!(images::png_cost(&noted) > 1200 * 1800 * 8);
     // Rows that rise by the same steps pack to little in a PNG, and to much without its filters.
-    let steps = (0..3_999).scan(7_u32, |last, _| {
+    let steps = (0..3_996).scan(7_u32, |last, _| {
         *last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         Some((*last >> 24) as u8)
     });
     let steps: Vec<u8> = steps.collect();
     let steep: Vec<u8> = (0..1_000_u32)
-        .flat_map(|row| [&[1, row as u8][..], &steps].concat())
+        .flat_map(|row| [&[1][..], &[row as u8; 4], &steps].concat())
         .collect();
     let file = png_of(
-        [4_000, 1_000],
-        [8, 0, 0],
+        [1_000, 1_000],
+        [8, 6, 0],
         &[&chunk(b"IDAT", &packed(&steep))],
     );
     assert_eq!(images::png(&file).err(), Some(Missed::Unread));

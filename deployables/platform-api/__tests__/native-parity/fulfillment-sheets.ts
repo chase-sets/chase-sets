@@ -13,7 +13,7 @@ import { jpeg, label, laid, png, written } from "./label-documents";
 
 /** Whose orders these are. */
 const seller: CallerName = "recovery";
-const manage = "fulfillment.manage";
+const view = "fulfillment.view";
 const path = "/account/sales/channel-postage/labels";
 const mebibyte = 1024 * 1024;
 const real = { status: "effect-applied" };
@@ -77,6 +77,13 @@ export async function kinds(bench: Bench) {
     envelope: { bytes: await label("an envelope", [[504, 216]]) },
     gray: { bytes: png(0, 30, 45, shades) },
     colored: { bytes: png(2, 45, 30, shades) },
+    "of-two-shades": { bytes: png(0, 21, 30, shades, { bits: 1 }) },
+    "of-few-colors": { bytes: png(3, 21, 30, shades, { bits: 2, isPrepared: true }) },
+    "of-a-palette": { bytes: png(3, 21, 30, shades, { isPrepared: true }) },
+    "gray-prepared": { bytes: png(0, 30, 45, shades, { isPrepared: true }) },
+    "gray-prepared-in-half-bytes": { bytes: png(0, 21, 30, shades, { bits: 4, isPrepared: true }) },
+    "colored-prepared": { bytes: png(2, 30, 45, shades, { isPrepared: true }) },
+    "clear-prepared": { bytes: png(6, 12, 18, shades, { isPrepared: true }) },
     clear: { bytes: png(6, 12, 18, shades) },
     "clear-gray": { bytes: png(4, 12, 18, shades) },
     solid: { bytes: png(6, 12, 18, (at) => (at % 4 === 3 ? 255 : at)) },
@@ -223,7 +230,7 @@ export async function asked(bench: Bench) {
   await confirmed(bench, "a stranger's", { boxes: { one: { orders: ["of a stranger"], ...filed("good") } } });
   await refused(bench, "sheets of a stranger's", 404, "not_found", post(bench, about("a stranger's")));
   for (const [who, caller] of Object.entries(fixture.callers)) {
-    const no = refusal(caller, manage);
+    const no = refusal(caller, view);
     const ask = post(bench, whole, who as CallerName);
     const status = no ?? (await compare.ask(ask)).typescript.status;
     const told = ({ bytes, text }: Readonly<{ bytes: Buffer; text: string }>) => (status === 200 ? laid(bytes) : text);
