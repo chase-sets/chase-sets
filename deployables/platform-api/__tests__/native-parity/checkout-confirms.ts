@@ -535,7 +535,8 @@ export async function failures(bench: Bench) {
     ["as Stripe's page is recorded", false, committing(attached), true, 200, 1],
     ["before the card is sent", true, sends, false, 409, 0],
     ["before the card's payment is recorded", true, inserted(attached), false, 409, 1],
-    ["as the card's payment is recorded", true, committing(attached), true, 200, 1],
+    // The card has paid the order, so there is nothing left to pay. The TypeScript says the same, as above.
+    ["as the card's payment is recorded", true, committing(attached), true, 400, 1],
   ] as const) {
     const opened = await open(bench);
     const orders = await kindsOf(bench, "ordering", "ordering.order.created");
@@ -566,7 +567,12 @@ export async function failures(bench: Bench) {
   expected(bench, "the names Stripe was asked under", new Set(names()).size, 1);
 }
 
-/** Without an account at the carrier or at Stripe the TypeScript API takes the whole request. */
+const [bulk, column] = [40 << 20, "parity_bulk"];
+/** How often the native host found no room. */
+const rooms = ({ native }: Bench) => native().log().split("event-store.no-room").length - 1;
+
+/** The TypeScript API takes the whole request without an account at the carrier or at Stripe, and when it turns out too
+ * large before anything came of it. */
 export async function relayed(bench: Bench) {
   const { compare } = bench;
   await ready(bench);
@@ -580,36 +586,68 @@ export async function relayed(bench: Bench) {
     await bench.restart();
     await same(bench, name);
   }
+
+  const opened = await open(bench);
+  const change = async (sql: string) => {
+    for (const side of sides)
+      await bench.databases
+        .on(side, "checkout")
+        .query(`UPDATE event_store_events SET ${sql} WHERE ${ofSession(opened)}`);
+  };
+  await change(`payload = payload || jsonb_build_object('${column}', repeat('x', ${bulk}))`);
+  const name = "a checkout there is no room for";
+  await working(bench, () => compare.same(name, 409, confirm(bench, opened), { relayed: true }));
+  await change(`payload = payload - '${column}'`);
+  compare.note(name, rooms(bench) > 0 ? null : "found room");
+  await same(bench, name);
 }
 
-/** More than the host has room for: a confirmation is left to the other host until something came of it, and not after. */
+/** A card is paid and Checkout cannot note it, at either side. Whoever confirms again is told the same by both. */
+export async function unnoted(bench: Bench) {
+  const { compare, databases } = bench;
+  await ready(bench);
+  says(bench);
+  const { confirmationTokenId } = newCard();
+  const everywhere = async (sql: string) => {
+    for (const side of sides) await databases.on(side, "checkout").query(sql);
+  };
+  for (const [name, more, status] of [
+    ["a page that is not noted", {}, 200],
+    ["a card that is not noted", { confirmationTokenId }, 400],
+  ] as const) {
+    const opened = await open(bench);
+    stripeOf(bench).answers([], makes());
+    const early = await working(bench, () => compare.same(`${name}, early`, 409, confirm(bench, opened)));
+    const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early), ...more };
+    stripeOf(bench).answers([], "confirmationTokenId" in more ? withCard() : makes());
+    const ask = confirm(bench, opened, body);
+    await everywhere(`
+      CREATE FUNCTION parity_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'parity'; END $$;
+      CREATE TRIGGER parity_fails BEFORE INSERT ON event_store_events FOR EACH ROW
+        WHEN (NEW.event_type = 'checkout.session.payment-started') EXECUTE FUNCTION parity_fails()`);
+    // The words for a failure of the host's own differ, as the README has it.
+    await working(bench, async () => {
+      await compare.alone(name, "typescript", ask, "front", 400);
+      await compare.alone(name, "native", ask, "front", 500);
+    });
+    await everywhere("DROP TRIGGER parity_fails ON event_store_events; DROP FUNCTION parity_fails()");
+    expected(bench, name, payments(bench).length, 1);
+    for (const door of ["front", "back"] as const)
+      await working(bench, () => compare.same(`${name}, again, ${door}`, status, ask, { door }));
+    expected(bench, `${name}, again`, payments(bench).length, 1);
+    await same(bench, name);
+  }
+}
+
+/** Stripe has made a payment, and what is recorded of it turns out to be more than the host has room for. */
 export async function roomless(bench: Bench) {
   const { compare, databases } = bench;
   await ready(bench);
   says(bench);
   stripeOf(bench).answers([], makes());
-  const [bulk, column] = [40 << 20, "parity_bulk"];
-  const grow = async (context: DatabaseName, where: string) => {
-    const change = async (sql: string) => {
-      for (const side of sides)
-        await databases.on(side, context).query(`UPDATE event_store_events SET ${sql} WHERE ${where}`);
-    };
-    await change(`payload = payload || jsonb_build_object('${column}', repeat('x', ${bulk}))`);
-    return () => change(`payload = payload - '${column}'`);
-  };
-  const rooms = () => bench.native().log().split("event-store.no-room").length - 1;
-
-  const opened = await open(bench);
-  const shrink = await grow("checkout", ofSession(opened));
-  const ask = confirm(bench, opened);
-  const early = await working(bench, () =>
-    compare.same("a checkout there is no room for", 409, ask, { relayed: true }),
+  const early = await working(bench, async () =>
+    compare.same("before there is no room", 409, confirm(bench, await open(bench))),
   );
-  await shrink();
-  compare.note("a checkout there is no room for", rooms() > 0 ? null : "found room");
-  await same(bench, "a checkout there is no room for");
-
-  // The payment is on record and Stripe has made it, when what is recorded of it turns out to be too much.
   const body = { ...usual, marketplaceCheckoutFeeQuoteFingerprint: feeOf(early) };
   const native = databases.on("native", "payments");
   await native.query(`
@@ -620,13 +658,16 @@ export async function roomless(bench: Bench) {
     END $$;
     CREATE TRIGGER parity_bulk BEFORE INSERT ON event_store_events FOR EACH ROW
       WHEN (NEW.event_type = 'payments.payment.creation-recorded.v1') EXECUTE FUNCTION parity_bulk()`);
-  const [before, later] = [rooms(), await open(bench)];
+  const [before, later] = [rooms(bench), await open(bench)];
   stripeOf(bench).answers([], makes());
   const paying = confirm(bench, later, body);
-  const told = await compare.alone("a payment there is no room for", "native", paying);
-  await native.query("DROP TRIGGER parity_bulk ON event_store_events; DROP FUNCTION parity_bulk()");
-  await native.query(`UPDATE event_store_events SET payload = payload - '${column}' WHERE payload ? '${column}'`);
-  compare.note("a payment there is no room for", rooms() > before ? null : "found room");
+  const told = await working(bench, async () => {
+    const told = await compare.alone("a payment there is no room for", "native", paying);
+    await native.query("DROP TRIGGER parity_bulk ON event_store_events; DROP FUNCTION parity_bulk()");
+    await native.query(`UPDATE event_store_events SET payload = payload - '${column}' WHERE payload ? '${column}'`);
+    return told;
+  });
+  compare.note("a payment there is no room for", rooms(bench) > before ? null : "found room");
   compare.note("a payment there is no room for", told.status >= 400 ? null : `answered ${told.status}`);
   const policy = "content-security-policy";
   compare.note("a payment there is no room for", told.headers[policy] === nativeHeaders[policy] ? null : "was relayed");

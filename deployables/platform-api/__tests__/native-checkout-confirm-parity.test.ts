@@ -13,6 +13,7 @@ describeParity(
     "stock that somebody else has": async () => (await confirms()).stock,
     "an Offer": async () => (await confirms()).offers,
     "a host without an account": async () => (await confirms()).relayed,
+    "a payment that is not noted": async () => (await confirms()).unnoted,
     "confirmations at once": async () => (await confirms()).crowds,
     "a host that dies at a step": async () => (await confirms()).failures,
     "a confirmation without room": async () => (await confirms()).roomless,
