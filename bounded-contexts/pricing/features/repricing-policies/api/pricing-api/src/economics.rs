@@ -4,7 +4,7 @@
 use chase_sets_api_mounts::Failed;
 use chase_sets_event_store::{DbError, Param, Pool, StoreError, read_stream};
 use chase_sets_pricing_economics_resolver::{
-    Place, Refused, Request, Resolution,
+    Refused, Request, Resolution,
     postgres::{self, Source, Statement},
 };
 use serde_json::Value;
@@ -83,19 +83,5 @@ impl Economics<'_> {
     ) -> Result<Vec<Result<Resolution, Refused>>, Failed> {
         let resolved = postgres::resolve_shown(self, at, requests).await;
         resolved.map_err(|Unread(failed)| failed)
-    }
-
-    /// `resolve` of one request, where the seller sells.
-    pub async fn resolve_in(
-        &self,
-        place: &Place,
-        at: &str,
-        request: Request,
-    ) -> Result<Result<Resolution, Refused>, Failed> {
-        let resolved = postgres::resolve_shown_in(self, place, at, &[request]).await;
-        let mut resolved = resolved.map_err(|Unread(failed)| failed)?;
-        resolved
-            .pop()
-            .ok_or_else(|| Failed("a request has no answer".into()))
     }
 }

@@ -1,9 +1,10 @@
 # Pricing Economics resolver
 
 `Evidence::resolve` is `createEconomicsRuntime`'s `resolve` of `api/runtime.ts` in
-Rust: what a sale of one stock item costs its seller where it is sold, what the stock
-cost them, how long their money is tied up and the daily return a price has to beat,
-each with its source, its override and the revision of the whole. A page of requests is answered from rows that are read once for all of
+Rust, for the `native-marketplace` scope: what a sale of one stock item costs its
+seller, what the stock cost them, how long their money is tied up and the daily
+return a price has to beat, each with its source, its override and the revision of
+the whole. A page of requests is answered from rows that are read once for all of
 them.
 
 The opt-in `native-postgres` feature adds `postgres::resolve`, which reads those
@@ -28,10 +29,8 @@ TypeScript's own to the last digit.
 
 ## Differences from the TypeScript
 
-- `Place` says where a seller sells. No provider says what a channel charges, so the
-  Economics of a sale there are `provider-unavailable`, as in the TypeScript. A provider
-  that `createEconomicsProviderRegistry` is given has to be ported before it is used.
-- Setting and clearing overrides is the native Pricing API's.
+- Only the marketplace is covered. The Economics of a channel connection, and
+  setting and clearing overrides, stay in TypeScript.
 - `postgres::resolve` refuses a request while Commercial Terms has no row for its
   account (`account-terms`), or while the fee schedule or the account's own agreement
   states a share that is no whole number, or too large for one (`fee-document`). Terms
@@ -46,10 +45,8 @@ TypeScript's own to the last digit.
 - Purchases and sales outside the policy's window, and excluded sales, are not read.
 - The policy is read again for every page. The TypeScript may take the one its cache
   still holds.
-- `postgres::resolve` takes any time that PostgreSQL can read. One it cannot, such as the
-  30th of February, is its error.
-- A stored row that cannot be read is refused (`stock`, `history`, `override-history`,
-  `checkpoint`). The TypeScript throws there, and its route answers 400 to some of them.
+- `postgres::resolve` takes a time of whole milliseconds, which is what a round's
+  capture is.
 
 ## Evidence and cutover
 

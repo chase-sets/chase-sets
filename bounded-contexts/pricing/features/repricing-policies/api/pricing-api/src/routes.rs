@@ -2,16 +2,16 @@
 //! mounts. The prefix is Marketplace's too, so a path names this context only as a whole.
 
 use crate::{
-    CATALOG, CHANNELS, MARKETPLACE, NAME, TERMS, activity, attention, authoring, budget, bulk,
-    cancel, categories, changes, drafts, dry_runs, economics::Economics, health, maker::Maker,
-    market, market_pages, overrides, policies, recommendations, requests, resolving, results,
-    streams, upload, writer::Writer,
+    CATALOG, MARKETPLACE, NAME, TERMS, activity, attention, authoring, budget, bulk, cancel,
+    categories, changes, drafts, dry_runs, economics::Economics, health, maker::Maker, market,
+    market_pages, overrides, policies, recommendations, requests, results, streams, upload,
+    writer::Writer,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
     Rule, Subscription, Waits,
 };
-use chase_sets_event_store::{Pool, room};
+use chase_sets_event_store::Pool;
 use http::Method;
 use std::sync::Arc;
 
@@ -56,7 +56,6 @@ const REFRESH: &str = "/api/marketplace/account/recommendations/refresh";
 const APPLY: &str = "/api/marketplace/account/recommendations/apply";
 const DISMISS: &str = "/api/marketplace/account/recommendations/dismiss";
 const PUBLISH: &str = "/api/marketplace/account/recommendations/{id}/publish";
-const RESOLVE: &str = "/api/marketplace/account/economics/resolve";
 const SET_COST: &str = "/api/marketplace/account/economics/overrides/set";
 const CLEAR_COST: &str = "/api/marketplace/account/economics/overrides/clear";
 const CLEAR_COSTS: &str = "/api/marketplace/account/economics/overrides/clear-all";
@@ -164,8 +163,6 @@ pub static CONTEXT: Context = Context {
             change(APPLY, TOLD),
             change(DISMISS, TOLD),
             change(PUBLISH, TOLD),
-            // It only reads, although it is asked for with a body.
-            rule(Method::POST, RESOLVE, VIEW, SILENT, Waits::None),
             change(SET_COST, SILENT),
             change(CLEAR_COST, SILENT),
             change(CLEAR_COSTS, SILENT),
@@ -208,7 +205,7 @@ pub static CONTEXT: Context = Context {
             "pricing-seller-market-evidence-projection": "channels" "v1", "identity" "v1";
         },
     },
-    reads: &[CATALOG, MARKETPLACE, TERMS, CHANNELS],
+    reads: &[CATALOG, MARKETPLACE, TERMS],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -218,7 +215,6 @@ struct Routes {
     catalog: Pool,
     marketplace: Pool,
     terms: Pool,
-    channels: Pool,
 }
 
 impl Routes {
@@ -228,7 +224,6 @@ impl Routes {
             catalog: hosted.database(CATALOG),
             marketplace: hosted.database(MARKETPLACE),
             terms: hosted.database(TERMS),
-            channels: hosted.database(CHANNELS),
         }
     }
 }
@@ -332,13 +327,6 @@ impl Routes {
             APPLY => requests::apply(db, maker, body).await,
             DISMISS => requests::dismiss(db, maker, body).await,
             PUBLISH => requests::publish(db, maker, call.params.get("id"), body).await,
-            RESOLVE => {
-                // It only reads.
-                room::changes_only_databases();
-                let terms = &self.terms;
-                let economics = Economics { db, terms };
-                resolving::resolve(economics, &self.channels, maker.account(), body).await
-            }
             SET_COST => overrides::make(db, maker, Set, body).await,
             CLEAR_COST => overrides::make(db, maker, Clear, body).await,
             CLEAR_COSTS => overrides::make(db, maker, ClearAll, body).await,
@@ -379,9 +367,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from(
-                [NAME, CATALOG, MARKETPLACE, TERMS, CHANNELS].map(|name| (name, pool.clone())),
-            ),
+            HashMap::from([NAME, CATALOG, MARKETPLACE, TERMS].map(|name| (name, pool.clone()))),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -423,9 +409,6 @@ mod tests {
             }
             CLEAR_COSTS => {
                 r#"{"scope":{"kind":"native-marketplace"},"currency":"usd","expectedVersion":0,"clearedAt":"2026-12-01T10:00:00Z"}"#
-            }
-            RESOLVE => {
-                r#"{"scope":{"kind":"channel-connection","connectionId":"chn_1"},"catalogItemId":"cat_1","inventoryItemId":"inv_1","marketUnitPrice":{"amount":"5.00","currency":"usd"},"quantity":1,"effectiveAt":"2026-12-01T10:00:00Z"}"#
             }
             SCOPE => r#"{"scope":{"kind":"all-listings"}}"#,
             POLICIES => r#"{"dryRunId":"run_1","name":"A"}"#,
@@ -496,7 +479,6 @@ mod tests {
         );
         let many: &'static str = many.leak();
         let costs = r#"{"error":{"code":"invalid-economics-override-request"}}"#.to_owned();
-        let sale = r#"{"error":{"code":"invalid-economics-request"}}"#.to_owned();
         let unsaid = r#"{"error":{"code":"validation_failed"}}"#.to_owned();
         let goals = |message: &str| {
             format!(
@@ -532,8 +514,6 @@ mod tests {
                 "null",
                 of("Cannot read properties of null (reading 'recommendedListAmount')"),
             ),
-            (RESOLVE, "", sale.clone()),
-            (RESOLVE, asking(SET_COST), sale),
             (SET_COST, "", costs.clone()),
             (CLEAR_COST, asking(SET_COST), costs.clone()),
             (CLEAR_COSTS, asking(CLEAR_COST), costs),

@@ -60,16 +60,15 @@ none at all.
 | `POST /account/recommendations/apply` | `requests.rs` |
 | `POST /account/recommendations/dismiss` | `requests.rs` |
 | `POST /account/recommendations/{id}/publish` | `requests.rs` |
-| `POST /account/economics/resolve` | `resolving.rs` |
 | `POST /account/economics/overrides/set` | `overrides.rs` |
 | `POST /account/economics/overrides/clear` | `overrides.rs` |
 | `POST /account/economics/overrides/clear-all` | `overrides.rs` |
 
-The host answers every route of Pricing. It relays the three
+The host relays the rest: `POST /account/economics/resolve`, which works something out. It also relays the three
 `/events`, which tell where a job stands as it goes on, unless it is told where streams are counted
 (`PLATFORM_CONTROL_DATABASE_URL`).
 
-A test reads the TypeScript routes and fails when one of them is not here.
+A test reads the TypeScript routes and fails when one of them is neither here nor named as relayed.
 `PLATFORM_API_NATIVE_EXCEPT` hands a single route back to the TypeScript.
 Marketplace and other contexts share the prefix, so a rule matches whole paths only.
 
@@ -161,7 +160,7 @@ For the changes its login needs besides:
    [closing a configuration](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md#database-access)
    needs in the database of the change.
 
-It also reads four databases of other contexts:
+It also reads three databases of other contexts:
 
 1. `DATABASE_URL_MARKETPLACE`, where its login needs `SELECT` on `marketplace_listing_pages`: the names
    of the listings in an activity are Marketplace's own. A change of a policy or of the halt also writes
@@ -171,8 +170,6 @@ It also reads four databases of other contexts:
    category is Catalog's own.
 3. `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages` and
    `platform_policy_documents`: what a seller is charged is Commercial Terms' own.
-4. `DATABASE_URL_CHANNELS`, where its login needs `SELECT` on `channel_connections`: which channel a
-   connection is to is Channels' own.
 
 ## What it refuses and what it keeps
 
@@ -255,14 +252,6 @@ It also reads four databases of other contexts:
     [host's](../../../../../../deployables/platform-api/native/README.md#streams). All streams of an account
     are counted together. After a `Last-Event-ID` above 2,147,483,647, which no event has, a stream waits until
     its job is over. The TypeScript cannot read the events then and ends the stream.
-29. `economics/resolve` needs `pricing.view` and stores nothing, although it is asked for with a body. A body
-    that says less, more or anything else than it may is 400 `invalid-economics-request`. A channel the
-    seller has no connection to is 404 `channel-connection-not-found`. What a channel charges nobody says, so
-    the Economics of a sale there are `unavailable`.
-30. `economics/resolve` at a time that is no day of the calendar, or before there was a policy, or of rows that
-    cannot be read, is 500. So is one with a connection's id of more than 128 characters, or with an id that has a
-    null character in it. A seller with too many sales for the host's room is left to the TypeScript API. The TypeScript answers 400 to some rows that cannot be read. When Commercial Terms
-    cannot be read, or has no terms of the seller, the Economics are `unavailable`.
 
 ## What a change does
 

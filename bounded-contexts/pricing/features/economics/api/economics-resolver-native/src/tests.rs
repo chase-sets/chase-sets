@@ -87,75 +87,6 @@ fn a_whole_number_is_whole_however_json_writes_it() {
     }
 }
 
-/// What a channel charges is not known, so there is no answer but what is known of the item itself.
-#[test]
-fn a_sale_on_a_channel_has_no_economics() {
-    let (page, answer) = recorded()
-        .find(|(_, answer)| answer[0]["resolution"]["kind"] == "resolved")
-        .unwrap();
-    let page: Page = serde_json::from_value(page).unwrap();
-    let place = Place::channel("chn_1", "ebay", "production");
-    let told = page.evidence.resolve_in(&place, &page.at, &page.requests);
-    let told = told[0].as_ref().unwrap().json();
-    assert_eq!(told["kind"], "unavailable");
-    assert_eq!(told["reason"], "provider-unavailable");
-    let channel = json!({ "kind": "channel-connection", "connectionId": "chn_1" });
-    assert_eq!(told["channel"], channel);
-    assert_eq!(told["diagnostics"]["hurdleReason"], "provider-unavailable");
-    let known = &answer[0]["resolution"]["economics"]["facts"];
-    let share = "costBasisShareOfMarketBps";
-    assert_eq!(
-        told["facts"][share]["sourceValue"],
-        known[share]["sourceValue"]
-    );
-    assert!(told["facts"]["platformFeeRelativeBps"].is_null());
-}
-
-#[test]
-fn a_request_is_looked_at_before_any_row_is_read() {
-    let sound = Request {
-        account_id: "acc_1".into(),
-        catalog_item_id: "cat_1".into(),
-        inventory_item_id: "inv_1".into(),
-        unit_price: "12.50".into(),
-        currency: "usd".into(),
-        quantity: 1,
-    };
-    assert!(sound.is_sound());
-    for unsound in [
-        Request {
-            catalog_item_id: " cat_1".into(),
-            ..sound.clone()
-        },
-        Request {
-            inventory_item_id: String::new(),
-            ..sound.clone()
-        },
-        Request {
-            unit_price: "12.5".into(),
-            ..sound.clone()
-        },
-        Request {
-            unit_price: "-1.00".into(),
-            ..sound.clone()
-        },
-        Request {
-            currency: "USD".into(),
-            ..sound.clone()
-        },
-        Request {
-            quantity: 0,
-            ..sound.clone()
-        },
-        Request {
-            quantity: 9_007_199_254_740_992,
-            ..sound.clone()
-        },
-    ] {
-        assert!(!unsound.is_sound(), "{unsound:?}");
-    }
-}
-
 /// FNV-1a, enough to notice a changed source.
 fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -175,7 +106,8 @@ fn from<'a>(source: &'a str, start: &str) -> &'a str {
     &source[source.find(start).unwrap_or_else(|| panic!("no {start}"))..]
 }
 
-/// What the TypeScript runs to resolve Economics, by length and hash. A change to any of these must be read against this port before its
+/// What the TypeScript runs to resolve Economics on the marketplace, by length
+/// and hash. A change to any of these must be read against this port before its
 /// pin moves. The override runner pins the values an override may take.
 #[test]
 fn the_incumbent_sources_are_the_ones_ported() {
@@ -217,16 +149,14 @@ fn the_incumbent_sources_are_the_ones_ported() {
             0xb777_dbba_7322_565b,
         ),
         (
-            "place",
-            include_str!("../../../domain/source-resolution.ts"),
-            2297,
-            0xa395_61e9_29f8_ac53,
-        ),
-        (
-            "providers of a channel",
-            include_str!("../../../domain/provider-registry.ts"),
-            2454,
-            0xf7c4_c04e_5356_26b1,
+            "scope",
+            between(
+                include_str!("../../../domain/source-resolution.ts"),
+                "export async function resolveSourceEconomics(",
+                "  const channel = await",
+            ),
+            712,
+            0xccd2_f85b_5562_d283,
         ),
         (
             "request",

@@ -6,17 +6,19 @@ use serde_json::{Value, json};
 
 use crate::{Refused, Result, fact::hash, instant::Instant};
 
+/// `economicsScopeKey` of the marketplace.
+const SCOPE_KEY: &str = "native-marketplace";
 const UNREADABLE: Refused = Refused("override-history");
 
-/// `economicsOverrideStreamId` of a seller's overrides at one place.
-pub(crate) fn stream_id(account_id: &str, scope_key: &str, currency: &str) -> String {
-    let key = json!({ "accountId": account_id, "scopeKey": scope_key, "currency": currency });
+/// `economicsOverrideStreamId` of a seller's marketplace overrides.
+pub(crate) fn stream_id(account_id: &str, currency: &str) -> String {
+    let key = json!({ "accountId": account_id, "scopeKey": SCOPE_KEY, "currency": currency });
     let hash = hash(&key);
     format!("pricing.economics-overrides-{}", &hash["sha256:".len()..])
 }
 
-/// `EconomicsOverridesState`: the facts a seller has replaced at one place, in one
-/// currency.
+/// `EconomicsOverridesState`: the facts a seller has replaced on the
+/// marketplace, in one currency.
 #[derive(Debug, Default)]
 pub(crate) struct Overrides {
     version: i64,
@@ -28,7 +30,6 @@ impl Overrides {
     /// by `at`.
     pub fn replay(
         account_id: &str,
-        scope_key: &str,
         currency: &str,
         history: &[(String, Value)],
         at: &Instant,
@@ -45,7 +46,7 @@ impl Overrides {
         for (kind, data) in due {
             if !readable(kind, data)
                 || data["accountId"] != account_id
-                || data["scopeKey"] != scope_key
+                || data["scopeKey"] != SCOPE_KEY
                 || data["currency"] != currency
             {
                 return Err(UNREADABLE);
