@@ -4,6 +4,9 @@ use crate::places::Places;
 use serde_json::json;
 use tokio::time::sleep;
 
+#[path = "second_turn_tests.rs"]
+mod second_turns;
+
 const KEYS: [&str; 3] = ["a:v1", "b:v1", "c:v1"];
 const NAMES: [&str; 3] = ["a", "b", "c"];
 /// Group a reads `one`, the others read `two`. Each has a context of its own.
@@ -38,7 +41,11 @@ fn scheduled(i: usize) -> Scheduled {
         }],
     });
     let template = Template::new(&group, status).unwrap();
-    Scheduled { group, template }
+    Scheduled {
+        group,
+        template,
+        share: None,
+    }
 }
 
 pub(super) fn active(position: i64) -> Stored {
@@ -101,10 +108,21 @@ struct World {
     took: Cell<Duration>,
     /// A group whose passes take longer than that.
     slow: Cell<Option<(usize, Duration)>>,
-    running: Cell<bool>,
+    /// What each group needs beside another. Without, one at a time has its turn.
+    shares: RefCell<[Option<Share>; 3]>,
+    running: RefCell<Vec<usize>>,
     log: RefCell<Vec<String>>,
     events: RefCell<Vec<Event>>,
     places: Places,
+}
+
+/// A pass or step of a group, until it is dropped.
+struct Works<'a>(&'a World, usize);
+
+impl Drop for Works<'_> {
+    fn drop(&mut self) {
+        self.0.running.borrow_mut().retain(|i| *i != self.1);
+    }
 }
 
 impl World {
@@ -134,7 +152,8 @@ impl World {
             steps: RefCell::default(),
             took: Cell::new(Duration::from_millis(10)),
             slow: Cell::new(None),
-            running: Cell::new(false),
+            shares: RefCell::default(),
+            running: RefCell::default(),
             log: RefCell::default(),
             events: RefCell::default(),
             places: Places::default(),
@@ -147,6 +166,26 @@ impl World {
 
     fn noted(&self) -> Vec<String> {
         self.log.take()
+    }
+
+    fn begins(&self, i: usize, what: &str) -> Works<'_> {
+        let shares = self.shares.borrow();
+        let mut running = self.running.borrow_mut();
+        match running.as_slice() {
+            [] => self.note(format!("{what} {}", NAMES[i])),
+            [other] => {
+                let pair = [&shares[i], &shares[*other]];
+                let [Some(ours), Some(theirs)] = pair else {
+                    panic!("two passes at once");
+                };
+                assert!(ours.beside(theirs), "{ours:?} beside {theirs:?}");
+                assert_eq!(what, "run", "only a pass runs beside another");
+                self.note(format!("run {} beside {}", NAMES[i], NAMES[*other]));
+            }
+            others => panic!("{} beside {others:?}", NAMES[i]),
+        }
+        running.push(i);
+        Works(self, i)
     }
 
     fn count(&self, line: &str) -> usize {
@@ -362,11 +401,10 @@ impl Store for World {
 
 impl Host for World {
     async fn run(&self, i: usize) -> RunReply {
-        assert!(!self.running.replace(true), "two passes at once");
-        self.note(format!("run {}", NAMES[i]));
+        let works = self.begins(i, "run");
         let slow = self.slow.get().filter(|(group, _)| *group == i);
         sleep(slow.map_or(self.took.get(), |(_, takes)| takes)).await;
-        self.running.set(false);
+        drop(works);
         let mut runs = self.runs.borrow_mut();
         match runs.iter().position(|(group, _)| *group == i) {
             Some(at) => runs.remove(at).1,
@@ -378,10 +416,9 @@ impl Host for World {
     }
 
     async fn recover(&self, i: usize) -> StepReply {
-        assert!(!self.running.replace(true), "two passes at once");
-        self.note(format!("step {}", NAMES[i]));
+        let works = self.begins(i, "step");
         sleep(self.took.get()).await;
-        self.running.set(false);
+        drop(works);
         let mut steps = self.steps.borrow_mut();
         let at = steps.iter().position(|(group, _)| *group == i);
         match at.map(|at| steps.remove(at).1).unwrap_or(Step::Failed) {
@@ -427,6 +464,9 @@ async fn during(world: &World, script: impl AsyncFnOnce(&[Gate])) {
     let mut groups: Vec<Scheduled> = (0..3).map(scheduled).collect();
     if world.awaiting.get() {
         groups[1].group.awaits = &[KEYS[2]];
+    }
+    for (group, share) in groups.iter_mut().zip(world.shares.borrow().iter()) {
+        group.share.clone_from(share);
     }
     let gates: Vec<Gate> = (0..3).map(|_| Gate::default()).collect();
     let stop = Notify::new();
@@ -676,7 +716,8 @@ async fn an_event_to_handle_that_comes_before_a_move_has_its_turn_without_it() {
 async fn an_event_to_handle_that_comes_during_a_move_has_its_turn_right_after() {
     let world = World::new();
     during(&world, async |_| {
-        seconds(5).await;
+        // The looks are at whole seconds.
+        sleep(Duration::from_millis(5_500)).await;
         world.noted();
         world.moving.set(Duration::from_millis(1_400));
         world.append_a("other", "two");

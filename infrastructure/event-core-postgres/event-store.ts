@@ -261,6 +261,8 @@ const EVENT_COLUMNS = [
   "parent_span_id",
   "trace_state",
 ].join(", ");
+// A payload that is not selected is never read from storage, so its size costs neither side anything.
+const EVENT_COLUMNS_WITHOUT_PAYLOAD = EVENT_COLUMNS.replace("payload,", "'{}'::jsonb AS payload,");
 
 export function createPostgresEventStore(config: PostgresEventStoreConfig): PostgresEventStore {
   const pool = config.pool;
@@ -847,7 +849,7 @@ function buildReadAllSql(eventsTable: string, input: ReadAllInput | undefined): 
   }
 
   return `
-    SELECT ${EVENT_COLUMNS}
+    SELECT ${input?.omitPayloads ? EVENT_COLUMNS_WITHOUT_PAYLOAD : EVENT_COLUMNS}
     FROM ${eventsTable} AS events
     WHERE ${predicates.join("\n      AND ")}
     ORDER BY events.global_position ASC

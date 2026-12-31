@@ -253,6 +253,23 @@ describe("shared in-memory event store", () => {
     );
   });
 
+  it("returns the same events with empty payloads for a readAll that asks for none", async () => {
+    const { eventStore } = createInMemoryEventStore();
+
+    await eventStore.appendToStream({
+      streamId: "test.payloads",
+      expectedVersion: "no_stream",
+      context,
+      events: [event("test.first"), event("test.second")],
+    });
+
+    const full = await eventStore.readAll({ limit: 10 });
+    expect(full.map((stored) => stored.payload)).toEqual([{ value: "test.first" }, { value: "test.second" }]);
+    await expect(eventStore.readAll({ limit: 10, omitPayloads: true })).resolves.toEqual(
+      full.map((stored) => ({ ...stored, payload: {} })),
+    );
+  });
+
   it.each(["", "007", "-1", "1.0", "not-a-position"])(
     "refuses malformed readAll horizon %j before scanning any event",
     async (malformedHorizon) => {

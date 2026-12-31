@@ -655,6 +655,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
           ownerId: config.workerId,
           controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
           pollIntervalMs: config.pollIntervalMs,
+          turns: config.nativeTurns,
         },
       }
     : {}),
@@ -1395,7 +1396,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
       : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
     // Likewise: this worker polls the host's groups itself.
     nativeScheduler: nativeSchedule
-      ? { mode: "native" }
+      ? { mode: "native", turns: config.nativeTurns }
       : { mode: "off", ...(config.nativeScheduler === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
