@@ -265,6 +265,10 @@ compares both with the TypeScript text they follow.
 6. What cannot be kept is 409. Its code is `checkout_reservation_unavailable` where too few are free, and
    `validation_failed` for anything else. Many buyers may want one item at once: each waits for the one
    before, for 5 seconds at most.
+7. The TypeScript API cancels a checkout and asks for the release over HTTP. Checkout's native route calls
+   `for_checkout.rs` instead, which is the same work, for the same callers, with the same attempt and
+   answers, over Inventory's own database access. It does so even where the environment does not name
+   `inventory`, or hands that route back to TypeScript.
 
 ## What becomes of what came back
 

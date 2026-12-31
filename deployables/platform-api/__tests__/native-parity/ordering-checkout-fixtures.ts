@@ -86,7 +86,7 @@ export const buyer = {
   email: "quietwater@example.test",
 } as const;
 
-const origin = {
+export const origin = {
   name: "Seller Shipping",
   company: "Chase Sets",
   line1: "1 Warehouse Way",
@@ -98,7 +98,7 @@ const origin = {
   phone: "5125550100",
   email: "shipping@example.test",
 } as const;
-const measure = {
+export const measure = {
   selectedOptions: [],
   measureVersion: "parity-card-v1",
   unitLengthInches: 3.5,
