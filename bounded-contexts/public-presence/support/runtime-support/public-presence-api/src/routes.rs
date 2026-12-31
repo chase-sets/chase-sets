@@ -3,17 +3,17 @@
 use crate::{
     NAME,
     addresses::Addresses,
-    admission, campaign, cohort,
+    admission, campaign, cohort, joining,
     policy_values::{self, Commercial, Operations, Owners, Settlement},
-    promo,
+    promo, referral,
     signup::Maker,
     standing,
     waitlist::{self, Count},
     waves::{self, Refusal},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits, coerce, rows,
+    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter, Limits,
+    Mount, Projection, Refusals, Rule, Subscription, Waits, coerce, rows,
 };
 use chase_sets_event_store::{Pool, now};
 use chase_sets_projection_runner::js;
@@ -21,6 +21,7 @@ use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+const JOIN: &str = "/api/public-presence/waitlist";
 const COUNT: &str = "/api/public-presence/waitlist/count";
 const STANDING: &str = "/api/public-presence/waitlist/{signupId}/referral-summary";
 const COHORT: &str = "/api/public-presence/waitlist/{signupId}/cohort-quality";
@@ -31,10 +32,22 @@ const METRICS: &str = "/api/public-presence/admin/waitlist/metrics";
 const EXPORT: &str = "/api/public-presence/admin/waitlist/export";
 const CAMPAIGN: &str = "/api/public-presence/admin/waitlist/campaign-analytics";
 const ADMIT: &str = "/api/public-presence/admin/waitlist/waves/{waveNumber}/admit";
+const LINK: &str = "/api/public-presence/admin/waitlist/referral-link/provision";
 const MESSAGES: &str = "/api/public-presence/admin/promo-bar-messages";
 const MESSAGE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}";
 const ACTIVATE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}/activate";
 const DEACTIVATE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}/deactivate";
+
+/// How often one address may sign somebody up, unless a policy says otherwise: `RATE_LIMIT_MAX` in
+/// `RATE_LIMIT_WINDOW_MS`.
+pub const JOINING: (&str, Limit) = (
+    "public-presence.waitlist.submit",
+    Limit {
+        max: 20,
+        window_ms: 600_000,
+        disabled: false,
+    },
+);
 
 pub const TOO_MANY: &str = "Too many waitlist requests. Try again in a few minutes.";
 
@@ -77,6 +90,9 @@ const fn change(method: Method, path: &'static str) -> Rule {
     of_staff(method, path, VIEW, Waits::None)
 }
 
+/// Who may have a link made.
+static MAKES: Rule = change(Method::POST, LINK);
+
 pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
@@ -98,7 +114,8 @@ pub static CONTEXT: Context = Context {
             change(Method::DELETE, MESSAGE),
             change(Method::POST, ACTIVATE),
             change(Method::POST, DEACTIVATE),
-            // These two are decided by the events of a signup, and wait for nothing either.
+            // These are decided by the events of a signup, and wait for nothing either.
+            open(Method::POST, JOIN, Waits::None),
             open(Method::POST, COHORT, Waits::None),
             of_staff(
                 Method::POST,
@@ -106,6 +123,8 @@ pub static CONTEXT: Context = Context {
                 Access::Permission("public-presence.manage"),
                 Waits::None,
             ),
+            // It refuses for itself, since each of its answers says that nobody keeps it.
+            of_staff(Method::POST, LINK, Access::Optional, Waits::None),
         ],
         relayed: &[],
         projections: PROJECTIONS,
@@ -162,6 +181,8 @@ struct Routes {
     db: Pool,
     owners: Owners,
     count: Count,
+    limits: Arc<Limits>,
+    joining: Limiter,
     /// Who asks where a signup stands, and who tells what one sells.
     asking: Addresses,
     telling: Addresses,
@@ -177,6 +198,8 @@ impl Routes {
                 operations: Operations(hosted.database("platform-operations")),
             },
             count: Count::default(),
+            limits: hosted.limits.clone(),
+            joining: Limiter::new(JOINING.0, JOINING.1),
             asking: Addresses::default(),
             telling: Addresses::default(),
         }
@@ -193,6 +216,7 @@ impl Routes {
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.db;
         match rule.path {
+            LINK => Ok(referral::unkept(self.link(call).await)),
             _ if matches!(rule.waits, Waits::None) => self.change(rule, call).await,
             COUNT => self.count.read(db).await,
             STANDING => {
@@ -216,12 +240,28 @@ impl Routes {
         }
     }
 
+    async fn link(&self, call: Call) -> Answer {
+        if let Some(refused) = MAKES.refuse(call.caller.as_ref()) {
+            return refused;
+        }
+        let proof = call.header("x-chase-sets-csrf");
+        let maker = Maker::new(call.caller.as_ref(), call.commits);
+        referral::provision(&self.db, proof.as_deref(), call.body, &maker).await
+    }
+
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, id) = (&self.db, call.params.get("messageId"));
         match (&rule.method, rule.path) {
             (&Method::DELETE, MESSAGE) => return promo::delete(db, id).await,
             (_, ACTIVATE) => return promo::show(db, id, true).await,
             (_, DEACTIVATE) => return promo::show(db, id, false).await,
+            (_, JOIN) => {
+                let address = call.address();
+                let over = self.joining.limited(&self.limits, &address).await;
+                if over.is_some() {
+                    return Ok(too_many());
+                }
+            }
             (_, COHORT) if self.telling.is_over(&call.address()) => return Ok(too_many()),
             // Whom or what a path names comes before what is said of it.
             (_, COHORT) if !standing::is_id(call.params.get("signupId")) => {
@@ -239,7 +279,7 @@ impl Routes {
         let body = match rule.path {
             // The first wave needs no report, so a request without a body is whole.
             ADMIT if js::trim(&String::from_utf8_lossy(&body)).is_empty() => json!({}),
-            COHORT | ADMIT => match coerce::parse(&body).filter(Value::is_object) {
+            JOIN | COHORT | ADMIT => match coerce::parse(&body).filter(Value::is_object) {
                 Some(body) => body,
                 None => return Ok(cohort::refused(standing::NO_ID)),
             },
@@ -247,6 +287,7 @@ impl Routes {
         };
         let maker = Maker::new(call.caller.as_ref(), call.commits);
         match (&rule.method, rule.path) {
+            (_, JOIN) => joining::join(db, &body, &maker).await,
             (_, COHORT) => cohort::tell(db, call.params.get("signupId"), &body, &maker).await,
             (_, ADMIT) => admission::admit(db, call.params.get("waveNumber"), &body, &maker).await,
             (&Method::POST, MESSAGES) => promo::create(db, &body).await,
@@ -336,10 +377,80 @@ mod tests {
             let path = rule.path.replace("{signupId}", "wls_1");
             let path = path.replace("{messageId}", "pbm_1");
             let path = path.replace("{waveNumber}", "1");
-            let call = saying(rule, &path, "", r#"{ "title": "a" }"#);
+            let call = saying(rule, &path, "", r#"{ "title": "a", "email": "a@b.c" }"#);
             let told = handlers().answer(rule, call).await;
+            if rule.path == LINK {
+                // This one tells nobody why it failed.
+                assert_eq!(told.unwrap().status, StatusCode::FORBIDDEN);
+                continue;
+            }
             assert!(told.is_err(), "{path}");
             assert_ne!(told, Err(unhandled()), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_link_is_refused_in_order_and_no_answer_is_kept() {
+        let rule = rule(LINK);
+        let asked = r#"{ "signupId": "wls_1",
+            "tuple": { "utm_source": "creator", "utm_medium": "a", "utm_campaign": "b" } }"#;
+        for (may, proof, body, status, code) in [
+            (None, "1", asked, 401, "authentication_required"),
+            (Some(&[][..]), "1", asked, 403, "authorization_forbidden"),
+            (
+                Some(&["public-presence.manage"][..]),
+                "1",
+                asked,
+                403,
+                "authorization_forbidden",
+            ),
+            (
+                Some(&["public-presence.view"][..]),
+                "",
+                "{",
+                403,
+                "csrf_required",
+            ),
+            (
+                Some(&["public-presence.view"][..]),
+                "true",
+                asked,
+                403,
+                "csrf_required",
+            ),
+            (
+                Some(&["public-presence.view"][..]),
+                "1",
+                "{",
+                400,
+                "referral_link_provisioning_failed",
+            ),
+            (
+                Some(&["public-presence.view"][..]),
+                "1",
+                asked,
+                400,
+                "referral_link_provisioning_failed",
+            ),
+        ] {
+            let mut call = saying(rule, LINK, "", body);
+            match may {
+                Some(may) => call.caller.as_mut().unwrap().permissions = may.to_vec(),
+                None => call.caller = None,
+            }
+            if !proof.is_empty() {
+                let proof = HeaderValue::from_static(proof);
+                call.headers.insert("x-chase-sets-csrf", proof);
+            }
+            let told = handlers().answer(rule, call).await.unwrap();
+            assert_eq!(told.status, status, "{code}");
+            assert_eq!(told.body["error"]["code"], code);
+            let named = told
+                .headers
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.to_str().unwrap()));
+            let wanted = [("cache-control", "no-store"), ("pragma", "no-cache")];
+            assert!(named.eq(wanted), "{code}");
         }
     }
 
@@ -441,6 +552,45 @@ mod tests {
             let refused = handlers().answer(rule, call).await.unwrap();
             assert_eq!(refused.status, status, "{path}");
         }
+    }
+
+    /// What a machine fills in and an address that is none are told before the database is asked, and the
+    /// requests of one address are counted before their bodies are read.
+    #[tokio::test]
+    async fn an_address_signs_somebody_up_twenty_times() {
+        let handlers = handlers();
+        let rule = rule(JOIN);
+        let ask = async |address: &'static str, body: &'static str| {
+            let mut call = saying(rule, JOIN, "", body);
+            let address = HeaderValue::from_static(address);
+            call.headers.insert("x-forwarded-for", address);
+            let told = handlers.clone().answer(rule, call).await.unwrap();
+            (told.status.as_u16(), told.body["error"].clone())
+        };
+        let refused = |code: &str, message: &str| json!({ "code": code, "message": message });
+        let none = refused("validation_failed", standing::NO_ID);
+        let said = [
+            ("", none.clone()),
+            ("[]", none.clone()),
+            (r#"{ "email": { "toString": 1 } }"#, none.clone()),
+            (
+                r#"{ "website": "a", "email": { "toString": 1 } }"#,
+                refused("spam_rejected", standing::NO_ID),
+            ),
+            (
+                r#"{ "website": " " }"#,
+                refused("validation_failed", joining::NO_EMAIL),
+            ),
+        ];
+        for (body, wanted) in said.iter().cycle().take(20) {
+            assert_eq!(
+                ask("192.0.2.1, 10.0.0.1", body).await,
+                (400, wanted.clone())
+            );
+        }
+        let over = refused("rate_limited", TOO_MANY);
+        assert_eq!(ask("192.0.2.1", "{").await, (429, over));
+        assert_eq!(ask("192.0.2.2", "{").await, (400, none));
     }
 
     /// An id that cannot be one counts too, and asking does not count as telling.
