@@ -103,8 +103,8 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
 2. A change is an attempt like any other of the cart (rules 2 to 6 below). Its key is the attempt's, and what is hashed
    are all the arguments but the key and the sentence that confirms them. An attempt with other details, a
    cart that kept changing and a line that is refused are told in words, not by a status.
-3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, the caller is told why,
-   and the other goes on (rule 1 below). The events carry no trace, as in the TypeScript.
+3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, neither
+   is stored and the caller is told why (rule 1 below). The events carry no trace, as in the TypeScript.
 4. `dryRun` is refused, as in the TypeScript.
 
 ## What a change stores

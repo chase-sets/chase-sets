@@ -324,7 +324,7 @@ export async function itemsRead(bench: Bench) {
     }
   }
   for (const [name, slug] of [
-    ["encoded", encodeURIComponent(pikachu).replace("s", "%73")],
+    ["encoded", encodeURIComponent(pikachu).replaceAll("s", "%73")],
     ["with a slash that is encoded", "a%2Fb"],
     ["with spaces", ` ${pikachu} `],
     ["with a query", `${pikachu}?a=b`],
