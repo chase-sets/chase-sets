@@ -263,6 +263,16 @@ export async function pricesChanged(bench: Bench) {
       post(bench, dear, "price", costs(amount)),
       done(dear, n + 2, status),
     );
+  await storing(bench, "prices below the fee", 0, async () => {
+    for (const [where, amount] of [
+      [dear, "0.99"],
+      [await listed(bench, [onSale]), "0.01"],
+    ] as const)
+      for (const door of ["front", "back"] as const) {
+        const name = `a price of ${amount}, ${door}`;
+        await refused(bench, name, "listing_price_below_fee", post(bench, where, "price", costs(amount)), { door });
+      }
+  });
   await bench.sync();
 }
 
@@ -534,8 +544,9 @@ export async function listingsDecidedOn(bench: Bench) {
     const opening = await both(one, lost);
     const ask = post(bench, one, "pause", named());
     await storing(bench, `a pause before ${lost}`, 0, async () => {
-      await compare.same(`a pause before ${lost}`, 500, ask, { door: here });
-      await compare.same(`a price before ${lost}`, 500, post(bench, one, "price", costs("5")), { door: there });
+      await refused(bench, `a pause before ${lost}`, "listing_changed", ask, { status: 409, door: here });
+      const price = post(bench, one, "price", costs("5"));
+      await refused(bench, `a price before ${lost}`, "listing_changed", price, { status: 409, door: there });
     });
     await align(bench);
     for (const open of opening) await open();
@@ -616,7 +627,7 @@ export async function listingsHeldUp(bench: Bench) {
     const isNumber = step === "certification-number";
     const [told, change] = isNumber ? [[], slab] : [[onSale], {}];
     const [one, other] = [await listed(bench, told, change), await listed(bench, told, change)];
-    const [status, count] = isNumber ? [200, 2] : [500, 1];
+    const [status, count] = isNumber ? [200, 2] : [409, 1];
     const ask = post(bench, one, step, good[step]());
     const beside = appending(bench, one, told.length + 1, refreshed);
     await behind(bench, `${step} behind somebody else`, beside, status, count, ask);
@@ -708,14 +719,14 @@ export async function listingRaces(bench: Bench) {
     );
     bench.compare.note("one price", new Set(answers.map(({ text }) => text)).size === 1 ? null : "is told as many");
     const prices = (n: number) => post(bench, one, "price", costs(`${100 + n}`));
-    await crowd("many prices", [200, 500], prices, (count) => count);
+    await crowd("many prices", [200, 409], prices, (count) => count);
     const pauses = () => post(bench, one, "pause", named());
-    await crowd("many pauses", [200, 500], pauses, () => 1);
+    await crowd("many pauses", [200, 409], pauses, () => 1);
     const ends = () => post(bench, one, "withdraw", named());
-    await crowd("many ends", [200, 400, 500], ends, (count) => count);
+    await crowd("many ends", [200, 400, 409], ends, (count) => count);
     const mine = await listed(bench, [], slab);
     const numbers = (n: number) => post(bench, mine, "certification-number", numbered(`${n}`));
-    await crowd("many numbers", [200, 500], numbers, (count) => count);
+    await crowd("many numbers", [200, 409], numbers, (count) => count);
   }
   await strikes.gaps(bench, 1);
   await bench.sync();

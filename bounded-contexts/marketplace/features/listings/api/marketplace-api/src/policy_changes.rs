@@ -8,7 +8,7 @@
 use crate::{
     attempts::{Attempt, Done, OFFER_POLICY, is_name},
     batches::sha256,
-    changes::{Maker, Stop, event, odd, sent},
+    changes::{Maker, Stop, event, odd, sent, too_large},
     offer::{self, MOST_EVENTS, Offers, Standing, standing},
     offer_changes::{earlier, history, incomplete, suits},
     offer_policies::{self, Policy, is_identity},
@@ -39,6 +39,8 @@ use std::{
     slice,
 };
 
+pub const TOO_MANY: &str =
+    "That's too many offers to choose at once, so nothing was changed. Choose fewer and try again.";
 /// `loadBuyerOfferMarketPrices`
 const PRICES: &str = "SELECT estimate.catalog_catalog_item_id AS catalog_item_id, estimate.product_id, \
     estimate.estimate_version::text AS estimate_version, estimate.amount::text AS amount, \
@@ -266,7 +268,12 @@ async fn commanded(
         version: after,
         ..Done::default()
     };
-    attempt.commit(db, maker, &change, done).await
+    let made = attempt.commit(db, maker, &change, done).await;
+    // An event says every offer that is chosen, with all that is known of it.
+    made.map_err(|stop| match stop == too_large() {
+        true => Stop::told(StatusCode::BAD_REQUEST, "validation_failed", TOO_MANY),
+        false => stop,
+    })
 }
 
 /// What an event says beside who asked for it.

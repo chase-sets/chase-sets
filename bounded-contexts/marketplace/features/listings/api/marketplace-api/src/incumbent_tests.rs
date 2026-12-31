@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches, commands,
     consent, drafts, evidence_policy, gate, listing, listing_changes, listing_reports, listings,
-    offer_acceptance, offer_changes, offers, previews, public, reports, reviews, routes,
-    seller_settings, time_away, unlisted, unlisted_changes,
+    offer_acceptance, offer_changes, offers, policy_changes, previews, public, reports, reviews,
+    routes, seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -376,7 +376,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function classifyListingFailure(",
             "\n}\n",
-            0x1e96_754d_8769_96ed,
+            0x65cd_f402_a461_4b2c,
         ),
         (
             RUNTIME,
@@ -858,14 +858,14 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_FACTS,
             "const id =",
             "\nconst codec =",
-            0x2c62_64c2_0857_65ed,
+            0x370b_68ae_4ee6_61d6,
         ),
         (OFFER_EVIDENCE, "const text =", "", 0x02c3_17f0_6467_ec45),
         (
             OFFER_POLICY_ROUTES,
             "  app.use(\"*\"",
             "\n  app.post(",
-            0xc631_a8b0_5f2d_2ea1,
+            0x4cf9_553e_af5c_d18b,
         ),
         (
             OFFER_PAYMENT_ROUTES,
@@ -1622,43 +1622,43 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "  app.post(\"/listing-availability/disable\", async (c) => {",
             "\n  });\n",
-            0xf096_2a00_022e_4f68,
+            0x1a86_177d_8065_2d37,
         ),
         (
             ROUTES,
             "  app.post(\"/listing-availability/enable\", async (c) => {",
             "\n  });\n",
-            0x8aff_820e_f487_7e09,
+            0x32c7_cccc_d3f6_e520,
         ),
         (
             ROUTES,
             "  app.post(\"/order-capacity\", async (c) => {",
             "\n  });\n",
-            0x5618_10a2_f9db_41a6,
+            0x9f6c_f71d_b91f_8c25,
         ),
         (
             ROUTES,
             "  app.delete(\"/order-capacity\", async (c) => {",
             "\n  });\n",
-            0x7d6a_0878_eb6f_39bf,
+            0xc02b_d3fd_e0c7_1456,
         ),
         (
             ROUTES,
             "  app.post(\"/listing-availability/away-window\", async (c) => {",
             "\n  });\n",
-            0xc46a_453b_84e0_4bcc,
+            0x4067_b851_ba77_c597,
         ),
         (
             ROUTES,
             "  app.delete(\"/listing-availability/away-window\", async (c) => {",
             "\n  });\n",
-            0x0046_57d0_0ab7_bbf3,
+            0x2373_136d_4bc5_60c2,
         ),
         (
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0x823d_8b42_de77_189a,
+            0xa0db_026a_4051_b250,
         ),
         (
             RUNTIME,
@@ -1808,7 +1808,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "  app.post(\"/listings/preview\", ",
             "\n  });\n",
-            0x6ec8_f69c_5106_e611,
+            0xe4a9_9d1c_12d3_403f,
         ),
         (
             ROUTES,
@@ -1826,7 +1826,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "  app.post(\"/terms/public-standard/listing-preview\", ",
             "\n  });\n",
-            0x7a22_2186_2ae1_e855,
+            0x3dec_363f_fd18_aea3,
         ),
         (
             RUNTIME,
@@ -1862,7 +1862,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function normalizeAnonymousListingDraftRow(",
             "\nexport function createMarketplaceListingRuntime(",
-            0x8793_239f_53ac_6aa0,
+            0x3827_c713_09fb_d8b3,
         ),
         (
             RUNTIME,
@@ -1965,7 +1965,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_ROUTES,
             "const offerRefusals = [",
             "\nfunction parseVersionSelection(",
-            0x7f3e_97be_dc98_f6eb,
+            0x0012_511f_5f51_862b,
         ),
         (
             OFFER_ERRORS,
@@ -1977,7 +1977,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_DOMAIN,
             "function normalizeShippingDestination(",
             "\n}\n",
-            0x6e88_fc95_1548_cc86,
+            0xb990_1998_ba68_b5d3,
         ),
         (
             OFFER_ROUTES,
@@ -2025,7 +2025,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "export class MarketplaceOfferLifecycleError",
             "\nexport type MarketplaceOfferAcceptanceResult",
-            0xe264_5c98_5922_56b7,
+            0x4581_de00_1b1b_bd5f,
         ),
         (
             OFFER_RUNTIME,
@@ -2043,7 +2043,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "    submitOffer: async (",
             "\n    previewOfferAcceptanceTerms: async (",
-            0x99c1_077b_fe8c_f929,
+            0x0ab9_98b8_ebd0_ba1f,
         ),
         (
             OFFER_RESULTS,
@@ -2074,7 +2074,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_DOMAIN,
             "function assert(",
             "\nexport type MarketplaceOfferState",
-            0x7d30_dfb1_8d36_9574,
+            0x99be_03b4_d91b_85fc,
         ),
         (
             OFFER_DOMAIN,
@@ -2086,7 +2086,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_DOMAIN,
             "    case \"SubmitOffer\":",
             "\n    case \"AcceptOffer\":",
-            0xb2e1_a238_6a5a_8917,
+            0x3c42_62f4_bfc8_a6b1,
         ),
         (
             OFFER_DOMAIN,
@@ -2256,7 +2256,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_POLICIES,
             "  async function execute(",
             "\n  return {\n",
-            0x3640_7b40_f5b7_5b8c,
+            0x2c93_e451_730b_bfcf,
         ),
         (
             OFFER_POLICY_CONTRACTS,
@@ -2378,31 +2378,31 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/listings/:id/price\", async (c) => {",
             "\n  });\n",
-            0x0c2b_3a6a_4765_284a,
+            0xc2d7_57af_5c01_d805,
         ),
         (
             ROUTES,
             "app.post(\"/listings/:id/purchase-limits\", async (c) => {",
             "\n  });\n",
-            0x854e_7e0b_e9b4_afc8,
+            0x5d02_bac2_724b_595b,
         ),
         (
             ROUTES,
             "app.post(\"/listings/:id/photos/reorder\", async (c) => {",
             "\n  });\n",
-            0xb326_d9d5_f6b2_2a60,
+            0x47c3_a767_467c_5b37,
         ),
         (
             ROUTES,
             "app.post(\"/listings/:id/photos/:photoId/classify\", async (c) => {",
             "\n  });\n",
-            0xb145_8c1b_90b8_e423,
+            0xcc16_897e_4a0b_1304,
         ),
         (
             ROUTES,
             "app.delete(\"/listings/:id/photos/:photoId\", async (c) => {",
             "\n  });\n",
-            0x6994_db5d_8866_9f38,
+            0x7ea9_2ebb_418b_444f,
         ),
         (
             ROUTES,
@@ -2462,19 +2462,19 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/listings/:id/certification-number\", async (c) => {",
             "\n  });\n",
-            0x2ad7_da5e_1970_a048,
+            0x9d5f_ff88_5f92_66db,
         ),
         (
             ROUTES,
             "app.post(\"/listings/:id/pause\", async (c) => {",
             "\n  });\n",
-            0x346a_5a38_ae10_937d,
+            0x344b_6b5d_85f0_f2dc,
         ),
         (
             ROUTES,
             "app.post(\"/listings/:id/withdraw\", async (c) => {",
             "\n  });\n",
-            0x52fb_24e4_64f6_8698,
+            0xf63c_aa56_6299_d6cb,
         ),
         (
             ROUTES,
@@ -2636,19 +2636,19 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/listings/:id/quantity-cap\", async (c) => {",
             "\n  });\n",
-            0xac5a_6f3e_77c8_0efd,
+            0x3484_3791_6d39_b7d2,
         ),
         (
             ROUTES,
             "app.post(\"/listings/:id/publish\", async (c) => {",
             "\n  });\n",
-            0x5609_8637_5a84_b893,
+            0x8d6d_5afa_93d5_b22a,
         ),
         (
             RUNTIME,
             "  async function commitCapacityBoundListingCommand(",
             "\n  }\n",
-            0x7450_ab8a_c296_21db,
+            0x5dac_79af_4930_2855,
         ),
         (
             RUNTIME,
@@ -2702,7 +2702,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"UpdateListingQuantityCap\": {",
             "\n    case ",
-            0x7242_27a5_0658_7f95,
+            0xc5d6_9b9f_a0c3_60bc,
         ),
         (
             DOMAIN,
@@ -2817,7 +2817,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "  app.post(\"/listings\", async (c) => {",
             "\n  });\n",
-            0x685a_5342_f6ff_8a27,
+            0xb466_6f50_04d8_d06f,
         ),
         (
             ROUTES,
@@ -2979,7 +2979,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x925f_dabe_04dc_81d9,
+            0x4525_29e3_c03f_5e88,
         ),
         (
             DOMAIN,
@@ -3555,6 +3555,17 @@ fn an_order_without_a_place_is_refused_in_the_same_words() {
     }
     let words = "\"We can't accept offers right now. Try again in a few minutes.\"";
     assert_eq!(WORDS.matches(words).count(), 1);
+}
+
+/// What is told of an offer below its fee, and of more offers under a policy than one event can say.
+#[test]
+fn an_offer_is_refused_in_the_same_words() {
+    let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
+    for told in [offer_acceptance::BELOW_FEE, policy_changes::TOO_MANY] {
+        assert_eq!(words.matches(&format!("\"{told}\"")).count(), 1, "{told}");
+    }
+    let most = format!("MAX_OFFER_TEXT_LENGTH = {};", offer_changes::MOST_TEXT);
+    assert_eq!(OFFER_DOMAIN.matches(&most).count(), 1);
 }
 
 /// What a seller's settings and the changes of a listing are refused with, by the names of the TypeScript.

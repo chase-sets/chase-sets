@@ -458,38 +458,63 @@ export async function settingsBroken(bench: Bench) {
   await compare.same("a limit with nothing wrong", 200, ask);
 
   const store = (side: Side) => createPostgresEventStore({ pool: databases.on(side, context) });
-  const head = async (side: Side) => {
-    const sql = "SELECT current_version::int AS version FROM event_store_streams WHERE stream_id = $1";
-    return (await databases.on(side, context).query<{ version: number }>(sql, [streams.limit])).rows[0]!.version;
-  };
-  const versions = { typescript: await head("typescript"), native: await head("native") };
-  const beside = (client: PgPoolClient, side: Side) =>
-    store(side).appendToStreamsInTransaction(client, [
+  /** Another change of the stream, which says once more what its last event said. */
+  const beside = (stream: string) => async (client: PgPoolClient, side: Side) => {
+    const sql = `SELECT stream_version::int AS version, event_type AS kind, payload FROM event_store_events
+      WHERE stream_id = $1 ORDER BY stream_version DESC LIMIT 1`;
+    type Last = Readonly<{ version: number; kind: string; payload: Row }>;
+    const { version, kind, payload } = (await databases.on(side, context).query<Last>(sql, [stream])).rows[0]!;
+    return store(side).appendToStreamsInTransaction(client, [
       {
-        streamId: streams.limit,
-        expectedVersion: versions[side],
+        streamId: stream,
+        expectedVersion: version,
         context: contextOf(accounts[seller]),
-        events: [{ eventType: `${limit}.cleared`, payload: { accountId: accounts[seller] } }],
+        events: [{ eventType: kind, payload }],
       } as unknown as Parameters<ReturnType<typeof store>["appendToStreamsInTransaction"]>[1][number],
     ]);
+  };
   const row = (client: PgPoolClient) =>
     client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streams.limit]);
-  for (const [name, hold, status] of [
-    ["behind somebody else", beside, 500],
-    ["that waits for a moment", row, 200],
-  ] as const) {
-    await held.blocking(
+  const blocked = (hold: (client: PgPoolClient, side: Side) => Promise<unknown>, asking: () => Promise<unknown>) =>
+    held.blocking(
       bench,
       hold,
       async (release) => {
-        const asked = compare.same(`a limit ${name}`, status, post(bench, capacity, named({ maxOpenOrders: 6 })));
+        const asked = asking();
         await held.waiting(bench, context);
         await release();
         await asked;
       },
       context,
     );
+  await blocked(row, () =>
+    compare.same("a limit that waits for a moment", 200, post(bench, capacity, named({ maxOpenOrders: 6 }))),
+  );
+  await align(bench);
+  // Whoever is overtaken is told so, nothing of it is stored, and the same request can be sent again.
+  const [five, plan, gone, home] = [
+    () => post(bench, capacity, named({ maxOpenOrders: 5 })),
+    () => post(bench, window, planned()),
+    () => post(bench, leave, named({ reasonCategory: "travel" })),
+    () => post(bench, back, named()),
+  ];
+  for (const [name, stream, before, ask] of [
+    ["a limit", streams.limit, five, post(bench, capacity, named({ maxOpenOrders: 6 }))],
+    ["no limit", streams.limit, five, drop(bench, capacity)],
+    ["time away", streams.away, plan, gone()],
+    ["a return", streams.away, gone, home()],
+    ["a window", streams.away, home, plan()],
+    ["no window", streams.away, plan, drop(bench, window)],
+  ] as const) {
+    await fresh(bench);
+    await compare.same(`before ${name}`, 200, before());
+    await storing(bench, `${name} behind somebody else`, 1, () =>
+      blocked(beside(stream), () =>
+        refused(bench, `${name} behind somebody else`, "listing_changed", ask, { status: 409 }),
+      ),
+    );
     await align(bench);
+    await compare.same(`${name}, sent again`, 200, ask);
   }
 
   const done = 200;
@@ -542,7 +567,7 @@ export async function settingRaces(bench: Bench) {
       bench.compare.note(name, new Set(answers.map(({ text }) => text)).size === 1 ? null : "is told as many");
     }
     const limits = strikes.times((n) => post(bench, capacity, named({ maxOpenOrders: 100 + n })));
-    await strikes.crowd(bench, "many limits", [200, 500], limits, (done) => done);
+    await strikes.crowd(bench, "many limits", [200, 409], limits, (done) => done);
   }
   await strikes.gaps(bench, 1);
   await bench.sync();

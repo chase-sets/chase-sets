@@ -10,6 +10,8 @@ use crate::{
 };
 use std::{collections::BTreeSet, time::Duration};
 
+mod reads;
+
 const ROUTES: &str = include_str!(
     "../../../../../../../infrastructure/platform-runtime/projection-operations-routes.ts"
 );
@@ -488,8 +490,8 @@ fn every_route_is_here_except_those_that_are_still_left() {
         .collect();
     let rules = CONTEXT.mount.rules.iter();
     let here: BTreeSet<String> = rules
-        .map(|rule| {
-            let path = rule.path.strip_prefix("/api/platform/projections").unwrap();
+        .filter_map(|rule| Some((rule, rule.path.strip_prefix("/api/platform/projections")?)))
+        .map(|(rule, path)| {
             let path = if path.is_empty() { "/" } else { path };
             format!(
                 "{} {}",

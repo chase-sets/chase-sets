@@ -22,6 +22,9 @@ pub(crate) const UNMEASURED: &str = "Listings require a resolved shipping measur
 pub(crate) const CAP: &str = "Listing quantity cap must be a positive whole number.";
 pub(crate) const UNNUMBERED: &str = "Graded cards require a certification number.";
 pub(crate) const ABROAD: &str = "Channel-only reference currency must be an ISO-4217 currency.";
+/// `MAX_LISTING_QUANTITY`: what the read models can store.
+pub(crate) const MOST: i64 = 2_147_483_647;
+pub(crate) const OVER: &str = "Listing quantity cap must be at most 2147483647.";
 pub(crate) const CONTROL: &str = "Certification numbers cannot contain control characters.";
 /// What follows the grading company when its rule asks for other digits.
 pub(crate) const DIGITS: &str = " certification numbers must use ";
@@ -184,6 +187,9 @@ fn told(
 ) -> Result<Value, Decision> {
     if asked.cap < 1 {
         return Err(Decision::refused(CAP));
+    }
+    if asked.cap > MOST {
+        return Err(Decision::refused(OVER));
     }
     let trimmed = |text: &str| js::trim(text).to_owned();
     let some = |text: &Option<String>| text.as_deref().map(trimmed);

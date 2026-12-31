@@ -51,6 +51,8 @@ const NEVER_MADE: &str = "Offer must be submitted first.";
 const MOST_IN_A_DAY: i64 = 25;
 /// `MAX_OFFER_QUANTITY`
 const MOST_UNITS: f64 = 2_147_483_647.0;
+/// `MAX_OFFER_TEXT_LENGTH`
+pub const MOST_TEXT: usize = 1024;
 
 const ITEM: &str =
     "SELECT status, product_schema FROM marketplace_catalog_items WHERE catalog_item_id = $1";
@@ -286,6 +288,12 @@ fn trimmed(value: &Value) -> Option<&str> {
     text.filter(|text| !text.is_empty())
 }
 
+/// `ensureReadableText`: the events of an offer are read back with no longer text.
+fn readable(text: &str, words: &'static str) -> Result<(), Stop> {
+    let is_so = js::length(text) <= MOST_TEXT;
+    is_so.then_some(()).ok_or(Stop::Refused(words))
+}
+
 /// `normalizeAddressSnapshot` of an address nobody has verified.
 fn address(sent: &Value) -> Result<Value, Stop> {
     let mut kept = Map::new();
@@ -310,6 +318,11 @@ fn address(sent: &Value) -> Result<Value, Stop> {
     for name in ["company", "line2", "phone", "email"] {
         kept.insert(name.into(), trimmed(&sent[name]).into());
     }
+    let lines = kept.values().filter_map(Value::as_str);
+    let words = "Each line of the shipping address must be 1024 characters or fewer.";
+    lines
+        .map(|line| readable(line, words))
+        .collect::<Result<(), _>>()?;
     kept.insert("verification".into(), Value::Null);
     Ok(kept.into())
 }
@@ -517,6 +530,7 @@ fn submission(
     let request = &asked.request;
     let title = trimmed(&request["itemTitle"])
         .ok_or(Stop::Refused("Offer must include an item title snapshot."))?;
+    readable(title, "The item's title must be 1024 characters or fewer.")?;
     let mut options = product.selection;
     options.sort_by(|left, right| {
         let part = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();

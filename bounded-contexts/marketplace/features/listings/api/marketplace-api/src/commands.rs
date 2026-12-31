@@ -16,6 +16,8 @@ use serde_json::Value;
 
 const CONFLICT: &str =
     "You already sent this change with different details. Reload the page to see what was saved.";
+const OVERTAKEN: &str =
+    "Something changed while we were saving, so your change wasn't made. Check it and try again.";
 const INCOMPLETE: &str = "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.";
 
 /// `listingErrorContract`, for the name of a change.
@@ -35,6 +37,11 @@ impl Misnamed {
         };
         Answer::error(status, code, words)
     }
+}
+
+/// What is told of a change that another came before. Nothing of it is stored.
+pub fn overtaken() -> Answer {
+    Answer::error(StatusCode::CONFLICT, "listing_changed", OVERTAKEN)
 }
 
 /// `listingAttemptInput`: the name of a change, in its body or beside it, and the hash its caller says the
@@ -149,13 +156,13 @@ fn receipt(attempt: &Attempt, history: &History) -> Result<Option<Stored>, Misna
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, Answer); 3] {
+pub fn told() -> [(&'static str, Answer); 4] {
     [
-        ("attempt-invalid", Misnamed::Unnamed),
-        ("attempt-conflict", Misnamed::Conflict),
-        ("attempt-history-incomplete", Misnamed::Incomplete),
+        ("attempt-invalid", Misnamed::Unnamed.told()),
+        ("attempt-conflict", Misnamed::Conflict.told()),
+        ("attempt-history-incomplete", Misnamed::Incomplete.told()),
+        ("changed-meanwhile", overtaken()),
     ]
-    .map(|(name, misnamed)| (name, misnamed.told()))
 }
 
 #[cfg(test)]

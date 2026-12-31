@@ -185,7 +185,9 @@ export async function createRefusals(bench: Bench) {
           ...["", "ten", "0", "0.00", "-1", "+1", "1.005", "1e3", null, true, {}, [1, 2]].map((priceAmount) =>
             of(one, { priceAmount }),
           ),
-          ...[0, -1, 1.5, "ten", " ", false, [], [1, 2], {}, "1e999"].map((quantityCap) => of(one, { quantityCap })),
+          ...[0, -1, 1.5, "ten", " ", false, [], [1, 2], {}, "1e999", 2_147_483_648].map((quantityCap) =>
+            of(one, { quantityCap }),
+          ),
           ...["0", "ten", "1.005", "", "-1"].map((priceAmount) => abroad({ priceAmount })),
           ...["XAA", "ABC"].map((priceCurrencyCode) => abroad({ priceCurrencyCode })),
           ...[null, "", undefined].map((quantityCap) => abroad({ quantityCap })),
@@ -214,6 +216,7 @@ export async function createRefusals(bench: Bench) {
       [noItem, [of("inv_unknown"), of(foreign), of(lost), of(foreign, { publicationScope: "channel-only" })]],
     ] as const satisfies readonly (readonly [string, readonly unknown[]])[])
       for (const [n, body] of wrong.entries()) await refused(bench, `${reason} ${n}`, reason, post(bench, body));
+    await refused(bench, "one below its fee", "listing_price_below_fee", post(bench, of(one, { priceAmount: "0.01" })));
     await refused(bench, "one nobody measured", unmeasured, post(bench, of(plain, { quantityCap: 0 })), conflict);
     const nowhere = "listing_ship_from_address_missing";
     for (const more of [
@@ -232,8 +235,6 @@ export async function createRefusals(bench: Bench) {
       await compare.same(`a ${name} that says nothing`, 500, post(bench, of(one, { [name]: silent })));
   });
   await align(bench);
-  const many = post(bench, of(one, { quantityCap: 2_147_483_648 }));
-  await compare.alone("more than a page can hold", "native", many, "front", 400);
   await bench.sync();
   await compare.same("the seller's listings are as they were", 200, at(all, seller));
 }

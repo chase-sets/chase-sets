@@ -7,7 +7,7 @@ use crate::{
     authored_text::rejection,
     changes::{Maker, either, event, fields, text_of},
     listing,
-    listing_changes::{Event, Refused, Stop, answered},
+    listing_changes::{Event, Refused, Stop, changed},
     photos, streams,
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
@@ -60,7 +60,7 @@ pub async fn change(
             Err(refused) => return Ok(refused),
         },
     };
-    answered(made(db, maker, step, id, photo, &body).await)
+    changed(made(db, maker, step, id, photo, &body).await)
 }
 
 async fn made(

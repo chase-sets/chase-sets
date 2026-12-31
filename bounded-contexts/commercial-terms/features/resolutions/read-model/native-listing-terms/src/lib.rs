@@ -196,12 +196,36 @@ pub struct Resolved {
 
 impl Resolved {
     /// The same terms for a sale of another amount.
-    pub fn of_amount(&self, amount: &str) -> Result<Self, Stop> {
+    pub fn of_amount(&self, amount: &str) -> Result<Self, Unquoted> {
         let cost = self.fees.of_amount(amount)?;
         Ok(Self {
             cost,
             ..self.clone()
         })
+    }
+}
+
+/// Why a sale has no cost that can be told.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unquoted {
+    /// The fee would be more than the amount: `SalesFeeExceedsPriceError`.
+    Fee,
+    Stopped(Stop),
+}
+
+impl From<Stop> for Unquoted {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// For whoever tells its callers no more of it than the words.
+impl From<Unquoted> for Stop {
+    fn from(why: Unquoted) -> Self {
+        match why {
+            Unquoted::Fee => Self::refused("Marketplace sales fee cannot exceed the basis amount."),
+            Unquoted::Stopped(stop) => stop,
+        }
     }
 }
 
@@ -213,15 +237,15 @@ pub async fn resolve(
     id: &str,
     amount: &str,
     at: &str,
-) -> Result<Resolved, Stop> {
+) -> Result<Resolved, Unquoted> {
     let account = account(db, identity, id).await?;
     let account = account.ok_or_else(|| not_available(id))?;
     if account.status != "active" {
-        return Err(Stop::Refused(format!("Account {id} is not active.")));
+        return Err(Stop::Refused(format!("Account {id} is not active.")).into());
     }
     if !["personal", "business", "enterprise"].contains(&account.kind.as_str()) {
         let told = format!("Account {id} is missing account type.");
-        return Err(Stop::Refused(told));
+        return Err(Stop::Refused(told).into());
     }
     let schedule = schedule(db, at).await?;
     let policy = agreement_policy(id)?;
@@ -231,13 +255,12 @@ pub async fn resolve(
     let agreement = agreement.await?;
     if schedule.is_none() && agreement.is_none() {
         let told = format!("No active commercial terms were found for account {id}.");
-        return Err(Stop::Refused(told));
+        return Err(Stop::Refused(told).into());
     }
     let is_free = |terms: &Terms| terms.share == Some(0) && terms.fixed.as_deref() == Some("0.00");
     if is_founder(&account.founders, at, id)? && !agreement.as_ref().is_some_and(is_free) {
-        return Err(Stop::Refused(format!(
-            "Founders window agreement is not ready for account {id}."
-        )));
+        let told = format!("Founders window agreement is not ready for account {id}.");
+        return Err(Stop::Refused(told).into());
     }
     let fees = Fees::of(schedule.as_ref(), agreement.as_ref());
     let cost = fees.of_amount(amount)?;
@@ -260,12 +283,14 @@ pub struct Standard {
 }
 
 /// `resolvePublicStandardTerms`
-pub async fn standard(db: &Pool, amount: &str, at: &str) -> Result<Standard, Stop> {
+pub async fn standard(db: &Pool, amount: &str, at: &str) -> Result<Standard, Unquoted> {
     let cents = in_cents(amount)?;
     let schedule = schedule(db, at).await?.ok_or_else(|| {
         Stop::refused("No active published marketplace sales fee schedule was found.")
     })?;
-    let cost = published(&schedule).ok_or_else(unknown)?.of_cents(cents)?;
+    let cost = published(&schedule)
+        .ok_or_else(|| Stop::from(unknown()))?
+        .of_cents(cents)?;
     Ok(Standard {
         cost,
         shipping: schedule.shipping,
@@ -341,14 +366,14 @@ impl Fees {
         }
     }
 
-    fn of_amount(&self, amount: &str) -> Result<Cost, Stop> {
+    fn of_amount(&self, amount: &str) -> Result<Cost, Unquoted> {
         self.of_cents(in_cents(amount)?)
     }
 
-    fn of_cents(&self, amount: i64) -> Result<Cost, Stop> {
+    fn of_cents(&self, amount: i64) -> Result<Cost, Unquoted> {
         if !(0..=10_000).contains(&self.share) {
             let told = "Basis points must be an integer between 0 and 10000.";
-            return Err(Stop::refused(told));
+            return Err(Stop::refused(told).into());
         }
         let stored = |text: &str| {
             self::amount(text, "").map_err(|_| {
@@ -366,8 +391,7 @@ impl Fees {
             None => fee,
         };
         if fee > amount {
-            let told = "Marketplace sales fee cannot exceed the basis amount.";
-            return Err(Stop::refused(told));
+            return Err(Unquoted::Fee);
         }
         Ok(Cost {
             amount,
@@ -464,14 +488,16 @@ mod tests {
                 terms(10_000, "0.01", None),
                 "Money cents must be between 0 and 999999999999.",
             ),
-            (
-                "0",
-                terms(0, "0.01", None),
-                "Marketplace sales fee cannot exceed the basis amount.",
-            ),
         ] {
-            assert_eq!(of(amount, terms), Err(Stop::refused(wrong)));
+            assert_eq!(of(amount, terms), Err(Stop::refused(wrong).into()));
         }
+        // All of a price may be taken, but no more than that.
+        assert_eq!(of("0.05", terms(0, "0.05", None)), Ok((5, 5, 0)));
+        for (amount, fixed) in [("0", "0.01"), ("0.05", "0.06")] {
+            assert_eq!(of(amount, terms(0, fixed, None)), Err(Unquoted::Fee));
+        }
+        let told = Stop::refused("Marketplace sales fee cannot exceed the basis amount.");
+        assert_eq!(Stop::from(Unquoted::Fee), told);
     }
 
     #[test]

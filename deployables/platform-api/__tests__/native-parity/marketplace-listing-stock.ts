@@ -154,7 +154,11 @@ export async function stockRefusals(bench: Bench) {
         await refused(bench, `a quantity that is none ${n}`, no, post(bench, where, quantity, body));
     const silent = { toString: 1, valueOf: 1 };
     await compare.same("a quantity that says nothing", 500, post(bench, one, quantity, of(silent)));
-    // The fee is looked at before the stock is.
+    // More than a page can hold, and the fee is looked at before that and before the stock.
+    for (const where of [one, draft])
+      await refused(bench, "more than can be offered", no, post(bench, where, quantity, of(2_147_483_648, fee)));
+    const most = post(bench, one, quantity, of(2_147_483_648, "other"));
+    await refused(bench, "more than can be offered at a fee nobody saw", stale, most, conflict);
     for (const [n, shown] of [undefined, null, "", "other", ` ${fee}`, 7].entries())
       for (const where of [one, draft, paused, sold]) {
         const ask = post(bench, where, quantity, named({ quantityCap: 99, feeQuoteFingerprint: shown }));
@@ -181,13 +185,6 @@ export async function stockRefusals(bench: Bench) {
       conflict,
     );
   });
-  await compare.alone(
-    "more than a page can hold",
-    "native",
-    post(bench, draft, quantity, of(2_147_483_648, fee)),
-    "front",
-    400,
-  );
   await align(bench);
   // What is asked of its evidence stays with a listing that does not go on sale after all.
   await storing(bench, "listings that go on sale in vain", 2, async () => {
@@ -254,13 +251,13 @@ export async function quantitiesSet(bench: Bench) {
     const partly = await stocked(bench, 1, [onSale]);
     await changed(bench, by("fewer of one partly sold"), 3, put(partly, of(3)), done(partly, 3, set), there);
   }
-  // The highest price, and one the terms leave nothing of.
-  for (const [priceAmount, status] of [
-    ["9999999999.99", 409],
-    ["0.01", 500],
+  // The highest price, and one that is less than its fee.
+  for (const [priceAmount, reason, status] of [
+    ["9999999999.99", stale, 409],
+    ["0.01", "listing_price_below_fee", 400],
   ] as const) {
     const one = await listed(bench, [], { priceAmount });
-    await compare.same(`more at ${priceAmount}`, status, post(bench, one, quantity, of(6, fee)));
+    await refused(bench, `more at ${priceAmount}`, reason, post(bench, one, quantity, of(6, fee)), { status });
   }
   await align(bench);
   await bench.sync();
@@ -517,8 +514,16 @@ export async function stockDecidedOn(bench: Bench) {
     ] as const) {
       const one = await stocked(bench, 9, told);
       const request = `a request before ${name}, ${here}`;
-      for (const open of await Promise.all(sides.map((side) => own.decide(bench, side, one, request)))) await open();
-      await changed(bench, `${name} after a request, ${here}`, count, post(bench, one, step, named(body)), {}, here);
+      const opening = await Promise.all(sides.map((side) => own.decide(bench, side, one, request)));
+      const ask = post(bench, one, step, named(body));
+      const lost = `${name} before anyone can say how a request ends, ${here}`;
+      // What is asked of its evidence is kept whether or not a listing goes on sale.
+      await storing(bench, lost, step === publish ? 1 : 0, () =>
+        refused(bench, lost, "listing_changed", ask, { ...conflict, door: here }),
+      );
+      await align(bench);
+      for (const open of opening) await open();
+      await changed(bench, `${name} after a request, ${here}`, count, ask, {}, here);
       await own.settled(bench, request, "ABORTED");
     }
   const one = await stocked(bench, 9, [onSale]);
@@ -659,17 +664,17 @@ export async function stockRaces(bench: Bench) {
     const one = await stocked(bench, 50, [onSale]);
     const ask = post(bench, one, quantity, of(6, fee));
     const same = strikes.times(() => ask);
-    const answers = await strikes.crowd(bench, "one quantity many times", [200, 500], same, () => 3);
+    const answers = await strikes.crowd(bench, "one quantity many times", [200, 409], same, () => 3);
     const told = answers.filter(({ status }) => status === 200).map(({ text }) => text);
     compare.note("one quantity", new Set(told).size === 1 ? null : "is told as many");
     const many = strikes.times((n) => post(bench, one, quantity, of(10 + n, fee)));
-    await strikes.crowd(bench, "many quantities", [200, 500], many, (count) => 2 * count);
+    await strikes.crowd(bench, "many quantities", [200, 409], many, (count) => 2 * count);
 
     // Two listings of an item there is enough of for one.
     const first = await stocked(bench, 7);
     const second = await listed(bench, [], { ...measured, inventoryItemId: itemOf(first) });
     const both = strikes.times((n) => post(bench, n % 4 < 2 ? first : second, publish, named()));
-    await atOnce(bench, "two listings of one item", [200, 400, 500], both);
+    await atOnce(bench, "two listings of one item", [200, 400, 409], both);
     const { rows } = await databases.on("native", context).query<{ count: string }>(
       `SELECT count(DISTINCT stream_id) FROM event_store_events
         WHERE event_type = 'marketplace.listing.published' AND stream_id = ANY($1)`,

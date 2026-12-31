@@ -26,7 +26,7 @@ use chase_sets_api_mounts::{
     Answer, Body, Failed, Query, coerce, money,
     rows::{self, Bind},
 };
-use chase_sets_commercial_terms_listing_terms as terms;
+use chase_sets_commercial_terms_listing_terms::{self as terms, Unquoted};
 use chase_sets_event_store::{Append, Expected, Pool, create_id, now};
 use chase_sets_marketplace_inventory_supply_runner::listing::{Listing, REFRESHED, STREAM, Status};
 use chase_sets_marketplace_managed_offer_work_runner::offer::{ACCEPTED, Offer, SUBMITTED};
@@ -47,6 +47,8 @@ pub const ADDRESS_KEY: &str = "MARKETPLACE_OFFER_ACCEPT_IP";
 
 const RECORDED: &str = "marketplace.listing.offer-commitment-recorded";
 const CHECKED: &str = "marketplace.seller-listing-availability.commitment-checked";
+pub const BELOW_FEE: &str =
+    "The sales fee is more than this offer, so accepting it would cost you money.";
 const BATCH: &str = "That batch isn't valid. Give it a name of up to 512 characters, with no spaces around it, and a size from 1 to 100.";
 const TAKEN_WHEN: &str = "A photo on this listing has a capture time we can't read. Correct or clear it, then accept the offer.";
 /// Of a seller whose standing is not enough.
@@ -109,9 +111,11 @@ async fn quoted(
 /// `quoteMarketplaceTerms`
 async fn priced(terms: &Terms, seller: &str, price: &str) -> Result<Value, Stop> {
     let at = now();
-    let resolved = terms::resolve(&terms.db, Some(&terms.accounts), seller, price, &at).await;
-    let resolved = resolved.map_err(previews::unquoted)?;
-    Ok(previews::quote(&resolved, &at))
+    match terms::resolve(&terms.db, Some(&terms.accounts), seller, price, &at).await {
+        Ok(resolved) => Ok(previews::quote(&resolved, &at)),
+        Err(Unquoted::Fee) => Err(Stop::Refused(BELOW_FEE)),
+        Err(Unquoted::Stopped(stop)) => Err(previews::unresolved(stop).into()),
+    }
 }
 
 /// The quote for an offer that follows a policy, which holds for the offer and the listing as they are.

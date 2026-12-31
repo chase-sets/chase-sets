@@ -15,7 +15,7 @@ use crate::{
     previews::{Terms, quote},
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
-use chase_sets_commercial_terms_listing_terms::{self as terms, Resolved};
+use chase_sets_commercial_terms_listing_terms::{self as terms, Resolved, Unquoted};
 use chase_sets_event_store::{Pool, now};
 use chase_sets_marketplace_inventory_supply_runner::listing::STREAM;
 use chase_sets_marketplace_listing_command_runner::{
@@ -730,7 +730,8 @@ impl Quotes<'_> {
         let refused = |words: &str| Ok(Err(Decision::Refused(words.into())));
         let resolved = match quoted {
             Ok(resolved) => resolved,
-            Err(Unresolved::Failed(failed)) => return Err(failed),
+            Err(Unquoted::Fee) => return refused(price::BELOW_FEE),
+            Err(Unquoted::Stopped(Unresolved::Failed(failed))) => return Err(failed),
             Err(_) => return refused(price::TERMS),
         };
         let shown = shown.filter(|shown| !shown.is_empty());

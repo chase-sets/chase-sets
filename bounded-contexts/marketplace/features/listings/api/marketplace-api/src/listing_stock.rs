@@ -10,7 +10,7 @@ use crate::{
     evidence, is_object,
     listing::{self, unread},
     listing_changes::{
-        Event, Limits, Refused, Stop, answered, closing, fit, in_force, kept, limits, number,
+        Event, Limits, Refused, Stop, changed, closing, fit, in_force, kept, limits, number,
     },
     previews::{self, Terms},
     streams::{self, AT_ONCE, History},
@@ -20,7 +20,7 @@ use chase_sets_api_mounts::{
     Answer, Body, Failed, coerce, money,
     rows::{self, Bind},
 };
-use chase_sets_commercial_terms_listing_terms as terms;
+use chase_sets_commercial_terms_listing_terms::{self as terms, Unquoted};
 use chase_sets_event_store::{
     Append, AppendIdentified, Expected, Identified, NewEvent, Pool, Stored, append, create_id, now,
 };
@@ -111,7 +111,7 @@ pub async fn change(
         id,
         stream,
     };
-    answered(change.made(step, headers, &body).await)
+    changed(change.made(step, headers, &body).await)
 }
 
 struct Change<'a> {
@@ -153,7 +153,7 @@ impl Change<'_> {
             if let Some(last) = commands::stored_after_all(self.db, self.stream, &attempt).await {
                 return Ok(self.repeated(&asked, last));
             }
-            if stop != Stop::Overtaken || passes == 0 {
+            if passes == 0 || !stop.is_passing() {
                 return Err(stop);
             }
         }
@@ -346,7 +346,7 @@ impl Change<'_> {
             ];
             match self.store(&appends).await {
                 Ok(()) => return Ok(version + count),
-                Err(Stop::Overtaken) if tries > 0 => {}
+                Err(stop) if tries > 0 && stop.is_passing() => {}
                 Err(stop) => return Err(stop),
             }
         }
@@ -407,8 +407,11 @@ pub async fn quoted(of: &Terms, account: &str, price: &str) -> Result<Value, Sto
         return Err(Refused::Rejected.into());
     }
     let at = now();
-    let resolved = terms::resolve(&of.db, Some(&of.accounts), account, price, &at).await;
-    Ok(previews::quote(&resolved.map_err(previews::unquoted)?, &at))
+    match terms::resolve(&of.db, Some(&of.accounts), account, price, &at).await {
+        Ok(resolved) => Ok(previews::quote(&resolved, &at)),
+        Err(Unquoted::Fee) => Err(Refused::Fee.into()),
+        Err(Unquoted::Stopped(stop)) => Err(previews::unresolved(stop).into()),
+    }
 }
 
 /// Whether a listing can offer that many units. The seller's page keeps no more.

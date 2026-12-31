@@ -2,16 +2,16 @@
 //! be who sells by the standard terms, and what evidence an item of the seller's would need. `route.ts` and
 //! `runtime.ts` of the listings, and `fee-quotes.ts`.
 //!
-//! None stores anything. Where a price is quoted, one that is none is refused before the terms are looked for, and a
-//! seller who has no terms is no refusal but a failure. No rule of evidence about prices holds for a price that is
-//! none.
+//! None stores anything. Where a price is quoted, one that is none is refused before the terms are looked for, and
+//! one below its own fee after that. A seller who has no terms is no refusal but a failure. No rule of evidence
+//! about prices holds for a price that is none.
 
 use crate::{
     changes::{REJECTED, fields},
     drafts, evidence,
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce, money};
-use chase_sets_commercial_terms_listing_terms::{self as terms, Resolved, Standard};
+use chase_sets_commercial_terms_listing_terms::{self as terms, Resolved, Standard, Unquoted};
 use chase_sets_event_store::{Pool, now};
 use chase_sets_policy_documents::Stop;
 use chase_sets_projection_runner::js;
@@ -24,6 +24,8 @@ pub const SURFACE: &str = "marketplace.public-standard-terms-preview";
 pub const MOST: u32 = 120;
 
 const ID_INVALID: &str = "Check the ID and try again.";
+const BELOW_FEE: &str =
+    "The sales fee is more than this price, so a sale would cost you money. Enter a higher price.";
 const NO_ITEM: &str = "Inventory item not found.";
 const LIMITED: &str = "Too many public terms preview requests. Wait a few minutes and try again.";
 
@@ -71,11 +73,22 @@ fn rejected() -> Answer {
     refused("listing_command_rejected", REJECTED)
 }
 
-/// What keeps a price from being quoted names an account, and is not told or logged.
-pub fn unquoted(stop: Stop) -> Failed {
+pub fn below_fee() -> Answer {
+    refused("listing_price_below_fee", BELOW_FEE)
+}
+
+/// Whatever else keeps a price from being quoted names an account, and is not told or logged.
+pub fn unresolved(stop: Stop) -> Failed {
     match stop {
         Stop::Failed(failed) => failed,
         _ => Failed("a price could not be quoted".into()),
+    }
+}
+
+fn unquoted(why: Unquoted) -> Result<Answer, Failed> {
+    match why {
+        Unquoted::Fee => Ok(below_fee()),
+        Unquoted::Stopped(stop) => Err(unresolved(stop)),
     }
 }
 
@@ -89,8 +102,10 @@ pub async fn listing(terms: &Terms, account: &str, body: Body) -> Result<Answer,
         return Ok(rejected());
     }
     let at = now();
-    let resolved = terms::resolve(&terms.db, Some(&terms.accounts), account, &price, &at).await;
-    Ok(Answer::ok(quote(&resolved.map_err(unquoted)?, &at)))
+    match terms::resolve(&terms.db, Some(&terms.accounts), account, &price, &at).await {
+        Ok(resolved) => Ok(Answer::ok(quote(&resolved, &at))),
+        Err(why) => unquoted(why),
+    }
 }
 
 /// `quoteMarketplaceTerms`
@@ -139,8 +154,10 @@ pub async fn standard(terms: &Terms, body: Body) -> Result<Answer, Failed> {
         return Ok(rejected());
     }
     let at = now();
-    let standard = terms::standard(&terms.db, &price, &at).await;
-    Ok(Answer::ok(published(&standard.map_err(unquoted)?, &at)))
+    match terms::standard(&terms.db, &price, &at).await {
+        Ok(standard) => Ok(Answer::ok(published(&standard, &at))),
+        Err(why) => unquoted(why),
+    }
 }
 
 /// `quotePublicStandardMarketplaceTerms`
@@ -174,9 +191,10 @@ pub fn missing() -> Answer {
 
 /// What each refusal is called in `listingErrorContract` or by its words, and how it is told.
 #[cfg(test)]
-pub fn refusals() -> [(&'static str, Answer); 4] {
+pub fn refusals() -> [(&'static str, Answer); 5] {
     [
         ("command-rejected", rejected()),
+        ("price-below-fee", below_fee()),
         ("id-invalid", misnamed()),
         ("inventory-item-not-found", missing()),
         ("public.standard.terms.preview.rate.limited", limited(1)),
@@ -272,6 +290,17 @@ mod tests {
         for price in ["", "0", "0.00", "-1", "1.005", "1e3", "ten", "10000000000"] {
             assert!(!is_price(price), "{price}");
         }
+    }
+
+    #[test]
+    fn only_a_price_below_its_fee_is_told() {
+        let told = unquoted(Unquoted::Fee).ok().unwrap();
+        assert_eq!(told.body["error"]["code"], "listing_price_below_fee");
+        let stopped = Stop::refused("Account acc_1 is not active.");
+        let Err(Failed(kept)) = unquoted(stopped.into()) else {
+            panic!("an answer");
+        };
+        assert_eq!(kept, "a price could not be quoted");
     }
 
     #[test]

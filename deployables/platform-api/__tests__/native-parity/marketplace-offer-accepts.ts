@@ -202,13 +202,14 @@ export async function acceptRefusals(bench: Bench) {
   await begin(bench);
   const { compare, at } = bench;
   const there = await forSale(bench);
-  const [one, resting, gone, many, euro, dear] = [
+  const [one, resting, gone, many, euro, dear, cheap] = [
     await wanted(bench),
     await wanted(bench),
     await wanted(bench),
     await wanted(bench, { quantityRequested: 6 }),
     await wanted(bench, { priceCurrencyCode: "EUR" }),
     await wanted(bench, { quantityRequested: 3 }),
+    await wanted(bench, { priceAmount: "0.01" }),
   ];
   const ownOffer = await wanted(bench, { buyerAccountId: accounts[seller] });
   const ofNobody = await wanted(bench, { buyerAccountId: accounts.suspended });
@@ -300,6 +301,9 @@ export async function acceptRefusals(bench: Bench) {
       await refused(bench, `a listing ${name}`, notEligible, ask, conflict);
       await compare.same(`the terms for a listing ${name}`, 400, at(termsOf(where, listingId), seller));
     }
+    const below = "The sales fee is more than this offer, so accepting it would cost you money.";
+    await refused(bench, "an offer below its fee", below, send(bench, cheap, good()));
+    await refused(bench, "the terms of an offer below its fee", below, at(termsOf(cheap, there), seller));
     const lacks = "Seller does not have enough active supply to accept this offer.";
     await refused(bench, "more than is listed", lacks, send(bench, many, good()));
     await refused(bench, "more than there is", lacks, send(bench, dear, named(few, "other")));
