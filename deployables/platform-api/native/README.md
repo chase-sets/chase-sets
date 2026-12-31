@@ -325,6 +325,8 @@ answers some of them. No environment names it, so the TypeScript API goes on ans
    call never came to an answer, they are told that and nothing is done again. For two minutes such a call counts as
    under way. The same key with other arguments is refused. A call that found no place gives its key back. A failure
    here may have come after the change, so its caller is told that the outcome is unknown, and the key stays used.
+   An answer that is good only once, such as a link to a hosted page (`Tool::answers_once`), is not kept. A repetition
+   runs the tool again, which makes the answer anew and changes nothing else.
 8. **Places** are counted in the platform's own database, with those of the TypeScript API and under the same names: one
    for all calls and one for each caller. A place is given back before the caller is answered. Reading a resource
    takes none. Without that database, or with `REALTIME_STREAM_LIMITER=memory`, no call is answered here.

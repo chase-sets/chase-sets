@@ -2,7 +2,7 @@
 //! `createPostgresUcpIdempotencyStore` and `repeatedKeyOutcome`. The TypeScript API keeps its own in the same
 //! table and under the same names, so either host knows what the other has done.
 
-use super::calls::Told;
+use super::calls::{Told, refusal};
 use crate::streams::Streams;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_api_mounts::{Caller, Failed, agent_tools::KEY};
@@ -26,6 +26,11 @@ const OTHER_ARGUMENTS: &str = "Idempotency key was already used with different M
 pub const UNKNOWN: &str = "The outcome of the call with this idempotency key is unknown. Look up whether it took effect. The key will not run it again.";
 /// `IDEMPOTENCY_KEY_TOO_OLD`
 const TOO_OLD: &str = "This idempotency key was used before and its answer is no longer kept. Look up what that call did. The key will not run it again.";
+
+/// `ANSWER_NOT_KEPT`
+const GOOD_ONCE: &str = "This request was already done, and its answer could be used only once. Send it again with a new idempotency key.";
+/// What is kept in place of an answer that a repetition makes anew.
+pub static NOT_KEPT: LazyLock<String> = LazyLock::new(|| refusal(GOOD_ONCE));
 
 /// `IDEMPOTENCY_IN_PROGRESS_MS`
 const UNDER_WAY_MS: f64 = 2.0 * 60.0 * 1_000.0;
@@ -156,6 +161,15 @@ impl Known {
             Found::Answered(Told::Result(told))
         })
     }
+}
+
+/// `saysItSucceeded`: whether what is kept says that the call succeeded.
+pub fn succeeded(told: &Told) -> bool {
+    let Told::Result(told) = told else {
+        return false;
+    };
+    let told: Value = serde_json::from_str(told).unwrap_or_default();
+    told["isError"] != true || told["content"][0]["text"] == GOOD_ONCE
 }
 
 /// The table of keys. What is refused of a statement is told without what it was about.
@@ -307,6 +321,19 @@ mod tests {
             nobodys.name,
             "mcp:tZODpywRFUYU9HxvVZcNOaxZtvsX7TID4cWs38Tuta0"
         );
+    }
+
+    #[test]
+    fn an_answer_that_is_good_once_is_not_told_again() {
+        for (told, is_success) in [
+            (r#"{"content":[],"structuredContent":{}}"#, true),
+            (r#"{"isError":false,"content":[]}"#, true),
+            (NOT_KEPT.as_str(), true),
+            (refusal("The seller is unknown.").as_str(), false),
+            (r#"{"isError":true}"#, false),
+        ] {
+            assert_eq!(succeeded(&Told::Result(told.into())), is_success, "{told}");
+        }
     }
 
     #[test]

@@ -120,11 +120,15 @@ impl Told {
         Self::Error(stringify(&json!({ "code": code, "message": message })))
     }
 
-    /// `mcpToolErrorResult`
     fn refusal(words: &str) -> Self {
-        let content = json!([{ "type": "text", "text": words }]);
-        Self::Result(stringify(&json!({ "isError": true, "content": content })))
+        Self::Result(refusal(words))
     }
+}
+
+/// `mcpToolErrorResult`
+pub fn refusal(words: &str) -> String {
+    let content = json!([{ "type": "text", "text": words }]);
+    stringify(&json!({ "isError": true, "content": content }))
 }
 
 /// Whom a call is run for. Why somebody is not let in is what they are told, and what is kept.
@@ -269,7 +273,7 @@ impl Calls {
             return Ok(Told::refusal(TOO_OFTEN));
         }
         let arguments = given.cloned().unwrap_or_default();
-        let call = self.for_context(offer, arguments, caller, calling.clone());
+        let mut call = self.for_context(offer, arguments, caller, calling.clone());
         let admitted = self.native(offer).runs.admit(&call).await;
         if let Err(stopped) = logged(offer, admitted) {
             if room::ran_short() {
@@ -281,9 +285,13 @@ impl Calls {
         }
         let key = (offer.keeper == Some(Keeper::Platform))
             .then(|| Key::new(&offer.name, &call.arguments, call.caller.as_ref()));
+        let answers_once = call.tool.answers_once;
         if let Some(key) = &key {
             match self.kept.reserve(key).await? {
                 Found::Free => {}
+                Found::Answered(told) if answers_once && kept::succeeded(&told) => {
+                    call.is_repeat = true;
+                }
                 Found::Answered(told) => {
                     keep(Outcome::Allowed, Some(AGAIN.into()), None);
                     return Ok(told);
@@ -295,6 +303,12 @@ impl Calls {
                 }
             }
         }
+        // What a repetition comes to changes nothing about its key.
+        let (key, keeper) = if call.is_repeat {
+            (None, None)
+        } else {
+            (key, offer.keeper)
+        };
         let principal = Principal {
             account: calling.asker.map(|asker| asker.caller.account_id.as_str()),
             actor: calling.asker.map(|asker| asker.caller.user_id.as_str()),
@@ -312,9 +326,11 @@ impl Calls {
             }
         };
         let ran = self.run(offer, call).await;
-        let ended = ended(ran, called, Told::refusal, offer.keeper).await;
+        let ended = ended(ran, called, Told::refusal, keeper).await;
         if let Ok(ended) = &ended {
             if let (Some(key), true, Told::Result(told)) = (&key, ended.is_known, &ended.told) {
+                let is_good_once = answers_once && ended.outcome == Outcome::Allowed;
+                let told = if is_good_once { &*kept::NOT_KEPT } else { told };
                 self.kept.complete(&offer.name, key, told).await;
             }
             keep(ended.outcome, ended.reason.clone(), None);
@@ -434,6 +450,7 @@ impl Calls {
             acting: calling.asker.map(|asker| asker.acting.clone()),
             // Nobody else was let in.
             is_operators: offer.boundary.scope == Scope::Operator,
+            is_repeat: false,
             origin: calling.origin.to_owned(),
             trace: calling.trace,
         }
