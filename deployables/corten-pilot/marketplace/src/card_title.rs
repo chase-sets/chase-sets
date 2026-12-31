@@ -150,7 +150,8 @@ impl Card {
     /// with letters, as GG67. Sets do repeat them, so this is only for a title that no whole name matches.
     pub fn nearly(&self, found: &Suggestion) -> bool {
         stated(found).is_some_and(|number| {
-            number.starts_with(|c: char| c.is_ascii_alphabetic()) && self.numbers.iter().any(|own| own.eq_ignore_ascii_case(number))
+            number.starts_with(|c: char| c.is_ascii_alphabetic())
+                && self.numbers.iter().any(|own| own.eq_ignore_ascii_case(number))
         }) && plain(&found.title).iter().any(|word| self.names.contains(word))
     }
 }

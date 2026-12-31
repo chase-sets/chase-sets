@@ -38558,7 +38558,8 @@ fn ebay_photos(id: &str, body: &str, query: &str) -> Response {
         "ebay_photos_waiting" => vec![waiting],
         "ebay_photos_one" => vec![first],
         "ebay_photos_old" => {
-            let mut cards = ["n", "m", "o"].map(|listing| card(listing, "none", Value::Null, draft(true, false, vec![]))).to_vec();
+            let mut cards =
+                ["n", "m", "o"].map(|listing| card(listing, "none", Value::Null, draft(true, false, vec![]))).to_vec();
             cards[2]["listOld"] = json!(true);
             let mut lacking = first;
             lacking["listOld"] = json!(true);
