@@ -53,7 +53,7 @@ export async function countEventsWithPrefix(
 }
 
 export async function seedApiModuleIfEmpty<TPool>(
-  module: Pick<BcApiModule<unknown, TPool, unknown>, "contextName" | "streamPrefix" | "seed" | "seedProfiles">,
+  module: Pick<BcApiModule<unknown, TPool, unknown>, "contextName" | "seed" | "seedProfiles">,
   pool: TPool,
   services?: unknown,
   options: BcSeedOptions = defaultSeedOptions,
@@ -71,10 +71,7 @@ export async function seedApiModuleIfEmpty<TPool>(
 }
 
 export async function seedApiModulesIfEmpty<TPool>(
-  modules: readonly Pick<
-    BcApiModule<unknown, TPool, unknown>,
-    "contextName" | "streamPrefix" | "seed" | "seedProfiles"
-  >[],
+  modules: readonly Pick<BcApiModule<unknown, TPool, unknown>, "contextName" | "seed" | "seedProfiles">[],
   pool: TPool,
   options: BcSeedOptions = defaultSeedOptions,
 ): Promise<void> {
