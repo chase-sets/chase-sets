@@ -6,6 +6,7 @@ mod affordances;
 mod attempts;
 mod checkout;
 mod chosen;
+mod disputes;
 mod fees;
 mod fold;
 mod funding;

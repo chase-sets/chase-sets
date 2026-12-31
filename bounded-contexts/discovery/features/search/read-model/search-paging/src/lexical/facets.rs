@@ -225,7 +225,7 @@ pub struct FacetValueRow {
     pub count: i32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct FacetValue {
     pub id: String,
     pub label: Option<String>,
