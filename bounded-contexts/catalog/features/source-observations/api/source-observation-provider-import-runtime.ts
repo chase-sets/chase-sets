@@ -101,6 +101,8 @@ export async function linkReviewedCatalogItemReferences(input: {
   refresh: ReviewedCatalogItemReferenceRefresh;
   context: EventStoreContext;
   signal?: AbortSignal | undefined;
+  /** Told at once, because a later link can be refused and the rest tried again. */
+  onLinked?: () => void;
 }): Promise<Readonly<{ linked: number; alreadyLinked: number; refused: number }>> {
   let linked = 0;
   let alreadyLinked = 0;
@@ -119,9 +121,14 @@ export async function linkReviewedCatalogItemReferences(input: {
         context: input.context,
         ...(expectedVersion === undefined ? {} : { expectedVersion }),
       });
-      if (expectedVersion !== undefined) expectedVersion = result.version;
-      if (result.newEvents.length > 0) linked += 1;
-      else alreadyLinked += 1;
+      if (result.newEvents.length > 0) {
+        linked += 1;
+        input.onLinked?.();
+        if (expectedVersion !== undefined) expectedVersion = result.version;
+      } else {
+        // Nothing was written, so nothing checked the version: the Item may have changed since.
+        alreadyLinked += 1;
+      }
     } catch (error) {
       if (!(error instanceof CatalogDomainError)) throw error;
       refused += 1;
@@ -573,8 +580,10 @@ export function createSourceObservationProviderImportRuntime({
                   refresh,
                   context: input.context,
                   signal,
+                  onLinked: () => {
+                    reviewedCatalogItemReferencesRefreshed += 1;
+                  },
                 });
-                reviewedCatalogItemReferencesRefreshed += result.linked;
                 reviewedCatalogItemReferencesAlreadyLinked += result.alreadyLinked;
                 reviewedCatalogItemReferencesRefused += result.refused;
               },
