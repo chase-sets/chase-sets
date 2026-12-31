@@ -364,31 +364,37 @@ const PINS: [Pin; 83] = [
         OAUTH,
         "  app.get(\"/authorize\", async",
         "\n  });\n",
-        0x71be_74c0_0ac7_8610,
+        0xf45a_5987_0eec_ea96,
     ),
     (
         OAUTH,
         "  app.get(\"/consent\", async",
         "\n  });\n",
-        0xb272_6289_1f6f_45a2,
+        0xdab2_1fc9_3d55_7614,
     ),
     (
         OAUTH,
         "  app.post(\"/authorize\", async",
         "\n  });\n",
-        0xe595_cdbe_d429_724a,
+        0xf5f8_44dd_b497_391c,
+    ),
+    (
+        OAUTH,
+        "  app.use(\"/token\", async",
+        "\n  });\n",
+        0x7ab8_ac87_898a_cafc,
     ),
     (
         OAUTH,
         "  app.post(\"/token\", async",
         "\n  });\n",
-        0x42d7_8be3_cdba_6e1d,
+        0x3762_89ea_5751_a0c6,
     ),
     (
         OAUTH,
         "const ucpOAuthRegistrationIpRateLimiter",
         "function oauthRateLimitResponse(",
-        0xd133_22a6_a293_e566,
+        0x0e4c_ca7d_d2e6_d7c3,
     ),
     (
         OAUTH,
@@ -406,7 +412,13 @@ const PINS: [Pin; 83] = [
         OAUTH,
         "export const MAX_CLIENT_METADATA_URL_LENGTH",
         "\n\n",
-        0x9208_8e70_7229_f5b7,
+        0x0ee5_dee6_1545_1cff,
+    ),
+    (
+        OAUTH,
+        "async function takeCimdPlace(",
+        "const MAX_CLIENT_NAME_LENGTH",
+        0xeb77_8731_d4c1_e9de,
     ),
     (
         OAUTH,
@@ -418,7 +430,7 @@ const PINS: [Pin; 83] = [
         OAUTH,
         "async function readConsentRequest(",
         "export function resolveUcpScopedPermissions(",
-        0x2f04_9106_f743_0402,
+        0xf74a_f063_be71_0ea4,
     ),
     (
         OAUTH,
@@ -442,7 +454,7 @@ const PINS: [Pin; 83] = [
         OAUTH,
         "function parseClientRegistrationMetadata(",
         "async function readInjectedClientIdMetadata(",
-        0x6175_255c_44f1_6c83,
+        0x79ed_4c9e_f7d5_5856,
     ),
     (
         OAUTH,
@@ -595,7 +607,7 @@ fn each_route_is_here_or_left() {
             Some(format!("{method} {path}"))
         })
         // The document at `/.well-known` is another mount's.
-        .filter(|route| route != "get /oauth-authorization-server")
+        .filter(|route| route != "get /oauth-authorization-server" && !route.starts_with("use "))
         .collect();
     let ours = CONTEXT.mount.rules.iter().map(|rule| {
         let path = rule.path.strip_prefix("/ucp/oauth").unwrap();

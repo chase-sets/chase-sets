@@ -68,12 +68,21 @@ pub const CONSENT: Surface = surface(
     MINUTE_MS,
 );
 
+/// Hosted agents renew many people's tokens from a few addresses.
+pub const TOKEN: Surface = surface(
+    "auth.ucp-oauth.token.ip",
+    "AUTH_UCP_OAUTH_TOKEN_IP",
+    300,
+    MINUTE_MS,
+);
+
 /// The surfaces under the rules this host's settings give them.
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub register: Surface,
     pub authorize: Surface,
     pub consent: Surface,
+    pub token: Surface,
 }
 
 impl Limits {
@@ -86,6 +95,7 @@ impl Limits {
             register: configured(REGISTER),
             authorize: configured(AUTHORIZE),
             consent: configured(CONSENT),
+            token: configured(TOKEN),
         }
     }
 }

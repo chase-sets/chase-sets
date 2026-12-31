@@ -313,6 +313,10 @@ impl Native {
             ),
             Err(Failed(why)) => failed("handler", &why),
         };
+        for (name, value) in answers.always(rule) {
+            let value = HeaderValue::from_static(value);
+            response.headers_mut().insert(*name, value);
+        }
         for (name, value) in commits.headers() {
             // Percent-escapes, digits and ids: always a header's text.
             if let Ok(value) = HeaderValue::try_from(value) {

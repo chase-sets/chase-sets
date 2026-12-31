@@ -26,10 +26,10 @@ The host relays everything else below `/ucp`: `POST /token` with an `authorizati
 
 One thing is asked of another server. A client may be known by an `https` address instead of registering, and then what
 is there is read, for `/authorize` and `/consent`. The rule of where that may go is the one for webhooks, no redirect is
-followed, and it takes five seconds and 32,768 bytes at the most. A host reads 16 at a time, and one that finds no place
-in the five seconds is answered as if nothing were there. No database connection is held meanwhile. Such an address with
-a user name, a password or a fragment is no client's here, though the TypeScript API takes one. Of several addresses a
-name stands for each is tried, not only the first.
+followed, and it takes five seconds and 32,768 bytes at the most. A host reads 16 at a time. The next waits for a place,
+and where none comes free in five seconds the answer is 503 with `Retry-After`. No consent is used up by that. No
+database connection is held meanwhile. Such an address with a user name, a password or a fragment is no client's here,
+though the TypeScript API takes one. Of several addresses a name stands for each is tried, not only the first.
 
 ## What it refuses and what it keeps
 
@@ -57,13 +57,15 @@ name stands for each is tried, not only the first.
     asked first to stop what rests on the grant. While it does not answer, that is 500 and the old token stays good. A
     platform that did not get its answer has to be linked anew, as with the TypeScript API.
 13. Tokens, codes and the consent's own token are stored as their SHA-256 only.
-14. Text with half of a surrogate pair, or a number no double holds, makes a body one that is no JSON.
+14. No answer to `POST /token` may be kept: each has `Cache-Control: no-store` and `Pragma: no-cache`, a failure too.
+15. Text with half of a surrogate pair, or a number no double holds, makes a body one that is no JSON.
 
 ## Limits
 
 Registering is counted by address, 120 an hour. `GET` and `POST /authorize` are counted together by address, 60 a minute,
-and `GET /consent` by person, 30 a minute. The count is a row of `auth_attempt_counts`, so every process of both hosts
-counts together. It comes before anything of the request is parsed, a client is looked up or a document is fetched. One
+and `GET /consent` by person, 30 a minute. `POST /token` is counted by address, 300 a minute. The count is a row of
+`auth_attempt_counts`, so every process of both hosts counts together. It comes before anything of the request is parsed, a client is looked up or a document is fetched. Only
+of a request for tokens the body is read first, because the TypeScript API counts those with a code itself. One
 too many is 429 with `Retry-After`. While the host is short of room it may begin a `GET` again, and then counts it twice.
 
 ## Settings
@@ -71,7 +73,7 @@ too many is 429 with `Retry-After`. While the host is short of room it may begin
 All are the TypeScript API's, of the same names:
 
 1. `CHASE_SETS_RATE_LIMITS_DISABLED`, and `_MAX`, `_WINDOW_MS` and `_DISABLED` after
-   `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_REGISTER_IP`, `..._AUTHORIZE_IP` and `..._CONSENT_USER`.
+   `CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_REGISTER_IP`, `..._AUTHORIZE_IP`, `..._CONSENT_USER` and `..._TOKEN_IP`.
 2. `CHASE_SETS_MARKETPLACE_ORIGIN`: where people sign in. Without it that is a path.
 3. `UCP_OAUTH_ACCESS_TOKEN_TTL_MS`, `UCP_OAUTH_REFRESH_TOKEN_TTL_MS` and `UCP_OAUTH_AUTHORIZATION_CODE_TTL_MS`. With one
    that is no number or out of bounds the TypeScript API does not start. Here a decision and new tokens are 500 then.

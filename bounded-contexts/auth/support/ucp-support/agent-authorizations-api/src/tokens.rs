@@ -119,12 +119,20 @@ async fn rotated(of: &AgentAuthorizations, by: &Rotation) -> Result<Option<Field
 pub async fn token(of: &AgentAuthorizations, call: Call) -> Result<Answer, Failed> {
     room::changes_only_databases();
     let invalid = |error, why| Ok(refused(StatusCode::BAD_REQUEST, error, why));
+    let whom = call.address();
     let sent = match form(call).await {
         Ok(sent) => sent,
         Err(unread) => return Ok(unread),
     };
-    match text(&sent, "grant_type") {
-        Some(BY_CODE) => return Ok(Answer::relayed()),
+    let asked = text(&sent, "grant_type");
+    if asked == Some(BY_CODE) {
+        // The TypeScript API counts it, where this host counts too.
+        return Ok(Answer::relayed());
+    }
+    if let Some(refused) = of.limits.token.refuses(&of.auth, &whom).await? {
+        return Ok(refused);
+    }
+    match asked {
         Some(BY_REFRESH) => {}
         _ => {
             return invalid(

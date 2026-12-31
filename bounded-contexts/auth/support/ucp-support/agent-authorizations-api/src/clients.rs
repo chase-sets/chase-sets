@@ -9,10 +9,13 @@ use chase_sets_api_mounts::{
 use chase_sets_auth_webhook_dispatch_runner::send::Sender;
 use chase_sets_event_store::{Param, Pool, Type, create_id};
 use chase_sets_projection_runner::{js, time};
-use http::StatusCode;
+use http::{HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio::{sync::Semaphore, time as clock};
+use tokio::{
+    sync::{Semaphore, SemaphorePermit},
+    time as clock,
+};
 use url::Url;
 
 pub const REGISTERED: &str =
@@ -35,8 +38,10 @@ pub const MOST_REDIRECTS: usize = 10;
 /// `CIMD_FETCH_DEADLINE_MS` and `CIMD_RESPONSE_MAX_BYTES`.
 pub const DOCUMENT_LIMIT: Duration = Duration::from_secs(5);
 pub const LONGEST_DOCUMENT: usize = 32_768;
-/// How many documents are asked for at a time.
-const DOCUMENTS: usize = 16;
+/// `CIMD_MAX_CONCURRENT_FETCHES`: how many documents are asked for at a time.
+pub const DOCUMENTS: usize = 16;
+pub const MANY_DOCUMENTS: &str =
+    "Too many OAuth clients are being checked right now. Please retry in a few seconds.";
 /// Whom an authorization is for, and how a token is got.
 pub const BY_CODE: &str = "authorization_code";
 pub const BY_REFRESH: &str = "refresh_token";
@@ -267,6 +272,29 @@ pub async fn register(of: &AgentAuthorizations, call: Call) -> Result<Answer, Fa
     Ok(Answer::new(StatusCode::CREATED, Value::Object(told)))
 }
 
+/// What is behind the id of a client.
+pub enum Found {
+    Client(Client),
+    Nobody,
+    /// So many documents are read right now that this one was not asked for.
+    Busy,
+}
+
+/// `clientDocumentsBusy`
+pub fn busy() -> Answer {
+    let status = StatusCode::SERVICE_UNAVAILABLE;
+    let mut answer = refused(status, "temporarily_unavailable", MANY_DOCUMENTS);
+    let wait = HeaderValue::from(DOCUMENT_LIMIT.as_secs());
+    answer.headers.push((header::RETRY_AFTER, wait));
+    answer
+}
+
+/// A place to read a document in, for whoever has waited longest. None is one that waited in vain.
+pub async fn place(places: &Semaphore) -> Option<SemaphorePermit<'_>> {
+    let place = clock::timeout(DOCUMENT_LIMIT, places.acquire()).await;
+    place.ok()?.ok()
+}
+
 /// Where clients are found.
 pub struct Clients {
     auth: Pool,
@@ -285,26 +313,26 @@ impl Clients {
     }
 
     /// `resolveOAuthClientMetadata`. No connection is held while a document is read.
-    pub async fn find(&self, id: &str) -> Result<Option<Client>, Failed> {
+    pub async fn find(&self, id: &str) -> Result<Found, Failed> {
         let held = rows::all(&self.auth, REGISTERED, &[Bind::Text(id)]).await?;
         let held = held.first();
         if let Some(held) = held.filter(|held| held["token_endpoint_auth_method"] == "none") {
-            return registered(held).map(Some);
+            return registered(held).map(Found::Client);
         }
-        Ok(self.document(id).await)
+        if !is_document(id) {
+            return Ok(Found::Nobody);
+        }
+        let Some(_place) = place(&self.places).await else {
+            return Ok(Found::Busy);
+        };
+        Ok(self.document(id).await.map_or(Found::Nobody, Found::Client))
     }
 
     /// `readClientIdMetadataDocument`. Whatever is wrong with it, there is no client then.
     async fn document(&self, id: &str) -> Option<Client> {
-        if !is_document(id) {
-            return None;
-        }
-        let until = clock::Instant::now() + DOCUMENT_LIMIT;
-        let place = clock::timeout_at(until, self.places.acquire()).await;
-        let _place = place.ok()?.ok()?;
-        let left = until.saturating_duration_since(clock::Instant::now());
-        let read = self.sender.as_ref()?.read(id, left, LONGEST_DOCUMENT);
-        described(id, &read.await?)
+        let sender = self.sender.as_ref()?;
+        let read = sender.read(id, DOCUMENT_LIMIT, LONGEST_DOCUMENT).await;
+        described(id, &read?)
     }
 }
 

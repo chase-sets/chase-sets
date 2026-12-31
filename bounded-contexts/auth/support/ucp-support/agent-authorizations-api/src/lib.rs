@@ -117,6 +117,9 @@ pub static CONTEXT: Context = Context {
         setting("CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_CONSENT_USER_MAX"),
         setting("CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_CONSENT_USER_WINDOW_MS"),
         setting("CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_CONSENT_USER_DISABLED"),
+        setting("CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_TOKEN_IP_MAX"),
+        setting("CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_TOKEN_IP_WINDOW_MS"),
+        setting("CHASE_SETS_RATE_LIMIT_AUTH_UCP_OAUTH_TOKEN_IP_DISABLED"),
     ],
     answers: |hosted| Arc::new(AgentAuthorizations::new(hosted)),
 };
@@ -355,7 +358,14 @@ impl AgentAuthorizations {
     }
 }
 
+/// RFC 6749, section 5.1, and of refusals and failures too.
+const UNKEPT: &[(&str, &str)] = &[("cache-control", "no-store"), ("pragma", "no-cache")];
+
 impl Answers for AgentAuthorizations {
+    fn always(&self, rule: &Rule) -> &'static [(&'static str, &'static str)] {
+        if rule.path == TOKEN { UNKEPT } else { &[] }
+    }
+
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         self.answer_acting(rule, call, None)
     }

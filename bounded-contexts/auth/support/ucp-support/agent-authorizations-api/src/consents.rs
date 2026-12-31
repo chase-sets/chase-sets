@@ -4,7 +4,7 @@
 
 use crate::{
     AgentAuthorizations, Fields,
-    clients::{self, BY_CODE, Client, asked_scopes, is_trusted, text},
+    clients::{self, BY_CODE, Client, Found, asked_scopes, is_trusted, text},
     form,
     grants::{self, column, now_ms},
     hashed, opaque, refused,
@@ -178,13 +178,17 @@ impl Consent {
     }
 
     /// `resolveConsentClient`: as it is now.
-    async fn client(&self, clients: &clients::Clients) -> Result<Option<Client>, Failed> {
+    async fn client(&self, clients: &clients::Clients) -> Result<Found, Failed> {
         let redirect = self.text("redirect_uri")?;
-        let client = clients.find(self.text("client_id")?).await?;
-        Ok(client.filter(|client| {
+        let found = clients.find(self.text("client_id")?).await?;
+        let fits = |client: &Client| {
             let is_its_own = client.redirects.iter().any(|own| own == redirect);
             takes_codes(client) && is_its_own && covers(client, &self.scopes)
-        }))
+        };
+        Ok(match found {
+            Found::Client(client) if !fits(&client) => Found::Nobody,
+            found => found,
+        })
     }
 
     /// `consentAuthorizePath`: where they were asked, to be asked again.
@@ -252,8 +256,10 @@ pub async fn ask(
     if !is_whole {
         return Ok(bad("invalid_request", NOT_ASKED_RIGHT));
     }
-    let Some(client) = of.clients.find(id).await? else {
-        return Ok(bad("invalid_client", NO_CLIENT));
+    let client = match of.clients.find(id).await? {
+        Found::Client(client) => client,
+        Found::Nobody => return Ok(bad("invalid_client", NO_CLIENT)),
+        Found::Busy => return Ok(clients::busy()),
     };
     if !takes_codes(&client) {
         return Ok(only(StatusCode::BAD_REQUEST, "unauthorized_client"));
@@ -339,8 +345,10 @@ pub async fn told(
     let Some(consent) = consent else {
         return invalid("invalid_request");
     };
-    let Some(client) = consent.client(&of.clients).await? else {
-        return invalid("invalid_request");
+    let client = match consent.client(&of.clients).await? {
+        Found::Client(client) => client,
+        Found::Nobody => return invalid("invalid_request"),
+        Found::Busy => return Ok(private(clients::busy())),
     };
     let is_operating = operates(&consent.scopes);
     if is_operating {
@@ -431,8 +439,10 @@ async fn decided(
     let Some(consent) = person.asked(&of.auth, HELD, &hash).await? else {
         return invalid("invalid_request");
     };
-    let Some(client) = consent.client(&of.clients).await? else {
-        return invalid("invalid_request");
+    let client = match consent.client(&of.clients).await? {
+        Found::Client(client) => client,
+        Found::Nobody => return invalid("invalid_request"),
+        Found::Busy => return Ok(clients::busy()),
     };
     if operates(&consent.scopes) {
         if !person.is_operator(&of.identity).await {

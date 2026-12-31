@@ -423,6 +423,10 @@ export async function decisions(bench: Bench) {
   await compare.same("a code with another verifier", 400, exchange(first, { code_verifier: challenge })(bench), {
     relayed: true,
   });
+  // A code that is tried for another client stays good.
+  await compare.same("a code for another client", 400, exchange(first, { client_id: asking.nameless })(bench), {
+    relayed: true,
+  });
   const answers = await compare.same("a code", 200, exchange(first)(bench), { relayed: true, told: masked });
   const renewable = given(bench, answers);
   const again = await compare.same("what came of the code, renewed", 200, renew(renewable)(bench), { told: masked });
@@ -557,6 +561,7 @@ export async function limits(bench: Bench) {
   for (const [name, path, more, status] of [
     ["a registration", "/register", json("{"), 400],
     ["a wish", wish(plain), {}, 400],
+    ["a token", "/token", json("{"), 400],
   ] as const) {
     const of = (address: string): Ask =>
       at(bench, path, "nobody", { ...more, headers: { "x-forwarded-for": address } });
@@ -566,6 +571,19 @@ export async function limits(bench: Bench) {
       await compare.same(`${name} too many, ${door}`, 429, of(`limited ${name}, another`), { door });
     await compare.same(`${name} from elsewhere`, status, of(`other ${name}`));
   }
+  // Who has a code is counted with who renews, and once.
+  const byCode = (address: string) =>
+    at(bench, "/token", "nobody", {
+      ...json({ grant_type: "authorization_code" }),
+      headers: { "x-forwarded-for": address },
+    });
+  for (let n = 0; n < 3; n += 1) await compare.same(`a code, ${n}`, 400, byCode("limited codes"), { relayed: true });
+  await compare.same("a code too many", 429, byCode("limited codes"), { relayed: true });
+  await compare.same(
+    "a renewal after the codes",
+    429,
+    at(bench, "/token", "nobody", { ...json("{"), headers: { "x-forwarded-for": "limited codes" } }),
+  );
   // A decision is counted with the wishes, before anything is read of it.
   await compare.same(
     "a decision too many",

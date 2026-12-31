@@ -4,10 +4,11 @@ use crate::{
     CONTEXT, Fields, Lifetimes,
     clients::{self, Client},
     consents, grants,
-    limits::{AUTHORIZE, CONSENT, REGISTER},
+    limits::{AUTHORIZE, CONSENT, REGISTER, TOKEN},
     webhooks,
 };
 use serde_json::{Value, json};
+use tokio::{sync::Semaphore, time::Instant};
 
 const HOME: &str = "https://agent.example.test/callback";
 
@@ -181,6 +182,25 @@ fn a_person_is_sent_back_with_what_came_of_it() {
     }
 }
 
+/// A document that is read keeps its place, and who finds none is told so after five seconds.
+#[tokio::test(start_paused = true)]
+async fn only_so_many_documents_are_read_at_once() {
+    let places = Semaphore::new(clients::DOCUMENTS);
+    let mut taken = Vec::new();
+    for _ in 0..clients::DOCUMENTS {
+        taken.push(clients::place(&places).await.unwrap());
+    }
+    let began = Instant::now();
+    assert!(clients::place(&places).await.is_none());
+    assert!(began.elapsed() >= clients::DOCUMENT_LIMIT);
+    let (next, _) = tokio::join!(clients::place(&places), async { taken.pop() });
+    assert!(next.is_some());
+
+    let told = clients::busy();
+    assert_eq!(told.status.as_u16(), 503);
+    assert_eq!(told.headers.first().unwrap().1, "5");
+}
+
 #[test]
 fn a_person_comes_back_to_what_was_asked() {
     for (raw, expected) in [
@@ -252,7 +272,7 @@ fn what_is_given_lasts_as_long_as_the_settings_say() {
 /// A host is given a setting only where the mount names it.
 #[test]
 fn each_limit_can_be_set() {
-    for surface in [REGISTER, AUTHORIZE, CONSENT] {
+    for surface in [REGISTER, AUTHORIZE, CONSENT, TOKEN] {
         let key = surface.name.to_uppercase().replace(['.', '-'], "_");
         assert_eq!(surface.key, key);
         for what in ["MAX", "WINDOW_MS", "DISABLED"] {
