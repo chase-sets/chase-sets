@@ -149,18 +149,32 @@ impl Stripe {
         }
     }
 
+    /// Sends a request that pays with a new card. The buyer is not given the secret of the payment, for the card is
+    /// confirmed already: with a secret it would look like one whose form is still to be filled in.
+    pub async fn create_with_card(&self, request: &Request, key: &str) -> Result<Created, Error> {
+        let mut created = self.create(request, key).await?;
+        if let Created::Made(made) = &mut created {
+            made.client_secret = None;
+        }
+        Ok(created)
+    }
+
     /// Sends a request that pays with what an agent was granted. An answer that is no payment
-    /// says nothing about whether there is one.
+    /// says nothing about whether there is one. Nobody is there to follow an address of the bank's.
     pub async fn create_for_agent(&self, request: &Request, key: &str) -> Result<Payment, Error> {
         match self.create(request, key).await? {
-            Created::Made(made) => Ok(*made),
+            Created::Made(mut made) => {
+                made.redirect_url = None;
+                Ok(*made)
+            }
             Created::Declined(_) => Err(Error::Refused(402)),
             Created::NotTaken { .. } => Err(Error::Refused(400)),
         }
     }
 
     /// Sends `request`. Only a declined card proves that it made no payment; after any
-    /// error it may have.
+    /// error it may have. A payment that was made and failed is told without the reason, as
+    /// `CreatedProcessorPayment` has none.
     pub async fn create(&self, request: &Request, key: &str) -> Result<Created, Error> {
         let url = self
             .base
@@ -178,7 +192,8 @@ impl Stripe {
                     SESSIONS => checkout(&made, None)?,
                     _ => payment(&made)?,
                 };
-                let made = made.ok_or(Error::Unreadable)?;
+                let mut made = made.ok_or(Error::Unreadable)?;
+                (made.failure_code, made.failure_message) = (None, None);
                 Ok(Created::Made(Box::new(made)))
             }
             402 => declined(&answer(reply).await?.unwrap_or_default()["error"])

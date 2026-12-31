@@ -209,7 +209,8 @@ impl Work<'_> {
                 let made = stripe.create_for_agent(request, &key).await;
                 made.map(|made| Created::Made(Box::new(made)))
             }
-            _ => stripe.create(request, &key).await,
+            Way::Card(_) => stripe.create_with_card(request, &key).await,
+            Way::Again(..) => stripe.create(request, &key).await,
         };
         Ok(match told {
             Ok(Created::Made(made)) => Reply::Made(made),

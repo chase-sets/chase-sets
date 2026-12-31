@@ -459,6 +459,42 @@ async fn only_a_declined_card_proves_that_no_payment_was_made() {
     let other = asking(&[ok(json!({}))], ask).await.0;
     assert_eq!(other, Err(Error::Unreadable));
 
+    // What is recorded of a payment depends on what it is paid with, and why one failed is recorded of none.
+    let told = ok(intent(json!({
+        "status": "requires_payment_method",
+        "client_secret": "pi_1_secret_1",
+        "last_payment_error": { "code": "card_declined", "message": "Your card was declined." },
+        "next_action": { "redirect_to_url": { "url": "https://bank.example.test/1" } },
+    })));
+    let told = &[told];
+    let made = |created: Result<Created, Error>| match created {
+        Ok(Created::Made(made)) => *made,
+        other => panic!("{other:?}"),
+    };
+    let again = made(
+        asking(told, async |s: &Stripe| s.create(&saved, key).await)
+            .await
+            .0,
+    );
+    let card = made(
+        asking(told, async |s: &Stripe| {
+            s.create_with_card(&saved, key).await
+        })
+        .await
+        .0,
+    );
+    let agent = asking(told, ask).await.0.unwrap();
+    for (made, has_secret, has_address) in [
+        (again, true, true),
+        (card, false, true),
+        (agent, true, false),
+    ] {
+        assert_eq!(made.outcome, Outcome::Failed);
+        assert_eq!((made.failure_code, made.failure_message), (None, None));
+        assert_eq!(made.client_secret.is_some(), has_secret);
+        assert_eq!(made.redirect_url.is_some(), has_address);
+    }
+
     let checkout = Request {
         endpoint: "/v1/checkout/sessions",
         body: "mode=payment".into(),
