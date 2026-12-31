@@ -134,7 +134,7 @@ fn the_rules_are_the_incumbents_text() {
             SALE_HANDLERS,
             "export function buildChannelSaleQuantityReactionHandlers(",
             "",
-            0x4754_7783_3fa8_27d3,
+            0x86c7_3b7d_5035_e405,
         ),
         (
             DOMAIN,
@@ -170,13 +170,13 @@ fn the_rules_are_the_incumbents_text() {
             RUNTIME,
             "      } else if (command.type === \"SellListingQuantity\" ||",
             "      try {\n        const results = await appendToStreams([",
-            0x6dc2_6bc3_6b15_d59e,
+            0x95fe_27d1_26f0_1980,
         ),
         (
             RUNTIME,
             "  async function readListingQuantityUses(",
             "  async function registeredInventoryListingIds(",
-            0x45e3_d023_409c_1cc4,
+            0xc484_5130_c3ae_9805,
         ),
     ] {
         let source = source.replace('\r', "");
@@ -314,6 +314,42 @@ fn a_channel_sale_is_a_stock_change_that_names_its_listing() {
         fact(ADJUSTED, json!([])),
     ] {
         assert_eq!(sale(&odd), Err(Stop::Stall));
+    }
+}
+
+#[test]
+fn a_cancellation_names_its_sale_and_the_stock_change() {
+    let told = json!({
+        "eventVersion": 1,
+        "saleId": "sale_1",
+        "accountId": "acc_1",
+        "inventoryItemId": "inv_1",
+        "listingId": "lst_1",
+        "stockChange": { "eventId": "evt_7", "globalPosition": "42" },
+    });
+    let expected = Cancellation {
+        sale: "sale_1",
+        item: "inv_1",
+        listing: "lst_1",
+        change: "evt_7",
+        position: 42,
+    };
+    let row = fact(CANCELLED, told.clone());
+    assert_eq!(cancellation(&row), Ok(Some(expected)));
+    assert_eq!(sale(&row), Ok(None));
+    assert_eq!(cancellation(&fact(ADJUSTED, told.clone())), Ok(None));
+    for (member, value) in [
+        ("saleId", Value::Null),
+        ("inventoryItemId", json!(1)),
+        ("stockChange", Value::Null),
+        (
+            "stockChange",
+            json!({ "eventId": "evt_7", "globalPosition": "4.2" }),
+        ),
+    ] {
+        let mut odd = told.clone();
+        odd[member] = value;
+        assert_eq!(cancellation(&fact(CANCELLED, odd)), Err(Stop::Stall));
     }
 }
 
@@ -549,6 +585,24 @@ fn only_its_seller_sets_a_quantity() {
     next.history.push(typed);
     assert!(set_since(&next, &day(8)));
     assert!(!set_since(&next, &day(9)));
+}
+
+/// By the order in the listing's stream, whatever the times say.
+#[test]
+fn a_quantity_set_after_a_sale_keeps_its_units_away() {
+    let listed = offer(json!({}), two_terms(), &[]);
+    assert!(!listed.set_since_sold("sale_1"));
+    let first = listed.sell("sale_1", &json!(1)).unwrap();
+    let sold = listed.after(&first).unwrap();
+    let more = sold.sell("sale_2", &json!(1)).unwrap();
+    let mut next = sold.after(&more).unwrap();
+    assert!(!next.set_since_sold("sale_1"));
+    let mut typed = next.history[2].clone();
+    typed.payload.as_object_mut().unwrap().remove("quantityUse");
+    next.history.insert(3, typed);
+    assert!(next.set_since_sold("sale_1"));
+    assert!(!next.set_since_sold("sale_2"));
+    assert!(!next.set_since_sold("sale_9"));
 }
 
 #[test]

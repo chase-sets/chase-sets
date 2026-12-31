@@ -1,9 +1,9 @@
 # Platform Operations API
 
-Twenty-two reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. Twenty-three changes: what people say of the site, what staff
-make of it, what they do about something that was reported, the limits themselves, and what a support
-request becomes that needs no amount worked out. They are for the
+Twenty-three reads, for the staff who work through what waits for them and set the limits of the site, and
+for the buyer and the seller of a support request. Twenty-four changes: what people say of the site, what staff
+make of it, what they do about something that was reported, the help pages they looked at again, the limits
+themselves, and what a support request becomes that needs no amount worked out. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `platform-operations`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands
@@ -21,6 +21,8 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `POST /api/experience/platform-feedback/{id}/review`, `/{id}/archive` and `/{id}/notes` | `platform-feedback.manage` | `saying.rs` |
 | `POST /api/experience/platform-feedback/bulk/review` and `/bulk/archive` | `platform-feedback.manage` | `saying.rs` |
 | `GET /api/platform/commercial-terms-attention` | `platform-policy.view` | `attention.rs` |
+| `GET /api/platform/public-doc-reviews` | `platform-policy.view` | `doc_reviews.rs` |
+| `POST /api/platform/public-doc-reviews/{locale}/{articleSlug}/{policyKey}/confirm` | `platform-policy.manage` | `doc_reviews.rs` |
 | `GET /api/platform/insights/ops/reconciliation-runs` | `insights-dashboards.view` | `comparisons.rs` |
 | `GET /api/platform/rate-limit-policy` and `/{id}` | `security.platform.manage` | `policies.rs` |
 | `POST /api/platform/rate-limit-policy` and `PUT /{id}` | `security.platform.manage` | `policies.rs` |
@@ -55,11 +57,11 @@ with which every consumer reads those events. `flows.rs` holds the kinds of case
    context of `/api/marketplace` where a read names the writes it must see; what was attached and who
    looked at it; `/participant-attempts/{attemptId}`, there and below a request; and `/return-decision`, below
    `/ops/{id}` and below a request, which reads the case's stream.
-2. `/api/platform/public-doc-reviews`, which refuses with an empty body.
-3. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
-   `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
-   `/insights/ops/series` and `/insights/offer-economics/summary`.
-4. The other `POST`s: what is done about an alert, and of a support request to open, answer and settle it:
+2. What is put together from other contexts: `/api/platform/policy-console` and `/provider-connections`. The host
+   also relays `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
+   `/insights/ops/series` and `/insights/offer-economics/summary` unless `platform-control` is on, which answers
+   them (`features/projection-operations/api/platform-control-api`).
+3. The other `POST`s: what is done about an alert, and of a support request to open, answer and settle it:
    evidence, responses, accepted offers, decisions, remedies and refunds.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
@@ -72,12 +74,13 @@ these routes its login also needs `SELECT` on:
 
 1. `platform_operations_reported_content_queue_pages`, `platform_operations_risk_alert_queue_pages`,
    `experience_platform_feedback_pages`, `experience_platform_feedback_prompt_pages`,
-   `platform_operations_commercial_terms_attention_pages` and
+   `platform_operations_commercial_terms_attention_pages`,
+   `platform_operations_public_doc_review_queue_pages` and
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
 3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`.
 4. `event_store_events`, for the actions that answer a report and for what was done with a feedback, a
-   report or a support request.
+   report, a help page or a support request.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
@@ -144,6 +147,11 @@ For the changes it also needs:
     only deadline of a request is infinite. The TypeScript tells the request, except where the arrival of
     its order is infinite. Nothing writes either.
 19. `/flows` and `/{id}` tell the hours in force, by rules 9 to 11.
+20. A help page waits for a look since a policy it cites was revised. Its age is in whole days, 0 for a time
+    to come and `null` for one that is infinite. One before the year 100 is 500, where the TypeScript tells
+    an age. Nothing writes either.
+21. Who may not use the routes of the help pages is refused with a code in the body, as everywhere else on
+    this host. The TypeScript answers the same status without a body.
 
 Of a change:
 
@@ -223,6 +231,9 @@ Of a change:
     With half of a surrogate pair it is 500 for `/return-delivery` too, where the TypeScript answers 400. A
     text with a null character is 400 in words of this host. A stored event nobody writes, and a connection or
     a commit that was lost, are 500 where the TypeScript answers 400.
+29. A help page is confirmed for the revision that its row names, so one the policy got meanwhile still
+    waits. The body is not read. One that waits for nothing is 404. Until the page has it, one more
+    confirmation is stored each time it is sent, as in the TypeScript.
 
 ## Proof
 
