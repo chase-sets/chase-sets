@@ -934,7 +934,7 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with one of its own among them and eighteen after them.
+    // Staging lists production's groups in the same order, with one of its own among them and twenty after them.
     const own = [
       "collision-case",
       "inventory-supply",
@@ -955,6 +955,8 @@ describe("render platform Helm values", () => {
       "coverage-recover",
       "sold-quantity",
       "quantity-claims",
+      "order-reserve",
+      "desired-state",
     ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
@@ -1088,8 +1090,11 @@ describe("render platform Helm values", () => {
       "job:catalog.authoring-bulk-jobs.lane-1",
       "marketplace.unlisted-stock-work",
       "channels-drift-reconciliation",
+      "job:inventory.import-batch-jobs.lane-1",
+      "channels-live-export-snapshots",
+      "retention-sweeps",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(47);
+    expect(new Set(doksStagingNativeJobs).size).toBe(50);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);

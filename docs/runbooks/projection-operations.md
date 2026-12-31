@@ -622,6 +622,25 @@ After the handoff, check each group as above, and then check in staging only:
 
 Each is handed back by removing it alone from the list. Hand all ten back on the conditions named above for a step, or at once if a credit, a debit, a refund or a sold quantity is counted twice.
 
+The tenth step is two groups, and only staging lists them. It needs no binding beyond those above, and the widest pass stays at eight sessions.
+
+| Target | Group | Sources beyond the target | What it does |
+| --- | --- | --- | --- |
+| Inventory | `order-reserve` | Ordering | Holds the stock an order asks for, or records why not, and gives it back when the order is cancelled. It asks Marketplace how a repricing request that holds the item's stock ended |
+| Channels | `desired-state` | Marketplace, Catalog, Inventory | Decides what each of a seller's channels should show of a listing and queues the change. The outbound lane, which stays on TypeScript, sends it |
+
+Neither asks a channel or a provider. Their staging censuses were clean on 2026-12-31, and on that day each was at an active generation with no blocked stream, no unfinished rebuild and no fact past its checkpoint. Read these again before an environment lists them:
+
+1. `order-reserve`: the read of an item's holds goes over every hold event of the tenant and may take 5 seconds at most. Staging had 187 such events and the read took 10 ms. Time it on the environment's largest tenant.
+2. `desired-state`: `channel-listing`, `channel-catalog`, `channel-stock` and `channel-state` must be current with no blocked stream, because each change waits for the one of them that writes it down. Staging's census applied 39,609 facts in 33 steps. Its largest connection has 898 listings, all of them blocked from publishing, so staging does not show what a pass over a large active seller takes.
+
+After the handoff, check each group as above, and then check in staging only:
+
+1. Place an order and confirm that its stock is held once. Cancel it and confirm that the stock is back once.
+2. Change the price of a listing with a channel link and confirm one new desired state.
+
+Each is handed back by removing it alone from the list. Hand `order-reserve` back at once if an order's stock is held or given back twice, or if a paid order waits longer than a minute for its hold. Hand `desired-state` back at once if a channel is told a quantity or a price that the listing does not have, or if a change waits longer than five minutes while the four groups are current.
+
 Staging and production hand the host thirty scheduled jobs (`doksProductionNativeJobs` in `scripts/render-platform-helm-values.mjs`, rendered as `WORKER_NATIVE_JOBS`). The first ten are Marketplace's seller availability, review window, review reminder and review opportunity jobs, Settlement's spend hold, seller funds and account linkage jobs and Pricing's market rollups closer. Staging has run them since 2026-12-24, and also hands the host the lane that previews repricing policies and the jobs below that only its own list names (`doksStagingNativeJobs`). On 2026-12-23, and in production again on 2026-12-30, the listing statements of the ten took under 50 ms each, and the host's bindings had the same role, time zone and date style as the worker's. The seller funds job also reads the events of Payments and Platform Operations, and releases nothing while the support hold group has any to apply ([Money Operations](money-operations.md)). `pricing.market-rollups-closer` is long, so it runs beside the host's other work under an admission of its own, with two database sessions, also where the host schedules its groups itself (`WORKER_NATIVE_SCHEDULER`). The other nine then wait for their place among the groups' turns, and their logged `runMs` includes that wait.
 
 The ten use only databases the groups above already bind, so to hand them back remove them from `doksProductionNativeJobs` (staging's list contains it) and render the values again; every group stays where it is. Both runtimes take the same lease and the same row in `platform_scheduled_runners`, so an interval is run by one of them. A job that a restart or a handback interrupts keeps the items it had finished, since each is saved in a transaction of its own; the others are still due and are taken at the next interval, by either runtime. None of the ten asks a provider or sends anything itself; the reminder job queues review reminders, which the notification dispatcher sends.
@@ -666,7 +685,7 @@ Hand a job back when it misses two intervals in a row, when its passes fail twic
 
 To hand one back, remove it from `doksProductionNativeJobs`, which staging's list contains, and render the values again; any of them can go back alone, and nothing has to be repaired. To hand it back in production only, add it to `doksStagingNativeJobs` as well. The worker then runs the TypeScript job again, under the same lease and, where that job claims one, the same schedule row; `inventory.channel-sku-rematch` alone goes back to its lane, which has a lease of its own.
 
-Fifteen of staging's jobs are long and pass one at a time under the admission beside the host's other work, and so do eight of production's, which has no lane: the lane, the rollups closer, `payments.refund-decisions`, `inventory.channel-sku-rematch`, Pricing's five other closers, sweep, digest and grading, and in staging the six below. Pricing's six come due together every five minutes and wait for each other. Each may take a minute, so together they can exceed their interval where there is much to do; the last ones then run late.
+Seventeen of staging's jobs are long and pass one at a time under the admission beside the host's other work, and so do eight of production's, which has no lane: the lane, the rollups closer, `payments.refund-decisions`, `inventory.channel-sku-rematch`, Pricing's five other closers, sweep, digest and grading, and in staging the six in the next table, the import lane and the Live exports. Pricing's six come due together every five minutes and wait for each other. Each may take a minute, so together they can exceed their interval where there is much to do; the last ones then run late.
 
 Staging also hands the host the ten `<context>.notification-dispatcher` jobs, which send each context's email and feed notices. They pass one at a time under the third admission, beside the long jobs, with up to four sessions. Hand all ten back together, since they share the way email is sent, when one of these happens:
 
@@ -687,6 +706,14 @@ Staging also hands the host five jobs that carry out what sellers and operators 
 | `job:catalog.authoring-bulk-jobs.lane-1` | A change of many records stops moving for more than five minutes, or records outside the operator's choice are changed. |
 | `marketplace.unlisted-stock-work` | A review waits longer than two minutes and the log names no reason, or one item gets two listings. |
 | `channels-drift-reconciliation` | A connection gets a repair for a listing whose newest state its channel already shows, or a row of an active connection in `channel_reconciliation_state` stays due (`next_due_at` in the past) for more than ten minutes. |
+
+Three more jobs only staging lists: the lane that works through sellers' import files, the one that reads the Live exports their connectors sent, and the hourly sweep of rows that no context keeps. They need no binding that the groups do not have. On 2026-12-31 staging had no import open and no draft listing waiting. Its worker held 447 MiB of its 2 GiB two minutes after a start; read the memory again once an export of the largest size has passed, because a pass over one holds half a gigabyte. Hand a job back when it misses two intervals in a row while work waits, when its passes fail twice in a row, or on its own sign:
+
+| Job | Hand it back when |
+| --- | --- |
+| `job:inventory.import-batch-jobs.lane-1` | An import stops moving for more than five minutes, a row is put into stock twice, or a row's draft listing is made twice or is still missing ten minutes after the import ended. |
+| `channels-live-export-snapshots` | Passes name `snapshots.<connection>:record-unavailable` for the same connection one after another, a listing stays off sale after its export was read, or the worker's memory passes 1.5 GiB. |
+| `retention-sweeps` | A pass names the same sweep as failed twice in a row, or a row is gone before its time. |
 
 Watch the worker's memory for a day after it takes such a job, against its limit of 2 GiB in staging and 1.5 GiB in production. The native host itself used 33 MiB before this step.
 
