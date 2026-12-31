@@ -1440,35 +1440,35 @@ it.skipIf(!config)(
           await authorized(id, id, 500, 1000);
           await completed(id, id, 1500);
         };
-        await paid("c0", [payout("c0", "cv", 1000)]);
-        await split("c1");
-        await paid("c2", [payout("c2", "cv", 2000)]);
+        await paid("h0", [payout("h0", "cv", 1000)]);
+        await split("h1");
+        await paid("h2", [payout("h2", "cv", 2000)]);
         await waiting("c-waits");
         await waiting("c-waits-again");
         // The reserve's own event is enough: its row comes later.
-        await answered("c1", "reserved", { reservedAmount: "10.00" });
+        await answered("h1", "reserved", { reservedAmount: "10.00" });
         await passed("c-reserved");
         // The refund told again consumes nothing more of the reserve.
-        await completed("c1", "c1", 1500);
+        await completed("h1", "h1", 1500);
         await passed("c-again");
         // A refusal is an answer, and so is an end without a refund.
-        await answered("c3", "rejected", { requestedAmount: "10.00", reasonCode: "insufficient-reserve" });
-        await split("c3");
-        await answered("c4", "reserved", { reservedAmount: "10.00" });
-        await answered("c4", "released", { releasedAmount: "10.00", reasonCode: "case-cancelled" });
-        await split("c4");
+        await answered("h3", "rejected", { requestedAmount: "10.00", reasonCode: "insufficient-reserve" });
+        await split("h3");
+        await answered("h4", "reserved", { reservedAmount: "10.00" });
+        await answered("h4", "released", { releasedAmount: "10.00", reasonCode: "case-cancelled" });
+        await split("h4");
         await passed("c-refused");
         // One that nobody answers waits until 15 minutes after it was recorded.
-        await split("c5");
+        await split("h5");
         await waiting("c-unanswered");
-        await aged(payment("c5"));
+        await aged(payment("h5"));
         await passed("c-late");
         note(
           "c-allocations",
           (
             await told(
               `SELECT concat_ws(' ',substr(refund_id,5),reconciliation_status,quarantine_reason,seller_posted_amount,platform_settled_amount) AS told
-                FROM settlement_refund_liability_allocations WHERE refund_id LIKE 'rfd_c%' ORDER BY refund_id`,
+                FROM settlement_refund_liability_allocations WHERE refund_id LIKE 'rfd_h%' ORDER BY refund_id`,
             )
           ).join("; "),
         );
@@ -1671,10 +1671,10 @@ it.skipIf(!config)(
         "d-late=resolved",
         "d-late-incumbent=resolved",
         "c-waits=page refused",
-        "c-waits-incumbent=Protection coverage cov_c1 has not been reserved or rejected yet.",
+        "c-waits-incumbent=Protection coverage cov_h1 has not been reserved or rejected yet.",
         "c-waits-moved=cv opened; cv ledger-entry-posted credit 10.00 pending",
         "c-waits-again=page refused",
-        "c-waits-again-incumbent=Protection coverage cov_c1 has not been reserved or rejected yet.",
+        "c-waits-again-incumbent=Protection coverage cov_h1 has not been reserved or rejected yet.",
         "c-waits-again-moved=",
         "c-reserved=applied 136 3",
         "c-reserved-moved=cv ledger-entry-posted debit 4.00; cv negative-balance-entered -4.00; reserve-usd settled; cv ledger-entry-posted credit 16.00 pending; cv ledger-entry-posted credit 4.00; cv negative-balance-recovered 0.00",
@@ -1683,11 +1683,11 @@ it.skipIf(!config)(
         "c-refused=applied 143 6",
         "c-refused-moved=",
         "c-unanswered=page refused",
-        "c-unanswered-incumbent=Protection coverage cov_c5 has not been reserved or rejected yet.",
+        "c-unanswered-incumbent=Protection coverage cov_h5 has not been reserved or rejected yet.",
         "c-unanswered-moved=",
         "c-late=applied 146 1",
         "c-late-moved=",
-        "c-allocations=c1 reconciled 4.00 10.00; c3 quarantined coverage-not-reserved; c4 quarantined coverage-not-reserved; c5 quarantined coverage-not-reserved",
+        "c-allocations=h1 reconciled 4.00 10.00; h3 quarantined coverage-not-reserved; h4 quarantined coverage-not-reserved; h5 quarantined coverage-not-reserved",
         "x=applied 152 23",
         "y=applied 164 12",
         "x-unread=applied 168 4",
