@@ -16,7 +16,7 @@ import { composeTypeScriptApi } from "./hosts";
 import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
-type Told = readonly (readonly [type: string, payload: JsonObject])[];
+export type Told = readonly (readonly [type: string, payload: JsonObject])[];
 
 /** The event of each source that a read asks for. Each has one more. */
 export const noted = 3;
@@ -138,14 +138,14 @@ const enforcement = (n: number, reason: string) => ({
   enforcement: { version: 1, enforcementActionId: id("enf", n), reason, reference: null },
 });
 
-/** Stores a stream of its own. */
-export const tell = (pool: PgTransactionalPool, kind: string, one: string, events: Told) =>
+/** Stores a stream of its own, as recorded by one user. */
+export const tell = (pool: PgTransactionalPool, kind: string, one: string, events: Told, by = id("usr", 1)) =>
   createPostgresEventStore({ pool }).appendToStream({
     streamId: `identity.${kind}-${one}`,
     expectedVersion: "no_stream",
     context: {
       tenantId: "tnt_identity",
-      audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
+      audit: { performedByUserId: by, forAccountId: accounts.owner },
     } as unknown as EventStoreContext,
     events: events.map(([type, payload]) => ({ eventType: `identity.${kind}.${type}`, payload })),
   });

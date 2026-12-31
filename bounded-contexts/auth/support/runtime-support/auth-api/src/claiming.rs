@@ -270,8 +270,7 @@ pub async fn by_link(
     let identity = ForAuth::new(with.identity, changes.marketplace, trace, &theirs);
     let (user, stands) = match known {
         Some(known) => {
-            let proof = (known.id.as_str(), known.is_verified);
-            let stands = reached::proved(changes, with, proof, contact).await?;
+            let stands = reached::proved(changes, with, &known.id, contact).await?;
             let Some(stands) = stands else {
                 return Ok(passwords::unavailable());
             };

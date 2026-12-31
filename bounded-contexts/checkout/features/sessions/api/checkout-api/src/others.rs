@@ -3,11 +3,13 @@
 
 use crate::{session_change::INVALID, session_state::Stop};
 use chase_sets_api_mounts::{Answer, Failed, Hosted};
+use chase_sets_fulfillment_api::for_checkout::Setups;
 use chase_sets_inventory_api::for_checkout::Holds;
 use chase_sets_marketplace_api::for_checkout::Quotes;
 use chase_sets_ordering_api::for_checkout::Previews;
 use chase_sets_payments_api::for_checkout::Fees;
 use chase_sets_projection_runner::js;
+use chase_sets_settlement_api::for_checkout::Risks;
 use http::StatusCode;
 use serde_json::Value;
 
@@ -29,6 +31,8 @@ pub struct Others {
     pub holds: Holds,
     pub fees: Fees,
     pub quotes: Quotes,
+    pub setups: Setups,
+    pub risks: Risks,
 }
 
 impl Others {
@@ -40,6 +44,8 @@ impl Others {
             holds: Holds::new(hosted),
             fees: Fees::new(hosted),
             quotes: Quotes::new(hosted),
+            setups: Setups::new(hosted),
+            risks: Risks::new(hosted),
         }
     }
 }
