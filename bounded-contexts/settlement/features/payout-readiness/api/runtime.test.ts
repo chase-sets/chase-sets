@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
-import type { ProviderPayoutReadiness } from "@chase-sets/money-movement";
+import { ProviderAccountOwnerError, type ProviderPayoutReadiness } from "@chase-sets/money-movement";
 import type { PayoutReadinessCommit } from "./readiness-commit";
 import { createPayoutReadinessRuntime, PayoutAccountManagementError, type PayoutReadinessServices } from "./runtime";
 
@@ -773,7 +773,37 @@ describe("payout readiness runtime", () => {
     expect(JSON.stringify(operationEvents)).not.toContain("tax id");
   });
 
+  it("answers in our words when the banner can't read the seller's record", async () => {
+    const operationEvents: Record<string, unknown>[] = [];
+    const services = createPayoutReadinessRuntime({
+      ...storedIn(createEventStore()),
+      checkpointStore: {
+        loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
+        saveCheckpoint: vi.fn(async () => {}),
+      },
+      db: {
+        query: vi.fn(async () => {
+          throw new Error('relation "settlement_payout_readiness" does not exist');
+        }),
+      } as never,
+      moneyMovementGateway: { providerName: "stripe" } as never,
+      operationsRecorder: {
+        record: (event) => {
+          operationEvents.push(event);
+        },
+      },
+    });
+
+    await expect(services.createPayoutNotificationBannerSession({ accountId: "acc_seller" as never })).rejects.toThrow(
+      "Payout setup isn't available right now. Try again later, and contact support if it keeps happening.",
+    );
+    expect(operationEvents).toEqual([
+      expect.objectContaining({ kind: "payout-notification-banner-session-failed", safeCategory: "internal" }),
+    ]);
+  });
+
   it.each([
+    [new ProviderAccountOwnerError("provider_account_owner_unclear"), "provider_account_owner_unclear"],
     [new ProviderAdapterError("configuration", "No such account: 'acct_existing'", 404), "provider:configuration:404"],
     [new Error("duplicate key value violates unique constraint"), "internal"],
   ])("names a setup failure the provider categories do not cover: %s", async (failure, safeCategory) => {

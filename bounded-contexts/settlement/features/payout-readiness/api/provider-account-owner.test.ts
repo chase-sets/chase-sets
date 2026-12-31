@@ -200,6 +200,23 @@ describe("payout provider account ownership", () => {
     ]);
   });
 
+  it("counts an account that was made before the provider's accounts could all be read, and records it", async () => {
+    const { services, gateway, recorded, operations } = setup();
+    const ensure = gateway.ensurePayoutAccount.getMockImplementation()!;
+    gateway.ensurePayoutAccount.mockImplementation(async (input) => {
+      await (input as { onAccountLookupIncomplete?: () => Promise<void> }).onAccountLookupIncomplete?.();
+      return ensure(input);
+    });
+
+    await services.createPayoutSetupSession({ accountId: seller }, context);
+
+    expect(operations.map((operation) => [operation.kind, operation.accountId, operation.safeCategory])).toEqual([
+      ["payout-account-lookup-incomplete", "acc_seller", "provider_account_lookup_incomplete"],
+      ["payout-setup-session-created", "acc_seller", undefined],
+    ]);
+    expect(new Set(recorded().map(([, reference]) => reference))).toEqual(new Set(["acct_new"]));
+  });
+
   it("names the refusal when the provider account can't be managed or shown for another owner", async () => {
     const { services, gateway, operations } = setup({ pages: { acc_seller: "acct_other" } });
     gateway.createPayoutAccountManagementSession.mockRejectedValue(new ProviderAccountOwnerError());
