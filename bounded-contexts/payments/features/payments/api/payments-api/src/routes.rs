@@ -16,6 +16,7 @@ use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
+use chase_sets_stripe::Stripe;
 use http::Method;
 use std::sync::Arc;
 
@@ -33,8 +34,13 @@ const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 const FUNDING: &str = "/api/marketplace/account/wallet-fundings/{fundingId}";
 const DEFAULT: &str = "/api/marketplace/account/payment-methods/{instrumentId}/default";
 
-/// A read of a payment that also asks the provider how it stands.
-pub(crate) const ASKS_PROVIDER: Asked = Asked::Query("readProcessorStatus", "1");
+/// A read of a payment that also asks Stripe how it stands. The host answers it when it has an account there, and
+/// leaves it to the TypeScript API otherwise.
+pub const ASKED_OF_STRIPE: Relayed = Relayed {
+    method: Method::GET,
+    path: PAYMENT,
+    asked: Some(Asked::Query("readProcessorStatus", "1")),
+};
 
 /// Whether an account can add to its balance now.
 pub(crate) const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
@@ -125,11 +131,7 @@ pub static CONTEXT: Context = Context {
             },
         ],
         relayed: &[
-            Relayed {
-                method: Method::GET,
-                path: PAYMENT,
-                asked: Some(ASKS_PROVIDER),
-            },
+            ASKED_OF_STRIPE,
             // It needs settings of Settlement's and of wallet funding that this host is not given.
             Relayed {
                 method: Method::GET,
@@ -243,13 +245,22 @@ impl Routes {
             START => payments::start(db, account, call.params.get("sessionId")).await,
             FEES => fees::policy(&self.terms).await,
             METHODS => methods::list(db, account, View::Management).await,
-            PAYMENT => payments::single(db, self.publishable_key.as_deref(), account, id).await,
+            PAYMENT => {
+                let asks = call.query.get("readProcessorStatus") == Some("1");
+                let stripe = asks.then(stripe).transpose()?;
+                payments::single(db, stripe, self.publishable_key.as_deref(), account, id).await
+            }
             TIMELINE => payments::timeline(db, account, id).await,
             FUNDINGS => funding::list(db, account).await,
             FUNDING => funding::single(db, account, call.params.get("fundingId")).await,
             _ => Err(unhandled()),
         }
     }
+}
+
+/// The account a request that asks Stripe is here for.
+fn stripe() -> Result<&'static Stripe, Failed> {
+    chase_sets_stripe::kept().ok_or_else(|| Failed("no account at Stripe was named".into()))
 }
 
 fn unhandled() -> Failed {

@@ -504,7 +504,7 @@ describe("staging aggregate direct backend envelope", () => {
     const input = loadStagingConnectionEnvelopeInputs();
     // Read from the rendered worker values. The widest groups both workers list are market and market-trades: six
     // sources, the target and control.
-    // Staging lists production's groups, one of its own among them and eighteen after them.
+    // Staging lists production's groups, one of its own among them and nineteen after them.
     const shared = input.nativeProjectionGroups.replace(",collision-case,", ",");
     expect(shared).toBe(
       [
@@ -513,6 +513,7 @@ describe("staging aggregate direct backend envelope", () => {
         "card-variant,listing-stock,observe-retry,order-webhook,account-closure,magic-link-email",
         "refund-basis,cancel-refund,support-refund,hold-release,payment-source,funding-source",
         "coverage-reserve,coverage-recover,sold-quantity,quantity-claims",
+        "desired-state",
       ].join(","),
     );
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(8);
@@ -588,15 +589,15 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
-    // Staging hands the host fifteen long jobs and the ten dispatchers, which alone wait on another service, and
+    // Staging hands the host seventeen long jobs and the ten dispatchers, which alone wait on another service, and
     // production eight long jobs.
     expect(input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|authoring-bulk|unlisted-stock/u,
+      /notification-dispatcher|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|authoring-bulk|unlisted-stock|import-batch|live-export|retention-sweeps/u,
     );
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
+      /return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
     );
-    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(25);
+    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(27);
     // The long ones pass one at a time, the widest being the job that prices and lists unlisted stock, and a
     // dispatcher beside them.
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(10);

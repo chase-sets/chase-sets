@@ -16,18 +16,31 @@ impl Wallet {
         format_cents(unreserved.min(self.refundable()))
     }
 
+    /// `prepaidBalanceAmount`: what is left of the money added by card, in cents.
+    pub fn added_left(&self) -> i64 {
+        self.added.lots.iter().map(|lot| lot.left).sum()
+    }
+
+    /// `unfinished` of `api/account-wallet-reader.ts`: a payment, a refund to a card or a lost dispute has money
+    /// set aside.
+    pub fn is_unfinished(&self) -> bool {
+        let mut refunds = self.added.reservations.iter();
+        self.holds.iter().any(|hold| hold.active)
+            || refunds.any(|own| own.status == Status::Active)
+            || self.added.disputes.iter().any(|own| own.pending)
+    }
+
     /// `WalletPrepaidBalanceDetail` of this account, which nobody may have opened.
     pub fn prepaid(&self, account: &str) -> Value {
         let added = &self.added;
         let refundable = self.refundable();
-        let left: i64 = added.lots.iter().map(|lot| lot.left).sum();
         let lots = added.lots.iter().map(|lot| self.lot(lot, refundable));
         let reservations = added.reservations.iter().map(reservation);
         let exceptions = added.exceptions.iter().map(|own| &own.told);
         json!({
             "accountId": account,
             "currencyCode": self.currency,
-            "prepaidBalanceAmount": format_cents(left),
+            "prepaidBalanceAmount": format_cents(self.added_left()),
             "lots": lots.collect::<Vec<_>>(),
             "refundReservations": reservations.collect::<Vec<_>>(),
             "disputes": added.disputes.iter().map(dispute).collect::<Vec<_>>(),
@@ -97,16 +110,20 @@ fn dispute(own: &Dispute) -> Value {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        ENTERED,
+        ENTERED, HOLD_RELEASED,
         funding::Lost,
         prepaid::{
-            REFUND_COMMITTED, REFUND_EXCEPTION, REFUND_FAILURE_CREDITED, REFUND_RESERVED,
-            tests::{clawed, earned, funded, lost, opened, placed, posted, refund},
+            REFUND_COMMITTED, REFUND_EXCEPTION, REFUND_FAILURE_CREDITED, REFUND_RELEASED,
+            REFUND_RESERVED,
+            tests::{at, clawed, earned, funded, lost, opened, placed, posted, refund},
         },
         refund::{Refund, Report},
     };
     use super::*;
-    use crate::{Stop, tests::fold};
+    use crate::{
+        Stop,
+        tests::{fold, with},
+    };
 
     #[test]
     fn a_lot_tells_what_became_of_it() {
@@ -151,6 +168,34 @@ mod tests {
             }])
         );
         assert_eq!(wallet.refundable_total(), "21.00");
+    }
+
+    #[test]
+    fn a_wallet_is_unfinished_while_money_is_set_aside() {
+        let mut wallet = fold(&[opened(), funded("wfp_1", "10.00", 1)]).unwrap();
+        assert_eq!(Wallet::default().added_left(), 0);
+        assert!(!Wallet::default().is_unfinished());
+        assert_eq!(wallet.added_left(), 1_000);
+        let whole = lost("4.00", "0.00");
+        let released = placed("hold_1", "3.00", &[]).1;
+        for (event, is_unfinished) in [
+            (placed("hold_1", "3.00", &[]), true),
+            (
+                (
+                    HOLD_RELEASED,
+                    with(released, json!({ "releasedAt": at(5) })),
+                ),
+                false,
+            ),
+            (refund(REFUND_RESERVED, "wfp_1", "6.00"), true),
+            (refund(REFUND_RELEASED, "wfp_1", "6.00"), false),
+            (whole.clone(), true),
+            (clawed(&whole, &[("wfp_1", "4.00")], "0.00", 9), false),
+        ] {
+            wallet.record(std::slice::from_ref(&event)).unwrap();
+            assert_eq!(wallet.is_unfinished(), is_unfinished, "{}", event.0);
+        }
+        assert_eq!(wallet.added_left(), 600);
     }
 
     #[test]
