@@ -2,7 +2,7 @@
 
 Thirty reads of wallets, payouts and payout setup under `/api/settlement`, what a payout would
 cost, how a seller's payout account is set up, the two policies behind them with four changes, the five
-requests that adjust a wallet, seven more
+requests that adjust a wallet, ten more
 things operators do about wallets and payouts, and what Stripe reports by itself, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
@@ -22,6 +22,9 @@ Stripe](#what-asks-stripe) stay with TypeScript until the host has a key for it.
 | `GET /wallet/prepaid/attention`                            | `attention.rs`      |
 | `POST /wallet/prepaid/kept-facts/{eventId}/set-aside`      | `kept.rs`           |
 | `POST /wallet/prepaid/kept-facts/{eventId}/return`         | `kept.rs`           |
+| `POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge` | `fundings.rs` |
+| `POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck` | `fundings.rs` |
+| `POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund` | `fundings.rs` |
 | `POST /wallet/negative-balances/evaluate-collections`      | `collections.rs`    |
 | `GET /payout-readiness`                                    | `readiness.rs`      |
 | `GET /payout-setup/progress`                               | `readiness.rs`      |
@@ -81,6 +84,8 @@ What Stripe reports is read in `webhook.rs` and taken in by `reported.rs`, with 
 `notice.rs` tells a seller that their payouts go somewhere else. A payout is asked for and sent in `request.rs`,
 which answers with the payout as its own events have it (`snapshot.rs`) and closes one that fails as
 `reported.rs` does.
+What operators do about refunds of added money is Payments' to decide: `fundings.rs` hands it to
+[`payments-api`](../../../../../payments/features/payments/api/payments-api).
 
 The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
@@ -99,7 +104,7 @@ The host relays every other request under `/api/settlement`: the other changes, 
    need `payouts.reconcile` or `payouts.platform.view`, and idempotency keys need
    `payouts.reconcile`. Without `payouts.platform.view` a caller sees the payouts, jobs and keys of
    their own account, and is told nothing of closed accounts. One account's added funds, what waits for a person
-   in them, kept facts and collections need `payouts.reconcile`, whichever account they are of. So does a run,
+   in them, kept facts, refunds of them and collections need `payouts.reconcile`, whichever account they are of. So does a run,
    which looks at the payouts of the account its operator is signed in to.
 3. A review hold and what holds an account's sales are read with `payout-review-holds.manage` or
    `payouts.platform.view`. Changing the first and releasing one of the others need
@@ -121,8 +126,8 @@ The host relays every other request under `/api/settlement`: the other changes, 
 
 ## Settings
 
-`SETTLEMENT_PREPAID_BALANCE_ENABLED`: whether Settlement holds added funds, which `attention.rs` tells. It is
-on when it is `true` and must be what the TypeScript API is told, which, unlike this host, takes no spaces
+`SETTLEMENT_PREPAID_BALANCE_ENABLED`: whether Settlement holds added funds, which `attention.rs` tells. While it does
+not, no refund of them is settled. It is on when it is `true` and must be what the TypeScript API is told, which, unlike this host, takes no spaces
 around it.
 
 ## Database access
@@ -160,8 +165,10 @@ facts need `UPDATE` on
 `settlement_wallet_funding_kept_facts`, `INSERT` on `settlement_wallet_funding_kept_fact_actions` and
 `USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`. Whatever looks at a
 payout account at Stripe, which a preview and a report may do, needs `SELECT`, `INSERT` and `UPDATE` on
-`notification_outbox` and `USAGE` on the sequence `notification_outbox_outbox_id_seq`. What Stripe reports also
-needs `SELECT`, `INSERT` and `UPDATE` on `settlement_provider_operations` and
+`notification_outbox` and `USAGE` on the sequence `notification_outbox_outbox_id_seq`. What operators do
+about refunds of added money needs in Payments `SELECT` and `INSERT` on `event_store_events`, `SELECT`, `INSERT` and
+`UPDATE` on `event_store_streams`, and `USAGE` on the sequence `event_store_events_global_position_seq`. What Stripe
+reports also needs `SELECT`, `INSERT` and `UPDATE` on `settlement_provider_operations` and
 `settlement_provider_idempotency_keys`, `SELECT` and `INSERT` on `settlement_money_movement_webhook_events`,
 and `SELECT` on `settlement_work_claims`. A payout needs `SELECT`, `INSERT`, `UPDATE` and
 `DELETE` on `settlement_payout_request_idempotency`, and `SELECT`, `INSERT` and `UPDATE` on `settlement_work_claims`,
@@ -219,6 +226,8 @@ says which keys it takes.
    TypeScript. An amount that is no whole number is 500, where the TypeScript works something out of it.
 3. `/money-health` shows 25 rows of each list, 10 runs, and how many owe money or were closed with some left.
    When closed accounts cannot be read it says `unavailable` for them and tells the rest.
+
+What `/wallet/prepaid/funding-refunds` asks is under [what it refuses](#what-it-refuses-and-what-it-keeps).
 
 Of what a payout would cost:
 
@@ -307,6 +316,30 @@ Of a kept fact, which is a report from Payments that could not be applied to a w
 3. Returning one returns every fact an operator set aside for the same funding, to be applied again. It is
    409 `not-set-aside` where there is none.
 4. Sent twice, the second is told what the first did, and nothing is recorded again.
+
+Of a refund of added money that waits for a person:
+
+1. An operator says why, in 1 to 500 characters, which is kept with who they are and when. Without that, with ids that
+   are none, and with lists of them that are empty where they may not be, name one twice or have more than 50, it is
+   400 `validation_failed`, and nothing is read.
+2. A recorded matter is taken on by the first who does. It stays on record and holds what it held, and whoever asks
+   later is told who that was. This asks nothing of Stripe.
+3. A refund that Stripe refused to make can be looked at again. Stripe's whole list of the payment's refunds decides,
+   as for the scheduled check: the money goes back to the balance, the refund goes on, or it stays held and the answer
+   names the other refunds that keep it. Stripe is never asked to make it again.
+4. Refunds that somebody made at Stripe can be taken off the added money instead, and the refund that was held for
+   them ends in the same commit. The request has to name every one of them, and each has to be paid. Otherwise it is
+   409 with the reason, and nothing has changed.
+5. So is one while a debit that somebody posted by hand since the money came may have stood for them already, 409
+   `outside_refund_adjustment_review_required` with those debits. One that was reversed, or is a reversal, does not
+   count, nor does one the request names in `unrelated_adjustment_ids`.
+6. What is asked of the balance is on record in Payments first. When Stripe's list or the balance cannot be read it is
+   503. The same request can be sent again, which finds out first whether the balance shows it. No refund comes off
+   twice.
+7. Where another request settled it with other refunds, it is 409 `refund_outside_settlement_already_settled` with
+   those. A refund that is not on hold, or has moved on, is 409, and one that is not there 404. A payment that is not
+   there is 400 for a matter.
+8. When others were first each time, it is 409 `conflict`. A payment whose events cannot be read is 500.
 
 Of collections:
 
@@ -442,6 +475,7 @@ path, body and headers, but for those in which a client tells of itself, of its 
 everything that is stored as well. `native-settlement-setup-parity.test.ts` sets payout accounts up on both, by
 each of Stripe's two interfaces for accounts. `native-settlement-payout-request-parity.test.ts` asks both for
 payouts while Stripe answers, refuses, fails or says nothing, while somebody else has the payout, and while the host is
-killed at each thing it stores. They are run like the one for
+killed at each thing it stores. `native-settlement-funding-reviews-parity.test.ts` ends refunds of added money that wait
+for a person, and compares what Payments and the wallets have stored. They are run like the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

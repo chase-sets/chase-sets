@@ -565,43 +565,51 @@ impl Till<'_> {
         })
     }
 
-    /// `settle`: has Settlement take a paid refund's money, give back that of one that failed since, or free that of one
-    /// that never happened.
     async fn settled(&self, books: &Books<'_>, id: &str) -> Result<Funding, Halt> {
-        let funding = books.read().await?;
-        let owed = match funding.owed(id) {
-            Ok(Some(owed)) => owed,
-            Ok(None) => return Ok(funding),
-            Err(_) => {
-                rule(funding.is_proven(id)?, "refund_terminal_evidence_required")?;
-                return except(books, id, NO_AUTHORITY).await;
-            }
-        };
-        let (account, of) = (&owed.money.account, (books.id, id));
-        let mut is_done = self.rules.is_held;
-        for step in owed.steps() {
-            is_done = is_done
-                && settlement(
-                    (self.settlement, &self.commits),
-                    account,
-                    |wallet, at| owed.decide(step, of, wallet, at),
-                    |wallet| owed.is_done(step, of, wallet),
-                )
-                .await
-                .unwrap_or(false);
-        }
-        if is_done {
-            let settled = books.record(|funding| Ok(funding.paid_up(id, &owed.how, &now())?));
-            match settled.await {
-                Ok((funding, ())) => return Ok(funding),
-                Err(halt) => {
-                    let Failed(why) = halt.into();
-                    tracing::warn!(%why, funding_id = books.id, "What Settlement did for a refund was not recorded.");
-                }
-            }
-        }
-        except(books, id, NO_AUTHORITY).await
+        settled(books, (self.settlement, self.rules.is_held), id).await
     }
+}
+
+/// `settle`: has Settlement take a paid refund's money, give back that of one that failed since, or free that of one
+/// that never happened. Settlement does nothing unless `is_held` says that it holds such money.
+pub async fn settled(
+    books: &Books<'_>,
+    (pool, is_held): (&Pool, bool),
+    id: &str,
+) -> Result<Funding, Halt> {
+    let funding = books.read().await?;
+    let owed = match funding.owed(id) {
+        Ok(Some(owed)) => owed,
+        Ok(None) => return Ok(funding),
+        Err(_) => {
+            rule(funding.is_proven(id)?, "refund_terminal_evidence_required")?;
+            return except(books, id, NO_AUTHORITY).await;
+        }
+    };
+    let (account, of) = (&owed.money.account, (books.id, id));
+    let mut is_done = is_held;
+    for step in owed.steps() {
+        is_done = is_done
+            && settlement(
+                (pool, books.commits),
+                account,
+                |wallet, at| owed.decide(step, of, wallet, at),
+                |wallet| owed.is_done(step, of, wallet),
+            )
+            .await
+            .unwrap_or(false);
+    }
+    if is_done {
+        let settled = books.record(|funding| Ok(funding.paid_up(id, &owed.how, &now())?));
+        match settled.await {
+            Ok((funding, ())) => return Ok(funding),
+            Err(halt) => {
+                let Failed(why) = halt.into();
+                tracing::warn!(%why, funding_id = books.id, "What Settlement did for a refund was not recorded.");
+            }
+        }
+    }
+    except(books, id, NO_AUTHORITY).await
 }
 
 /// Records why the refund `id` does not go on now.

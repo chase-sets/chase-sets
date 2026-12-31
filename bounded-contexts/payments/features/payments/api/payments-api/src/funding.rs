@@ -1,7 +1,8 @@
 //! What an account added to its balance: two `GET`s of `wallet-funding/api/route.ts`, as `account-view.ts`
 //! tells it. Every field is named here, so what a funding holds besides is not answered.
 
-mod books;
+pub mod books;
+pub mod reviewed;
 pub mod till;
 
 use crate::{Row, payments::MOST_EVENTS, renamed, text};

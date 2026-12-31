@@ -128,6 +128,9 @@ succeed. A payment is a stream of its own, `payments.payment-<id>`. The worker's
 A card payment that adds money to the balance of an account is a stream of its own, `payments.wallet-funding-<id>`.
 Every step here is decided from its events and appended at the version that was read, up to six times. The worker's
 [reconciliation](../../../wallet-funding/api/wallet-funding-reconciliation-runner/README.md) makes the same decisions.
+`funding/reviewed.rs` is what operators do about refunds that wait for a person. The
+[Settlement API](../../../../../settlement/features/payouts/api/settlement-api/README.md) has those routes and says what
+they refuse.
 
 1. `POST /account/wallet-fundings` without a `quoteFingerprint` only quotes: the fee, what the card is charged and an
    id. Nothing is stored. With the fingerprint and the id it starts that payment. A quote whose fee has changed is 409

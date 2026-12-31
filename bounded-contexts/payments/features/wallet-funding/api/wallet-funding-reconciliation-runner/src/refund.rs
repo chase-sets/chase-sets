@@ -31,10 +31,10 @@ pub const UNPROVEN: &str = "create-rejected-proof-indeterminate";
 const OTHER_REFUND: &str = "create-rejected-unknown-live-refund";
 
 const REFUSED: &str = "refused";
-const SUBMITTING: &str = "submitting";
-const UNKNOWN: &str = "unknown";
-const TO_COMMIT: &str = "success-awaiting-commit";
-const TO_RELEASE: &str = "failure-awaiting-release";
+pub(crate) const SUBMITTING: &str = "submitting";
+pub(crate) const UNKNOWN: &str = "unknown";
+pub(crate) const TO_COMMIT: &str = "success-awaiting-commit";
+pub(crate) const TO_RELEASE: &str = "failure-awaiting-release";
 const TO_CREDIT: &str = "failure-awaiting-credit";
 const CONTRADICTION: &str = "refund_terminal_outcome_conflict";
 
@@ -517,7 +517,7 @@ impl Funding {
     }
 
     /// Whether the refund `refund` of Stripe's list is one that this funding made.
-    fn own<'a>(&self, refund: &'a Listed) -> Option<&'a str> {
+    pub(crate) fn own<'a>(&self, refund: &'a Listed) -> Option<&'a str> {
         let id = refund.refund_id.as_deref()?;
         let own = refund.payment_id.as_deref() == self.quoted("fundingId")
             && refund.purpose.as_deref() == Some("wallet-funding")
@@ -525,14 +525,28 @@ impl Funding {
         own.then_some(id)
     }
 
-    /// `listedRefundContradictions`: each refund that the list shows as paid or on its way
-    /// although it is on record as not made or failed.
+    /// Keeps what the list contradicts for an operator.
     fn contradictions(
         &mut self,
         evidence: &str,
         listed: &[Listed],
         at: &str,
     ) -> Result<(), Refused> {
+        for matter in self.contradicting(evidence, listed, at)? {
+            self.attend(matter)?;
+        }
+        Ok(())
+    }
+
+    /// `listedRefundContradictions`: each refund that the list shows as paid or on its way
+    /// although it is on record as not made or failed.
+    pub(crate) fn contradicting(
+        &self,
+        evidence: &str,
+        listed: &[Listed],
+        at: &str,
+    ) -> Result<Vec<Object>, Refused> {
+        let mut found = Vec::new();
         for refund in listed {
             let Some(id) = self.own(refund) else {
                 continue;
@@ -551,7 +565,7 @@ impl Funding {
                 Some(known) => known == refund.reference && seen == "succeeded",
             };
             if contradicts {
-                self.attend(object(json!({
+                found.push(object(json!({
                     "reason": CONTRADICTION,
                     "observation": {
                         "refundId": id,
@@ -562,10 +576,10 @@ impl Funding {
                         "evidenceId": evidence,
                         "at": at,
                     },
-                })))?;
+                })));
             }
         }
-        Ok(())
+        Ok(found)
     }
 
     /// `settledOutsideRefunds`: those that Payments did not make and that an operator had
@@ -580,7 +594,7 @@ impl Funding {
 
     /// `unknownLiveRefunds`: those that may pay out, that this funding did not make and
     /// that no operator had taken off the balance.
-    fn foreign(&self, listed: &[Listed]) -> Vec<Value> {
+    pub(crate) fn foreign(&self, listed: &[Listed]) -> Vec<Value> {
         let settled: HashSet<&str> = self
             .settled_outside()
             .filter_map(|refund| refund.get("processorRefundReference")?.as_str())
@@ -683,13 +697,11 @@ impl Funding {
             (TO_RELEASE, Err(_)) => {
                 let rejection = operation.get("rejection").and_then(Value::as_object);
                 let rejection = rejection.ok_or(Refused)?;
-                let named = ["code", "messageCode", "type"];
-                let code = named.iter().find_map(|field| text(rejection, field));
                 How::ReleaseRejected {
                     request: text(rejection, "providerRequestId")
                         .ok_or(Refused)?
                         .to_owned(),
-                    code: code.unwrap_or("unknown").to_owned(),
+                    code: rejection_code(rejection).to_owned(),
                     absence: of("absenceEvidenceId")?,
                 }
             }
@@ -826,8 +838,15 @@ fn status(operation: &Object) -> Result<&str, Refused> {
 }
 
 /// Whether Stripe refused to make it.
-fn rejected(operation: &Object) -> bool {
+pub(crate) fn rejected(operation: &Object) -> bool {
     operation.get("rejection").is_some_and(Value::is_object)
+}
+
+/// `refundRejectionCode`: the word for why Stripe refused to make it.
+pub(crate) fn rejection_code(rejection: &Object) -> &str {
+    let named = ["code", "messageCode", "type"];
+    let code = named.iter().find_map(|field| text(rejection, field));
+    code.unwrap_or("unknown")
 }
 
 /// The report of a success after its failure that nobody has asked Stripe about.
@@ -847,7 +866,7 @@ fn unpaid(status: &str) -> bool {
 }
 
 /// `isLiveListedRefund`.
-fn live(refund: &Listed) -> bool {
+pub(crate) fn live(refund: &Listed) -> bool {
     !matches!(refund.status.as_str(), "failed" | "canceled" | "cancelled")
 }
 

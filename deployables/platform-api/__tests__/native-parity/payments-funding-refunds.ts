@@ -35,7 +35,7 @@ type Operation = Readonly<{ status: string }>;
 const off = { SETTLEMENT_PREPAID_BALANCE_ENABLED: "" };
 
 /** A wallet's own events, with its first where it has none. */
-async function tellWallet(bench: Bench, account: string, events: readonly WalletEvent[]) {
+export async function tellWallet(bench: Bench, account: string, events: readonly WalletEvent[]) {
   const wallet = walletOf(account);
   const { rows } = await bench.databases
     .on("native", "settlement")

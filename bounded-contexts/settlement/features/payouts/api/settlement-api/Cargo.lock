@@ -143,6 +143,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-commercial-terms-public-fee-windows"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-native-fresh-policy-window",
+ "ryu-js",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-event-core-postgres-read-model"
 version = "0.1.0"
 
@@ -203,6 +212,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-public-gallery"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-native-fresh-policy-window"
 version = "0.1.0"
 dependencies = [
@@ -219,6 +237,62 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "chase-sets-payments-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-commercial-terms-public-fee-windows",
+ "chase-sets-event-store",
+ "chase-sets-marketplace-public-gallery",
+ "chase-sets-payments-payment-outcome-runner",
+ "chase-sets-payments-refund-effect-runner",
+ "chase-sets-payments-wallet-funding-outcome-runner",
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-policy-documents",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
+ "futures-util",
+ "http",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-payments-payment-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "chase-sets-payments-refund-effect-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-payments-wallet-funding-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
+ "serde_json",
 ]
 
 [[package]]
@@ -278,6 +352,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-identity-api",
+ "chase-sets-payments-api",
  "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",

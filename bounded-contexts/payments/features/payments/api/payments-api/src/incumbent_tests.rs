@@ -47,6 +47,11 @@ const FUNDING: &str = include_str!("../../../../wallet-funding/domain/domain.ts"
 const FUNDING_QUERIES: &str = include_str!("../../../../wallet-funding/read-model/queries.ts");
 const FUNDING_AUTHORITY: &str =
     include_str!("../../../../../../settlement/features/wallets/api/prepaid-refund-authority.ts");
+const WALLET_RUNTIME: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/runtime.ts");
+const ADJUSTMENT_QUERIES: &str = include_str!(
+    "../../../../../../settlement/features/wallets/read-model/wallet-adjustment-queries.ts"
+);
 const FUNDING_LIMITS: &str = include_str!("../../../../wallet-funding/api/limits-policy.ts");
 const FUNDING_ACCOUNTS: &str =
     include_str!("../../../../../../identity/features/accounts/api/wallet-funding-eligibility.ts");
@@ -1356,6 +1361,48 @@ fn the_typescript_is_the_one_this_follows() {
             "  async function askOutsideSettlement(",
             "\n  }\n",
             0x9c3e_9bb6_8389_fb3d,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "  async function proveRefundNotMade(",
+            "\n  }\n",
+            0x5549_cb41_58e7_8db1,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async acknowledgeRefundAttention(",
+            "\n    },\n",
+            0x0805_c6b8_f19d_77ba,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async recheckRejectedRefund(",
+            "\n    },\n",
+            0xbf11_5107_f2bb_0355,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "    async settleOutsideRefunds(",
+            "\n    },\n",
+            0x77e4_b2a0_d274_1e9e,
+        ),
+        (
+            WALLET_RUNTIME,
+            "  async function reviewDebitAdjustments(",
+            "\n  }\n",
+            0xe13f_2c87_aa62_a87b,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async settleOutsidePrepaidRefunds(",
+            "\n    },\n",
+            0xa5a0_8c02_80a9_1b48,
+        ),
+        (
+            ADJUSTMENT_QUERIES,
+            "export async function listWalletAdjustmentsByLedgerEntry(",
+            "\n}\n",
+            0x3b73_667a_e825_c4bf,
         ),
         (
             FUNDING_RUNTIME,

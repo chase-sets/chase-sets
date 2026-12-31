@@ -18,6 +18,7 @@ pub mod owed;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod refund;
+pub mod reviewed;
 #[cfg(test)]
 mod tests;
 

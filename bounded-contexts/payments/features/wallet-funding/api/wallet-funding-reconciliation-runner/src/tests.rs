@@ -6,8 +6,8 @@ use chase_sets_stripe::refunds::{Listed, Refund, Refusal, Rejection, Status};
 
 const QUOTED_AT: &str = "2026-12-23T12:00:00.000Z";
 /// A day after it was quoted, to the millisecond.
-const AT: &str = "2026-12-24T12:00:00.000Z";
-const LATE: &str = "2026-12-24T12:00:00.001Z";
+pub(crate) const AT: &str = "2026-12-24T12:00:00.000Z";
+pub(crate) const LATE: &str = "2026-12-24T12:00:00.001Z";
 
 fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
@@ -68,7 +68,7 @@ fn about(reference: &str, at: &str, more: Value) -> Value {
 }
 
 /// A refund as it was recorded, with more of its own.
-fn refund(id: &str, status: &str, more: Value) -> Value {
+pub(crate) fn refund(id: &str, status: &str, more: Value) -> Value {
     let mut refund = json!({
         "accountId": "acc_1",
         "fundingId": "wfp_1",
@@ -94,22 +94,22 @@ fn read(history: impl IntoIterator<Item = Fact>) -> Funding {
 }
 
 /// A captured funding with one refund, `wfr_1`.
-fn refunding(status: &str, more: Value) -> Funding {
+pub(crate) fn refunding(status: &str, more: Value) -> Funding {
     let recorded = fact(REFUND_OPERATION_RECORDED, refund("wfr_1", status, more));
     read([claimed(), created(), told(CAPTURED), recorded])
 }
 
-fn decided(funding: &mut Funding) -> Vec<Event> {
+pub(crate) fn decided(funding: &mut Funding) -> Vec<Event> {
     std::mem::take(&mut funding.decided)
 }
 
 /// The refund `wfr_1` as it was recorded, with more of its own.
-fn recorded(status: &str, more: Value) -> Event {
+pub(crate) fn recorded(status: &str, more: Value) -> Event {
     (REFUND_OPERATION_RECORDED, refund("wfr_1", status, more))
 }
 
 /// `more` with what `then` changes.
-fn with(more: &Value, then: Value) -> Value {
+pub(crate) fn with(more: &Value, then: Value) -> Value {
     let mut both = more.clone();
     both.as_object_mut().unwrap().extend(object(then));
     both
@@ -141,7 +141,7 @@ fn rejection() -> Rejection {
 }
 
 /// What is on record of a refund that Stripe refused to make.
-fn turned_down() -> Value {
+pub(crate) fn turned_down() -> Value {
     json!({
         "exception": "create-rejected-proof-pending",
         "rejectedAt": QUOTED_AT,
@@ -154,7 +154,7 @@ fn turned_down() -> Value {
 }
 
 /// A paid refund on Stripe's list: this funding's `own`, or somebody else's.
-fn listed(reference: &str, own: Option<&str>, cents: i64) -> Listed {
+pub(crate) fn listed(reference: &str, own: Option<&str>, cents: i64) -> Listed {
     Listed {
         reference: reference.into(),
         status: "succeeded".into(),

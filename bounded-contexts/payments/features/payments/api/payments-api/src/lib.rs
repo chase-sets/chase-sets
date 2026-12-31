@@ -29,6 +29,14 @@ mod starts;
 mod waiting;
 mod webhook;
 
+/// What an operator does about refunds that wait, which Settlement's routes offer.
+pub mod reviewing {
+    pub use crate::funding::{
+        books::Halt,
+        reviewed::{Outcome, Reviewer, Waiting},
+    };
+}
+
 pub use routes::{ASKED_OF_STRIPE, ASKING_STRIPE, CONTEXT, WEBHOOK};
 
 use chase_sets_api_mounts::{Failed, rows};

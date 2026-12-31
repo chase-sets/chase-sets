@@ -22,7 +22,7 @@ impl From<Refused> for Wrong {
     }
 }
 
-fn rule(is_kept: bool, code: &'static str) -> Result<(), Wrong> {
+pub(crate) fn rule(is_kept: bool, code: &'static str) -> Result<(), Wrong> {
     is_kept.then_some(()).ok_or(Wrong::Rule(code))
 }
 

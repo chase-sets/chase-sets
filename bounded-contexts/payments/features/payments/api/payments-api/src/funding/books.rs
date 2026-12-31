@@ -31,6 +31,8 @@ const RELEASE: &str = "UPDATE payments_wallet_funding_creation_reservations SET 
 pub enum Halt {
     /// A rule is against it, by its code.
     Rule(&'static str),
+    /// Others wrote to it each time.
+    Overtaken,
     /// Nobody can say what was done. The reason is logged and not told.
     Failed(String),
 }
@@ -40,7 +42,8 @@ impl Halt {
     pub fn answer(self, code: &str) -> Answer {
         match self {
             Self::Rule(rule) => Answer::refused(StatusCode::BAD_REQUEST, rule, None),
-            Self::Failed(why) => {
+            other => {
+                let Failed(why) = other.into();
                 tracing::warn!(%why, "A wallet funding request failed.");
                 Answer::refused(StatusCode::INTERNAL_SERVER_ERROR, code, None)
             }
@@ -73,7 +76,10 @@ impl From<Failed> for Halt {
 
 impl From<StoreError> for Halt {
     fn from(error: StoreError) -> Self {
-        Self::Failed(error.to_string())
+        match error {
+            StoreError::Conflict => Self::Overtaken,
+            error => Self::Failed(error.to_string()),
+        }
     }
 }
 
@@ -87,6 +93,7 @@ impl From<Halt> for Failed {
     fn from(halt: Halt) -> Self {
         Self(match halt {
             Halt::Rule(rule) => rule.to_owned(),
+            Halt::Overtaken => StoreError::Conflict.to_string(),
             Halt::Failed(why) => why,
         })
     }
@@ -224,6 +231,17 @@ pub async fn settlement<T>(
     }
 }
 
+/// An account's wallet as its own stream has it, with the version of its last event.
+pub async fn folded(db: &mut Session, account: &str) -> Result<(Wallet, i64), StoreError> {
+    let mut wallet = Wallet::default();
+    let stream = wallet::stream(account);
+    let version = fold_stream(db, &stream, |kind, payload| {
+        wallet.apply(kind, payload).map_err(|_| StoreError::History)
+    });
+    let version = version.await.map_err(StoreError::Db)??;
+    Ok((wallet, version))
+}
+
 async fn asked<T>(
     settlement: &Pool,
     account: &str,
@@ -233,11 +251,7 @@ async fn asked<T>(
     let refused = |_: Stop| StoreError::History;
     let stream = wallet::stream(account);
     let mut db = settlement.session().await.map_err(StoreError::Db)?;
-    let mut wallet = Wallet::default();
-    let version = fold_stream(&mut db, &stream, |kind, payload| {
-        wallet.apply(kind, payload).map_err(refused)
-    });
-    let version = version.await.map_err(StoreError::Db)??;
+    let (mut wallet, version) = folded(&mut db, account).await?;
     let events = decide(&wallet, Some(&now().into())).map_err(refused)?;
     wallet.record(&events).map_err(refused)?;
     let told = answer(&wallet).map_err(refused)?;

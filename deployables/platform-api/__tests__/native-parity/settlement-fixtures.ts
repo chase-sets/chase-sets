@@ -156,7 +156,7 @@ const adjustment = (n: number, change: Row = {}) => ({
   ...change,
 });
 
-const posted = (n: number, change: Row = {}) =>
+export const posted = (n: number, change: Row = {}) =>
   adjustment(n, {
     status: "posted",
     rejected_by: null,

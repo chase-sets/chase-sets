@@ -65,6 +65,10 @@ either does not start.
   three. The worker warns with the type `payments.wallet-funding-refund-attention` when either
   is above zero, as it does for the incumbent.
 
+`src/reviewed.rs` has what an operator does about such a refund through the
+[native API](../../../payments/api/payments-api/README.md): take a matter on, have Stripe's list read again, or have
+refunds that were made outside taken off the balance. The job does none of it.
+
 ## When a pass dies
 
 No transaction is open while Stripe is asked, and none is on both Payments' and Settlement's
