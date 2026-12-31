@@ -31,7 +31,7 @@ and OTLP URLs. Grafana uses local-only default credentials `admin` / `admin`.
 `platform-api` reads standard OpenTelemetry-style environment variables:
 
 - `OBSERVABILITY_ENABLED`: set to `false` to disable OTel startup.
-- `OTEL_SERVICE_NAME`: defaults to `platform-api`.
+- `OTEL_SERVICE_NAME`: defaults to `platform-api`. The native host in the same pod reports as `platform-api-native`, so a query for the API names both.
 - `OTEL_SERVICE_VERSION`: deployment version shown in traces and metrics.
 - `OTEL_EXPORTER_OTLP_ENDPOINT`: defaults to `http://localhost:4318`.
 - `OTEL_EXPORTER_OTLP_HEADERS`: comma-separated OTLP HTTP headers for protected collectors, for example `X-Chase-Sets-Observability-Token=<token>`.
@@ -169,6 +169,8 @@ count by (deployment_environment, k8s_cluster_name) (kube_node_status_condition{
 
 Also query one application metric, log stream, and trace from each environment using `deployment_environment` / `deployment.environment`. Test the provisioned email contact path once with an `environment=staging` test alert and once with `environment=production`; retain the Grafana notification result and SMTP acceptance timestamp without recording recipient addresses or credentials.
 
+After each release to staging and to production, the release workflow asks Prometheus how many request and freshness series the two API hosts, `platform-api` and `platform-api-native`, had in the last hour (`scripts/native-api-series.mjs`). It writes the counts to the job summary. A warning there means that alerts and dashboards may not see the reads the native host answers; it does not stop the release.
+
 The scrape keeps the `deployment_environment` that each environment's collector sent (`honor_labels` in `prometheus.yml`). On the shared host, a change to that file takes effect only after `docker compose restart prometheus`, because `docker compose up -d` does not restart a container when only a mounted file changed. Samples stored before `honor_labels` was applied carry the environment as `exported_deployment_environment` and `deployment_environment="shared"`.
 
 ### Shared Host Reconciliation
@@ -204,7 +206,7 @@ sum by (route_path, target_context, projection, source_context, state, last_erro
 The matching Loki log query is:
 
 ```logql
-{service_name="platform-api"} | json | type="read-after-write.freshness"
+{service_name=~"platform-api|platform-api-native"} | json | type="read-after-write.freshness"
 ```
 
 Treat a freshness alert as customer-affecting when the route is a critical handoff and the browser cannot reach either the intended page or route-owned temporary recovery. For guest Buy Now, follow [Projection Freshness Audit](./projection-freshness-audit.md) before changing route tuning.
