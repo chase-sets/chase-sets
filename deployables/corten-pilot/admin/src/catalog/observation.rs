@@ -30,7 +30,7 @@ use crate::{
     api::{ApiError, Caller, Method},
     app::{Shared, read_failed},
     auth::{CatalogAccess, Staff, Viewer},
-    text::Cat,
+    text::{Cat, Pilot},
 };
 
 #[corten::routes(state = crate::app::Shared, area = crate::catalog::url::Catalog, caller = crate::auth::Staff<crate::auth::CatalogAccess>)]
@@ -199,7 +199,7 @@ struct Diagnostic {
 
 impl Preview {
     /// The token to start the job with, or what the operator is told instead.
-    fn token(&self, t: Cat) -> Result<&str, String> {
+    fn token(&self, p: Pilot) -> Result<&str, String> {
         let mut reasons: Vec<&str> = Vec::new();
         for diagnostic in self.validation.diagnostics.iter().filter(|diagnostic| diagnostic.blocking) {
             let text = diagnostic.diagnostic_text.trim();
@@ -212,7 +212,7 @@ impl Preview {
         }
         let blocked = self.eligible == 0 || self.validation.diagnostics.iter().any(|diagnostic| diagnostic.blocking);
         let token = self.preview_token.as_deref().filter(|token| !blocked && !token.is_empty());
-        token.ok_or_else(|| t.obs_promotion_not_possible().to_owned())
+        token.ok_or_else(|| p.integrations_promote_one_not_possible().to_owned())
     }
 }
 
@@ -335,9 +335,9 @@ fn asked(t: Cat, id: &str, input: &ReviewInput) -> Option<Review> {
 
 /// The job that promotes the observation, started with a fresh preview's token; what the preview
 /// says stands in the way is refused before anything is stored.
-async fn promote(caller: &Caller<'_>, t: Cat, mut body: Value) -> Result<(Promotion, Written), Refusal> {
+async fn promote(caller: &Caller<'_>, p: Pilot, mut body: Value) -> Result<(Promotion, Written), Refusal> {
     let preview: Preview = caller.post(Kind::SourceObservations, "/bulk-promote/preview", &body).await.map_err(Refusal::Api)?;
-    body["previewToken"] = json!(preview.token(t).map_err(Refusal::Preview)?);
+    body["previewToken"] = json!(preview.token(p).map_err(Refusal::Preview)?);
     caller.post_written(Kind::SourceObservations, "/bulk-promote/jobs", &body).await.map_err(Refusal::Api)
 }
 
@@ -359,7 +359,7 @@ pub(crate) async fn review(
     let t: Cat = req.t();
     let caller = config.platform.caller(&headers, config.proto, None);
     let errors = match asked(t, id, &input) {
-        Some(Review::Promote(body)) => match promote(&caller, t, body).await {
+        Some(Review::Promote(body)) => match promote(&caller, req.t(), body).await {
             Ok((job, written)) => {
                 let to = url::Observation { id, after_write: receipt(&written), done: None, job: Some(job.job_id) };
                 return req.redirect(&to);
@@ -434,15 +434,15 @@ mod tests {
 
     #[test]
     fn a_preview_gives_its_token_only_when_nothing_stands_in_the_way() {
-        let t = Cat::default();
-        let told = |preview: Value| serde_json::from_value::<Preview>(preview).unwrap().token(t).map(str::to_owned);
+        let p = Pilot::default();
+        let told = |preview: Value| serde_json::from_value::<Preview>(preview).unwrap().token(p).map(str::to_owned);
         let finding =
             |text: &str, blocking: bool| json!({ "observationId": "obs_1", "diagnosticText": text, "blocking": blocking });
         let preview = |eligible: u64, token: Value, diagnostics: Vec<Value>| json!({ "eligible": eligible, "previewToken": token, "validation": { "diagnostics": diagnostics } });
         assert_eq!(told(preview(1, json!("tok"), vec![finding("Only a remark.", false)])), Ok("tok".to_owned()));
         let twice = vec![finding("No title.", true), finding("No title.", true), finding("No set.", true)];
         assert_eq!(told(preview(1, json!("tok"), twice)), Err("No title. No set.".to_owned()));
-        let other = Err(t.obs_promotion_not_possible().to_owned());
+        let other = Err(p.integrations_promote_one_not_possible().to_owned());
         assert_eq!(told(preview(0, json!("tok"), vec![])), other);
         assert_eq!(told(preview(1, Value::Null, vec![])), other);
         assert_eq!(told(preview(1, json!("tok"), vec![finding(" ", true)])), other);

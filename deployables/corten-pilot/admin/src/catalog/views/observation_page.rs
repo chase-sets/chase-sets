@@ -2,7 +2,7 @@
 //! admin-web lists them, and the review form, which posts Promote or Reject to the page.
 use corten::prelude::*;
 use platform::{
-    buttons::{destructive, primary, small},
+    buttons::{destructive, primary},
     ui::alert::{Alert, AlertEmphasis, AlertVariant},
 };
 
@@ -10,6 +10,7 @@ use super::{DetailPage, Input, KeyValues, Toasts, ids};
 use crate::{
     catalog::observation::{ObservationScreen, ReviewInput, Standing, promotable, rejectable, url},
     text::{Cat, Pilot},
+    views::small,
 };
 
 const DASH: &str = "\u{2014}";
@@ -97,9 +98,9 @@ pub fn observation_page<'a>(
                 match standing {
                     Some(Standing::UnderWay) => {
                         <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
-                            <p>{t.obs_promotion_under_way()}</p>
+                            <p>{p.integrations_promote_one_under_way()}</p>
                             if let Some(again) = &again {
-                                <a class={small::outline()} href={again}>{t.obs_promotion_check()}</a>
+                                <a class={small::outline()} href={again}>{p.integrations_promote_one_check()}</a>
                             }
                         </Alert>
                     }
@@ -108,7 +109,7 @@ pub fn observation_page<'a>(
                     }
                     Some(Standing::Stopped(reason)) => {
                         <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
-                            <p>{t.obs_promotion_stopped()}</p>
+                            <p>{p.integrations_promote_one_stopped()}</p>
                             if let Some(reason) = reason {
                                 <p>{reason}</p>
                             }
