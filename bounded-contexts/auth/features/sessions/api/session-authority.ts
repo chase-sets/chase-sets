@@ -145,3 +145,34 @@ export function createAuthSessionAuthority(
     },
   };
 }
+
+/**
+ * Whether a Session signs its User in right now, read in the caller's
+ * transaction. Its stream decides that together with its Session Token and the
+ * User's Session Generation; the projection of Sessions can lag.
+ */
+export async function isSessionLive(db: PgQueryable, params: Readonly<{ userId: string; sessionId: string }>) {
+  // The clock, not the start of the transaction: the caller may have waited for a change that ended this Session.
+  const live = await db.query(
+    `SELECT 1
+     FROM identity_session_tokens AS tokens
+     JOIN event_store_events AS started ON started.stream_id = $1 AND started.stream_version = 1
+     WHERE tokens.session_id = $2
+       AND tokens.expires_at > clock_timestamp()
+       AND started.payload->>'userId' = $3
+       AND NOT EXISTS (
+         SELECT 1 FROM event_store_events AS ended
+         WHERE ended.stream_id = $1 AND ended.event_type IN ('auth.session.revoked', 'auth.session.expired')
+       )
+       AND COALESCE((started.payload->>'sessionGeneration')::bigint, 0) = COALESCE(
+         (SELECT max((advanced.payload->>'sessionGeneration')::bigint)
+          FROM event_store_events AS advanced WHERE advanced.stream_id = $4), 0)`,
+    [
+      toSessionStreamId(params.sessionId),
+      params.sessionId,
+      params.userId,
+      toUserSessionAuthorityStreamId(params.userId),
+    ],
+  );
+  return live.rows.length > 0;
+}
