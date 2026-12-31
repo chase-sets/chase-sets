@@ -718,6 +718,9 @@ pub fn stated(history: &[Stored], key: &str) -> Result<Option<Stated>, Failed> {
     let (Some(last), true) = (history.last(), policy == Some(key)) else {
         return Ok(None);
     };
+    if last.payload["effectiveFrom"].is_null() {
+        return Ok(None);
+    }
     Ok(Some(Stated {
         is_active: last.payload["status"] == status(true),
         from: text(last, "effectiveFrom")?.to_owned(),
@@ -991,7 +994,11 @@ mod tests {
             stated(&[made("a.b"), changed.clone()], "a.b"),
             says(false, "2026-02-01", 2, 2)
         );
-        for none in [vec![], vec![changed], vec![made("a.c")]] {
+        let timeless = event(
+            CREATED,
+            json!({ "policyKey": "a.b", "effectiveFrom": null }),
+        );
+        for none in [vec![], vec![changed], vec![made("a.c")], vec![timeless]] {
             assert_eq!(stated(&none, "a.b"), Ok(None));
         }
         let odd = event("a.b", json!({}));

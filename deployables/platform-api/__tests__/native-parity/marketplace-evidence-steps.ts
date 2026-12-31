@@ -69,8 +69,12 @@ type Checked = Readonly<{
   impactPreview: Readonly<{ impactedListingCount: number; sample: readonly unknown[]; previewHash: string }>;
 }>;
 
-/** A draft that was checked, and the hash to put it in force with. */
+/**
+ * A draft that was checked, and the hash to put it in force with. Its own page is behind then, and no other: nothing is
+ * put in force beside a document that is not shown as it is.
+ */
 async function validated(bench: Bench, name: string, rules: unknown, door: Door = "front") {
+  await bench.sync();
   const made = await drafted(bench, name, rules, door);
   const { native } = await bench.compare.same(`${name}, checked`, 200, take(bench, made, "validate"), { door });
   const { impactPreview, policyHash } = native.json<Checked>();
@@ -110,8 +114,8 @@ export async function draftsChecked(bench: Bench) {
   // More listings than are read at a time.
   await everywhere(
     bench,
-    `INSERT INTO marketplace_listing_pages SELECT (jsonb_populate_record(page,
-       jsonb_build_object('listing_id', 'lst_parity_' || lpad(n::text, 5, '0'), 'price_amount', (n % 40)::text))).*
+    `INSERT INTO marketplace_listing_pages SELECT (jsonb_populate_record(NULL::marketplace_listing_pages,
+       to_jsonb(page) || jsonb_build_object('listing_id', 'lst_parity_' || lpad(n::text, 5, '0'), 'price_amount', (n % 40)::text))).*
      FROM (SELECT * FROM marketplace_listing_pages ORDER BY listing_id LIMIT 1) AS page, generate_series(1, 1100) AS n`,
   );
   const known = async (sql: string) =>
@@ -414,11 +418,15 @@ export async function stepsHeldUp(bench: Bench) {
   const one = await validated(bench, "one of two", plain);
   const two = await validated(bench, "two of two", others(1));
   const begun = (made: Answers, hash: string, time = "2026-01-01") => take(bench, made, "activate", from(time, hash));
+  await refused(bench, "one of two before the page of two", overtaken, begun(one.made, one.hash));
+  await align(bench);
+  await bench.sync();
   await compare.same("one of two in force", 201, begun(one.made, one.hash));
   await storing(bench, "two of two before the page of one", 0, async () => {
     for (const door of ["front", "back"] as const)
       await refused(bench, `two of two, ${door}`, overtaken, begun(two.made, two.hash, "2026-02-01"), { door });
   });
+  await align(bench);
   await settled(bench);
   const second = await compare.same("two of two at last", 201, begun(two.made, two.hash, "2026-02-01"));
   await settled(bench);
@@ -568,6 +576,7 @@ export async function stepRaces(bench: Bench) {
   const checks = askOf(await drafted(bench, "what many check", plain), "validate");
   await strikes.crowd(bench, "one draft checked many times", [200, 400], checks, (done) => done);
   await strikes.crowd(bench, "one draft rejected many times", [200, 400], askOf(another, "reject"), () => 1);
+  await bench.sync();
   // Two drafts and twelve operators, and one policy in force.
   const asks = [
     ...askOf(made, "activate", from("2026-01-01", hash)),
