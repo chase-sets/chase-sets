@@ -1,5 +1,6 @@
-//! The API's JSON answers, as the TypeScript API writes them.
+//! The API's JSON answers and texts, as the TypeScript API writes them.
 
+use crate::relay::Holding;
 use chase_sets_api_mounts::Answer;
 use chase_sets_projection_runner::js;
 use corten::{
@@ -14,17 +15,29 @@ pub fn response(answer: Answer) -> Response {
 
 /// The same, with what `body` makes of the text.
 pub fn response_of(mut answer: Answer, body: impl FnOnce(String) -> Body) -> Response {
-    let text = answer
-        .take_written()
-        .unwrap_or_else(|| js::stringify(&answer.body));
-    drop(answer.body);
-    let mut response = Response::new(body(text));
+    let (body, media_type) = match answer.take_plain() {
+        Some(text) if text.is_empty() => (Body::empty(), None),
+        Some(text) => {
+            // Corten makes its own shape of a refusal in plain text, unless its body is one that Corten
+            // does not look into.
+            let body = body(text);
+            let own = Body::new(Holding { body, held: () });
+            (own, Some("text/plain; charset=UTF-8"))
+        }
+        None => {
+            let text = answer
+                .take_written()
+                .unwrap_or_else(|| js::stringify(&answer.body));
+            drop(answer.body);
+            (body(text), Some("application/json"))
+        }
+    };
+    let mut response = Response::new(body);
     *response.status_mut() = answer.status;
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
+    if let Some(media_type) = media_type {
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(media_type));
+    }
     for (name, value) in answer.headers {
         headers.append(name, value);
     }
@@ -83,6 +96,22 @@ pub fn shape(status: StatusCode, message: &str) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_is_json_a_text_or_nothing() {
+        let kind = |answer| {
+            let response = response(answer);
+            let kind = response.headers().get(header::CONTENT_TYPE);
+            let kind = kind.map(|kind| kind.to_str().unwrap().to_owned());
+            (response.status().as_u16(), kind)
+        };
+        let named = |kind: &str| Some(kind.to_owned());
+        let json = Answer::ok(serde_json::Value::Null);
+        assert_eq!(kind(json), (200, named("application/json")));
+        let text = Answer::text(StatusCode::BAD_REQUEST, "No.");
+        assert_eq!(kind(text), (400, named("text/plain; charset=UTF-8")));
+        assert_eq!(kind(Answer::no_content()), (204, None));
+    }
 
     #[test]
     fn an_unexplained_failure_says_nothing_about_itself() {
