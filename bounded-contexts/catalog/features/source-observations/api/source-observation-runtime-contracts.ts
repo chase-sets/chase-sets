@@ -1172,7 +1172,7 @@ export type IntegrationJobServices = Readonly<{
     /** The operator chose to import again at this time: nothing a unit settled before it is reused. */
     importAgainSince?: string;
     /** Set by a batch, whose confirmed plan held the credits against its limit. Without it, a sync that would spend them is refused. */
-    creditLimitApplied?: true;
+    creditLimitBatchId?: string;
   }) => Promise<CatalogSyncRun>;
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;
   getCatalogScopeSyncState: (input: {
@@ -1189,6 +1189,8 @@ export type IntegrationJobServices = Readonly<{
     syncRunId?: string | null;
     reapplyProfileMode?: SourceObservationReapplyProfileMode | null;
     context: EventStoreContext;
+    /** Throws to refuse a new job. Not called when a job under way answers, because that costs nothing more. */
+    assertMayStart?: () => Promise<void>;
   }) => Promise<SourceObservationIntegrationJob>;
   retryIntegrationJob: (input: {
     jobId: string;

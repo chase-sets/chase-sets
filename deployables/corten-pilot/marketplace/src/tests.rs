@@ -39834,6 +39834,9 @@ fn checkout_start_api(method: &Method, path: &str, headers: &HeaderMap) -> Optio
             let count = if cart == Some("anon_full") { 2 } else { 0 };
             Some(Json(json!({ "items": [], "count": count })).into_response())
         }
+        ("POST", "/api/auth/guest-checkout/start") if headers.get("x-forwarded-for").is_some_and(|v| v == "203.0.113.99") => {
+            Some(refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests."))
+        }
         ("POST", "/api/auth/guest-checkout/start") => Some(
             (
                 StatusCode::CREATED,
@@ -40088,6 +40091,21 @@ async fn a_guest_checkout_start_names_the_visitors_own_address() {
             assert_eq!(named, Some(peer), "{from}");
         }
     }
+}
+
+/// A visitor whose address started too many guest checkouts is told so, with a way on.
+#[tokio::test]
+async fn a_visitor_over_the_guest_checkout_limit_is_told_to_try_again_or_sign_in() {
+    let pilot = Pilot::new().await;
+    let mut req = visitor_post(START_LISTING, None, "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9GUEST");
+    req.extensions_mut().insert(corten::PeerAddr("203.0.113.99:50000".parse().unwrap()));
+    let (status, headers, html) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");
+    assert!(headers.get(header::SET_COOKIE).is_none(), "{headers:?}");
+    let page = text(&html);
+    assert!(page.contains("Try again in a few minutes") && page.contains("Nothing was ordered or charged."), "{page}");
+    assert_eq!(hrefs(&html, "Refresh checkout").len(), 1, "{html}");
+    assert!(!hrefs(&html, "Sign in to continue").is_empty(), "{html}");
 }
 
 /// The checkout-session entries and entry attempt lookups the stand-in received.
