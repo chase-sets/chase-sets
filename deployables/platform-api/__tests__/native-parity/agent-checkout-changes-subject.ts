@@ -73,7 +73,7 @@ export const agentCheckoutChanges: Subject = {
           ...(["p256", "p384", "p521", "ed25519", "rsa"] as const).map(publicKey),
           // Only the first under a name counts.
           { ...publicKey("rsa"), kid: "p256" },
-          { ...publicKey("p256"), kid: "of another curve", crv: "P-384" },
+          { ...publicKey("p256"), kid: "of another curve", crv: "P-384", alg: "ES384" },
         ],
         [profiles.other]: [publicKey("ed25519")],
       });
