@@ -1,6 +1,6 @@
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
-import { accounts, id, type CallerName } from "./callers";
+import { accounts, type CallerName } from "./callers";
 import type { Answer, Ask } from "./compare";
 import type { Side } from "./databases";
 import * as fresh from "./freshness";
