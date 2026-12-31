@@ -44,7 +44,7 @@ const keys = [
 // The groups that write down what a listing is composed from, in the order of their sources.
 const factsKeys = [
   "channel-marketplace-publication-facts:marketplace:v1",
-  "channel-catalog-publication-facts:catalog:v1",
+  "channel-catalog-publication-facts:catalog:v2",
   "channel-inventory-publication-facts:inventory:v2",
   "channel-owned-publication-state:channels:v1",
 ] as const;

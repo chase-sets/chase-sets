@@ -30,17 +30,27 @@ const DISCLOSED: [&str; 4] = ["void-label", "record-delivery", "return", "raise-
 
 const OVER: [&str; 3] = ["delivered", "returned", "cancelled"];
 
+/// `HELD_ACTIONS`: what a seller can't do while the payment is disputed.
+pub(crate) const HELD: [&str; 5] = [
+    "start-packing",
+    "complete-packing",
+    "buy-label",
+    "dispatch",
+    "record-delivery",
+];
+
 /// Whether a conflict says that the order behind the shipment was cancelled.
 pub fn is_order_cancelled(conflict: &Value) -> bool {
     conflict["conflict_kind"] == "cancellation" && conflict["origin"] == "order-cancelled"
 }
 
-/// `resolveShipmentActionPlan`
-pub fn plan(status: &str, label: &str, conflicts: &[Value]) -> Value {
+/// `resolveShipmentActionPlan`, of a shipment whose payment is disputed or not (`payment_hold`).
+pub fn plan(status: &str, label: &str, conflicts: &[Value], hold: &Value) -> Value {
     let is_cancelled = conflicts.iter().any(is_order_cancelled);
     let may = |action: &str| {
         let mut rules = RULES.iter();
         rules.any(|(name, from)| *name == action && from.contains(&status))
+            && (hold.is_null() || !HELD.contains(&action))
             && (action != "cancel-shipment" || is_cancelled)
             && (action != "void-label" || label == "purchased")
     };
@@ -143,7 +153,7 @@ mod tests {
             ("unheard-of", "purchased", &[], None, &[]),
         ] {
             assert_eq!(
-                plan(status, label, conflicts).to_string(),
+                plan(status, label, conflicts, &Value::Null).to_string(),
                 json!({
                     "status": status,
                     "primary": next,
@@ -153,6 +163,39 @@ mod tests {
                 .to_string(),
                 "{status} {label}"
             );
+        }
+    }
+
+    #[test]
+    fn a_disputed_payment_leaves_what_does_not_take_the_parcel_further() {
+        let cancelled = [json!({ "conflict_kind": "cancellation", "origin": "order-cancelled" })];
+        for (status, conflicts, next, disclosed) in [
+            ("awaiting-package", &[][..], None, &["raise-exception"][..]),
+            (
+                "packing",
+                &cancelled,
+                Some("cancel-shipment"),
+                &["raise-exception"],
+            ),
+            ("awaiting-label", &[], None, &["raise-exception"]),
+            (
+                "label-attached",
+                &[],
+                None,
+                &["void-label", "raise-exception"],
+            ),
+            ("dispatched", &[], None, &["return", "raise-exception"]),
+        ] {
+            for hold in ["open", "lost"] {
+                let label = if status == "label-attached" {
+                    "purchased"
+                } else {
+                    "not-purchased"
+                };
+                let told = plan(status, label, conflicts, &hold.into());
+                assert_eq!(told["primary"], json!(next), "{status}");
+                assert_eq!(told["disclosed"], json!(disclosed), "{status}");
+            }
         }
     }
 }

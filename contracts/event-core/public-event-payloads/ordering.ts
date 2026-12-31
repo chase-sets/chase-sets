@@ -72,6 +72,8 @@ export type OrderingOrderCancelledPayload = Readonly<{
   buyerEmail?: string | null;
   buyerAccountId?: string | null;
   statusBeforeCancellation?: string | null;
+  /** Set when the order had not shipped but its seller had begun to pack it: the stock waits for the seller. */
+  packingStartedAt?: string | null;
   reservationRequests: readonly OrderingReservationRequestPayload[];
 }>;
 

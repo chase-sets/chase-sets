@@ -8,7 +8,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::Pool;
 use chase_sets_projection_runner::time::{self, Parsed};
-use chase_sets_support_request_page_runner::resolution;
+use chase_sets_support_request_page_runner::{clock::DUE, resolution};
 use serde_json::{Value, json};
 
 /// A person has to decide between the two parties: one answered with evidence, declined an offer or
@@ -53,7 +53,8 @@ pub fn select(more: &str) -> String {
         "SELECT support_request_id, display_reference, order_id, buyer_account_id, \
             seller_account_id, flow_type, status, priority, opened_by_account_id, opened_by_role, \
             opened_at::text AS opened_at, updated_at::text AS updated_at, \
-            seller_response_due_at::text AS seller_response_due_at, \
+            NULLIF({DUE}, 'infinity')::text AS seller_response_due_at, \
+            COALESCE({DUE} = 'infinity', false) AS seller_response_paused, \
             support_review_due_at::text AS support_review_due_at, \
             seller_condition_attestation_due_at::text AS seller_condition_attestation_due_at, \
             order_return_context, affected_line_items, return_investigation, checklist, \

@@ -18,9 +18,8 @@ use chase_sets_ordering_offer_acceptance_runner::{
     order::Units,
     postgres::{CAP_SQL, CLAIM_SQL, STORE_UNITS_SQL},
 };
-use chase_sets_ordering_order_page_runner::{
-    COUNT_CLAIMS_SQL, LOCK_CAPACITY_SQL, SEED_CAPACITY_SQL, signal, signal_stream,
-};
+use chase_sets_ordering_offer_order_admission::left;
+use chase_sets_ordering_order_page_runner::{signal, signal_stream};
 use chase_sets_projection_runner::{js, postgres::row::node_row};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -101,14 +100,6 @@ const DELETE_CAPACITY: &str = "\
 DELETE FROM ordering_seller_open_order_claims
 WHERE order_id = ANY($1) AND status = 'released'";
 
-/// `countReservedOfferOrders`
-const COUNT_RESERVED: &str = "\
-SELECT count(DISTINCT (source_id, order_key))::integer AS reserved_count
-FROM ordering_offer_order_admissions
-WHERE seller_account_id = $1
-  AND status = 'reserved'
-  AND expires_at > now()";
-
 /// `releasePurchaseLimitClaimsForFailedSource`
 const DELETE_LIMITS: &str = "\
 DELETE FROM ordering_listing_purchase_limit_claims
@@ -161,31 +152,6 @@ WHERE buyer_account_id = $1
   AND ($5::integer IS NULL OR day_quantity + $4 <= $5)
   AND ($6::integer IS NULL OR customer_account_quantity + $4 <= $6)";
 
-/// Every claim on a listing takes this lock, in this order.
-const LOCK_QUANTITIES: &str = "\
-SELECT listing_id, quantity, follows_stock
-FROM ordering_listing_quantities
-WHERE listing_id = ANY($1)
-ORDER BY listing_id
-FOR UPDATE";
-/// What others claimed of these listings, each claim once however many attempts made it. No row until all
-/// listings are read in, and one without a listing where nobody claimed any.
-const COUNT_UNITS: &str = "\
-SELECT claim.listing_id, claim.units
-FROM ordering_listing_quantity_start AS start
-LEFT JOIN (
-  SELECT once.listing_id, sum(once.units)::integer AS units
-  FROM (
-    SELECT listing_id, claim_id, max(units) AS units
-    FROM ordering_listing_quantity_claims
-    WHERE listing_id = ANY($1)
-      AND expires_at > now()
-      AND claim_id <> ALL($2)
-    GROUP BY listing_id, claim_id
-  ) AS once
-  GROUP BY once.listing_id
-) AS claim ON true
-WHERE start.ready_at IS NOT NULL";
 /// `releaseListingQuantityClaims`
 const DELETE_UNITS: &str = "DELETE FROM ordering_listing_quantity_claims WHERE claim_id = ANY($1)";
 
@@ -515,8 +481,8 @@ async fn finish(session: &mut Session, claim: &Claim, maker: &Maker) -> Result<(
 /// `reconcileAndSignalSellerCapacity`: says whether a seller is at their limit of open orders, where that
 /// has changed.
 async fn tell(session: &mut Session, seller: &str, maker: &Maker) -> Result<Vec<Stored>, Stop> {
-    let is_full = match lock_cap(session, seller).await? {
-        Some(cap) => counted(session, COUNT_CLAIMS_SQL, seller).await? >= cap,
+    let is_full = match left::lock_limit(session, seller).await? {
+        Some(cap) => left::open_orders(session, seller).await? >= cap,
         None => false,
     };
     let stream = signal_stream(seller);
@@ -535,22 +501,6 @@ async fn tell(session: &mut Session, seller: &str, maker: &Maker) -> Result<Vec<
         .await
 }
 
-/// `seedAndLockCapacityRow`: the row whose lock orders all that changes a seller's open orders.
-async fn lock_cap(session: &mut Session, seller: &str) -> Result<Option<i32>, Stop> {
-    session
-        .execute(SEED_CAPACITY_SQL, &[(&seller, Type::TEXT)])
-        .await?;
-    let cap = session
-        .query(LOCK_CAPACITY_SQL, &[(&seller, Type::TEXT)])
-        .await?;
-    Ok(column(cap.first().ok_or_else(unread)?, 0)?)
-}
-
-async fn counted(session: &mut Session, sql: &str, seller: &str) -> Result<i32, Stop> {
-    let count = session.query(sql, &[(&seller, Type::TEXT)]).await?;
-    Ok(column(count.first().ok_or_else(unread)?, 0)?)
-}
-
 /// `claimSellerOrderCapacity`: whether these orders fit within what the seller has open at once.
 pub async fn capacity(
     session: &mut Session,
@@ -566,14 +516,14 @@ pub async fn capacity(
         claim.hold(session).await?;
         // A seller without a limit is not locked. One set later counts these orders too.
         let cap = if is_capped {
-            lock_cap(session, seller).await?
+            left::lock_limit(session, seller).await?
         } else {
             None
         };
         if let Some(cap) = cap {
-            let open = counted(session, COUNT_CLAIMS_SQL, seller).await?;
-            let reserved = counted(session, COUNT_RESERVED, seller).await?;
-            if i64::from(open) + i64::from(reserved) + orders.len() as i64 > i64::from(cap) {
+            let open = left::open_orders(session, seller).await?;
+            let reserved = left::reserved_places(session, seller).await?;
+            if open + reserved + orders.len() as i64 > cap {
                 return Ok(false);
             }
         }
@@ -604,10 +554,15 @@ pub async fn units(
         .map(|units| units.row(&claim.source.reference))
         .collect();
     let rows = rows.to_string();
+    let mut needed: HashMap<&str, i64> = HashMap::new();
+    for one in units {
+        *needed.entry(&one.listing).or_default() += one.count;
+    }
+    let own: Vec<&str> = claim.orders.iter().map(String::as_str).collect();
     let claimed = together(session, async |session| {
         claim.hold(session).await?;
-        if let Some(listing) = short(session, claim, units).await? {
-            let title = titles.get(&listing).ok_or_else(unread)?;
+        if let Some(short) = left::shortage(session, &needed, &own).await? {
+            let title = titles.get(&short.listing).ok_or_else(unread)?;
             let told = format!("Not enough active supply is available for {title}.");
             return Err(Stop::Refused(told));
         }
@@ -619,56 +574,6 @@ pub async fn units(
         Ok(())
     });
     claimed.await
-}
-
-/// `findListingQuantityShortage`: the first listing that offers fewer than these units, beside what others
-/// claimed. One that follows its stock is Inventory's to guard, and one not read in yet is not looked at.
-async fn short(
-    session: &mut Session,
-    claim: &Claim,
-    units: &[Units],
-) -> Result<Option<String>, Stop> {
-    let mut needed: HashMap<&str, i64> = HashMap::new();
-    for one in units {
-        *needed.entry(&one.listing).or_default() += one.count;
-    }
-    let listings: Vec<&str> = needed.keys().copied().collect();
-    let locked = session
-        .query(LOCK_QUANTITIES, &[(&listings, Type::TEXT_ARRAY)])
-        .await?;
-    let mut offered: Vec<(&str, i32)> = Vec::new();
-    for row in &locked {
-        if !column::<bool>(row, 2)? {
-            offered.push((column(row, 0)?, column(row, 1)?));
-        }
-    }
-    if offered.is_empty() {
-        return Ok(None);
-    }
-    let listings: Vec<&str> = offered.iter().map(|(listing, _)| *listing).collect();
-    // Read after the locks, so it has every claim made before them.
-    let of = [
-        (&listings as _, Type::TEXT_ARRAY),
-        (&claim.orders as _, Type::TEXT_ARRAY),
-    ];
-    let claimed = session.query(COUNT_UNITS, &of).await?;
-    if claimed.is_empty() {
-        return Ok(None);
-    }
-    let mut taken: HashMap<&str, i32> = HashMap::new();
-    for row in &claimed {
-        if let Some(listing) = column::<Option<&str>>(row, 0)? {
-            taken.insert(listing, column(row, 1)?);
-        }
-    }
-    let is_short = |(listing, quantity): &&(&str, i32)| {
-        let taken = taken.get(listing).copied().unwrap_or_default();
-        needed[listing] > (i64::from(*quantity) - i64::from(taken)).max(0)
-    };
-    Ok(offered
-        .iter()
-        .find(is_short)
-        .map(|(listing, _)| (*listing).to_owned()))
 }
 
 /// `claimPlanPurchaseLimitUsage`: takes these units of each listing from what its buyer may have.
