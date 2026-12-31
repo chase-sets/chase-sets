@@ -35,7 +35,6 @@ there are and what stands in the way of the first 100. Each is looked at as a pr
 token of everything that was shown (`token.rs`). To confirm it, the operator sends the same again with the
 token. Then one transaction locks the observations, looks at them once more and stores the job for the
 workers only if the token is still the same.
-`POST /api/catalog/source-observations/bulk-promote` stays with the TypeScript API.
 
 **What was promoted, once more.** After a provider's profile has changed, an operator has the workers promote
 again what was promoted before: the observations of a scope, or those that are named. It goes by the
