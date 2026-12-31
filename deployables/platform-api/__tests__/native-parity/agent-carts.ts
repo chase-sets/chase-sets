@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { sameKept, throwAway } from "./agent-call-logs";
 import { call, expected, read, same, wrong } from "./agent-calls";
 import { atOnce, type Bench } from "./bench";
-import { accounts, type CallerName } from "./callers";
+import { accounts, id, type CallerName } from "./callers";
 import {
   chosen,
   count,
@@ -403,17 +404,26 @@ export async function changed(bench: Bench) {
 
 /** An agent may change only so much in a minute under one grant and with one tool, and a person as much as they like. */
 export async function limited(bench: Bench) {
-  const { compare, restart } = bench;
+  const { compare, databases, restart } = bench;
   const words = "This agent grant is sending writes too quickly. Retry after the rate-limit window.";
   const agent = "agent that sells";
+  // A grant nobody has counted anything for. The host in front was started since the first changes, the others not.
+  const secret = by(bench, agent).authorization!.slice("Bearer ".length);
+  for (const side of sides)
+    await databases
+      .on(side, "identity")
+      .query("UPDATE identity_linked_platform_authorizations SET authorization_id = $1 WHERE access_token_hash = $2", [
+        id("upa", 90),
+        createHash("sha256").update(secret).digest("hex"),
+      ]);
   let refused = 0;
-  // Some were made before, and what is refused for another reason does not count.
+  // What is refused for another reason does not count.
   await same(compare, "a change without its sentence", 200, asks(bench, remove, { confirmed: false }, agent));
   for (let n = 0; n <= 60; n += 1) {
     const answers = await same(compare, `the change ${n}`, 200, asks(bench, remove, {}, agent));
     refused += Number(wrong(answers) === words);
   }
-  found(bench, "whether an agent is stopped", refused > 0 && refused < 5, true);
+  found(bench, "the changes that are too many", refused, 1);
   const spent = asks(bench, remove, { confirmed: false }, agent);
   expected(bench, "what comes before it", await same(compare, "what comes before it", 200, spent), unconfirmed);
   for (const [name, tool, caller] of [
