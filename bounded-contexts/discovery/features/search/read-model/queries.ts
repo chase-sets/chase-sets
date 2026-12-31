@@ -1195,8 +1195,8 @@ export async function searchDiscoverySemanticItems(
   const minimumSimilaritySql = `>= $${minimumSimilarityParamIndex}`;
   const conditions = [...filter.conditions, "item.search_embedding IS NOT NULL"];
   // The vector index knows no filter besides the status and gives 40 candidates. That is more than a search asks for,
-  // but a filter could leave too few of them, so a filtered search compares every match: the index cannot give the
-  // order of the similarity, only that of the distance alone.
+  // though fewer than the largest limit, but a filter could leave too few of them, so a filtered search compares every
+  // match: the index cannot give the order of the similarity, only that of the distance alone.
   const byIndex = filter.conditions.length === 1;
   if (!byIndex) conditions.push(`-(${distanceExpression}) ${minimumSimilaritySql}`);
   const values = [

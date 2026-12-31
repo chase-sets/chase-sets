@@ -2303,8 +2303,10 @@ describe("vector reads of a large catalog", () => {
     largePool = pools.discovery;
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(discoveryModule, largePool);
+    // The seed holds for its connection, so it goes with the insert.
     await largePool.query(
-      `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, tags, search_embedding)
+      `SELECT setseed(0.5);
+       INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, category_slugs, tags, search_embedding)
        SELECT 'item_' || n, 'item-' || n, 'Item ' || n % 40, CASE WHEN n % 3 = 0 THEN 'draft' ELSE 'active' END, '["cards"]',
               CASE WHEN n % 2 = 1 THEN '["rare"]' ELSE '[]' END::jsonb,
               (SELECT array_agg(random() - 0.5) FROM generate_series(1, 1024) WHERE n > 0)::real[]::halfvec

@@ -158,9 +158,9 @@ pub fn compile(
     let distance = format!("item.search_embedding <#> ${vector_slot}::halfvec({WIDTH})");
     let mut conditions = filter.conditions;
     // The vector index knows no filter besides the status and gives 40 candidates. That is
-    // more than a search asks for, but a filter could leave too few of them, so a filtered
-    // search compares every match: the index cannot give the order of the similarity, only
-    // that of the distance alone.
+    // more than a search asks for, though fewer than the largest limit, but a filter could
+    // leave too few of them, so a filtered search compares every match: the index cannot
+    // give the order of the similarity, only that of the distance alone.
     let by_index = conditions.len() == 1;
     conditions.push("item.search_embedding IS NOT NULL".into());
     if !by_index {
