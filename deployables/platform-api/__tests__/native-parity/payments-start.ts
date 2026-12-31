@@ -1,5 +1,5 @@
 import type { Bench, Subject } from "./bench";
-import { accounts, refusal, type CallerName } from "./callers";
+import { accounts, insert, refusal, type CallerName } from "./callers";
 import type { Answer, Ask, AskOf } from "./compare";
 import { status as cost } from "./payments-checkout";
 import { input, inputs, orderId, session } from "./payments-fixtures";
@@ -7,7 +7,7 @@ import { codeOf, tells } from "./payments-funding";
 import { align, paymentsSaves, same as alike, saved, stored, unanswered } from "./payments-saved";
 import { hasCustomer, withoutCustomers } from "./payments-saved-setups";
 import { add, everywhere, on } from "./payments-webhook";
-import type { Side } from "./databases";
+import { sides, type Side } from "./databases";
 import { guest } from "./ordering-fixtures";
 import { stripeOf } from "./settlement-stripe";
 import type { Reply } from "./stripe";
@@ -401,7 +401,39 @@ export async function pages(bench: Bench) {
     for (const door of ["front", "back"] as const)
       await does(bench, `the same payment with ${name}, ${door}`, 400, first.again(change), { door, code });
   await both(bench, "the same payment without a name", 201, first.again({ sourceContext: null }));
+  await balances(bench, made);
   await does(bench, "the same payment for another account", 400, first.again({}, "stranger"), { code: conflict });
+}
+
+/** No part of a payment is taken from the balance of a buyer who has one. */
+async function balances(bench: Bench, made: How) {
+  const at = ago(day);
+  for (const side of sides)
+    await insert(bench.databases.on(side, "settlement"), "settlement_wallet_pages", {
+      account_id: accounts.owner,
+      currency_code: "usd",
+      pending_balance_amount: "0.00",
+      available_balance_amount: "500.00",
+      total_credited_amount: "500.00",
+      total_debited_amount: "0.00",
+      opened_at: at,
+      updated_at: at,
+    });
+  for (const [name, credit] of [
+    ["a part from the balance", "3.00"],
+    ["all of it from the balance", "500.00"],
+  ] as const) {
+    const { ask } = await paying(bench, { requestedBalanceCreditAmount: credit });
+    const { native } = await does(bench, name, 201, ask, made);
+    tells(bench, name, native, { balance_credit_amount: "0.00", processor_amount: "18.82" });
+  }
+  const { again } = await paying(bench);
+  const covered = { paymentMethodCategory: "platform-credit", requestedBalanceCreditAmount: "500.00" };
+  await refused(bench, "a balance as the method", "validation_failed", again(covered));
+  for (const side of sides)
+    await bench.databases
+      .on(side, "settlement")
+      .query("DELETE FROM settlement_wallet_pages WHERE account_id = $1", [accounts.owner]);
 }
 
 const riskOf = "payments_account_risk_sources";
