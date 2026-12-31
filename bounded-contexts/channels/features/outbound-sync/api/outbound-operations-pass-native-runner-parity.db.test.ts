@@ -750,7 +750,7 @@ it.skipIf(!config)(
           });
           for (const handlers of kept) await handlers[event!.eventType]?.(toTransportEvent(event!));
           // Changes are claimed in the order they were queued, so no two are queued at once.
-          for (const now = Date.now(); Date.now() === now;) await new Promise((resolve) => setImmediate(resolve));
+          for (const now = Date.now(); Date.now() === now; ) await new Promise((resolve) => setImmediate(resolve));
           followed = String(at);
         }
       };
@@ -1872,12 +1872,7 @@ it.skipIf(!config)(
                 },
                 context(accountId),
               ),
-            wants: (part: string, quantity: number) =>
-              desire(
-                wanted.find((one) => one.part === part)!,
-                2,
-                quantity,
-              ),
+            wants: (part: string, quantity: number) => desire(wanted.find((one) => one.part === part)!, 2, quantity),
           };
         };
         await syncing("u-manual", "manual", 90000701);
