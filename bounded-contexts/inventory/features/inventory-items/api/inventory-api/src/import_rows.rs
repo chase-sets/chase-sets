@@ -542,6 +542,7 @@ impl Records for Stored<'_> {
                 product: named("product_id"),
                 choices: read_choices(&row["selected_options"]),
                 readable: row["readable"] != false,
+                unread: row["unread"] == true,
             })
         };
         found.iter().map(link).collect()

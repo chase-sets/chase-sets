@@ -33,7 +33,7 @@ export function buildPricingApi(services: PricingServices) {
   app.route("/account/repricing-policies", createRepricingActivityRoutes(createRepricingActivityServices(services)));
   app.route("/account/repricing-policies", createRepricingPolicyRoutes(services.repricingPolicies));
   app.route("/account", createAccountRecommendationRoutes(services.recommendations));
-  app.route("/account/economics", createEconomicsRoutes(services.economics, services.economics.overrides));
+  app.route("/account/economics", createEconomicsRoutes(services.economics.overrides));
   app.route("/market-rollups", createMarketRollupsRoutes(services.marketRollups));
   app.route("/public/market-pages", createPublicMarketPageRoutes(services.publicMarketPages));
   // One mount line: bulk reprice ingestion (m113) is a removable feature -- see
