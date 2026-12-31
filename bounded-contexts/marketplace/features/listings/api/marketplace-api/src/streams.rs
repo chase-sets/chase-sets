@@ -55,6 +55,11 @@ pub async fn whole(db: &Pool, stream: &str, most: Option<usize>) -> Result<Histo
     pages(db, stream, most).await?
 }
 
+/// The same, where one that can never be read is none, and only a database that fails is a failure.
+pub async fn readable(db: &Pool, stream: &str, most: usize) -> Result<Option<History>, Failed> {
+    Ok(pages(db, stream, Some(most)).await?.ok())
+}
+
 /// The inner failure is of the events, which cannot be read the next time either. The outer one is the
 /// database's.
 async fn pages(

@@ -49,9 +49,7 @@ impl From<StoreError> for Stop {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::Conflict => Self::Overtaken,
-            StoreError::PayloadTooLarge => {
-                Self::told(StatusCode::BAD_REQUEST, "validation_failed", TOO_LARGE)
-            }
+            StoreError::PayloadTooLarge => too_large(),
             error => Self::Failed(error.into()),
         }
     }
@@ -61,6 +59,11 @@ impl From<Failed> for Stop {
     fn from(failed: Failed) -> Self {
         Self::Failed(failed)
     }
+}
+
+/// An event that is larger than one can be.
+pub fn too_large() -> Stop {
+    Stop::told(StatusCode::BAD_REQUEST, "validation_failed", TOO_LARGE)
 }
 
 /// A stream that holds what no command writes.

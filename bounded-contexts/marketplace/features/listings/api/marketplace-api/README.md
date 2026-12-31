@@ -100,13 +100,17 @@ offer becomes takes its place in that of Ordering.
 | `POST /listing-evidence-policy/drafts` | `evidence_policy.rs`, `evidence_rules.rs` |
 | `POST /listing-evidence-policy/documents/{id}/rollback-draft` | `evidence_policy.rs`, `evidence_rules.rs` |
 
-The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` names
-the context's changes among them and `LEFT` its reads:
+The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` and `LEFT`
+name the context's changes and reads among them:
 
 1. A listing's photo as a JPEG, which comes from the file store.
 2. What waits at the seller's desk, which asks other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
 4. A new listing that comes as a form, as one with photos does.
+5. A photo that is added to a listing or put in the place of another.
+6. A listing's target price, and that it goes on sale on a channel.
+7. What is asked of a policy of evidence before it is in force, and that it is refused or comes into force.
+8. That a text of consent to the payment of offers comes into force.
 
 A route the TypeScript gains fails that test until it is added here or there.
 
@@ -432,24 +436,27 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 18. When a seller leaves or comes back is a date, or a date and a time in ISO form, in UTC unless it has an
     offset. The other forms JavaScript reads, such as `Jun 1 2050`, are 400 `listing_command_rejected`.
 19. An event no command writes among those of a setting is 500, and a stream with a gap, or that cannot be
-    read, 409 `history_incomplete`. A setting sent again names the last event it stored.
+    read, 409 `history_incomplete`. A setting sent again names the last event it stored. One that another
+    change of the same setting came before is 409 `listing_changed`, and nothing of it is stored.
 20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. An item named with
     half a surrogate pair is 400 `invalid-request`.
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
     A claim by an id nothing can be stored under is 400 `listing_request_id_invalid`.
 22. What a price would leave a seller is 400 `listing_command_rejected` for a price that is none or nothing,
-    and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for
-    such a price. An item no item is named like is 400 `listing_request_id_invalid`, and one the account does
-    not have 400 `inventory_item_not_found`.
+    400 `listing_price_below_fee` where the fee would be more than the price, and 500 where there are no terms.
+    Where only the evidence is asked for, no rule about prices holds for such a price. An item no item is named
+    like is 400 `listing_request_id_invalid`, and one the account does not have 400 `inventory_item_not_found`.
 23. The first thing wrong with an offer, a price or a decline is told in the words of the TypeScript route, as
     400 `validation_failed`. No body names no fields, and one that is no JSON or no object is refused, as in the
     changes of point 12. So is an offer, a card or a product by an id nothing can be stored under, before anything
-    is read. A text with a NUL is refused. A card whose dimensions cannot be read is 500.
+    is read. A text with a NUL is refused. A title and each line of an address have at most 1024 UTF-16 units. A
+    card whose dimensions cannot be read is 500.
 24. A buyer makes at most 25 offers in 24 hours by the database's clock, counted on the offers' page, so one that
     is not there yet is not counted. The next is 400 `offer_daily_submission_cap_reached`.
 25. An offer, or the policy it follows, whose events cannot be read is 409 `history_incomplete`. Among many it is
-    500 for all of them, and those before it are changed. A database that fails is 500.
+    `rejected` by itself with that code, and the others are changed. A database that fails is 500 for all of them,
+    and those before it are changed.
 26. An offer, a price or a decline another change came before is 409 `conflict`, a price within a policy 409
     `managed_offer_conflict`, and a pause, a resumption or a withdrawal 409 `offer_conflict`.
 27. A step of a policy is refused with a code alone: 400 `invalid_authority` for a request that is none, 404
@@ -468,13 +475,14 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     price and a number take no field they do not know, 400 `listing_request_unknown_field`, and a number's body that
     is no JSON or no object is refused so too. A price in no currency is 400 `listing_price_currency_invalid`, a
     number of another form than the policy asks for 400 `listing_certification_number_invalid`, and a listing by an
-    id nothing can be stored under 400 `listing_request_id_invalid`. A price below the fees of its terms, a change
-    another came before, and one while a request that rests on the listing cannot be settled are 500 and store
-    nothing. The same change can be sent again.
+    id nothing can be stored under 400 `listing_request_id_invalid`. A price below the fees of its terms is 400
+    `listing_price_below_fee`. A change another came before, and one while a request that rests on the listing cannot
+    be settled, are 409 `listing_changed` and store nothing. The same change can be sent again.
 30. A quantity is a whole number from 1 to 2,147,483,647, or `null`. Any other is 400 `listing_command_rejected`. More
     than there is in stock is 400 `listing_quantity_exceeds_stock`, and an item that is not in stock at all 400
     `inventory_item_not_found`. Units that are added at a fee the seller has not seen are 409 `fee_quote_stale`,
-    with the terms of now. A listing that sold every unit, or a card without its certificate's number, does not go on
+    with the terms of now, also where they are too many, and 400 `listing_price_below_fee` where the terms of now
+    leave nothing of the price. A listing that sold every unit, or a card without its certificate's number, does not go on
     sale: 409 `listing_quantity_sold` and `listing_certification_number_required`. One without the evidence the
     policy asks for is 409 `listing_evidence_incomplete`, and says what is missing. One whose rules cannot be told
     before more of its item is known is 409 `listing_item_details_loading`, and so is the number of its certificate.
@@ -485,7 +493,7 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     listing by an id nothing can be stored under is 400 `listing_request_id_invalid`. An item the account does not
     have is 400 `inventory_item_not_found`, one whose card nobody has measured 409
     `listing_shipping_measure_missing`, and one whose place has no whole address 409
-    `listing_ship_from_address_missing`. A price that is none, limits over what is listed and a quantity as in 30 are 400 `listing_command_rejected`, and
+    `listing_ship_from_address_missing`. A price below its fees is 400 `listing_price_below_fee`. A price that is none, limits over what is listed and a quantity as in 30 are 400 `listing_command_rejected`, and
     so is one that is only on sale elsewhere without a quantity or in a currency nobody pays in. The number of a
     card in a slab has to have the form the policy asks for, 400 `listing_certification_number_invalid`. A snapshot
     sent as text counts as none if the text is no JSON. JSON that cannot be held here, such as half of a surrogate
@@ -511,7 +519,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     its name, and one whose record cannot be read or stored, are 409 `history_incomplete`. A form the pages do not
     have is told that nothing is kept of it, with `null` for its reference.
 36. What a photo shows, the order of the photos and that one is shown no longer are changed without a name, so a
-    change that is sent twice is made twice, and one another change came before is 500 and stores nothing. A photo
+    change that is sent twice is made twice, and one another change came before is 409 `listing_changed` and stores
+    nothing. A photo
     the listing does not show, an order that does not name each shown photo once, a place or a view that is no
     short name in lower case, a time of capture that is not written as `2026-12-01T10:00:00Z` is, with or without
     parts of a second, and a withdrawn listing are 400 `listing_command_rejected`. A description of a photo may not
@@ -523,8 +532,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     for one whose rules cannot be told before more of its item is known, and `fee_quote_stale`, with the
     terms of now, for a fee the seller has not seen. An offer that follows a policy is `managed_offer_held` where the
     policy asks for nothing now, `managed_offer_refresh_required` where it asks for another price or its price is not
-    on record yet, and `managed_offer_conflict` where another change came before. One's own offer, a seller who is away and too little
-    in stock are 400 `validation_failed`.
+    on record yet, and `managed_offer_conflict` where another change came before. One's own offer, one below its fee, a
+    seller who is away and too little in stock are 400 `validation_failed`.
 38. An order without a place is 409 `listing_quantity_reached` or `seller_order_capacity_reached`, with the numbers.
     Where Ordering cannot be asked it is 503 `offer_order_admission_unavailable`. Nothing is stored for any of them.
 39. A batch is named by a text of 1 to 512 characters without space around it or control characters, and has 1 to 100

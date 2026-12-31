@@ -300,6 +300,16 @@ export async function submitRefusals(bench: Bench) {
       ),
       ["no address", { shippingDestinationSnapshot: undefined }],
       ["an address that is a text", { shippingDestinationSnapshot: "1 Main St" }],
+      ...["x".repeat(1_025), "\u{1f409}".repeat(513)].flatMap((line) => [
+        [`a title of ${line.length}`, { itemTitle: line, ...lacking("city") }] as const,
+        ...["name", "company", "line1", "line2", "city", "state", "postalCode", "country", "phone", "email"].map(
+          (field) =>
+            [
+              `${field} of ${line.length}`,
+              { shippingDestinationSnapshot: { ...address, [field]: line }, priceAmount: "0" },
+            ] as const,
+        ),
+      ]),
       ["no title, and nothing else that is right", { itemTitle: " ", priceAmount: "0", ...lacking("city") }],
       ["an address before a price", { priceAmount: "0", ...lacking("city") }],
       ["a price before a quantity", { priceAmount: "0", quantityRequested: 0 }],
@@ -424,6 +434,14 @@ export async function submissions(bench: Bench) {
       ["one for a cent", { priceAmount: "0.01", quantityRequested: [2] }],
       ["one in euros", { priceAmount: 12.5, priceCurrencyCode: " eur " }],
       ["one of true", { quantityRequested: true }],
+      [
+        "one with long lines",
+        {
+          itemTitle: ` ${"\u{1f409}".repeat(512)} `,
+          itemSubtitle: "x".repeat(1_100),
+          shippingDestinationSnapshot: { ...address, line2: ` ${"x".repeat(1_024)} `, email: "x".repeat(1_024) },
+        },
+      ],
     ] as const satisfies readonly (readonly [string, Row])[])
       await once(bench, `${name}, ${here}`, 201, 2, submit(bench, more), { version: 1, status: "submitted" }, here);
     const known = made;
@@ -799,8 +817,12 @@ export async function offersDamaged(bench: Bench) {
         await compare.same(`a step of ${what}`, 409, turn(bench, one, "pause"), { door });
         await compare.same(`another in the place of ${what}`, 409, submit(bench, { offerId: one }), { door });
       }
-      const many = post(bench, bulk, { action: "pause", offerIds: [one] });
-      await compare.same(`many steps with ${name}`, 500, many, { told: () => "" });
+      const other = await offered(bench);
+      const many = post(bench, bulk, { action: "pause", offerIds: [one, other] });
+      const { native } = await compare.same(`many steps with ${name}`, 200, many);
+      const [bad, good] = native.json<{ items: readonly Row[] }>().items;
+      const isRight = bad?.code === "history_incomplete" && good?.outcome === "changed";
+      compare.note(`many steps with ${name}`, isRight ? null : `are told ${native.text}`);
     });
   await compare.same("the price of one with nothing wrong", 200, reprice(bench, one, { priceAmount: "31" }));
   await align(bench);

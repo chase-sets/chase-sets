@@ -511,8 +511,8 @@ export async function manyOffers(bench: Bench) {
   const hundred = terms(selected.map((of, n) => ({ ...of, offerVersion: n < 40 ? 2 : 1 })));
   const all = ask(bench, one, "Preview", 3, { terms: hundred });
   await storing(bench, "more than an event can hold", 0, async () => {
-    await compare.alone("more than an event can hold", "typescript", all, "front", 500);
-    await compare.alone("more than an event can hold", "native", all, "front", 400);
+    for (const door of ["front", "back"] as const)
+      await compare.same("more than an event can hold", 400, all, { door });
   });
   await align(bench);
   await caughtUp(bench);

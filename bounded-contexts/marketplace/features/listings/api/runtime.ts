@@ -38,7 +38,10 @@ import {
 } from "@chase-sets/platform-runtime/bulk-append-lane";
 import type { CommercialTermsResolver } from "../../../api";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
-import { CommercialTermsDomainError } from "../../../support/request-support/commercial-terms-fee-quote";
+import {
+  CommercialTermsDomainError,
+  SalesFeeExceedsPriceError,
+} from "../../../support/request-support/commercial-terms-fee-quote";
 import {
   feeLockFromMarketplaceTermsQuote,
   openMarketplaceListingTermsSession,
@@ -68,6 +71,7 @@ import {
   initialMarketplaceListingState,
   isListingInboundDark,
   isListingQuantitySold,
+  MAX_LISTING_QUANTITY,
   normalizeListingPriceCurrencyCode,
   type ListingQuantityUse,
   type SellListingQuantityCommand,
@@ -280,6 +284,8 @@ function classifyListingFailure(error: unknown, version = 0): ListingBatchDecisi
     return { outcome: error.code === "attempt_conflict" ? "conflict" : "error", version, message };
   }
   if (eventStoreConflict(error)?.details?.streamId) return { outcome: "conflict", version, message };
+  if (error instanceof SalesFeeExceedsPriceError)
+    return { outcome: "error", version, message: t("marketplace.features.listings.api.route.error.priceBelowFee") };
   if (error instanceof CommercialTermsDomainError)
     // Its own text names the account.
     return { outcome: "error", version, message: t("marketplace.features.listings.api.listingBatch.target.noTerms") };
@@ -970,7 +976,7 @@ function normalizeSelectedOptions(value: unknown): readonly { dimensionId: strin
 
 function normalizePositiveInteger(value: unknown, message: string) {
   const numeric = Number(value);
-  assert(Number.isInteger(numeric) && numeric > 0, message);
+  assert(Number.isInteger(numeric) && numeric > 0 && numeric <= MAX_LISTING_QUANTITY, message);
   return numeric;
 }
 

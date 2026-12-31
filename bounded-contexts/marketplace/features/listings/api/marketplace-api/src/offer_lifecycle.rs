@@ -6,10 +6,12 @@
 //! good. `offer-lifecycle-admission.ts`.
 
 use crate::{
+    attempts::Trouble,
     changes::{Maker, Stop, event, sent},
-    offer::{self, Standing},
-    offer_changes::{current, known, refused},
+    offer::{self, MOST_EVENTS, Standing, standing},
+    offer_changes::{incomplete, known, refused},
     offers::{OWN_MISSING, named},
+    streams,
 };
 use chase_sets_api_mounts::{
     Answer, Body, Failed,
@@ -101,10 +103,12 @@ enum Rejected {
     Missing,
     Final,
     Overtaken,
+    /// Its events can never be read.
+    Unreadable,
 }
 
 impl Rejected {
-    const fn says(self) -> (StatusCode, &'static str, &'static str) {
+    fn says(self) -> (StatusCode, &'static str, &'static str) {
         match self {
             Self::Missing => (StatusCode::NOT_FOUND, "not_found", OWN_MISSING),
             Self::Final => (
@@ -117,6 +121,10 @@ impl Rejected {
                 "offer_conflict",
                 "This Offer changed while your request was running. Try again.",
             ),
+            Self::Unreadable => {
+                let (code, words) = Trouble::HistoryIncomplete.told();
+                (StatusCode::CONFLICT, code, words)
+            }
         }
     }
 }
@@ -288,7 +296,10 @@ async fn changed(
     id: &str,
 ) -> Result<Result<Made, Rejected>, Stop> {
     let buyer = maker.account();
-    let read = current(db, id).await?;
+    let read = match stood(db, id).await? {
+        Ok(read) => read,
+        Err(rejected) => return Ok(Err(rejected)),
+    };
     let version = read.as_ref().map_or(0, |standing| standing.offer.version);
     let outcome = match judged(read.as_ref(), buyer, step) {
         Ok(outcome) => outcome,
@@ -302,12 +313,20 @@ async fn changed(
     match maker.store(db, &offer::stream(id), version, &events).await {
         Ok(version) => Ok(Ok(Made { outcome, version })),
         Err(Stop::Overtaken) => {
-            let latest = current(db, id).await?;
-            let rejected = judged(latest.as_ref(), buyer, step).err();
-            Ok(Err(rejected.unwrap_or(Rejected::Overtaken)))
+            let latest = stood(db, id).await?;
+            let rejected = latest.and_then(|latest| judged(latest.as_ref(), buyer, step));
+            Ok(Err(rejected.err().unwrap_or(Rejected::Overtaken)))
         }
         Err(stop) => Err(stop),
     }
+}
+
+/// The offer as its events have it. The inner failure is of those, the outer one the database's.
+async fn stood(db: &Pool, id: &str) -> Result<Result<Option<Standing>, Rejected>, Stop> {
+    let history = streams::readable(db, &offer::stream(id), MOST_EVENTS).await;
+    let history = history.map_err(|_| incomplete())?;
+    let standing = history.and_then(|history| standing(&history.facts));
+    Ok(standing.ok_or(Rejected::Unreadable))
 }
 
 /// What a step does to an offer as it stands.

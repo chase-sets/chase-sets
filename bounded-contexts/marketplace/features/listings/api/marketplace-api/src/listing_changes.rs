@@ -73,6 +73,8 @@ enum Asked {
 pub enum Refused {
     Field,
     Currency,
+    /// The fee is more than the price.
+    Fee,
     Certificate,
     Rejected,
     Misnamed(Misnamed),
@@ -113,6 +115,7 @@ impl Refused {
                 "listing_price_currency_invalid",
                 "Choose a valid three-letter currency code.",
             ),
+            Self::Fee => return previews::below_fee(),
             Self::Certificate => (
                 "listing_certification_number_invalid",
                 "Enter a certification number in the format Chase Sets accepts for this grading company.",
@@ -228,9 +231,19 @@ pub async fn change(
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
-    answered(made(db, maker, step, id, headers, &body).await)
+    changed(made(db, maker, step, id, headers, &body).await)
 }
 
+/// What is told of a change to one listing. Whoever comes after another change, or while nobody can say what
+/// became of one, can look at the listing and ask again.
+pub fn changed(made: Result<Answer, Stop>) -> Result<Answer, Failed> {
+    match made {
+        Err(Stop::Overtaken | Stop::Awaited(_)) => Ok(commands::overtaken()),
+        made => answered(made),
+    }
+}
+
+/// The same of a new listing and of many at once, where that is a failure.
 pub fn answered(made: Result<Answer, Stop>) -> Result<Answer, Failed> {
     match made {
         Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
@@ -533,9 +546,10 @@ impl Asked {
     }
 }
 
-/// Terms that leave nothing of a price fail, and say which account they are of in no answer.
+/// Terms nobody can work a price out by fail, and say which account they are of in no answer.
 fn undecided(decision: Decision) -> Stop {
     match decision {
+        Decision::Refused(words) if words == price::BELOW_FEE => Refused::Fee.into(),
         Decision::Refused(words) if words != price::TERMS => Refused::Rejected.into(),
         _ => Failed("a listing's change could not be decided".into()).into(),
     }
@@ -657,10 +671,11 @@ fn numbered(typed: &str, formats: &[Digits]) -> Result<String, Refused> {
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, Answer); 13] {
+pub fn told() -> [(&'static str, Answer); 14] {
     [
         ("unknown-field", Refused::Field),
         ("price-currency-invalid", Refused::Currency),
+        ("price-below-fee", Refused::Fee),
         ("certification-number-invalid", Refused::Certificate),
         ("command-rejected", Refused::Rejected),
         ("id-invalid", Refused::Address),

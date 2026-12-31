@@ -307,9 +307,10 @@ async fn made(
         }
         Err(error) => {
             let first = commands::stored_after_all(db, &stream, attempt).await;
-            match first {
-                Some(last) => Ok(repeated(last)),
-                None => Err(error.into()),
+            match (first, error) {
+                (Some(last), _) => Ok(repeated(last)),
+                (None, StoreError::Conflict) => Ok(commands::overtaken()),
+                (None, error) => Err(error.into()),
             }
         }
     }

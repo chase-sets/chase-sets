@@ -208,7 +208,7 @@ export async function photosHeldUp(bench: Bench) {
     ["an end", (one: string) => remove(bench, one, first)],
   ] as const) {
     const [one, other] = [await shown(bench, [onSale]), await shown(bench, [onSale])];
-    await behind(bench, `${name} behind somebody else`, appending(bench, one, 2, refreshed), 500, 1, make(one));
+    await behind(bench, `${name} behind somebody else`, appending(bench, one, 2, refreshed), 409, 1, make(one));
     await storing(bench, `${name} sent once more`, 1, () =>
       compare.same(`${name} sent once more`, 200, make(one), { door: "back" }),
     );
@@ -257,9 +257,9 @@ export async function photoRaces(bench: Bench) {
     );
   for (let round = 0; round < 3; round += 1) {
     const one = await shown(bench, [onSale]);
-    await crowd("many words", [200, 500], classify(bench, one, first, said), (count) => count);
-    await crowd("many orders", [200, 500], reorder(bench, one, order(second, first)), (count) => count);
-    await crowd("many ends", [200, 400, 500], remove(bench, one, first), () => 1);
+    await crowd("many words", [200, 409], classify(bench, one, first, said), (count) => count);
+    await crowd("many orders", [200, 409], reorder(bench, one, order(second, first)), (count) => count);
+    await crowd("many ends", [200, 400, 409], remove(bench, one, first), () => 1);
   }
   await strikes.gaps(bench, 1);
   await bench.sync();
