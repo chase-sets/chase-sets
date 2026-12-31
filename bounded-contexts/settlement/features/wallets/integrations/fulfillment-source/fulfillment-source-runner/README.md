@@ -52,6 +52,9 @@ moves a wallet:
 `src/wallet/refund.rs` has what Payments' wallet funding job asks of a wallet for such a refund:
 to set its money aside, take it, free it or give it back, each once however often it is asked.
 
+`src/wallet/shown.rs` tells an account and an operator what became of that money, lot by lot, for the
+[native API](../../../../payouts/api/settlement-api/README.md). It moves none.
+
 `SETTLEMENT_PREPAID_BALANCE_ENABLED` decides whether such money can be added, refunded
 or disputed. Neither side reads it for the rules above.
 

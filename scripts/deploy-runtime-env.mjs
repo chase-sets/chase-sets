@@ -93,6 +93,7 @@ export function deployRuntimeEnv(environment, env, { root, run = runCommand } = 
     SES_AWS_REGION: env.TF_VAR_ses_aws_region,
     SES_FROM_EMAIL: env.TF_VAR_ses_from_email,
     SES_CONFIGURATION_SET_NAME: env.TF_VAR_ses_configuration_set_name,
+    SES_EVENT_TOPIC_ARN: env.SES_EVENT_TOPIC_ARN,
     STRIPE_API_BASE_URL: env.TF_VAR_stripe_api_base_url,
     EASYPOST_API_BASE_URL: env.TF_VAR_easypost_api_base_url,
     ...(environment === "production" && Object.fromEntries(productionVariables.map((name) => [name, env[name]]))),

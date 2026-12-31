@@ -69,6 +69,14 @@ export const stock = {
   backByHand: 90,
   backPartly: 91,
   backFull: 92,
+  wanted: 93,
+  wantedLast: 94,
+  wantedDecided: 95,
+  wantedHeld: 96,
+  wantedCut: 97,
+  wantedCrowded: 98,
+  wantedBefore: 100,
+  wantedLonger: 101,
   unsaid: 99,
 } as const;
 
@@ -184,6 +192,14 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
     changes: [{ quantityDelta: 1, reason: "return-restocked", sourceRef: { orderId: "ord_1" } }],
   },
   backFull: { quantity: 2_147_483_647 },
+  wanted: { quantity: 30 },
+  wantedLast: { quantity: 3, holds: [ofOrder(91, 2)] },
+  wantedDecided: { quantity: 9 },
+  wantedHeld: { quantity: 19 },
+  wantedCut: { quantity: 19 },
+  wantedCrowded: { quantity: 8 },
+  wantedBefore: { quantity: 12 },
+  wantedLonger: { quantity: 9 },
   unsaid: { quantity: 2, changes: [1, -1], reason: " ", holds: [{ n: 90, quantity: 1, reason: "" }] },
 };
 

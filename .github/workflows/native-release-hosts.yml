@@ -1,0 +1,95 @@
+name: Native Release Hosts
+
+# Compiling the platform image's two native hosts is most of a release's image build. This compiles the release
+# variant of each once per set of inputs, and Build Release Image (platform-production.yml) takes the files from
+# here when its own checkout has the same inputs. scripts/native-release-hosts.mjs names the inputs and holds every
+# check. Nothing here restores a cache: any job on main can write the Actions cache, and a release would then run
+# what that job left. native-host-image-cache.yml keeps the caches that pull requests, previews and checks use.
+on:
+  push:
+    branches: ["main"]
+    # Wider than the hosts' own crates, which the first job works out in seconds.
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "scripts/native-host-sources.mjs"
+      - "scripts/native-release-hosts.mjs"
+      - "bounded-contexts/**"
+      - "infrastructure/**"
+      - "deployables/platform-api/native/**"
+      - "deployables/platform-worker/native/**"
+      - ".github/workflows/native-release-hosts.yml"
+
+permissions: {}
+
+jobs:
+  plan:
+    name: Find hosts to compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      missing: ${{ steps.plan.outputs.missing }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Look for each host's artifact
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node ./scripts/native-release-hosts.mjs plan .
+
+  compile:
+    # A release accepts an artifact only when the job with this name succeeded.
+    name: Compile ${{ matrix.host }}
+    needs: plan
+    if: needs.plan.outputs.missing != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.missing) }}
+    # Pushes that need the same files take turns, and the later one finds the artifact. Others run side by side.
+    concurrency:
+      group: native-release-hosts-${{ matrix.host }}-${{ matrix.digest }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Look for the artifact again
+        id: again
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HOST: ${{ matrix.host }}
+        run: node ./scripts/native-release-hosts.mjs plan . "$HOST"
+
+      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+        if: steps.again.outputs.missing != '[]'
+        with:
+          driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+          cache-binary: false
+
+      - name: Compile the host
+        if: steps.again.outputs.missing != '[]'
+        env:
+          HOST: ${{ matrix.host }}
+          DIGEST: ${{ matrix.digest }}
+        run: node ./scripts/native-release-hosts.mjs compile . "$HOST" "$DIGEST" "$RUNNER_TEMP/host"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.again.outputs.missing != '[]'
+        with:
+          name: native-${{ matrix.host }}-${{ matrix.digest }}
+          path: ${{ runner.temp }}/host
+          if-no-files-found: error
+          retention-days: 7

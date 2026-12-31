@@ -1,9 +1,15 @@
 import { describeParity } from "./native-parity/spec";
+import { woken } from "./native-parity/woken";
 
 const reads = () => import("./native-parity/discovery-reads");
 const search = () => import("./native-parity/discovery-search");
 const shopping = () => import("./native-parity/discovery-shopping");
 const changes = () => import("./native-parity/discovery-changes");
+const alerts = () => import("./native-parity/discovery-alerts");
+const guests = () => import("./native-parity/discovery-guest-alerts");
+const jobs = () => import("./native-parity/discovery-shopping-jobs");
+
+const heard = woken("discovery", (client) => client.query("LISTEN discovery_google_shopping_sync_job_events"));
 
 describeParity(
   "the native host answers for Discovery",
@@ -26,6 +32,7 @@ describeParity(
     "what there is to do for Google": async () => (await shopping()).shoppingMaintenance,
     "what Google says": async () => (await shopping()).shoppingDiagnostics,
     "the jobs that send it": async () => (await shopping()).shoppingJobs,
+    "jobs that somebody watches": async () => (await shopping()).shoppingStreams,
     "every caller on every route": async () => (await reads()).callers,
     "what only the native host refuses": async () => (await reads()).refused,
     "rows nobody can read": async () => (await changes()).unread,
@@ -34,6 +41,19 @@ describeParity(
     "an index nobody can read": async () => (await changes()).damaged,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
+    "every caller who changes an alert": async () => (await alerts()).writers,
+    "alerts that are set": async () => (await alerts()).created,
+    "alerts that change": async () => (await alerts()).changed,
+    "every caller as a guest": async () => (await guests()).writers,
+    "what guests keep": async () => (await guests()).guests,
+    "every caller who asks for a job": async () => (await jobs()).writers,
+    "jobs that are asked for": async () => (await jobs()).requested(heard),
     "everything stored": async () => (await changes()).stored,
+    "alerts at once": async () => (await alerts()).crowds,
+    "guests at once": async () => (await guests()).crowds,
+    "jobs at once": async () => (await jobs()).crowds,
+    "a host that dies at an alert": async () => (await alerts()).failures,
+    "a host that dies at what a guest keeps": async () => (await guests()).failures,
+    "a host that dies at a job": async () => (await jobs()).failures,
   },
 );

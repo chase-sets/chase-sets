@@ -1,6 +1,6 @@
 //! What each part of a change has to be: `common.ts`.
 
-use chase_sets_api_mounts::money;
+pub use chase_sets_commercial_terms_listing_terms::amount;
 use chase_sets_policy_documents::{
     Stop,
     body::{Fields, Window, Words},
@@ -39,14 +39,6 @@ pub fn share(number: f64, field: &str) -> Result<i64, Stop> {
         return Ok(number as i64);
     };
     Err(Stop::Refused(format!("{field} {wrong}")))
-}
-
-/// An amount in cents, which may be nothing: `normalizeMoneyAmount` with `allowZero`.
-pub fn amount(text: &str, field: &str) -> Result<i64, Stop> {
-    let text = js::trim(text);
-    money::cents(text)
-        .filter(|_| !text.starts_with('-'))
-        .ok_or_else(|| Stop::Refused(format!("{field} must be a valid decimal.")))
 }
 
 /// Whether it is in force.

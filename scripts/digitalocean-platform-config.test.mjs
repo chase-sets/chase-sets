@@ -1625,7 +1625,7 @@ describe("Platform Deploy staging recovery", () => {
     "record-staging-release-health": jobResult("skipped"),
     "reconcile-managed-postgres-ca-staging": jobResult("success"),
   };
-  const evalExpression = (expression, selectedInputs, results = needs, steps = {}, env = {}) =>
+  const evalExpression = (expression, selectedInputs, results = needs, steps = {}, env = {}, runAttempt = "1") =>
     Function(
       "inputs",
       "github",
@@ -1643,7 +1643,7 @@ describe("Platform Deploy staging recovery", () => {
         .replaceAll(/needs\.([\w-]+)/g, "needs['$1']")});`,
     )(
       selectedInputs,
-      { event_name: "workflow_dispatch" },
+      { event_name: "workflow_dispatch", run_attempt: runAttempt },
       // GitHub resolves absent output properties to the empty string.
       Object.fromEntries(
         Object.entries(results).map(([id, job]) => [
@@ -1659,12 +1659,12 @@ describe("Platform Deploy staging recovery", () => {
       () => false,
       env,
     );
-  const admitted = (name, selectedInputs, results = needs) => {
+  const admitted = (name, selectedInputs, results = needs, runAttempt = "1") => {
     const job = jobs[name];
     const dependencies = [job.needs ?? []].flat();
     return (
       (/\b(?:always|cancelled)\(\)/.test(job.if) || dependencies.every((id) => results[id].result === "success")) &&
-      evalExpression(job.if, selectedInputs, results)
+      evalExpression(job.if, selectedInputs, results, {}, {}, runAttempt)
     );
   };
   const matrixEnvironments = (selectedInputs) =>
@@ -2414,6 +2414,17 @@ describe("Platform Deploy staging recovery", () => {
     const promoted = { ...needs, "deploy-production": jobResult("success") };
     expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
     expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
+    for (const [deploy_incident_open, closes] of [
+      ["true", true],
+      ["unknown", true],
+      ["false", false],
+    ]) {
+      const asked = jobResult("success", { deployment_required: "true", deploy_incident_open });
+      const results = { ...promoted, "resolve-release": asked };
+      expect(admitted("close-resolved-deploy-incidents", inputs, results), deploy_incident_open).toBe(closes);
+      // A rerun of failed jobs keeps the first attempt's answer, from before that attempt filed an incident.
+      expect(admitted("close-resolved-deploy-incidents", inputs, results, "2"), deploy_incident_open).toBe(true);
+    }
   });
 
   const buildJobs = ["build-image", "build-corten-pilot-images"];
