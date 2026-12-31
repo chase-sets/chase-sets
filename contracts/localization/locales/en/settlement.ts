@@ -907,6 +907,10 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.ui.walletWorkbenchPage.held.could.not.be.released": "The hold could not be released.",
 
   "settlement.features.wallets.api.route.wallet.adjustment.not.found": "Wallet adjustment not found.",
+  "settlement.features.wallets.api.operator.accounts.unread":
+    "We could not check which accounts you belong to, so nothing was changed. Try again in a few minutes.",
+  "settlement.features.wallets.api.payout.review.hold.own.account":
+    "You cannot place or release a payout review hold on an account you belong to.",
   "settlement.features.wallets.api.support.hold.changed": "This hold changed since you saw it. Read it again.",
   "settlement.features.wallets.api.support.hold.ended": "This hold no longer holds the sale.",
   "settlement.features.wallets.api.support.hold.in.progress":
