@@ -527,7 +527,8 @@ async function collectPlaywrightSpecTelemetry(options, windows) {
         found[createdAt >= Date.parse(windows.current.start) ? "current" : "previous"].push(artifact);
       }
     }
-    if (complete && laneReports === 0) silentLanes.push(lane);
+    // Lanes after e2e-0 run only for changes that need that many E2E jobs, so their silence shows nothing.
+    if (complete && laneReports === 0 && !/^e2e-[1-9]/.test(lane)) silentLanes.push(lane);
   });
 
   for (const name of ["current", "previous"]) {
