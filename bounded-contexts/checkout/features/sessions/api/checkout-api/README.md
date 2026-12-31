@@ -108,7 +108,10 @@ settled who asks, that their platform signed it, and that its key was not used
 3. Lines cannot be changed, and `complete` changes nothing: its buyer pays at the page the answer names.
 4. A cancel lets go of the holds and then ends the checkout, as its buyer's own does. A checkout that is over or cancelled
    can still be cancelled.
-5. A failure on the way is no refusal. The host is told, because something may have been stored.
+5. A failure on the way is no refusal. The host is told, because something may have been stored. Two are refusals all the
+   same: a hold nobody can say was let go, and a preview that fails. Asking again is safe: the same key finds a
+   checkout that was begun, and a cancel goes on from where it stopped.
+
 An agent also reads and changes a cart at `/mcp`. The four tools and the address of the cart are in `agents/tools.rs`,
 after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they are sure
 ([What agents find](../../../../../../deployables/platform-api/native/README.md#what-agents-find)).
