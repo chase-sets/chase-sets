@@ -128,9 +128,17 @@ fn has_all(words: &[String], name: &[String]) -> bool {
 /// The two names of a card the catalog shows by its English name, with its own in brackets: Leafeon VSTAR
 /// (リーフィアVSTAR). None for other brackets, as an English card's may have.
 fn both_names(title: &str) -> Option<(&str, &str)> {
-    let (english, own) = title.trim().strip_suffix(')')?.split_once(" (")?;
-    // From here on come the scripts of Japanese, Korean and Chinese.
-    own.chars().any(|c| c.is_alphabetic() && c >= '\u{1100}').then_some((english, own))
+    let (english, own) = title.trim().strip_suffix(')')?.rsplit_once(" (")?;
+    (own.chars().any(east_asian) && !english.chars().any(east_asian)).then_some((english, own))
+}
+
+/// Whether a letter is of Japanese, Korean or Chinese writing.
+fn east_asian(c: char) -> bool {
+    let kana = matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{31F0}'..='\u{31FF}' | '\u{FF66}'..='\u{FF9D}');
+    let hangul = matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3131}'..='\u{318E}' | '\u{AC00}'..='\u{D7A3}');
+    let han =
+        matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{323AF}');
+    kana || hangul || han
 }
 
 fn promo(words: &[String]) -> bool {
@@ -247,9 +255,15 @@ impl Card {
         }
         let says_set = set.is_some_and(|set| self.says_set(found, set, sets));
         let sure = says_set || set.is_some_and(|set| self.size.is_some() && self.size == set.set_size);
-        // An English card may have the same name, number and even size, and its title seldom says it is English.
-        let foreign = says_set || self.language.is_some_and(|said| said != "en");
-        let named = self.may_be(found) || (foreign && self.may_be_in_english(found));
+        let named = match both_names(&found.title) {
+            Some(_) if set.is_some_and(|set| self.has_code_of_another(found, set)) => false,
+            // An English card may have the same name, number and even size, and its title seldom says it is English.
+            Some((english, own)) => {
+                let foreign = says_set || set.is_some_and(|set| self.says_language_of(set));
+                self.has_name(found, own) || (foreign && self.has_name(found, english))
+            }
+            None => self.may_be(found),
+        };
         match (named || set.is_some_and(|set| self.has_code_of(found, set)), sure) {
             (true, true) => Match::Sure,
             (true, false) => Match::Whole,
@@ -275,16 +289,25 @@ impl Card {
         self.year.zip(released).is_some_and(|(said, known)| said.abs_diff(known) <= 1)
     }
 
-    /// Whether the title has all of a result's name, and its number when the result states one. Of a card with an
-    /// English name beside its own, its own is enough.
+    /// Whether the title has all of a result's name, and its number when the result states one.
     fn may_be(&self, found: &Suggestion) -> bool {
-        let own = both_names(&found.title).map_or(found.title.as_str(), |(_, own)| own);
-        has_all(&self.said, &plain(own)) && self.numbered(found)
+        self.has_name(found, &found.title)
     }
 
-    /// Whether the title has all of the English name the catalog gives a card in another language, and its number.
-    fn may_be_in_english(&self, found: &Suggestion) -> bool {
-        both_names(&found.title).is_some_and(|(english, _)| has_all(&self.said, &plain(english))) && self.numbered(found)
+    /// Whether the title has all of one of a result's names, and its number when the result states one.
+    fn has_name(&self, found: &Suggestion, name: &str) -> bool {
+        has_all(&self.said, &plain(name)) && self.numbered(found)
+    }
+
+    /// Whether the title says that its card is in a set's language, which is known and not English.
+    fn says_language_of(&self, set: &CardSet) -> bool {
+        self.language.is_some_and(|said| said != "en" && set.language_code.starts_with(said))
+    }
+
+    /// Whether the title has a word that looks like a set's code, as SV4K, and none of a result's set. Whether a set
+    /// has that code is not known here, so this only keeps a card from being offered by one of its two names.
+    fn has_code_of_another(&self, found: &Suggestion, set: &CardSet) -> bool {
+        self.code.is_some() && !self.says_code(found, set)
     }
 
     /// Whether a result has the title's number, or states none. Any other is another card, whatever its set.
@@ -703,10 +726,51 @@ mod tests {
         // Its own name is enough, and a card without an English name still needs its set's code.
         assert_eq!(means("フリーザー 144/165 PSA 9", "Articuno (フリーザー)", "144", JA_151, &[]), Match::Sure);
         assert_eq!(means("Irida 236/172 Japanese", "カイ", "236", JA_UNIVERSE, &[]), Match::No);
-        // Where the sets cannot be read, the language in the title is all there is.
-        let articuno = result("Articuno (フリーザー)", Some("ポケモンカード151 #144"));
-        let is = |title: &str| Card::read(title).unwrap().is(&articuno, &CardSets::default());
-        assert_eq!((is("Articuno 144 Japanese"), is("Articuno 144")), (Match::Whole, Match::No));
+    }
+
+    #[test]
+    fn an_english_name_does_not_count_for_a_card_whose_own_language_is_not_known() {
+        let glaceon = result("Glaceon VSTAR (グレイシアVSTAR)", Some("VSTARユニバース #211"));
+        let bare = CardSet { catalog_item_id: "cat".into(), ..CardSet::default() };
+        // The sets could not be read, they leave this card out, and they do not say its language.
+        for items in [vec![], vec![CardSet { catalog_item_id: "other".into(), ..bare.clone() }], vec![bare]] {
+            let sets = CardSets { items, title_sets: Vec::new() };
+            for title in ["Glaceon VSTAR 211/172 Korean", "Glaceon VSTAR 211/172 Japanese"] {
+                assert_eq!(Card::read(title).unwrap().is(&glaceon, &sets), Match::No, "{title}");
+            }
+            let own = Card::read("グレイシアVSTAR 211/172").unwrap();
+            assert_eq!(own.is(&glaceon, &sets), Match::Whole, "its own name needs no language");
+        }
+    }
+
+    #[test]
+    fn a_cards_own_name_is_in_the_last_brackets_and_in_its_languages_writing() {
+        assert_eq!(both_names("Pikachu (Full Art) (ピカチュウ)"), Some(("Pikachu (Full Art)", "ピカチュウ")));
+        assert_eq!(both_names("Leafeon VSTAR (リーフィアVSTAR)"), Some(("Leafeon VSTAR", "リーフィアVSTAR")));
+        assert_eq!(both_names("Pikachu (피카츄)"), Some(("Pikachu", "피카츄")));
+        assert_eq!(both_names("Pikachu (皮卡丘)"), Some(("Pikachu", "皮卡丘")));
+        for title in [
+            "Forest (Full Art)",
+            "Pikachu (ピカチュウ) (Full Art)",
+            "Pikachu (δ)",
+            "Pikachu (Ḁḁ)",
+            "Pikachu (ⴰⴱ)",
+            "Pikachu (Ａ)",
+            "ピカチュウ",
+        ] {
+            assert_eq!(both_names(title), None, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_title_with_the_code_of_another_set_is_not_of_a_card_with_two_names() {
+        let is = |title: &str| means(title, "Articuno (フリーザー)", "144", JA_151, &[]);
+        assert_eq!(is("Articuno 144 Japanese"), Match::Whole);
+        assert_eq!(is("Articuno 144 Japanese SV4K"), Match::No);
+        assert_eq!(is("フリーザー 144 Japanese SV4K"), Match::No);
+        assert_eq!(is("Articuno 144/SV-P Japanese"), Match::No);
+        assert_eq!(is("Articuno 144 Japanese SV2a"), Match::Sure);
+        assert_eq!(is("Articuno 144/165 Japanese CGC10"), Match::Sure, "a grade is no code");
     }
 
     #[test]
