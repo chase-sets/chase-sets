@@ -1,6 +1,7 @@
 use crate::page::{self, Schemas};
 use crate::{Bind, REPLAY, Refresh, Refusal, UNHANDLED, plan, sql};
 use bytes::BytesMut;
+use chase_sets_discovery_search_projection::run::ItemFact;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
@@ -235,52 +236,80 @@ impl Projection for Pages {
     const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     const UNHANDLED: &'static [&'static str] = &UNHANDLED;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
-        let planned = match plan(row) {
-            Ok(planned) => planned,
-            // The incumbent throws a plain error here, which quarantines the stream.
-            Err(Refusal::WrongStream) => return Err(Error::Handler),
-            // A fact the incumbent may apply: stall the group.
-            Err(Refusal::Payload(_)) => return Err(Error::State),
-        };
-        let mut db = Db::new(handler);
-        let previous: Option<String> = match &planned.redirect {
-            Some(redirect) => match db
-                .query(redirect.current, &[&redirect.entity_id])
-                .await?
-                .first()
-            {
-                Some(row) => row.try_get(0).map_err(|_| Error::State)?,
-                None => None,
-            },
-            None => None,
-        };
-        for statement in &planned.statements {
-            db.run(statement.sql, &statement.binds).await?;
+        let left = handler.left();
+        match write(handler, row).await {
+            // The page's refresh may have refused a value of a fact before this one. Each
+            // then runs alone, where a rejection is its own.
+            Err(Error::Handler) if !left.is_empty() => Err(Error::State),
+            applied => applied,
         }
-        if let Some(redirect) = &planned.redirect
-            && let Some(previous) = previous.filter(|p| !p.is_empty() && *p != redirect.next_slug)
+    }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        matches!((item(event), item(next)), (Some(event), Some(next)) if event.shares(&next))
+    }
+}
+
+fn item(row: &Fact) -> Option<ItemFact<'_>> {
+    ItemFact::read(&row.kind, &row.stream, &row.payload)
+}
+
+fn replaces(row: &Fact, earlier: &Fact) -> bool {
+    matches!((item(row), item(earlier)), (Some(row), Some(earlier)) if row.replaces(&earlier))
+}
+
+async fn write(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+    let planned = match plan(row) {
+        Ok(planned) => planned,
+        // The incumbent throws a plain error here, which quarantines the stream.
+        Err(Refusal::WrongStream) => return Err(Error::Handler),
+        // A fact the incumbent may apply: stall the group.
+        Err(Refusal::Payload(_)) => return Err(Error::State),
+    };
+    let settles = handler.left().iter().any(|earlier| replaces(row, earlier));
+    let leaves = handler.may_leave();
+    let mut db = Db::new(handler);
+    if settles && let Refresh::Item(id) = &planned.refresh {
+        page::refresh(&mut db, std::slice::from_ref(id), &mut Schemas::new()).await?;
+    }
+    let previous: Option<String> = match &planned.redirect {
+        Some(redirect) => match db
+            .query(redirect.current, &[&redirect.entity_id])
+            .await?
+            .first()
         {
-            db.run(
-                sql::REDIRECT,
-                &[
-                    plan::text(redirect.entity_kind),
-                    Bind::Text(previous),
-                    plan::text(&redirect.entity_id),
-                    plan::text(&redirect.next_slug),
-                    plan::text(&planned.recorded_at),
-                ],
-            )
-            .await?;
+            Some(row) => row.try_get(0).map_err(|_| Error::State)?,
+            None => None,
+        },
+        None => None,
+    };
+    for statement in &planned.statements {
+        db.run(statement.sql, &statement.binds).await?;
+    }
+    if let Some(redirect) = &planned.redirect
+        && let Some(previous) = previous.filter(|p| !p.is_empty() && *p != redirect.next_slug)
+    {
+        db.run(
+            sql::REDIRECT,
+            &[
+                plan::text(redirect.entity_kind),
+                Bind::Text(previous),
+                plan::text(&redirect.entity_id),
+                plan::text(&redirect.next_slug),
+                plan::text(&planned.recorded_at),
+            ],
+        )
+        .await?;
+    }
+    match &planned.refresh {
+        Refresh::None => Ok(()),
+        // The item's next fact refreshes its page.
+        Refresh::Item(_) if leaves => Ok(()),
+        Refresh::Item(id) => {
+            page::refresh(&mut db, std::slice::from_ref(id), &mut Schemas::new()).await
         }
-        match &planned.refresh {
-            Refresh::None => Ok(()),
-            Refresh::Item(id) => {
-                page::refresh(&mut db, std::slice::from_ref(id), &mut Schemas::new()).await
-            }
-            scope => {
-                let ids = affected(&mut db, scope).await?;
-                cascade(&mut db, ids).await
-            }
+        scope => {
+            let ids = affected(&mut db, scope).await?;
+            cascade(&mut db, ids).await
         }
     }
 }

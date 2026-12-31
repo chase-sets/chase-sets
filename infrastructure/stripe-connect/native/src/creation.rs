@@ -184,7 +184,7 @@ impl NewPayment<'_> {
         let descriptor = "payment_intent_data[statement_descriptor_suffix]";
         form.set(descriptor, DESCRIPTOR);
         form.given("customer", self.customer);
-        self.authentication(form);
+        self.method_options(form);
         self.metadata(INNER, form);
         self.authentication_metadata(INNER, form);
         self.saved_metadata(INNER, form);
@@ -206,6 +206,18 @@ impl NewPayment<'_> {
         let agent = yes(self.user_agent_collected);
         form.set("metadata[user_agent_collected]", agent);
         self.risk_metadata("metadata", form);
+    }
+
+    /// `orderMethodOptions`: an order takes only a bank account that is confirmed at once.
+    fn method_options(&self, form: &mut Form) {
+        if self.method == "bank-account" {
+            form.set(
+                "payment_method_options[us_bank_account][verification_method]",
+                "instant",
+            );
+        } else {
+            self.authentication(form);
+        }
     }
 
     /// `cardAuthenticationEntries`.

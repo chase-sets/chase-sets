@@ -10,6 +10,8 @@ import {
   listPasskeyCredentials,
   otherWaysToSignIn,
   removePasskeyCredential,
+  requireLiveSession,
+  stopOtherSignIns,
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { isEndedSocialLogin } from "./first-proof";
@@ -58,7 +60,8 @@ export async function listOwnPasskeys(
 /**
  * Removes a passkey of the person signed in with `actor`'s own Session, then
  * ends their other Sessions, as a password change does. Every step can run
- * again, so the same request finishes a removal that stopped part way.
+ * again, so the same request finishes a removal that stopped part way. Throws
+ * `SessionEndedError` when that Session is no longer signed in.
  */
 export async function removePasskey(
   services: Pick<AuthServices, "db" | "identity" | "pool" | "sessions" | "socialLoginProviders">,
@@ -84,11 +87,13 @@ export async function removePasskey(
   const outcome = await withPgTransaction(
     services.pool,
     async (db) => {
+      await requireLiveSession(db, { userId, sessionId });
       const removal = await removePasskeyCredential(db, { userId, credentialId: input.passkeyId, hasSocialLogin });
       if (removal === "removed") {
         const { pageOrigin, context } = input;
         await enqueueSignInMethodChanged(db, { userId, change: "passkey-removed", pageOrigin, context });
       }
+      if (removal !== "only-way") await stopOtherSignIns(db, { userId, sessionId });
       return removal;
     },
     // Each statement sees what the removal it waited for committed.

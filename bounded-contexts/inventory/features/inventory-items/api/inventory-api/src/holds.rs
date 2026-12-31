@@ -20,12 +20,20 @@ const PREFIX: &str = "hld_";
 pub const NO_HOLD_ID: &str = "holdId must start with hld_.";
 /// Why a seller lets a hold go.
 const BY_HAND: &str = "manual";
+/// Why a checkout does.
+pub const CANCELLED: &str = "checkout-cancelled";
+
+/// The kinds of change the receipts of a hold are of.
+pub const CREATE: &str = "hold-create";
+pub const RELEASE: &str = "hold-release";
 
 pub const TOO_MANY: &str = "Holds cannot exceed the available quantity for an inventory item.";
 pub const NO_REASON: &str = "Give a reason for the hold.";
 pub const NOT_FOUND: &str = "Inventory hold not found.";
 pub const NOT_ACTIVE: &str = "Only active holds can be released.";
 pub const NOT_BY_HAND: &str = "Only manual inventory holds can be released by sellers.";
+pub const NOT_A_CHECKOUTS: &str =
+    "Only checkout inventory holds can be released by a cancelled checkout.";
 /// What a seller reads instead of [`NOT_BY_HAND`].
 pub const NOT_THEIRS: &str = "You can only release holds that were added by hand. Holds for orders and checkouts end on their own.";
 
@@ -108,48 +116,88 @@ pub async fn place(dbs: [&Pool; 2], call: Call, item: &str) -> Result<Answer, Fa
     }
 }
 
-/// `planCreateHold`. The item says that something was set aside, so that whoever else takes of it at the
-/// same time finds it changed.
 async fn set_aside(work: &mut Work<'_>, of: &Placing) -> Result<Value, Stop> {
-    let (account, item) = (&of.account, &of.item);
     let step = Step {
         path: "",
-        family: "hold-create",
-        target: item,
+        family: CREATE,
+        target: &of.item,
         intent: of.intent(),
     };
     if let Some(result) = work.accept(&step).await? {
         return Ok(result);
     }
+    let keeping = Keeping {
+        hold: &create_id("hld"),
+        account: &of.account,
+        item: &of.item,
+        quantity: of.quantity,
+        reason: &of.reason,
+        notes: of.notes.as_deref(),
+        purpose: "manual",
+        source: Value::Null,
+        expires: None,
+        is_closed: false,
+    };
+    let result = keep(work, &keeping).await?;
+    work.complete(&step, &result).await?;
+    Ok(result)
+}
+
+/// What is to be kept of an item, for whom and until when.
+pub struct Keeping<'a> {
+    pub hold: &'a str,
+    pub account: &'a str,
+    pub item: &'a str,
+    pub quantity: i64,
+    pub reason: &'a str,
+    pub notes: Option<&'a str>,
+    pub purpose: &'static str,
+    pub source: Value,
+    pub expires: Option<&'a str>,
+    /// The item is closed to those who decide on it already.
+    pub is_closed: bool,
+}
+
+/// `planCreateHold` of a hold there is not. The item says that something was set aside, so that whoever
+/// else takes of it at the same time finds it changed.
+pub async fn keep(work: &mut Work<'_>, of: &Keeping<'_>) -> Result<Value, Stop> {
+    let &Keeping {
+        hold,
+        account,
+        item,
+        quantity,
+        ..
+    } = of;
     let stock = stock::item(work, account, item).await?;
     let (version, total) = (stock.item.version, stock.item.total);
     let holds = stock::holds(work, account, item, total).await?;
     let kept: i64 = holds.active.iter().map(|held| held.quantity).sum();
-    if total - kept < of.quantity {
+    if total - kept < quantity {
         return Err(Stop::refused(TOO_MANY));
     }
     if of.reason.is_empty() {
         return Err(Stop::refused(NO_REASON));
     }
-    let hold = create_id("hld");
     let claim = json!({
         "itemId": item,
         "authorityRef": hold,
         "operation": "hold-placement",
-        "quantity": of.quantity,
+        "quantity": quantity,
     });
     let placed = json!({
         "holdId": hold,
         "accountId": account,
         "itemId": item,
-        "quantity": of.quantity,
+        "quantity": quantity,
         "reason": of.reason,
         "notes": of.notes,
-        "purpose": "manual",
-        "sourceRef": null,
-        "expiresAt": null,
+        "purpose": of.purpose,
+        "sourceRef": of.source,
+        "expiresAt": of.expires,
     });
-    stock::close(work, account, item).await?;
+    if !of.is_closed {
+        stock::close(work, account, item).await?;
+    }
     let adding = [
         Adding {
             stream: stock::stream(item),
@@ -157,15 +205,13 @@ async fn set_aside(work: &mut Work<'_>, of: &Placing) -> Result<Value, Stop> {
             events: vec![event(CLAIMED, claim)],
         },
         Adding {
-            stream: stock::hold_stream(&hold),
+            stream: stock::hold_stream(hold),
             version: 0,
             events: vec![event(PLACED, placed)],
         },
     ];
     work.append_all(&adding).await?;
-    let result = json!({ "holdId": hold, "version": 1 });
-    work.complete(&step, &result).await?;
-    Ok(result)
+    Ok(json!({ "holdId": hold, "version": 1 }))
 }
 
 /// `parseTypedIdBoundary` of the hold.
@@ -193,7 +239,7 @@ pub async fn release(dbs: [&Pool; 2], call: Call, id: &str) -> Result<Answer, Fa
     let done = async {
         loop {
             let mut work = making.begin().await?;
-            let done = let_go(&mut work, &caller.account_id, hold).await;
+            let done = let_go(&mut work, &caller.account_id, hold, "", BY_HAND).await;
             if let Some(done) = making.finish(work, done).await? {
                 return Ok::<_, Stop>(done);
             }
@@ -212,16 +258,23 @@ pub async fn release(dbs: [&Pool; 2], call: Call, id: &str) -> Result<Answer, Fa
     }
 }
 
-/// `releaseHold` of a hold's own history, whatever its page says.
-async fn let_go(work: &mut Work<'_>, account: &str, id: &str) -> Result<Value, Stop> {
+/// `releaseHold` of a hold's own history, whatever its page says. A seller lets go what was set aside
+/// by hand, and a checkout what it keeps.
+pub async fn let_go(
+    work: &mut Work<'_>,
+    account: &str,
+    id: &str,
+    path: &str,
+    why: &str,
+) -> Result<Value, Stop> {
     let step = Step {
-        path: "",
-        family: "hold-release",
+        path,
+        family: RELEASE,
         target: id,
         intent: json!({
             "accountId": js::trim(account),
             "holdId": id,
-            "releaseReason": BY_HAND,
+            "releaseReason": why,
         }),
     };
     if let Some(result) = work.accept(&step).await? {
@@ -231,14 +284,17 @@ async fn let_go(work: &mut Work<'_>, account: &str, id: &str) -> Result<Value, S
     let hold = history
         .placed_for(account)
         .ok_or(Stop::refused(NOT_FOUND))?;
-    if !hold.is_by_hand {
+    if why == BY_HAND && !hold.is_by_hand {
         return Err(Stop::refused(NOT_BY_HAND));
     }
     if !history.is_active(hold.item, account)? {
         return Err(Stop::refused(NOT_ACTIVE));
     }
+    if why == CANCELLED && history.until().is_none() {
+        return Err(Stop::refused(NOT_A_CHECKOUTS));
+    }
     stock::close(work, account, hold.item).await?;
-    let released = json!({ "holdId": id, "releasedAt": now(), "releaseReason": BY_HAND });
+    let released = json!({ "holdId": id, "releasedAt": now(), "releaseReason": why });
     let version = work
         .append(
             stock::hold_stream(id),

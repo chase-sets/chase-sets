@@ -45,6 +45,10 @@ FROM rust-toolchain AS category-host
 # worker's selector enables it.
 COPY --from=category-host-sources /out/ /src/
 
+# Pull request, merge group and compose checks pass 0: they check that the host builds, links and starts,
+# and optimising it is most of their time. Release and preview images leave it empty and use Cargo.toml.
+ARG NATIVE_HOST_OPT_LEVEL=""
+
 WORKDIR /src/deployables/platform-worker/native
 # The build id digests exactly these sources and how they are built (toolchain,
 # target, features, linker flags and C toolchain; any input that fails aborts), so the host attests the binary it
@@ -61,6 +65,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     test -x "$linker"; \
     rustflags="-C linker-flavor=ld.lld -C link-self-contained=yes"; \
     set -- --release --locked --target "$target" --features discovery-projections --bin discovery-projections; \
+    if [ -n "$NATIVE_HOST_OPT_LEVEL" ]; then set -- "$@" --config "profile.release.opt-level=$NATIVE_HOST_OPT_LEVEL"; fi; \
     sources="$(cd /src && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)"; \
     toolchain="$(rustc -vV && cargo -V && musl-gcc -dumpfullversion)"; \
     cdeps="$(dpkg-query -W -f '${Package} ${Version}\n' build-essential musl-tools musl-dev gcc-12 libc6-dev)"; \
@@ -132,6 +137,9 @@ ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 
 COPY --from=api-host-sources /out/ /src/
 
+# As for the worker's host, whose Cargo.toml keeps the two crates that hash a database password at 3.
+ARG NATIVE_HOST_OPT_LEVEL=""
+
 WORKDIR /src/deployables/platform-api/native
 # Native Crate Tests run its tests: they read the TypeScript it answers for, which is not projected.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -143,10 +151,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     host="$(rustc -vV | sed -n 's/^host: //p')"; \
     linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"; \
     test -x "$linker"; \
+    set -- --release --locked --target "$target" --bin chase-sets-platform-api; \
+    if [ -n "$NATIVE_HOST_OPT_LEVEL" ]; then \
+      set -- "$@" --config "profile.release.opt-level=$NATIVE_HOST_OPT_LEVEL" \
+        --config profile.release.package.postgres-protocol.opt-level=3 --config profile.release.package.sha2.opt-level=3; \
+    fi; \
     env "CARGO_TARGET_${target_env}_LINKER=$linker" \
       "CARGO_TARGET_${target_env}_RUSTFLAGS=-C linker-flavor=ld.lld -C link-self-contained=yes" \
       "CC_${cc_env}=musl-gcc" \
-      cargo build --release --locked --target "$target" --bin chase-sets-platform-api; \
+      cargo build "$@"; \
     install -D -m 0555 "target/$target/release/chase-sets-platform-api" /out/chase-sets-platform-api; \
     readelf -l /out/chase-sets-platform-api > /tmp/api-program-headers; \
     readelf -d /out/chase-sets-platform-api > /tmp/api-dynamic-entries; \

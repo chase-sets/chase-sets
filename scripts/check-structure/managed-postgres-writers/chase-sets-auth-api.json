@@ -1,34 +1,15 @@
 {
   "dir": "bounded-contexts/auth/support/runtime-support/auth-api",
-  "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number, end a sign-in or move it to another account, and close the grants that rest on it. They read no token, no hash and no key. Who is signed in is looked up through the request actor.",
-  "manifest": "9897c43e3ec1d871d0b2b0817354b6901c1c739ea8c63c1d752c4b4c466da873",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-auth-request-actor",
-    "chase-sets-event-store",
-    "chase-sets-owner-writes",
-    "chase-sets-projection-runner"
-  ],
+  "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number. They read no token, no hash and no key.",
+  "manifest": "a9885fa41f3abab258e9c811608fade7bf9778b2f246eb55a7a9f17067e1c400",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store"],
   "consumers": {
-    "src/admission.rs": "7e2be9df3ea6b062fbc107ff7a4be66336f656288a5ee7c76aa3cbdee375b345",
-    "src/attempts.rs": "973c050df57fac7a39b87178008c8a4948505940dc765d7b0d67b8fa5363eab5",
-    "src/changes.rs": "1aa05b8b58e980bbe31ed5aa3de87a90789913298e89dfafeb406cc6a7ec65e2",
-    "src/choosing.rs": "69615b93138fa67020effa8cabf35b99f7ed60bdf7072fc0cf9b0ddfedcbab51",
-    "src/current.rs": "3edc1dfcceabd890659b835c0679ab5cf81452f14992969746855f0e3a7d41bb",
-    "src/destinations.rs": "df9e97de70ba719c0a572cdd5a93d3da9b0b333d5da2d06fddcd51c81a8d4cc4",
-    "src/guests.rs": "c8d3173d6eb40d6286df86b94cbccadd59734a69df8d3eebbe9ae09e0e6fe8e8",
-    "src/incumbent_tests.rs": "1397256dc9f1da5cc17923af1aa155585e8bbec7bdd331f85fb27267dbf453af",
-    "src/lib.rs": "6666099139ea92972aea889cd0ecca671e285b45e0d69d04ee66d92c653ebb1f",
-    "src/passkey_sign_in.rs": "681f2464dceb049751d8895106ad5e54f6ead11c5272409dbb7a5bb81e7be101",
+    "src/incumbent_tests.rs": "e7763ff9a7790e395f01120bf1bd8ca0215ae5e8e583f9fea1d26f8c8c336646",
+    "src/lib.rs": "2eadfcd714a1f979f18adf96f26845d5cad7519ea424c0bc500abe455f6d3b1f",
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
-    "src/passwords.rs": "f41accef5efbe00e22b0bc61f791632d0b2ba307a9418b8965836b0992b68f0a",
-    "src/providers.rs": "9ddfc607ee687419e4de482e4284c6287468d7f412cbdf0c8e3c6b1459853152",
-    "src/requests.rs": "1d8af4f730e44234d446573231b7360da8bf7362fea7bf7e6e8de78a822756a1",
-    "src/routes.rs": "2288fbcd0fadbeec1b6c1b4ae5dcde6a557f8bec3bc3321efca2c4470d5296ba",
-    "src/secrets.rs": "6a9f6b674d37f26c71f4c4bdb3180804b1acf34763952b30c92da3472cd582a5",
-    "src/sessions.rs": "93fd13327c8565c393855a66d80bb432d41ee087d5684dbbdd43b79d91a88c8f",
-    "src/sites.rs": "d769c55c9fbad746fcab9459ae205cee8dec5608cbf4ae14dd04684f8b178104",
-    "src/starting.rs": "af983c4624005dd3b3c81707a8e3092f265621b9442d0ccc67c730c67ebab41c",
-    "src/webauthn.rs": "8d1036b00a8adfd2c542266d2a44324ca3dbae3c9707fb6ee221a0ea5c2ffc68"
+    "src/passwords.rs": "ded7febdf5effdc9df116c3d40c99d3b32ea02bd41f64a590a9b303ce7c836a3",
+    "src/providers.rs": "3817c24520b52c2dab0f3f2ecd2cd391db58075100b25401751b256bb2958a22",
+    "src/routes.rs": "7fd205c496a3ecfbb348597a2df9b799083588dc04982e48ed4b0c471f6d1d0b",
+    "src/sessions.rs": "2e6bb7f32b822594b6a562cc8f2c7f97ada3a0c6dee0b3dbfc1d10214bb8e4d2"
   }
 }

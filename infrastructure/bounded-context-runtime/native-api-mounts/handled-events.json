@@ -665,6 +665,7 @@
     },
     "checkout.cart-projection:checkout:v1": {
       "projectionRevision": 1,
+      "inlineApply": true,
       "eventTypes": [
         "checkout.cart.checked-out",
         "checkout.cart.claimed-by-account",
@@ -1674,6 +1675,7 @@
       ],
       "streamPrefixes": null
     },
+    "marketplace-channel-sale-quantity-reaction:inventory:v1": null,
     "marketplace-identity-account-projection:identity:v1": {
       "projectionRevision": 2,
       "eventTypes": [

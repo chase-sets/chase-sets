@@ -3,10 +3,6 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import {
-  createEvidenceWindowSourceAdmissionMiddleware,
-  type EvidenceWindowById,
-} from "@chase-sets/platform-runtime/control-plane";
-import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
   createMultiContextTestPools,
@@ -27,6 +23,7 @@ import type { OrderingApiEnv } from "../../../api";
 import { buildOrderingOrderProjectionHandlers } from "../read-model/projection";
 import { module as orderingModule } from "../../../index";
 import { createAccountPurchaseOrderRoutes } from "./route";
+import type { OrderingEvidenceWindowSourceAdmissionContext } from "./runtime";
 import { evidenceWindowSourceRestartTimeoutMs, killEvidenceWindowSourceAtCut } from "./evidence-window-source-child";
 import { claimPlanPurchaseLimitUsage, releasePurchaseLimitClaimsForOrder } from "./purchase-limits";
 import { claimOrderSource, compensatePendingOrderSourceClaim, getOrderSourceClaim } from "./order-source-claims";
@@ -281,7 +278,7 @@ describeDb("ordering purchase limits db", () => {
   });
 
   function checkoutApp(
-    options: Readonly<{ mode?: "test" | "live"; registration?: EvidenceWindowById; db?: PgTransactionalPool }>,
+    options: Readonly<{ admission?: OrderingEvidenceWindowSourceAdmissionContext; db?: PgTransactionalPool }>,
   ) {
     const app = new Hono<OrderingApiEnv>();
     app.use("*", async (c, next) => {
@@ -295,20 +292,9 @@ describeDb("ordering purchase limits db", () => {
         permissions: ["orders.manage"],
       });
       c.set("context", context);
+      if (options.admission) c.set("evidenceWindowSourceAdmission", options.admission);
       await next();
     });
-    if (options.mode) {
-      app.use(
-        "/account/purchases/checkout",
-        createEvidenceWindowSourceAdmissionMiddleware({
-          authority: {
-            effectiveMode: options.mode,
-            gatewayKinds: { paymentProcessor: "stripe", moneyMovement: "stripe" },
-          },
-          registrationById: async (id) => (options.registration?.windowId === id ? options.registration : null),
-        }),
-      );
-    }
     app.route("/account", createAccountPurchaseOrderRoutes(runtime(undefined, options.db)));
     return (body: unknown, headers: Readonly<Record<string, string>> = {}) =>
       app.fetch(
@@ -324,13 +310,8 @@ describeDb("ordering purchase limits db", () => {
     await supply("lst_a");
     await supply("lst_b");
     const windowId = "0123456789abcdef0123456789abcdef";
-    const registration: EvidenceWindowById = {
-      windowId,
-      openedAt: new Date(Date.now() - 1000).toISOString(),
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      state: "open",
-      observedMode: "test",
-    };
+    const windowOpenedAt = new Date(Date.now() - 1000).toISOString();
+    const admission = { source: { windowId, subInvocation: "2a", windowOpenedAt } } as const;
     const pair = { "x-evidence-window-id": windowId, "x-evidence-window-sub-invocation": "2a" };
     const sourceRows = async () =>
       (await pools.ordering.query(`SELECT source_reference_id FROM ordering_evidence_window_sources`)).rows;
@@ -343,7 +324,7 @@ describeDb("ordering purchase limits db", () => {
           expect(sources).toHaveLength(1);
           expect(sources[0]).toMatchObject({
             subInvocation: "2a",
-            windowOpenedAt: registration.openedAt,
+            windowOpenedAt,
             creatorState: "open",
             sourceIdentity: {
               sourceType: "cart-checkout",
@@ -364,14 +345,14 @@ describeDb("ordering purchase limits db", () => {
       },
     };
     // Caller identity injection: the body forges a buyer, a source and its
-    // timing; the bound source must carry the actor and the registration.
+    // timing; the bound source must carry the actor and the admission.
     const forged = {
       ...checkout(["lst_a"], "chk_http"),
       buyerAccountId: "acc_intruder",
       windowOpenedAt: "2000-01-01T00:00:00.000Z",
       evidenceWindowSource: { windowId, subInvocation: "2b", windowOpenedAt: "2000-01-01T00:00:00.000Z" },
     };
-    const fenced = await checkoutApp({ mode: "test", registration, db: guardedDb })(forged, pair);
+    const fenced = await checkoutApp({ admission, db: guardedDb })(forged, pair);
     expect(fenced.status).toBe(409);
     await expect(fenced.json()).resolves.toEqual({ error: { code: "evidence-window-source-failed" } });
     expect(observedInsideFirstWrite).toBe(true);
@@ -379,7 +360,7 @@ describeDb("ordering purchase limits db", () => {
 
     // Same-source no-header retry with admission mounted is refused before
     // any Order write.
-    const retry = await checkoutApp({ mode: "test", registration })(checkout(["lst_a"], "chk_http"));
+    const retry = await checkoutApp({ admission: { source: null } })(checkout(["lst_a"], "chk_http"));
     expect(retry.status).toBe(400);
     expect(((await retry.json()) as { error: { message: string } }).error.message).toContain(
       "requires admitted creation context",
@@ -388,16 +369,10 @@ describeDb("ordering purchase limits db", () => {
 
     const refusals: ReadonlyArray<readonly [Parameters<typeof checkoutApp>[0], Record<string, string>, number]> = [
       [{}, pair, 409],
-      [{ mode: "live", registration }, pair, 409],
-      [
-        { mode: "test", registration: { ...registration, expiresAt: new Date(Date.now() - 1).toISOString() } },
-        pair,
-        409,
-      ],
-      [{ mode: "test", registration: { ...registration, state: "closed" } }, pair, 409],
-      [{ mode: "test" }, pair, 409],
-      [{ mode: "test", registration }, { "x-evidence-window-id": windowId }, 400],
-      [{ mode: "test", registration }, { "x-evidence-window-sub-invocation": "2a" }, 400],
+      [{ admission: { source: null } }, pair, 409],
+      [{ admission: { source: { ...admission.source, subInvocation: "2b" } } }, pair, 409],
+      [{ admission }, { "x-evidence-window-id": windowId }, 400],
+      [{ admission }, { "x-evidence-window-sub-invocation": "2a" }, 400],
     ];
     for (const [options, headers, status] of refusals) {
       const response = await checkoutApp(options)(checkout(["lst_b"], "chk_refused"), headers);

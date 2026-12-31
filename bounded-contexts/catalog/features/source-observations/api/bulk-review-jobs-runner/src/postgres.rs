@@ -34,7 +34,7 @@ use tokio_postgres::{Row, types::FromSql};
 pub mod pictures;
 mod promotion;
 pub use chase_sets_catalog_set_keys::BUSY_PROMOTION;
-pub use promotion::{Provided, keep_aliases, provide};
+pub use promotion::{Promotes, Provided, keep_aliases, promote, provide};
 
 const WORK_UNITS: &str = "catalog_source_observation_bulk_review_work_units";
 /// How many events of a stream are read at a time.
@@ -205,7 +205,7 @@ impl Lane for BulkReviews {
         ];
         if promoting.contains(&claim.job().kind.as_str()) {
             // Apart from the others, whose futures would each be as large as its.
-            return Box::pin(promotion::promote(self, claim)).await;
+            return Box::pin(promote(self, claim)).await;
         }
         let unit = claim.unit().ok_or(Error::State)?;
         let asked = Asked::read(claim.job(), unit)?;
@@ -323,6 +323,24 @@ impl Lane for BulkReviews {
             None if is_candidate(&job.kind) => candidate::FAILED,
             None => Self::FAILED,
         }
+    }
+}
+
+impl Promotes for BulkReviews {
+    fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn context(job: &Record) -> Result<Context, String> {
+        context_of(job)
+    }
+
+    fn modeless(job: &str) -> String {
+        format!("Source Observation bulk reapply job {job} is missing reapply profile mode.")
+    }
+
+    async fn result(&self, _held: &mut Held<'_, '_>, told: &apply::Told) -> Result<Value, Halt> {
+        Ok(told.value.clone())
     }
 }
 
