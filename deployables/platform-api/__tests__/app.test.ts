@@ -996,21 +996,27 @@ describe("platform api app wiring", () => {
 
   it("OAuth authorize requires interactive consent on the mounted platform API", async () => {
     const db = {
-      query: vi.fn(async (sql: string) => ({
-        rows: sql.includes("FROM identity_ucp_oauth_clients")
-          ? [
-              {
-                client_id: "synthetic-client",
-                client_name: "Synthetic Agent",
-                platform_profile_url: "https://agent.example",
-                redirect_uris: ["https://agent.example/callback"],
-                scopes: ["payouts:request"],
-                grant_types: ["authorization_code"],
-                response_types: ["code"],
-                token_endpoint_auth_method: "none",
-              },
-            ]
-          : [],
+      query: vi.fn(async (sql: string, values: readonly unknown[] = []) => ({
+        rows: sql.includes("auth_attempt_counts")
+          ? ((values[0] as readonly string[] | undefined) ?? []).map((limit_key) => ({
+              limit_key,
+              attempts: 1,
+              retry_after_seconds: 60,
+            }))
+          : sql.includes("FROM identity_ucp_oauth_clients")
+            ? [
+                {
+                  client_id: "synthetic-client",
+                  client_name: "Synthetic Agent",
+                  platform_profile_url: "https://agent.example",
+                  redirect_uris: ["https://agent.example/callback"],
+                  scopes: ["payouts:request"],
+                  grant_types: ["authorization_code"],
+                  response_types: ["code"],
+                  token_endpoint_auth_method: "none",
+                },
+              ]
+            : [],
         rowCount: 1,
       })),
     };
@@ -1050,7 +1056,18 @@ describe("platform api app wiring", () => {
   });
 
   it("stock-client discovery chain registers", async () => {
-    const authDb = { query: vi.fn(async () => ({ rows: [], rowCount: 1 })) };
+    const authDb = {
+      query: vi.fn(async (sql: string, values: readonly unknown[] = []) => ({
+        rows: sql.includes("auth_attempt_counts")
+          ? ((values[0] as readonly string[] | undefined) ?? []).map((limit_key) => ({
+              limit_key,
+              attempts: 1,
+              retry_after_seconds: 60,
+            }))
+          : [],
+        rowCount: 1,
+      })),
+    };
     const app = buildPlatformApiApp(createEmptyRuntime({ auth: { db: authDb } }));
     // The configured MCP server URL is the only input; every later URL comes from a discovery document.
     const mcpServerUrl = "https://marketplace.chasesets.test/mcp";
