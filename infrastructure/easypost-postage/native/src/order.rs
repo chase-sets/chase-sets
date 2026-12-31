@@ -1,4 +1,5 @@
 //! What a label purchase asks EasyPost for.
+use crate::Refusal;
 use serde_json::{Value, json};
 
 /// EasyPost's names, in lower case, for the USPS services Fulfillment asks for by another
@@ -54,10 +55,29 @@ impl Order {
                 "parcel": parcel,
                 "options": options,
             }),
-            service: service(required(request, "serviceLevel")?),
-            asked: request.get("serviceLevel")?.as_str()?.to_owned(),
+            service: service(given(request, "serviceLevel")??),
+            asked: given(request, "serviceLevel")??.to_owned(),
             insurance: given(request, "insuranceAmount")?.map(str::to_owned),
         })
+    }
+
+    /// Why a stored request is not read: the first size that is not greater than zero, as the
+    /// incumbent names it, or that it is incomplete.
+    pub fn unread(request: &Value) -> Refusal {
+        let mut sizes = ["length", "width", "height", "weight"].into_iter();
+        let fields = ["lengthInches", "widthInches", "heightInches", "weightOunces"];
+        let mut fields = fields.into_iter();
+        let addressed = ["recipient", "sender"].map(|side| request.get(side).and_then(party));
+        let package = request.get("package").filter(|of| of.is_object());
+        let wrong = package.filter(|_| addressed.iter().all(Option::is_some));
+        let wrong = wrong.and_then(|package| {
+            let is_wrong = |field: &str| size(package, field).is_none();
+            sizes.find(|_| fields.next().is_some_and(is_wrong))
+        });
+        match wrong {
+            Some(size) => Refusal::unfit(format!("Package {size} must be greater than zero.")),
+            None => Refusal::unread(),
+        }
     }
 
     /// The rate for the service asked for, among those of a new shipment, or what the
@@ -97,7 +117,7 @@ pub(crate) fn insured(asked: &str, shipment: &Value) -> bool {
 
 /// `uspsService`
 fn service(asked: &str) -> String {
-    let asked = asked.to_lowercase();
+    let asked = trim(asked).to_lowercase();
     let known = SERVICES.iter().find(|(name, _)| *name == asked);
     known.map_or(asked, |(_, name)| (*name).to_owned())
 }

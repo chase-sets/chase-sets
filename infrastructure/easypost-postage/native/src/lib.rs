@@ -150,10 +150,15 @@ impl Refusal {
     /// For a stored request that `Order::read` does not take. The incumbent names the
     /// first thing it lacks.
     pub fn unread() -> Self {
+        Self::unfit("This label request is incomplete. Nothing was bought.".into())
+    }
+
+    /// For a request that is refused before EasyPost is asked.
+    fn unfit(message: String) -> Self {
         Self {
             error: Error::Unreadable,
             name: Self::PROVIDER,
-            message: "This label request is incomplete. Nothing was bought.".into(),
+            message,
         }
     }
 

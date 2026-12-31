@@ -18,6 +18,9 @@ use chase_sets_settlement_fulfillment_source_runner::{
 };
 use serde_json::Value;
 
+#[cfg(feature = "easypost")]
+pub mod carrier;
+pub mod operation;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod purchase;
@@ -26,8 +29,7 @@ pub mod shipment;
 mod tests;
 
 /// The provider's name on every operation (`providerName`).
-#[cfg(feature = "native-postgres")]
-pub(crate) const PROVIDER: &str = "easypost";
+pub const PROVIDER: &str = "easypost";
 
 /// What a void asks the carrier to refund, and for whom (`ChannelLabelVoidRequest`).
 #[derive(Debug, Clone, PartialEq, Eq)]
