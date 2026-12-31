@@ -223,7 +223,7 @@ type StripeEventEnvelope = Readonly<{
       setup_intent?: string | null;
       amount?: number | null;
       amount_refunded?: number | null;
-      balance_transactions?: readonly Readonly<{ fee?: number; currency?: string }>[];
+      balance_transactions?: readonly Readonly<{ amount?: number; fee?: number; currency?: string }>[];
       currency?: string | null;
       mode?: string | null;
       customer?: string | null;
@@ -1302,7 +1302,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
             }
           : {}),
         ...(Array.isArray(paymentObject.balance_transactions)
-          ? { disputeFundsWithdrawn: paymentObject.balance_transactions.length > 0 }
+          ? { disputeFundsWithdrawn: paymentObject.balance_transactions.some((t) => t.amount !== 0) }
           : {}),
         disputeEvidenceDueAt: stripeTimestampToIso(paymentObject.evidence_details?.due_by),
         occurredAt,

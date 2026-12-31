@@ -1050,7 +1050,7 @@ describe("payments payment domain", () => {
           amount,
           refundedAt: later,
         });
-      const withdrawal = (state: PaymentState) => {
+      const withdrawal = (state: PaymentState, fundsWithdrawn?: boolean | null) => {
         const [event] = decidePayment(state, {
           type: "RecordPaymentDispute",
           providerEventId: null,
@@ -1061,6 +1061,7 @@ describe("payments payment domain", () => {
           disputeLifecycleState: "updated",
           amount: "10.00",
           disputedAt: later,
+          ...(fundsWithdrawn === undefined ? {} : { fundsWithdrawn }),
         });
         return (event as { data: { fundsWithdrawn?: boolean } }).data.fundsWithdrawn;
       };
@@ -1094,15 +1095,24 @@ describe("payments payment domain", () => {
       });
 
       it("says of a later dispute that nothing was withdrawn, only when the whole payment was refunded", () => {
-        expect(withdrawal(returned(asked(), "10.00"))).toBe(false);
-        expect(withdrawal(asked(returned(capturedPaymentState(), "10.00")))).toBe(false);
-        expect(withdrawal(returned(asked(asked(), "warning_closed", later), "10.00"))).toBe(false);
+        expect(withdrawal(returned(asked(), "10.00"), false)).toBe(false);
+        expect(withdrawal(asked(returned(capturedPaymentState(), "10.00")), false)).toBe(false);
+        expect(withdrawal(returned(asked(asked(), "warning_closed", later), "10.00"), false)).toBe(false);
         // The refund's report can come in after that of the dispute.
-        expect(withdrawal(returned(reported(asked(), "updated", later), "10.00"))).toBe(false);
-        expect(withdrawal(asked())).toBeUndefined();
-        expect(withdrawal(returned(asked(), "9.99"))).toBeUndefined();
-        expect(withdrawal(returned(capturedPaymentState(), "10.00"))).toBeUndefined();
+        expect(withdrawal(returned(reported(asked(), "updated", later), "10.00"), false)).toBe(false);
+        expect(withdrawal(evolve(asked(), refund(asked(), "10.00")[0]!), false)).toBe(false);
+        expect(withdrawal(asked(), false)).toBeUndefined();
+        expect(withdrawal(returned(asked(), "9.99"), false)).toBeUndefined();
+        expect(withdrawal(returned(capturedPaymentState(), "10.00"), false)).toBeUndefined();
       });
+
+      it.each([undefined, null, true])(
+        "does not say so of a full refund when the processor's word on a withdrawal is %s",
+        (word) => {
+          expect(withdrawal(returned(asked(), "10.00"), word)).toBeUndefined();
+          expect(withdrawal(evolve(asked(), refund(asked(), "10.00")[0]!), word)).toBeUndefined();
+        },
+      );
     });
 
     it.each([

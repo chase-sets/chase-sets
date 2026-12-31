@@ -853,8 +853,8 @@ export const PAYMENT_DISPUTE_OPEN = "payment_dispute_open";
 export const PAYMENT_DISPUTE_LOST = "payment_dispute_lost";
 
 /**
- * Whether the payment became a dispute after an inquiry and was refunded in full, so that the processor took nothing
- * more for it. A refund whose own report is still to come counts only when the processor says it withdrew nothing.
+ * Whether the processor said it withdrew nothing for a dispute that began as an inquiry, on a payment that is refunded
+ * in full or on its way to be. A report that does not say so is recorded without it, and the seller is debited.
  */
 function disputeTookNothingAfterFullRefund(
   state: PaymentState,
@@ -862,15 +862,16 @@ function disputeTookNothingAfterFullRefund(
   fundsWithdrawn: boolean | null | undefined,
 ): boolean {
   const known = state.disputes.find((dispute) => dispute.providerDisputeId === providerDisputeId);
-  if (!known?.beganAsInquiry || fundsWithdrawn === true) return false;
-  const onTheWay = fundsWithdrawn === false ? state.refundRequests.map((request) => request.amount) : [];
-  return compareMoney(addMoney(state.refundedAmount, sumMoneyAmounts(onTheWay)), state.amount!) >= 0;
+  if (!known?.beganAsInquiry || fundsWithdrawn !== false) return false;
+  const onTheWay = sumMoneyAmounts(state.refundRequests.map((request) => request.amount));
+  return compareMoney(addMoney(state.refundedAmount, onTheWay), state.amount!) >= 0;
 }
 
 /**
  * A dispute that is won or withdrawn leaves the payment as refundable as it was before. While the bank only asks about
- * the payment, a refund may return all of it: the processor then takes nothing more, whatever the bank decides. A part
- * has to wait, because the bank can still take back the whole payment for the buyer.
+ * the payment, a refund may return all of it: Stripe withdraws nothing more for a dispute once the payment is fully
+ * refunded (`is_charge_refundable` in https://docs.stripe.com/api/disputes/object). A part has to wait, because the bank
+ * can still take back the whole payment for the buyer.
  */
 function assertNoDisputeHoldsRefunds(state: PaymentState, refundId: string, amount: string) {
   const undecided = state.disputes.filter((dispute) => !disputeIsDecided(dispute));

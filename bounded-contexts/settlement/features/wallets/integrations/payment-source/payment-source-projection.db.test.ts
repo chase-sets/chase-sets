@@ -1184,6 +1184,24 @@ describe("seller capture credit real event store", () => {
       },
     );
 
+    it.each([
+      ["gives the debit back once when a later report says nothing was withdrawn", { fundsWithdrawn: false } as const],
+      ["keeps the one debit when a later report does not say so", {}],
+    ])("is debited after a full refund while a withdrawal is not ruled out, and %s", async (_case, later) => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      await funds.dispute(saleA, "warning_needs_response");
+      await funds.refund(saleA, "ord_a", "55.00");
+      const refunded = await funds.balances();
+      await funds.dispute(saleA, "needs_response");
+      expect(await funds.disputeEntries(saleA)).toEqual(["debit 50.00"]);
+      for (const status of ["under_review", "lost", "lost"]) await funds.dispute(saleA, status, undefined, later);
+      const givenBack = "fundsWithdrawn" in later;
+      expect(await funds.disputeEntries(saleA)).toEqual(givenBack ? ["debit 50.00", "credit 50.00"] : ["debit 50.00"]);
+      if (givenBack) expect(await funds.balances()).toEqual(refunded);
+      else expect(await funds.balances()).not.toEqual(refunded);
+    });
+
     it("keeps a debit that an older report, from before the money was taken, comes in after", async () => {
       const funds = sellerFunds();
       await funds.sell(saleA);
