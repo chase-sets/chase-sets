@@ -169,7 +169,8 @@ export async function versions(bench: Bench) {
       [provider, version, "?profileKey=none"],
       [provider, version, "?ingestionUnitKey=none"],
     ] as const)
-      await does(action, 404, none);
+      if (action === "retire") await does(action, 404, none);
+      else await apart(action, 404, none);
   }
   for (const body of ["{", "null", "[]"]) await does("clone", 400, plain, body);
   for (const none of [
