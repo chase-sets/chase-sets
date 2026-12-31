@@ -9,7 +9,7 @@ pub mod limits;
 pub mod photos;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
-#[cfg(feature = "native-postgres")]
+#[cfg(feature = "studio")]
 pub mod studio;
 #[cfg(test)]
 mod tests;

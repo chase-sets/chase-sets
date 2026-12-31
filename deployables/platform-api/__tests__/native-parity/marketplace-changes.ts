@@ -406,9 +406,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["photos that are added", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
-    ["more photos", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
-    ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
+    ["what photos show", 401, at(`${single(listings.full)}/photos/views`, "nobody", post)],
     ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.

@@ -29,7 +29,7 @@ pub const KINDS: [&str; 4] = ["product-line", "series", "expansion", "set"];
 const STATUSES: [&str; 4] = ["draft", "active", "deprecated", "archived"];
 
 /// A record whose projection has not moved for longer than this says its sync is stale.
-const STALE_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+pub const STALE_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
 /// The language a record's own name is in. It needs no alias.
 const CANONICAL: &str = "en";
