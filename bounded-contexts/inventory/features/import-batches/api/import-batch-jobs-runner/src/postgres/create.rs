@@ -96,13 +96,13 @@ pub(super) async fn store(lane: &impl Lane, claim: &mut Claim<'_, '_>) -> Result
             Some((id, status)) => (None, id, status),
             None => {
                 let handler = &**held;
-                let records = Stored { handler, account };
+                let mut records = Stored { handler, account };
                 let import = Import {
                     mode: header.mode,
                     native: header.native(),
                     now: now_ms()?,
                 };
-                let came = validate(&row, import, &records).await?;
+                let came = validate(&row, import, None, &mut records).await?;
                 let status = came.status().to_owned();
                 (Some(came), batch::row_id(batch, number), status)
             }
