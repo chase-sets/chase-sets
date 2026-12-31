@@ -242,8 +242,9 @@ impl Reply {
     }
 }
 
-fn refused(status: StatusCode, answer: Answer) -> Answer {
-    Answer { status, ..answer }
+fn refused(status: StatusCode, mut answer: Answer) -> Answer {
+    answer.status = status;
+    answer
 }
 
 /// `summarizeUcpMcpResult`
@@ -536,7 +537,7 @@ impl Reply {
         } else {
             StatusCode::OK
         };
-        refused.waits(Answer { status, ..answer })
+        refused.waits(self::refused(status, answer))
     }
 }
 

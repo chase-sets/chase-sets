@@ -215,10 +215,46 @@ fn the_typescript_is_the_one_this_follows() {
             0x1893_b1aa_69db_7d7a,
         ),
         (
+            UCP,
+            "function jsonRpcResult(",
+            "\nfunction missingSignedWriteHeaders(",
+            0x7dd1_eb9b_1fa9_c27e,
+        ),
+        (
+            UCP,
+            "function stableJson(",
+            "\nasync function verifyContentDigest(",
+            0x4c2e_4b95_ad70_0d5d,
+        ),
+        (
+            UCP,
+            "async function invokeMcpTool(",
+            "\nfunction enforceAgentGrantRateLimit(",
+            0xce46_7dea_641d_23c7,
+        ),
+        (
+            UCP,
+            "function ucpMcpToolLimitEnvelope(",
+            "\nexport function createUcpProfileRoutes(",
+            0x76c1_6ccf_edc8_d34a,
+        ),
+        (
+            UCP,
+            "export function createUcpMcpRoutes(",
+            "\nfunction resolveUcpContext(",
+            0x6dfa_d8b8_b762_ed40,
+        ),
+        (
+            MAIN,
+            "    toolCallLimited: (event) => {",
+            "\n    },",
+            0x9c7e_6e29_f96a_0601,
+        ),
+        (
             APP,
             "    app.use(\"/ucp/v1/*\", ",
-            "\n    app.route(\"/ucp/mcp\"",
-            0x9e78_9f6c_522e_3e10,
+            "\n    app.route(\n",
+            0x41a3_2f5f_12d5_eb7d,
         ),
     ];
     for (source, from, to, pinned) in pins {
