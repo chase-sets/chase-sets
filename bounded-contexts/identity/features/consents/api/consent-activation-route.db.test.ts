@@ -408,11 +408,12 @@ describeDb("consent-activation-route: actual Identity mount and PostgreSQL", () 
     });
     const stored = await eventStore.readStream({ streamId });
 
-    for (const response of [await post(app(), {}, `${basePath}/deactivate`), await post()]) {
+    const responses = [await post(app(), {}, `${basePath}/deactivate`), await post()];
+    expect(await eventStore.readStream({ streamId })).toEqual(stored);
+    for (const response of responses) {
       expect(response.status).toBe(503);
       expect(await response.json()).toEqual({ error: { code: "activation_unavailable" } });
     }
-    expect(await eventStore.readStream({ streamId })).toEqual(stored);
   });
   it("replaces the active document at the same version instead of treating it as an exact repeat", async () => {
     expect((await post()).status).toBe(200);
