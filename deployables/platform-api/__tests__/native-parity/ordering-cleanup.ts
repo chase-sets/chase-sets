@@ -73,6 +73,13 @@ const holdEvent = (n: number, of: number, kind: string, more: Data = {}): Event 
 ];
 const placed = (n: number, of = 1, more: Data = {}) =>
   holdEvent(n, of, "placed", { quantity: of, purpose: "order", sourceRef: sourceRef(n, of), ...more });
+/** Inventory stores one only beside the event of its item. */
+const consumed = (n: number, of = 1): Event => {
+  const [kind, data] = holdEvent(n, of, "consumed");
+  const pairedStreamId = `inventory.item-${id("inv", first + n)}`;
+  const inventoryConsumptionPair = { pairId: `pair-${n}-${of}`, pairedStreamId, pairedStreamVersion: "2" };
+  return [kind, data, { inventoryConsumptionPair }];
+};
 const released = (n: number, of = 1, releaseReason = "order-cancelled") =>
   holdEvent(n, of, "released", { releaseReason, releasedAt: at });
 
@@ -186,13 +193,18 @@ const cases: readonly Case[] = [
     stock: givenBack("payment-deadline"),
     change: apart("02.000"),
   },
-  ...(["consumed", "expired"] as const).map((kind) => ({
+  ...(
+    [
+      ["consumed", consumed],
+      ["expired", (n: number) => holdEvent(n, 1, "expired")],
+    ] as const
+  ).map(([kind, end]) => ({
     name: `stock that was ${kind}`,
     state: "cancelled-cleanup-blocked",
     order: over,
     stock: one(
       (n) => [reserved(n)],
-      (n) => [placed(n), holdEvent(n, 1, kind)],
+      (n) => [placed(n), end(n)],
     ),
   })),
   {
@@ -235,7 +247,7 @@ const cases: readonly Case[] = [
       ...held(n),
       [reservationStream(n, 2)]: [refused(n, 2)],
       [reservationStream(n, 3)]: [reserved(n, 3)],
-      [holdStream(n, 3)]: [placed(n, 3), holdEvent(n, 3, "consumed")],
+      [holdStream(n, 3)]: [placed(n, 3), consumed(n, 3)],
     }),
   },
   {
@@ -304,7 +316,7 @@ const cases: readonly Case[] = [
     order: over,
     stock: one(
       (n) => [reserved(n)],
-      (n) => [placed(n), released(n), holdEvent(n, 1, "consumed")],
+      (n) => [placed(n), released(n), consumed(n)],
     ),
   },
   {
