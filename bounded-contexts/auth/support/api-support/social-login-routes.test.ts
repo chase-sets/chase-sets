@@ -1679,7 +1679,7 @@ describe("social login routes against real Identity consent and ownership author
         internalAuth: true,
         requestBody: undefined,
         status: 200,
-        responseBody: { proven: false, contactMethods: [], switchedOffAuthMethods: [] },
+        responseBody: { proven: false, provenByPerson: false, contactMethods: [], switchedOffAuthMethods: [] },
       },
     ]);
     expect(services.identity.getUser).toHaveBeenCalledWith(CLAIM_OWNER);

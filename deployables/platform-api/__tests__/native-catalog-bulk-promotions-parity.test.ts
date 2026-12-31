@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const promoting = () => import("./native-parity/catalog-promoting");
 const activating = () => import("./native-parity/catalog-activating");
 const reapplying = () => import("./native-parity/catalog-reapplying");
+const options = () => import("./native-parity/catalog-options");
 
 describeParity(
   "the native host leaves a promotion of many to the workers, puts a profile in force, and tells what may run",
@@ -18,6 +19,9 @@ describeParity(
     "what keeps a way of reading from being put in force": async () => (await activating()).held,
     "a way of reading that breaks its cases": async () => (await activating()).broken,
     "a setting that stops it": async () => (await activating()).closed,
+    "what a provider has, as it is kept": async () => (await options()).listed,
+    "what is told where nobody may be asked": async () => (await options()).olderLists,
+    "what only a provider can tell": async () => (await options()).leftToTypeScript,
     "what the settings let run": async () => (await import("./native-parity/catalog-rollout")).shownToOperators,
   },
 );
