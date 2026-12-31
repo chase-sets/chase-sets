@@ -9,7 +9,7 @@ use crate::{
     pick_sources::{maybe, safe},
     text,
 };
-use chase_sets_api_mounts::{Failed, rows::unread};
+use chase_sets_api_mounts::{Commits, Failed, rows::unread};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Type,
     append_all, column, now,
@@ -312,6 +312,8 @@ pub struct Labels<'a> {
     /// Settlement's database, which has the seller's wallet.
     pub settlement: &'a Pool,
     pub context: &'a Context,
+    /// What the answer tells of what was stored. As in the TypeScript API, that is the wallet's events alone.
+    pub commits: &'a Commits,
     /// The mode of the carrier's account.
     pub mode: &'static str,
 }
@@ -842,7 +844,10 @@ impl Labels<'_> {
             match append_all(&mut session, &[append]).await {
                 Err(StoreError::Conflict) if tried < WALLET_TRIES => tried += 1,
                 Err(why) => return Err(why.into()),
-                Ok(_) => return Ok(Some(came)),
+                Ok(stored) => {
+                    self.commits.record("settlement", &stored);
+                    return Ok(Some(came));
+                }
             }
         }
     }

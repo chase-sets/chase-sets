@@ -1094,10 +1094,10 @@ impl Postage<'_> {
             return Err(Stop::Stale);
         }
         let mut attempt = asked.attempt.clone();
-        if let Some(named) = &attempt {
-            if self.is_confirmed(&batch_id(self.seller(), named)).await? {
-                attempt = None;
-            }
+        if let Some(named) = &attempt
+            && self.is_confirmed(&batch_id(self.seller(), named)).await?
+        {
+            attempt = None;
         }
         let attempt = attempt.unwrap_or_else(pick_session::uuid);
         let told = self.review(carrier, asked, &attempt).await?.told;

@@ -55,10 +55,9 @@ type Batch = Readonly<{
   events?: (events: readonly Stored[]) => readonly Stored[];
 }>;
 
-export const batchOf = (name: string) =>
-  `cpb_${createHash("sha256")
-    .update(`channel-postage-batch/v1\n${seller}\n${attemptOf(name)}`)
-    .digest("hex")}`;
+export const batchIn = (attempt: string) =>
+  `cpb_${createHash("sha256").update(`channel-postage-batch/v1\n${seller}\n${attempt}`).digest("hex")}`;
+export const batchOf = (name: string) => batchIn(attemptOf(name));
 const streamOf = (name: string) => `fulfillment.channel-postage-batch-${batchOf(name)}`;
 const step = (name: string) => `fulfillment.channel-postage-batch.${name}`;
 const bought = (box: string) => ({
@@ -70,6 +69,42 @@ const bought = (box: string) => ({
   labelDocumentUrl: "https://example.test/label",
 });
 export const target = (order: string, mode = "initial") => `purchase:${recordOf(order)}:${mode}`;
+
+/** A confirmation as it is stored when it is too large for one event. Each package holds one order. */
+export const inParts =
+  (change: (parts: readonly Data[]) => readonly Data[], size = 1) =>
+  ([[, whole]]: readonly Stored[]): readonly Stored[] => {
+    const { recordIds, separate, packages, ...head } = whole as unknown as Readonly<
+      Record<"recordIds" | "separate" | "packages", readonly unknown[]> & { batch: string }
+    >;
+    const parts = Array.from({ length: Math.ceil(packages.length / size) }, (_, n) => {
+      const of = (all: readonly unknown[]) => all.slice(n * size, (n + 1) * size);
+      return { recordIds: of(recordIds), separate: of(separate), packages: of(packages) };
+    });
+    const rest = change(parts.slice(1).map((part, n) => ({ batch: head.batch, part: n + 1, ...part })));
+    return [
+      [step("confirmed-in-parts"), { ...head, parts: parts.length, ...parts[0] }],
+      ...rest.map((part): Stored => [step("confirmed-part"), part]),
+    ];
+  };
+
+/** A confirmation as it is stored when it is too large for one event. Each package holds one order. */
+export const inParts =
+  (change: (parts: readonly Data[]) => readonly Data[], size = 1) =>
+  ([[, whole]]: readonly Stored[]): readonly Stored[] => {
+    const { recordIds, separate, packages, ...head } = whole as unknown as Readonly<
+      Record<"recordIds" | "separate" | "packages", readonly unknown[]> & { batch: string }
+    >;
+    const parts = Array.from({ length: Math.ceil(packages.length / size) }, (_, n) => {
+      const of = (all: readonly unknown[]) => all.slice(n * size, (n + 1) * size);
+      return { recordIds: of(recordIds), separate: of(separate), packages: of(packages) };
+    });
+    const rest = change(parts.slice(1).map((part, n) => ({ batch: head.batch, part: n + 1, ...part })));
+    return [
+      [step("confirmed-in-parts"), { ...head, parts: parts.length, ...parts[0] }],
+      ...rest.map((part): Stored => [step("confirmed-part"), part]),
+    ];
+  };
 
 /** A batch the seller confirmed, on both sides, with what became of each package. */
 export async function confirmed(
@@ -332,23 +367,6 @@ export async function kept(bench: Bench) {
     await told(bench, name);
   }
 
-  const inParts =
-    (change: (parts: readonly Data[]) => readonly Data[]) =>
-    ([[, whole]]: readonly Stored[]): readonly Stored[] => {
-      const { recordIds, separate, packages, ...head } = whole as unknown as Readonly<
-        Record<"recordIds" | "separate" | "packages", readonly unknown[]> & { batch: string }
-      >;
-      const parts = packages.map((box, n) => ({
-        recordIds: [recordIds[n]],
-        separate: separate.slice(n, n + 1),
-        packages: [box],
-      }));
-      const rest = change(parts.slice(1).map((part, n) => ({ batch: head.batch, part: n + 1, ...part })));
-      return [
-        [step("confirmed-in-parts"), { ...head, parts: parts.length, ...parts[0] }],
-        ...rest.map((part): Stored => [step("confirmed-part"), part]),
-      ];
-    };
   const apart = { separate: [recordOf(a!), recordOf(b!)] };
   await confirmed(bench, "in parts", { boxes: four, as: apart, events: inParts((parts) => [...parts].reverse()) });
   await told(bench, "in parts");

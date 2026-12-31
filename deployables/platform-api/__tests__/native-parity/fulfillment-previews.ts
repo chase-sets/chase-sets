@@ -2,14 +2,14 @@ import { atOnce, type Bench } from "./bench";
 import { accounts, insert, refusal, type CallerName } from "./callers";
 import type { Asked, Script } from "./carrier";
 import { strike, type Caught } from "./collections-failures";
-import type { Ask } from "./compare";
+import type { Answers, Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { everywhere, noObject, refused } from "./fulfillment-choices";
 import { parcel, shop, sold } from "./fulfillment-documents";
 import { addressWords, seedStreams, type Data } from "./fulfillment-histories";
 import { attemptOf, keyOf, purchaseOf, voidKeyOf } from "./fulfillment-parcels";
 import { did, places, recordOf } from "./fulfillment-picked";
-import { batchOf, confirmed, pays, target, works } from "./fulfillment-postage";
+import { batchIn, batchOf, confirmed, pays, target, works } from "./fulfillment-postage";
 import { basisOf, connected, fixed, market, reads, unaddressed } from "./fulfillment-ship-to";
 import { walletOf } from "./settlement-wallets";
 import { ago, day, minute } from "./times";
@@ -20,7 +20,7 @@ const context = "fulfillment";
 const buyer: CallerName = "recovery";
 const seller = accounts.recovery;
 const tenant = "tnt_identity";
-const [view, manage] = ["fulfillment.view", "fulfillment.manage"] as const;
+const view = "fulfillment.view";
 const [invalid, gone, away] = ["validation_failed", "selection_unavailable", "sources_unavailable"] as const;
 const path = "/account/sales/channel-postage/preview";
 const corrections = "fulfillment_channel_ship_to_corrections";
@@ -93,6 +93,17 @@ async function reviewed(bench: Bench, name: string, body: Data, prices: number |
   const review = native.json<Review>();
   expects(bench, `the attempt of ${name}`, review.attempt, attemptOf(name));
   return review;
+}
+
+/** Deletes what a host kept under an attempt it made itself, which has another place on each side. */
+async function forgets({ databases }: Bench, answers: Answers) {
+  for (const side of sides)
+    for (const table of ["event_store_events", "event_store_streams"])
+      await databases
+        .on(side, context)
+        .query(`DELETE FROM ${table} WHERE stream_id = $1`, [
+          `fulfillment.channel-postage-review-${batchIn(answers[side].json<Review>().attempt)}`,
+        ]);
 }
 
 let houses = 100;
@@ -196,7 +207,9 @@ export async function offered(bench: Bench) {
     const chosen = Object.fromEntries(names.map((name) => [recordOf(name), service]));
     const seen = await reviewed(bench, `all by ${service}`, { ...of(...names), services: chosen }, names.length);
     const unused = seen.packages.flatMap(({ notes }) => notes).filter((note) => note.includes("service"));
-    bench.compare.note(`what is not sent by ${service}`, unused.length > 0 ? null : "is not said");
+    // Priority is the one service that any of them can be sent with.
+    const isSaid = unused.length > 0;
+    bench.compare.note(`what is not sent by ${service}`, isSaid === (service !== "Priority") ? null : `is ${isSaid}`);
   }
   await reviewed(
     bench,
@@ -220,9 +233,10 @@ export async function offered(bench: Bench) {
   const some = ["third", "first", "second"];
   const shared = await reviewed(bench, "together", of(...some), 1);
   expects(bench, "the orders of one package", shared.combinedOrderCount, 3);
-  const apart = await reviewed(bench, "apart", { ...of(...some), separate: [recordOf("first")] }, 3);
+  // Two of them are the same package to the same address, which has one price.
+  const apart = await reviewed(bench, "apart", { ...of(...some), separate: [recordOf("first")] }, 2);
   expects(bench, "those that ship on their own", [...apart.separate], some.map(recordOf));
-  const mixed = await reviewed(bench, "all to one address", of(...Object.keys(together)), 3);
+  const mixed = await reviewed(bench, "all to one address", of(...Object.keys(together)), 2);
   bench.compare.note("all to one address", mixed.packages.length > 1 ? null : "are one package");
   await reviewed(
     bench,
@@ -308,7 +322,7 @@ export async function excluded(bench: Bench) {
       },
     ]);
   await unaddressed(bench, "get nobody read");
-  await unaddressed(bench, "get read");
+  await sells(bench, "get read", { shipTo: null });
   await reads(bench, "get read", 1);
 
   const all = [
@@ -433,7 +447,8 @@ export async function another(bench: Bench) {
     "with one of another package": [null, [{ request_json: { combinedInto: recordOf("more with one") } }]],
     "with one that is asked back": [null, [{}], { ...box, status: "invoking" }],
     "with one that was not taken back": ["both", [{}], { ...box, status: "failed-safe" }],
-    "with one that was taken back": ["both", [{}], { ...box, status: "effect-applied" }],
+    // It gets its next label as any order does.
+    "with one that was taken back": [null, [{}], { ...box, status: "effect-applied" }],
   } as const satisfies Readonly<Record<string, readonly [string | null, readonly Data[], Data?]>>;
   for (const [name, [, labels, voided]] of Object.entries(cases) as [
     string,
@@ -459,9 +474,10 @@ export async function another(bench: Bench) {
       if (isOffered) bench.compare.note(what, seen.another?.notes.length ? null : "is not explained");
     }
 
-  await buys(bench, "a label of eBay", "eBay 2", {});
+  await sells(bench, "more of eBay", {}, { on: "ebay" });
+  await buys(bench, "a label of eBay", "more of eBay", {});
   for (const reason of ["replacement", "second-box"])
-    await reviewed(bench, `${reason} on eBay`, more("eBay 2", reason), null);
+    await reviewed(bench, `${reason} on eBay`, more("more of eBay", reason), null);
   await sells(bench, "more, labelled there", {}, { then: [did("label-attached")] });
   await reviewed(bench, "another of one labelled there", more("more, labelled there", "replacement"), 0);
 
@@ -575,11 +591,11 @@ export async function asked(bench: Bench) {
       ),
     );
   priced(bench, "weights in other writings", names.length);
-  await compare.same("without an attempt", 200, post(bench, usual));
+  await forgets(bench, await compare.same("without an attempt", 200, post(bench, usual)));
   priced(bench, "without an attempt", 1);
 
   for (const [who, caller] of Object.entries(fixture.callers)) {
-    const no = refusal(caller, view) ?? refusal(caller, manage);
+    const no = refusal(caller, view);
     const ask = (body: unknown) => post(bench, body, who as CallerName);
     const body = { ...usual, attempt: attemptOf(`by ${who}`) };
     const status = no ?? (await compare.ask(ask(body))).typescript.status;
@@ -595,7 +611,7 @@ export async function unread(bench: Bench) {
   await opened(bench);
   await sells(bench, "read in part");
   await sells(bench, "read in part too");
-  await unaddressed(bench, "read in part by its connector");
+  await sells(bench, "read in part by its connector", { shipTo: null });
   await reads(bench, "read in part by its connector", 1);
   const names = ["read in part", "read in part too", "read in part by its connector"];
   const attempt = attemptOf("read in part");
@@ -668,7 +684,7 @@ export async function preferred(bench: Bench) {
   const weights = Object.fromEntries(all.map((name) => [recordOf(name), 2.5]));
   const chosen = Object.fromEntries([...all, ...some].map((name) => [recordOf(name), "First"]));
   await reviewed(bench, "as the seller packs, by letter", { ...of(...all, ...some), weights, services: chosen }, null);
-  await reviewed(bench, "as the seller packs, apart", { ...of(...some), separate: some.map(recordOf) }, 3);
+  await reviewed(bench, "as the seller packs, apart", { ...of(...some), separate: some.map(recordOf) }, 2);
   for (const side of sides)
     await bench.databases.on(side, "ordering").query("ALTER TABLE ordering_postage_policy_pages RENAME TO parity_away");
   await refused(bench, "preferences nobody can apply", 503, away, post(bench, of(...all)));
@@ -775,8 +791,10 @@ export async function paid(bench: Bench) {
     ["kept by one that was confirmed", { attempt: attemptOf(short) }],
     ["under one that was confirmed", { attempt: attemptOf(short), ...of("paid 2") }],
   ] as const) {
-    const { native } = await compare.same(name, 200, post(bench, body));
-    compare.note(name, native.json<Review>().attempt === attemptOf(short) ? "has the same attempt" : null);
+    const answers = await compare.same(name, 200, post(bench, body));
+    const isSame = answers.native.json<Review>().attempt === attemptOf(short);
+    compare.note(name, isSame ? "has the same attempt" : null);
+    if (!isSame) await forgets(bench, answers);
   }
   priced(bench, "after a confirmation", null);
 
