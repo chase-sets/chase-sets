@@ -44,6 +44,13 @@
   justify-self: start;
   font-weight: 600;
 }
+.reasons {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  overflow-wrap: anywhere;
+}
 .evidence-links {
   display: flex;
   flex-wrap: wrap;

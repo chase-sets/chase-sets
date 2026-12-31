@@ -5,9 +5,14 @@ use reqwest::{Client, Method, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::{sync::OnceLock, time::Duration};
 
+pub use address::{Address, Checked, Standing};
 pub use order::Order;
+pub use reviewed::{Declined, Missed, Reviewed};
 
+mod address;
+pub mod choice;
 mod order;
+mod reviewed;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +28,9 @@ pub const BUY_LIMIT: Duration = Duration::from_secs(30);
 
 /// The longest a `purchase` may take: the shipment and its rates, then the label.
 pub const PURCHASE_LIMIT: Duration = LIMIT.saturating_add(BUY_LIMIT);
+
+/// The longest a `buy_reviewed` may take: its shipment, the label, and its shipment again.
+pub const REVIEWED_LIMIT: Duration = PURCHASE_LIMIT.saturating_add(LIMIT);
 
 /// The most requests one `refund` makes: how it stands, the refund, how it stands.
 pub const REFUND_REQUESTS: u32 = 3;
@@ -150,10 +158,15 @@ impl Refusal {
     /// For a stored request that `Order::read` does not take. The incumbent names the
     /// first thing it lacks.
     pub fn unread() -> Self {
+        Self::unfit("This label request is incomplete. Nothing was bought.".into())
+    }
+
+    /// For a request that is refused before EasyPost is asked.
+    fn unfit(message: String) -> Self {
         Self {
             error: Error::Unreadable,
             name: Self::PROVIDER,
-            message: "This label request is incomplete. Nothing was bought.".into(),
+            message,
         }
     }
 
@@ -286,7 +299,7 @@ impl EasyPost {
             .ok()?;
         Some(Self {
             client,
-            base: address(base.unwrap_or(LIVE))?,
+            base: base_address(base.unwrap_or(LIVE))?,
             key: key.to_owned(),
             mode,
         })
@@ -354,6 +367,16 @@ impl EasyPost {
     /// A shipment for the label, by its path, and the rate it can be bought at. This
     /// buys nothing.
     async fn rated(&self, order: &Order) -> Result<(String, Value), Refusal> {
+        let (shipment, rate) = self.rates(order).await?;
+        let named = matches!(text(&rate, "id"), Ok(Some(_)));
+        let id = shipment_id(&shipment).ok().and_then(segment);
+        let id = id.filter(|_| named);
+        let id = id.ok_or_else(|| Refusal::unanswered(Error::Unreadable))?;
+        Ok((id, rate))
+    }
+
+    /// A new shipment, and its rate for the service asked for.
+    async fn rates(&self, order: &Order) -> Result<(Value, Value), Refusal> {
         let body = json!({ "shipment": order.shipment });
         let sent = self.send(
             Method::POST,
@@ -377,10 +400,8 @@ impl EasyPost {
             name: Refusal::CAPABILITY,
             message,
         })?;
-        let id = shipment_id(&rated).ok().and_then(segment);
-        let named = matches!(text(rate, "id"), Ok(Some(_)));
-        let id = id.filter(|_| named).ok_or_else(unreadable)?;
-        Ok((id, rate.clone()))
+        let rate = rate.clone();
+        Ok((rated, rate))
     }
 
     /// After any error a label may have been bought, and after `Uninsured` one was.
@@ -555,7 +576,7 @@ fn string(of: &Value) -> String {
 }
 
 /// A base address without its last slash.
-fn address(text: &str) -> Option<String> {
+fn base_address(text: &str) -> Option<String> {
     let url = Url::parse(text).ok()?;
     let here = matches!(url.host_str()?, "localhost" | "127.0.0.1" | "[::1]");
     let plain = url.username().is_empty()

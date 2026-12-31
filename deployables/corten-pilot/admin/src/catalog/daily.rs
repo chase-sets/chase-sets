@@ -1438,6 +1438,8 @@ pub struct DailyScreen {
     pub run: Option<SyncRun>,
     /// The scope's durable sync state, per provider unit; empty when there is none or it fails.
     pub units: Vec<UnitState>,
+    /// How far the promotion of the surface's scope is; none without a scope or a promotion, or when it does not read.
+    pub promotion: Option<super::api::PromotionRun>,
     /// The provider's populated source options; none when that read fails, and the bar draws the
     /// surface's skeleton.
     pub options: Option<SourceOptions>,
@@ -1510,13 +1512,23 @@ pub(crate) async fn read_with(caller: &Caller<'_>, location: &str) -> Result<Dai
 /// The daily surface for a scope's page, the working set `context` (its `home` the scope), with
 /// the sync run it names and the scope's sync state, as admin-web's Scope Detail reads them; none
 /// when the surface does not read, where the section says so. The scope's page has no import
-/// context bar or alias review, so neither is read.
+/// context bar or alias review, so neither is read, and it reads its promotion itself.
 pub(crate) async fn workspace(caller: &Caller<'_>, context: &str, manage: bool) -> Option<DailyScreen> {
     let location = location(context);
     let (read, run) = tokio::join!(read_with(caller, &location), sync_run(caller, context));
     let read = read.inspect_err(|error| tracing::warn!("a scope's daily surface could not be read: {error}")).ok()?;
     let units = unit_states(caller, &read).await;
-    Some(DailyScreen { read, manage, run, units, options: None, aliases: None, evidence: None, preflight: PreflightPart::Live })
+    Some(DailyScreen {
+        read,
+        manage,
+        run,
+        units,
+        promotion: None,
+        options: None,
+        aliases: None,
+        evidence: None,
+        preflight: PreflightPart::Live,
+    })
 }
 
 /// The Catalog sync run the address's `jobId` names (admin-web's `selectedCatalogSyncRun`): none
@@ -1637,6 +1649,12 @@ async fn alias_review(caller: &Caller<'_>, route: &RouteContext) -> Option<super
     }
 }
 
+/// How far the promotion of the scope the surface is for is, which its review actions need.
+async fn scope_promotion(caller: &Caller<'_>, route: &RouteContext) -> Option<super::api::PromotionRun> {
+    let scope = route.scope_record_id.as_deref().filter(|id| !id.is_empty())?;
+    super::api::promotion_run(caller, scope).await
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "a page's inputs and who is asking (the handler's `Caller`), which its layout shows"
@@ -1665,12 +1683,15 @@ async fn render(
         Ok(read) => read,
         Err(error) => return read_failed(req, error, receipt.is_some()),
     };
-    let (units, aliases) = tokio::join!(unit_states(&caller, &read), alias_review(&caller, &read.read_model.route_context));
+    let route = &read.read_model.route_context;
+    let (units, aliases, promotion) =
+        tokio::join!(unit_states(&caller, &read), alias_review(&caller, route), scope_promotion(&caller, route));
     let mut screen = DailyScreen {
         read,
         manage: manages(viewer),
         run,
         units,
+        promotion,
         options,
         aliases,
         evidence: None,

@@ -197,6 +197,9 @@ const CANDIDATE_ROUTES: &str = include_str!(
 const BULK_JOB_ROUTES: &str = include_str!(
     "../../../../features/source-observations/api/route-modules/bulk-review-job-routes.ts"
 );
+const SCOPE_PROMOTION_ROUTES: &str = include_str!(
+    "../../../../features/source-observations/api/route-modules/scope-promotion-routes.ts"
+);
 const OPTION_ROUTES: &str = include_str!(
     "../../../../features/source-observations/api/route-modules/provider-options-routes.ts"
 );
@@ -2713,11 +2716,12 @@ const FEATURES: [(&str, &str, &str); 17] = [
 ];
 
 /// What the routes of source observations are put together from.
-const OBSERVATION_PARTS: [(&str, &str); 8] = [
+const OBSERVATION_PARTS: [(&str, &str); 9] = [
     ("providerOptionRoutes", OPTION_ROUTES),
     ("providerProfileRoutes", PROFILE_ROUTES),
     ("promotionReviewRoutes", PROMOTION_ROUTES),
     ("bulkReviewJobRoutes", BULK_JOB_ROUTES),
+    ("scopePromotionRoutes", SCOPE_PROMOTION_ROUTES),
     ("integrationJobRoutes", IMPORT_ROUTES),
     ("catalogMergeCandidateRoutes", CANDIDATE_ROUTES),
     ("primaryWorkbenchSurfaceRoutes", WORKBENCH_ROUTES),
@@ -2727,9 +2731,10 @@ const OBSERVATION_PARTS: [(&str, &str); 8] = [
     ),
 ];
 
-/// The reads of source observations that are left: what asks a provider or a setting of the API, and
-/// the pages made of all of it.
-const OBSERVATION_READS_LEFT: [&str; 7] = [
+/// The reads of source observations that are left: how far the promotion of a set is, what asks a
+/// provider or a setting of the API, and the pages made of all of it.
+const OBSERVATION_READS_LEFT: [&str; 8] = [
+    "/scopes/{scopeRecordId}/promotion",
     "/integration-options",
     "/integration-control-plane/readiness",
     "/workbench-surfaces/daily/import-preview",
