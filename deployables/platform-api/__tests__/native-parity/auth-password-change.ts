@@ -10,10 +10,11 @@ import { password as path } from "./auth-reads";
 import { committing, elsewhere, post, refused, session } from "./auth-signing-in";
 import { kept } from "./auth-who-signs-in";
 import { atOnce, type Bench } from "./bench";
+import { heldStream } from "./catalog-changes";
 import { accounts, id, insert, type CallerName } from "./callers";
-import { strike, trap, type Caught } from "./collections-failures";
+import { strike, trap, until, type Caught } from "./collections-failures";
 import type { Answer, Ask, Door } from "./compare";
-import { sides } from "./databases";
+import { sides, type Side } from "./databases";
 import { publicHost } from "./hosts";
 import { tell } from "./identity-fixtures";
 import { ago, day, hour } from "./times";
@@ -412,6 +413,94 @@ export async function refusing(bench: Bench) {
   }
 }
 
+/**
+ * Lets a request in, has it wait for the stream of its own sign-in, and ends that first. `end` says how, in SQL that
+ * is given the id of the sign-in and of the person.
+ */
+export async function signedOutBeneath(
+  bench: Bench,
+  name: string,
+  who: Somebody,
+  ask: Ask,
+  end = "UPDATE identity_session_tokens SET expires_at = now() WHERE session_id = $session",
+  left: Did = [0, 0, 0],
+) {
+  const { compare, databases } = bench;
+  const of = "SELECT session_id FROM identity_session_tokens WHERE token_hash = $1";
+  const own = digest(who.headers["cookie"]!.split("=")[1]!);
+  const beneath = async (side: Side) => {
+    const client = await databases.on(side, "auth").connect();
+    try {
+      const sessionId = (await client.query<{ session_id: string }>(of, [own])).rows[0]!.session_id;
+      await client.query("BEGIN");
+      const [sql, stream] = heldStream(`auth.session-${sessionId}`);
+      await client.query(sql, [stream]);
+      const answer = compare.alone(name, side, ask, "front", 401);
+      await until("the change that waits", async () => {
+        const waiting = `SELECT EXISTS (SELECT FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock') AS waiting`;
+        return (await client.query<{ waiting: boolean }>(waiting)).rows[0]!.waiting;
+      });
+      await client.query(end.replaceAll("$session", `'${sessionId}'`).replaceAll("$user", `'${who.user}'`));
+      await client.query("COMMIT");
+      return await answer;
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  };
+  for (const side of sides) {
+    const { text } = await beneath(side);
+    compare.note(name, text.includes(code("authentication_required")) ? null : `is ${text.slice(0, 200)} on ${side}`);
+  }
+  await did(bench, name, who, left);
+}
+
+/** A sign-in that ends before the change it asked for is made changes nothing. */
+export async function signedOutMeanwhile(bench: Bench) {
+  const { compare } = bench;
+  const signsIn = (who: Somebody) => post(bench, "/password-sign-in", { email: who.email, password: who.password });
+  for (const [name, how, asked] of [
+    ["changing", { isLate: true, others: 1 }, (who: Somebody) => change(bench, who, fresh(), who.password)],
+    ["changing without the current one", { others: 1 }, (who: Somebody) => change(bench, who, fresh())],
+  ] as const) {
+    const who = await somebody(bench, how);
+    await signedOutBeneath(bench, `${name}, signed out meanwhile`, who, asked(who));
+    await session(bench, `${name}, the old one`, signsIn(who), accounts.owner);
+    await compare.same(`${name}, others`, 200, bench.at(path, "nobody", { headers: who.others[0]! }));
+  }
+  const aside = await somebody(bench, { row: { set_aside_at: ago(day) } });
+  await signedOutBeneath(bench, "confirming, signed out meanwhile", aside, confirm(bench, aside, aside.password));
+  await refused(bench, "confirming, still set aside", 403, code("password_needs_confirmation"), signsIn(aside));
+
+  // By their own event, and by the generation of all sign-ins of theirs, each of which alone is enough.
+  const ends = (type: string, stream: string, version: number, payload: string) => `
+    INSERT INTO event_store_streams (stream_id, current_version, updated_at) VALUES (${stream}, ${version}, now())
+      ON CONFLICT (stream_id) DO UPDATE SET current_version = ${version};
+    INSERT INTO event_store_events
+    SELECT (jsonb_populate_record(first, jsonb_build_object('event_id', 'evt_' || md5(first.event_id || '${type}'),
+      'stream_id', ${stream}, 'stream_version', ${version}, 'event_type', '${type}', 'payload', ${payload},
+      'global_position', nextval('event_store_events_global_position_seq')))).*
+    FROM event_store_events first WHERE first.stream_id = 'auth.session-' || $session AND first.stream_version = 1`;
+  const authority = "auth.user-session-authority";
+  const later = "jsonb_build_object('userId', $user, 'sessionGeneration', 1)";
+  for (const [name, end, left] of [
+    [
+      "revoked",
+      ends("auth.session.revoked", "'auth.session-' || $session", 2, "jsonb_build_object('sessionId', $session)"),
+      [0, 1, 0],
+    ],
+    [
+      "in an earlier generation",
+      ends(`${authority}.generation-advanced`, `'${authority}-' || $user`, 1, later),
+      [0, 0, 0],
+    ],
+  ] as const) {
+    const who = await somebody(bench, { isLate: true });
+    await signedOutBeneath(bench, `changing, ${name}`, who, change(bench, who, fresh(), who.password), end, left);
+  }
+}
+
 /** A password that was set aside is put back by whoever knows it. */
 export async function putBack(bench: Bench) {
   const { compare } = bench;
@@ -473,15 +562,19 @@ const recorded = (type: string): Caught => ({
   on: `BEFORE INSERT ON ${events}`,
   when: `NEW.event_type = 'identity.user.${type}'`,
 });
-const choices = "identity_account_selection_tokens";
-const voided: Caught = { table: choices, on: `BEFORE UPDATE ON ${choices}`, when: "true" };
+/** The first thing a change does once it is stored. */
+export const revoking: Caught = {
+  table: events,
+  on: `BEFORE INSERT ON ${events}`,
+  when: "NEW.event_type = 'auth.session.revoked'",
+};
 const [enabled, attached] = [recorded("auth-method-enabled"), recorded("password-credential-attached")];
 
 /** The host dies at each step of a change, and the same request finishes it. */
 export async function lostChanges(bench: Bench) {
   const { compare, databases } = bench;
   // Where the native host dies, whether that is stored, the write that fails to leave as much on the other side, and
-  // how many positions of Identity's that one took and this one did not.
+  // how many positions that one took and this one did not.
   for (const [name, context, dies, isStored, fails, skips, left] of [
     ["before it is stored", "auth", replaced, false, replaced, 0, [0, 0, 0]],
     [
@@ -489,8 +582,8 @@ export async function lostChanges(bench: Bench) {
       "auth",
       { ...replaced, kind: "CONSTRAINT", on: `AFTER UPDATE ON ${passwords} DEFERRABLE INITIALLY DEFERRED` },
       true,
-      voided,
-      0,
+      revoking,
+      2,
       [1, 0, 0],
     ],
     ["before Identity knows of it", "identity", enabled, false, enabled, 0, [1, 2, 0]],
@@ -512,7 +605,8 @@ export async function lostChanges(bench: Bench) {
     await compare.alone(`${name}, on the other side`, "typescript", ask, "front", fails ? 500 : 200);
     await undo?.();
     await strike(bench, context, name, ask, dies, isStored);
-    if (skips) await databases.on("native", context).query(`SELECT nextval('${events}_global_position_seq')`);
+    const skip = `SELECT nextval('${events}_global_position_seq') FROM generate_series(1, ${skips})`;
+    await databases.on("native", context).query(skip);
     await did(bench, `${name}, lost`, who, left);
     // Those that ended already are still listed, because nothing applies the events here.
     await changed(bench, `${name}, again`, who, ask, now, 2);

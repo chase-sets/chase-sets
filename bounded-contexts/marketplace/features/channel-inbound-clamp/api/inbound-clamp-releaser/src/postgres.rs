@@ -1,5 +1,5 @@
 //! One transaction for each listing the run still holds.
-use crate::{Act, DARK, Pause, Receipt, Run, last};
+use crate::{Act, DARK, Pause, Receipt, Run, last, required};
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
     listing::{self, COMMITTED, Listing, PAUSED, REGISTERED, SOLD, STREAM, Status},
@@ -186,7 +186,12 @@ async fn put_back(
     let pause = run.pause(&history, id);
     // A history that cannot be read is settled at the version the run recorded.
     let known = pause.as_ref().copied().unwrap_or_default();
-    if let Some(pause) = known.filter(|pause| pause.sold_out) {
+    // A withdrawn listing never goes on sale again. One that cannot be read is not taken for one.
+    let is_withdrawn = |pause: &Pause| {
+        let listing = pause.since.is_none().then(|| run.listing(&history, id));
+        matches!(listing, Some(Ok(Some(listing))) if listing.status == Status::Withdrawn)
+    };
+    if let Some(pause) = known.filter(|pause| pause.sold_out || is_withdrawn(pause)) {
         return let_go(handler, context, run, id, &stream, pause).await;
     }
     let recorded = match clamp.paused {
@@ -236,16 +241,16 @@ async fn put_back(
     let Some(evidence) = evidence(handler, &listing, &history, price, &now).await? else {
         return Ok(());
     };
-    if listing.status == Status::Withdrawn {
-        return Ok(());
-    }
     if last(&history) != paused {
         return mark(handler, RECOVERY, run, id, paused).await;
     }
     if !listing.paused_for(DARK) {
         return Err(Error::State);
     }
-    let refreshed = refreshed(evidence.requirements);
+    // One that was refused before has them on record, and they are recorded once.
+    let hash = evidence.requirements["requirementHash"].as_str();
+    let refreshed =
+        (hash.is_none() || required(&history) != hash).then(|| refreshed(evidence.requirements));
     let room = if evidence.ready {
         room(handler, &listing, &history).await?
     } else {
@@ -253,8 +258,15 @@ async fn put_back(
     };
     let Some(room) = room else {
         // What the listing needs is recorded, although it may not go on sale.
-        return handler.append(context, &stream, paused, &[refreshed]).await;
+        return match refreshed {
+            Some(refreshed) => handler.append(context, &stream, paused, &[refreshed]).await,
+            None => Ok(()),
+        };
     };
+    // The refresh is no part of the attempt.
+    let first = usize::from(refreshed.is_some());
+    let mut events: Vec<_> = refreshed.into_iter().collect();
+    events.push(published(&listing, &now));
     let writes = [
         Append {
             stream: &room.stream,
@@ -264,23 +276,22 @@ async fn put_back(
         Append {
             stream: &stream,
             loaded: paused,
-            events: &[refreshed, published(&listing, &now)],
+            events: &events,
         },
     ];
     let attempt = Attempt {
         prefix: attempt.prefix,
         metadata: attempt.metadata,
     };
-    // The refresh is no part of the attempt.
     handler
-        .append_all_attempt(context, &attempt, (&stream, 1), &writes)
+        .append_all_attempt(context, &attempt, (&stream, first), &writes)
         .await?;
     mark(handler, RELEASED, run, id, paused).await
 }
 
-/// `releaseSoldOut`: a sold-out listing has nothing to put back on sale, so the run lets
-/// it go. The last run also ends the pause, and the listing goes on sale when it has units
-/// again unless something else keeps it off.
+/// `letGo`: a sold-out or withdrawn listing has nothing to put back on sale, so the run lets
+/// it go. The last run also ends the pause of a sold-out one, which goes on sale when it has
+/// units again unless something else keeps it off.
 async fn let_go(
     handler: &mut Handler<'_>,
     context: &Context,

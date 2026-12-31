@@ -35,7 +35,13 @@ type Decision = (&'static str, Value);
 
 /// A command as `normalizeExternalChannelSaleCommand` returns it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Command(Map<String, Value>);
+pub struct Command {
+    /// What identifies the sale and is stored of it.
+    given: Map<String, Value>,
+    /// The listing the channel sold it from. Only the stock change names it, so a
+    /// retry that names another one, or none, is the same sale.
+    listing: Option<String>,
+}
 
 impl Command {
     /// None is a command the incumbent refuses.
@@ -50,7 +56,8 @@ impl Command {
                 "accountId"
                 | "inventoryItemId"
                 | "storageLocationId"
-                | "connectionAuditReference" => value.as_str().is_some_and(reference),
+                | "connectionAuditReference"
+                | "listingId" => value.as_str().is_some_and(reference),
                 "unitPriceAmount" | "shippingCollectedAmount" | "channelFeeAmount" => {
                     value.as_str().is_some_and(amount)
                 }
@@ -81,7 +88,15 @@ impl Command {
             "channelFeeAmount",
         ];
         let whole = required.iter().all(has) && (has(&"currencyCode") || !amounts.iter().any(has));
-        whole.then_some(Self(command))
+        if !whole {
+            return None;
+        }
+        let listing = command.remove("listingId");
+        let listing = listing.and_then(|id| id.as_str().map(str::to_owned));
+        Some(Self {
+            given: command,
+            listing,
+        })
     }
 
     pub fn account(&self) -> &str {
@@ -97,11 +112,11 @@ impl Command {
     }
 
     fn text(&self, name: &str) -> &str {
-        self.0[name].as_str().unwrap_or_default()
+        self.given[name].as_str().unwrap_or_default()
     }
 
     fn units(&self) -> i64 {
-        self.0["requestedQuantity"].as_i64().unwrap_or_default()
+        self.given["requestedQuantity"].as_i64().unwrap_or_default()
     }
 
     /// `externalChannelSaleStreamId`.
@@ -118,7 +133,7 @@ impl Command {
             "sellerEnvironmentLineage",
             "orderLineIdentity",
         ] {
-            let part = self.0["saleKey"][part].as_str().unwrap_or_default();
+            let part = self.given["saleKey"][part].as_str().unwrap_or_default();
             // At most 256 bytes.
             bytes.extend((part.len() as u32).to_be_bytes());
             bytes.extend(part.as_bytes());
@@ -141,10 +156,10 @@ impl Command {
             "shippingCollectedAmount",
             "channelFeeAmount",
         ] {
-            let value = match self.0.get(name) {
+            let value = match self.given.get(name) {
                 Some(value) => js::stringify(value),
                 // A currency without a price is written beside a null one.
-                None if name == "unitPriceAmount" && self.0.contains_key("currencyCode") => {
+                None if name == "unitPriceAmount" && self.given.contains_key("currencyCode") => {
                     "null".into()
                 }
                 None => continue,
@@ -199,10 +214,17 @@ impl Command {
             });
             return (CLAIMED, claim);
         }
-        let adjusted = json!({
+        let mut adjusted = json!({
             "itemId": item, "quantityDelta": -taken.applied, "reason": REASON,
             "reasonCode": REASON_CODE, "sourceRef": null,
         });
+        if let Some(listing) = &self.listing {
+            let mut sale = json!({ "saleId": self.stream(), "listingId": listing });
+            if let Some(at) = self.given.get("soldAt") {
+                sale["soldAt"] = at.clone();
+            }
+            adjusted["channelSale"] = sale;
+        }
         (ADJUSTED, adjusted)
     }
 
@@ -241,7 +263,7 @@ impl Command {
     ) -> Value {
         let refused = self.units() - applied;
         json!({
-            "saleKey": self.0["saleKey"], "saleStreamId": self.stream(), "saleEventId": id,
+            "saleKey": self.given["saleKey"], "saleStreamId": self.stream(), "saleEventId": id,
             "accountId": self.account(), "inventoryItemId": self.item(),
             "storageLocationId": self.location(), "requestedQuantity": self.units(),
             "appliedQuantity": applied, "refusedQuantity": refused,
@@ -254,7 +276,7 @@ impl Command {
 
     /// The payload of the event that commits `sale`.
     fn event(&self, sale: &Value) -> Value {
-        let mut payload = self.0.clone();
+        let mut payload = self.given.clone();
         for (name, value) in [
             ("eventVersion", json!(1)),
             ("commandFingerprint", self.fingerprint().into()),

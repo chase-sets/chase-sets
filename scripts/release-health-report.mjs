@@ -441,7 +441,7 @@ function summarizeMergeGroupFailureArtifacts(artifacts) {
   }
   if (latest.schemaVersion === DELIVERY_FAILURE_SIGNATURE_VERSION) {
     const circuits = Array.isArray(latest.circuits) ? latest.circuits : [];
-    const active = circuits.filter((circuit) => ["observed", "holding", "repairing"].includes(circuit.state));
+    const active = circuits.filter((circuit) => ["observed", "holding"].includes(circuit.state));
     return {
       posture: latest.counts?.holding > 0 ? "holding" : active.length > 0 ? "warning" : "success",
       window: `${latest.mode ?? "unknown"} at ${latest.checkedAt ?? "unknown"}`,

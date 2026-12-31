@@ -18,6 +18,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as inventoryModule } from "../../../index";
 import { createInventoryServices } from "../../../support/runtime-support/services";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
+import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
 import { createInventoryImportBatchRuntime } from "../api/runtime";
 import {
   censusImportCommitParent,
@@ -805,6 +806,178 @@ describeDb("issue-9503-c51c parent outcome census", () => {
       processed: 3,
       jobStatus: "completed",
       trace: ["pending:2", "pending:1", "pending:0", "census-page:3", "census-page:0"],
+    });
+  });
+
+  /** A worker whose rows wait for reserved stock for as long as `waiting` says so. */
+  function workerWaitingForStock(
+    inventory: ReturnType<typeof createInventoryServices>,
+    waiting: () => boolean,
+  ): ReturnType<typeof createInventoryImportBatchRuntime> {
+    const rowItems = {
+      ...inventory.items,
+      createItem: async (params: Parameters<typeof inventory.items.createItem>[0], itemContext: typeof context) => {
+        if (waiting()) throw new InventoryStockChangePending(["inventory.item-synthetic"]);
+        return inventory.items.createItem(params, itemContext);
+      },
+    };
+    return createInventoryImportBatchRuntime({
+      db: inventory.mutations.db,
+      items: inventory.items,
+      rowItems,
+      catalogItems: inventory.catalogItems,
+      executeMutation: inventory.mutations.execute,
+    });
+  }
+
+  async function letNextLookRun() {
+    await pool.query("UPDATE inventory_import_batch_jobs SET next_eligible_at = now() WHERE status = 'queued'");
+  }
+
+  async function attempts(jobId: string) {
+    const job = await pool.query<{ attempt_count: number }>(
+      "SELECT attempt_count FROM inventory_import_batch_jobs WHERE job_id = $1",
+      [jobId],
+    );
+    return job.rows[0]!.attempt_count;
+  }
+
+  it("keeps a commit open while a row waits for reserved stock, then stocks each row once", async () => {
+    const { inventory, commitJob, batchId } = await setupAcceptedCommitJob(2);
+    let waiting = true;
+    const worker = workerWaitingForStock(inventory, () => waiting);
+    for (let look = 0; look < 25; look += 1) {
+      await letNextLookRun();
+      expect(await worker.processNextImportBatchJob(claim)).toBe(0);
+    }
+    expect({ ...(await jobSnapshot(commitJob.jobId)), attempts: await attempts(commitJob.jobId) }).toEqual({
+      jobStatus: "queued",
+      jobErrorMessage: null,
+      progress: { phase: "queued", completed: 0, total: 2 },
+      units: units("queued", 2),
+      attempts: 0,
+    });
+
+    waiting = false;
+    await letNextLookRun();
+    expect(await worker.processNextImportBatchJob(claim)).toBe(2);
+    await drainInventory(inventory);
+    const { items, outbox, committed_count } = await effectCounts(batchId);
+    expect({ ...(await jobSnapshot(commitJob.jobId)), items, outbox, committed_count }).toEqual({
+      jobStatus: "completed",
+      jobErrorMessage: null,
+      progress: { phase: "completed", completed: 2, total: 2 },
+      units: units("completed", 2),
+      items: 2,
+      outbox: 2,
+      committed_count: 2,
+    });
+  });
+
+  it("keeps a second commit open while another worker is still stocking a row of the first", async () => {
+    const { inventory, commitJob, batchId } = await setupAcceptedCommitJob(1);
+    const secondJobId = await copyUnitlessCommitJob(commitJob);
+    let rowStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      rowStarted = resolve;
+    });
+    let finishRow!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finishRow = resolve;
+    });
+    const slowWorker = createInventoryImportBatchRuntime({
+      db: inventory.mutations.db,
+      items: inventory.items,
+      rowItems: {
+        ...inventory.items,
+        createItem: async (params: Parameters<typeof inventory.items.createItem>[0], itemContext: typeof context) => {
+          rowStarted();
+          await finished;
+          return inventory.items.createItem(params, itemContext);
+        },
+      },
+      catalogItems: inventory.catalogItems,
+      executeMutation: inventory.mutations.execute,
+    });
+    const slow = slowWorker.processNextImportBatchJob({ ...claim, claimOwnerId: "c51c-worker-slow" });
+    await started;
+    for (let look = 0; look < 25; look += 1) {
+      await letNextLookRun();
+      expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(0);
+    }
+    expect({ ...(await jobSnapshot(secondJobId)), attempts: await attempts(secondJobId) }).toMatchObject({
+      jobStatus: "queued",
+      jobErrorMessage: null,
+      attempts: 0,
+    });
+
+    finishRow();
+    expect(await slow).toBe(1);
+    await drainInventory(inventory);
+    await letNextLookRun();
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    await drainInventory(inventory);
+    const { items, outbox, committed_count } = await effectCounts(batchId);
+    expect({
+      first: (await jobSnapshot(commitJob.jobId)).jobStatus,
+      second: (await jobSnapshot(secondJobId)).jobStatus,
+      items,
+      outbox,
+      committed_count,
+    }).toEqual({ first: "completed", second: "completed", items: 1, outbox: 1, committed_count: 1 });
+  });
+
+  it("completes an open commit whose rows are all in stock, and writes nothing again", async () => {
+    const { inventory, commitJob, batchId } = await setupCommittedJob();
+    const before = { events: await eventCount(), ...(await effectCounts(batchId)) };
+    await pool.query(
+      `UPDATE inventory_import_batch_jobs SET status = 'queued', completed_at = NULL, result = NULL,
+         progress = '{"phase":"processing","completed":0,"total":1,"currentRowId":null,"message":null}'::jsonb
+       WHERE job_id = $1`,
+      [commitJob.jobId],
+    );
+    await letNextLookRun();
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    const stored = await pool.query<{ batch_id: string | null; claim_owner_id: string | null }>(
+      `SELECT result->'batch'->>'batch_id' AS batch_id, claim_owner_id
+       FROM inventory_import_batch_jobs WHERE job_id = $1`,
+      [commitJob.jobId],
+    );
+    expect({
+      ...(await jobSnapshot(commitJob.jobId)),
+      ...stored.rows[0]!,
+      effects: { events: await eventCount(), ...(await effectCounts(batchId)) },
+    }).toEqual({
+      jobStatus: "completed",
+      jobErrorMessage: null,
+      progress: { phase: "completed", completed: 1, total: 1 },
+      units: units("completed", 1),
+      batch_id: batchId,
+      claim_owner_id: null,
+      effects: before,
+    });
+  });
+
+  it("fails an open commit whose rows all ended but are not all in stock", async () => {
+    const { inventory, commitJob, batchId } = await setupCommittedJob();
+    await pool.query(
+      "UPDATE inventory_import_batch_jobs SET status = 'queued', completed_at = NULL WHERE job_id = $1",
+      [commitJob.jobId],
+    );
+    await pool.query(
+      `UPDATE inventory_import_batch_rows
+       SET status = 'accepted', commit_generation = 0, committed_at = NULL, committed_inventory_item_id = NULL
+       WHERE batch_id = $1`,
+      [batchId],
+    );
+    const events = await eventCount();
+    await letNextLookRun();
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    expect({ ...(await jobSnapshot(commitJob.jobId)), events: await eventCount() }).toMatchObject({
+      jobStatus: "failed",
+      jobErrorMessage: "import_job_failed_reconciliation_required",
+      units: units("completed", 1),
+      events,
     });
   });
 });

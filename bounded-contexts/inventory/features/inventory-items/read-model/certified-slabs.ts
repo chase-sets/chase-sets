@@ -26,7 +26,7 @@ export async function findCertifiedSlabs(
   return rows;
 }
 
-/** The slabs of each certificate together, in the order certificates are locked in and the job records them. */
+/** The slabs of each certificate together, in the order certificates are locked in. */
 export async function groupByCertificate<Slab extends CertifiedSlab & Readonly<{ accountId: string }>>(
   db: PgQueryable,
   slabs: readonly Slab[],
@@ -79,45 +79,4 @@ export async function holdCertificateInTransaction(
     key,
   );
   return [...new Set([...held, ...listed].map((row) => row.item_id))].filter((itemId) => itemId !== slab.itemId);
-}
-
-const inStockCertificatesSql = `SELECT item.account_id,upper(item.graded_card->>'gradingCompany') AS grading_company,
-    ${certificationKeySql("item.graded_card->>'certificationNumber'")} AS certificate,item.item_id,item.created_at
-  FROM inventory_items AS item
-  WHERE item.total_quantity > 0 AND item.graded_card->>'gradingCompany' IS NOT NULL
-    AND item.graded_card->>'certificationNumber' IS NOT NULL
-    AND item.graded_card->>'certificationNumber' ~ '[1-9]'`;
-
-/**
- * Records a holder for up to `limit` certificates that are in stock without one, the oldest item first, and counts
- * the certificates that more than one item in stock carries. It changes no stock and may run any number of times.
- */
-export async function recordHeldCertificates(db: PgQueryable, limit = 500) {
-  const recorded = await db.query(
-    `INSERT INTO inventory_certificate_holders (account_id,grading_company,certificate,item_id)
-     SELECT DISTINCT ON (account_id,grading_company,certificate) account_id,grading_company,certificate,item_id
-     FROM (${inStockCertificatesSql}) AS slab
-     WHERE NOT EXISTS (SELECT 1 FROM inventory_certificate_holders AS holder
-       WHERE holder.account_id = slab.account_id AND holder.grading_company = slab.grading_company
-         AND holder.certificate = slab.certificate)
-     ORDER BY account_id,grading_company,certificate,created_at,item_id
-     LIMIT $1
-     ON CONFLICT DO NOTHING
-     RETURNING item_id`,
-    [limit],
-  );
-  const twice = await db.query<{ accountId: string; gradingCompany: string; itemIds: string[]; total: number }>(
-    `SELECT account_id AS "accountId",grading_company AS "gradingCompany",
-       array_agg(item_id ORDER BY item_id) AS "itemIds",count(*) OVER ()::int AS total
-     FROM (${inStockCertificatesSql}) AS slab
-     GROUP BY account_id,grading_company,certificate
-     HAVING count(*) > 1
-     ORDER BY account_id,grading_company,certificate
-     LIMIT 10`,
-  );
-  return {
-    recorded: recorded.rows.length,
-    heldTwice: twice.rows[0]?.total ?? 0,
-    examples: twice.rows.map(({ accountId, gradingCompany, itemIds }) => ({ accountId, gradingCompany, itemIds })),
-  };
 }

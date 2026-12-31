@@ -72,6 +72,11 @@ export const listingErrorContract = {
     code: "listing_shipping_measure_missing",
     copy: "marketplace.features.listings.api.route.error.shippingMeasureMissing",
   },
+  "ship-from-address-missing": {
+    status: 409,
+    code: "listing_ship_from_address_missing",
+    copy: "marketplace.features.listings.api.route.error.shipFromAddressMissing",
+  },
   "certification-number-required": {
     status: 409,
     code: "listing_certification_number_required",
@@ -86,6 +91,11 @@ export const listingErrorContract = {
     status: 400,
     code: "listing_quantity_exceeds_stock",
     copy: "marketplace.features.listings.api.route.error.quantityExceedsStock",
+  },
+  "item-details-loading": {
+    status: 409,
+    code: "listing_item_details_loading",
+    copy: "marketplace.features.listings.api.route.error.itemDetailsLoading",
   },
   "quantity-sold": {
     status: 409,

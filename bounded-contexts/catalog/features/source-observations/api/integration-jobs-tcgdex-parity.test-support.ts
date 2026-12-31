@@ -28,7 +28,7 @@ function sets(id: string, of: readonly JsonObject[], about: JsonObject = {}, lan
   const world: Record<string, Reply> = {
     [`${API}${language}/sets/${id}`]: json({
       ...{ id, name: "Set " + id, releaseDate: "2020-08-14", serie: { id: "swsh", name: "Sword & Shield" } },
-      ...{ cardCount: { official: 189, reverse: 150, total: 201 }, abbreviation: { official: "DAA" } },
+      ...{ cardCount: { official: 189, reverse: 150, total: of.length }, abbreviation: { official: "DAA" } },
       cards: of.map(({ id: own, name, localId }) => ({ id: own!, name: name!, localId: localId! })),
       ...about,
     }),
@@ -235,13 +235,15 @@ export async function setsOfTcgdex(bench: Bench) {
   await project();
   await both("u-shown", await imported(" EX13 ", { setName: "Dragon Frontiers", seriesId: "ex" }));
   const other = numbered("ex13").map((one) => ({ ...one, name: "Another", pricing: sold(9, "normal") }));
-  provider.says(sets("ex13", other, { abbreviation: null, tcgOnline: "DF", cardCount: { total: 9 }, serie: null }));
+  provider.says(sets("ex13", other, { abbreviation: null, tcgOnline: "DF", cardCount: { total: 2 }, serie: null }));
   await both("u-changed", await imported("ex13", { seriesId: "ex" }));
   await gone();
 
   console.info("u: sets of TCGdex");
   // What TCGdex refuses, and what it says that is no set or no card. Nothing of the set is recorded.
   const three = sets("sv1", cards("sv1", 3));
+  const unnumbered = [null, "", " ", null, null, null].map((localId, i) => card(`sv1-${i + 3}`, { localId }));
+  const partly = [...cards("sv1", 2), ...unnumbered];
   const at = (id: string) => `${API}en/${id}`;
   const wrong: Readonly<Record<string, World>> = {
     "no-set": {},
@@ -249,9 +251,14 @@ export async function setsOfTcgdex(bench: Bench) {
     "busy-card": { ...three, [at("cards/sv1-2")]: { status: 500 } },
     "hung-up": { ...three, [at("cards/sv1-3")]: { hangsUp: true } },
     empty: sets("sv1", []),
+    "no-list": { [at("sets/sv1")]: json({ id: "sv1", name: "Set sv1", cardCount: null }) },
+    fewer: sets("sv1", cards("sv1", 2), { cardCount: { official: 3, reverse: 1 } }),
+    more: sets("sv1", cards("sv1", 2), { cardCount: { official: 3, total: 1 } }),
     unnamed: sets("sv1", cards("sv1", 2), { name: null }),
     nameless: sets("sv1", [card("sv1-1"), card("sv1-2", { name: null }), card("sv1-3")]),
     unnumbered: sets("sv1", [card("sv1-1", { localId: "" })]),
+    "some-unnumbered": sets("sv1", [...cards("sv1", 2), unnumbered[0]!, card("sv1-9", { localId: 0 })]),
+    "fewer-unnumbered": sets("sv1", partly, { cardCount: { total: 201 } }),
   };
   for (const [what, world] of Object.entries(wrong)) {
     provider.says(world);
@@ -261,9 +268,8 @@ export async function setsOfTcgdex(bench: Bench) {
   // Told in words of its own.
   const own: Readonly<Record<string, readonly [World, JsonObject?]>> = {
     page: [{ ...three, [at("sets/sv1")]: { body: "<html>" } }],
-    "no-list": [{ ...three, [at("sets/sv1")]: json({ id: "sv1" }) }],
+    nothing: [{ ...three, [at("sets/sv1")]: json({ id: "sv1" }) }],
     "card-page": [{ ...three, [at("cards/sv1-2")]: { body: "<html>" } }],
-    "no-number": [sets("sv1", [card("sv1-1"), card("sv1-2", { localId: null })])],
     "cut-short": [{ ...three, [at("cards/sv1-2")]: { body: "{", cutShort: true } }],
     "led-away": [{ ...three, [at("cards/sv1-2")]: { status: 302, to: "https://cards.fixture.invalid/2" } }],
     "late-english": [
@@ -356,7 +362,13 @@ export async function setsOfTcgdex(bench: Bench) {
     await told(tag);
     return [own.asked, theirs.asked] as const;
   };
-  const listed = [...named("sv1", "sv9", "sv2", "sv1"), { id: "sv3" }, { id: "sv4", name: " " }, { name: "None" }];
+  const listed: JsonObject[] = [
+    ...named("sv1", "sv9", "sv2", "sv1"),
+    { id: "sv3" },
+    { id: "sv4", name: " " },
+    { name: "None" },
+  ];
+  listed.push({ id: null, name: "Null" }, { id: 5, name: "Five" }, { id: " ", name: "Blank" });
   provider.says({ ...some, ...listing(listed) });
   for (const [what, given] of Object.entries({ language: every, series: { ...every, seriesId: " SWSH " } })) {
     const [own, theirs] = await several("v3-" + what, given);
@@ -462,10 +474,13 @@ export async function setsOfTcgdex(bench: Bench) {
 
   console.info("x: a set that another worker creates");
   // A set that takes longer than a turn is read goes on with the cards that are missing.
-  const long = slowly(sets("sv2", cards("sv2", 60)), 900);
+  // Once with a card that has no number, which each turn finds out for itself.
+  const sixty = cards("sv2", 60);
+  const numberless = sixty.map((one, i) => (i === 2 ? { ...one, localId: null } : one));
   for (const run of [undefined, "run_unknown"]) {
     const tag = run ? "y-run" : "y";
-    provider.says(long);
+    const world = sets("sv2", run ? numberless : sixty);
+    provider.says(slowly(world, 900));
     const slow = await imported("sv2", {}, { run });
     await copy();
     provider.heard();
@@ -475,8 +490,9 @@ export async function setsOfTcgdex(bench: Bench) {
     const left = 61 - (asked - 1);
     note(tag + "-next", await worked(), await state(native, slow), await facts(native));
     // The set, the last card once more, and those that were missing. One more may have been cut off.
-    expect(provider.heard().length - left - 1).toBeLessThanOrEqual(2);
-    provider.says(sets("sv2", cards("sv2", 60)));
+    expect(provider.heard().length - left - 1).toBeLessThanOrEqual(run ? 3 : 2);
+    note(tag + "-says", await outcomes(native, slow));
+    provider.says(world);
     note(tag + "-incumbent", await ts());
     await parity();
     await told(tag);

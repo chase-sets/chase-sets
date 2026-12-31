@@ -1,6 +1,7 @@
 import type { Bench } from "./bench";
 import { accounts } from "./callers";
 import { reason } from "./channels-attention";
+import { journals } from "./channels-closures";
 import { path as earnings } from "./channels-earnings";
 import { noted, streams } from "./channels-fixtures";
 import {
@@ -468,8 +469,8 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["the providers there are", 200, at("/connections/providers", "owner")],
     ["the providers there are, to nobody", 401, at("/connections/providers", "nobody")],
-    ["a connection that is added", 401, at(all, "nobody", post)],
-    ["one that sells again", 401, at(`${one(selling)}/resume`, "nobody", post)],
+    ["a connection that starts to sell", 401, at(`${one(selling)}/activate`, "nobody", post)],
+    ["a connection that ends", 401, at(`${one(selling)}/disconnect`, "nobody", post)],
     ["how a connector is paired", 401, at(`${one(selling)}/connector-pairing`, "nobody")],
     ["a sync by hand", 401, at(`${one(selling)}/manual-sync`, "nobody")],
     ["a connection to eBay", 401, at(`/ebay/connections/${named(ebay)}`, "nobody")],
@@ -486,7 +487,9 @@ export async function relayed(bench: Bench) {
 }
 
 /** Both sides have stored the same, and nothing private is in what the native host tells others. */
-export async function stored({ compare, databases, fixture, hosts }: Bench) {
+export async function stored(bench: Bench) {
+  const { compare, databases, fixture, hosts } = bench;
+  await journals(bench);
   for (const [table, key] of [
     ["channel_connections", "connection_id"],
     ["channel_connection_health", "connection_id"],

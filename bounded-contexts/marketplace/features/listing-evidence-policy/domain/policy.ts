@@ -81,6 +81,8 @@ export type ListingEvidenceEvaluationFacts = Readonly<{
   productId: string;
   blueprintId: string | null;
   categoryIds: readonly string[];
+  /** The item's Catalog facts have not all arrived, so a missing Blueprint or Category may still be one. */
+  catalogFactsPending?: boolean;
   selectedOptions: readonly Readonly<{ dimensionId: string; optionId: string }>[];
   gradedItem: boolean;
   priceAmount: string;
@@ -115,6 +117,14 @@ export class ListingEvidencePolicyError extends Error {
   public constructor(message: string) {
     super(message);
     this.name = "ListingEvidencePolicyError";
+  }
+}
+
+/** A rule by Blueprint or Category may apply, and the facts that decide it have not arrived. */
+export class ListingEvidenceCatalogFactsPendingError extends Error {
+  public constructor() {
+    super("The item's Catalog facts have not arrived yet.");
+    this.name = "ListingEvidenceCatalogFactsPendingError";
   }
 }
 
@@ -427,6 +437,14 @@ export function listingEvidenceRuleMatches(
   return true;
 }
 
+/** Whether the rule would match under some Blueprint and Categories, though it does not under those known. */
+function awaitsCatalogFacts(rule: ListingEvidencePolicyRule, facts: ListingEvidenceEvaluationFacts): boolean {
+  return (
+    !listingEvidenceRuleMatches(rule, facts) &&
+    listingEvidenceRuleMatches({ ...rule, selector: { ...rule.selector, blueprintIds: [], categoryIds: [] } }, facts)
+  );
+}
+
 export function evaluateListingEvidencePolicy(
   policy: ListingEvidencePolicyValue,
   facts: ListingEvidenceEvaluationFacts,
@@ -437,6 +455,8 @@ export function evaluateListingEvidencePolicy(
     effectiveUntil: string | null;
   }>,
 ): ListingEvidencePolicyEvaluation {
+  if (facts.catalogFactsPending && policy.rules.some((rule) => awaitsCatalogFacts(rule, facts)))
+    throw new ListingEvidenceCatalogFactsPendingError();
   const matched = policy.rules.filter((rule) => listingEvidenceRuleMatches(rule, facts));
   const slots = new Map<string, ListingEvidenceSlotRequirement>();
   const diagnostics: ListingEvidencePolicyDiagnostic[] = [];

@@ -34,6 +34,7 @@ const AUTHORIZATIONS: &str =
 const SAFEGUARD: &str =
     include_str!("../../../../../identity/features/accounts/domain/display-name-safeguard.ts");
 const STORE: &str = include_str!("../../../auth-support/store.ts");
+const AUTHORITY: &str = include_str!("../../../../features/sessions/api/session-authority.ts");
 const USERS: &str = include_str!("../../../auth-support/identity-projection.ts");
 const PROVIDERS: &str = include_str!("../../../social-login-support/providers.ts");
 const PAGES: &str = include_str!("../../../social-login-support/admin-destination.ts");
@@ -304,7 +305,7 @@ fn the_typescript_is_the_one_this_follows() {
             PASSKEY_LIST,
             "export async function removePasskey(",
             "\n}\n",
-            0x965d_c37a_803d_8217,
+            0xa504_5589_7a5f_a23c,
         ),
         (
             PASSKEY_LIST,
@@ -533,7 +534,7 @@ fn the_typescript_is_the_one_this_follows() {
             SELECTION,
             "export function registerAccountSelectionRoutes(",
             "",
-            0x9f46_f72e_cedf_b5ff,
+            0x4f0e_ae28_ae79_800e,
         ),
         (
             CHOICES,
@@ -563,7 +564,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.onError((error, c) => {",
             "\n  });\n",
-            0xd7a8_1e3d_a731_a5ee,
+            0x7ec7_cda4_e712_cb2d,
         ),
         (
             ACTOR,
@@ -744,7 +745,7 @@ fn the_typescript_is_the_one_this_follows() {
             STORE,
             "export async function requireStandingEvidence(",
             "\n}\n",
-            0xb962_878f_78dd_a58a,
+            0x08e2_06d5_8101_1927,
         ),
         (
             STORE,
@@ -774,7 +775,7 @@ fn the_typescript_is_the_one_this_follows() {
             STORE,
             "export async function getAccountSelectionTokenByHash(",
             "\n}\n",
-            0x7770_80e8_bee1_c45c,
+            0x71a6_a2bf_d787_dc40,
         ),
         (
             STORE,
@@ -1213,7 +1214,7 @@ fn the_typescript_is_the_one_this_follows() {
             CHANGE,
             "export const PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES = ",
             "",
-            0x2417_6cb7_6b4f_cb2d,
+            0xa3a0_4144_046f_8612,
         ),
         (
             STRENGTH,
@@ -1259,9 +1260,27 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             STORE,
+            "export async function requireLiveSession(",
+            "\n}\n",
+            0x59b7_cadc_70d5_1e3d,
+        ),
+        (
+            STORE,
+            "export async function stopOtherSignIns(",
+            "\n}\n",
+            0xd1d8_eff0_ab68_729c,
+        ),
+        (
+            AUTHORITY,
+            "export async function isSessionLive(",
+            "\n}\n",
+            0xa737_c1d5_9b56_81c3,
+        ),
+        (
+            STORE,
             "export async function listOtherLiveSessionIds(",
             "\n}\n",
-            0xcf3b_9aa9_6b5a_5271,
+            0x4d38_a6fa_21f9_5f42,
         ),
         (
             STORE,

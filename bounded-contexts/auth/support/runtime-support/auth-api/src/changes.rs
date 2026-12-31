@@ -7,9 +7,9 @@
 //! not, only that the grants are closing is kept, and nothing else has changed. An end waits for nobody: it is
 //! stored together with that, and the grants are closed after it.
 
-use crate::{NAME, choosing, starting};
+use crate::{NAME, SIGNED_OUT, choosing, starting};
 use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
-use chase_sets_auth_request_actor::OwnSession;
+use chase_sets_auth_request_actor::{OwnSession, generation};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, Trace, Type,
     append_all, column, read_stream,
@@ -35,13 +35,27 @@ const UNMADE: Failure = Failure::Epoch(std::borrow::Cow::Borrowed(
 /// `lockSignInCredentials`: whoever changes how a person signs in has both to the end of the transaction.
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text, 0))";
 /// What somebody who removes a passkey has alone.
-pub const REMOVAL: &str = "auth_passkey_removal:";
-const LOCKS: [&str; 2] = ["auth_password_change:", REMOVAL];
+const LOCKS: [&str; 2] = ["auth_password_change:", "auth_passkey_removal:"];
+/// `requireLiveSession`: a sign-in that ends waits for this, and one that has ended is seen after it.
+const HEAD: &str = "SELECT 1 FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
+/// `isSessionLive`. By the clock, because this may have waited for a change that ended it.
+const LIVE: &str = "SELECT 1 FROM identity_session_tokens AS tokens \
+    JOIN event_store_events AS started ON started.stream_id = $1 AND started.stream_version = 1 \
+    WHERE tokens.session_id = $2 AND tokens.expires_at > clock_timestamp() \
+        AND started.payload->>'userId' = $3 \
+        AND NOT EXISTS (SELECT 1 FROM event_store_events AS ended WHERE ended.stream_id = $1 \
+            AND ended.event_type IN ('auth.session.revoked', 'auth.session.expired')) \
+        AND COALESCE((started.payload->>'sessionGeneration')::bigint, 0) = COALESCE( \
+            (SELECT max((advanced.payload->>'sessionGeneration')::bigint) \
+                FROM event_store_events AS advanced WHERE advanced.stream_id = $4), 0)";
 /// `isEndedByFirstProof`
 const PROVEN_SINCE: &str = "SELECT 1 FROM auth_first_contact_proofs WHERE user_id = $1 \
     AND ended_earlier AND ($2::text::timestamptz IS NULL OR proven_at >= $2::text::timestamptz)";
 const SETTLE: &str = "UPDATE auth_first_contact_proofs SET settled_at = now() \
     WHERE user_id = $1 AND settled_at IS NULL";
+/// `consumeAccountSelectionToken`: whoever is first uses it up.
+pub const USE_UP: &str = "UPDATE identity_account_selection_tokens SET consumed_at = now() \
+    WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now()";
 /// `SESSION_TOKEN_UPSERT_SQL`
 const KEEP_TOKEN: &str = "INSERT INTO identity_session_tokens \
         (session_id, token_hash, expires_at, created_at, updated_at) \
@@ -82,6 +96,8 @@ pub enum Ended {
     Conflict(String),
     /// What it rests on was ended by the first proof of an address or a number: `SignInEndedError`.
     Over,
+    /// Their own sign-in ended before the change they asked for was made: `SessionEndedError`.
+    SignedOut,
     /// Not somebody who may use the page they signed in for: `AdminWorkspaceEligibilityError`.
     NotEligible,
     Failed(Failed),
@@ -112,6 +128,11 @@ impl Ended {
                 return Ok(Answer::error(StatusCode::CONFLICT, "conflict", &why));
             }
             Self::Over => (StatusCode::UNAUTHORIZED, "sign_in_ended", starting::OVER),
+            Self::SignedOut => (
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                SIGNED_OUT,
+            ),
             Self::NotEligible => return Ok(choosing::denied()),
             Self::Failed(failed) => return Err(failed),
         };
@@ -245,11 +266,13 @@ impl State {
 }
 
 /// What a sign-in rests on: a person, and when they began to say who they are, by the clock of the database. A
-/// first proof that was recorded after it ended it. Without a time any did.
+/// first proof that was recorded after it ended it. Without a time any did. Where they choose an account, the hash
+/// of what they were given for it, which is used up with the write that rests on it.
 #[derive(Clone, Copy, Debug)]
 pub struct Evidence<'a> {
     pub user: &'a str,
     pub since: Option<&'a str>,
+    pub selection: Option<&'a str>,
     /// Whether it is that of the first proof itself, once all from before it has ended.
     pub settles: bool,
 }
@@ -257,7 +280,7 @@ pub struct Evidence<'a> {
 impl Evidence<'_> {
     /// `requireStandingEvidence`, in the transaction that writes what rests on it.
     pub async fn stands(self, session: &mut Session) -> Result<(), Ended> {
-        hold_all(session, self.user).await?;
+        hold(session, self.user).await?;
         let of = [
             (&self.user as _, Type::TEXT),
             (&self.since as _, Type::TEXT),
@@ -265,6 +288,12 @@ impl Evidence<'_> {
         let proven = session.query(PROVEN_SINCE, &of).await.map_err(late)?;
         if !proven.is_empty() {
             return Err(Ended::Over);
+        }
+        if let Some(selection) = self.selection {
+            let used = session.execute(USE_UP, &[(&selection as _, Type::TEXT)]);
+            if used.await.map_err(late)? == 0 {
+                return Err(Ended::Over);
+            }
         }
         if self.settles {
             let settled = session.execute(SETTLE, &[(&self.user, Type::TEXT)]).await;
@@ -310,19 +339,29 @@ pub fn late(error: DbError) -> Ended {
     }
 }
 
-/// Waits until nobody else has this lock of a person, and has it to the end of the transaction.
-pub async fn hold(session: &mut Session, lock: &str, user: &str) -> Result<(), Ended> {
-    let of = [(&lock as _, Type::TEXT), (&user as _, Type::TEXT)];
-    session.query(LOCK, &of).await.map_err(late)?;
+/// Waits until nobody else changes how a person signs in, and lets nobody else to the end of the transaction.
+pub async fn hold(session: &mut Session, user: &str) -> Result<(), Ended> {
+    for lock in LOCKS {
+        let of = [(&lock as _, Type::TEXT), (&user as _, Type::TEXT)];
+        session.query(LOCK, &of).await.map_err(late)?;
+    }
     Ok(())
 }
 
-/// `lockSignInCredentials`
-pub async fn hold_all(session: &mut Session, user: &str) -> Result<(), Ended> {
-    for lock in LOCKS {
-        hold(session, lock, user).await?;
-    }
-    Ok(())
+/// `requireLiveSession`: whether this sign-in of theirs lasts still, in the transaction that changes how they sign
+/// in. The stream comes first and what `hold` takes after it: whoever ends a sign-in takes the first alone, and
+/// whoever signs in the second alone.
+pub async fn still_in(session: &mut Session, user: &str, id: &str) -> Result<(), Ended> {
+    let stream = stream(id);
+    let head = [(&stream as _, Type::TEXT)];
+    session.query(HEAD, &head).await.map_err(late)?;
+    hold(session, user).await?;
+    let authority = generation::stream(user);
+    let of = [stream.as_str(), id, user, authority.as_str()];
+    let of = of.each_ref().map(|it| (it as _, Type::TEXT));
+    let live = session.query(LIVE, &of).await.map_err(late)?;
+    let is_live = !live.is_empty();
+    is_live.then_some(()).ok_or(Ended::SignedOut)
 }
 
 /// Changes the sign-in of one request.

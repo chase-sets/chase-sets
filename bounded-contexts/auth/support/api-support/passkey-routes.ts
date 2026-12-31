@@ -34,6 +34,7 @@ import {
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
+  authenticationRequired,
   createIdentityMutations,
   createOwnedUserDisplayName,
   getBootstrapContext,
@@ -119,10 +120,6 @@ const passkeyRefused = (
   code: "passkey_challenge_expired" | "passkey_unknown" | "passkey_refused",
   message: string,
 ) => ({ error: { code, message } });
-
-const authenticationRequired = () => ({
-  error: { code: "authentication_required", message: t("auth.support.apiSupport.support.authentication.required") },
-});
 
 export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
   app.get("/passkeys", async (c) => {
@@ -300,7 +297,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
     });
     const passkey = { ...verifiedPasskey, credentialId, userId, label: String(body.label ?? "") };
     try {
-      await writeSignInCredential(services.pool, { userId, evidence }, async (db) => {
+      const sessionId = actor ? currentAuthSessionIdOf(actor) : null;
+      await writeSignInCredential(services.pool, { userId, evidence, sessionId }, async (db) => {
         await upsertPasskeyCredential(db, passkey);
         if (!actor) return;
         const pageOrigin = marketplacePageOrigin(c.req.raw);

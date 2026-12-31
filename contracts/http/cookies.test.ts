@@ -22,6 +22,9 @@ describe("serializeCookie", () => {
     expect(serializeCookie("chase_sets_example", "value", { request: https })).toBe(
       "chase_sets_example=value; Path=/; HttpOnly; SameSite=Lax; Secure",
     );
+    expect(serializeCookie("chase_sets_example", "value", { request: http, origin: "https://chasesets.com" })).toBe(
+      "chase_sets_example=value; Path=/; HttpOnly; SameSite=Lax; Secure",
+    );
     expect(serializeCookie("chase_sets_example", "value")).toBe(
       "chase_sets_example=value; Path=/; HttpOnly; SameSite=Lax",
     );

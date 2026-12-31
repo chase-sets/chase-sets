@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AccountId, CoverageId, RemedyId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
+import type { AccountId, CoverageId, RemedyId, SupportRequestId, UserId } from "@chase-sets/primitives/typed-ids";
 import { normalizeSupportRequestRemedyAuthorizedV1 } from "@chase-sets/event-core/platform-coverage-facts";
 import { SupportDomainError } from "./common";
 import {
@@ -7,11 +7,16 @@ import {
   applyRemedyReservationFact,
   createRemedyApproval,
   createRemedyApprovalWorkflow,
+  remedyApproverConflict,
+  type RemedyApprovalWorkflow,
 } from "./remedy-approval";
 
 const proposer = "acc_proposer" as AccountId;
 const approver = "acc_approver" as AccountId;
 const elevated = "acc_elevated" as AccountId;
+
+/** The one person who works in an account, unless a test names another. */
+const person = (accountId: string) => accountId.replace("acc_", "usr_") as UserId;
 
 function workflow(options: Readonly<{ returnOverrideUsed?: boolean }> = {}) {
   return createRemedyApprovalWorkflow({
@@ -37,6 +42,7 @@ function workflow(options: Readonly<{ returnOverrideUsed?: boolean }> = {}) {
       occurredAt: "2026-07-14T00:00:00.000Z",
     }),
     proposedByAccountId: proposer,
+    proposedByUserId: person(proposer),
     permissionUsed: "support.remedies.propose",
     rationale: "The evidence supports a split-funded customer remedy.",
     evidenceReferences: ["evidence-1"],
@@ -52,6 +58,7 @@ function approval(accountId: AccountId, elevatedApproval = false, approvedAt = "
   return {
     type: "ApproveSupportRemedy" as const,
     approvedByAccountId: accountId,
+    approvedByUserId: person(accountId),
     permissionUsed: elevatedApproval
       ? ("support.remedies.approve-elevated" as const)
       : ("support.remedies.approve" as const),
@@ -115,6 +122,59 @@ describe("remedy approval workflow", () => {
     expect(() => createRemedyApproval(state, approval(approver, false, "2026-07-15T00:00:00.000Z"))).toThrow(
       "reservation expired",
     );
+  });
+
+  describe("who counts as another operator", () => {
+    const reserved = (): RemedyApprovalWorkflow => ({
+      ...workflow(),
+      reservationStatus: "reserved",
+      status: "approval-pending",
+    });
+    const by = (accountId: AccountId, userId: string) => ({
+      ...approval(accountId),
+      approvedByUserId: userId as UserId,
+      idempotencyKey: `approval:${accountId}:${userId}`,
+    });
+
+    it("takes two colleagues of the proposer's account as two approvers", () => {
+      let state = reserved();
+      for (const userId of ["usr_ben", "usr_cat"]) {
+        state = applyRemedyApproval(
+          state,
+          createRemedyApproval(state, { ...by(proposer, userId), permissionUsed: "support.remedies.approve-elevated" }),
+        );
+      }
+      expect(state).toMatchObject({
+        status: "approved",
+        approvals: [
+          { approvedByAccountId: proposer, approvedByUserId: "usr_ben" },
+          { approvedByAccountId: proposer, approvedByUserId: "usr_cat" },
+        ],
+      });
+    });
+
+    it("refuses one person who comes back through another account, as approver and as proposer", () => {
+      expect(() => createRemedyApproval(reserved(), by(approver, "usr_proposer"))).toThrow(
+        "distinct from the proposer",
+      );
+      const once = applyRemedyApproval(reserved(), createRemedyApproval(reserved(), by(approver, "usr_ben")));
+      expect(() => createRemedyApproval(once, by(elevated, "usr_ben"))).toThrow("distinct operator");
+    });
+
+    it("compares accounts where a record names no person", () => {
+      const { proposedByUserId: _proposer, ...older } = reserved();
+      const { approvedByUserId: _approver, ...first } = createRemedyApproval(older, by(approver, "usr_ben"));
+      const once = applyRemedyApproval(older, first);
+      const conflict = (accountId: string, userId: string) => remedyApproverConflict(once, { accountId, userId });
+      expect(conflict(approver, "usr_cat")).toBe("already-approved");
+      expect(conflict(proposer, "usr_cat")).toBe("proposer");
+      expect(conflict(elevated, "usr_cat")).toBeNull();
+    });
+
+    it("lets the proposer give the only approval a remedy needs", () => {
+      const single = { ...reserved(), requiredApprovalCount: 1 };
+      expect(remedyApproverConflict(single, { accountId: proposer, userId: "usr_proposer" })).toBeNull();
+    });
   });
 
   describe("workflow status guard", () => {

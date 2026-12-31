@@ -31,18 +31,23 @@ const DETECTION_SAMPLE_SIZE = 10;
 const DAY_MS = 86_400_000;
 const RERUN_HORIZON_MS = 30 * DAY_MS + DAY_MS;
 const SPLIT_TOPOLOGY = "api-other/v1";
-const SHARDED_TOPOLOGY = "api-other-sharded/v1";
+const TWO_SHARD_TOPOLOGY = "api-other-sharded/v1";
+const SHARDED_TOPOLOGY = "api-other-three-shards/v1";
 const LEGACY_TOPOLOGY = "monolithic/v1";
-// Runs created before the workflow split "other" cannot be sharded observations.
-// Reading them would exhaust the scan cap before the first sharded cohort exists.
-const SHARDED_CREATED_AT = "2026-12-23T00:00:00Z";
+// Runs created before the workflow split "other" into three cannot be observations of three shards.
+// Reading them would exhaust the scan cap before the first such cohort exists.
+const SHARDED_CREATED_AT = "2026-12-30T00:00:00Z";
 const observationsStartAt = (topology) => (topology === SHARDED_TOPOLOGY ? SHARDED_CREATED_AT : PRODUCER_CREATED_AT);
 const API_WORKSPACE = "@chase-sets/app-platform-api";
 const apiJobName = "DB Profile Tests (api)";
 const jobNames = new Map([
   [LEGACY_TOPOLOGY, ["DB Profile Tests"]],
   [SPLIT_TOPOLOGY, [apiJobName, "DB Profile Tests (other)"]],
-  [SHARDED_TOPOLOGY, [apiJobName, "DB Profile Tests (other-1)", "DB Profile Tests (other-2)"]],
+  [TWO_SHARD_TOPOLOGY, [apiJobName, "DB Profile Tests (other-1)", "DB Profile Tests (other-2)"]],
+  [
+    SHARDED_TOPOLOGY,
+    [apiJobName, "DB Profile Tests (other-1)", "DB Profile Tests (other-2)", "DB Profile Tests (other-3)"],
+  ],
 ]);
 function isUnexpandedMatrix(name) {
   return (

@@ -420,7 +420,14 @@ pub(crate) fn ledger_headroom(
     {
         return None;
     }
-    let held = recent.iter().try_fold(0_u128, |sum, row| {
+    let held = held_by_allocations(recent, at_millis)?;
+    let committed = u128::from(totals.debits) + u128::from(totals.reserved) + held;
+    Some(i128::from(balance) - i128::try_from(committed).ok()?)
+}
+
+/// What active allocations have not turned into debits yet. None when one cannot be read.
+pub(crate) fn held_by_allocations(recent: &[AllocationRow], at_millis: i64) -> Option<u128> {
+    recent.iter().try_fold(0_u128, |sum, row| {
         let allocation = valid_allocation(row)?;
         let remaining = if allocation.active(at_millis) {
             allocation.planned.saturating_sub(row.converted)
@@ -428,9 +435,7 @@ pub(crate) fn ledger_headroom(
             0
         };
         Some(sum + u128::from(remaining))
-    })?;
-    let committed = u128::from(totals.debits) + u128::from(totals.reserved) + held;
-    Some(i128::from(balance) - i128::try_from(committed).ok()?)
+    })
 }
 
 fn admission(rows: &[AllocationRow], at: i64) -> Value {

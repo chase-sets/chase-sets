@@ -415,6 +415,7 @@ describe("bounded context runtime schema", () => {
         "20261028_owner_stream_reservations",
         "20261228_event_store_table_upgrades",
         "20261228_event_store_redundant_indexes",
+        "20261230_end_abandoned_statements",
         "20260703_example_pages_concurrent_indexes",
       ]),
     );
