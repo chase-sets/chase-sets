@@ -5,7 +5,7 @@ import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as identity from "./identity-fixtures";
 import { ready } from "./settlement-changes";
-import { refusal, told, whole, words } from "./settlement-preview";
+import { bank, letters, recorded, refusal, told, whole, words } from "./settlement-preview";
 import { settlementAtStripe, stripeOf } from "./settlement-stripe";
 import { add, everywhere, type Row } from "./settlement-webhook";
 import { keys, type Reply } from "./stripe";
@@ -41,6 +41,11 @@ export const post = ({ at }: Bench, path: string, body: unknown = {}): Ask =>
 /** What Stripe says of the account it was just asked for, and how it is. */
 export const made: Reply = { body: { id: reference, object: "account" } };
 export const is = (api: StripeConnectAccountsApi, change: Row = {}): Reply => ({ body: { ...whole[api], ...change } });
+/** A page of the payout accounts that Stripe has. The seller's own id is years old, so it is read before one is made. */
+export const listed = (data: readonly unknown[] = [], has_more = false): Reply => ({
+  body: { object: "list", data, has_more },
+});
+export const none = listed();
 export const kept: Reply = { body: { object: "balance_settings" } };
 export const secret = "accs_parity_secret_words";
 export const oddName = "acct parity/1?";
@@ -55,16 +60,18 @@ export const shown = (change: Row = {}): Reply => ({
   },
 });
 
-/** The seller has nothing on record at all, or this page. */
-export async function has(bench: Bench, page: Row | null = null) {
+/** The seller has nothing on record at all, or this page, or this at the start of their own stream. */
+export async function has(bench: Bench, page: Row | null = null, first: Row | null = null) {
   await everywhere(bench, "DELETE FROM settlement_payout_readiness_pages WHERE account_id = $1", [account]);
   await everywhere(bench, "DELETE FROM event_store_events WHERE stream_id = $1", [stream]);
   await everywhere(bench, "DELETE FROM event_store_streams WHERE stream_id = $1", [stream]);
+  await everywhere(bench, "DELETE FROM notification_outbox");
   if (page) await add(bench, "settlement_payout_readiness_pages", { ...ready, account_id: account, ...page });
+  if (first) await recorded(bench, { ...ready, account_id: account, ...first });
 }
 
-/** Both sides have stored the same of the seller's setup, and so many events. */
-export async function same(bench: Bench, name: string, events?: number) {
+/** Both sides have stored the same of the seller's setup, and so many events, and told them so often. */
+export async function same(bench: Bench, name: string, events?: number, told?: number) {
   const rows = (what: string, table: string, order: string) =>
     bench.compare.rows(
       `${name}: ${what}`,
@@ -74,6 +81,7 @@ export async function same(bench: Bench, name: string, events?: number) {
   const are = await rows("events", "event_store_events", "stream_version");
   await rows("the stream", "event_store_streams", "stream_id");
   bench.compare.note(name, events === undefined || are === events ? null : `stored ${are} events, not ${events}`);
+  await letters(bench, name, account, told);
 }
 
 /** Both sides answer the same, have asked Stripe for the same, once for every reply, and store so many events. */
@@ -84,6 +92,7 @@ export async function does(
   ask: Ask,
   replies: readonly Reply[],
   events: number,
+  letters = 0,
 ) {
   const { compare } = bench;
   const stripe = stripeOf(bench);
@@ -92,12 +101,16 @@ export async function does(
   const answers = await compare.same(name, status, ask);
   compare.note(name, stripe.difference(replies.length, { twins: compare.twins }));
   compare.note(name, answers.native.text.includes(words) ? "tells what Stripe said" : null);
-  await same(bench, name, events);
+  await same(bench, name, events, letters);
   return answers;
 }
 
+/** Where payouts went before, and another bank account than that. Only the first interface tells of it. */
+export const before: Row = { payout_destination_fingerprint: "ba_1:bank_account:US:usd:6789:new" };
+export const elsewhere: Row = { external_accounts: { data: [{ ...bank, last4: "1" }] } };
+
 /** Whatever may be said instead of an answer, and whether Stripe did then what it is only told to do. */
-const instead: readonly (readonly [string, Reply, boolean])[] = [
+export const instead: readonly (readonly [string, Reply, boolean])[] = [
   ["a key nobody knows", refusal(401), false],
   ["a request Stripe refuses", refusal(400), false],
   ["what Stripe does not know", refusal(404), false],
@@ -132,7 +145,7 @@ export async function begun(bench: Bench) {
   for (const api of ["v2", "v1"] as const) {
     await bench.keepAccountsWith(api);
     const own = is(api);
-    const first = [made, own, kept];
+    const first = [none, made, own, kept];
     const starts = async (
       name: string,
       status: number,
@@ -160,7 +173,7 @@ export async function begun(bench: Bench) {
       "a first account by an odd name",
       201,
       null,
-      [{ body: { id: ` ${oddName} ` } }, oddly, kept, oddly, shown()],
+      [none, { body: { id: ` ${oddName} ` } }, oddly, kept, oddly, shown()],
       2,
     );
 
@@ -169,8 +182,8 @@ export async function begun(bench: Bench) {
       await starts(name, 201, {}, [so, so, shown()], 2);
     }
     const nobody = is(api, { metadata: null });
-    await starts("a first account that names nobody", 400, null, [made, nobody, kept], 0);
-    await starts("a first account of somebody else", 400, null, [made, is(api, other), kept], 0);
+    await starts("a first account that names nobody", 400, null, [none, made, nobody, kept], 0);
+    await starts("a first account of somebody else", 400, null, [none, made, is(api, other), kept], 0);
     await starts("an account of somebody else", 400, {}, [is(api, other)], 0);
     await starts("somebody else's at the second look", 400, {}, [own, is(api, other)], 1);
     const moved = is(api, { id: "acct_parity_2" });
@@ -179,21 +192,36 @@ export async function begun(bench: Bench) {
     await starts("another account at the second look", 201, {}, [own, moved, shown()], 2);
     const lost = is(api, { id: "acct_parity_2", metadata: null });
     await starts("another account of nobody at the second look", 400, {}, [own, lost, shown()], 1);
-    await starts("a first account by another name", 201, null, [made, moved, kept, moved, shown()], 2);
-    await starts("an account without a name", 400, null, [{ body: { object: "account", id: " " } }], 0);
+    await starts("a first account by another name", 201, null, [none, made, moved, kept, moved, shown()], 2);
+    await starts("an account without a name", 400, null, [none, { body: { object: "account", id: " " } }], 0);
     await starts("a look without a name", 400, {}, [is(api, { id: undefined })], 0);
 
     // Whatever fails, nothing that comes after it is asked for.
     const all = [...first, own, shown()];
-    for (const [at, what] of ["the account", "a look", "how it pays out", "another look", "the form"].entries())
+    for (const [at, what] of [
+      "the list",
+      "the account",
+      "a look",
+      "how it pays out",
+      "another look",
+      "the form",
+    ].entries())
       for (const [name, reply, isDone] of instead) {
-        const goesOn = isDone && at === 2;
+        const goesOn = isDone && at === 3;
         const replies = [...all.slice(0, at), reply, ...(goesOn ? all.slice(at + 1) : [])];
-        await starts(`${name} to ${what}`, goesOn ? 201 : 400, null, replies, goesOn ? 2 : at < 3 ? 0 : 1);
+        await starts(`${name} to ${what}`, goesOn ? 201 : 400, null, replies, goesOn ? 2 : at < 4 ? 0 : 1);
       }
   }
 
   const own = is("v1");
+  const moved = is("v1", elsewhere);
+  for (const [name, replies] of [
+    ["another bank account", [moved, moved, shown()]],
+    ["another bank account by the second look", [own, moved, shown()]],
+  ] as const) {
+    await has(bench, {}, before);
+    await does(bench, `a form, and ${name}`, 201, asks, replies, 3, 2);
+  }
   const forms = async (name: string, status: number, change: Row) => {
     await has(bench, {});
     await does(bench, `a form with ${name}`, status, asks, [own, own, shown(change)], status === 201 ? 2 : 1);
@@ -220,7 +248,7 @@ export async function contacts(bench: Bench) {
     await bench.keepAccountsWith(api);
     const own = is(api, { email: null });
     const begins = async (name: string, body: unknown, isReached: boolean, page: Row | null = null) => {
-      const start = page ? [own] : [made, own, kept];
+      const start = page ? [own] : [none, made, own, kept];
       const tells: readonly Reply[] = isReached ? [is(api)] : [];
       await has(bench, page);
       await does(bench, `${api}: ${name}`, 201, post(bench, begin, body), [...start, ...tells, own, shown()], 2);
@@ -278,7 +306,7 @@ export async function contacts(bench: Bench) {
       await has(bench);
       await does(bench, `${api}: ${refresh} with null, known`, 400, post(bench, refresh, "null"), [], 0);
       await has(bench);
-      await does(bench, `${api}: a refresh of one who is known`, 200, post(bench, refresh), [made, own, kept], 1);
+      await does(bench, `${api}: a refresh of one who is known`, 200, post(bench, refresh), [none, made, own, kept], 1);
       await known(null);
       await given("and they have none");
       await begins("no address at all", {}, false);
@@ -331,7 +359,7 @@ export async function refreshed(bench: Bench) {
       await has(bench, page);
       await does(bench, `${api}: ${name}`, status, post(bench, refresh, body), replies, events);
     };
-    const first = [made, own, kept];
+    const first = [none, made, own, kept];
     await looks("no account", 200, null, first, 1);
     await does(bench, `${api}: the same again`, 200, post(bench, refresh), [own], 2);
     await looks("no account, and one is named", 200, null, first, 1, { providerReference: "acct_else" });
@@ -345,13 +373,35 @@ export async function refreshed(bench: Bench) {
     await looks("it is somebody else's", 400, {}, [is(api, other)], 0);
     await looks("it is another one", 400, {}, [is(api, moved)], 0);
     await looks("it is another one of nobody", 400, {}, [is(api, { ...moved, ...nobody })], 0);
-    await looks("a first one names nobody", 400, null, [made, is(api, nobody), kept], 0);
-    await looks("a first one is somebody else's", 400, null, [made, is(api, other), kept], 0);
-    await looks("a first one by another name", 200, null, [made, is(api, moved), kept], 1);
-    const before = "ba_1:bank_account:US:usd:6789:new";
-    await looks("the bank account of before", 200, { payout_destination_fingerprint: before }, [own], 1);
-    await looks("another bank account", 200, { payout_destination_fingerprint: "ba_0" }, [own], 1);
+    await looks("a first one names nobody", 400, null, [none, made, is(api, nobody), kept], 0);
+    await looks("a first one is somebody else's", 400, null, [none, made, is(api, other), kept], 0);
+    await looks("a first one by another name", 200, null, [none, made, is(api, moved), kept], 1);
+    // Where payouts went before is what the seller's own stream says, whatever is on the page.
+    for (const [name, page, first, change, letters] of [
+      ["the bank account of before", before, before, {}, 0],
+      ["another bank account", before, before, elsewhere, 2],
+      ["another bank account than on a page behind", { payout_destination_fingerprint: "ba_0" }, before, {}, 0],
+      ["another bank account, and none on the page", {}, before, elsewhere, 2],
+      ["another bank account, and no address", {}, { ...before, contact_email: null }, { ...elsewhere, email: " " }, 1],
+      ["no bank account any more", before, before, { external_accounts: null }, 0],
+    ] as const) {
+      await has(bench, page, first);
+      const isTold = api === "v1" ? letters : 0;
+      await does(bench, `${api}: ${name}`, 200, post(bench, refresh), [is(api, change)], 2, isTold);
+    }
+    const address = post(bench, refresh, { contactEmail: "seller@example.test" });
+    await has(bench, {}, before);
+    const nameless = is(api, { ...elsewhere, email: null });
+    await does(
+      bench,
+      `${api}: another bank account, and an address`,
+      200,
+      address,
+      [nameless],
+      2,
+      api === "v1" ? 2 : 0,
+    );
     for (const [name, reply] of instead) await looks(`${name} to a look`, 400, {}, [reply], 0);
-    for (const [name, reply] of instead) await looks(`${name} to a first account`, 400, null, [reply], 0);
+    for (const [name, reply] of instead) await looks(`${name} to a first account`, 400, null, [none, reply], 0);
   }
 }

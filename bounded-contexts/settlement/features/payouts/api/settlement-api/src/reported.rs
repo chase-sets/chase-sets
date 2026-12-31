@@ -7,8 +7,8 @@
 use crate::{NAME, signals::Signal};
 use chase_sets_api_mounts::Commits;
 use chase_sets_event_store::{
-    Append, Context, DbError, Expected, NewEvent, Param, Pool, Row, Session, StoreError, Type,
-    append_all, column, now,
+    Append, Context, DbError, Expected, NewEvent, Param, Pool, Row, Session, StoreError, Stored,
+    Type, append_all, column, now,
 };
 use chase_sets_projection_runner::{Fact, js};
 use chase_sets_settlement_fulfillment_source_runner::wallet;
@@ -29,7 +29,7 @@ use chase_sets_stripe::{
 };
 
 /// How often a change is made anew because somebody else wrote first.
-const TRIES: usize = 5;
+pub const TRIES: usize = 5;
 /// The largest payload the event store takes.
 const PAYLOAD_LIMIT: usize = 65_536;
 
@@ -281,6 +281,7 @@ fn said(text: Option<&str>) -> Option<&str> {
 }
 
 /// Takes in what Stripe reports.
+#[derive(Clone, Copy)]
 pub struct Books<'a> {
     pub db: &'a Pool,
     pub stripe: &'a Stripe,
@@ -292,6 +293,25 @@ pub struct Books<'a> {
 impl Books<'_> {
     /// Adds to streams in the transaction the session has open, and ends it.
     pub async fn commit(&self, db: &mut Session, writes: Vec<Write>) -> Result<(), Trouble> {
+        let stored = self.append(db, writes).await?;
+        db.commit().await?;
+        self.tell(&stored);
+        Ok(())
+    }
+
+    /// Lets later reads wait for what was stored, once it is.
+    pub fn tell(&self, stored: &[Vec<Stored>]) {
+        for stored in stored {
+            self.commits.record(NAME, stored);
+        }
+    }
+
+    /// Adds to streams in the transaction the session has open.
+    pub async fn append(
+        &self,
+        db: &mut Session,
+        writes: Vec<Write>,
+    ) -> Result<Vec<Vec<Stored>>, Trouble> {
         let writes: Vec<_> = writes
             .into_iter()
             .map(|write| {
@@ -316,12 +336,7 @@ impl Books<'_> {
                 events,
             })
             .collect();
-        let stored = append_all(db, &appends).await?;
-        db.commit().await?;
-        for stored in &stored {
-            self.commits.record(NAME, stored);
-        }
-        Ok(())
+        Ok(append_all(db, &appends).await?)
     }
 
     /// `getPayoutByProviderPayoutReference`, or by what it was asked for with, or by its own name.
