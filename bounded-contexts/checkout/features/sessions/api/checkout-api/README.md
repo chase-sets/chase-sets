@@ -116,14 +116,15 @@ after `cart/api/mcp.ts`, and the host has seen who asks, what for and that they 
 2. A change is an attempt like any other of the cart (rules 2 to 6 below). Its key is the attempt's, and what is hashed
    are all the arguments but the key and the sentence that confirms them. An attempt with other details, a
    cart that kept changing and a line that is refused are told in words, not by a status.
-3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, the caller is told why,
-   and the other goes on (rule 1 below). The events carry no trace, as in the TypeScript.
+3. A quantity and where a line is bought from are one attempt of two commands. If one is refused, neither
+   is stored and the caller is told why (rule 1 below). The events carry no trace, as in the TypeScript.
 4. `dryRun` is refused, as in the TypeScript.
 
 ## What a change stores
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
-   carries one command, or up to 250. Those that are refused store nothing, and the others go on.
+   carries one command, or up to 250. Those that are refused store nothing, and the others go on. The quantity
+   and the choice of one line are one change: where a part of it is refused, the rest of it is too.
 2. Every request but `merge-to-account` names an `attemptId`. What became of it is one event of a stream of
    its own, `checkout.command-attempt-v1-{fingerprint}`, stored in one transaction with the events of the carts.
    Sent again, to either host, it is answered from that event. With other details it is 409.

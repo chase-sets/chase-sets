@@ -1,3 +1,4 @@
+import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { composeModuleSchemaSql, syncLocalProjectionGroups } from "@chase-sets/bounded-context-runtime";
 import {
@@ -17,7 +18,10 @@ import { DENY_ALL_CAPABILITY_ADMINISTRATION_AUTHORITY } from "../../account-capa
 import { createAccountManagementRuntime, type MutationInput } from "./runtime";
 import { createIdentityMutationPersistence, type IdentityMutationPersistence } from "./fences";
 import { attemptStreamId } from "../domain/attempt";
-import { buildIdentityApi } from "../../../api";
+import { buildIdentityApi, type IdentityApiEnv } from "../../../api";
+import { createMembershipMcpHandlers } from "../../memberships/api/mcp";
+import { membershipRoutes } from "../../memberships/api/route";
+import type { MembershipServices } from "../../memberships/api/runtime";
 import { mintRegistrationConsentResolution } from "../../consents/domain/registration-consent";
 import { resolveRegistrationConsentSigningKeys } from "../../../support/runtime-support/registration-consent-signing";
 import { bootstrapPlatformAdminIdentity } from "../../../support/runtime-support/production-bootstrap";
@@ -730,6 +734,131 @@ describeDb("issue-7168 PostgreSQL authority", () => {
         body: {},
       }),
     ).toMatchObject({ outcome: "committed" });
+  });
+
+  describe("an account keeps an owner", () => {
+    const first = actor.membershipId;
+    const second = "mbr_second7168";
+    const doors = ["revoke", "role", "tool-revoke", "tool-role", "keyed-revoke", "keyed-role"] as const;
+    type Door = (typeof doors)[number];
+
+    /** One change that takes an owner away, by the ways there are. True when it was made. */
+    async function remove(
+      door: Door,
+      membershipId: string,
+      memberships: MembershipServices = services.memberships,
+      management = runtime,
+    ) {
+      if (door === "tool-revoke" || door === "tool-role") {
+        const handlers = createMembershipMcpHandlers(memberships, services.accounts).toolHandlers;
+        const name = door === "tool-role" ? "identity.change-membership-role" : "identity.revoke-membership";
+        const call = handlers[name]!({
+          actor,
+          tool: null as never,
+          arguments: door === "tool-role" ? { membershipId, roleKey: "viewer" } : { membershipId },
+          request: new Request("https://api.test/mcp"),
+          protocol: null as never,
+        });
+        return Promise.resolve(call).then(
+          () => true,
+          () => false,
+        );
+      }
+      const keyed = door === "keyed-revoke" || door === "keyed-role";
+      return (
+        await request(door.endsWith("role") ? "role" : "revoke", membershipId, { memberships, management, keyed })
+      ).ok;
+    }
+    function request(
+      change: "revoke" | "role" | "reinstate",
+      membershipId: string,
+      options: Readonly<{
+        memberships?: MembershipServices;
+        management?: typeof runtime;
+        keyed?: boolean;
+        roleKey?: string;
+        as?: Partial<ResolvedActor>;
+      }> = {},
+    ) {
+      const app = new Hono<IdentityApiEnv>();
+      app.use("*", async (c, next) => {
+        c.set("actor", { ...actor, ...options.as });
+        c.set("context", context);
+        await next();
+      });
+      app.onError((error, c) => c.json({ error: error.message }, 500));
+      app.route(
+        "/",
+        membershipRoutes(options.memberships ?? services.memberships, services.accounts, options.management ?? runtime),
+      );
+      return app.request(`/${membershipId}/${change}`, {
+        method: change === "role" ? "PUT" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(options.keyed ? { "Idempotency-Key": crypto.randomUUID() } : {}),
+        },
+        body: JSON.stringify(change === "role" ? { roleKey: options.roleKey ?? "viewer" } : {}),
+      });
+    }
+    /** The active owners by the stored events, whatever the rows say. */
+    async function owners() {
+      const states = await Promise.all([first, second].map((id) => services.memberships.getMembershipState(id)));
+      return states.filter((state) => state?.status === "active" && state.roleKey === "owner").length;
+    }
+
+    it.each(doors.flatMap((one, at) => doors.slice(at).map((other) => [one, other] as const)))(
+      "when %s and %s take its two owners away at once",
+      async (one, other) => {
+        // Neither change takes the account's lock before both are about to.
+        const arrive = barrier(2);
+        const looked: MembershipServices = {
+          ...services.memberships,
+          commandHandler: async (input) => {
+            await arrive();
+            return services.memberships.commandHandler(input);
+          },
+        };
+        const keyed = createAccountManagementRuntime(
+          {
+            ...persistence,
+            transaction: async (scopes, work) => {
+              await arrive();
+              return persistence.transaction(scopes, work);
+            },
+          },
+          services,
+        );
+        const made = await Promise.all([remove(one, first, looked, keyed), remove(other, second, looked, keyed)]);
+        expect(made.filter(Boolean)).toHaveLength(1);
+        expect(await owners()).toBe(1);
+      },
+    );
+
+    it.each(doors)("when %s takes the last one away before the rows know that the other is gone", async (door) => {
+      expect(await remove("revoke", second)).toBe(true);
+      expect(await services.memberships.countActiveOwnersForAccount(actor.accountId)).toBe(2);
+      expect(await remove(door, first)).toBe(false);
+      expect(await owners()).toBe(1);
+      await sync();
+      expect(await remove(door, first)).toBe(false);
+      expect(await owners()).toBe(1);
+      expect((await request("revoke", first)).status).toBe(409);
+    });
+
+    it("and one that has none is given an owner again by a platform admin", async () => {
+      for (const id of [first, second])
+        await raw.appendToStream({
+          streamId: `identity.membership-${id}`,
+          expectedVersion: 1,
+          context,
+          events: [{ eventType: "identity.membership.role-changed", payload: { roleKey: "viewer" } }],
+        });
+      await sync();
+      expect(await owners()).toBe(0);
+      const as = { roleKey: "platform-admin", accountId: parseTypedId("acc_platform7168", "acc") };
+      expect((await request("role", first, { roleKey: "owner", as })).status).toBe(200);
+      expect(await owners()).toBe(1);
+    });
   });
 
   it("issue-7168-ac5-history: superseded withdrawn Consent refuses a new no-op but original receipt replays", async () => {

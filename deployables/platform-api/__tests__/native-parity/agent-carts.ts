@@ -355,7 +355,7 @@ export async function changed(bench: Bench) {
     { quantity: 5, ...seen({ source: " " }) },
     "refused",
   );
-  found(bench, "the events of the one that was made", await count(bench, ofCart(owner)), before + 1);
+  found(bench, "the events of both", await count(bench, ofCart(owner)), before);
   await step("what is no line", update, () => "sll_1", { quantity: 1 }, "cartLineId must start with cli_.");
   await step("a line in spaces", update, (side) => ` ${two(side)}\n`, { quantity: 2 });
   await step("a line nobody has", update, () => lineId(998), { quantity: 1 }, "refused");
@@ -394,7 +394,7 @@ export async function changed(bench: Bench) {
       expected(bench, `${name} for ${caller}`, await same(compare, `${name} for ${caller}`, 200, ask), null);
   }
   for (const [name, account] of [
-    ["in escapes", encodeURIComponent(owner).replace("_", "%5F")],
+    ["in escapes", encodeURIComponent(owner).replaceAll("_", "%5F")],
     ["of a word", "x"],
     ["of a space", "%20"],
   ] as const)

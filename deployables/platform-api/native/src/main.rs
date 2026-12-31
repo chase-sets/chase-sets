@@ -35,7 +35,9 @@ fn raise_open_files() {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let telemetry = chase_sets_observability::init("platform-api", env!("CARGO_PKG_VERSION"));
+    // A name of its own: the TypeScript API behind it in the same pod reports as "platform-api".
+    let telemetry =
+        chase_sets_observability::init("platform-api-native", env!("CARGO_PKG_VERSION"));
     if telemetry.is_none() {
         tracing_subscriber::fmt().with_writer(io::stderr).init();
     }

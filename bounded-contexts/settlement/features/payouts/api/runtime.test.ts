@@ -6999,6 +6999,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     expect(processed).toBe(1);
     expect(effects).toEqual([
       "tx1 BEGIN",
+      "tx1 SELECT settlement_payout_reconciliation_work_units",
       "tx1 WITH workflow_budget",
       "tx1 INSERT settlement_payout_reconciliation_job_events",
       "tx1 SELECT",
@@ -7055,6 +7056,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     expect(processed).toBe(0);
     expect(effects).toEqual([
       "tx1 BEGIN",
+      "tx1 SELECT settlement_payout_reconciliation_work_units",
       "tx1 WITH workflow_budget",
       "tx1 INSERT settlement_payout_reconciliation_job_events",
       "tx1 SELECT",

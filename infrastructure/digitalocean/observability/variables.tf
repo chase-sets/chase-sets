@@ -37,7 +37,7 @@ variable "region" {
 
 variable "droplet_size" {
   type        = string
-  default     = "s-2vcpu-4gb"
+  default     = "s-4vcpu-8gb"
   description = "Droplet size for the single-node observability stack."
 }
 

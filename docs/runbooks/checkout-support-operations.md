@@ -226,6 +226,40 @@ Nothing was added to the balance.
 5. Keep the support request open until Payments and Settlement evidence is
    attached or an approved deferral path is recorded.
 
+## Returned Item When There Is No Refund
+
+Use this when a returned item is with the seller and support decided against a
+refund. The item is still the buyer's: they paid for it and got no money back.
+
+No page records a decision against a refund yet. Until one does, the case keeps
+saying that support has to decide, so tell both people the decision and the
+reason by email, and leave the refund unreleased. A resolved or closed case takes
+no support notes either: keep the steps below in the same email thread.
+
+1. Settle who pays the postage, and give both people the reason:
+   - The buyer pays by default.
+   - The seller pays if the refund was refused because of the seller's mistake.
+   - Chase Sets pays if it was refused because of our mistake. No page buys
+     this label, so take the cost to a platform lead before you promise it.
+2. Ask the seller to offer the item back, and to keep it until the buyer has
+   answered.
+3. Tell the buyer that the item is still theirs and who pays the postage. Ask
+   whether they want it back.
+4. If they do, whoever pays buys a tracked label to the buyer's address. Send a
+   label the buyer bought to the seller. Never use the return's old label, and
+   don't take the postage from a refund or a wallet.
+5. Keep the seller's answer and the tracking number in the email thread.
+6. If the seller refuses, or says the item is gone, look at the refund again.
+   Don't leave the seller with both the item and the money.
+   - While the case is resolved and not closed, propose the refund under Remedy
+     lifecycle, with the seller paying for it.
+   - Once the case has closed, no page can change its decision. Escalate to a
+     platform lead with the case reference, and don't refund by hand at the
+     payment processor.
+
+There is no fixed time for the seller's offer or the buyer's answer. If either
+goes quiet, take the case to a platform lead instead of deciding on your own.
+
 ## Refund Waiting On The Payment Processor
 
 A refund from an order cancellation or a support resolution is recorded before

@@ -15,6 +15,7 @@ import {
 import {
   createPostgresDurableJobWorkUnitStore,
   isDurableJobWorkUnitTerminalAccepted,
+  refuseDurableJobWorkUnitWhoseClaimsRanOut,
   type DurableJobWorkUnitClaimOutcomeReason,
   type DurableJobWorkUnitSummary,
   type DurableJobWorkUnitTerminalOutcome,
@@ -3184,6 +3185,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     try {
       if (input.signal?.aborted) throw new InventoryDomainError("Import commit was cancelled.");
       input.throwIfLeaseLost?.();
+      refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, "import_job_failed_reconciliation_required");
       const batchId = requireBatchId(claim.job.payload);
       const accountId = claim.job.payload.accountId as AccountId;
       const commitInput =
@@ -3349,6 +3351,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
 
     try {
       throwIfImportBatchJobCancelled(input);
+      refuseDurableJobWorkUnitWhoseClaimsRanOut(claim, "import_validation_failed_reconciliation_required");
       const stagedInput = await loadCreateBatchJobInput(
         requireCreateInputId(claim.job.payload),
         claim.job.payload.accountId as AccountId,
