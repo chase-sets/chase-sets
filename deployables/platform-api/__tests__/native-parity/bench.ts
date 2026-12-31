@@ -9,6 +9,7 @@ import { createPostgresRealtimeStreamLimiter } from "@chase-sets/platform-runtim
 import type { StripeConnectAccountsApi } from "@chase-sets/stripe-connect";
 import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
+import { companies } from "./companies";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import {
@@ -20,9 +21,19 @@ import {
   type Databases,
   type Side,
 } from "./databases";
-import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
+import {
+  nativeHosts,
+  startTypeScriptApi,
+  type Admission,
+  type Logins,
+  type NativeHost,
+  type NativeHosts,
+  type TypeScriptApi,
+} from "./hosts";
 import { startStripe, type StripeStandIns } from "./stripe";
 import { startVoyage, voyageKey, voyageKeyBehind, type Voyage } from "./voyage";
+
+export type { Admission };
 
 export type Fixture = Readonly<{
   callers: Readonly<Record<CallerName, Caller>>;
@@ -121,6 +132,11 @@ export type Bench = Readonly<{
   waitForHandledEvents: (only: boolean) => Promise<void>;
   /** Puts both hosts in front anew, with payout accounts kept with one of Stripe's two interfaces. */
   keepAccountsWith: (api: StripeConnectAccountsApi) => Promise<void>;
+  /**
+   * Puts both hosts in front anew, and what is behind the native one, which ask this of whoever registers and take
+   * these logins.
+   */
+  admit: (admission?: Admission, logins?: Logins) => Promise<void>;
   /** Writes on both sides what the worker writes when it first runs the context's projections. */
   firstRun: () => Promise<void>;
   /** Runs the context's projections to their end, on both sides. */
@@ -199,7 +215,13 @@ export async function openBench(
     const voyage = await startVoyage();
     opened.push(voyage.close);
     const keys = { typescript: voyageKey, native: voyageKeyBehind } as const;
-    const incumbent = (side: Side, only: boolean, accounts?: StripeConnectAccountsApi) =>
+    const incumbent = (
+      side: Side,
+      only: boolean,
+      accounts?: StripeConnectAccountsApi,
+      admission?: Admission,
+      logins?: Logins,
+    ) =>
       startTypeScriptApi(
         databases.urls[side],
         only,
@@ -211,11 +233,13 @@ export async function openBench(
         keys[side],
         stripe?.urls[side],
         accounts,
+        admission,
+        logins,
       );
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
-    const behind = await incumbent("native", handledEvents);
-    opened.push(behind.close);
+    let behind = await incumbent("native", handledEvents);
+    opened.push(() => behind.close());
     if (handledEvents) await runGroups(databases, alone, context);
     const hosts = await nativeHosts(config, databases, behind.port, owned, voyage, controlled);
     opened.push(hosts.close);
@@ -224,7 +248,8 @@ export async function openBench(
     let accountsApi: Readonly<Record<string, string>> = {};
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
       await native.stop("SIGTERM");
-      native = await hosts.start({ ...setting(handledEvents), ...accountsApi, ...settings });
+      const upstream = { PLATFORM_API_UPSTREAM: `http://127.0.0.1:${behind.port}` };
+      native = await hosts.start({ ...setting(handledEvents), ...upstream, ...accountsApi, ...settings });
     };
     const replace = async (next: TypeScriptApi, settings: Readonly<Record<string, string>>) => {
       const last = alone;
@@ -258,6 +283,23 @@ export async function openBench(
         const next = await incumbent("typescript", handledEvents, api);
         accountsApi = { STRIPE_CONNECT_ACCOUNTS_API: api };
         await replace(next, {});
+      },
+      admit: async (admission, logins = {}) => {
+        const next = await incumbent("typescript", handledEvents, undefined, admission, logins);
+        const last = behind;
+        behind = await incumbent("native", handledEvents, undefined, admission, logins);
+        const { mode = "invitation", disposableEmailMode = "log-only", disposableEmailDomains = [] } = admission ?? {};
+        await replace(next, {
+          REGISTRATION_ADMISSION_MODE: mode,
+          REGISTRATION_DISPOSABLE_EMAIL_MODE: disposableEmailMode,
+          REGISTRATION_DISPOSABLE_EMAIL_DOMAINS: disposableEmailDomains.join(" , "),
+          ...(logins.facebook && {
+            FACEBOOK_SOCIAL_LOGIN_CLIENT_ID: companies.facebook.clientId,
+            FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET: companies.facebook.clientSecret,
+          }),
+          ...(logins.workspaces && { ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: logins.workspaces.join(" , ") }),
+        });
+        await last.close();
       },
       firstRun: () => runGroups(databases, alone, context),
       sync: async () => {

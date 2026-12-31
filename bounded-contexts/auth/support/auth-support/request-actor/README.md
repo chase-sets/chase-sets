@@ -7,7 +7,7 @@ Decides who an API request acts as, from its `Cookie` and `Authorization` header
 2. One that begins `ucp_at_` is an agent's. Its grant must be active before and after the membership
    is read, and it holds what the member it acts for holds, as far as its scopes cover that.
 3. The session cookie, else the bearer token, names a Session. The Session's own stream says who it
-   is and whether it is over, and its User's authority stream whether it was superseded. A projection
+   is and whether it is over, and its User's authority stream (`generation`) whether it was superseded. A projection
    only supplies the User's status, the membership, the role and the verified email.
 4. The guest checkout cookie names a guest, who can do nothing but check out.
 
