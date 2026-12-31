@@ -3475,7 +3475,7 @@ describe("DigitalOcean platform configuration", () => {
             const where = `${file}: ${step.name}`;
             const directory =
               command.match(/ -chdir=(\S+)/)?.[1] ?? step["working-directory"] ?? defaults?.run?.["working-directory"];
-            const keys = [...command.matchAll(/-backend-config=["']?key=([^\s"']+)/g)].map((match) => match[1]);
+            const keys = [...command.matchAll(/-backend-config=["']?key=["']?([^\s"']+)/g)].map((match) => match[1]);
             expect(keys, where).toEqual([expect.stringMatching(stateKeys[directory])]);
             // A chosen release can be older than the file.
             for (const { uses, with: input } of steps)
