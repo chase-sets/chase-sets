@@ -167,7 +167,7 @@ async function scheduleConnection(
       input.at,
       intervalMs,
     );
-  // A listing whose last change was not confirmed waits for a newer read of Live, so it is read ahead of schedule.
+  // A listing whose last change was not confirmed, or was moved to Live after the newest read, waits for another one.
   if (early) {
     const wanted = await db.query<{ wanted: boolean }>(
       `SELECT ${liveExportWantedSql("$1::text", "$2::timestamptz")} AS wanted`,

@@ -85,6 +85,7 @@ function setup(
   };
   const services = createPayoutReadinessRuntime({
     eventStore: eventStore as never,
+    commit: (append) => eventStore.appendToStream(append as never) as never,
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
     db: {
       query: async (sql: string, [value]: [string]) => ({
@@ -111,7 +112,7 @@ function setup(
     );
   const webhook = (providerReference: string) =>
     services.recordProviderReadinessFromWebhook(
-      { providerReference, readiness: readiness(providerReference) },
+      { providerReference, ownerAccountId: readiness(providerReference).ownerAccountId },
       context,
     );
   return { services, gateway, eventStore, operations, recorded, webhook };
@@ -197,6 +198,23 @@ describe("payout provider account ownership", () => {
       ["payout-setup-session-failed", mismatch],
       ["payout-setup-session-failed", mismatch],
     ]);
+  });
+
+  it("counts an account that was made before the provider's accounts could all be read, and records it", async () => {
+    const { services, gateway, recorded, operations } = setup();
+    const ensure = gateway.ensurePayoutAccount.getMockImplementation()!;
+    gateway.ensurePayoutAccount.mockImplementation(async (input) => {
+      await (input as { onAccountLookupIncomplete?: () => Promise<void> }).onAccountLookupIncomplete?.();
+      return ensure(input);
+    });
+
+    await services.createPayoutSetupSession({ accountId: seller }, context);
+
+    expect(operations.map((operation) => [operation.kind, operation.accountId, operation.safeCategory])).toEqual([
+      ["payout-account-lookup-incomplete", "acc_seller", "provider_account_lookup_incomplete"],
+      ["payout-setup-session-created", "acc_seller", undefined],
+    ]);
+    expect(new Set(recorded().map(([, reference]) => reference))).toEqual(new Set(["acct_new"]));
   });
 
   it("names the refusal when the provider account can't be managed or shown for another owner", async () => {
