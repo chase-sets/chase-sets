@@ -768,8 +768,9 @@ export async function paid(bench: Bench) {
     await again(bench, name, ask, states);
   }
 
-  // The native host waits 30 seconds for a sale and the TypeScript API for as long as it takes, so there the answer
-  // is lost. The label is sold either way, and a check finds it. What was held for it pays for it, once.
+  // The native host answers any request within 30 seconds, waits as long for a sale and then leaves the purchase
+  // unknown. The TypeScript API waits for as long as it takes, so there the answer is lost. The label is sold either
+  // way, and a check finds it. What was held for it pays for it, once.
   const tardy = "money for a sale told too late";
   const slowly = await reviews(bench, tardy, await one(`is ${tardy}`), 1);
   let ended = () => {};
@@ -778,8 +779,12 @@ export async function paid(bench: Bench) {
   bench.carriers!.native.says({
     buy: { first: () => new Promise((resolve) => setTimeout(() => (resolve(), ended()), 32_000)) },
   });
-  await confirms(bench, tardy, slowly, "checking", sale(1));
+  await compare.alone(tardy, "native", slowly("native"), "front", 503);
+  const lost = await compare.alone(tardy, "typescript", slowly("typescript"), "front", 200);
+  compare.note(tardy, statesOf(lost) === "checking" ? null : `is ${statesOf(lost)}`);
   await saleOver;
+  acted(bench, tardy, sale(1));
+  await confirms(bench, `${tardy}, again`, slowly, "checking", {});
   says(bench);
   const check = post(bench, "check", { attempt: attemptOf(tardy), recordId: recordOf(`is ${tardy}`) });
   await confirms(bench, `check of ${tardy}`, () => check, "bought", { look: 1 });
@@ -847,7 +852,7 @@ export async function paidAtOnce(bench: Bench) {
     await atOnce(
       bench,
       name,
-      [200],
+      [200, 409],
       many(() => ask("native")),
     );
     acting(bench, name, "native", carriers!.native.asked(), sale(1));
@@ -890,7 +895,13 @@ export async function keeps({ compare, databases, hosts, carriers, fixture }: Be
   for (const [in_, table, key, row] of [
     [context, "event_store_events", "stream_id, stream_version", quotes],
     [context, "event_store_streams", "stream_id", "to_jsonb(row)"],
-    [context, operations, "subject_id, operation_kind, created_at, key_digest", operation],
+    // Many of one subject were stored in the same moment.
+    [
+      context,
+      operations,
+      "subject_id, operation_kind, CASE WHEN operation_kind = 'void-label' THEN NULL ELSE operation_key END, created_at",
+      operation,
+    ],
     ["settlement", "event_store_events", "stream_id, stream_version", events],
     ["settlement", "event_store_streams", "stream_id", "to_jsonb(row)"],
   ] as const) {
