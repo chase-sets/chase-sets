@@ -111,7 +111,7 @@ name the context's changes and reads among them:
 2. What waits at the seller's desk, which asks other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
 4. A new listing that comes as a form, as one with photos does.
-5. A photo that is added to a listing or put in the place of another.
+5. A photo that is added to a listing or put in the place of another, and what several photos show, named at once.
 6. A listing's target price, and that it goes on sale on a channel.
 
 A route the TypeScript gains fails that test until it is added here or there.

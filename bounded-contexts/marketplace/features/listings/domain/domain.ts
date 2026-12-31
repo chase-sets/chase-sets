@@ -6,6 +6,7 @@ import {
 } from "./target-price";
 import { activeListingPhotos } from "./active-listing-photos";
 import { isPhotoCaptureTime } from "./photo-capture-time";
+import { changedPhotoViews, type ListingPhotoView } from "./photo-views";
 import { assertSafeAuthoredText } from "../../reviews/domain/authored-text-safeguard";
 import {
   parseMarketplaceListingAutoUnlistedPayload,
@@ -494,6 +495,12 @@ export type ClassifyListingPhotoCommand = Readonly<{
   capturedAt?: string | null;
 }>;
 
+/** Say in one change which needed view each of several photos shows: all of them, or none. */
+export type ClassifyListingPhotosCommand = Readonly<{
+  type: "ClassifyListingPhotos";
+  views: readonly ListingPhotoView[];
+}>;
+
 /** Replace an active evidence entry with a freshly normalized asset; the prior entry is retained as `replaced`. */
 export type ReplaceListingPhotoCommand = Readonly<{
   type: "ReplaceListingPhoto";
@@ -579,6 +586,7 @@ export type MarketplaceListingCommand =
   | SetListingCertificationNumberCommand
   | AddListingPhotosCommand
   | ClassifyListingPhotoCommand
+  | ClassifyListingPhotosCommand
   | ReplaceListingPhotoCommand
   | RemoveListingPhotoCommand
   | ReorderListingPhotosCommand
@@ -602,6 +610,7 @@ export const marketplaceListingCommandTypes = Object.keys({
   SetListingCertificationNumber: true,
   AddListingPhotos: true,
   ClassifyListingPhoto: true,
+  ClassifyListingPhotos: true,
   ReplaceListingPhoto: true,
   RemoveListingPhoto: true,
   ReorderListingPhotos: true,
@@ -1219,6 +1228,12 @@ export function decideMarketplaceListing(
         },
       ];
     }
+    case "ClassifyListingPhotos":
+      assert(state.listingId !== null, "Listing must be created first.");
+      assert(state.status !== "withdrawn", "Withdrawn listings cannot be reclassified.");
+      return changedPhotoViews(activeListingPhotos(state.evidence), command.views).flatMap((view) =>
+        decideMarketplaceListing(state, { type: "ClassifyListingPhoto", ...view }),
+      );
     case "ReplaceListingPhoto": {
       assert(state.listingId !== null, "Listing must be created first.");
       assert(state.status !== "withdrawn", "Withdrawn listings cannot have evidence replaced.");

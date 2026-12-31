@@ -127,7 +127,7 @@ api! {
 }
 
 /// Decoded, eight bits to a band.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Pixels {
     pub bytes: Vec<u8>,
     pub width: i32,
