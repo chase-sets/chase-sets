@@ -101,6 +101,35 @@ describe("applied merge-candidate reference refresh", () => {
     expect(versions).toEqual([7, 8]);
   });
 
+  it("keeps the checked version after a link that wrote nothing, and reports each link at once", async () => {
+    const versions: unknown[] = [];
+    const items = {
+      commandHandler: async ({ expectedVersion }: Parameters<CatalogItemServices["commandHandler"]>[0]) => {
+        versions.push(expectedVersion);
+        // Another import linked the first product and an operator changed the finish: the Item is at 12.
+        if (versions.length === 1) return { newEvents: [], state: {}, version: 12, storedEvents: [] } as never;
+        if (versions.length === 2) return { newEvents: [{}], state: {}, version: 11, storedEvents: [] } as never;
+        throw Object.assign(new Error("changed"), { code: "concurrency_conflict" });
+      },
+    } as unknown as CatalogItemServices;
+    const references = ["product:1", "product:2", "product:3"].map((externalKey) => ({
+      providerKey: "tcgplayer",
+      externalKey,
+    }));
+    const onLinked = vi.fn();
+
+    await expect(
+      linkReviewedCatalogItemReferences({
+        items,
+        refresh: { candidateId: "cand_refresh", catalogItemId: "cat_refresh", references, expectedVersion: 10 },
+        context,
+        onLinked,
+      }),
+    ).rejects.toThrow("changed");
+    expect(versions).toEqual([10, 10, 11]);
+    expect(onLinked).toHaveBeenCalledTimes(1);
+  });
+
   it("links no further reference once the import is interrupted", async () => {
     const run = new AbortController();
     const commandHandler = vi.fn(async () => {
