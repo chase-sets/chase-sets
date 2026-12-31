@@ -38,6 +38,9 @@ const LOCKS: [&str; 2] = ["auth_password_change:", "auth_passkey_removal:"];
 /// `isEndedByFirstProof`
 const PROVEN_SINCE: &str = "SELECT 1 FROM auth_first_contact_proofs WHERE user_id = $1 \
     AND ended_earlier AND ($2::text::timestamptz IS NULL OR proven_at >= $2::text::timestamptz)";
+/// `consumeAccountSelectionToken`: whoever is first uses it up.
+pub const USE_UP: &str = "UPDATE identity_account_selection_tokens SET consumed_at = now() \
+    WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now()";
 /// `SESSION_TOKEN_UPSERT_SQL`
 const KEEP_TOKEN: &str = "INSERT INTO identity_session_tokens \
         (session_id, token_hash, expires_at, created_at, updated_at) \
@@ -241,11 +244,13 @@ impl State {
 }
 
 /// What a sign-in rests on: a person, and when they began to say who they are, by the clock of the database. A
-/// first proof that was recorded after it ended it. Without a time any did.
+/// first proof that was recorded after it ended it. Without a time any did. Where they choose an account, the hash
+/// of what they were given for it, which is used up with the write that rests on it.
 #[derive(Clone, Copy, Debug)]
 pub struct Evidence<'a> {
     pub user: &'a str,
     pub since: Option<&'a str>,
+    pub selection: Option<&'a str>,
 }
 
 impl Evidence<'_> {
@@ -260,10 +265,16 @@ impl Evidence<'_> {
             (&self.since as _, Type::TEXT),
         ];
         let proven = session.query(PROVEN_SINCE, &of).await.map_err(late)?;
-        match proven.is_empty() {
-            true => Ok(()),
-            false => Err(Ended::Over),
+        if !proven.is_empty() {
+            return Err(Ended::Over);
         }
+        if let Some(selection) = self.selection {
+            let used = session.execute(USE_UP, &[(&selection as _, Type::TEXT)]);
+            if used.await.map_err(late)? == 0 {
+                return Err(Ended::Over);
+            }
+        }
+        Ok(())
     }
 }
 

@@ -365,7 +365,7 @@ fn the_typescript_is_the_one_this_follows() {
             SELECTION,
             "export function registerAccountSelectionRoutes(",
             "",
-            0x9f46_f72e_cedf_b5ff,
+            0x4f0e_ae28_ae79_800e,
         ),
         (
             CHOICES,
@@ -395,7 +395,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "  app.onError((error, c) => {",
             "\n  });\n",
-            0xd7a8_1e3d_a731_a5ee,
+            0x7ec7_cda4_e712_cb2d,
         ),
         (
             ACTOR,
@@ -576,7 +576,7 @@ fn the_typescript_is_the_one_this_follows() {
             STORE,
             "export async function requireStandingEvidence(",
             "\n}\n",
-            0xb962_878f_78dd_a58a,
+            0x08e2_06d5_8101_1927,
         ),
         (
             STORE,
@@ -606,7 +606,7 @@ fn the_typescript_is_the_one_this_follows() {
             STORE,
             "export async function getAccountSelectionTokenByHash(",
             "\n}\n",
-            0x7770_80e8_bee1_c45c,
+            0x71a6_a2bf_d787_dc40,
         ),
         (
             STORE,

@@ -129,6 +129,7 @@ impl SignIn {
             evidence: Evidence {
                 user,
                 since: Some(since.as_str()),
+                selection: None,
             },
             method: "password",
             account: body["accountId"].as_str(),

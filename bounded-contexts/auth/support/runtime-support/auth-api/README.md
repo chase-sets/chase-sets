@@ -127,8 +127,9 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
    failure (500). Nothing writes one. After a wrong one that takes less to compare, either runtime works on until
    it has taken as long as any other.
 6. Somebody with one account is signed in for it, and somebody with several for the one the request names.
-   Without a name they get a token to choose with, which lasts ten minutes and is used up by the first who
-   sends it, whatever comes of it. To look at the choices uses nothing up.
+   Without a name they get a token to choose with, which lasts ten minutes. It is used up in the transaction that
+   keeps what they are given for it, so of several at once the first alone is signed in, and one that ended
+   meanwhile is 401 `sign_in_ended`. To look at the choices uses nothing up, and neither does a refused choice.
 7. A sign-in begins in the generation of the user's sign-ins that is the current one when it is stored. Where
    that changes meanwhile it is tried again, three times in all, and then it is 409.
 8. The first proof of an address or a number ends what was begun before it: the answer is 401 `sign_in_ended`.
