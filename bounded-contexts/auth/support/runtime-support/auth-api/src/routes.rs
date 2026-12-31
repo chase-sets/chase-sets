@@ -9,7 +9,7 @@ use crate::{
     attempts::{Attempts, Surface, Try},
     changes::{self, Changes, Command, Ended, Refused},
     choosing, claiming, current,
-    guests::{self, Guests},
+    guests::{self, Guests, Token},
     invitations::{self, Invitations},
     links::Links,
     member,
@@ -116,10 +116,10 @@ const fn signed_in(method: Method, path: &'static str, waits: Waits) -> Rule {
 }
 
 /// For a guest at checkout, whom one of our own servers asks for. Whoever is nobody is told so as by the host.
-const fn guest(method: Method, waits: Waits) -> Rule {
+const fn guest(path: &'static str, method: Method, waits: Waits) -> Rule {
     Rule {
         method,
-        path: CONTACT,
+        path,
         access: Access::SignedIn,
         refusals: Refusals {
             signed_out: None,
@@ -390,12 +390,9 @@ pub static CONTEXT: Context = Context {
             proof(ACCEPT),
             proof(ACCEPTED),
             proof(START),
-            guest(Method::GET, Waits::All),
-            guest(Method::POST, Waits::None),
-            Rule {
-                path: CLAIM,
-                ..guest(Method::POST, Waits::None)
-            },
+            guest(CONTACT, Method::GET, Waits::All),
+            guest(CONTACT, Method::POST, Waits::None),
+            guest(CLAIM, Method::POST, Waits::None),
             proof(CLAIM_LINK),
             proof(CLAIM_BY_TOKEN),
             proof(CLAIM_BY_LINK),
@@ -496,7 +493,7 @@ impl Routes {
                 return told.map(unkept);
             }
             SIGN_OUT => return self.sign_out(call, acting).await,
-            EXIT => return guests::exit(&self.db, &call).await,
+            EXIT => return guests::exit(&self.db, &call.headers).await,
             START | CONTACT | CLAIM | CLAIM_LINK | CLAIM_BY_TOKEN | CLAIM_BY_LINK
             | CLAIM_BY_PASSKEY => {
                 return answered(self.check_out(rule, call, acting).await);
@@ -751,7 +748,8 @@ impl Routes {
             return Ok(guests::unknown());
         }
         if rule.method == Method::GET {
-            return Ok(self.guests.contact(db, &call, acting.as_ref()).await?);
+            let token = Token::of(&call, acting.as_ref());
+            return Ok(self.guests.contact(db, &from, token).await?);
         }
         if let Some(refused) = self.guests.claims(db, &from).await? {
             return Ok(refused);
@@ -762,8 +760,8 @@ impl Routes {
             CLAIM => "context",
             path => return self.become_somebody(path, call, context, acting).await,
         };
-        let by = (&call, acting.as_ref());
-        let guest = match self.guests.stepping(db, by, step).await? {
+        let token = Token::of(&call, acting.as_ref());
+        let guest = match self.guests.stepping(db, token, step).await? {
             Ok(guest) => guest,
             Err(refused) => return Ok(refused),
         };
@@ -800,8 +798,8 @@ impl Routes {
         if path == CLAIM_BY_LINK {
             let [payment, held] = [member(&body, "paymentId")?, member(&body, "continuation")?];
             let of = [js::trim(&payment), js::trim(&held)];
-            let counted = self.guests.steps(db, "continuation", &of.join(":"));
-            if let Some(refused) = counted.await? {
+            let link = of.join(":");
+            if let Some(refused) = self.guests.steps(db, "continuation", &link).await? {
                 return Ok(refused);
             }
             let with = self.reached(&call, acting.as_ref());
@@ -812,8 +810,8 @@ impl Routes {
             CLAIM_BY_TOKEN => "magic-link",
             _ => "passkey",
         };
-        let by = (&call, acting.as_ref());
-        let guest = match self.guests.stepping(db, by, step).await? {
+        let token = Token::of(&call, acting.as_ref());
+        let guest = match self.guests.stepping(db, token, step).await? {
             Ok(guest) => guest,
             Err(refused) => return Ok(refused),
         };
