@@ -63,7 +63,6 @@ export type PayoutRuntimeDeps = Readonly<{
   operationsRecorder?: SettlementOperationsRecorder;
   notificationOutbox?: NotificationOutbox;
   payoutDestinationFrictionPolicy?: Partial<PayoutDestinationFrictionPolicy>;
-  sensitiveActionVerifier?: SensitiveActionVerifier;
   webhookTelemetry?: ProviderWebhookTelemetry;
   /** Identity's closed accounts. Without it, nobody can say which wallets belong to a closed account. */
   closedAccounts?: ClosedAccountsPort;
@@ -88,25 +87,6 @@ export type PayoutDestinationFrictionPolicy = Readonly<{
    */
   accountManagementRecentAuthMaxAgeMinutes: number;
 }>;
-
-/**
- * Verifies an out-of-band sensitive-action token for a payout **request** made
- * inside the payout-destination cooling window. This is the only surviving
- * consumer: the embedded account-management session no longer accepts a token
- * at all and instead evaluates Auth's recent-authentication fact (see
- * `createPayoutAccountManagementSession` in `../../payout-readiness/api/runtime`),
- * so no action carries two competing step-up contracts. With no verifier wired,
- * the cooling window is an unconditional block -- the shipped behavior this
- * friction was designed to produce.
- */
-export type SensitiveActionVerifier = (
-  input: Readonly<{
-    accountId: AccountId;
-    userId?: string | null;
-    token: string;
-    purpose: "payout-request";
-  }>,
-) => Promise<boolean>;
 
 export type PayoutReconciliationJobPayload = Readonly<{
   accountId: string;
@@ -282,7 +262,6 @@ export type PayoutServices = Readonly<{
       note?: string | null;
       notificationEmail?: string | null;
       actorUserId?: string | null;
-      sensitiveActionToken?: string | null;
       idempotencyKey?: string | null;
     }>,
     context: EventStoreContext,
