@@ -632,6 +632,7 @@ fn is_apart(name: &str) -> bool {
             "settlement.payout-reconciliation",
             "ordering.payment-deadline-sweep",
             jobs::SINCE,
+            "ordering.refunded-order-cancellation",
             "payments.refund-decisions",
             "payments.reconciliation",
             "payments.wallet-funding-reconciliation",
