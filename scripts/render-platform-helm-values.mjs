@@ -502,6 +502,19 @@ export const doksStagingNativeProjectionGroups = [
   "order-webhook",
   "account-closure",
   "magic-link-email",
+  // Refunds, the holds a support case ends, what payments and added funds do to a wallet, and protection coverage.
+  // The coverage groups decide on what `payment-source` keeps.
+  "refund-basis",
+  "cancel-refund",
+  "support-refund",
+  "hold-release",
+  "payment-source",
+  "funding-source",
+  "coverage-reserve",
+  "coverage-recover",
+  // What a sale takes from the quantity a seller typed. `sold-quantity` waits for `inventory-supply`.
+  "sold-quantity",
+  "quantity-claims",
 ];
 // The scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the databases and need no binding
 // beyond those of the groups above.

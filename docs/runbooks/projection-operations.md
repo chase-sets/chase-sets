@@ -428,7 +428,7 @@ The next batch is the read models left in eight contexts. The staging worker lis
 Before listing any of the three coverage-facts-wait groups (`payment-source`,
 `coverage-reserve`/`coverage-recover` or `collision-case`) on a native host, its
 database role must have `SELECT` on `settlement_protection_coverage_rejections`.
-None of these three groups is listed in staging or production today.
+The roles of both workers had it on 2026-12-31.
 
 Production handed `payment-page` back on 2026-12-24, because one of its streams there was blocked, so its rebuild could not finish. The host then applied the other streams only when it retried the recovery, up to 60 s apart. Since [#13648 Keep a natively hosted group applying other streams while one blocked stream holds its rebuild open](https://github.com/chase-sets/chase-sets/issues/13648) it keeps them current, as the TypeScript runner does, and logs `recovery_blocked` (above). The rebuild completed in production on 2026-12-28 with no stream of the group blocked, so production lists it again. The blocked stream left there belongs to `payment-source`, which no environment lists ([#13317 Rebuild the payment page when a refund predates cumulative refund tracking](https://github.com/chase-sets/chase-sets/issues/13317)). A census rebuilds into an empty target, so it shows neither a blocked stream nor an unfinished rebuild. Before listing any other group, check that Projection Operations shows neither for it in that environment.
 
@@ -581,6 +581,37 @@ After the handoff, check each group as above, and then check in staging only:
 3. Set the Card Variant of one published card and confirm that an order placed after that names the printing.
 
 Do not close an account or give an agent client a callback address only to test this. Each of the six is handed back by removing it alone from the list, but `listing-stock` goes first, or along, when `inventory-supply` does. Hand all six back on the conditions named above for a step, or if one fact raises a listing, queues an update or sends an email twice.
+
+The ninth step is ten groups that follow money and sold quantities, and only staging lists them. It needs no binding beyond those above. `hold-release` opens the most sessions of them, five, so the widest pass stays at eight.
+
+| Target | Group | Sources beyond the target | What it does |
+| --- | --- | --- | --- |
+| Platform Operations | `refund-basis` | Ordering, Payments | Keeps what a buyer paid for an order, for the refund a support case may give |
+| Payments | `cancel-refund` | Ordering | Reserves the refund of a cancelled order that was paid |
+| Payments | `support-refund` | Platform Operations, Fulfillment | Reserves the refund that a support case ended in, less a return label where that applies |
+| Settlement | `hold-release` | Platform Operations, Payments | Ends the hold on a sale once what it waits for has happened, such as a refund that is paid and debited or a dispute the seller won |
+| Settlement | `payment-source` | Payments | Credits sellers for a captured payment, debits them for a refund or a dispute, and records what each order adds to the protection reserve |
+| Settlement | `funding-source` | Payments | Credits added funds to a wallet and takes back refunded or disputed ones |
+| Settlement | `coverage-reserve` | Platform Operations | Reserves the platform coverage a support case asks for, or records why not |
+| Settlement | `coverage-recover` | Inventory | Posts the value of a recovered item to the coverage of its remedy |
+| Marketplace | `sold-quantity` | Ordering, Inventory | Takes the units of a reserved order from the quantity a seller typed, pauses a listing that is sold out, and gives the units back when the order ends unpaid or cancelled |
+| Ordering | `quantity-claims` | Marketplace | Keeps the quantity each listing offers, and ends an order's claim once the listing counted it |
+
+None of the ten calls a provider. The TypeScript refund groups ask Stripe right after they reserve a refund. The native ones leave that to the next pass of `payments.reconciliation`, which stays on TypeScript, so a refund starts up to one interval later. Their read-only staging censuses were clean on 2026-12-31, after the last change to what they decide. On that day each was at an active generation with no blocked stream, no unfinished rebuild and no fact past its checkpoint. Read these again before an environment lists the groups, or rebuilds one:
+
+1. `payment-source` waits for a refund's coverage, and `coverage-recover` for the coverage of a recovered value, for up to 15 minutes from the fact's own time. Its later facts wait meanwhile, for every seller. `coverage-reserve` decides on the reserve that `payment-source` keeps, so list it with that group or after it.
+2. `coverage-reserve`: count the `settlement.protection-coverage.rejected.v1` facts. A rebuild asks for each refused coverage again and reserves it if the funds are there by then. Staging held none, and no fact that either coverage group handles, so a clean census says nothing about how they follow their first one; their parity tests do.
+3. `cancel-refund` and `support-refund`: `payments.reconciliation` must be running, and no effect row may have `waiting_events`. Staging had four and two refunds requested, one return awaited and none waiting. A refund that is reserved already is not reserved again.
+4. `funding-source` follows `SETTLEMENT_PREPAID_BALANCE_ENABLED`, which the worker passes on, so run its census with the environment's own value. Every worker that can hold the group needs the same one, and until the host has it every fact stalls the group. Staging has it on, with two facts applied and none kept.
+5. `sold-quantity`: `inventory-supply` must be caught up with no rebuild open, because a reservation waits for the hold that group records.
+
+After the handoff, check each group as above, and then check in staging only:
+
+1. Pay for an order and confirm one credit to the seller's wallet. Cancel a paid order that has not shipped and confirm one refund at Stripe's test mode, one debit and the stock back once.
+2. Add funds to a wallet and confirm one credit.
+3. Sell part of a listing whose quantity the seller typed, and confirm that the quantity falls by what was sold, once.
+
+Each is handed back by removing it alone from the list. Hand all ten back on the conditions named above for a step, or at once if a credit, a debit, a refund or a sold quantity is counted twice.
 
 Staging and production hand the host ten scheduled jobs (`doksProductionNativeJobs` in `scripts/render-platform-helm-values.mjs`, rendered as `WORKER_NATIVE_JOBS`): Marketplace's seller availability, review window, review reminder and review opportunity jobs, Settlement's spend hold, seller funds and account linkage jobs and Pricing's market rollups closer. Staging has run them since 2026-12-24, and also hands the host the lane that previews repricing policies and the jobs below (`doksStagingNativeJobs`). On 2026-12-23, and in production again on 2026-12-30, the listing statements of the ten took under 50 ms each, and the host's bindings had the same role, time zone and date style as the worker's. The seller funds job also reads the events of Payments and Platform Operations, and releases nothing while the support hold group has any to apply ([Money Operations](money-operations.md)). `pricing.market-rollups-closer` is long, so it runs beside the host's other work under an admission of its own, with two database sessions, also where the host schedules its groups itself (`WORKER_NATIVE_SCHEDULER`). The other nine then wait for their place among the groups' turns, and their logged `runMs` includes that wait.
 
