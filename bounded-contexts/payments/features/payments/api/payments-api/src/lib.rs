@@ -1,8 +1,11 @@
-//! The reads of what an account pays: its payments, the orders it is about to pay and what that
-//! costs, its saved payment methods and what it added to its balance, for the platform API's native
-//! host. README.md lists them and the database access they need.
+//! What an account pays: its payments, the orders it is about to pay and what that costs, its saved
+//! payment methods with the one it pays with, and what it added to its balance, for the platform
+//! API's native host. README.md lists the routes and the database access they need.
 
+mod affordances;
+mod attempts;
 mod checkout;
+mod chosen;
 mod fees;
 mod fold;
 mod funding;
@@ -17,6 +20,8 @@ pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Failed, rows};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::fmt::Write;
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "payments";
@@ -27,6 +32,15 @@ type Row = Map<String, Value>;
 fn text<'a>(row: &'a Row, column: &str) -> Result<&'a str, Failed> {
     let text = row.get(column).and_then(Value::as_str);
     text.ok_or_else(rows::unread)
+}
+
+/// The SHA-256 of a text, in small hexadecimal digits.
+fn digest(text: &str) -> String {
+    let digest = Sha256::digest(text);
+    digest.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
 }
 
 /// These fields of an object, each under its new name. What is not there is not answered.

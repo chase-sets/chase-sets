@@ -136,9 +136,7 @@ import { attributeProjectionHotLag } from "@chase-sets/platform-runtime/projecti
 
 import {
   bootstrapPlatformControlPlane,
-  createEvidenceWindowCorrelation,
   createNullEvidenceWindowCorrelation,
-  createPostgresEvidenceWindowRegistration,
   createPostgresEvidenceWindowProviderWrite,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -217,10 +215,7 @@ const runtimeLifecycle = createRuntimeLifecycleRegistry();
 const controlPlane = createPostgresPlatformControlPlane(pools.control, {
   lifecycle: runtimeLifecycle,
 });
-const evidenceWindowCorrelation =
-  config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
-    ? createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(pools.control))
-    : createNullEvidenceWindowCorrelation();
+const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
 let projectionWakeRunnerLoop: WorkerRunnerLoop | null = null;
 let projectionRunnerLoop: WorkerRunnerLoop | null = null;
 const projectionWakeKey = createProjectionGroupRunnerName;
@@ -664,7 +659,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
   // The account this worker moves money and takes payments on; the host is given it only with
-  // a job that asks Stripe. While either is a stand-in, such a job stays here.
+  // a group or a job that asks Stripe. While either is a stand-in, such a one stays here.
   ...(config.moneyMovement.kind === "stripe" && config.paymentProcessor.kind === "stripe"
     ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
     : {}),

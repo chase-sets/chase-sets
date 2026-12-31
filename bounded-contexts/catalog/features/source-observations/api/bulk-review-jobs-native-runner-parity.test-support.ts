@@ -31,13 +31,13 @@ export const lane = "job:catalog.source-observation-bulk-jobs.lane-1";
 /** Both runtimes claim units as this worker, unless a case says otherwise. */
 export const WORKER = "bulk-review-jobs-worker";
 export const channels = ["platform_event_store_commits", "catalog_source_observation_durable_job_events"] as const;
-const roles = [
+export const roles = [
   "bulk_review_jobs_target_writer",
   "bulk_review_jobs_lease_writer",
   "bulk_review_jobs_terminal_writer",
 ] as const;
 /** Each role's own schema, then the incumbent's three. */
-const schemas = [
+export const schemas = [
   "bulk_review_jobs_native",
   "bulk_review_jobs_control",
   "bulk_review_jobs_terminals",
@@ -336,13 +336,13 @@ export const moving = (streamId: string, eventType: string, payload: JsonObject,
   ] as const;
 
 /** What gets in the way of a pass, and what a case waits for before it does. */
-export function disturbances(raw: PgTransactionalPool, role: string = roles[0]) {
+export function disturbances(raw: PgTransactionalPool, role: string = roles[0], table = UNITS) {
   const busy = async (where: string) =>
     (await raw.query(`SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND ${where}`)).rows.length > 0;
   const asleep = () => busy("wait_event='PgSleep'");
   const ended = (db: PgQueryable, job: string, count: number) =>
     until("ended units", async () => {
-      const sql = `SELECT count(*)::int AS n FROM ${UNITS} WHERE job_id=$1 AND completed_at IS NOT NULL`;
+      const sql = `SELECT count(*)::int AS n FROM ${table} WHERE job_id=$1 AND completed_at IS NOT NULL`;
       return Number((await all(db, sql, [job]))[0]?.n) >= count;
     });
   /** Each row that statements store in, or change of, this table does this first. */
@@ -399,14 +399,14 @@ export const jobs = (db: PgQueryable, table = JOBS) =>
         updated_at>=COALESCE(completed_at,updated_at) AS moved_last,updated_at>now()-interval '10 minutes' AS recent
         FROM ${table} j ORDER BY j.created_at,job_id`,
   );
-export const units = (db: PgQueryable) =>
+export const units = (db: PgQueryable, table = UNITS) =>
   all(
     db,
     `SELECT job_id,unit_id,unit_kind,state,payload::text AS payload,result::text AS result,error_message,claim_owner_id,
         CASE WHEN claimed_until IS NOT NULL THEN 'claimed' END AS claimed,CASE WHEN claim_token IS NOT NULL THEN 'taken' END AS taken,
         state='running' OR (claimed_until IS NULL AND claim_token IS NULL) AS freed,attempt_count,created_at::text AS created_at,
         completed_at>=created_at AS ended,updated_at=COALESCE(completed_at,updated_at) AS moved_last
-        FROM ${UNITS} ORDER BY job_id,unit_id`,
+        FROM ${table} ORDER BY job_id,unit_id`,
   );
 // What a job's readers were told.
 export const told = (db: PgQueryable, table = JOBS, tableOfEvents = JOB_EVENTS) =>

@@ -539,6 +539,29 @@ it.skipIf(!config)(
           { item: "pair_up", applied: 2 },
         ]);
 
+        // A pass that cannot open one of its sessions leaves none of the others behind,
+        // while its process lives on.
+        const sessions = async () =>
+          (
+            await pools.admin.query(
+              "SELECT count(*)::int AS open FROM pg_stat_activity WHERE usename IN ('timed_source_reader','timed_target_writer','timed_lease_writer')",
+            )
+          ).rows[0].open as number;
+        let running = true;
+        const refused = probe("unverified source", "unverified target", "unverified control", "rest").finally(
+          () => (running = false),
+        );
+        let [seen, last] = [0, 0];
+        while (running) {
+          const open = await sessions();
+          if (open > 0) [seen, last] = [Math.max(seen, open), performance.now()];
+          await delay(5);
+        }
+        expect(receiptsOf(await refused)).toEqual(["identity", "identity", "identity", "rest"]);
+        expect(seen).toBeGreaterThan(0);
+        expect(performance.now() - last).toBeGreaterThan(1_500);
+        expect(receiptsOf(await probe("run"))[0]).toMatch(/^applied \d+ 0$/u);
+
         // However the transaction before it ended, each began with nothing prepared but what
         // enters its first fact, prepared no text twice, and planned each use for its values.
         const kept = await all(

@@ -12,7 +12,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { isMarketEstimateCurrentAt } from "@chase-sets/market-estimate-display";
 import { createInternalId } from "@chase-sets/primitives/typed-ids";
 import {
@@ -677,15 +677,17 @@ export type PricingRecommendationServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
-export function createPricingRecommendationRuntime(
-  deps: PricingRecommendationRuntimeDeps,
-): PricingRecommendationServices {
+function isTransactionalPool(db: PgQueryable): db is PgTransactionalPool {
+  return typeof (db as { connect?: unknown }).connect === "function";
+}
+
+function createPricingRecommendationJobStores(db: PgQueryable) {
   const jobStore = createPostgresDurableJobStore<
     PricingRecommendationJobPayload,
     PricingRecommendationJobProgress,
     PricingRecommendationJobResult
   >(
-    deps.db,
+    db,
     {
       jobsTable: "pricing_recommendation_jobs",
       eventsTable: "pricing_recommendation_job_events",
@@ -699,7 +701,7 @@ export function createPricingRecommendationRuntime(
     PricingRecommendationWorkUnitPayload,
     PricingRecommendationWorkUnitResult
   >(
-    deps.db,
+    db,
     {
       jobsTable: "pricing_recommendation_jobs",
       eventsTable: "pricing_recommendation_job_events",
@@ -709,6 +711,16 @@ export function createPricingRecommendationRuntime(
       workflowName: "pricing.recommendations",
     },
   );
+  return { jobStore, workUnitStore };
+}
+
+type PricingRecommendationJobStores = ReturnType<typeof createPricingRecommendationJobStores>;
+
+export function createPricingRecommendationRuntime(
+  deps: PricingRecommendationRuntimeDeps,
+): PricingRecommendationServices {
+  const pooledStores = createPricingRecommendationJobStores(deps.db);
+  const { jobStore, workUnitStore } = pooledStores;
   const codec = createPassthroughDomainEventCodec<PricingRecommendationEvent>();
   const { commandHandler } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
@@ -1320,35 +1332,44 @@ export function createPricingRecommendationRuntime(
       if ((params.action === "apply" || params.action === "dismiss") && recommendationIds.length === 0) {
         throw new Error("Recommendation job requires at least one recommendation.");
       }
-      const job = await jobStore.enqueue({
-        jobId: createPricingRecommendationJobId(),
-        jobKind: JOB_KINDS[params.action],
-        payload: {
-          action: params.action,
-          accountId: params.accountId,
-          recommendationIds,
-          ...(params.action === "apply"
-            ? {
-                approvedPrices: (params.approvedPrices ?? []).filter(({ recommendationId }) =>
-                  recommendationIds.includes(recommendationId),
-                ),
-              }
-            : {}),
-        },
-        progress: pricingJobProgress("queued", 0, recommendationIds.length, "Recommendation job queued."),
-        eventContext: context,
-      });
-      if (params.action === "dismiss") {
-        await workUnitStore.enqueue({
-          jobId: job.jobId,
-          units: recommendationIds.map((recommendationId) => ({
-            unitId: recommendationId,
-            unitKind: "dismiss",
-            payload: { recommendationId },
-          })),
+      const write = async (stores: PricingRecommendationJobStores) => {
+        const job = await stores.jobStore.enqueue({
+          jobId: createPricingRecommendationJobId(),
+          jobKind: JOB_KINDS[params.action],
+          payload: {
+            action: params.action,
+            accountId: params.accountId,
+            recommendationIds,
+            ...(params.action === "apply"
+              ? {
+                  approvedPrices: (params.approvedPrices ?? []).filter(({ recommendationId }) =>
+                    recommendationIds.includes(recommendationId),
+                  ),
+                }
+              : {}),
+          },
+          progress: pricingJobProgress("queued", 0, recommendationIds.length, "Recommendation job queued."),
+          eventContext: context,
         });
-      }
-      return job;
+        if (params.action === "dismiss") {
+          await stores.workUnitStore.enqueue({
+            jobId: job.jobId,
+            units: recommendationIds.map((recommendationId) => ({
+              unitId: recommendationId,
+              unitKind: "dismiss",
+              payload: { recommendationId },
+            })),
+          });
+        }
+        return job;
+      };
+      // One transaction, so no dismissal is left waiting for units that were never stored. The stores get
+      // only the client's query, because they would take a client with connect() for a pool.
+      return isTransactionalPool(deps.db)
+        ? withPgTransaction(deps.db, (client) =>
+            write(createPricingRecommendationJobStores({ query: client.query.bind(client) })),
+          )
+        : write(pooledStores);
     },
     getRecommendationJob: (jobId) => jobStore.get(jobId),
     listRecommendationJobEvents: (jobId, afterSequence = 0) => jobStore.listEvents(jobId, afterSequence),

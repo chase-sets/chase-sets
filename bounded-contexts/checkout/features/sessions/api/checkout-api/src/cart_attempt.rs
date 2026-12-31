@@ -24,6 +24,8 @@ use std::collections::{HashMap, HashSet};
 /// `CHECKOUT_CART_ATTEMPT_MAX_REDECISIONS`
 pub(crate) const DECIDED_AGAIN: usize = 2;
 const NO_ATTEMPT: &str = "A caller-created cart attempt is required.";
+const INACTIVE: &str = "Cart lines may only reference active catalog items.";
+const ANOTHER_PRODUCT: &str = "Cart line product id does not match the selected options.";
 /// The longest message a result keeps.
 const LONGEST: usize = 512;
 
@@ -77,7 +79,8 @@ impl Buyer<'_> {
             let mut result = asked.answer("committed");
             let (carts, vector) = self.decide(&write).await?;
             result["vector"] = vector;
-            if let Some(told) = self.stored(&asked, &carts, result).await? {
+            let changes: Vec<Change<'_>> = carts.iter().map(Cart::change).collect();
+            if let Some(told) = self.stored(&asked, &changes, result).await? {
                 return Ok(told);
             }
         }
@@ -87,26 +90,26 @@ impl Buyer<'_> {
         told.ok_or_else(|| Failed::from(StoreError::Conflict).into())
     }
 
-    /// Stores the events of these carts with the result, and tells it. Where another request under
-    /// the same id was first, its result is told instead. None where a cart changed meanwhile.
-    async fn stored(
+    /// Stores what these streams gain with the result, and tells it. Where another request under the
+    /// same id was first, its result is told instead. None where a stream changed meanwhile.
+    pub(crate) async fn stored(
         &self,
         asked: &Asked<'_>,
-        carts: &[Cart],
+        changes: &[Change<'_>],
         mut result: Value,
     ) -> Result<Option<Value>, Failed> {
         let completed = [asked.completed(&result)];
         let attempt = asked.stream();
-        // A cart that was read and stays as it is must still be what it was.
-        let changed = carts
+        // What was read and stays as it is must still be what it was.
+        let changes = changes
             .iter()
-            .filter(|cart| cart.version > 0 || !cart.events.is_empty());
-        let mut appends: Vec<Append<'_>> = changed
-            .map(|cart| Append {
-                stream: &cart.stream,
-                expected: Expected::Version(cart.version),
+            .filter(|change| change.version > 0 || !change.events.is_empty());
+        let mut appends: Vec<Append<'_>> = changes
+            .map(|change| Append {
+                stream: change.stream,
+                expected: Expected::Version(change.version),
                 context: self.context,
-                events: &cart.events,
+                events: change.events,
             })
             .collect();
         appends.push(Append {
@@ -203,6 +206,13 @@ impl Buyer<'_> {
         let event = state.add(self.owner, new);
         Ok(carts.apply(OWN, &id, "added", event))
     }
+}
+
+/// What a stream gains with an attempt that found it at this version.
+pub(crate) struct Change<'a> {
+    pub stream: &'a str,
+    pub version: i64,
+    pub events: &'a [NewEvent],
 }
 
 /// The own cart is read first.
@@ -314,6 +324,14 @@ impl Cart {
         })
     }
 
+    fn change(&self) -> Change<'_> {
+        Change {
+            stream: &self.stream,
+            version: self.version,
+            events: &self.events,
+        }
+    }
+
     fn take(&mut self, event: NewEvent) {
         let data = event.payload.as_object();
         data.and_then(|data| self.state.take(event.kind, data))
@@ -322,52 +340,90 @@ impl Cart {
     }
 }
 
+/// A product of the Catalog with the options somebody chose, and the words it has for it.
+pub(crate) struct Product {
+    pub id: String,
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub options: Vec<(String, String)>,
+    pub summary: Option<String>,
+}
+
+impl Product {
+    /// `named` is what a request calls it. The refusals are of an item that is not active, and of
+    /// another name than the options give.
+    pub fn of(
+        item: &Row,
+        id: &str,
+        named: &str,
+        options: &[(String, String)],
+        [inactive, another]: [&str; 2],
+    ) -> Result<Result<Self, Refused>, Misshapen> {
+        let refused = |why: &str| Ok(Err(why.to_owned()));
+        if said(item, "status").as_deref() != Some("active") {
+            return refused(inactive);
+        }
+        let schema = item.get("product_schema");
+        let schema = schema.filter(|schema| schema.is_object() || schema.is_array());
+        let mut chosen: Vec<Value> = Vec::new();
+        for (dimension, option) in options {
+            let dimension = required(dimension, "Selected options must include a dimension.");
+            let option = required(option, "Selected options must include an option.");
+            match (dimension, option) {
+                (Ok(dimension), Ok(option)) => {
+                    chosen.push(json!({ "dimensionId": dimension, "optionId": option }));
+                }
+                (Err(refused), _) | (_, Err(refused)) => return Ok(Err(refused)),
+            }
+        }
+        let mut dimensions = HashSet::new();
+        if !chosen
+            .iter()
+            .all(|one| dimensions.insert(one["dimensionId"].as_str()))
+        {
+            return refused("Selected options may include each dimension at most once.");
+        }
+        let product = match product(id, schema, &chosen)? {
+            Ok(product) => product,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        if js::trim(named) != product.id {
+            return refused(another);
+        }
+        let summary = summary(schema, &product.selection)?;
+        let options = product.selection.iter().map(|chosen| {
+            let text = |name: &str| chosen[name].as_str().map(str::to_owned).ok_or(Misshapen);
+            Ok((text("dimensionId")?, text("optionId")?))
+        });
+        Ok(Ok(Self {
+            id: product.id,
+            title: said(item, "title").ok_or(Misshapen)?,
+            subtitle: said(item, "subtitle"),
+            options: options.collect::<Result<_, _>>()?,
+            summary,
+        }))
+    }
+}
+
+fn said(item: &Row, column: &str) -> Option<String> {
+    item.get(column).and_then(Value::as_str).map(str::to_owned)
+}
+
 /// The product of a request, with the words and the picture the Catalog has for it.
 fn new_line(item: &Row, add: &Add) -> Result<Result<NewLine, Refused>, Misshapen> {
-    let refused = |why: &str| Ok(Err(why.to_owned()));
-    let said = |column: &str| item.get(column).and_then(Value::as_str).map(str::to_owned);
-    if said("status").as_deref() != Some("active") {
-        return refused("Cart lines may only reference active catalog items.");
-    }
-    let schema = item.get("product_schema");
-    let schema = schema.filter(|schema| schema.is_object() || schema.is_array());
-    let mut chosen: Vec<Value> = Vec::new();
-    for (dimension, option) in &add.options {
-        let dimension = required(dimension, "Selected options must include a dimension.");
-        let option = required(option, "Selected options must include an option.");
-        match (dimension, option) {
-            (Ok(dimension), Ok(option)) => {
-                chosen.push(json!({ "dimensionId": dimension, "optionId": option }));
-            }
-            (Err(refused), _) | (_, Err(refused)) => return Ok(Err(refused)),
-        }
-    }
-    let mut dimensions = HashSet::new();
-    if !chosen
-        .iter()
-        .all(|one| dimensions.insert(one["dimensionId"].as_str()))
-    {
-        return refused("Selected options may include each dimension at most once.");
-    }
-    let product = match product(&add.item, schema, &chosen)? {
+    let refusals = [INACTIVE, ANOTHER_PRODUCT];
+    let product = Product::of(item, &add.item, &add.product, &add.options, refusals)?;
+    let product = match product {
         Ok(product) => product,
         Err(refused) => return Ok(Err(refused)),
     };
-    if js::trim(&add.product) != product.id {
-        return refused("Cart line product id does not match the selected options.");
-    }
-    let summary = summary(schema, &product.selection)?;
-    let options = product.selection.iter().map(|chosen| {
-        let text = |name: &str| chosen[name].as_str().map(str::to_owned).ok_or(Misshapen);
-        Ok((text("dimensionId")?, text("optionId")?))
-    });
     Ok(Ok(NewLine {
         id: create_id("cli"),
         item: add.item.clone(),
         product: product.id,
-        language: said("language_code"),
-        title: said("title").ok_or(Misshapen)?,
-        subtitle: said("subtitle"),
+        language: said(item, "language_code"),
+        title: product.title,
+        subtitle: product.subtitle,
         picture: [
             "image_url",
             "image_srcset",
@@ -375,9 +431,9 @@ fn new_line(item: &Row, add: &Add) -> Result<Result<NewLine, Refused>, Misshapen
             "image_loading_alt",
             "image_loading_srcset",
         ]
-        .map(said),
-        options: options.collect::<Result<_, _>>()?,
-        summary,
+        .map(|column| said(item, column)),
+        options: product.options,
+        summary: product.summary,
         quantity: add.quantity,
         wanted: add.wanted.clone(),
     }))
@@ -415,7 +471,7 @@ fn is_same(line: &Line, new: &NewLine) -> bool {
 }
 
 /// Stored product data has not the shape a line needs, which its buyer is told nothing of.
-fn misshapen() -> Failed {
+pub(crate) fn misshapen() -> Failed {
     Failed("an item's options could not be read".into())
 }
 
@@ -448,7 +504,7 @@ fn outcome(index: usize, command: &Command, done: Outcome, carts: &[Cart]) -> Va
 }
 
 /// `message.slice(0, 512)`
-fn short(message: &str) -> &str {
+pub(crate) fn short(message: &str) -> &str {
     let mut length = 0;
     let end = message.char_indices().find(|(_, char)| {
         length += char.len_utf16();
@@ -458,7 +514,7 @@ fn short(message: &str) -> &str {
 }
 
 /// `computeCheckoutCommandAttemptRequestHash`
-fn hash(body: &Value) -> String {
+pub(crate) fn hash(body: &Value) -> String {
     let mut text = String::new();
     canonical(body, Some("attemptId"), &mut text);
     crate::attempts::digest(&["checkout-command-attempt-request/v1", &text])
