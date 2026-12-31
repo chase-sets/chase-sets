@@ -7,6 +7,7 @@
 use crate::{
     NAME,
     decisions::{self, Ask, Reply},
+    evidence::{self, Proof, Standing},
     saying::{MOST, Maker, Stop, TRY_AGAIN, UNSETTLED, id_of},
     steps::{
         self, ACCEPTED, By, CANCELLED, CLOSED, DECLINED, DISPUTED, ESCALATED, EVIDENCE, OPENED,
@@ -26,6 +27,11 @@ use http::StatusCode;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::HashSet};
+
+mod found;
+pub mod opening;
+pub use found::find;
+pub use opening::{names_photos, open};
 
 const RECEIPT: &str = "support.support-request.participant-attempt-recorded";
 const OUTCOME: &str = "platform-operations.csat-outcome-fact.v1";
@@ -52,6 +58,7 @@ pub const ACTIONS: [[&str; 3]; 9] = [
 /// What a party does here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Act {
+    Prove,
     Respond,
     Accept,
     Decline,
@@ -64,6 +71,7 @@ pub enum Act {
 impl Act {
     const fn action(self) -> [&'static str; 3] {
         ACTIONS[match self {
+            Self::Prove => 1,
             Self::Respond => 2,
             Self::Accept => 3,
             Self::Decline => 4,
@@ -90,12 +98,16 @@ const fn bad(code: &'static str) -> Refusal {
 const NO_ATTEMPT: Refusal = bad("invalid-participant-attempt");
 const NO_BODY: Refusal = bad("invalid-participant-body");
 const NO_TARGET: Refusal = bad("invalid-participant-target");
+const NO_ORDER: Refusal = bad("invalid-order-id");
 const NO_TEXT: Refusal = bad("invalid-participant-text");
 const NO_AMOUNT: Refusal = bad("invalid-participant-amount");
+const NO_INSTANT: Refusal = bad("invalid-participant-instant");
 const NO_CURRENCY: Refusal = bad("invalid-participant-currency");
 const NO_LIST: Refusal = bad("invalid-participant-list");
 const NO_REFERENCE: Refusal = bad("invalid-participant-reference");
 const NO_ROLE: Refusal = bad("invalid-participant-role");
+const NO_QUERY: Refusal = bad("invalid-participant-query");
+const NO_ACTION: Refusal = bad("invalid-participant-action");
 const UNKNOWN_FIELD: Refusal = bad("unknown-participant-field");
 const OTHER_HASH: Refusal = bad("participant-hash-mismatch");
 const NOT_YOURS: Refusal = Refusal(StatusCode::FORBIDDEN, "support-request-unavailable");
@@ -114,16 +126,20 @@ const FAILED: Refusal = Refusal(
 );
 
 #[cfg(test)]
-pub const REFUSALS: [Refusal; 21] = [
+pub const REFUSALS: [Refusal; 25] = [
     NO_ATTEMPT,
     NO_BODY,
+    NO_ORDER,
     NO_TARGET,
     NO_TEXT,
     NO_AMOUNT,
+    NO_INSTANT,
     NO_CURRENCY,
     NO_LIST,
     NO_REFERENCE,
     NO_ROLE,
+    NO_QUERY,
+    NO_ACTION,
     UNKNOWN_FIELD,
     OTHER_HASH,
     OTHER_ROLE,
@@ -164,6 +180,18 @@ enum Halt {
     Unsettled,
 }
 
+impl Halt {
+    fn answer(self) -> Answer {
+        match self {
+            Self::Refused(refusal) => refusal.answer(),
+            Self::Domain(message) => {
+                Answer::error(StatusCode::BAD_REQUEST, "validation_failed", &message)
+            }
+            Self::Unsettled => Answer::error(StatusCode::SERVICE_UNAVAILABLE, UNSETTLED, TRY_AGAIN),
+        }
+    }
+}
+
 impl From<Refusal> for Halt {
     fn from(refusal: Refusal) -> Self {
         Self::Refused(refusal)
@@ -193,7 +221,7 @@ fn is_word(text: &str, lengths: std::ops::RangeInclusive<usize>) -> bool {
     lengths.contains(&text.len()) && text.bytes().all(is_one)
 }
 
-fn is_id(prefix: &str, text: &str) -> bool {
+pub fn is_id(prefix: &str, text: &str) -> bool {
     let rest = text.strip_prefix(prefix);
     let rest = rest.and_then(|rest| rest.strip_prefix('_'));
     rest.is_some_and(|rest| is_word(rest, 1..=80))
@@ -276,6 +304,14 @@ fn ids(value: Option<&Value>) -> Result<Option<Vec<String>>, Refusal> {
     ids.collect::<Result<_, _>>().map(Some)
 }
 
+/// Who a party says to be.
+fn party(role: Option<&str>) -> Result<Option<String>, Refusal> {
+    match role {
+        None | Some("buyer" | "seller") => Ok(role.map(str::to_owned)),
+        Some(_) => Err(NO_ROLE),
+    }
+}
+
 /// What an answer says, and who says to be answering.
 fn reply(body: &Map<String, Value>) -> Result<(Reply, Option<String>), Halt> {
     let amount = text_or_none(body.get("refundAmount"), 20)?;
@@ -295,9 +331,7 @@ fn reply(body: &Map<String, Value>) -> Result<(Reply, Option<String>), Halt> {
     let offered = text_or_none(body.get("offerResolutionType"), 80)?;
     let resolution = offered.map(decisions::resolution).transpose()?;
     let lines = ids(body.get("affectedLineIds"))?;
-    if !role.is_none_or(|role| ["buyer", "seller"].contains(&role)) {
-        return Err(NO_ROLE.into());
-    }
+    let role = party(role)?;
     let currency = currency.map(str::to_owned);
     let reply = Reply {
         kind,
@@ -309,7 +343,26 @@ fn reply(body: &Map<String, Value>) -> Result<(Reply, Option<String>), Halt> {
             currency,
         },
     };
-    Ok((reply, role.map(str::to_owned)))
+    Ok((reply, role))
+}
+
+/// What evidence without files says, and who says to be sending it.
+fn proof(body: &Map<String, Value>) -> Result<(Proof, Option<String>), Halt> {
+    let occurred_at = text_or_none(body.get("occurredAt"), 30)?;
+    if !occurred_at.is_none_or(evidence::is_written) {
+        return Err(NO_INSTANT.into());
+    }
+    let role = text_or_none(body.get("submittedByRole"), 10)?;
+    let kind = evidence::kind(text(body.get("evidenceType"), 80)?)?;
+    let summary = text(body.get("summary"), 4000)?.to_owned();
+    ids(body.get("attachments"))?;
+    let role = party(role)?;
+    let proof = Proof {
+        kind,
+        summary,
+        occurred_at: occurred_at.map(str::to_owned),
+    };
+    Ok((proof, role))
 }
 
 /// What a party asks for, as the hash of it was made: `canonicalParticipantRequest`.
@@ -322,6 +375,8 @@ struct Wish {
     words: Option<String>,
     /// The answer of a seller, and what they say they are to the request.
     reply: Option<(Reply, Option<String>)>,
+    /// Evidence, and what they say they are to the request.
+    proof: Option<(Proof, Option<String>)>,
 }
 
 impl Wish {
@@ -336,6 +391,14 @@ impl Wish {
                 "affectedLineIds",
                 "refundCurrencyCode",
             ],
+            Act::Prove => &[
+                "submittedByRole",
+                "evidenceType",
+                "summary",
+                "occurredAt",
+                "attachments",
+                "attachmentOperationId",
+            ],
             Act::Decline => &["summary"],
             Act::Accept | Act::Close => &[],
             _ => &["reason"],
@@ -346,21 +409,39 @@ impl Wish {
             _ => String::new(),
         };
         let words = match act {
-            Act::Respond | Act::Accept | Act::Close => None,
+            Act::Prove | Act::Respond | Act::Accept | Act::Close => None,
             Act::Decline => text_or_none(body.get("summary"), 4000)?,
             _ => Some(text(body.get("reason"), 4000)?),
         };
         let words = words.map(str::to_owned);
         let reply = (act == Act::Respond).then(|| reply(body)).transpose()?;
+        let proof = (act == Act::Prove).then(|| proof(body)).transpose()?;
         Ok(Self {
             act,
             offer,
             words,
             reply,
+            proof,
         })
     }
 
+    /// What they say they are to the request.
+    fn role(&self) -> Option<&str> {
+        let answering = self.reply.as_ref().and_then(|(_, role)| role.as_deref());
+        answering.or_else(|| self.proof.as_ref()?.1.as_deref())
+    }
+
     fn canonical(&self) -> String {
+        if let Some((proof, role)) = &self.proof {
+            let payload = json!({
+                "submittedByRole": role,
+                "evidenceType": proof.kind,
+                "summary": proof.summary,
+                "occurredAt": proof.occurred_at,
+                "attachments": [],
+            });
+            return self.told(&payload);
+        }
         let payload = match (self.act, &self.reply) {
             (_, Some((reply, role))) => json!({
                 "submittedByRole": role,
@@ -376,6 +457,10 @@ impl Wish {
             (Act::Close, _) => json!({}),
             _ => json!({ "reason": self.words }),
         };
+        self.told(&payload)
+    }
+
+    fn told(&self, payload: &Value) -> String {
         js::stringify(&json!({ "version": 1, "actionKind": self.act.name(), "payload": payload }))
     }
 
@@ -395,6 +480,7 @@ struct Done<'a> {
 #[derive(Debug)]
 struct History<'a> {
     case: Case<'a>,
+    standing: Standing<'a>,
     done: Vec<Done<'a>>,
 }
 
@@ -402,6 +488,7 @@ impl<'a> History<'a> {
     /// `validateParticipantHistory`. None where nobody can have stored it like that.
     fn of(events: &'a [Recorded], id: &str) -> Option<Self> {
         let (mut case, mut done) = (Case::new(), Vec::new());
+        let mut standing = Standing::default();
         let mut known = HashSet::new();
         // Where the events begin that wait for their receipt.
         let mut open: Option<usize> = None;
@@ -441,8 +528,13 @@ impl<'a> History<'a> {
                 open = Some(n);
             }
             steps::follow(&mut case, &event.kind, &event.payload).ok()?;
+            standing.follow(&event.kind, &event.payload);
         }
-        open.is_none().then_some(Self { case, done })
+        open.is_none().then_some(Self {
+            case,
+            standing,
+            done,
+        })
     }
 
     /// What this account is to the case.
@@ -459,7 +551,7 @@ impl<'a> History<'a> {
     /// The same attempt, where it was made before. Its id may not name another one.
     fn made(
         &self,
-        act: Act,
+        action: &str,
         attempt: &Attempt,
         id: &str,
         maker: &Maker,
@@ -475,7 +567,7 @@ impl<'a> History<'a> {
         let Some(done) = self.done.iter().find(is_own) else {
             return Ok(None);
         };
-        let is_same = is(done.receipt.get("actionKind"), act.name())
+        let is_same = is(done.receipt.get("actionKind"), action)
             && is(done.receipt.get("requestHash"), &attempt.hash);
         if is_same { Ok(Some(done)) } else { Err(REUSED) }
     }
@@ -672,13 +764,7 @@ pub async fn act(
     }
     match done(db, act, [id, offer], attempt, body, maker).await {
         Ok(told) => Answer::ok(told),
-        Err(Halt::Refused(refusal)) => refusal.answer(),
-        Err(Halt::Domain(message)) => {
-            Answer::error(StatusCode::BAD_REQUEST, "validation_failed", &message)
-        }
-        Err(Halt::Unsettled) => {
-            Answer::error(StatusCode::SERVICE_UNAVAILABLE, UNSETTLED, TRY_AGAIN)
-        }
+        Err(halt) => halt.answer(),
     }
 }
 
@@ -702,15 +788,15 @@ async fn done(
     if digest(&wish.canonical()) != attempt.hash {
         return Err(OTHER_HASH.into());
     }
-    if let Some(done) = history.made(act, attempt, id, maker)? {
+    if let Some(done) = history.made(act.name(), attempt, id, maker)? {
         return Ok(told(done, maker));
     }
     let role = history.role(account)?;
+    if wish.role().is_some_and(|own| own != role) {
+        return Err(OTHER_ROLE.into());
+    }
     let basis = match &wish.reply {
-        Some((reply, own)) => {
-            if own.as_deref().is_some_and(|own| own != role) {
-                return Err(OTHER_ROLE.into());
-            }
+        Some((reply, _)) => {
             let order = history.case.order.and_then(Value::as_str);
             let order = order.ok_or(FAILED)?;
             decisions::basis(&mut session, order, offers(reply)).await?
@@ -722,7 +808,7 @@ async fn done(
         return Err(NOTHING.into());
     }
     let version = events.len() as i64;
-    let (events, result) = recorded(id, version, attempt, facts, act, maker);
+    let (events, result) = recorded(id, version, attempt, facts, act.action(), maker);
     let stream = stream(id);
     let appending = Append {
         stream: &stream,
@@ -738,7 +824,7 @@ async fn done(
         Err(StoreError::Conflict) => {
             let events = load(&mut session, id, account).await?;
             let history = History::of(&events, id).ok_or(NO_HISTORY)?;
-            let done = history.made(act, attempt, id, maker)?;
+            let done = history.made(act.name(), attempt, id, maker)?;
             Ok(told(done.ok_or(OVERTAKEN)?, maker))
         }
         Err(_) => Err(FAILED.into()),
@@ -769,6 +855,10 @@ fn decide(
         };
         return Ok(decisions::respond(case, &reply, by, basis, now)?);
     }
+    if let Some((proof, _)) = &wish.proof {
+        let left = evidence::submit(case, &history.standing, proof, by, now)?;
+        return Ok(left.into_iter().collect());
+    }
     let decided = match wish.act {
         Act::Accept => return Ok(decisions::accept(case, &wish.offer, by, now)?),
         Act::Decline => steps::decline(case, &wish.offer, wish.words.as_deref(), by, now),
@@ -778,7 +868,7 @@ fn decide(
         Act::Close => steps::close(case, now),
         Act::Dispute if role != "seller" => return Err(NOT_SELLER.into()),
         Act::Dispute => steps::dispute(case, wish.said(), by, now),
-        Act::Respond => return Err(FAILED.into()),
+        Act::Prove | Act::Respond => return Err(FAILED.into()),
     };
     Ok(decided?.into_iter().collect())
 }
@@ -789,10 +879,9 @@ fn recorded(
     version: i64,
     attempt: &Attempt,
     facts: Vec<NewEvent>,
-    act: Act,
+    [name, _, status]: [&str; 3],
     maker: &Maker,
 ) -> (Vec<NewEvent>, Value) {
-    let [name, _, status] = act.action();
     let told = facts.iter().map(|fact| (fact.kind, &fact.payload));
     let after = version + facts.len() as i64 + 1;
     let result = result(id, after, status, told.clone());
@@ -900,7 +989,7 @@ mod tests {
         let made = {
             let history = History::of(&events, "sup_1").unwrap();
             let facts = decide(&history, &wish, account, None, NOW).unwrap();
-            recorded("sup_1", version, &attempt, facts, act, &maker).0
+            recorded("sup_1", version, &attempt, facts, act.action(), &maker).0
         };
         let made = made.into_iter();
         events.extend(made.map(|event| stored(event.kind, event.payload, event.metadata, account)));
@@ -1118,7 +1207,7 @@ mod tests {
         };
         let facts = decide(&history, &wish, "acc_buyer", None, NOW).unwrap();
         let maker = maker("acc_buyer");
-        let (made, told) = recorded("sup_1", 3, &attempt, facts, Act::Accept, &maker);
+        let (made, told) = recorded("sup_1", 3, &attempt, facts, Act::Accept.action(), &maker);
         assert_eq!((made.len(), &told["version"]), (3, &json!(6)));
         assert_eq!(told["offerId"], Value::Null);
         let made = made.into_iter();
@@ -1143,8 +1232,8 @@ mod tests {
             hash: hash.into(),
         };
         let its = attempt(&format!("{KEY}1"), hash);
-        let made = |act, attempt: &Attempt, account| {
-            let found = history.made(act, attempt, "sup_1", &maker(account));
+        let made = |act: Act, attempt: &Attempt, account| {
+            let found = history.made(act.name(), attempt, "sup_1", &maker(account));
             found.map(|done| done.map(|done| done.receipt["result"]["version"].clone()))
         };
         assert_eq!(made(Act::Escalate, &its, "acc_seller"), Ok(Some(json!(3))));
@@ -1169,6 +1258,7 @@ mod tests {
                 offer: "sof_1".into(),
                 words: None,
                 reply: None,
+                proof: None,
             });
             decide(&history, &wish, account, None, NOW)
         };

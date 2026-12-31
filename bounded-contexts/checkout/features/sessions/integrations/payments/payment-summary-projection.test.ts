@@ -11,6 +11,7 @@ type PaymentSummaryRow = {
   amount: string;
   currency_code: string;
   processor_client_secret: string | null;
+  marketplace_checkout_fee_amount: string | null;
   status: string;
   updated_at: string;
   last_stream_version: number;
@@ -35,6 +36,7 @@ class PaymentSummaryProjectionDb implements PgQueryable {
           amount: String(values[3]),
           currency_code: String(values[4]),
           processor_client_secret: values[5] === null ? null : String(values[5]),
+          marketplace_checkout_fee_amount: values[8] === null ? null : String(values[8]),
           status: "pending-confirmation",
           updated_at: String(values[6]),
           last_stream_version: streamVersion,
@@ -93,6 +95,7 @@ describe("checkout payment summary projection", () => {
         orderIds: ["ord_1"],
         amount: "27.29",
         currencyCode: "usd",
+        marketplaceCheckoutFeeAmount: "0.93",
         processorClientSecret: "pi_1_secret_checkout",
         createdAt: "2026-06-29T00:00:00.000Z",
       }),
@@ -110,6 +113,7 @@ describe("checkout payment summary projection", () => {
         orderIds: ["ord_1"],
         amount: "27.29",
         currencyCode: "usd",
+        marketplaceCheckoutFeeAmount: "0.93",
         processorClientSecret: "pi_1_secret_checkout",
         createdAt: "2026-06-29T00:00:00.000Z",
       }),
@@ -122,6 +126,7 @@ describe("checkout payment summary projection", () => {
       amount: "27.29",
       currency_code: "usd",
       processor_client_secret: "pi_1_secret_checkout",
+      marketplace_checkout_fee_amount: "0.93",
       status: "captured",
       updated_at: "2026-06-29T00:01:00.000Z",
       last_stream_version: 2,
